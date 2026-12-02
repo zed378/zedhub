@@ -2,7 +2,7 @@
 
 **Status:** Specified — ADR-023, ADR-025 and ADR-028 applied; exact issuer and subject literals, emergency trust-policy authority, and trust-root update delivery remain open under SG-09/PG-06.
 
-This document specifies the checks and evidence required to turn tagged Zerohub source into signed release artifacts. The baseline date is 2026-12-02. No CI pipeline exists (ADR-025); until CI exists, releases are built and signed manually from a tagged commit with recorded local evidence. No signing service, binary or updater is claimed to exist. Repository hosting, CI platform and issue tracker remain Q-12; the signer policy follows ADR-023 and ADR-028.
+This document specifies the checks and evidence required to turn tagged Zedhub source into signed release artifacts. The baseline date is 2026-12-02. No CI pipeline exists (ADR-025); until CI exists, releases are built and signed manually from a tagged commit with recorded local evidence. No signing service, binary or updater is claimed to exist. Repository hosting, CI platform and issue tracker remain Q-12; the signer policy follows ADR-023 and ADR-028.
 
 ## References and authority
 
@@ -47,9 +47,9 @@ job is reported as skipped, never counted as a passing phase gate.
 
 | Component | Build targets | Distribution |
 |---|---|---|
-| `zerohub-controller` | Linux amd64, arm64 | Static binary, container image |
-| `zerohub-relay` | Linux amd64, arm64 | Static binary, container image |
-| `zerohubd`, `zerohub` | Linux amd64, arm64, armv7; Windows 10/11; macOS | Binaries and platform packages |
+| `zedhub-controller` | Linux amd64, arm64 | Static binary, container image |
+| `zedhub-relay` | Linux amd64, arm64 | Static binary, container image |
+| `zedhubd`, `zedhub` | Linux amd64, arm64, armv7; Windows 10/11; macOS | Binaries and platform packages |
 | Console | Proposed static SvelteKit SPA, TypeScript strict | Embedded with `go:embed`, subject to Q-07 |
 | Service integration | Linux services and Compose | Reference configuration under planned `deploy/` |
 | Packages | deb, rpm, msi, pkg | P4 platform installation and removal tests |

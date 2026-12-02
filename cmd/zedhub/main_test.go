@@ -13,10 +13,10 @@ func TestRun(t *testing.T) {
 		wantCode int
 		wantText []string
 	}{
-		{name: "long version", args: []string{"--version"}, wantText: []string{"zerohub dev"}},
-		{name: "single dash version", args: []string{"-version"}, wantText: []string{"zerohub dev"}},
-		{name: "help", args: []string{"--help"}, wantText: []string{"Usage of zerohub:", "version"}},
-		{name: "no arguments", wantText: []string{"Usage of zerohub:"}},
+		{name: "long version", args: []string{"--version"}, wantText: []string{"zedhub dev"}},
+		{name: "single dash version", args: []string{"-version"}, wantText: []string{"zedhub dev"}},
+		{name: "help", args: []string{"--help"}, wantText: []string{"Usage of zedhub:", "version"}},
+		{name: "no arguments", wantText: []string{"Usage of zedhub:"}},
 		{name: "unknown flag", args: []string{"--unknown"}, wantCode: 2, wantText: []string{"flag provided but not defined"}},
 	}
 	for _, tt := range tests {

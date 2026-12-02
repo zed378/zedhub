@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies how Zerohub changes are scoped, reviewed, and recorded against the target specification. The baseline date is 2026-12-02. Repository hosting, CI platform, and issue tracker remain open in Q-12; these conventions do not assume a particular provider or branch-protection configuration.
+This document specifies how Zedhub changes are scoped, reviewed, and recorded against the target specification. The baseline date is 2026-12-02. Repository hosting, CI platform, and issue tracker remain open in Q-12; these conventions do not assume a particular provider or branch-protection configuration.
 
 ## Sources of authority
 

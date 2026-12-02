@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision; baseline 2026-12-02.
 
-This document specifies authenticated access to zerohub-relay, ciphertext forwarding addressed by destination node key, and requirements for framing, keepalives, and resource limits. ADR-008 fixes the relay role and transports. The wire format, token claims, UDP protection, and proxy compatibility contract remain plan gaps that must be resolved before implementation.
+This document specifies authenticated access to zedhub-relay, ciphertext forwarding addressed by destination node key, and requirements for framing, keepalives, and resource limits. ADR-008 fixes the relay role and transports. The wire format, token claims, UDP protection, and proxy compatibility contract remain plan gaps that must be resolved before implementation.
 
 ## Deployment and trust
 

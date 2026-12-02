@@ -4,7 +4,7 @@ Instructions for any AI coding agent (Claude Code, Codex, and others) and for hu
 
 ## Project summary
 
-This repository builds **Zerohub**, a self-hosted L3 mesh VPN on WireGuard. Member nodes run an agent (`zerohubd`) that makes only outbound connections, so they join without a public IP. A self-hosted controller (`zerohub-controller`) coordinates networks, nodes, public keys, addresses, and policy. Self-hosted relays (`zerohub-relay`) forward ciphertext when NAT traversal cannot build a direct path. Everything is Go.
+This repository builds **Zedhub**, a self-hosted L3 mesh VPN on WireGuard. Member nodes run an agent (`zedhubd`) that makes only outbound connections, so they join without a public IP. A self-hosted controller (`zedhub-controller`) coordinates networks, nodes, public keys, addresses, and policy. Self-hosted relays (`zedhub-relay`) forward ciphertext when NAT traversal cannot build a direct path. Everything is Go.
 
 All engineering, design, and security work is already written in **`docs/`** (map in [`docs/README.md`](docs/README.md)) and is authoritative. **Do not re-derive the architecture, protocol, data model, API shapes, key model, or policy rules. Look them up.** Decisions and their alternatives are in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md) (ADR-001 to ADR-020).
 

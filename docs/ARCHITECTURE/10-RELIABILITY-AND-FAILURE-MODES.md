@@ -62,7 +62,7 @@ Agents select a home relay by measured latency. They probe exchanged candidates 
 | Controller unavailable; endpoint changes | Recovery cannot assume fresh candidate exchange |
 | Relay token expires during controller outage | Do not assume relay access remains authorized; expiry behavior requires PG-11 |
 
-Transport reconnection must not weaken authentication. A reachable TCP port does not prove a relay or controller is an authenticated Zerohub service.
+Transport reconnection must not weaken authentication. A reachable TCP port does not prove a relay or controller is an authenticated Zedhub service.
 
 ## Netmap and policy reconciliation
 

@@ -13,11 +13,11 @@ func TestRun(t *testing.T) {
 		code int
 		want string
 	}{
-		{name: "default", want: "Usage: zerohub-relay"},
-		{name: "long version", args: []string{"--version"}, want: "zerohub-relay dev\n"},
-		{name: "version", args: []string{"-version"}, want: "zerohub-relay dev\n"},
-		{name: "help", args: []string{"--help"}, want: "Usage: zerohub-relay"},
-		{name: "short help", args: []string{"-h"}, want: "Usage: zerohub-relay"},
+		{name: "default", want: "Usage: zedhub-relay"},
+		{name: "long version", args: []string{"--version"}, want: "zedhub-relay dev\n"},
+		{name: "version", args: []string{"-version"}, want: "zedhub-relay dev\n"},
+		{name: "help", args: []string{"--help"}, want: "Usage: zedhub-relay"},
+		{name: "short help", args: []string{"-h"}, want: "Usage: zedhub-relay"},
 		{name: "unknown flag", args: []string{"--unknown"}, code: 2},
 		{name: "unexpected argument", args: []string{"serve"}, code: 2},
 	} {

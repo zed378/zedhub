@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This document specifies operational diagnosis and recovery procedures for Zerohub as of 2026-12-02. Commands are named only where the specification defines their interface; implementation-specific flags, alert thresholds and service commands remain unresolved. These procedures require future tests and operator evidence before use as verified runbooks.
+This document specifies operational diagnosis and recovery procedures for Zedhub as of 2026-12-02. Commands are named only where the specification defines their interface; implementation-specific flags, alert thresholds and service commands remain unresolved. These procedures require future tests and operator evidence before use as verified runbooks.
 
 ## Entry points and evidence rules
 
@@ -25,8 +25,8 @@ service actions are open gap PG-23 in the [backlog](../../TASKS/BACKLOG.md).
 | Symptom | First checks | Boundary to preserve |
 |---|---|---|
 | No control session | Reachability, DNS, TLS validity, clock, controller health | No certificate-validation bypass |
-| Peer unavailable | `zerohub status`, authorization, expiry, `zerohub ping <peer>` | Never widen ACL or AllowedIPs as a diagnostic shortcut |
-| Relay-only path | `zerohub netcheck`, candidate exchange, NAT type evidence | Relay is an intended secure fallback |
+| Peer unavailable | `zedhub status`, authorization, expiry, `zedhub ping <peer>` | Never widen ACL or AllowedIPs as a diagnostic shortcut |
+| Relay-only path | `zedhub netcheck`, candidate exchange, NAT type evidence | Relay is an intended secure fallback |
 | Relay path failure | Relay health, reachability, map freshness, token validity | Never permit anonymous relay access |
 | DNS failure | Local resolver, split routes, upstream reachability | Do not redirect unrelated DNS through an untrusted resolver |
 | Unexpected access | Policy revision, node identity, receiving filter, audit | Treat as a security incident |

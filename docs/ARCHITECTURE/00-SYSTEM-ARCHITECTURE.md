@@ -2,11 +2,11 @@
 
 **Status:** Specified
 
-This document specifies Zerohub's system shape, traffic paths, and trust assumptions at the 2026-12-02 baseline. It describes the target system; no component or connectivity result is implemented or measured. Component details are in [boundaries](01-COMPONENTS-AND-BOUNDARIES.md), with decisions recorded in [ADRs](../../MEMORY/DECISIONS.md).
+This document specifies Zedhub's system shape, traffic paths, and trust assumptions at the 2026-12-02 baseline. It describes the target system; no component or connectivity result is implemented or measured. Component details are in [boundaries](01-COMPONENTS-AND-BOUNDARIES.md), with decisions recorded in [ADRs](../../MEMORY/DECISIONS.md).
 
 ## Product boundary
 
-Zerohub connects devices into private L3 virtual networks using WireGuard.
+Zedhub connects devices into private L3 virtual networks using WireGuard.
 Member nodes initiate outbound connections and need neither a public IP address nor port forwarding.
 Direct peer traffic is preferred when NAT traversal succeeds; a self-hosted relay carries encrypted packets otherwise.
 The controller, relays, and agents are self-hosted, without a third-party SaaS dependency.
@@ -24,7 +24,7 @@ The actual host, domain, and certificate source remain Q-01 in the [backlog](../
                  | HTTPS management REST API / embedded console
                  v
        +---------------------------+
-       | zerohub-controller        |
+       | zedhub-controller        |
        | identity, networks, IPAM  |----> Controller database
        | policy, netmaps, audit    |
        +------------+--------------+
@@ -34,16 +34,16 @@ The actual host, domain, and certificate source remain Q-01 in the [backlog](../
              /                  \
  +------------------+     +------------------+
  | Node A           |     | Node B           |
- | zerohubd         |<===>| zerohubd         |
+ | zedhubd         |<===>| zedhubd         |
  | local WireGuard  |     | local WireGuard  |
  +--------+---------+     +--------+---------+
           |    direct encrypted UDP |
           |                         |
-          +----> zerohub-relay <-----+
+          +----> zedhub-relay <-----+
                  ciphertext forwarding
                  TLS/TCP 443 or UDP; STUN
 
- Local zerohub CLI ---- local privileged socket ---- zerohubd
+ Local zedhub CLI ---- local privileged socket ---- zedhubd
 ```
 
 Arrows toward infrastructure represent node-initiated connections.
@@ -110,7 +110,7 @@ See the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md) and [acceptance criteria
 ## Exclusions and unresolved details
 
 L2 bridging, broadcast/multicast emulation, mobile apps, hosted SaaS, and Kubernetes operators are out of scope.
-Zerohub is wire-incompatible with other VPN products; prior art does not authorize copying their code.
+Zedhub is wire-incompatible with other VPN products; prior art does not authorize copying their code.
 Deployment scale, relay placement, and initial platform priority remain Q-02, Q-03, and Q-09.
 Performance claims must use labelled targets from the [measurement method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 

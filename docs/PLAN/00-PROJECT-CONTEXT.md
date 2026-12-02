@@ -2,11 +2,11 @@
 
 **Status:** Specified.
 
-This document establishes the purpose, deployment context, component vocabulary, and authority of the Zerohub baseline specification dated 2026-12-02. It describes the intended system; no implementation exists at this baseline.
+This document establishes the purpose, deployment context, component vocabulary, and authority of the Zedhub baseline specification dated 2026-12-02. It describes the intended system; no implementation exists at this baseline.
 
 ## Purpose
 
-Zerohub connects devices into private virtual networks operated by the installation owner. Member nodes need no public IP address and initiate outbound connections, including when behind NAT, CGNAT, home routers, or mobile hotspots.
+Zedhub connects devices into private virtual networks operated by the installation owner. Member nodes need no public IP address and initiate outbound connections, including when behind NAT, CGNAT, home routers, or mobile hotspots.
 
 Member nodes need no public IP, but a rendezvous point must be reachable by all nodes. The controller and at least one relay must be reachable from every node. A small VPS with a public address is the expected deployment; an existing port-forward or reverse tunnel is an alternative. Host, domain, and certificate choices remain [Q-01](../../TASKS/BACKLOG.md).
 
@@ -29,11 +29,11 @@ The baseline specifies a target, not a report of completed work. A proposal rema
 
 | Component | Binary or surface | Intended role |
 |---|---|---|
-| Controller | `zerohub-controller` | Networks, nodes, public keys, IP allocation, ACL compilation, netmaps, REST API, embedded console |
-| Relay | `zerohub-relay` | Ciphertext forwarding and STUN binding responses |
-| Agent | `zerohubd` | Device keys, controller session, WireGuard, traversal, local filter, local DNS |
-| CLI | `zerohub` | Local agent control and connectivity diagnostics |
-| Admin CLI | `zerohub-controller admin ...` | Controller-host bootstrap and break-glass administration |
+| Controller | `zedhub-controller` | Networks, nodes, public keys, IP allocation, ACL compilation, netmaps, REST API, embedded console |
+| Relay | `zedhub-relay` | Ciphertext forwarding and STUN binding responses |
+| Agent | `zedhubd` | Device keys, controller session, WireGuard, traversal, local filter, local DNS |
+| CLI | `zedhub` | Local agent control and connectivity diagnostics |
+| Admin CLI | `zedhub-controller admin ...` | Controller-host bootstrap and break-glass administration |
 | Console | Browser surface embedded in controller | Administration with REST API parity |
 
 Controller and relay hosts run Linux. Agents target Linux, Windows, and macOS; the first release platform set remains [Q-09](../../TASKS/BACKLOG.md).
@@ -45,7 +45,7 @@ Controller and relay hosts run Linux. Agents target Linux, Windows, and macOS; t
                       /                    \
              outbound control        outbound control
                     /                        \
-        node A / zerohubd <--- WireGuard ---> node B / zerohubd
+        node A / zedhubd <--- WireGuard ---> node B / zedhubd
                     \                        /
                      \-- reachable relay --/
                          ciphertext only

@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision; baseline 2026-12-02.
 
-This document defines the semantics and security requirements for encrypted, authenticated path-discovery messages between permitted Zerohub peers. Disco establishes which endpoint pair works; WireGuard encrypts user traffic. ADR-007 fixes the traversal approach, while the disco envelope, cryptographic construction, and timing remain explicit plan gaps.
+This document defines the semantics and security requirements for encrypted, authenticated path-discovery messages between permitted Zedhub peers. Disco establishes which endpoint pair works; WireGuard encrypts user traffic. ADR-007 fixes the traversal approach, while the disco envelope, cryptographic construction, and timing remain explicit plan gaps.
 
 ## Role and boundaries
 
@@ -30,7 +30,7 @@ Only public keys are distributed by the controller.
 Curve25519 alone does not define an encrypted message format.
 Key agreement, KDF, authenticated encryption, nonce discipline, domain separation, and replay protection are PG-10.
 Do not invent a cipher suite or copy another VPN's discovery protocol.
-Zerohub is wire-incompatible with other VPN projects.
+Zedhub is wire-incompatible with other VPN projects.
 See [key management](../SECURITY/03-KEY-MANAGEMENT.md).
 
 ## Logical message catalog

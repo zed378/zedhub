@@ -26,7 +26,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 |---|---|
 | Q-12 | Repository hosting and CI platform must be confirmed before P0-08 can finish. Local scripts may be prepared independently. |
 | Q-13 | Signing skeleton uses disposable test keys only. Production signing custody must not be silently selected. |
-| Q-08 | Do not invent Zerohub's license; record dependency licenses separately. |
+| Q-08 | Do not invent Zedhub's license; record dependency licenses separately. |
 | Q-09 | Build all specified target families; first-release platform selection remains open. |
 | Q-02 | No measured performance or capacity is claimed by the lab or CI skeleton. |
 | [AB catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) | P0 creates harnesses. Feature-level abuse tests remain due in their assigned phases. |
@@ -44,7 +44,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 **Goal** — establish one Go module and the target component boundaries without product behavior.
 
-**Steps** — create the documented target directories; pin the Go toolchain in `go.mod`; add buildable command skeletons for `zerohub-controller`, `zerohub-relay`, `zerohubd`, and `zerohub`; keep intentionally public packages separate from internal packages.
+**Steps** — create the documented target directories; pin the Go toolchain in `go.mod`; add buildable command skeletons for `zedhub-controller`, `zedhub-relay`, `zedhubd`, and `zedhub`; keep intentionally public packages separate from internal packages.
 
 **Definition of Done** — module and command builds succeed from a clean checkout. Layout matches the specification, including `proto/`, `console/`, `deploy/`, `scripts/`, and `test/lab/`. Skeletons do not bind an unauthenticated management or control service. No copied VPN source or invented license is added.
 

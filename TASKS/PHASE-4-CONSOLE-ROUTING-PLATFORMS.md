@@ -43,7 +43,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 | Specification required | Yes — browser trust and session integration |
 | References | [Console](../docs/FRONTEND/00-CONSOLE.md), [identity and sessions](../docs/AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md), [API standards](../docs/API/00-API-STANDARDS.md), [decisions](../MEMORY/DECISIONS.md) |
 | Goal | Serve the agreed static SPA from the controller with same-origin cookie sessions and CSRF protection. |
-| Definition of done | The accepted stack decision is recorded. Assets are embedded in `zerohub-controller`; login, logout, session expiry, unauthorized access, loading, empty, and error states use the specified API. Browser tests verify cookie and CSRF behavior. Accessibility checks follow the console specification. |
+| Definition of done | The accepted stack decision is recorded. Assets are embedded in `zedhub-controller`; login, logout, session expiry, unauthorized access, loading, empty, and error states use the specified API. Browser tests verify cookie and CSRF behavior. Accessibility checks follow the console specification. |
 | Abuse cases / evidence | AB-14, AB-15, AB-21, AB-25; browser/HTTP tests include hostile-origin state changes and secret-free error rendering. |
 
 ### P4-03 — Console administration and API parity
@@ -90,7 +90,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 | Depends on | Phase 3 exit gate; P4-04/P4-05 for routing parity tests |
 | Specification required | Yes — privileged platform integration, keys, socket, and DNS |
 | References | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [DNS](../docs/ARCHITECTURE/08-DNS.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md) |
-| Goal | Run `zerohubd` and `zerohub` on Windows 10/11 using Wintun with the same control and security contracts as Linux. |
+| Goal | Run `zedhubd` and `zedhub` on Windows 10/11 using Wintun with the same control and security contracts as Linux. |
 | Definition of done | Enrollment, key custody, up/down/status/ping/netcheck, direct/relay paths, roaming, expiry, inbound ACL, and DNS pass platform tests. Local control access is limited to Administrators and an explicitly configured operator group. Service restart, uninstall, and failure tests verify route/DNS cleanup without weakening authorization. |
 | Abuse cases / evidence | AB-03, AB-10, AB-11, AB-13, AB-17, AB-20, AB-21; test an unprivileged local client and a malicious remote peer. |
 
@@ -102,7 +102,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 | Depends on | Phase 3 exit gate; P4-04/P4-05 for routing parity tests |
 | Specification required | Yes — privileged platform integration, keys, socket, and DNS |
 | References | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [DNS](../docs/ARCHITECTURE/08-DNS.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md) |
-| Goal | Run `zerohubd` and `zerohub` on macOS using utun with Linux-equivalent control and security behavior. |
+| Goal | Run `zedhubd` and `zedhub` on macOS using utun with Linux-equivalent control and security behavior. |
 | Definition of done | Enrollment, local CLI operations, direct/relay paths, roaming, expiry, receiving ACL, and DNS pass platform tests. The local socket permits only root and an explicitly configured operator group. Service restart, uninstall, and failed startup preserve host network safety and restore resolver state as specified. |
 | Abuse cases / evidence | AB-03, AB-10, AB-11, AB-13, AB-17, AB-20, AB-21; include unprivileged socket access, hostile peer traffic, and key/log exposure tests. |
 

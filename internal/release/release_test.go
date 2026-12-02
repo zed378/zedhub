@@ -126,11 +126,11 @@ func (r *repeatingReader) Read(p []byte) (int, error) {
 
 func TestSBOMIsDeterministic(t *testing.T) {
 	deps := []Dependency{{Name: "example.test/lib", Version: "v1.2.3", License: "Apache-2.0"}}
-	one, err := GenerateSBOM("zerohub", "0.0.0-test", deps)
+	one, err := GenerateSBOM("zedhub", "0.0.0-test", deps)
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := GenerateSBOM("zerohub", "0.0.0-test", deps)
+	two, err := GenerateSBOM("zedhub", "0.0.0-test", deps)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestDependenciesFromGoListJSONReadsOnlyLocalSPDXIdentifiers(t *testing.T) {
 	}{
 		{Path: "example.test/known", Version: "v1.2.3", Dir: moduleDir},
 		{Path: "example.test/unknown", Version: "v2.0.0", Dir: t.TempDir()},
-		{Path: "zerohub", Main: true},
+		{Path: "zedhub", Main: true},
 	}
 	var input bytes.Buffer
 	for _, module := range modules {

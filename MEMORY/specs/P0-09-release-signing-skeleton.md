@@ -98,7 +98,7 @@ Not applicable: the harness never configures peers, interfaces or packet filters
 
 ## 11 — Agent and local host integration
 
-No `zerohubd` runtime operation, `zerohub` user command, local control socket, interface, route or resolver change is included. The [agent contract](../../docs/ARCHITECTURE/03-AGENT.md), including root/Administrators and explicitly configured operator-group socket access, is unaffected. Verification entry points belong to developer tooling and do not install or execute a verified binary as part of a trust check.
+No `zedhubd` runtime operation, `zedhub` user command, local control socket, interface, route or resolver change is included. The [agent contract](../../docs/ARCHITECTURE/03-AGENT.md), including root/Administrators and explicitly configured operator-group socket access, is unaffected. Verification entry points belong to developer tooling and do not install or execute a verified binary as part of a trust check.
 
 Local test workspace cleanup must release only resources owned by that run and remove ephemeral private material after success, failure or cancellation. Isolate concurrent runs so outputs or key material cannot be confused. Host interruption leaves the run incomplete and requires a fresh run; do not claim guaranteed secure erasure from storage. PG-15 remains open for platform/updater integration.
 
@@ -172,7 +172,7 @@ All cases below are planned, not executed by writing this specification.
 |---|---|---|
 | Unit/tooling | Exact artifact verifies with matching test identity; unsigned, empty/truncated signature, modified artifact, wrong key and swapped signature fail. A modified artifact accompanied by a replaced checksum/key still fails against the expected identity. | AC-03 signing-skeleton contribution; AB-23 harness |
 | Build integration | Two clean builds from identical source/pinned inputs produce per-target binary comparisons; perturb input/output to demonstrate mismatch detection and failure propagation. Metadata records exact revision/tag when present, target, tools, dependencies, flags and environment. Untagged synthetic checks are not tagged-release proof. | AC-01 foundation; preparation for AC-27 |
-| Inventory | SBOM records included dependency names, versions and license obligations; reconcile it against actual pinned dependencies. An incomplete inventory or unknown license is reported for review, never silently treated as licensed. Zerohub's license remains Q-08. | NFR-26; preparation for AC-27 |
+| Inventory | SBOM records included dependency names, versions and license obligations; reconcile it against actual pinned dependencies. An incomplete inventory or unknown license is reported for review, never silently treated as licensed. Zedhub's license remains Q-08. | NFR-26; preparation for AC-27 |
 | Secret hygiene/abuse | Generate disposable keys only during the run; inspect source/evidence and captured success, rejection, debug and interruption paths with protected sentinels. Never emit a matched value in failure diagnostics. | AB-21 harness, SC-11, DET-08 |
 | Interruption/concurrency | Cancel build/sign/verify, retry cleanly, and run isolated concurrent jobs. Assert no accepted partial result, key reuse across runs or deletion of unrelated resources. | AC-03 supporting failure-path evidence |
 | Cross-platform build | Consume P0-05 matrix and report each target's comparison separately; missing target/toolchain evidence blocks full-matrix acceptance. Cross-compilation is not target-host runtime coverage. | AC-01; does not satisfy AC-22 |
@@ -196,7 +196,7 @@ Retain source/input manifests, exact commands, tool versions, per-target digests
 | Open item | Exact unanswered question and blocking boundary | Needed before |
 |---|---|---|
 | [SG-09 — OPEN](../../TASKS/BACKLOG.md#security-gaps) | What literal OIDC issuer and subject values identify the dedicated manual release signer? The identity policy, bounded CI migration, offline bundle verification and compromise response are set by ADR-028. | Pin configuration and production verifier implementation before P5 acceptance |
-| [Q-08 — OPEN](../../TASKS/BACKLOG.md#owner-questions) | What is Zerohub's own license or internal-only disposition? Third-party license inventory does not answer this. | Distribution-policy and P5 release readiness |
+| [Q-08 — OPEN](../../TASKS/BACKLOG.md#owner-questions) | What is Zedhub's own license or internal-only disposition? Third-party license inventory does not answer this. | Distribution-policy and P5 release readiness |
 | [PG-06 — OPEN](../../TASKS/BACKLOG.md) | What update protocol, trusted-root distribution, rollback protection and leaked-key recovery path are approved? | Updater design/implementation and P5 installation tests |
 | [Q-12 — OPEN](../../TASKS/BACKLOG.md#owner-questions) | Which host/CI platform provides reviewed source, runner isolation and signing permission boundaries? | P0-08 hosted integration; no provider chosen here |
 | [Q-09, PG-30 and PG-15 — OPEN](../../TASKS/BACKLOG.md) | Which first-release platforms and Windows/macOS architectures are approved, and what packaging/signing/notarization/rollback contract applies? | Full P0-05 build acceptance for architecture selection; P4/P5 packaging/release for remaining obligations |

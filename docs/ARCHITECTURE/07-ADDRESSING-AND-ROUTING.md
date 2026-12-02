@@ -57,7 +57,7 @@ This document does not choose automatic renumbering, route metrics, or competing
 
 ## Peer routing and source ownership
 
-Zerohub is an L3 IP overlay. It provides point-to-point WireGuard tunnels per peer pair, without Ethernet bridging or broadcast/multicast emulation.
+Zedhub is an L3 IP overlay. It provides point-to-point WireGuard tunnels per peer pair, without Ethernet bridging or broadcast/multicast emulation.
 
 WireGuard AllowedIPs for a peer are exactly that peer's assigned addresses plus admin-approved routes. They must never be widened for convenience. A node must not impersonate another node's tunnel address.
 
@@ -73,7 +73,7 @@ member node -> encrypted overlay -> approved subnet router -> LAN
                          approved prefix and ACL required
 ```
 
-The LAN beyond the subnet router is outside the WireGuard tunnel between Zerohub nodes. Endpoint encryption for onward LAN traffic is not supplied by that tunnel.
+The LAN beyond the subnet router is outside the WireGuard tunnel between Zedhub nodes. Endpoint encryption for onward LAN traffic is not supplied by that tunnel.
 
 Return-path routing, forwarding configuration, source NAT, overlapping LANs, and router selection remain PG-16. No automatic LAN discovery or implicit route approval is specified.
 

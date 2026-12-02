@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 command -v go >/dev/null || { echo 'build-all: missing Go; install the toolchain pinned in go.mod.' >&2; exit 1; }
 [[ -f go.mod ]] || { echo 'build-all: missing go.mod (P0-01).' >&2; exit 1; }
 go version
-components=(zerohub-controller zerohub-relay zerohubd zerohub)
+components=(zedhub-controller zedhub-relay zedhubd zedhub)
 WINDOWS_ARCHES="${WINDOWS_ARCHES:-amd64 arm64}"
 MACOS_ARCHES="${MACOS_ARCHES:-amd64 arm64}"
 for component in "${components[@]}"; do
@@ -30,7 +30,7 @@ build() {
 for component in "${components[@]}"; do
     for arch in amd64 arm64; do build "$component" linux "$arch"; done
 done
-for component in zerohubd zerohub; do build "$component" linux arm 7; done
+for component in zedhubd zedhub; do build "$component" linux arm 7; done
 for os in windows darwin; do
     if [[ $os == windows ]]; then arches=$WINDOWS_ARCHES; else arches=$MACOS_ARCHES; fi
     if [[ -z $arches ]]; then
@@ -46,7 +46,7 @@ for os in windows darwin; do
             continue
         fi
         # Go rejects unsupported pairs; do not silently narrow the owner's matrix.
-        for component in zerohubd zerohub; do build "$component" "$os" "$arch"; done
+        for component in zedhubd zedhub; do build "$component" "$os" "$arch"; done
     done
 done
 echo 'Compilation does not prove driver, routing, installer, or target-host runtime support.'

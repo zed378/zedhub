@@ -1,2 +1,2 @@
-// Package agent contains the private implementation of the Zerohub node agent.
+// Package agent contains the private implementation of the Zedhub node agent.
 package agent

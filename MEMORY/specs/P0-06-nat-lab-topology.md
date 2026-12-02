@@ -60,7 +60,7 @@ The [functional catalog](../../docs/PLAN/02-REQUIREMENTS.md) assigns product tra
 |---|---|---|---|
 | P0-06; AC-02 | Create isolated members behind distinct NAT fixtures and reachable-service infrastructure. | Run inventory and packet paths stay inside the lab. | Topology/isolation checks. |
 | P0-06; AC-02 | Demonstrate each fixture's mapping and filtering, including both CGNAT layers. | Samples support the claimed model; contradictory observations fail calibration. | Independent model calibration. |
-| FR-15..FR-17, future support | Provide controlled observation/probe locations without implementing candidate exchange, STUN or disco. | Lab endpoints exercise NAT behavior independently of Zerohub. | Calibration probes; product tests deferred to P2. |
+| FR-15..FR-17, future support | Provide controlled observation/probe locations without implementing candidate exchange, STUN or disco. | Lab endpoints exercise NAT behavior independently of Zedhub. | Calibration probes; product tests deferred to P2. |
 | FR-19, future support | Provide reachable service locations for later relay testing and outbound-only members. | Member-initiated traffic can reach the simulated service side. | Reachability checks; no relay acceptance claim. |
 | P0-06; AC-02 | Remove only owned resources after success, failure and interruption. | Host routes/firewall preserved and no stale run resources remain. | Cleanup and interruption checks. |
 
@@ -96,13 +96,13 @@ The later [WireGuard data plane](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD
 
 ## 11 — Agent and local host integration
 
-The lab harness, not `zerohubd`, owns this task's namespaces, veths, test routes and rules. It must inventory ownership, stop run-owned processes, handle cancellation, recover interrupted setup, and remove only its resources. Host routes and firewall rules must remain intact; never flush the host ruleset. Host DNS and production interfaces are outside the mutation boundary.
+The lab harness, not `zedhubd`, owns this task's namespaces, veths, test routes and rules. It must inventory ownership, stop run-owned processes, handle cancellation, recover interrupted setup, and remove only its resources. Host routes and firewall rules must remain intact; never flush the host ruleset. Host DNS and production interfaces are outside the mutation boundary.
 
 This is a Linux privileged-test contract, not Windows/macOS runtime support. No local agent socket or CLI authorization is added. The [agent architecture](../../docs/ARCHITECTURE/03-AGENT.md) retains root/Administrators and explicitly configured operator-group socket restrictions for future agent work.
 
 ## 12 — NAT traversal, roaming and path selection
 
-Calibration precedes and is independent of Zerohub. ADR-027 requires explicit profile construction and a fixed internal UDP socket sending to several controlled remote IP/port tuples. Record the translated public IP/port at each receiver: cone fixtures keep one mapping across destinations, while symmetric changes mapping when the remote tuple changes. Then probe filtering from the contacted source, an uncontacted source address and an uncontacted source port. The initial-value assertion matrix is: full-cone allows all three probes; restricted-cone allows the contacted source and the uncontacted port but denies the uncontacted address; port-restricted allows only the contacted address/port and denies the uncontacted address and port; symmetric allows the contacted tuple and denies unrelated address and port probes. For CGNAT, record both chained router layers independently.
+Calibration precedes and is independent of Zedhub. ADR-027 requires explicit profile construction and a fixed internal UDP socket sending to several controlled remote IP/port tuples. Record the translated public IP/port at each receiver: cone fixtures keep one mapping across destinations, while symmetric changes mapping when the remote tuple changes. Then probe filtering from the contacted source, an uncontacted source address and an uncontacted source port. The initial-value assertion matrix is: full-cone allows all three probes; restricted-cone allows the contacted source and the uncontacted port but denies the uncontacted address; port-restricted allows only the contacted address/port and denies the uncontacted address and port; symmetric allows the contacted tuple and denies unrelated address and port probes. For CGNAT, record both chained router layers independently.
 
 | Fixture | Required mapping observation | Required filtering observation |
 |---|---|---|
@@ -144,13 +144,13 @@ The [data model](../../docs/DATABASE/00-DATA-MODEL.md) atomic state/audit contra
 
 The operator entry point is the planned `make test-lab` contract from [local development](../../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), implemented through P0-02 and lab scripts under `test/lab/`. Exact subcommands remain implementation documentation after the approved design; this document does not claim they exist or run.
 
-No `/api/v1` route, JSON response, session/token flow, `zerohub` command or console action is added. [API standards](../../docs/API/00-API-STANDARDS.md), [management API](../../docs/API/01-MANAGEMENT-API.md), and [console](../../docs/FRONTEND/00-CONSOLE.md) are unaffected; Q-07 is not decided. Operator output must distinguish success, failed setup/calibration, missing prerequisites, interruption and incomplete cleanup.
+No `/api/v1` route, JSON response, session/token flow, `zedhub` command or console action is added. [API standards](../../docs/API/00-API-STANDARDS.md), [management API](../../docs/API/01-MANAGEMENT-API.md), and [console](../../docs/FRONTEND/00-CONSOLE.md) are unaffected; Q-07 is not decided. Operator output must distinguish success, failed setup/calibration, missing prerequisites, interruption and incomplete cleanup.
 
 ## 18 — Addressing, routing and DNS
 
 Namespace-local underlay addressing and routes must isolate member, router and service networks and permit member-initiated access to the simulated reachable side. No real public address allocation is needed. Nested CGNAT records subscriber and provider translations separately. A reachable member variant attaches directly to the simulated reachable network.
 
-No address prefix is approved as a product IPAM default, no subnet/default route is advertised to Zerohub, and host routes/resolvers must remain intact. Exact fixture configuration is part of the reviewed PG-24 design. [Product addressing/routing](../../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md) and [DNS](../../docs/ARCHITECTURE/08-DNS.md), including route approval and resolver restoration, are unchanged; PG-16 is not resolved here.
+No address prefix is approved as a product IPAM default, no subnet/default route is advertised to Zedhub, and host routes/resolvers must remain intact. Exact fixture configuration is part of the reviewed PG-24 design. [Product addressing/routing](../../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md) and [DNS](../../docs/ARCHITECTURE/08-DNS.md), including route approval and resolver restoration, are unchanged; PG-16 is not resolved here.
 
 ## 19 — Failures, recovery and compatibility
 

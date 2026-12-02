@@ -80,7 +80,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Specification required** | Yes — administration, authorization, and audited data mutations |
 | **Surface** | controller, cli, db |
 
-**Goal** — let an authorized operator bootstrap and administer P1 networks through `zerohub-controller admin ...` without exposing an unauthenticated API.
+**Goal** — let an authorized operator bootstrap and administer P1 networks through `zedhub-controller admin ...` without exposing an unauthenticated API.
 
 **Steps** — specify the controller-host bootstrap authorization boundary and its relation to API parity; implement network and node administration needed by P1; keep future account/session mechanisms out of this phase.
 
@@ -251,11 +251,11 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Specification required** | Yes — CLI enrollment and privileged local control contract |
 | **Surface** | cli, agent |
 
-**Goal** — let an authorized Linux operator control and inspect the daemon using `zerohub`.
+**Goal** — let an authorized Linux operator control and inspect the daemon using `zedhub`.
 
-**Steps** — implement `zerohub up`, `zerohub down`, `zerohub status`, and `zerohub ping <peer>` over the local socket; define error behavior and safe enrollment input in the feature specification.
+**Steps** — implement `zedhub up`, `zedhub down`, `zedhub status`, and `zedhub ping <peer>` over the local socket; define error behavior and safe enrollment input in the feature specification.
 
-**Definition of Done** — commands report actual daemon state and actionable safe errors when the daemon is absent, permission is denied, enrollment fails, or a peer is unavailable. Ping reports the tested direct path without claiming P2 discovery or relay support. Repeated up/down is tested for consistent state and cleanup. No private key or enrollment credential appears in output or diagnostic artifacts. `zerohub netcheck` remains P2.
+**Definition of Done** — commands report actual daemon state and actionable safe errors when the daemon is absent, permission is denied, enrollment fails, or a peer is unavailable. Ping reports the tested direct path without claiming P2 discovery or relay support. Repeated up/down is tested for consistent state and cleanup. No private key or enrollment credential appears in output or diagnostic artifacts. `zedhub netcheck` remains P2.
 
 **Abuse cases tested** — AB-20 for unauthorized command invocation; AB-21 for CLI output and failures; AB-01 for surfaced enrollment failures.
 

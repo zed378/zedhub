@@ -2,7 +2,7 @@
 
 **Status:** Specified.
 
-This document catalogs the functional behavior required by the Zerohub baseline dated 2026-12-02. FR IDs are permanent and never reused. Phase denotes the planned delivery gate, not implementation status; conditional proposals remain subject to the linked owner decisions.
+This document catalogs the functional behavior required by the Zedhub baseline dated 2026-12-02. FR IDs are permanent and never reused. Phase denotes the planned delivery gate, not implementation status; conditional proposals remain subject to the linked owner decisions.
 
 ## Reading the catalog
 
@@ -29,17 +29,17 @@ See [controller](../ARCHITECTURE/02-CONTROLLER.md), [enrollment](../ARCHITECTURE
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-11 | `zerohubd` configures L3 WireGuard connectivity per peer pair, using wireguard-go by default and Linux kernel WireGuard when available. | P1 |
+| FR-11 | `zedhubd` configures L3 WireGuard connectivity per peer pair, using wireguard-go by default and Linux kernel WireGuard when available. | P1 |
 | FR-12 | Machine, node, and disco private keys remain on their generating device; the controller distributes public keys only. | P1; disco P2 |
 | FR-13 | A peer's WireGuard AllowedIPs contain exactly its assigned addresses plus admin-approved routes. | P1; routes P4 |
-| FR-14 | `zerohub up`, `down`, `status`, and `ping <peer>` communicate with the local agent over its protected local socket. | P1 |
+| FR-14 | `zedhub up`, `down`, `status`, and `ping <peer>` communicate with the local agent over its protected local socket. | P1 |
 | FR-15 | Agents publish local, reflexive, and relay endpoint candidates through the controller and receive authorized peer candidates. | P2 |
 | FR-16 | Agents discover reflexive addresses using STUN binding responses from relays. | P2 |
 | FR-17 | Agents probe candidate pairs concurrently using authenticated, encrypted disco ping/pong messages and select the best working pair. | P2 |
 | FR-18 | Agents attempt UPnP-IGD, NAT-PMP, and PCP port mapping when offered by the local router. | P2 |
 | FR-19 | Agents use relay fallback from the first packet when direct connectivity is unavailable and upgrade to direct connectivity when a working path is found. | P2 |
 | FR-20 | Agents handle network/address changes by updating connectivity and reselecting paths. | P2 |
-| FR-21 | `zerohub netcheck` reports the connectivity information needed to diagnose traversal and relay use. | P2 |
+| FR-21 | `zedhub netcheck` reports the connectivity information needed to diagnose traversal and relay use. | P2 |
 | FR-22 | A secure-path failure never triggers plaintext or unauthenticated forwarding; the connection fails closed. | P1 onward |
 
 See [agent](../ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [traversal](../ARCHITECTURE/05-NAT-TRAVERSAL.md), and [disco messages](../PROTOCOL/02-DISCO-MESSAGES.md).
@@ -48,7 +48,7 @@ See [agent](../ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../ARCHITECTURE
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-23 | `zerohub-relay` forwards already-encrypted WireGuard packets by destination node key over TLS on TCP 443 and over UDP. | P2 |
+| FR-23 | `zedhub-relay` forwards already-encrypted WireGuard packets by destination node key over TLS on TCP 443 and over UDP. | P2 |
 | FR-24 | Relay use requires a valid controller-signed relay token; unauthenticated or expired-token access is rejected. | P2 |
 | FR-25 | The controller distributes a relay map and agents select a home relay using measured latency. | P2 |
 | FR-26 | Relay forwarding cannot decrypt user traffic; the controller is not a user-traffic forwarding path. | P2 |

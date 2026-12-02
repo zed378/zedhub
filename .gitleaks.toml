@@ -1,22 +1,22 @@
-title = "Zerohub secret scanning"
+title = "Zedhub secret scanning"
 
 [extend]
 useDefault = true
 
 [[rules]]
-id = "zerohub-private-key-block"
+id = "zedhub-private-key-block"
 description = "Private key PEM block"
 regex = '''-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----'''
 keywords = ["PRIVATE KEY"]
 
 [[rules]]
-id = "zerohub-wireguard-key"
+id = "zedhub-wireguard-key"
 description = "WireGuard key assignment"
 regex = '''(?i)(?:private[_-]?key|node[_-]?key|machine[_-]?key|disco[_-]?key)\s*[:=]\s*["']?[A-Za-z0-9+/]{43}=["']?'''
 keywords = ["private", "node", "machine", "disco"]
 
 [[rules]]
-id = "zerohub-preauth-key"
+id = "zedhub-preauth-key"
 description = "Pre-authentication credential assignment"
 regex = '''(?i)(?:pre[_-]?auth[_-]?key|api[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?'''
 keywords = ["pre", "api"]
@@ -24,13 +24,13 @@ keywords = ["pre", "api"]
 
 # P0-03 / AB-21: cover login credentials and session material as well as keys.
 [[rules]]
-id = "zerohub-session-credential"
+id = "zedhub-session-credential"
 description = "Password, session cookie, or TOTP secret assignment"
 regex = '''(?i)\b(?:password|passwd|session[_-]?cookie|cookie|totp[_-]?secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?'''
 keywords = ["password", "passwd", "cookie", "totp"]
 
 [[rules]]
-id = "zerohub-bearer-credential"
+id = "zedhub-bearer-credential"
 description = "Bearer authorization credential"
 # 20+ characters: shorter runs match prose such as "bearer credentials." (P0-03).
 regex = '''(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}'''

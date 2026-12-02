@@ -2,11 +2,11 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document identifies what Zerohub must protect, which components are trusted for which decisions, and where untrusted input crosses a boundary. It is design intent, not evidence of an implemented control. Read it with the [actor catalog](01-THREAT-ACTORS.md), [abuse cases](02-ATTACK-SURFACE-AND-SCENARIOS.md), and [security controls](05-SECURITY-CONTROLS-BASELINE.md).
+This document identifies what Zedhub must protect, which components are trusted for which decisions, and where untrusted input crosses a boundary. It is design intent, not evidence of an implemented control. Read it with the [actor catalog](01-THREAT-ACTORS.md), [abuse cases](02-ATTACK-SURFACE-AND-SCENARIOS.md), and [security controls](05-SECURITY-CONTROLS-BASELINE.md).
 
 ## 1. Scope and deployment premise
 
-Zerohub is a self-hosted L3 mesh VPN using WireGuard for endpoint traffic.
+Zedhub is a self-hosted L3 mesh VPN using WireGuard for endpoint traffic.
 Member nodes initiate outbound connections and need no public IP or port forwarding.
 The controller and at least one relay must nevertheless be reachable by every node.
 The reference deployment places the controller behind Cloudflare Tunnel and the relay with STUN on its own public VPS (ADR-021, ADR-034). A controller on its own public address remains supported for operators who cannot accept Cloudflare as a trusted party.
@@ -22,7 +22,7 @@ Local applications and endpoint hosts can access traffic before encryption and a
 
 | Asset | Custodian / location | Required protection | Related abuse cases |
 |---|---|---|---|
-| Machine private key, Ed25519 | Generating node, managed by `zerohubd` | Never exported to controller or relay; protected from other local users | AB-02, AB-20, AB-21 |
+| Machine private key, Ed25519 | Generating node, managed by `zedhubd` | Never exported to controller or relay; protected from other local users | AB-02, AB-20, AB-21 |
 | Node private key, Curve25519 WireGuard | Generating node | Never exported; rotation and expiry enforced | AB-03, AB-13, AB-20 |
 | Disco private key, Curve25519 | Generating node | Never exported; used for authenticated, encrypted traversal probes | AB-06, AB-20, AB-21 |
 | Public machine, node, and disco keys | Node and controller; authorized peer distribution | Integrity, correct network and node binding; public does not mean unrestricted inventory access | AB-02, AB-06, AB-12 |
@@ -54,13 +54,13 @@ None of these exceptions permits storing a node private key at the controller.
  | apps / OS / users  |                           | browser / admin CLI   |
  |       | plaintext  |                           +-----------+-----------+
  |       v            |                                       | HTTPS
- | zerohubd <--- CLI  |--- outbound TLS 1.3 / gRPC ---> controller
+ | zedhubd <--- CLI  |--- outbound TLS 1.3 / gRPC ---> controller
  | keys, filter, DNS  |                           membership / policy / API
  +----+----------+----+                                       |
       |          |                                           v
       |          +--- relay transport ---> relay          database
       |                  WireGuard ciphertext
-      +----------- direct WireGuard ------------> peer zerohubd
+      +----------- direct WireGuard ------------> peer zedhubd
 
  build pipeline ---> signed release ---> updater verifies ---> endpoint
  controller <------ optional OIDC ------> configured identity provider
@@ -101,7 +101,7 @@ An authorized exit node or subnet router is an endpoint for routed traffic and c
 Approval and ACLs govern that trust; relay confidentiality must not be claimed for an exit operator.
 
 A compromised node host can expose that node's keys and endpoint plaintext.
-Zerohub does not promise to protect secrets from the host's root/Administrator.
+Zedhub does not promise to protect secrets from the host's root/Administrator.
 Authorization must still confine a compromised member's access to other nodes.
 
 ## 6. Failure and evidence requirements

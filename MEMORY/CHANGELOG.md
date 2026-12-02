@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This changelog summarizes significant recorded changes to Zerohub and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
+This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
 ## 2026-12-02 — Owner answers to Q-01 to Q-13
 

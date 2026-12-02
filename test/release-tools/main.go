@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/zerohub/zerohub/internal/release"
+	"github.com/zed378/zedhub/internal/release"
 )
 
 func main() {
@@ -71,7 +71,7 @@ func writeSBOM(args []string) {
 	if readErr != nil || closeErr != nil {
 		fatal("read module list: %v", errors.Join(readErr, closeErr))
 	}
-	sbom, err := release.GenerateSBOM("zerohub", *version, dependencies)
+	sbom, err := release.GenerateSBOM("zedhub", *version, dependencies)
 	if err != nil {
 		fatal("generate SBOM: %v", err)
 	}

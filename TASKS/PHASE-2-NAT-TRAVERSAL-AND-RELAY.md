@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02; no implementation is complete.
 
-This phase plans outbound NAT traversal, authenticated discovery, self-hosted relay forwarding, path selection, network-change recovery, router-assisted mapping, and `zerohub netcheck`. Direct paths carry WireGuard ciphertext between peers; relays forward ciphertext they cannot decrypt. Member nodes need no public IP, but the controller and at least one relay must be reachable by every node. Q-01 and Q-03 retain the deployment and relay-host decisions.
+This phase plans outbound NAT traversal, authenticated discovery, self-hosted relay forwarding, path selection, network-change recovery, router-assisted mapping, and `zedhub netcheck`. Direct paths carry WireGuard ciphertext between peers; relays forward ciphertext they cannot decrypt. Member nodes need no public IP, but the controller and at least one relay must be reachable by every node. Q-01 and Q-03 retain the deployment and relay-host decisions.
 
 ## Entry, card conventions, and exit
 
@@ -76,7 +76,7 @@ P3 starts only after all cards and the P2 exit criteria pass. An unmet traversal
 
 **Goal** — forward already encrypted WireGuard packets by destination node key over TCP/TLS on port 443 and over UDP.
 
-**DoD** — `zerohub-relay` validates relay authorization before forwarding on either transport. The approved protocol defines framing, association of a connection/datagram with authenticated identity, keepalive, destination lookup, and bounded resource use. Oversized frames, invalid destinations, stalled clients, queue overflow, and disconnects have tested handling. UDP is not an unauthenticated bypass of TCP/TLS. Relay has no WireGuard private key or user-plaintext interface. TCP/TLS and UDP parsers have size limits and fuzz targets. Co-hosting controller and relay on port 443 follows the approved deployment specification; unresolved listener/routing details block that topology rather than creating an undocumented public port.
+**DoD** — `zedhub-relay` validates relay authorization before forwarding on either transport. The approved protocol defines framing, association of a connection/datagram with authenticated identity, keepalive, destination lookup, and bounded resource use. Oversized frames, invalid destinations, stalled clients, queue overflow, and disconnects have tested handling. UDP is not an unauthenticated bypass of TCP/TLS. Relay has no WireGuard private key or user-plaintext interface. TCP/TLS and UDP parsers have size limits and fuzz targets. Co-hosting controller and relay on port 443 follows the approved deployment specification; unresolved listener/routing details block that topology rather than creating an undocumented public port.
 
 **Abuse cases tested** — AB-08 for unauthenticated use, quota/rate enforcement, and expired authorization; AB-09 for metadata exposure review; AB-10 for no plaintext fallback.
 
@@ -124,7 +124,7 @@ P3 starts only after all cards and the P2 exit criteria pass. An unmet traversal
 
 **Size:** M (estimate) · **Depends on:** P2-01, P2-06, P2-07, P2-09 · **References:** [Agent](../docs/ARCHITECTURE/03-AGENT.md), [NAT traversal](../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [Logs, metrics, and alerts](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md) · **Specification required:** Yes — local diagnostic contract and network probes · **Surface:** cli, agent
 
-**Goal** — expose observed connectivity and path information through `zerohub netcheck`, status, and ping.
+**Goal** — expose observed connectivity and path information through `zedhub netcheck`, status, and ping.
 
 **DoD** — netcheck reports tested UDP/STUN reachability, relay latency, and mapping observations without claiming that observations prove every NAT behavior. Ping distinguishes direct and relayed delivery using actual state. Diagnostic probes are bounded, authorized through the restricted local socket, and limited to the specified targets. Failures identify missing reachability without exposing keys or tokens. Controller/relay metadata visibility is documented plainly; no claim of anonymity or traffic-analysis prevention is made. General P4 metrics/alert deployment is not pulled forward.
 

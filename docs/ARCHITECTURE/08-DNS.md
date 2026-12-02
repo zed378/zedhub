@@ -6,7 +6,7 @@ This document specifies the agent's internal name resolution boundary and its re
 
 ## Resolver role
 
-`zerohubd` runs a local DNS resolver. It resolves internal names of the form `<node>.<network>.<base-domain>` and forwards everything else to the host's previous resolver.
+`zedhubd` runs a local DNS resolver. It resolves internal names of the form `<node>.<network>.<base-domain>` and forwards everything else to the host's previous resolver.
 
 The base domain is configurable. Its default is `zh.internal` (initial value). Network administrators may configure split DNS routes.
 
@@ -18,7 +18,7 @@ This resolver does not introduce a third-party SaaS dependency. Operators remain
 Host application
       |
       v
-Local resolver in zerohubd
+Local resolver in zedhubd
       |
       +-- internal name -> authorized network naming information
       |
@@ -65,7 +65,7 @@ DNS traffic that leaves the overlay follows the security properties of its selec
 | Event | Required boundary | Unresolved detail |
 |---|---|---|
 | Agent activates | Install local resolution consistent with network configuration | Platform integration and conflict handling: PG-17 |
-| Agent stops or `zerohub down` is requested | Account for the previous host resolver configuration | Restore ownership and crash recovery: PG-17 |
+| Agent stops or `zedhub down` is requested | Account for the previous host resolver configuration | Restore ownership and crash recovery: PG-17 |
 | Host changes networks | Account for changed upstream resolver information | Refresh and loop prevention: PG-17 |
 | Node loses controller connectivity | Apply the stale-state contract | Cache validity: PG-17 and SG-01 |
 | Node loses authorization | DNS must not independently preserve forbidden peer visibility | Removal and cache invalidation: PG-17 |

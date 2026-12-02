@@ -2,11 +2,11 @@
 
 **Status:** Specified — needs owner decision.
 
-This document specifies the scope and security behavior of the Zerohub web console embedded in the controller. It provides administrators with a browser interface to the management REST API while keeping the API as the shared contract for every administrative capability.
+This document specifies the scope and security behavior of the Zedhub web console embedded in the controller. It provides administrators with a browser interface to the management REST API while keeping the API as the shared contract for every administrative capability.
 
 ## Delivery and technology
 
-The console is a static single-page application embedded in **zerohub-controller** and served from the controller's origin. The proposed implementation is SvelteKit with its static adapter and strict TypeScript, embedded using Go embed; ADR-018 remains Proposed pending Q-07. The alternative recorded in ADR-018 is React.
+The console is a static single-page application embedded in **zedhub-controller** and served from the controller's origin. The proposed implementation is SvelteKit with its static adapter and strict TypeScript, embedded using Go embed; ADR-018 remains Proposed pending Q-07. The alternative recorded in ADR-018 is React.
 
 The console uses the controller's REST API under **/api/v1**. It does not connect directly to the database, relay, or agent and does not have server-only administrative actions. Every console capability has a corresponding REST API operation.
 

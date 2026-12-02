@@ -11,8 +11,8 @@ func TestRunVersion(t *testing.T) {
 	if code := run([]string{"--version"}, &out); code != 0 {
 		t.Fatalf("run returned exit code %d", code)
 	}
-	if got := out.String(); !strings.Contains(got, "zerohubd") || !strings.Contains(got, "version") {
-		t.Fatalf("version output = %q, want zerohubd version", got)
+	if got := out.String(); !strings.Contains(got, "zedhubd") || !strings.Contains(got, "version") {
+		t.Fatalf("version output = %q, want zedhubd version", got)
 	}
 }
 
@@ -21,8 +21,8 @@ func TestRunLegacyVersionFlag(t *testing.T) {
 	if code := run([]string{"-version"}, &out); code != 0 {
 		t.Fatalf("run returned exit code %d", code)
 	}
-	if got := out.String(); !strings.Contains(got, "zerohubd") || !strings.Contains(got, "version") {
-		t.Fatalf("version output = %q, want zerohubd version", got)
+	if got := out.String(); !strings.Contains(got, "zedhubd") || !strings.Contains(got, "version") {
+		t.Fatalf("version output = %q, want zedhubd version", got)
 	}
 }
 

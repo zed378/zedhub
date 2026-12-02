@@ -2,7 +2,7 @@
 
 **Status:** Ready for implementation review except for the PG-24 open items listed below
 
-This document specifies the Linux network-namespace and nftables lab required to test Zerohub traversal and relay behavior from the 2026-12-02 baseline. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; this document records that construction and the remaining PG-24 review items. No lab scripts currently exist. Member nodes need no public IP, while the controller and at least one relay must remain reachable from every simulated member network.
+This document specifies the Linux network-namespace and nftables lab required to test Zedhub traversal and relay behavior from the 2026-12-02 baseline. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; this document records that construction and the remaining PG-24 review items. No lab scripts currently exist. Member nodes need no public IP, while the controller and at least one relay must remain reachable from every simulated member network.
 
 ## References
 
@@ -56,7 +56,7 @@ without demonstrating endpoint-dependent mapping.
 
 ### Calibration procedure and assertions (ADR-027)
 
-Before any Zerohub test, open one fixed internal UDP socket and send probes to
+Before any Zedhub test, open one fixed internal UDP socket and send probes to
 several controlled remote IP/port tuples. Record the translated public IP and
 port at each receiver. The three cone profiles must keep the same translated
 mapping as the remote tuple changes; the symmetric profile must produce a
@@ -108,7 +108,7 @@ before the P2 matrix is accepted.
 
 1. Allocate run-scoped namespace, interface and rule identifiers.
 2. Validate topology isolation and reachable controller/relay endpoints.
-3. Calibrate mapping and filtering independently of Zerohub.
+3. Calibrate mapping and filtering independently of Zedhub.
 4. Generate synthetic keys and enroll test members through the normal control path.
 5. Observe relay availability from the first packet and authenticated candidate probes.
 6. Exchange synthetic traffic and record direct or relay path selection.
@@ -117,7 +117,7 @@ before the P2 matrix is accepted.
 
 Raw UDP tests validate the lab's intended permitted paths; they do not
 assert unsolicited inbound UDP works through every NAT. P0 does not require
-Zerohub hole punching or relay implementation ahead of their phases.
+Zedhub hole punching or relay implementation ahead of their phases.
 
 ## Failure and abuse scenarios
 

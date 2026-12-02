@@ -12,14 +12,14 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("zerohub-relay", flag.ContinueOnError)
+	flags := flag.NewFlagSet("zedhub-relay", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	version := flags.Bool("version", false, "print version and exit")
 	var help bool
 	flags.BoolVar(&help, "help", false, "print help and exit")
 	flags.BoolVar(&help, "h", false, "print help and exit")
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(flags.Output(), "Usage: zerohub-relay [--version] [--help]")
+		_, _ = fmt.Fprintln(flags.Output(), "Usage: zedhub-relay [--version] [--help]")
 		_, _ = fmt.Fprintln(flags.Output(), "P0-01 scaffold; relay services are not implemented.")
 		flags.PrintDefaults()
 	}
@@ -28,11 +28,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if flags.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "zerohub-relay: unexpected positional arguments")
+		_, _ = fmt.Fprintln(stderr, "zedhub-relay: unexpected positional arguments")
 		return 2
 	}
 	if *version && !help {
-		if _, err := fmt.Fprintln(stdout, "zerohub-relay dev"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "zedhub-relay dev"); err != nil {
 			return 1
 		}
 		return 0

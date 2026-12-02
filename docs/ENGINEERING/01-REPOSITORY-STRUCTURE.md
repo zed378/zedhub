@@ -2,17 +2,17 @@
 
 **Status:** Specified
 
-This document defines the target placement of Zerohub source, deployment assets, tests, specifications, execution plans, and historical records. The baseline date is 2026-12-02. The tree below is planned, not evidence that code, tooling, or deployment directories exist.
+This document defines the target placement of Zedhub source, deployment assets, tests, specifications, execution plans, and historical records. The baseline date is 2026-12-02. The tree below is planned, not evidence that code, tooling, or deployment directories exist.
 
 ## Target tree
 
 ```text
-zerohub/
+zedhub/
   cmd/
-    zerohub-controller/
-    zerohub-relay/
-    zerohubd/
-    zerohub/
+    zedhub-controller/
+    zedhub-relay/
+    zedhubd/
+    zedhub/
   internal/
   pkg/
   proto/
@@ -32,10 +32,10 @@ One Go module covers the Go components (ADR-001). Its pinned toolchain and depen
 
 | Path | Responsibility | Boundary |
 |---|---|---|
-| `cmd/zerohub-controller` | Controller executable wiring, including admin subcommands | Domain behavior belongs in implementation packages. |
-| `cmd/zerohub-relay` | Relay executable wiring | Relay forwarding never gains access to traffic plaintext. |
-| `cmd/zerohubd` | Agent executable wiring | Owns privileged agent lifecycle through platform adapters. |
-| `cmd/zerohub` | Local CLI wiring | Talks to the daemon over the restricted local socket. |
+| `cmd/zedhub-controller` | Controller executable wiring, including admin subcommands | Domain behavior belongs in implementation packages. |
+| `cmd/zedhub-relay` | Relay executable wiring | Relay forwarding never gains access to traffic plaintext. |
+| `cmd/zedhubd` | Agent executable wiring | Owns privileged agent lifecycle through platform adapters. |
+| `cmd/zedhub` | Local CLI wiring | Talks to the daemon over the restricted local socket. |
 | `internal/` | Private implementation packages | Keep coordination, packet handling, policy, and persistence responsibilities explicit. |
 | `pkg/` | Deliberately public reusable packages | Add only with an explicit supported public contract. |
 | `proto/` | Versioned control protocol schemas | Contract lint, generation, and breaking checks apply. |

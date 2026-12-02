@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02; Proposed decisions require owner confirmation.
 
-This log records Zerohub's baseline architectural choices, why they were made, the alternatives considered, and their costs. Acceptance is acceptance of the specification, not a claim of implementation, measurement, or security validation.
+This log records Zedhub's baseline architectural choices, why they were made, the alternatives considered, and their costs. Acceptance is acceptance of the specification, not a claim of implementation, measurement, or security validation.
 
 ## Format
 
@@ -62,7 +62,7 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 | Task | (baseline) |
 | Decision maker | Product owner |
 
-**Context** — Zerohub needs encrypted device connectivity without designing a new traffic-encryption protocol or an Ethernet broadcast domain.
+**Context** — Zedhub needs encrypted device connectivity without designing a new traffic-encryption protocol or an Ethernet broadcast domain.
 
 **Decision** — Use IP routing over point-to-point WireGuard tunnels per peer pair. Use `wireguard-go` userspace by default and Linux kernel WireGuard when available. L2 bridging is outside the baseline and requires a later ADR to revisit.
 
@@ -166,7 +166,7 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 
 **Context** — Some node pairs cannot establish a direct UDP path and still need encrypted connectivity.
 
-**Decision** — `zerohub-relay` forwards already encrypted WireGuard packets addressed by destination node key over TLS on TCP port 443 and over UDP. It cannot decrypt user traffic. The controller distributes a relay map; agents choose a home relay using measured latency. Relays verify controller-signed relay tokens so only controller-authenticated nodes can use them.
+**Decision** — `zedhub-relay` forwards already encrypted WireGuard packets addressed by destination node key over TLS on TCP port 443 and over UDP. It cannot decrypt user traffic. The controller distributes a relay map; agents choose a home relay using measured latency. Relays verify controller-signed relay tokens so only controller-authenticated nodes can use them.
 
 **Alternatives considered** — TURN adds a heavier media-oriented protocol. Routing through the controller couples the control and data planes.
 
@@ -368,11 +368,11 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 | Task | (baseline) |
 | Decision maker | Product owner |
 
-**Context** — Zerohub needs a clear implementation provenance and dependency-license record without inheriting another VPN's protocol or source design.
+**Context** — Zedhub needs a clear implementation provenance and dependency-license record without inheriting another VPN's protocol or source design.
 
-**Decision** — Use other VPN projects as prior art only. Do not copy their source code. Zerohub is wire-incompatible with them. Third-party libraries such as `wireguard-go`, Wintun, `grpc-go`, and `pion/stun` are allowed under their licenses and must be tracked in an SBOM. Zerohub's own license remains Q-08.
+**Decision** — Use other VPN projects as prior art only. Do not copy their source code. Zedhub is wire-incompatible with them. Third-party libraries such as `wireguard-go`, Wintun, `grpc-go`, and `pion/stun` are allowed under their licenses and must be tracked in an SBOM. Zedhub's own license remains Q-08.
 
-**Alternatives considered** — Copying code from other VPN projects is outside the baseline; changing that scope requires a Product owner-approved ADR. No license for Zerohub is selected here.
+**Alternatives considered** — Copying code from other VPN projects is outside the baseline; changing that scope requires a Product owner-approved ADR. No license for Zedhub is selected here.
 
 **Consequences** — Library provenance and licensing need explicit tracking. The team owns its control, disco, and relay protocol implementation and validation. No distribution permission or chosen project license may be inferred from the specification.
 
@@ -387,7 +387,7 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 
 **Context** — Member nodes need no public IP, but the controller and at least one relay must be reachable from every node. The owner prefers not to expose the controller host directly. The relay also answers STUN, and STUN must see each node's real UDP source address; most reverse tunnels hide it and do not carry UDP.
 
-**Decision** — The reference deployment runs `zerohub-controller` behind a Cloudflare Tunnel, reachable only over HTTPS and gRPC on 443. `zerohub-relay` with STUN runs alone on a small VPS with a public IP, with its own TLS certificate. Zerohub itself does not depend on Cloudflare: a controller with a public address remains a supported topology, and nothing in the product calls a Cloudflare API.
+**Decision** — The reference deployment runs `zedhub-controller` behind a Cloudflare Tunnel, reachable only over HTTPS and gRPC on 443. `zedhub-relay` with STUN runs alone on a small VPS with a public IP, with its own TLS certificate. Zedhub itself does not depend on Cloudflare: a controller with a public address remains a supported topology, and nothing in the product calls a Cloudflare API.
 
 **Alternatives considered** — *Controller and relay both on one public VPS*: the simplest topology and the original reference, but exposes the controller host directly. *Relay behind the tunnel as well*: no public host at all, but STUN fails, so nearly every connection falls back to relay over TCP. *A self-hosted tunnel (frp, rathole, SSH -R) to an own VPS*: no third party, but more to operate. *A tunnel that forwards UDP with source addresses intact*: would also allow the relay behind it, but is less common and harder to verify.
 
@@ -402,13 +402,13 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 | Task | Q-08 |
 | Decision maker | Product owner |
 
-**Context** — Zerohub's own license was open (ADR-020). It decides who may use, modify and ship Zerohub, and it constrains which dependencies are acceptable.
+**Context** — Zedhub's own license was open (ADR-020). It decides who may use, modify and ship Zedhub, and it constrains which dependencies are acceptable.
 
-**Decision** — Zerohub is licensed under Apache-2.0. Every source file carries the license header chosen in P0, and the repository gets a `LICENSE` file before the first public release.
+**Decision** — Zedhub is licensed under Apache-2.0. Every source file carries the license header chosen in P0, and the repository gets a `LICENSE` file before the first public release.
 
-**Alternatives considered** — *Proprietary, internal only*: keeps full control, but rules out outside use and contribution. *MPL-2.0*: file-level copyleft keeps changes to Zerohub's files open, at the cost of a less familiar license for adopters. *AGPL-3.0*: forces anyone running a modified controller as a service to publish changes, which deters some adopters.
+**Alternatives considered** — *Proprietary, internal only*: keeps full control, but rules out outside use and contribution. *MPL-2.0*: file-level copyleft keeps changes to Zedhub's files open, at the cost of a less familiar license for adopters. *AGPL-3.0*: forces anyone running a modified controller as a service to publish changes, which deters some adopters.
 
-**Consequences** — Anyone may use and ship Zerohub, including inside closed products, with an explicit patent grant. Modifications need not be shared. Dependencies must be compatible with distribution under Apache-2.0; GPL-only dependencies cannot be linked into the binaries. The SBOM and dependency check enforce this.
+**Consequences** — Anyone may use and ship Zedhub, including inside closed products, with an explicit patent grant. Modifications need not be shared. Dependencies must be compatible with distribution under Apache-2.0; GPL-only dependencies cannot be linked into the binaries. The SBOM and dependency check enforce this.
 
 ## ADR-023 — Release signing: Sigstore cosign keyless
 
@@ -613,3 +613,19 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 **Alternatives considered** — *Untrusted edge for agents*: an inner encrypted channel (for example a Noise pattern) with the controller key pinned in each agent; console still trusted to Cloudflare; large P1 protocol scope. *Untrusted edge for everything*: inner channel plus a signed local console bundle with a loopback gateway; the largest scope and a new component.
 
 **Consequences** — Smallest P1 scope. Anyone controlling the Cloudflare account or edge can read pre-auth keys and console credentials and could tamper with netmaps; the threat model must state this, and operators who cannot accept it must run the controller on its own public address (still supported). Private keys and user traffic are unaffected. Revisit if the deployment or threat model changes.
+
+## ADR-041 — Project renamed from Zerohub to Zedhub
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | Repository-wide |
+| Decision maker | Product owner |
+
+**Context** — The product owner changed the project name.
+
+**Decision** — The project is named **Zedhub**. Binaries become `zedhubd`, `zedhub-controller`, `zedhub-relay` and `zedhub`. The Go module path becomes `github.com/zed378/zedhub` and the GitHub repository is renamed to `zed378/zedhub`. The lab namespace prefix `zhlab-` is unchanged.
+
+**Consequences** — A mechanical rename across code, documents and scripts, including the protobuf package (`zerohub.control.v1` becomes `zedhub.control.v1`, file `proto/zedhub/control/v1/control.proto`). `buf breaking` against the pre-rename schema reports that change; it is accepted once because no protocol version has been released (hard rule 16 applies from the first release), and the compatibility baseline restarts at the rename commit. Git history, `MEMORY/records/` and `MEMORY/CHANGELOG.md` entries dated before the rename keep the old name as historical evidence. Identifiers that embed the name (binaries, scanner rule IDs, temporary-directory prefixes) change with it. The local working-directory name is outside the repository and is changed by the owner.
+

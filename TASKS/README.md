@@ -2,7 +2,7 @@
 
 **Status:** Specified. Baseline: 2026-12-02.
 
-This directory defines what Zerohub work will be done, in which order, and how completion will be checked. The [document map](../docs/README.md) indexes what must be true; the [memory guide](../MEMORY/README.md) defines how completed work and decisions are recorded. The baseline is a specification only; no target implementation or phase completion is claimed.
+This directory defines what Zedhub work will be done, in which order, and how completion will be checked. The [document map](../docs/README.md) indexes what must be true; the [memory guide](../MEMORY/README.md) defines how completed work and decisions are recorded. The baseline is a specification only; no target implementation or phase completion is claimed.
 
 ## Start here
 

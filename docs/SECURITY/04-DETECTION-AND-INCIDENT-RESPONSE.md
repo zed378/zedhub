@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document defines detection objectives and response playbooks for security events in Zerohub. It complements the [abuse catalog](02-ATTACK-SURFACE-AND-SCENARIOS.md), [asset model](00-ASSETS-AND-TRUST-BOUNDARIES.md), and [key-management specification](03-KEY-MANAGEMENT.md). It does not claim that telemetry, alerting, or response automation has been implemented.
+This document defines detection objectives and response playbooks for security events in Zedhub. It complements the [abuse catalog](02-ATTACK-SURFACE-AND-SCENARIOS.md), [asset model](00-ASSETS-AND-TRUST-BOUNDARIES.md), and [key-management specification](03-KEY-MANAGEMENT.md). It does not claim that telemetry, alerting, or response automation has been implemented.
 
 ## 1. Evidence and handling rules
 

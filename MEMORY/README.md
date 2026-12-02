@@ -6,7 +6,7 @@ This directory records completed work and the reasons behind it. The target spec
 
 ## Starting state
 
-Zerohub has no target implementation at the specification baseline.
+Zedhub has no target implementation at the specification baseline.
 An accepted specification decision is a design commitment, not evidence that code exists.
 A document record must distinguish drafted material from implemented or tested behavior.
 The [baseline record](records/2026-12-02-DOC-baseline-specification.md) describes this documentation change and its limits.

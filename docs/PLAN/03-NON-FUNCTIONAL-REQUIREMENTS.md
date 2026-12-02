@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision.
 
-This document defines the quality, security, reliability, and measurement obligations of Zerohub. Performance quantities are targets awaiting the deployment profile in Q-02, not measured capabilities. The baseline dated 2026-12-02 supplies no benchmark results and assigns no unsupported numerical thresholds.
+This document defines the quality, security, reliability, and measurement obligations of Zedhub. Performance quantities are targets awaiting the deployment profile in Q-02, not measured capabilities. The baseline dated 2026-12-02 supplies no benchmark results and assigns no unsupported numerical thresholds.
 
 ## Target interpretation
 

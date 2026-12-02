@@ -1,4 +1,4 @@
-# Zerohub
+# Zedhub
 
 A self-hosted mesh VPN. Devices behind NAT, CGNAT, home routers, or mobile hotspots join a private network without port forwarding and without a public IP address. Traffic between devices is end-to-end encrypted with WireGuard and goes directly from device to device when NAT traversal succeeds. When it fails, the traffic goes through a relay you host, which forwards ciphertext it cannot read.
 
@@ -16,12 +16,12 @@ A self-hosted mesh VPN. Devices behind NAT, CGNAT, home routers, or mobile hotsp
 
 ## The rendezvous point
 
-Member devices need no public IP. The controller and at least one relay do need to be reachable from every device, because that is where devices find each other. The reference deployment (ADR-021) puts the controller behind a Cloudflare Tunnel, so its host has no open inbound port, and runs the relay with STUN on its own small VPS, because STUN must see real UDP source addresses. A controller with its own public address also works; Zerohub does not depend on Cloudflare.
+Member devices need no public IP. The controller and at least one relay do need to be reachable from every device, because that is where devices find each other. The reference deployment (ADR-021) puts the controller behind a Cloudflare Tunnel, so its host has no open inbound port, and runs the relay with STUN on its own small VPS, because STUN must see real UDP source addresses. A controller with its own public address also works; Zedhub does not depend on Cloudflare.
 
 ```text
        laptop (home NAT)                      server (office, CGNAT)
    +---------------------+                 +---------------------+
-   | zerohubd            |                 | zerohubd            |
+   | zedhubd            |                 | zedhubd            |
    | private keys stay   |                 | private keys stay   |
    | here                |                 | here                |
    +----+-----------+----+                 +----+-----------+----+
@@ -32,9 +32,9 @@ Member devices need no public IP. The controller and at least one relay do need 
         v (control: keys, policy, peer list)               v
    +---------------------------------------------------------------+
    |  VPS with a reachable address (self-hosted)                   |
-   |  zerohub-controller   networks, nodes, public keys, policy,   |
+   |  zedhub-controller   networks, nodes, public keys, policy,   |
    |                       netmap stream, REST API, web console    |
-   |  zerohub-relay        STUN + forwarding of WireGuard          |
+   |  zedhub-relay        STUN + forwarding of WireGuard          |
    |                       ciphertext when no direct path exists   |
    +---------------------------------------------------------------+
 ```
@@ -42,7 +42,7 @@ Member devices need no public IP. The controller and at least one relay do need 
 ## How a device joins
 
 1. An administrator creates a pre-auth key in the console or API, or the user signs in interactively through the controller's login page.
-2. `zerohub up` starts the agent, which generates its keys locally and connects outbound to the controller over TLS on port 443.
+2. `zedhub up` starts the agent, which generates its keys locally and connects outbound to the controller over TLS on port 443.
 3. The agent proves its identity by signing a server challenge with its machine key. If the network requires approval, the device waits as `pending` until an administrator approves it.
 4. The controller assigns stable addresses and streams the **netmap**: the peers this device may reach, their public keys, their endpoint candidates, and the inbound packet filter.
 5. The agent configures WireGuard, starts on the relay path immediately, and upgrades to a direct path when a probe succeeds.
@@ -53,11 +53,11 @@ If the controller goes down, established tunnels keep working with the last netm
 
 | Component | Binary | Runs on | Role |
 |---|---|---|---|
-| Controller | `zerohub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
-| Relay | `zerohub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
-| Agent | `zerohubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
-| CLI | `zerohub` | Same hosts as the agent | `up`, `down`, `status`, `ping <peer>`, `netcheck` through a local socket restricted to administrators |
-| Admin CLI | `zerohub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
+| Controller | `zedhub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
+| Relay | `zedhub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
+| Agent | `zedhubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
+| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <peer>`, `netcheck` through a local socket restricted to administrators |
+| Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
 Everything is written in Go, shipped as static binaries and container images, and deployed with Docker Compose or systemd. The reasons for these choices are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md) (ADR-001 to ADR-020).

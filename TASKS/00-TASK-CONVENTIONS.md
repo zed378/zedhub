@@ -2,7 +2,7 @@
 
 **Status:** Specified. Baseline: 2026-12-02.
 
-This document defines how Zerohub tasks are identified, made ready, reviewed and closed. It applies to every implementation phase and preserves the separation between the target specification, planned work and completed-work records. The [task index](README.md) lists phase files; [Backlog](BACKLOG.md) records unresolved decisions.
+This document defines how Zedhub tasks are identified, made ready, reviewed and closed. It applies to every implementation phase and preserves the separation between the target specification, planned work and completed-work records. The [task index](README.md) lists phase files; [Backlog](BACKLOG.md) records unresolved decisions.
 
 ## Task identifiers
 
@@ -86,9 +86,9 @@ Follow it with Goal, DoD and Abuse cases tested. Include Status explicitly when 
 | Surface | Scope |
 |---|---|
 | controller | Coordination, management service and controller administration |
-| agent | zerohubd, interface integration, packet filter and local DNS |
-| relay | zerohub-relay forwarding and STUN |
-| cli | zerohub commands and local-agent interaction |
+| agent | zedhubd, interface integration, packet filter and local DNS |
+| relay | zedhub-relay forwarding and STUN |
+| cli | zedhub commands and local-agent interaction |
 | console | Embedded administrative web interface |
 | protocol | Control, netmap, disco and relay contracts |
 | db | Repository interfaces, schemas, migrations and transactions |

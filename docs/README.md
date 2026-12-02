@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This index maps the Zerohub baseline specification by subject. `docs/` describes what must be true; [`../TASKS/README.md`](../TASKS/README.md) describes the order and completion of work; [`../MEMORY/README.md`](../MEMORY/README.md) records what was decided and done.
+This index maps the Zedhub baseline specification by subject. `docs/` describes what must be true; [`../TASKS/README.md`](../TASKS/README.md) describes the order and completion of work; [`../MEMORY/README.md`](../MEMORY/README.md) records what was decided and done.
 
 ## Project entry points
 

@@ -40,7 +40,7 @@ result (reply/drop). Each local address is the same socket throughout the run.
 Mismatch emits the actual observation before a nonzero exit; invalid input,
 cancellation, transport and evidence-output errors also fail. Echo prints only
 readiness; its replies contain the observed source endpoint and synthetic tag.
-The packet format is lab-local JSON, not a Zerohub product protocol.
+The packet format is lab-local JSON, not a Zedhub product protocol.
 Reads and writes have deadlines; cancellation is checked at most every 100ms
 (initial polling value) between reads. Echo stops at duration or cancellation;
 the runner must still terminate/reap its own processes on exit/signals.

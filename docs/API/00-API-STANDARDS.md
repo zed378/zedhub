@@ -2,11 +2,11 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document defines the shared conventions for Zerohub's management REST API. It is the contract for the embedded console and other API clients; resource behavior is specified in [the management API](./01-MANAGEMENT-API.md).
+This document defines the shared conventions for Zedhub's management REST API. It is the contract for the embedded console and other API clients; resource behavior is specified in [the management API](./01-MANAGEMENT-API.md).
 
 ## Scope and transport
 
-The management API is served by **zerohub-controller** under **/api/v1**. Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
+The management API is served by **zedhub-controller** under **/api/v1**. Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
 
 The REST API is separate from the agent control protocol. Agents use gRPC over TLS 1.3 on port 443 for node authentication and netmap streaming; REST conventions do not redefine that protocol. See [the control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 

@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document defines the feature-specification structure for the Zerohub baseline dated 2026-12-02. Authors use the sections below to connect a planned change to product intent, protocol/data-plane behavior, security boundaries and testable completion. A feature specification describes a target contract and never implies that the feature is implemented.
+This document defines the feature-specification structure for the Zedhub baseline dated 2026-12-02. Authors use the sections below to connect a planned change to product intent, protocol/data-plane behavior, security boundaries and testable completion. A feature specification describes a target contract and never implies that the feature is implemented.
 
 ## Use and placement
 
@@ -64,7 +64,7 @@ State encrypted packet flow, peer public-key mapping, IP routing, AllowedIPs and
 
 ## 11 — Agent and local host integration
 
-Describe `zerohubd` ownership of interfaces, keys, routes, DNS and local privileged operations. Specify local socket permissions, `zerohub` command effects, cleanup, cancellation and platform behavior. Use [agent architecture](../ARCHITECTURE/03-AGENT.md). Restrict the socket to root/Administrators and an explicitly configured operator group; unresolved updater/platform details are PG-15.
+Describe `zedhubd` ownership of interfaces, keys, routes, DNS and local privileged operations. Specify local socket permissions, `zedhub` command effects, cleanup, cancellation and platform behavior. Use [agent architecture](../ARCHITECTURE/03-AGENT.md). Restrict the socket to root/Administrators and an explicitly configured operator group; unresolved updater/platform details are PG-15.
 
 ## 12 — NAT traversal, roaming and path selection
 

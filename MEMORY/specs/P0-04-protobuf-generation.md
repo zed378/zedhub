@@ -9,14 +9,14 @@ This specification defines the P0 contract-tooling foundation for protobuf lint,
 | Field | Value |
 |---|---|
 | Task and phase | P0-04, Phase 0 Foundation; surfaces: protocol and infra. Depends on P0-02 and the P0 phase gate. |
-| Baseline and authoring date | Zerohub baseline 2026-12-02; authored 2026-12-02. |
+| Baseline and authoring date | Zedhub baseline 2026-12-02; authored 2026-12-02. |
 | Decision status | ADR-005 and ADR-006 govern transport and key roles. No new ADR is proposed. PG-08 and PG-09 remain open and block implementation of their detailed wire contracts. |
 | Traceability | FR-07, FR-08; NFR-21, NFR-23; AC-03; AB-04 (tooling preparation only). |
 | Review roles | Protocol implementation, security, and operator/tooling review. No named assignees. |
 
 ## 02 — Problem and intended outcome
 
-The control and netmap specifications require protobuf lint, generated code, and compatibility checks, but the repository has no accepted control schema or tooling contract. P0-04 establishes a repeatable Buf module and generator configuration and a minimal `zerohub.control.v1` envelope so later protocol work has a versioned baseline. Success is demonstrated by lint, generation and drift checks, and compatible/incompatible `buf breaking` fixtures under AC-03. No such result is claimed here.
+The control and netmap specifications require protobuf lint, generated code, and compatibility checks, but the repository has no accepted control schema or tooling contract. P0-04 establishes a repeatable Buf module and generator configuration and a minimal `zedhub.control.v1` envelope so later protocol work has a versioned baseline. Success is demonstrated by lint, generation and drift checks, and compatible/incompatible `buf breaking` fixtures under AC-03. No such result is claimed here.
 
 ## 03 — Scope, exclusions and dependencies
 
@@ -65,7 +65,7 @@ This is a build-time contract path only. It crosses no runtime trust boundary an
 
 ## 09 — Control protocol contract
 
-The new schema declares package `zerohub.control.v1` and a placeholder `ControlEnvelope` with major and minor version marker fields. Its `go_package` is `github.com/zerohub/zerohub/proto/gen/go/zerohub/control/v1;controlv1`, aligned with the module path `github.com/zerohub/zerohub` now set in `go.mod`. It defines no gRPC service, RPC, authentication transcript, challenge binding, session, enrollment exchange, or error contract. It does not implement TLS or transport behavior. Compatibility is checked at file level against an explicitly selected prior schema baseline; the initial baseline has no prior release, and subsequent checks must compare against the accepted baseline or release reference. Removed field numbers and names must not be reused. Exact Buf CLI version is provided by P0-02's pinned tools; the generator is pinned in `buf.gen.yaml`. PG-08 still owns service/message names, transcript/session binding, enrollment handoff, rotation, and negotiation. PG-09 still owns netmap schema and synchronization. SG-03 still owns runtime parser and resource bounds. See [control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) and [netmap](../../docs/PROTOCOL/01-NETMAP.md).
+The new schema declares package `zedhub.control.v1` and a placeholder `ControlEnvelope` with major and minor version marker fields. Its `go_package` is `github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1;controlv1`, aligned with the module path `github.com/zed378/zedhub` now set in `go.mod`. It defines no gRPC service, RPC, authentication transcript, challenge binding, session, enrollment exchange, or error contract. It does not implement TLS or transport behavior. Compatibility is checked at file level against an explicitly selected prior schema baseline; the initial baseline has no prior release, and subsequent checks must compare against the accepted baseline or release reference. Removed field numbers and names must not be reused. Exact Buf CLI version is provided by P0-02's pinned tools; the generator is pinned in `buf.gen.yaml`. PG-08 still owns service/message names, transcript/session binding, enrollment handoff, rotation, and negotiation. PG-09 still owns netmap schema and synchronization. SG-03 still owns runtime parser and resource bounds. See [control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) and [netmap](../../docs/PROTOCOL/01-NETMAP.md).
 
 ## 10 — Data plane and WireGuard
 
@@ -135,7 +135,7 @@ P0-04 validation will run pinned Buf lint and generation, verify generated outpu
 | Deployment/release | No runtime ports, certificates, release signing, or updater behavior changes. CI/release gates consume the protobuf checks under [CI/CD and release](../../docs/DEVOPS/01-CI-CD-AND-RELEASE.md). |
 | Operation | No runtime logs, metrics, alerts, backup, or incident behavior changes. Check output contains no secrets. |
 | Documentation | This feature specification and the four task-authorized schema/config files define the proposed P0 foundation. Shared plan/security intent is not changed. |
-| Open decisions | PG-08: control RPCs, challenge transcript, session binding, enrollment handoff, key rotation, and version negotiation before P1. PG-09: netmap schema, sequencing, resynchronization, commit-to-stream ordering, and atomic application before P1. SG-03: concrete runtime parser/message/resource budgets before affected parsers ship. Q-12: CI platform selection before CI integration. The `go.mod` module path is set to `github.com/zerohub/zerohub`, and the schema's `go_package` is aligned with it. |
+| Open decisions | PG-08: control RPCs, challenge transcript, session binding, enrollment handoff, key rotation, and version negotiation before P1. PG-09: netmap schema, sequencing, resynchronization, commit-to-stream ordering, and atomic application before P1. SG-03: concrete runtime parser/message/resource budgets before affected parsers ship. Q-12: CI platform selection before CI integration. The `go.mod` module path is set to `github.com/zed378/zedhub`, and the schema's `go_package` is aligned with it. |
 | Completion record | Upon actual completion, record commands and observed results in the task memory record and update task tracking as the task workflow requires. This specification is not completion evidence. |
 
 Before readiness review, validate relative links and ensure future check records distinguish configured behavior from executed evidence. No unresolved wire contract is silently selected here.

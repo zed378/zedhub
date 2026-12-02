@@ -2,13 +2,13 @@
 
 **Status:** Specified
 
-This document defines the engineering rules for Zerohub's Go controller, relay, agent, and CLI. It is a target specification dated 2026-12-02; no implementation or passing toolchain is claimed. Product decisions are recorded in [ADRs](../../MEMORY/DECISIONS.md), especially ADR-001, ADR-002, and ADR-020.
+This document defines the engineering rules for Zedhub's Go controller, relay, agent, and CLI. It is a target specification dated 2026-12-02; no implementation or passing toolchain is claimed. Product decisions are recorded in [ADRs](../../MEMORY/DECISIONS.md), especially ADR-001, ADR-002, and ADR-020.
 
 ## Language and toolchain
 
 | Subject | Rule |
 |---|---|
-| Language | Use Go for `zerohub-controller`, `zerohub-relay`, `zerohubd`, and `zerohub`. |
+| Language | Use Go for `zedhub-controller`, `zedhub-relay`, `zedhubd`, and `zedhub`. |
 | Module | Use one Go module; pin the toolchain version in `go.mod`. |
 | Version selection | Record the selected version during foundation work; this baseline supplies no version. |
 | Formatting | Format Go source with `gofmt`; formatting differences fail review. |

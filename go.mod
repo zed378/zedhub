@@ -1,3 +1,3 @@
-module github.com/zerohub/zerohub
+module github.com/zed378/zedhub
 
 go 1.26.9

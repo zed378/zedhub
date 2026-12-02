@@ -2,17 +2,17 @@
 
 **Status:** Specified
 
-This document assigns responsibilities and trust boundaries to Zerohub components at the 2026-12-02 baseline. It supplies the boundary checks for feature specifications and reviews, alongside the [system architecture](00-SYSTEM-ARCHITECTURE.md) and [assets catalog](../SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md).
+This document assigns responsibilities and trust boundaries to Zedhub components at the 2026-12-02 baseline. It supplies the boundary checks for feature specifications and reviews, alongside the [system architecture](00-SYSTEM-ARCHITECTURE.md) and [assets catalog](../SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md).
 
 ## Component catalog
 
 | Component | Binary or surface | Target host | Owns |
 |---|---|---|---|
-| Controller | `zerohub-controller` | Linux amd64/arm64 | Networks, membership, public keys, IPAM, policy compilation, netmap distribution, REST API, embedded console |
-| Relay | `zerohub-relay` | Linux amd64/arm64 | WireGuard ciphertext forwarding, STUN binding responses |
-| Agent | `zerohubd` | Linux, Windows, macOS | Node private keys, control session, WireGuard, traversal, path choice, receiving filter, local DNS |
-| CLI | `zerohub` | Agent host | Local `up`, `down`, `status`, `ping <peer>`, and `netcheck` commands through agent socket |
-| Admin CLI | `zerohub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
+| Controller | `zedhub-controller` | Linux amd64/arm64 | Networks, membership, public keys, IPAM, policy compilation, netmap distribution, REST API, embedded console |
+| Relay | `zedhub-relay` | Linux amd64/arm64 | WireGuard ciphertext forwarding, STUN binding responses |
+| Agent | `zedhubd` | Linux, Windows, macOS | Node private keys, control session, WireGuard, traversal, path choice, receiving filter, local DNS |
+| CLI | `zedhub` | Agent host | Local `up`, `down`, `status`, `ping <peer>`, and `netcheck` commands through agent socket |
+| Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
 | Console | Embedded browser application | Browser against controller | Administrator workflows backed by the REST API |
 
 Linux agent architectures are amd64, arm64, and armv7.

@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document describes attacker capabilities and the security claims Zerohub can make against them. It supplies the actor model for the [abuse catalog](02-ATTACK-SURFACE-AND-SCENARIOS.md), using the assets and trust boundaries in [SECURITY/00](00-ASSETS-AND-TRUST-BOUNDARIES.md). No attack frequency or control effectiveness has been measured.
+This document describes attacker capabilities and the security claims Zedhub can make against them. It supplies the actor model for the [abuse catalog](02-ATTACK-SURFACE-AND-SCENARIOS.md), using the assets and trust boundaries in [SECURITY/00](00-ASSETS-AND-TRUST-BOUNDARIES.md). No attack frequency or control effectiveness has been measured.
 
 ## 1. Evaluation method
 
@@ -29,7 +29,7 @@ Deployment scale and reachability remain Q-01..Q-03 in the [backlog](../../TASKS
 | Compromised admin account | Local or OIDC login with the account's assigned roles | Membership changes, policy expansion, credential creation, audit access | Role/network boundaries, TOTP for global admins, CSRF defense, atomic audit | AB-14, AB-15, AB-16, AB-25 |
 | Compromised controller host | Reads database and signing material; controls membership, policy, and netmaps | Add rogue peers, alter authorization, issue relay tokens, steal identity data | Baseline trusts this authority; proposed network lock has a narrower future membership role | AB-12, AB-22, AB-24 |
 | Supply-chain attacker | Alters dependency, build runner, artifact, update channel, or signing environment | Execute privileged malicious code on servers or agents | Reviewed dependencies, SBOM, reproducible releases, signature verification | AB-21, AB-23 |
-| Unprivileged local host user | Access to local processes/files within OS permissions; attempts socket requests | Escalate through privileged `zerohubd`, steal keys, alter host routes or DNS | Socket access restriction, secret file protection, validated local operations | AB-20, AB-21 |
+| Unprivileged local host user | Access to local processes/files within OS permissions; attempts socket requests | Escalate through privileged `zedhubd`, steal keys, alter host routes or DNS | Socket access restriction, secret file protection, validated local operations | AB-20, AB-21 |
 
 ## 3. Claims by compromise level
 

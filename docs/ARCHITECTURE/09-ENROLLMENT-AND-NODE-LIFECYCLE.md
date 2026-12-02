@@ -102,9 +102,9 @@ The controller is fully trusted for membership until the proposed Phase 5 networ
 
 ## Local operations and recovery
 
-`zerohub up`, `zerohub down`, and status operations use the local agent socket. Access is restricted to root/Administrators and an explicitly configured operator group.
+`zedhub up`, `zedhub down`, and status operations use the local agent socket. Access is restricted to root/Administrators and an explicitly configured operator group.
 
-The distinction between local shutdown, administrative disablement, and membership removal must remain visible in CLI and API contracts. This document does not equate `zerohub down` with deleting membership.
+The distinction between local shutdown, administrative disablement, and membership removal must remain visible in CLI and API contracts. This document does not equate `zedhub down` with deleting membership.
 
 Device key loss, replacement-device enrollment, machine-key rotation, and stolen credential recovery require the [key-management contract](../SECURITY/03-KEY-MANAGEMENT.md) and PG-18. No private-key escrow is permitted.
 

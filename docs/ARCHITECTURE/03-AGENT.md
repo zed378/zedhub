@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies `zerohubd` as the privileged endpoint agent at the 2026-12-02 baseline. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents.
+This document specifies `zedhubd` as the privileged endpoint agent at the 2026-12-02 baseline. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents.
 
 ## Host role
 
@@ -24,7 +24,7 @@ No mobile agent is in the baseline.
 ## Logical responsibilities
 
 ```text
- zerohub CLI ---- privileged local socket ---- zerohubd
+ zedhub CLI ---- privileged local socket ---- zedhubd
                                                 |
                   +-----------------------------+------------------+
                   |                             |                  |
@@ -60,14 +60,14 @@ The agent must not treat possession of a machine key as permission to ignore lif
 
 | Event | Required behavior | Contract |
 |---|---|---|
-| `zerohub up` | Begin the requested local connection/enrollment workflow through the daemon | [Lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
+| `zedhub up` | Begin the requested local connection/enrollment workflow through the daemon | [Lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
 | Control connect | Verify TLS 1.3 server, answer machine-key challenge, subscribe to netmap | [Control](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
 | Netmap received | Configure assigned addresses, allowed peers/routes, and inbound policy | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | Peer traffic begins | Use encrypted relay fallback while discovering a direct path | [Relay](06-RELAY.md) |
 | Traversal succeeds | Select the best working candidate pair and upgrade to direct transport | [Traversal](05-NAT-TRAVERSAL.md) |
 | Host network changes | Refresh candidates, probe paths, and recover connectivity | [Failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) |
 | Controller unavailable | Reconnect with backoff while established tunnels use the last netmap within validity rules | SG-01 below |
-| `zerohub down` | End the requested local connection workflow | Host teardown details remain SG-06 |
+| `zedhub down` | End the requested local connection workflow | Host teardown details remain SG-06 |
 
 There is no plaintext or unauthenticated fallback.
 Failed secure setup fails closed; path selection never grants membership or packet authorization.
@@ -88,10 +88,10 @@ Resolver installation, failure, and restoration behavior follows the [DNS specif
 
 | CLI command | Required purpose | Exposure restriction |
 |---|---|---|
-| `zerohub up` / `zerohub down` | Control local network participation | Privileged socket caller |
-| `zerohub status` | Show local participation and connectivity state | No private keys, credentials, or unauthorized peer list |
-| `zerohub ping <peer>` | Diagnose connectivity to an authorized peer | Does not bypass policy |
-| `zerohub netcheck` | Diagnose NAT and relay reachability | No unrestricted third-party probe service |
+| `zedhub up` / `zedhub down` | Control local network participation | Privileged socket caller |
+| `zedhub status` | Show local participation and connectivity state | No private keys, credentials, or unauthorized peer list |
+| `zedhub ping <peer>` | Diagnose connectivity to an authorized peer | Does not bypass policy |
+| `zedhub netcheck` | Diagnose NAT and relay reachability | No unrestricted third-party probe service |
 
 The socket is accessible only to root/Administrators and an explicitly configured operator group.
 The CLI cannot bypass the daemon's caller checks.

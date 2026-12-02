@@ -67,8 +67,8 @@ Members are kept out of policy, routes, and other people's nodes because those r
 - **No escalation through grants.** A network-admin cannot grant network-admin or owner. Nobody can grant a role they do not hold at that scope.
 - **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too (SG-15).
 - **Last owner.** The last owner binding cannot be removed or disabled. Owner transfer adds the new owner before removing the old one.
-- **Bootstrap.** The first owner is created on the controller host with `zerohub-controller admin bootstrap`, which works only while no owner exists. Its authentication before Phase 3 is PG-01.
-- **Break-glass.** `zerohub-controller admin` commands on the controller host act as owner, need host root access, and write audit events with the actor recorded as the host command.
+- **Bootstrap.** The first owner is created on the controller host with `zedhub-controller admin bootstrap`, which works only while no owner exists. Its authentication before Phase 3 is PG-01.
+- **Break-glass.** `zedhub-controller admin` commands on the controller host act as owner, need host root access, and write audit events with the actor recorded as the host command.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
 These rules closed PG-02. Visibility of sensitive account fields stays part of SG-07.

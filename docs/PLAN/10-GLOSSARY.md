@@ -2,29 +2,29 @@
 
 **Status:** Specified
 
-This glossary fixes terminology for the Zerohub baseline dated 2026-12-02 so specifications, tasks and records use the same component names, trust boundaries and identifier schemes. Terms describe the target design and do not claim implemented behavior.
+This glossary fixes terminology for the Zedhub baseline dated 2026-12-02 so specifications, tasks and records use the same component names, trust boundaries and identifier schemes. Terms describe the target design and do not claim implemented behavior.
 
 ## Product and component terms
 
-| Term | Meaning in Zerohub | Specification |
+| Term | Meaning in Zedhub | Specification |
 |---|---|---|
-| Zerohub | A self-hosted L3 mesh VPN with coordinated membership, WireGuard traffic and direct/relayed paths. | [Scope](01-PRODUCT-SCOPE.md) |
+| Zedhub | A self-hosted L3 mesh VPN with coordinated membership, WireGuard traffic and direct/relayed paths. | [Scope](01-PRODUCT-SCOPE.md) |
 | Installation | One self-hosted controller deployment and its configured relays/networks. It has no required third-party SaaS dependency. | [System architecture](../ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md) |
 | Network | Tenancy and policy unit hosted by a controller. A node belongs to exactly one network in the baseline. | [Components](../ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md) |
 | Node / member | A device identity enrolled into a network and operated by an agent. | [Lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
 | Peer | Another node made available by the controller under the compiled network policy. Visibility does not replace packet enforcement. | [Netmap](../PROTOCOL/01-NETMAP.md) |
-| Controller | `zerohub-controller`: Linux coordination server for membership, public keys, IPAM, policy, netmaps, REST API and embedded console. | [Controller](../ARCHITECTURE/02-CONTROLLER.md) |
-| Relay | `zerohub-relay`: Linux service forwarding WireGuard ciphertext, authenticating authorized relay use and answering STUN binding requests. | [Relay](../ARCHITECTURE/06-RELAY.md) |
-| Agent | `zerohubd`: Linux/Windows/macOS endpoint service holding node private keys and managing control, WireGuard, traversal, packet filtering and local DNS. | [Agent](../ARCHITECTURE/03-AGENT.md) |
-| CLI | `zerohub`: local client of `zerohubd`; planned commands are `up`, `down`, `status`, `ping <peer>` and `netcheck`. | [Agent](../ARCHITECTURE/03-AGENT.md) |
-| Admin CLI | `zerohub-controller admin ...`: controller-host bootstrap and break-glass administration. | [Controller](../ARCHITECTURE/02-CONTROLLER.md) |
+| Controller | `zedhub-controller`: Linux coordination server for membership, public keys, IPAM, policy, netmaps, REST API and embedded console. | [Controller](../ARCHITECTURE/02-CONTROLLER.md) |
+| Relay | `zedhub-relay`: Linux service forwarding WireGuard ciphertext, authenticating authorized relay use and answering STUN binding requests. | [Relay](../ARCHITECTURE/06-RELAY.md) |
+| Agent | `zedhubd`: Linux/Windows/macOS endpoint service holding node private keys and managing control, WireGuard, traversal, packet filtering and local DNS. | [Agent](../ARCHITECTURE/03-AGENT.md) |
+| CLI | `zedhub`: local client of `zedhubd`; planned commands are `up`, `down`, `status`, `ping <peer>` and `netcheck`. | [Agent](../ARCHITECTURE/03-AGENT.md) |
+| Admin CLI | `zedhub-controller admin ...`: controller-host bootstrap and break-glass administration. | [Controller](../ARCHITECTURE/02-CONTROLLER.md) |
 | Console | Browser-based administration embedded in the controller. Every console action has a REST API equivalent. | [Console](../FRONTEND/00-CONSOLE.md) |
 | Reachable rendezvous | Infrastructure every member can contact for coordination and fallback. Members need no public IP, but the controller and at least one relay must be reachable. | [Topologies](../DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md); Q-01 |
 | Self-hosted | Operated infrastructure under the installation operator's control; does not mean infrastructure can be unreachable. | [Context](00-PROJECT-CONTEXT.md) |
 
 ## Network and packet terms
 
-| Term | Meaning in Zerohub | Specification |
+| Term | Meaning in Zedhub | Specification |
 |---|---|---|
 | L3 overlay | Routed IP connectivity above an existing underlay; excludes virtual Ethernet, bridging and broadcast/multicast emulation. | [Data plane](../ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md) |
 | Underlay | Existing IP connectivity carrying encrypted overlay packets and coordination traffic. | [System architecture](../ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md) |
@@ -56,7 +56,7 @@ This glossary fixes terminology for the Zerohub baseline dated 2026-12-02 so spe
 
 ## Identity, policy and lifecycle terms
 
-| Term | Meaning in Zerohub | Specification |
+| Term | Meaning in Zedhub | Specification |
 |---|---|---|
 | Machine key | Long-lived Ed25519 device identity used to sign the controller's authentication challenge. Its private half remains on the node. | [Key management](../SECURITY/03-KEY-MANAGEMENT.md) |
 | Node key | Rotating Curve25519 WireGuard key with expiry; 180 days is the default initial value. It is distinct from machine identity. | [Key management](../SECURITY/03-KEY-MANAGEMENT.md) |

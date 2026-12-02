@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document states the minimum security properties required across Zerohub components and maps them to verification evidence. It is a specification baseline, not an implementation checklist marked complete. Read it with the [threat actors](01-THREAT-ACTORS.md), [abuse cases](02-ATTACK-SURFACE-AND-SCENARIOS.md), and [incident response](04-DETECTION-AND-INCIDENT-RESPONSE.md).
+This document states the minimum security properties required across Zedhub components and maps them to verification evidence. It is a specification baseline, not an implementation checklist marked complete. Read it with the [threat actors](01-THREAT-ACTORS.md), [abuse cases](02-ATTACK-SURFACE-AND-SCENARIOS.md), and [incident response](04-DETECTION-AND-INCIDENT-RESPONSE.md).
 
 ## 1. Control catalog
 

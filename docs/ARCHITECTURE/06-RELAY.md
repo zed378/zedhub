@@ -6,22 +6,22 @@ This document specifies the self-hosted relay's responsibilities, trust boundary
 
 ## Role and reachability
 
-`zerohub-relay` runs on Linux amd64 or arm64 and forwards encrypted WireGuard packets between nodes that cannot connect directly. It also answers STUN binding requests.
+`zedhub-relay` runs on Linux amd64 or arm64 and forwards encrypted WireGuard packets between nodes that cannot connect directly. It also answers STUN binding requests.
 
 Member nodes need no public IP address. The controller and at least one relay must nevertheless be reachable from every node. The reference deployment is a small VPS with a public address; an existing port-forward or reverse tunnel is an alternative whose suitability remains Q-01 in the [backlog](../../TASKS/BACKLOG.md).
 
-The relay may share a host with `zerohub-controller`. Additional relays may run on separate hosts. Available regions, hosts, and bandwidth cost remain Q-03.
+The relay may share a host with `zedhub-controller`. Additional relays may run on separate hosts. Available regions, hosts, and bandwidth cost remain Q-03.
 
 ## Data path
 
 ```text
-node A: zerohubd                         node B: zerohubd
+node A: zedhubd                         node B: zedhubd
   WireGuard encrypts                      WireGuard decrypts
           |                                      ^
           | outbound relay connection            |
           v                                      |
       +----------------------------------------------+
-      | zerohub-relay                                 |
+      | zedhub-relay                                 |
       | destination node key -> ciphertext forwarding |
       +----------------------------------------------+
 

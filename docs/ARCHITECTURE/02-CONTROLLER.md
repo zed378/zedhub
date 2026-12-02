@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies `zerohub-controller` as Zerohub's coordination and administration authority at the 2026-12-02 baseline. It defines controller responsibilities and security limits, leaving wire contracts to the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md), persistence details to the [data model](../DATABASE/00-DATA-MODEL.md), and execution order to the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md).
+This document specifies `zedhub-controller` as Zedhub's coordination and administration authority at the 2026-12-02 baseline. It defines controller responsibilities and security limits, leaving wire contracts to the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md), persistence details to the [data model](../DATABASE/00-DATA-MODEL.md), and execution order to the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md).
 
 ## Deployment and reachability
 

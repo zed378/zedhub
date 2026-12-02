@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This register identifies risks to the Zerohub baseline dated 2026-12-02, their consequences, planned controls and evidence needed to review them. Likelihood and impact are qualitative estimates for planning, not measured incident rates. No listed mitigation is claimed to be implemented.
+This register identifies risks to the Zedhub baseline dated 2026-12-02, their consequences, planned controls and evidence needed to review them. Likelihood and impact are qualitative estimates for planning, not measured incident rates. No listed mitigation is claimed to be implemented.
 
 ## Assessment conventions
 

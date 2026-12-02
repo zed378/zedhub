@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This document defines the planned local development entry points and safe test environment for Zerohub as of 2026-12-02. The repository has no application code or working Makefile in this baseline. Commands below are future tooling contracts, not instructions claimed to work today.
+This document defines the planned local development entry points and safe test environment for Zedhub as of 2026-12-02. The repository has no application code or working Makefile in this baseline. Commands below are future tooling contracts, not instructions claimed to work today.
 
 ## Prerequisites and open decisions
 
@@ -35,9 +35,9 @@ These commands are specified for [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md). L
 
 | Component | Target operating systems and architectures |
 |---|---|
-| `zerohub-controller` | Linux amd64, arm64 |
-| `zerohub-relay` | Linux amd64, arm64 |
-| `zerohubd` and `zerohub` | Linux amd64, arm64, armv7; Windows 10/11 amd64, arm64; macOS amd64, arm64 (ADR-033) |
+| `zedhub-controller` | Linux amd64, arm64 |
+| `zedhub-relay` | Linux amd64, arm64 |
+| `zedhubd` and `zedhub` | Linux amd64, arm64, armv7; Windows 10/11 amd64, arm64; macOS amd64, arm64 (ADR-033) |
 
 Per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries), Windows and macOS each use separate amd64 and arm64 binaries; Windows 386 and macOS universal binaries are excluded. `scripts/build-all.sh` defaults `WINDOWS_ARCHES` and `MACOS_ARCHES` to `amd64 arm64`; both remain overridable with space-separated lists. Windows arm64 is compile-only until Wintun and WireGuard userspace integration support is verified (PG-30). Minimum Windows 10/11 releases to test remain open under [PG-30](../../TASKS/BACKLOG.md), and packaging remains PG-15. Agent runtime availability follows phase gates; Phase 1 exercises Linux and Phase 4 adds Windows and macOS. Cross-compilation establishes no target-host runtime support (ADR-033).
 

@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies error handling, diagnostic safety, and cancellation ownership across Zerohub. It applies to controller requests, relay connections, agent background work, and local CLI operations. The baseline date is 2026-12-02; runtime behavior and observability remain to be built.
+This document specifies error handling, diagnostic safety, and cancellation ownership across Zedhub. It applies to controller requests, relay connections, agent background work, and local CLI operations. The baseline date is 2026-12-02; runtime behavior and observability remain to be built.
 
 ## Error boundaries
 

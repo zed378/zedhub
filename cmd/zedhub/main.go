@@ -15,11 +15,11 @@ func main() {
 }
 
 func run(args []string, output io.Writer) int {
-	flags := flag.NewFlagSet("zerohub", flag.ContinueOnError)
+	flags := flag.NewFlagSet("zedhub", flag.ContinueOnError)
 	flags.SetOutput(output)
 	showVersion := flags.Bool("version", false, "print version and exit")
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(output, "Usage of zerohub:")
+		_, _ = fmt.Fprintln(output, "Usage of zedhub:")
 		flags.PrintDefaults()
 	}
 
@@ -30,7 +30,7 @@ func run(args []string, output io.Writer) int {
 		return 2
 	}
 	if *showVersion {
-		_, _ = fmt.Fprintf(output, "zerohub %s\n", version)
+		_, _ = fmt.Fprintf(output, "zedhub %s\n", version)
 		return 0
 	}
 	flags.Usage()

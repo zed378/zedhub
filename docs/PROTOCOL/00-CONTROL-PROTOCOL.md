@@ -14,14 +14,14 @@ Its conventions are in [API standards](../API/00-API-STANDARDS.md).
 
 Member nodes initiate outbound connections and need no public address.
 The controller and at least one relay must nevertheless be reachable by every node.
-The reference deployment places the controller behind Cloudflare Tunnel on HTTPS/gRPC port 443 and the relay with STUN on its own public VPS (ADR-021). A controller on its own public address remains supported; Zerohub does not call a Cloudflare API.
+The reference deployment places the controller behind Cloudflare Tunnel on HTTPS/gRPC port 443 and the relay with STUN on its own public VPS (ADR-021). A controller on its own public address remains supported; Zedhub does not call a Cloudflare API.
 
 ## Transport
 
 | Property | Required behavior |
 |---|---|
-| Client | zerohubd on Linux, Windows, or macOS |
-| Server | zerohub-controller on Linux |
+| Client | zedhubd on Linux, Windows, or macOS |
+| Server | zedhub-controller on Linux |
 | Transport | gRPC over TLS 1.3, controller port 443 |
 | Server authentication | Validate the configured controller identity and its certificate |
 | Device authentication | Ed25519 signature of a controller challenge using the machine private key |
@@ -59,7 +59,7 @@ Having a known machine public key does not by itself reactivate membership.
 
 ~~~text
 +----------+                              +------------+
-| zerohubd |                              | controller |
+| zedhubd |                              | controller |
 +----+-----+                              +------+-----+
      | outbound TLS 1.3; validate server         |
      |----------------------------------------->|

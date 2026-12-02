@@ -6,7 +6,7 @@ This directory holds task-specific feature specifications written before impleme
 
 ## Purpose and boundary
 
-The [document map](../../docs/README.md) identifies what must be true of Zerohub.
+The [document map](../../docs/README.md) identifies what must be true of Zedhub.
 The [task index](../../TASKS/README.md) defines planned work and completion order.
 A feature specification explains how a particular task will meet those obligations.
 The [memory guide](../README.md) explains how the completed result is recorded afterward.
@@ -33,7 +33,7 @@ It defines the required 22-section structure.
 Do not duplicate or independently redefine that structure here.
 Fill each applicable section; explain why a section is not applicable.
 
-Adapt the template to Zerohub's control protocol, data plane, agent, and policy surfaces.
+Adapt the template to Zedhub's control protocol, data plane, agent, and policy surfaces.
 Do not import job, gate, or media concepts from a sibling project.
 
 ## When a specification is required

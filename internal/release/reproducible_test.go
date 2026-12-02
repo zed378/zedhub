@@ -29,8 +29,8 @@ func TestCommandBuildIsRepeatable(t *testing.T) {
 	}
 	build := func(outputDir string) []byte {
 		t.Helper()
-		output := filepath.Join(outputDir, "zerohub-controller")
-		cmd := exec.Command(goPath, "build", "-trimpath", "-o", output, "./cmd/zerohub-controller")
+		output := filepath.Join(outputDir, "zedhub-controller")
+		cmd := exec.Command(goPath, "build", "-trimpath", "-o", output, "./cmd/zedhub-controller")
 		cmd.Dir = repoRoot
 		if combined, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("repeat build failed: %v\n%s", err, combined)

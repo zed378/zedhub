@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies Zerohub's L3 user-traffic path and endpoint security invariants at the 2026-12-02 baseline. ADR-002 selects WireGuard peer-pair tunnels and IP routing; exact host integration is separated from the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md), [relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md), and [ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md).
+This document specifies Zedhub's L3 user-traffic path and endpoint security invariants at the 2026-12-02 baseline. ADR-002 selects WireGuard peer-pair tunnels and IP routing; exact host integration is separated from the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md), [relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md), and [ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md).
 
 ## Encryption boundary
 

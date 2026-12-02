@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-const commandName = "zerohub-controller"
+const commandName = "zedhub-controller"
 
 var version = "dev"
 

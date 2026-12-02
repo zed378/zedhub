@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document defines the test layers and evidence required for the Zerohub baseline dated 2026-12-02. It specifies future verification; no test suite or passing result exists by virtue of this document. Security-relevant work is incomplete without its assigned abuse-case tests, and phase progression requires the preceding phase's exit evidence.
+This document defines the test layers and evidence required for the Zedhub baseline dated 2026-12-02. It specifies future verification; no test suite or passing result exists by virtue of this document. Security-relevant work is incomplete without its assigned abuse-case tests, and phase progression requires the preceding phase's exit evidence.
 
 ## Related authority
 

@@ -2,7 +2,7 @@
 
 **Status:** Specified.
 
-This document records the fixed technical and delivery constraints of the Zerohub baseline dated 2026-12-02, distinguishes conditional proposals from accepted choices, and names assumptions that still need owner confirmation. C IDs are permanent and never reused.
+This document records the fixed technical and delivery constraints of the Zedhub baseline dated 2026-12-02, distinguishes conditional proposals from accepted choices, and names assumptions that still need owner confirmation. C IDs are permanent and never reused.
 
 ## Constraint interpretation
 

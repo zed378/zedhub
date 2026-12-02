@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This document defines the performance measurements and evidence needed for Zerohub, with baseline date 2026-12-02. No benchmarks exist and no capacity is established. Numeric targets depend on deployment scale in Q-02 and relay placement and bandwidth in Q-03; this document deliberately leaves their values unresolved.
+This document defines the performance measurements and evidence needed for Zedhub, with baseline date 2026-12-02. No benchmarks exist and no capacity is established. Numeric targets depend on deployment scale in Q-02 and relay placement and bandwidth in Q-03; this document deliberately leaves their values unresolved.
 
 ## Target authority
 

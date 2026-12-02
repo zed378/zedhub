@@ -2,11 +2,11 @@
 
 **Status:** Specified.
 
-This document defines the baseline product boundary for Zerohub, including the intended user surfaces, phase allocation, exclusions, and decisions that remain conditional. It separates specified behavior from later options without claiming delivery.
+This document defines the baseline product boundary for Zedhub, including the intended user surfaces, phase allocation, exclusions, and decisions that remain conditional. It separates specified behavior from later options without claiming delivery.
 
 ## Product boundary
 
-Zerohub provides private L3 connectivity between enrolled devices using WireGuard. Member nodes initiate outbound connections and require neither public IP addresses nor operator-configured port forwarding.
+Zedhub provides private L3 connectivity between enrolled devices using WireGuard. Member nodes initiate outbound connections and require neither public IP addresses nor operator-configured port forwarding.
 
 Member nodes need no public IP, but the controller and at least one relay must be reachable by every node as rendezvous infrastructure. A public VPS is the reference deployment; an existing port-forward or reverse tunnel is an alternative. Reachability, domain, and TLS certificate source remain [Q-01](../../TASKS/BACKLOG.md).
 
@@ -23,7 +23,7 @@ All coordination and relay services are self-hosted. Direct peer traffic is pref
 | Local control | `up`, `down`, `status`, `ping <peer>` through the local agent socket | P1 |
 | Traversal | STUN, candidate exchange, encrypted disco probes, hole punching, roaming, port mapping | P2 |
 | Relay | Authenticated TLS/TCP and UDP forwarding, relay map, home-relay selection | P2 |
-| Diagnostics | `zerohub netcheck` | P2 |
+| Diagnostics | `zedhub netcheck` | P2 |
 | Identity | Local accounts, global-admin TOTP, sessions, optional OIDC | P3 |
 | Policy | Admin RBAC, versioned ACLs, policy assertions, peer visibility, receiving-node filtering | P3 |
 | Lifecycle | Manual approval, tags, node-key expiry and re-authentication | P3 |
@@ -40,10 +40,10 @@ P1 enrollment uses pre-auth keys. Interactive login is part of the enrollment de
 
 | Surface | Intended scope |
 |---|---|
-| `zerohub` | Device operator commands; local socket communication with `zerohubd` |
+| `zedhub` | Device operator commands; local socket communication with `zedhubd` |
 | REST `/api/v1` | Management of networks, nodes, enrollment, policy, routes, identity, tokens, audit, relays, health |
 | Console | Browser administration using management API capabilities |
-| `zerohub-controller admin ...` | Bootstrap and break-glass operations on the controller host |
+| `zedhub-controller admin ...` | Bootstrap and break-glass operations on the controller host |
 | Agent control session | Machine-authenticated coordination; separate from human administration |
 
 Roles are owner, network-admin, network-auditor, and member. Their permissions are specified in [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md); no unrestricted right is inferred from a role name here.
@@ -69,7 +69,7 @@ Until network lock is available and enabled, the controller is fully trusted for
 | Broadcast/multicast emulation | No overlay emulation of these traffic classes |
 | Mobile applications | No iOS or Android client in the baseline |
 | Other VPN compatibility | No compatible client protocol or wire format |
-| Hosted SaaS | No hosted Zerohub service offering or required SaaS dependency |
+| Hosted SaaS | No hosted Zedhub service offering or required SaaS dependency |
 | Kubernetes operators | Compose and systemd are the deployment paths |
 | Port spraying | No birthday-paradox probing for hard NAT |
 | Copied VPN implementation | Prior-art comparison only; separately licensed libraries are permitted |

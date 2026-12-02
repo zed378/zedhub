@@ -2,7 +2,7 @@
 
 **Status:** Specified — ADR-029 direction accepted; remaining contract details open. Baseline: 2026-12-02.
 
-This document specifies the required semantics of Zerohub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. It includes schema requirements and illustrative assertions without choosing the JSON grammar, which is still open. PG-03 tracks that grammar; [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
+This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. It includes schema requirements and illustrative assertions without choosing the JSON grammar, which is still open. PG-03 tracks that grammar; [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
 ## Accepted policy model
 

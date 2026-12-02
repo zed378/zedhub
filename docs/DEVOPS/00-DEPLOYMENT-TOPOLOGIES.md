@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This document defines Zerohub deployment boundaries and the reference topology as of 2026-12-02. It describes the intended installation, not an available deployment artifact. Member nodes need no public IP address, but the controller and at least one relay must be reachable from every node. A VPS with a public address is the reference; a port-forward or reverse tunnel is an alternative subject to Q-01.
+This document defines Zedhub deployment boundaries and the reference topology as of 2026-12-02. It describes the intended installation, not an available deployment artifact. Member nodes need no public IP address, but the controller and at least one relay must be reachable from every node. A VPS with a public address is the reference; a port-forward or reverse tunnel is an alternative subject to Q-01.
 
 ## Authority and related documents
 
@@ -18,21 +18,21 @@ This document defines Zerohub deployment boundaries and the reference topology a
 ```text
 Member behind NAT ---- outbound TLS ----+
                                        | Reachable Linux VPS
-Member behind CGNAT -- outbound TLS ----+-- zerohub-controller
-                                       +-- zerohub-relay
+Member behind CGNAT -- outbound TLS ----+-- zedhub-controller
+                                       +-- zedhub-relay
 Member A <====== WireGuard direct ======> Member B
 Member A ---> relay: WireGuard ciphertext ---> Member B
 ```
 
 | Element | Specification | Limitation |
 |---|---|---|
-| Controller | `zerohub-controller`, Linux amd64/arm64 | Single coordination authority per installation |
-| Relay | `zerohub-relay`, Linux amd64/arm64 | Can share controller host; failure then affects both services |
+| Controller | `zedhub-controller`, Linux amd64/arm64 | Single coordination authority per installation |
+| Relay | `zedhub-relay`, Linux amd64/arm64 | Can share controller host; failure then affects both services |
 | Store | SQLite WAL default proposed by ADR-004 | Q-04 must confirm storage choice |
 | Packaging | Static binaries and container images | Reference service management is Compose or systemd |
 | TLS | ACME automatic certificates or operator-supplied certificates | Domain, certificate source and validation method remain Q-01 |
-| Agents | `zerohubd` on member hosts | Root/SYSTEM privileges require protected local control access |
-| CLI | `zerohub` on agent hosts | Talks to the local daemon; no remote administration socket implied |
+| Agents | `zedhubd` on member hosts | Root/SYSTEM privileges require protected local control access |
+| CLI | `zedhub` on agent hosts | Talks to the local daemon; no remote administration socket implied |
 
 Everything is self-hosted. No third-party SaaS is a runtime dependency.
 ACME and optional external OIDC have their own reachability requirements;
@@ -64,13 +64,13 @@ The owner's chosen deployment splits the two reachable components:
       v                                       TLS 443 fallback    v
  +-------------------+   outbound tunnel   +----------------------------+
  | Cloudflare edge   | <---------------- + | small VPS, public IP       |
- | (terminates TLS)  |                   | | zerohub-relay + STUN       |
+ | (terminates TLS)  |                   | | zedhub-relay + STUN       |
  +---------+---------+                   | +----------------------------+
            | cloudflared tunnel          |
            v                             |
  +-------------------+                   |
  | controller host   |  no inbound port  |
- | zerohub-controller|-------------------+ (relay map points nodes at the VPS)
+ | zedhub-controller|-------------------+ (relay map points nodes at the VPS)
  +-------------------+
 ```
 

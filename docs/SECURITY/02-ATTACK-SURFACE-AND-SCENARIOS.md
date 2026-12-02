@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This catalog defines mandatory security abuse cases for Zerohub. Read it before work on keys, enrollment, control messages, relay forwarding, identity, authorization, DNS, routes, storage, local control, or updates. Each case names its test phase and required evidence; no tests or controls are claimed to exist.
+This catalog defines mandatory security abuse cases for Zedhub. Read it before work on keys, enrollment, control messages, relay forwarding, identity, authorization, DNS, routes, storage, local control, or updates. Each case names its test phase and required evidence; no tests or controls are claimed to exist.
 
 ## 1. Catalog conventions
 

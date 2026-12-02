@@ -70,9 +70,9 @@ buf lint proto
 
 printf 'Checking generated protobuf output for drift.\n'
 temp_root=${TMPDIR:-/tmp}
-snapshot=$(mktemp -d "$temp_root/zerohub-proto-check.XXXXXX") || fail 'could not create a temporary snapshot directory.'
+snapshot=$(mktemp -d "$temp_root/zedhub-proto-check.XXXXXX") || fail 'could not create a temporary snapshot directory.'
 case "$snapshot" in
-    "$temp_root"/zerohub-proto-check.*) ;;
+    "$temp_root"/zedhub-proto-check.*) ;;
     *) fail 'temporary snapshot path was outside the expected temporary directory.' ;;
 esac
 trap 'rm -rf -- "$snapshot"' EXIT

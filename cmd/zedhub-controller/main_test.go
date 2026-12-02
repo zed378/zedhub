@@ -15,7 +15,7 @@ func TestRunVersionFlags(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("run() exit code = %d, want 0; stderr: %q", code, stderr.String())
 			}
-			if got, want := stdout.String(), "zerohub-controller dev\n"; got != want {
+			if got, want := stdout.String(), "zedhub-controller dev\n"; got != want {
 				t.Errorf("version output = %q, want %q", got, want)
 			}
 			if stderr.Len() != 0 {
@@ -32,7 +32,7 @@ func TestRunHelpFlag(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run() exit code = %d, want 0; stderr: %q", code, stderr.String())
 	}
-	for _, want := range []string{"Usage: zerohub-controller [flags]", "-help", "-version"} {
+	for _, want := range []string{"Usage: zedhub-controller [flags]", "-help", "-version"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("help output %q does not contain %q", stdout.String(), want)
 		}

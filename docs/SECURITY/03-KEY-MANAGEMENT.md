@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document specifies the key roles, custody boundaries, lifecycle requirements, and unresolved key-management contracts for Zerohub. Read it with [assets and trust boundaries](00-ASSETS-AND-TRUST-BOUNDARIES.md), the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md), and the [key-related abuse cases](02-ATTACK-SURFACE-AND-SCENARIOS.md). Parameters not decided in the baseline remain security gaps.
+This document specifies the key roles, custody boundaries, lifecycle requirements, and unresolved key-management contracts for Zedhub. Read it with [assets and trust boundaries](00-ASSETS-AND-TRUST-BOUNDARIES.md), the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md), and the [key-related abuse cases](02-ATTACK-SURFACE-AND-SCENARIOS.md). Parameters not decided in the baseline remain security gaps.
 
 ## 1. Governing rules
 

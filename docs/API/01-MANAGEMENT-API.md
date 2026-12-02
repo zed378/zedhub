@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline dated 2026-12-02.
 
-This document defines the resource scope of the controller's management REST API. It gives the console and external clients one authorized interface for administering Zerohub; [API standards](./00-API-STANDARDS.md) govern shared request and response behavior.
+This document defines the resource scope of the controller's management REST API. It gives the console and external clients one authorized interface for administering Zedhub; [API standards](./00-API-STANDARDS.md) govern shared request and response behavior.
 
 ## Contract boundary
 

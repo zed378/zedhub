@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies how Zerohub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
+This document specifies how Zedhub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
 
 ## Reachability model
 
@@ -83,7 +83,7 @@ Manual router configuration is not a prerequisite for membership.
 
 ## Relay and restricted egress
 
-`zerohub-relay` forwards WireGuard ciphertext over TLS on TCP 443 and over UDP.
+`zedhub-relay` forwards WireGuard ciphertext over TLS on TCP 443 and over UDP.
 Agents choose a home relay using measured latency.
 TCP 443 is intended for restrictive egress environments, but a port number alone does not guarantee passage through every HTTP proxy or TLS inspection policy.
 PG-13 must resolve the exact HTTP-only egress/proxy compatibility contract without claiming untested reachability.

@@ -1,7 +1,7 @@
 # Linux NAT lab topology
 
 **Status:** P0-06 harness implementation. A passing invocation is evidence for the
-synthetic lab only; it does not establish that a Zerohub overlay or arbitrary
+synthetic lab only; it does not establish that a Zedhub overlay or arbitrary
 NAT combination works. Execution requires root on a Linux VM with iproute2,
 nftables and the pinned Go toolchain. Windows/macOS cannot run this harness.
 The current VM is shared with Docker services; test networking stays entirely

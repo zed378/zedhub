@@ -44,9 +44,9 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 (ADR-035) | TODO |
 | P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 (IPAM part) | TODO |
 | P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-18, SG-15, SG-17 | TODO |
-| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07 (ADR-039), PG-08, SG-03 (ADR-046), SG-17 | TODO |
+| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07 (ADR-039), PG-08 (ADR-048), SG-03 (ADR-046), SG-17 (ADR-049) | TODO |
 | P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | SG-02 (ADR-040), SG-17 | TODO |
-| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01 (ADR-045), SG-16 | TODO |
+| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09 (ADR-051), SG-01 (ADR-045), SG-16 | TODO |
 | P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, SG-14 | TODO |
 | P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-14 (ADR-042) | TODO |
 | P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06 (ADR-044) | TODO |

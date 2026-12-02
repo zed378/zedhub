@@ -830,3 +830,97 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 **Decision** — Run-scoped UDP ports, used only inside `zhlab-` namespaces: member and public mapping ports 40000–41999 and service ports 7001–7099 (`initial value`). The P2 model catalog is all five lab profiles: full-cone, restricted-cone, port-restricted, symmetric and CGNAT. P2 covers all 25 ordered pairs with secure connectivity; a direct path is required for every pair except where both sides are symmetric. A profile counts as symmetric by its calibrated mapping behavior.
 
 **Consequences** — P0-06 and P0-07 have no remaining PG-24 blocker. Probe counts and timeouts stay `initial value`. Whether shared-VM evidence is accepted is still decided at P0-10 (ADR-027 amendment).
+
+## ADR-048 — Challenge transcript encoding, enrollment operation, session lifecycle and version negotiation
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-08 (P1-05, P1-06, P1-07) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — ADR-034 and ADR-040 fixed what the challenge binds; the byte encoding, the enrollment case, the session lifecycle and version negotiation were open.
+
+**Decision** —
+- *Transcript encoding:* a versioned fixed binary layout: domain prefix `zedhub.control.v1/machine-challenge/v1`, then fields in fixed order, fixed-width fields (nonce, attempt identifier, machine public key, boot epoch) and length-prefixed variable fields (controller instance identity, canonical network/enrollment context), plus an operation enum. Invalid lengths and unknown operations are rejected. Golden test vectors are part of the contract.
+- *Unknown-machine enrollment:* the challenge request names the operation `ENROLL` and the requested network, both bound into the transcript. The challenge response does not disclose whether the machine is already known. After a valid proof, the enrollment RPC redeems the pre-auth key in the ADR-032 atomic identity-bound transaction.
+- *Session lifecycle:* connection-scoped. After proof and membership checks, the attempt identifier becomes the session identifier, bound server-side to the TLS/gRPC connection, machine identity, node and network, and valid only while that connection lives. Reconnect means a fresh challenge; there is no portable bearer session. Disabling or removing the node ends its streams immediately.
+- *Version negotiation:* an explicit hello before authentication exchanges supported major and minor ranges; the highest common minor within a common major is selected, and no common major fails explicitly. The selected version is bound into the transcript and the session. Within a major only additive compatible changes are allowed (hard rule 16).
+
+**Alternatives considered** — Deterministic protobuf or a canonical text form for the transcript; authenticate-then-handoff or combined challenge-and-redemption for enrollment; leased or persisted sessions; version only by gRPC route or per message.
+
+**Consequences** — No session state survives a connection or a controller restart, which matches ADR-040's volatile ledger. Still open: the exact byte table and golden vectors (written in the P1-07 specification and reviewed), the operation enum values, and key-rotation messages.
+
+## ADR-049 — Mutual TLS between cloudflared and the controller origin
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-17 still-open part (P1-06) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — ADR-034 required the cloudflared-to-origin hop to be authenticated and encrypted and left the mechanism and trusted source metadata open.
+
+**Decision** — cloudflared validates the controller's origin certificate, and the controller requires a dedicated cloudflared client certificate. The origin listener (TCP 8443, ADR-039) accepts connections only from the tunnel host or network. The controller trusts Cloudflare's client-address header for per-source admission limits (ADR-040) only when the tunnel path is mandatory and Cloudflare overwrites any client-supplied copy; otherwise it applies only machine-identity and global limits.
+
+**Alternatives considered** — mTLS ignoring forwarded addresses; same-host loopback mTLS; TLS plus a shared origin credential.
+
+**Consequences** — Two certificates to provision and rotate. Still open: certificate issuance and rotation procedure, the exact header name and its verification test, and the deployment checks that make the tunnel path mandatory.
+
+## ADR-050 — Restrictive egress in 1.0: direct TLS and explicit HTTP CONNECT
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-11 egress part (P1-06, P2 relay) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Which restrictive-egress networks the agent supports was open.
+
+**Decision** — The agent supports direct outbound TLS 1.3 and an explicitly configured HTTP CONNECT proxy, for control and relay TCP connections. Through the proxy, the configured server identity and end-to-end TLS 1.3 are still validated; TLS-inspection certificates are never accepted as controller or relay identities. Proxy authentication, if used, is explicit and securely supplied. A proxy failure closes the connection; there is no fallback to another path that skips validation (hard rule 3).
+
+**Alternatives considered** — Direct TLS only; an additional operator-enabled TLS-inspection mode trusting an inspection CA.
+
+**Consequences** — Networks that require TLS inspection need a bypass for the controller and relay. Still open: proxy configuration format, proxy authentication methods, and the rest of PG-11 (relay framing, UDP transport security, keepalive and queue limits, failover).
+
+## ADR-051 — P1 netmap wire contract: typed messages, network policy revision, per-view sequencer, explicit lease
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-09 (P1-08, P1-09, P1-10) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — ADR-030 chose snapshots plus deltas; the message fields, the policy revision on the wire, the outbox cutover and the lease data for ADR-045 were open.
+
+**Decision** —
+- *Messages:* a typed family (envelope, snapshot, delta, peer view) as drafted in section 09 of `MEMORY/specs/P1-08-netmap-delivery.md` and refined in `.codex-runs/R8/U42-decision.md` (PG-09a). Field additions stay compatible within `zedhub.control.v1`.
+- *Policy revision:* every envelope carries `uint64 policy_revision` from a durable per-network counter that never decreases or repeats and increments on any committed change that can affect a compiled view. A delta must be at or above the installed revision; a snapshot may establish a higher revision after an epoch change. The same revision with different effective policy is an integrity error: resynchronize and fail closed.
+- *Outbox cutover:* every committed outbox event has a monotonic commit position. A subscription takes a consistent committed database snapshot and its high-water position under the recipient's sequencer, then queues every later relevant commit as consecutive deltas before releasing the cutover. The dispatcher reads committed state only.
+- *Lease data:* full snapshots carry `lease_issued_unix_s` and `lease_expires_unix_s` (expiry no later than issue plus 24 h and node-key `not_after` minus 5 min). The agent stores the authenticated snapshot, both timestamps, `history_epoch`, `seq`, `policy_revision` and the last observed wall-clock time in its protected cache. Deltas cannot extend the lease.
+- *Bounds:* ADR-046 applies unchanged.
+
+**Alternatives considered** — Snapshot-only or opaque view bytes; per-recipient revisions or sequence only; a global dispatcher barrier or subscribe-then-reconcile; issue time with a fixed duration, or no lease fields.
+
+**Consequences** — The proposed field numbers in the decision pack become the P1 schema once written to `proto/` and reviewed with `buf breaking`. Still open: the persisted-cache format and its integrity protection.
+
+## ADR-052 — Release signature verification uses the sigstore-go library
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-09, P0-09, P5-08 |
+| Decision maker | Product owner (question raised by Claude Code after reviewing agent output) |
+
+**Context** — ADR-023 and ADR-028 require offline verification of a shipped Sigstore bundle against one pinned signer identity. The documents did not say which implementation verifies it. An agent wrote a custom verifier (certificate chain, transparency-log entry and Merkle inclusion parsing) tested only against locally generated bundles.
+
+**Decision** — The updater and release tooling verify Sigstore bundles with the maintained sigstore-go library and an embedded, versioned trust root, offline. The custom verifier is not committed. Until sigstore-go is integrated and tested against real Fulcio/Rekor bundles, P0-09 remains a skeleton: Ed25519 test signatures, manifests, checksums, SBOM and reproducible-build comparison.
+
+**Alternatives considered** — Keep the custom verifier for production (no dependency, but hand-written cryptographic parsing on the updater path needs deep security review); keep it only as a test harness and decide at P5-08.
+
+**Consequences** — Adds a sizeable dependency tree that govulncheck, the SBOM and the provenance review must cover. Still open: pinned sigstore-go version, trust-root snapshot format and rotation, the literal issuer and subject (SG-09), and evidence from a real bundle.

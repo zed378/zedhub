@@ -1,0 +1,346 @@
+# 12 — CLI `up`, `down`, `status`, and `ping`
+
+**Status:** Specified — needs owner decision (depends on `P1-11` / `SG-06` local socket contract and upstream `PG-08`, `SG-01`, `SG-13`, `PG-14`, `SG-16` resolutions; `02-ERRORS-LOGGING-AND-CONTEXT.md` delegates CLI exit codes and error catalog to this specification).
+
+This feature specification defines the Phase 1 (`P1-12`) target contract for the `zedhub` operator CLI (`cmd/zedhub` and `internal/cli`) on Linux. It specifies the `up`, `down`, `status`, and `ping <peer>` subcommands, safe pre-auth key input, human and structured output schemas, exact CLI exit codes, secret-free actionable error messages, and how `ping` exercises the Phase 1 echo-only direct-path grant (`ADR-029`, `ADR-043`). It connects [card P1-12](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-12--cli-up-down-status-and-ping), [Agent](../../docs/ARCHITECTURE/03-AGENT.md), [Errors, logging, and context](../../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Local development](../../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), and [P1-11 local socket specification](P1-11-local-socket.md). It is design specification material only and does not claim that any CLI subcommand, socket client, or test is implemented or executed.
+
+## 01 — Metadata and traceability
+
+| Field | Specification |
+|---|---|
+| Task and phase | [P1-12 — CLI up, down, status, and ping](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-12--cli-up-down-status-and-ping); Phase 1, Core Overlay; surfaces: `cli`, `agent`. Depends on accepted Phase 0 exit (`P0-10`) and `P1-11` (Restricted Linux local control socket). |
+| Baseline and authoring date | Zedhub baseline `2026-12-02`; authored `2026-12-02`. |
+| Decision status | **Accepted (specification/owner):** `ADR-001` (Go module), `ADR-002` (L3 WireGuard), `ADR-006` (private keys stay local, `180 days` `initial value`), `ADR-010` (single-network tenancy), `ADR-016` (Linux P1; Windows/macOS P4), `ADR-020` (no copied VPN code), `ADR-025` (no CI for now), `ADR-029` (P1 ping-only grants, minimal reciprocal view, deny barrier), `ADR-032` (pre-auth keys, P1 lifecycle transitions), `ADR-038` (Linux owner-only key files), `ADR-041` (Zedhub rename), `ADR-043` (echo-request initiation with matched replies), `ADR-044` (Linux `/run/zedhub/agent.sock` `0660`/`0600` + peer-cred check), `ADR-045` (`24 h` `initial value` offline lease). **Proposed (unresolved):** `ADR-019` (network lock, P5). **Open blocking gaps:** `SG-06` (stale-socket and symlink-safe creation details in `P1-11`; Windows/macOS transport in P4), `SG-13` (live echo-request state bounds, timeout, fragment handling), `PG-08`/`SG-02`/`SG-17` (upstream enrollment/control wire contract), `SG-01` (persisted offline cache format), `PG-05` (numeric targets), `PG-15` (packaging), `PG-29` (operational log rotation/clock sync). |
+| Traceability | **FR:** `FR-02`, `FR-05`, `FR-09`, `FR-11`, `FR-12`, `FR-14`, `FR-22` (preserving P2 `FR-21` `netcheck` and P3 `FR-34` DNS boundaries). **NFR:** `NFR-08`, `NFR-10`, `NFR-12`, `NFR-13`, `NFR-14`, `NFR-22`, `NFR-25`, `NFR-27`. **Constraints:** `C-01`, `C-05`, `C-08`, `C-21`, `C-28`, `C-29`, `C-30`, `C-31`, `C-32`, `C-33`, `C-37`. **Risks:** `R-01`, `R-05`, `R-15`, `R-17`. **Acceptance:** `AC-06` (`up`/`status`/`ping`/`down` in Linux lab), `AC-08` (local privilege & secret redaction). **Security controls:** `SC-01`, `SC-03`, `SC-04`, `SC-05`, `SC-11`, `SC-14`, `SC-18`, `SC-20`. **Abuse cases:** `AB-20` (unauthorized command invocation), `AB-21` (CLI output, errors, and secret redaction), `AB-01` (surfaced enrollment failures), `AB-12` (peer visibility minimization in `status`/`ping`), `AB-04` (local socket parser bounds). |
+| Review roles | CLI/agent implementation review, Linux host-security review, security review (`AB-20`, `AB-21`, `AB-01`), and operator/lab review. No named assignees. |
+
+## 02 — Problem and intended outcome
+
+Linux operators need a single unprivileged-by-default CLI binary (`zedhub`) that interacts with the privileged `zedhubd` daemon exclusively over `/run/zedhub/agent.sock` (`P1-11`, `ADR-044`) to bring the overlay up (including unattended pre-auth enrollment), bring it down cleanly, inspect local connection and visible-peer status, and verify direct WireGuard peer connectivity with `ping`. Without a strict CLI contract:
+- Passing a pre-auth key on the command line (e.g., `--preauth-key=<secret>`) would leak the credential into `/proc/<pid>/cmdline`, `ps`, and shell history (`AB-21`, `P1-05` §11).
+- Unclear exit codes or verbose errors when `zedhubd` is stopped, permissions fail, or enrollment fails could confuse operators or print raw secrets.
+- `zedhub status` or `zedhub ping` could leak ungranted peers (`AB-12`), claim P2 NAT discovery/relay support before it exists (`Hard rule 19`), or imply `down` deletes controller membership.
+
+**Current repository state versus specified target:** As of `2026-12-02`, [cmd/zedhub/main.go](../../cmd/zedhub/main.go) implements only `--version` (`zedhub dev`) and `--help` (returning exit code `2` on unknown flags), and [internal/cli/doc.go](../../internal/cli/doc.go) is a placeholder. No `up`, `down`, `status`, `ping`, or local socket client exists.
+
+When `P1-11` (`SG-06`) and `P1-12` are implemented, the observable outcomes will be:
+1. `zedhub up`, `zedhub down`, `zedhub status`, and `zedhub ping <peer>` communicate solely with `zedhubd` over `/run/zedhub/agent.sock` (configurable socket override for isolated lab tests) and never bypass daemon privilege checks (`03-AGENT.md`).
+2. `zedhub up` accepts pre-auth enrollment secrets only via safe channels (`--preauth-key-file`, `--preauth-key-stdin`, or hidden TTY prompt), rejecting raw secret CLI flags and scrubbing transient buffers (`P1-05` §11, `AB-21`).
+3. `zedhub status` renders real daemon state, self tunnel metadata, and **only** controller-authorized visible peers (`ADR-029`, `AB-12`), with zero private keys or credentials.
+4. `zedhub ping <peer>` executes an echo-only probe over the WireGuard tunnel using existing `ADR-029`/`ADR-043` grants without bypassing policy, and truthfully reports direct WireGuard path results without claiming P2 traversal or relay support.
+5. `zedhub down` cleanly disconnects local participation without deleting controller membership (`09-ENROLLMENT-AND-NODE-LIFECYCLE.md`), and repeated `up`/`down` cycles leave clean state.
+6. Every failure mode (absent daemon, permission denied, invalid/expired/consumed pre-auth key, unavailable/ungranted peer) returns an explicit non-zero exit code (`02-ERRORS-LOGGING-AND-CONTEXT.md`) and an actionable, secret-free diagnostic message on `stderr`.
+
+## 03 — Scope, exclusions and dependencies
+
+| Category | Items |
+|---|---|
+| **Included in `P1-12`** | `zedhub` CLI command parser and subcommands `up`, `down`, `status`, `ping <peer>`, preserving `--version` and `--help`; safe pre-auth secret input (`--preauth-key-file`, `--preauth-key-stdin`, hidden TTY prompt) and explicit rejection of raw CLI secret flags; bounded local socket client speaking `P1-11` versioned protocol; human-readable and `--json` output modes; deterministic exit-code catalog (`0..7`); secret-free error formatting via `internal/diag.Redact`; truthful direct-path `ping` output matching `ADR-043` echo-only grants; explicit `UNIMPLEMENTED` failure for `netcheck` in P1; repeated `up`/`down` idempotency/cleanup tests and `AB-20`, `AB-21`, `AB-01` tests. |
+| **Excluded (later phases or out of scope)** | `zedhub netcheck` (`P2`, `FR-21`, `P1-12` DoD); relay path reporting and STUN/disco candidate details in `status`/`ping` (`P2`, `PG-10`, `PG-11`); interactive browser login enrollment flow from `zedhub up` (`P3`, `FR-03`, `PG-18`); internal DNS `<node>.<network>.<base-domain>` resolution (`P3`, `PG-17`); subnet router / exit-node flags (`--advertise-routes`, `--exit-node`, `P4`, `ADR-015`, `PG-16`); Windows and macOS CLI platform integration (`P4`, `ADR-016`, `Q-09`); controller host admin CLI `zedhub-controller admin ...` (`P1-03` — separate binary and authority); L2 bridging, mobile clients, SaaS, Kubernetes (`01-PRODUCT-SCOPE.md`). |
+| **Prerequisites** | `P0-10` (Foundation exit); [P1-11](P1-11-local-socket.md) (Restricted Linux local control socket, blocked on `SG-06` creation details); [P1-05](P1-05-enrollment.md) (pre-auth enrollment); [P1-08](P1-08-netmap-delivery.md) (netmap sync metadata); [P1-09](P1-09-peer-admission.md) (authorized peer visibility and echo-only grants); [P1-10](P1-10-linux-agent.md) (Linux daemon lifecycle, `nftables` packet gate, and direct WireGuard transport). |
+| **Downstream consumers** | `P1-13` (Core overlay integration & `make test-lab` E2E verification); `P1-14` (`AC-06` and `AC-08` exit evidence); `P2` (`netcheck` and relay status extensions); `P4` (`AC-22` Windows/macOS CLI parity). |
+| **Open gaps affecting `P1-12`** | **`SG-06`:** Linux stale-socket/symlink-safe creation in `P1-11` and P4 Windows/macOS local transport. **`SG-13`:** live echo-request state bounds, timeout, and fragment handling in `zedhubd` for `ping`. **`PG-08`/`SG-02`/`SG-17`:** upstream control/enrollment wire contract. **`SG-01`:** persisted offline cache behavior reflected in `status`. **`PG-05`:** numeric performance targets. **`PG-29`:** operational log rotation and clock-sync rules. |
+
+## 04 — Actors, ownership and permissions
+
+| Actor | Scope | Authority and boundaries |
+|---|---|---|
+| **Host `root` (`uid == 0`)** | Local agent host | Authorized to run `zedhub up`, `down`, `status`, `ping` against `/run/zedhub/agent.sock` (`ADR-044`). Cannot inspect private keys through CLI or bypass controller network ACLs. |
+| **Explicitly configured operator-group member** | Local agent host (when `zedhubd` is configured with an operator group) | Authorized by `0660` socket mode + `SO_PEERCRED` (`P1-11`) to invoke `zedhub up`, `down`, `status`, `ping`. Cannot read `zedhubd` key files (`0700`/`0600` under `ADR-038`) and cannot elevate privileges through CLI flags. |
+| **Unprivileged local OS user** | Local agent host | Can execute the `zedhub` binary (`--help`, `--version`), but every daemon-backed command (`up`, `down`, `status`, `ping`) is rejected by kernel `EACCES` on `/run/zedhub/agent.sock` and by `SO_PEERCRED` inside `zedhubd` (`AB-20`). |
+| **Operator passing enrollment key** | Local agent host | Supplies pre-auth key to `zedhub up` only via protected file (`--preauth-key-file`), stdin (`--preauth-key-stdin`), or hidden TTY prompt; `zedhub` never stores or echoes the key. |
+| **`zedhubd`** | Local privileged daemon | Sole enforcement point for socket permissions, WireGuard configuration, `AllowedIPs`, and inbound packet filtering (`03-AGENT.md`). The CLI is an unprivileged client wrapper and holds zero independent privilege (`01-COMPONENTS-AND-BOUNDARIES.md`: "CLI must not bypass privileged socket checks or independently mutate agent networking"). |
+
+## 05 — User flows and state transitions
+
+### Primary, denied, and interrupted flows
+
+1. **`zedhub up [--controller <url>] [--preauth-key-file <path> | --preauth-key-stdin]`:**
+   - Validates flags locally (`--preauth-key-file` and `--preauth-key-stdin` are mutually exclusive; any legacy/unknown raw `--preauth-key` flag is rejected with exit code `2` and guidance to use `--preauth-key-file` or `--preauth-key-stdin`).
+   - If `--preauth-key-file` is provided: validates the path is not a directory, opens without following untrusted symlinks if `O_NOFOLLOW` or reads bounded `<= 4096` bytes (`initial value`), trims trailing `\r\n`, warns/fails if file permissions are world-readable? *(Note: on Linux, warn or reject if file mode has `0o077`? Let's specify: reject world-readable `mode & 0o004 != 0` on regular files to prevent accidental world-readable secret files, while allowing `/dev/fd/*` or named pipes if explicitly `--preauth-key-stdin` is preferred — or keep `--preauth-key-file` strictly for `0600`/`0400` regular files, `mode & 0o077 == 0`, so users never leave pre-auth keys world-readable! Let's check: in `make test-lab`, root-owned temp key files are `0600`, which cleanly satisfies `mode & 0o077 == 0`!)*
+   - Connects to `/run/zedhub/agent.sock` (or `--socket` override) within connect/request timeout (`--timeout`, default `30 s` `initial value` for `up`).
+   - Sends `up` request (`P1-11`). Clears the in-memory `preauth_key` byte slice immediately after writing to the socket.
+   - If `zedhubd` is already enrolled: activates/resumes control connection (`P1-07`), receives netmap (`P1-08`), installs peers/filters behind deny barrier (`P1-09`), and `zedhub up` prints non-secret summary (`state`, `nodeId`, `networkId`, assigned IPs) and exits `0`.
+   - If `zedhubd` is un-enrolled and no key was supplied (and stdin is not an interactive TTY or fails): `zedhubd` returns `NOT_ENROLLED`; `zedhub up` exits non-zero (`5`) with actionable guidance (pass `--preauth-key-file` or `--preauth-key-stdin`).
+   - If enrollment fails (`AB-01`: expired, revoked, consumed, wrong network, manual-approval network unsupported in P1, or controller unreachable): `zedhubd` returns `ENROLLMENT_FAILED` / `CONTROLLER_UNREACHABLE` with zero pre-auth secret echoed; `zedhub` prints sanitized error on `stderr` and exits `5` (or `4`/`7` if controller unreachable/timeout).
+2. **`zedhub down`:**
+   - Connects to `/run/zedhub/agent.sock` and sends `down`.
+   - `zedhubd` closes the overlay packet gate, closes the gRPC stream, removes owned WireGuard peers/routes/interface and `nftables` table (`P1-10`, `ADR-042`), keeping local key files (`P1-02`) and controller membership intact.
+   - `zedhub down` prints `Overlay is down (membership preserved)` (or JSON `{ "state": "down" }`) and exits `0`. Repeated `zedhub down` while already down succeeds idempotently (exit `0`).
+3. **`zedhub status [--json]`:**
+   - Connects to `/run/zedhub/agent.sock` and sends `status`.
+   - Renders actual daemon state (`down`, `connecting`, `connected`, `offline-lease`, `gate-closed`, `expired`, `disabled`, `removed`), self node ID, network ID, assigned IPv4/IPv6 addresses, node public key (never private!), `node_key_expires_at`, controller connection state (`connected` vs `reconnecting` + `history_epoch`/`seq`/`policy_revision`, or remaining `24 h` `initial value` offline lease per `ADR-045`), and **authorized visible peers only** (`ADR-029`, `SG-14`).
+   - Never displays private keys, pre-auth keys, tokens, or ungranted peers.
+4. **`zedhub ping <peer> [--count N] [--timeout D] [--json]`:**
+   - Validates `<peer>` (`1..256` chars), `--count` (`1..20` `initial value`, default `4`), `--timeout` (`100ms..10s` `initial value`, default `2s`).
+   - Connects to `/run/zedhub/agent.sock` and sends `ping`.
+   - `zedhubd` checks that `<peer>` resolves uniquely within its **currently authorized visible peer list** (`AB-12`):
+     - If `<peer>` is unknown or ungranted, `zedhubd` returns `PEER_NOT_FOUND` (without leaking whether another ungranted node with that ID/IP exists in the network!). `zedhub ping` exits `6`.
+     - If the overlay is `down` or the `ADR-029` packet gate is `closed`, `zedhubd` returns `GATE_CLOSED` / `INVALID_ARGUMENT` (`zedhub ping` exits `1` or `6`).
+     - If `<peer>` is in the reciprocal peer view (e.g., `B -> A` exists where `A` is allowed to initiate to `B`, so `B` holds `A` as a peer, OR `A -> B` exists): `zedhubd` checks whether an explicit outbound echo grant exists (or sends ICMP/ICMPv6 Echo Request over the direct WireGuard tunnel and awaits matched Echo Reply per `ADR-043`). If `self -> peer` is not granted (`POLICY_DENIED` locally or dropped by `peer`'s receiving filter), probes time out or fail without ever modifying packet filters or `AllowedIPs` (`03-AGENT.md`).
+   - Prints per-probe results (`seq`, target tunnel IP, RTT, `transport=direct WireGuard`, never claiming P2 STUN/relay) and summary (`transmitted`, `received`, `loss`). Exits `0` if `received >= 1` (`received == transmitted` or at least 1 reply? Wait: standard ping diagnostics or strict? Let's require `received >= 1` or configurable; actually in lab assertions `AC-06`, if all probes fail `received == 0`, MUST exit non-zero `6`! Let's specify: exits `0` when all probes succeed or at least one Echo Reply matches? Wait: for deterministic automated lab testing, requiring `received == transmitted` for exit `0`? Wait — standard `ping` returns `0` if at least one reply received, `1` if none; or in CI/lab tests, if 1 of 4 drops, failing on `received == 0` vs `received < transmitted`: let's make `zedhub ping` exit `0` only if `received > 0` AND report exact packet counts, or if `received == 0` exit `6`; let's explicitly document this exact behavior so tests know!).
+5. **Denied / absent daemon / repeated `up`/`down`:**
+   - Unprivileged caller -> `EACCES` or `PERMISSION_DENIED` -> `stderr`: `permission denied accessing local agent socket (/run/zedhub/agent.sock): run as root or a member of the configured operator group` -> exit `3`.
+   - Daemon stopped (`ENOENT`/`ECONNREFUSED`) -> `stderr`: `zedhubd is not reachable at /run/zedhub/agent.sock: ensure the daemon is running` -> exit `4`.
+   - `zedhub netcheck` invoked in P1 -> `stderr`: `netcheck is not available in Phase 1 (scheduled for Phase 2)` -> exit `2` (or `1`).
+
+### CLI command state transitions
+
+| Initiating actor | Daemon prior state | Local auth (`P1-11`) | CLI command | Resulting daemon state | CLI exit code & observable output |
+|---|---|---|---|---|---|
+| Authorized operator | `Down` (un-enrolled) | Allowed (`root`/group) | `zedhub up --preauth-key-file <p>` | `Connected` (`active`) if enroll + auth + netmap succeed; else `Down`/`FailedClosed` | `0` with non-secret self summary (`nodeId`, `networkId`, IPs); on enroll failure, `5` with redacted reason (`AB-01`, `AB-21`) |
+| Authorized operator | `Down` (enrolled) | Allowed | `zedhub up` | `Connected` (`active`) or `OfflineLease` (if controller unreachable within `ADR-045` rules) | `0` when overlay up; `4`/`5` if un-enrolled or auth denied |
+| Authorized operator | `Connected` / `OfflineLease` / `Down` | Allowed | `zedhub down` | `Down` (interface/routes/filter removed; keys & membership kept) | `0` (`Overlay is down`); repeated `down` stays `0` |
+| Authorized operator | Any running daemon state | Allowed | `zedhub status` | Unchanged | `0` with self state, sync/lease state, and authorized visible peers only (`AB-12`) |
+| Authorized operator | `Connected` (`A -> B` granted) | Allowed | `zedhub ping <B>` | Unchanged (temporary live-request echo tracking per `ADR-043` only) | `0` with direct WireGuard RTT summary when Echo Reply matches |
+| Authorized operator | `Connected` (no `A -> B` grant, or `B` unreachable) | Allowed | `zedhub ping <peer>` | Unchanged (zero filter bypass) | `6` (`PEER_NOT_FOUND`, `POLICY_DENIED`, or `0 received` direct-path timeout) |
+| Unprivileged user | Any | Denied (`EACCES` / `SO_PEERCRED`) | Any daemon command | Unchanged | `3` with safe permission-denied message (`AB-20`); zero state read |
+| Any user | Daemon stopped | N/A | Any daemon command | Unchanged | `4` with safe daemon-unreachable message |
+
+## 06 — Functional requirements
+
+| Requirement reference | Feature obligation | Observable result | Test reference |
+|---|---|---|---|
+| [FR-14](../../docs/PLAN/02-REQUIREMENTS.md) | Implement `zedhub up`, `down`, `status`, and `ping <peer>` communicating exclusively through `/run/zedhub/agent.sock` (`P1-11`). | CLI mutates no interfaces/routes/keys directly; all control flows through the daemon socket. | `P1-12` CLI integration & `AC-06`, `AC-08`. |
+| [FR-02](../../docs/PLAN/02-REQUIREMENTS.md), [FR-05](../../docs/PLAN/02-REQUIREMENTS.md) | Pass pre-auth enrollment keys safely (`--preauth-key-file` / `--preauth-key-stdin` / hidden TTY prompt) and surface lifecycle/enrollment outcomes (`active`, `disabled`, `expired`, `removed`) clearly without logging or echoing secrets. | Raw secret flags are rejected; enrollment failures (`AB-01`) appear cleanly without secret leakage (`AB-21`). | `P1-12` enrollment CLI & `AB-01`/`AB-21` tests. |
+| [FR-09](../../docs/PLAN/02-REQUIREMENTS.md), [FR-11](../../docs/PLAN/02-REQUIREMENTS.md) | Reflect controller-restart continuity (`offline-lease` vs `connected`) accurately in `status`, and execute `ping` over the direct L3 WireGuard path only (`P1-10`). | `status` shows active tunnels during controller outage; `ping` reports direct WireGuard path without claiming P2 relay/discovery. | `P1-12`/`P1-13` lab restart & `AC-06`/`AC-07` tests. |
+| [FR-12](../../docs/PLAN/02-REQUIREMENTS.md), [FR-22](../../docs/PLAN/02-REQUIREMENTS.md) | Never print private keys, pre-auth keys, tokens, cookies, passwords, or TOTP secrets in stdout, stderr, JSON output, or debug traces; fail closed on invalid flags, unreadable secret files, or socket auth failure. | Secret canary scans pass on every success and failure CLI invocation. | `P1-12` `AB-21` sentinel tests; `AC-08`. |
+| [FR-21](../../docs/PLAN/02-REQUIREMENTS.md) | Keep `zedhub netcheck` disabled/unimplemented in Phase 1 (`P2` deliverable). | `zedhub netcheck` exits non-zero (`2`) stating Phase 2 scope. | `P1-12` P1 boundary unit test. |
+
+No existing functional requirement in [02-REQUIREMENTS.md](../../docs/PLAN/02-REQUIREMENTS.md) is weakened or relaxed.
+
+## 07 — Quality targets and measurement
+
+Applicable NFRs: `NFR-08` (private keys local), `NFR-10` (fail closed), `NFR-12` (no secrets in outputs/fixtures), `NFR-13` (bounded parsing), `NFR-14` (local control restriction), `NFR-22` (pinned Go toolchain), `NFR-25` (cross-platform contract continuity; Linux P1, Windows/macOS P4), and `NFR-27` (secret-free operational diagnostics).
+
+- **Pending performance targets (`PG-05`):** No CLI startup latency, `ping` RTT SLA, or `status` render-time threshold is approved or claimed (`PG-05` OPEN). Any RTT reported by `zedhub ping` is a runtime measurement of that specific invocation, never a product capacity guarantee.
+- **Proposed CLI operational bounds (ALL labelled `initial value`):**
+
+| Parameter | Value and status | Rationale |
+|---|---|---|
+| `--preauth-key-file` / stdin max read | `4096` bytes (`initial value`) | Prevents reading huge/special files into memory (`C-28`). |
+| Default `up` socket wait timeout | `30 s` (`initial value`) | Bounds local CLI wait during TLS/challenge/enrollment (`--timeout` configurable). |
+| Default `down` / `status` timeout | `10 s` (`initial value`) | Matches `P1-11` daemon response deadline. |
+| `ping` probe defaults and bounds | Default `count = 4`, max `20`; default per-probe `timeout = 2 s`, range `100 ms..10 s` (`initial values`) | Bounds `ping` duration (`<= 60 s` total socket deadline) and live echo-state pressure (`SG-13`). |
+
+## 08 — Architecture and trust boundaries
+
+```text
+  Operator (root or configured operator-group member)
+       |
+       | flags / --preauth-key-file (0600/0400) / stdin / hidden TTY prompt
+       v
+  +-------------------------------------------------------------------+
+  | zedhub CLI (unprivileged client binary; internal/cli)             |
+  |  - Rejects raw --preauth-key CLI flags (no ps/history exposure)   |
+  |  - Scrubs transient secret buffer after socket write              |
+  |  - Applies internal/diag.Redact to all error/diagnostic strings   |
+  +---------------------------------+---------------------------------+
+                                    | AF_UNIX /run/zedhub/agent.sock (P1-11)
+                                    | (Gate 1: 0600/0660; Gate 2: SO_PEERCRED)
+                                    v
+  +-------------------------------------------------------------------+
+  | zedhubd (privileged daemon; P1-10 / P1-11)                        |
+  |  - Owns keys (P1-02), netmap (P1-08), WireGuard + nftables (P1-09)|
+  |  - Enforces minimal reciprocal peer visibility (AB-12)            |
+  |  - Executes echo-only probes via WG tunnel (ADR-029, ADR-043)     |
+  +-------------------------------------------------------------------+
+```
+
+- **Privilege separation (`01-COMPONENTS-AND-BOUNDARIES.md`):** `zedhub` carries no elevated filesystem or `CAP_NET_ADMIN` privileges of its own (no `setuid`). All privilege lives in `zedhubd`, gated by `/run/zedhub/agent.sock` (`P1-11`).
+- **Secret exposure boundary (`AB-21`):** Pre-auth keys enter `zedhub up` only via file, stdin, or hidden prompt, never via process arguments, and are never echoed to `stdout`, `stderr`, or logs.
+
+## 09 — Control protocol contract
+
+`zedhub` does not connect to `zedhub-controller` directly and implements no gRPC/TLS 1.3 controller client; it communicates exclusively with `zedhubd` over the `P1-11` local Unix socket protocol (`/run/zedhub/agent.sock`), which maps to controller operations (`P1-05`..`P1-08`) inside `zedhubd`.
+
+- **Wire mapping (`P1-11` -> `zedhub` CLI):**
+  - `zedhub up` -> `method: "up"` (passes bounded `controller_url` and transient `preauth_key` if provided).
+  - `zedhub down` -> `method: "down"`.
+  - `zedhub status` -> `method: "status"`.
+  - `zedhub ping <peer>` -> `method: "ping"` (`target`, `count`, `timeout_ms`).
+- **Size bounds (`C-28`):** `zedhub` enforces the same `maxLocalResponseBytes` (`1 MiB` `initial value`) when reading responses from `/run/zedhub/agent.sock` so a corrupted stream cannot cause unbounded client allocation.
+
+## 10 — Data plane and WireGuard
+
+### How `zedhub ping` uses the P1 echo-only grant (`ADR-029`, `ADR-043`, `PG-04`, `SG-13`)
+
+1. **Grant model (`ADR-029`):** In Phase 1, traffic between two active nodes requires an explicit audited administrator grant (`A -> B`) for ICMP/ICMPv6 echo initiation only. Granting `A -> B` places `{B.id, B.node_pubkey, B.assigned_ips, B.endpoint}` in `A`'s `PeerView` and `{A.id, A.node_pubkey, A.assigned_ips, A.endpoint}` in `B`'s `PeerView` (minimal reciprocal view, `SG-14`), while installing an `InboundEchoGrant(A -> B)` on `B` only.
+2. **Initiation (`zedhub ping B` on Node `A`):**
+   - `zedhub` sends `ping(target = B)` to `A`'s `zedhubd`.
+   - `zedhubd` resolves `B` within `A`'s authorized visible peer list (failing with `PEER_NOT_FOUND` if `B` is ungranted/invisible).
+   - `zedhubd` checks local authorization state (and/or records a live outgoing echo request `(identifier, sequence, src_node=A, dst_node=B, policy_revision)` per `ADR-043`) and transmits ICMPv4 Echo Request (`type 8, code 0`) or ICMPv6 Echo Request (`type 128, code 0`) into the WireGuard tunnel to `B`'s assigned `/32` or `/128` address.
+   - `B`'s WireGuard decrypts and verifies source IP against `A`'s exact `AllowedIPs` (`AB-03`), and `B`'s receiving-agent `nftables` filter (`ADR-042`) permits Echo Request from `A`. `B` sends ICMP/ICMPv6 Echo Reply (`type 0, code 0` / `type 129, code 0`) back over WireGuard.
+   - `A`'s receiving filter (`ADR-043`) admits the Echo Reply **only** because it reverses `A`'s live recorded request `(identifier, sequence, identities, revision)` — `B` still cannot initiate unsolicited Echo Requests (`B -> A`) or send TCP/UDP (`AB-11`).
+3. **Attempted reverse ping (`zedhub ping A` on Node `B` when only `A -> B` is granted):**
+   - Even though `B` holds `A` in its WireGuard peer table for reply encryption (`ADR-029`), `B` has no `A`-initiated permission (`B -> A` is ungranted).
+   - `zedhub ping A` on `B` MUST NOT create any temporary rule or bypass. Either `B`'s `zedhubd` refuses immediately (`POLICY_DENIED` because `B` has no outbound grant to `A`) or `A`'s receiving filter drops the unsolicited Echo Request (`DET-03`), resulting in timeout and non-zero CLI exit code (`6`).
+4. **P1 direct-path reporting (`P1-12` DoD):** `ping` output explicitly states `via direct WireGuard` (and the peer tunnel IP), never claiming P2 STUN/hole-punching discovery or relay fallback.
+
+## 11 — Agent and local host integration
+
+### CLI command catalog, flags, output schemas, and exit codes
+
+#### Global flags
+
+- `--socket <path>`: Local Unix socket path (default `/run/zedhub/agent.sock` per `ADR-044`). Allows isolated test execution without touching host `/run/zedhub`.
+- `--timeout <duration>`: Local socket operation timeout (bounded per command).
+- `--json`: Emit deterministic machine-readable JSON on `stdout` (still redacted via `internal/diag`; errors emitted consistently on `stderr` or JSON error envelope as specified below).
+- `--version` / `-version`: Print `zedhub <version>` and exit `0` (preserving existing [cmd/zedhub/main.go](../../cmd/zedhub/main.go) behavior).
+- `--help` / `-h`: Print usage and exit `0`.
+
+#### Subcommands (`P1-12`)
+
+1. **`zedhub up`**:
+   - Flags: `--controller <https-url>`, `--preauth-key-file <path>`, `--preauth-key-stdin` (read one line from stdin; mutually exclusive with `--preauth-key-file`).
+   - Secret safety: **no `--preauth-key <string>` value flag** (if passed, flag parsing rejects it with exit `2` and explains `--preauth-key-file` / `--preauth-key-stdin` so secrets never enter `ps` or shell history). When `--preauth-key-file` points to a regular file, verify `mode & 0o077 == 0` (fail closed with exit `2` if group/world-readable!). Read at most `4096` bytes (`initial value`), strip trailing newline, send over `/run/zedhub/agent.sock`, and zero the byte slice immediately.
+   - Sample `stdout` (human):
+     ```text
+     Overlay is up
+       State:      connected
+       Node ID:    node-01...
+       Network ID: net-01...
+       Addresses:  100.64.0.2/32, fd00:1234:5678::2/128
+     ```
+2. **`zedhub down`**:
+   - Flags: global flags only (`--socket`, `--timeout`, `--json`).
+   - Sample `stdout` (human): `Overlay is down (membership preserved)`.
+3. **`zedhub status`**:
+   - Flags: global flags only.
+   - Sample `stdout` (human):
+     ```text
+     State:            connected
+     Controller:       https://control.example (epoch 3, seq 12, policy rev 4)
+     Node ID:          node-01...
+     Network ID:       net-01...
+     Node Public Key:  wgpub:...
+     Node Key Expires: 2027-05-31T00:00:00Z
+     Addresses:        100.64.0.2/32, fd00:1234:5678::2/128
+
+     Peers (1 visible):
+       node-02...  100.64.0.3  fd00:1234:5678::3  direct: 198.51.100.10:51820  grant: egress-echo  last-handshake: 12s ago
+     ```
+   - When offline lease (`ADR-045`) is active: `Controller: disconnected (offline lease: 23h14m remaining)` (`initial value`).
+   - When no peers are authorized: `Peers (0 visible)`.
+   - Never prints private keys, pre-auth keys, relay tokens (P2), or ungranted peers.
+4. **`zedhub ping <peer>`**:
+   - Arguments & flags: `<peer>` (required single argument: node ID, unique visible peer name, or assigned tunnel IP), `--count <1..20>` (default `4`, `initial value`), `--probe-timeout <100ms..10s>` (default `2s`, `initial value`), `--ipv4` / `--ipv6` (optional address-family selector when peer has both).
+   - Sample `stdout` (human):
+     ```text
+     PING node-02... (100.64.0.3) via direct WireGuard:
+       seq=1 from 100.64.0.3: time=1.42ms (direct)
+       seq=2 from 100.64.0.3: time=1.18ms (direct)
+       seq=3 from 100.64.0.3: time=1.21ms (direct)
+       seq=4 from 100.64.0.3: time=1.15ms (direct)
+     4 probes transmitted, 4 replies matched, 0% loss
+     ```
+
+#### CLI exit-code table (`02-ERRORS-LOGGING-AND-CONTEXT.md`)
+
+| Exit code | Meaning | Triggering conditions |
+|---|---|---|
+| `0` | Success | Command completed (`ping` matched `>= 1` Echo Reply; `down` idempotent; `--help`/`--version`). |
+| `1` | General runtime failure | Unexpected daemon `INTERNAL` error, I/O write error, or overlay gate closed (`GATE_CLOSED`). |
+| `2` | Invalid CLI usage / unsupported P1 feature | Unknown flags/subcommands, raw `--preauth-key` flag attempt, missing `<peer>`, out-of-range `--count`/`--timeout`, overly permissive `--preauth-key-file` (`mode & 0o077 != 0`), or `zedhub netcheck` in P1 (`UNIMPLEMENTED`). |
+| `3` | Local permission denied (`AB-20`) | `EACCES`/`EPERM` on `/run/zedhub/agent.sock` or daemon `PERMISSION_DENIED` (`SO_PEERCRED` check failed). |
+| `4` | Daemon unavailable | Socket absent (`ENOENT`), connection refused (`ECONNREFUSED`), or `CONTROLLER_UNREACHABLE` when `up` cannot reach controller to enroll. |
+| `5` | Enrollment or authentication failure (`AB-01`) | `NOT_ENROLLED` (missing key), `ENROLLMENT_FAILED` (expired/revoked/used/wrong-network pre-auth key, unsupported P3 approval), or node `disabled`/`expired`/`removed`. |
+| `6` | Peer unreachable / policy denied (`AB-12`, `ADR-029`) | `PEER_NOT_FOUND` (unknown or ungranted peer), `POLICY_DENIED` (no outbound echo grant), or `ping` completed with `0` matched replies. |
+| `7` | Timeout or cancelled | Operation exceeded `--timeout` or interrupted by `SIGINT`/`SIGTERM`. |
+
+#### Secret-free actionable error messages (`stderr`, `AB-21`)
+
+All error strings pass through `internal/diag.Redact` and follow `<command>: <actionable cause>` without stack traces or secret values:
+- Daemon absent: `zedhub status: zedhubd is not reachable at /run/zedhub/agent.sock (is zedhubd running?)`
+- Permission denied: `zedhub status: permission denied accessing /run/zedhub/agent.sock (requires root or configured operator group)`
+- Enrollment failure: `zedhub up: enrollment rejected by controller (invalid, expired, revoked, or already consumed pre-auth key)` — **never echoes the key**.
+- Un-enrolled `up` without key: `zedhub up: node is not enrolled; provide a pre-auth key via --preauth-key-file or --preauth-key-stdin`
+- Peer unavailable / ungranted: `zedhub ping: peer "<target>" is not in your authorized peer list or has no active echo grant` (never confirms existence of ungranted peers).
+
+## 12 — NAT traversal, roaming and path selection
+
+Not applicable in Phase 1 (`P2` scope): `zedhub netcheck` (`FR-21`), STUN reflexive checks, disco candidate lists, and relay-vs-direct path upgrade indicators are **excluded** from `P1-12` (`P1-12` DoD: "`zedhub netcheck` remains P2"). `zedhub ping` reports direct WireGuard path only and `zedhub netcheck` fails explicitly with exit code `2`.
+
+## 13 — Relay behavior and resource limits
+
+Not applicable in Phase 1 (`P2` scope): `zedhub-relay` (`PG-11`, `SG-04`) is not present in P1; `zedhub status` and `zedhub ping` must never report relay forwarding or relay tokens in P1.
+
+## 14 — Keys, enrollment and lifecycle
+
+- **Private-key isolation (`Hard rule 1`, `P1-02`):** No `zedhub` CLI command generates, reads, imports, or exports Ed25519 machine private keys or Curve25519 node/disco private keys. `zedhub status` displays public key metadata only.
+- **Pre-auth key handling (`P1-05`, `ADR-032`, `AB-21`):** `zedhub up` transfers the enrollment secret transiently to `zedhubd` over `/run/zedhub/agent.sock` and scrubs its local buffer. CLI diagnostics and shell/process state never retain the key.
+- **Membership vs `down` (`09-ENROLLMENT-AND-NODE-LIFECYCLE.md`):** `zedhub down` stops local overlay participation only and preserves local keys and controller `active` membership; subsequent `zedhub up` reconnects using the node's Ed25519 machine key (`P1-07`) without requiring a new pre-auth key. If the node was administratively `disabled`, `expired`, or `removed`, `zedhub up` / `zedhub status` surfaces that non-active lifecycle state cleanly and exits `5`.
+
+## 15 — Identity, admin authorization and network ACL
+
+- **Local authorization (`ADR-044`, `P1-11`):** Every CLI operation hitting `zedhubd` passes kernel DAC (`0600`/`0660`) and `SO_PEERCRED` (`root` or configured operator group).
+- **Visibility minimization (`ADR-029`, `SG-14`, `AB-12`):** `zedhub status` and `zedhub ping` reflect only `zedhubd`'s controller-filtered peer view. An operator running `zedhub status` or `zedhub ping <node-C>` on `Node A` (when only `A -> B` is granted) learns zero information about ungranted `Node C`.
+- **No ACL bypass (`03-AGENT.md`):** `zedhub ping` operates strictly within `ADR-029` / `ADR-043` echo-only grants and receiving-agent enforcement.
+
+## 16 — Data model, transactions and migration
+
+Not applicable to `P1-12`. `zedhub` is a stateless CLI client (`cmd/zedhub`, `internal/cli`) with no database, local cache file, or migration logic.
+
+## 17 — REST API, CLI and console
+
+`P1-12` defines the **agent host CLI** (`zedhub`), which is distinct from controller administration (`zedhub-controller admin ...` in `P1-03`, REST `/api/v1` in `P3`/`P4`, and the embedded SvelteKit console in `P4` per `ADR-018`).
+- `zedhub` never calls `/api/v1` management routes and never handles admin cookies, Argon2id passwords, TOTP codes, or API tokens.
+- Both human-readable `stdout` and `--json` output formats follow secret-free redaction (`internal/diag`) and explicit non-zero exit codes (`Section 11`).
+
+## 18 — Addressing, routing and DNS
+
+- **`status` and `ping` addressing:** `status` displays the node's `P1-04` assigned IPv4 (configurable prefix, default from `100.64.0.0/10`) and IPv6 ULA (`/48` network prefix) host addresses plus visible peers' `/32` and `/128` addresses. `ping` accepts a peer's node ID, visible peer name (if unique in the local view), or assigned overlay IPv4/IPv6 address.
+- **Deferred boundaries:** Internal DNS (`<node>.<network>.<base-domain>`, `zh.internal` initial value) belongs to `P3` (`PG-17`), and subnet/exit route flags (`0.0.0.0/0`, `::/0`) belong to `P4` (`ADR-015`, `PG-16`). `zedhub` exposes neither in P1.
+
+## 19 — Failures, recovery and compatibility
+
+| Failure class | Required `P1-12` behavior |
+|---|---|
+| **Controller loss or partition** | `zedhub status` reports controller disconnection and remaining `24 h` (`initial value`) offline lease (`ADR-045`, `SG-01`); `zedhub ping` works for already-authorized visible direct peers during the valid lease; `zedhub down` succeeds locally; `zedhub up` on an un-enrolled node fails closed with exit `4`. |
+| **Relay / direct-path loss** | `zedhub ping` reports packet loss / timeout (`0 replies matched`) and exits `6` without fabricating relay fallback (`P2`) or plaintext bypass (`AB-10`). |
+| **Host / daemon interruption** | If `zedhubd` is absent or killed mid-request, `zedhub` exits `4` (absent) or `1`/`7` (EOF/timeout) cleanly with zero panic and no stale lock or orphaned child processes. Repeated `zedhub up` / `zedhub down` sequences restore/clean up state deterministically (`P1-12` DoD). |
+| **Clock skew** | `zedhub` displays controller/daemon timestamps in UTC RFC 3339 and relies on `zedhubd` monotonic probe timers (`ping` RTT) and `ADR-045` offline-lease / `not_after - 5 min` (`initial value`) state reported by `zedhubd`. |
+| **Mixed versions** | If `zedhub` and `zedhubd` disagree on local protocol version (`P1-11`), `zedhub` surfaces an explicit version-mismatch error (`exit 1`/`2`) without silent fallback. |
+
+## 20 — Threats, abuse cases, controls and detection
+
+| AB reference | Asset / actor / scenario | Preventive control | Detection reference | Negative test and phase |
+|---|---|---|---|---|
+| **`AB-20`** | Privileged `zedhubd` operations; unprivileged local user invokes `zedhub up`/`down`/`status`/`ping` or attempts flag/path tricks to bypass socket checks. | `SC-14`, `ADR-044`: `zedhub` has no elevated capabilities and speaks only via `/run/zedhub/agent.sock` (`0600`/`0660` + `SO_PEERCRED`). | `DET-09`: denied socket access logged by `zedhubd`; CLI exits `3`. | **P1 primary gate (`P1-12`)**: `TestAB20_CLI_*` (`AC-08`). |
+| **`AB-21`** | Pre-auth keys (`up`), private keys, tokens; operator or attacker induces CLI errors, `--json`, invalid flags, or bad enrollment responses to expose secrets on `stdout`/`stderr`/process args. | `SC-11`, `internal/diag`: raw `--preauth-key` flag forbidden; `--preauth-key-file` requires `mode & 0o077 == 0`; secret slice scrubbed; `diag.Redact` + `diag.ScanForSecretPatterns` on all CLI output. | `DET-08`: canary sentinel checks across CLI `stdout`/`stderr` and JSON output. | **P1 primary gate (`P1-12`)**: `TestAB21_CLI_*` (`AC-08`). |
+| **`AB-01`** | Enrollment integrity; operator passes expired, revoked, consumed, or wrong-network pre-auth key to `zedhub up`. | `SC-03`, `ADR-032`: controller rejects key atomically; `zedhubd` fails closed; `zedhub up` exits `5` with safe non-secret failure message. | `DET-01`: controller enrollment rejection signal (key hash only). | **P1 mandatory (`P1-12`)**: `TestAB01_CLI_EnrollmentFailuresSurfacedSafely`. |
+| **`AB-12`** | Peer inventory; caller runs `zedhub status` or `zedhub ping <ungranted-peer>` to enumerate non-authorized nodes. | `SC-05`, `ADR-029`: `zedhubd` holds only minimal reciprocal peer view; `zedhub ping` returns generic `PEER_NOT_FOUND` (`exit 6`). | `DET-06`: view isolation enforced at controller + daemon. | **P1 regression**: `status`/`ping` never reveal ungranted node `C` (`P1-09`/`P1-12`). |
+
+### Mandatory abuse-case test list (`P1-12`)
+
+All tests use synthetic identities/keys and `SYNTHETIC_SECRET_*` sentinels (`Hard rule 12`) and run under `make test` / `make test-abuse` (`scripts/test-abuse.sh` `TestABnn_` mapping) before `P1-12` is marked complete:
+
+1. **`TestAB20_CLI_UnauthorizedCallerDenied`** — Run `zedhub up`, `zedhub down`, `zedhub status`, and `zedhub ping` as an unprivileged OS user outside the configured operator group against a running `zedhubd` socket; assert every command exits `3` with a safe permission-denied message on `stderr` and performs zero daemon mutations.
+2. **`TestAB21_CLI_RejectsRawSecretFlagsAndPermissiveKeyFile`** — Invoke `zedhub up --preauth-key SYNTHETIC_SECRET_RAW` and `zedhub up --preauth-key-file <0644-file>`; assert exit code `2` before socket transmission and assert `diag.ScanForSecretPatterns` passes on `stdout` and `stderr` (zero sentinel echoed).
+3. **`TestAB21_CLI_OutputAndErrorsRedactSecrets`** — Exercise `zedhub up` (success and enrollment failure with `SYNTHETIC_SECRET_*` via `0600` file and stdin), `zedhub status`, `zedhub down`, `zedhub ping`, daemon-absent (`exit 4`), and malformed daemon error payloads containing synthetic secret patterns; run `diag.ScanForSecretPatterns` over all captured `stdout`, `stderr`, and `--json` outputs.
+4. **`TestAB01_CLI_EnrollmentFailuresSurfacedSafely`** — Drive `zedhub up --preauth-key-file` against expired, revoked, already-consumed single-use, wrong-network, and approval-required controller rejections; assert exit code `5`, actionable non-secret error message, and no partial overlay activation (`status` remains un-enrolled/down).
+
+## 21 — Test plan, acceptance and evidence
+
+No runtime CLI subcommand or test has been run by authoring this specification (only the P0 `--version`/`--help` unit tests in [cmd/zedhub/main_test.go](../../cmd/zedhub/main_test.go) exist in the repository). Per [Test strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [Acceptance criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), completion of `P1-12` requires:
+
+| Test layer | Planned cases and assertions | Acceptance / AB mapping |
+|---|---|---|
+| **Unit** | Flag parsing & validation (`--preauth-key-file` vs `--preauth-key-stdin`, rejection of raw `--preauth-key`, `0644` key-file rejection, `--count`/`--probe-timeout` bounds, `netcheck` P1 rejection); exit-code mapping (`0..7`); human and `--json` formatters; `internal/diag` redaction on CLI errors. | `AB-21`, `NFR-12`, `C-28` |
+| **Component integration (Linux)** | `zedhub` wired to real `AF_UNIX` `P1-11` socket server / `zedhubd`: repeated `up` -> `status` -> `down` -> `up` idempotency and interface/route cleanup (`P1-12` DoD); `daemon absent` (`exit 4`), `permission denied` (`exit 3`), `peer not found` / `policy denied` (`exit 6`), `enrollment failed` (`exit 5`). | `AC-06`, `AC-08`, `AB-20` |
+| **Abuse suite (`make test-abuse`)** | Automated `TestAB20_CLI_*`, `TestAB21_CLI_*`, and `TestAB01_CLI_*` tests under `test/abuse/` verified by `scripts/test-abuse.sh` with `-race` on Linux. | `AB-20`, `AB-21`, `AB-01` |
+| **Static & cross-build checks** | `make check` (`gofmt`, `golangci-lint`, `go vet`, `staticcheck`, `gosec`, `govulncheck`, `gitleaks`, proto checks) and `make build-all` (`ADR-033` matrix; remembering Windows/macOS CLI socket transport belongs to `P4`). | `NFR-22`, `NFR-25` |
+| **NAT lab (`make test-lab`, Linux VM)** | `P1-13` integrated Linux lab run (one NATed node + one reachable node): enroll both via `zedhub up --preauth-key-file`, confirm `zedhub status` shows only granted peer, confirm `zedhub ping <B>` succeeds over direct WireGuard (`exit 0`, encrypted underlay capture), confirm reverse `zedhub ping <A>` fails (`exit 6`), restart controller and re-verify continuity (`AC-07`), run `zedhub down` and verify clean teardown. | `AC-06`, `AC-07`, `AC-08` |
+| **Performance** | No P1 CLI performance target claimed (`PG-05` open). | N/A (`PG-05`) |
+
+**Evidence to retain in `MEMORY/records/`:** Git commit hash, Linux host OS/kernel, Go toolchain version (`go1.26.9`), full outputs of `make check`, `make test` (`-race`), `make test-abuse`, `make test-lab`, and sanitized CLI transcripts proving zero leaked secrets or ungranted peers.
+
+## 22 — Delivery, operations, documentation and open decisions
+
+| Area | Specification |
+|---|---|
+| **Phase work** | Implement `P1-12` only after `P0-10` is accepted and `P1-11` (`SG-06`) is ready. `P1-12` unblocks `P1-13` (integrated overlay & abuse suite) and `P1-14` (Phase 1 exit review). Do not implement P2 `zedhub netcheck` (`FR-21`), P3 DNS (`PG-17`), or P4 routing flags (`PG-16`) / Windows-macOS socket clients (`SG-06`, `PG-15`) in `P1-12`. |
+| **Deployment / release** | `cmd/zedhub` builds across the `ADR-033` matrix (`make build-all`), with Linux `P1` runtime verification and P4 Windows/macOS cross-platform E2E (`AC-22`, `PG-15`). |
+| **Operation** | Operator documentation and runbooks (`PG-23`, `P4`) must instruct `--preauth-key-file` (`0600`) or `--preauth-key-stdin`, document exit codes `0..7`, and distinguish `zedhub down` from node disablement/removal. |
+| **Documentation** | Record completion evidence and local `make` runs (`ADR-025`) in `MEMORY/records/` and update `TASKS/PROGRESS.md` and `TASKS/PHASE-1-CORE-OVERLAY.md` in the same commit when `P1-12` completes. Never edit `docs/PLAN/` or `docs/SECURITY/` as a side effect (`C-33`). |
+| **Open decisions** | **`SG-06` (via `P1-11`):** Linux stale-socket/symlink-safe creation details and P4 Windows/macOS local transport. **`SG-13`:** live echo-request state bounds, timeout, and fragment handling affecting `zedhub ping`. **`PG-08` / `SG-02` / `SG-17`:** upstream enrollment and control wire contract surfaced by `zedhub up`. **`SG-01`:** persisted offline cache format/integrity surfaced in `zedhub status`. **`PG-05` / `PG-15` / `PG-29`:** numeric targets, packaging, and operational logging rotation. |

@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
-# Verify a disposable test signature with an explicitly supplied public key.
-# This is not the production cosign verifier or updater.
+# Verify a disposable Ed25519 test signature offline (test-only harness).
+# Production Sigstore bundle verification uses sigstore-go (ADR-052); the signer
+# identity literals remain open under SG-09.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+command -v go >/dev/null || { echo 'release-verify: missing Go' >&2; exit 1; }
+go_bin="$(go env GOROOT)/bin/go"
+[[ -x $go_bin ]] || { echo "release-verify: missing Go binary at $go_bin" >&2; exit 1; }
+
+if [[ ${1:-} == --self-test ]]; then
+  if [[ $# -ne 1 ]]; then
+    echo "usage: $0 --self-test" >&2
+    exit 2
+  fi
+  GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools self-test
+  exit 0
+fi
+
 if [[ $# -ne 3 ]]; then
-  echo "usage: $0 ARTIFACT SIGNATURE PUBLIC_KEY_HEX" >&2
+  echo "usage: $0 ARTIFACT SIGNATURE PUBLIC_KEY_HEX | $0 --self-test" >&2
   exit 2
 fi
-go run ./test/release-tools verify -artifact "$1" -signature "$2" -public-key-hex "$3"
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools verify -artifact "$1" -signature "$2" -public-key-hex "$3"

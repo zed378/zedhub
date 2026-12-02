@@ -5,15 +5,52 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 command -v go >/dev/null || { echo 'build-all: missing Go; install the toolchain pinned in go.mod.' >&2; exit 1; }
 [[ -f go.mod ]] || { echo 'build-all: missing go.mod (P0-01).' >&2; exit 1; }
-go version
+go_version=$(go version)
+printf '%s\n' "$go_version"
 components=(zedhub-controller zedhub-relay zedhubd zedhub)
-WINDOWS_ARCHES="${WINDOWS_ARCHES:-amd64 arm64}"
-MACOS_ARCHES="${MACOS_ARCHES:-amd64 arm64}"
+WINDOWS_ARCHES="${WINDOWS_ARCHES-amd64 arm64}"
+MACOS_ARCHES="${MACOS_ARCHES-amd64 arm64}"
+# P0-05 / ADR-033: Go supports pairs outside our matrix (notably windows/386).
+# Validate every override before writing artifacts, rather than relying on Go.
+[[ $# == 0 ]] || { printf 'build-all: unsupported target argument: %s\n' "$*" >&2; exit 1; }
+case "${GOOS-}" in
+    ''|linux|windows|darwin) ;;
+    *) printf 'build-all: unsupported OS: %s\n' "$GOOS" >&2; exit 1 ;;
+esac
+case "${GOARCH-}" in
+    ''|amd64|arm64|arm) ;;
+    *) printf 'build-all: unsupported architecture: %s\n' "$GOARCH" >&2; exit 1 ;;
+esac
+for os in windows darwin; do
+    if [[ $os == windows ]]; then arches=$WINDOWS_ARCHES; else arches=$MACOS_ARCHES; fi
+    [[ $arches != *$'\n'* && $arches != *$'\r'* ]] || { printf 'build-all: invalid %s architecture list: %q\n' "$os" "$arches" >&2; exit 1; }
+    read -r -a targets <<< "$arches"
+    [[ ${#targets[@]} -gt 0 ]] || { printf 'build-all: empty %s architecture list\n' "$os" >&2; exit 1; }
+    for arch in "${targets[@]}"; do
+        case "$arch" in
+            amd64|arm64) ;;
+            *) printf 'build-all: unsupported %s architecture: %s (allowed: amd64 arm64)\n' "$os" "$arch" >&2; exit 1 ;;
+        esac
+    done
+done
+if command -v sha256sum >/dev/null; then
+    hash_command=(sha256sum)
+elif command -v shasum >/dev/null; then
+    hash_command=(shasum -a 256)
+else
+    echo 'build-all: missing SHA-256 tool (sha256sum or shasum).' >&2
+    exit 1
+fi
 for component in "${components[@]}"; do
     [[ -d cmd/$component ]] || { echo "build-all: missing cmd/$component (P0-01)." >&2; exit 1; }
 done
 output_dir=${BUILD_DIR:-dist}
+mkdir -p "$output_dir"
+manifest="$output_dir/build-manifest.txt"
+printf 'status=incomplete\n%s\nflags=-trimpath -buildvcs=false\nCGO_ENABLED=0\n' "$go_version" > "$manifest"
+printf 'GOFLAGS=%q\n' "$(go env GOFLAGS)" >> "$manifest"
 failed=0
+static_artifacts=()
 build() {
     local component=$1 os=$2 arch=$3 arm=${4:-} suffix=
     [[ $os != windows ]] || suffix=.exe
@@ -22,9 +59,17 @@ build() {
     printf 'BUILD %s %s/%s%s (CGO_ENABLED=0)\n' "$component" "$os" "$arch" "${arm:+v$arm}"
     if CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOARM="$arm" go build -trimpath -buildvcs=false -o "$target" "./cmd/$component"; then
         printf 'PASS compilation: %s\n' "$target"
+        digest=$("${hash_command[@]}" "$target")
+        digest=${digest%% *}
+        printf 'artifact=%s GOOS=%s GOARCH=%s GOARM=%s CGO_ENABLED=0 flags=-trimpath,-buildvcs=false sha256=%s\n' \
+            "$target" "$os" "$arch" "${arm:-unset}" "$digest" >> "$manifest"
+        if [[ $os == linux && ( $component == zedhub-controller || $component == zedhub-relay ) ]]; then
+            static_artifacts+=("$target")
+        fi
     else
         printf 'FAIL compilation: %s\n' "$target" >&2
         failed=1
+        printf 'failed_artifact=%s GOOS=%s GOARCH=%s GOARM=%s\n' "$target" "$os" "$arch" "${arm:-unset}" >> "$manifest"
     fi
 }
 for component in "${components[@]}"; do
@@ -33,21 +78,26 @@ done
 for component in zedhubd zedhub; do build "$component" linux arm 7; done
 for os in windows darwin; do
     if [[ $os == windows ]]; then arches=$WINDOWS_ARCHES; else arches=$MACOS_ARCHES; fi
-    if [[ -z $arches ]]; then
-        printf 'INCOMPLETE: %s architecture override is empty; unset %s for ADR-033 defaults or supply a nonempty list.\n' "$os" "$([[ $os == windows ]] && echo WINDOWS_ARCHES || echo MACOS_ARCHES)" >&2
-        failed=1
-        continue
-    fi
     read -r -a targets <<< "$arches"
     for arch in "${targets[@]}"; do
-        if [[ ! $arch =~ ^[a-z0-9]+$ ]]; then
-            printf 'Invalid %s architecture: %s\n' "$os" "$arch" >&2
-            failed=1
-            continue
-        fi
-        # Go rejects unsupported pairs; do not silently narrow the owner's matrix.
         for component in zedhubd zedhub; do build "$component" "$os" "$arch"; done
     done
 done
+if [[ ${#static_artifacts[@]} -gt 0 ]]; then
+    # P0-05 requires inspection of the artifact, not inference from CGO_ENABLED.
+    if ! GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOARM= CGO_ENABLED=0 \
+        go run ./test/buildcheck "${static_artifacts[@]}"; then
+        failed=1
+        printf 'static_check=failed\n' >> "$manifest"
+    else
+        printf 'static_check=passed artifacts=%s\n' "${#static_artifacts[@]}" >> "$manifest"
+    fi
+fi
+if [[ $failed == 0 ]]; then
+    printf 'status=complete\n' >> "$manifest"
+else
+    printf 'status=failed\n' >> "$manifest"
+fi
+printf 'Build manifest: %s\n' "$manifest"
 echo 'Compilation does not prove driver, routing, installer, or target-host runtime support.'
 exit "$failed"

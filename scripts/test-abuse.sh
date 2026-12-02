@@ -6,6 +6,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ -d test/abuse ]] || { echo 'Incomplete: test/abuse is missing; no AB-nn coverage has passed.' >&2; exit 1; }
 command -v go >/dev/null || { echo 'test-abuse: missing Go; install the toolchain pinned in go.mod.' >&2; exit 1; }
 [[ -f go.mod ]] || { echo 'test-abuse: missing go.mod (P0-01).' >&2; exit 1; }
+if ! grep -R -E -q --include='*_test.go' '^func[[:space:]]+TestAB(0[1-9]|1[0-9]|2[0-5])(_[^ (]+)?[[:space:]]*\(' test/abuse; then
+    echo 'Incomplete abuse coverage: require executed, passing TestABnn tests and no skips.' >&2
+    exit 1
+fi
 output=$(mktemp)
 trap 'rm -f "$output"' EXIT
 echo 'Running AB-nn regression tests with the race detector (requires a supported host and C compiler).'

@@ -32,7 +32,10 @@ list remain PG-24 owner decisions.
 
 `run.sh --calibrate` builds `test/lab/cmd/udpprobe`, starts synthetic echo
 endpoints, and probes each profile from a fixed local UDP socket to two remote
-tuples. Probe logs record reflected endpoints and expected reply outcomes. The
+tuples. Probe logs record reflected endpoints and expected reply outcomes;
+`nft list table` output is retained per profile. Before any member sends a
+packet, restricted-cone and port-restricted profiles assert that inbound traffic
+to the member's bound socket is dropped. The
 default run adds mixed-profile raw UDP request/reply checks and a drop assertion
 against a live member echo socket behind port-restricted NAT. The member primes
 service port 7002. Allowed service port 7001 probes the same translated endpoint
@@ -64,9 +67,12 @@ All nftables operations and forwarding sysctls run inside owned namespaces.
 The script never flushes the host firewall or invokes iptables.
 Missing Linux/root/`ip`/`nft`/`go` prerequisites fail visibly.
 
-Evidence contains the run id, kernel/nft versions, namespace inventory, profile
-manifest, probe/readiness logs, blocked-check rulesets/counters, and result
-status. Count, timeout, readiness and echo-lifetime settings are initial tooling
+Evidence contains the run id, kernel/nft versions, root IPv4/IPv6 route snapshots,
+namespace inventory and cleanup summary, profile manifest, probe/readiness logs,
+per-profile rules, artifact provenance and result status. `artifacts.txt` states
+that outputs are synthetic and no packet captures are taken. Members accept
+conntrack replies and profile-specific filtering only; there is no general
+inbound accept rule. Count, timeout, readiness and echo-lifetime settings are initial tooling
 values recorded in the manifest, pending PG-24 approval. All payloads are synthetic.
 Acceptance requires Linux calibration, inspection of mapping/filtering evidence
 and repeated cleanup checks. These request/reply checks do not establish

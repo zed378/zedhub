@@ -174,3 +174,143 @@ func TestDependenciesFromGoListJSONReadsOnlyLocalSPDXIdentifiers(t *testing.T) {
 		t.Fatalf("licenses = %q and %q, want Apache-2.0 and unknown", dependencies[0].License, dependencies[1].License)
 	}
 }
+
+func TestManifestVerifyAcceptsValidAndRejectsTampered(t *testing.T) {
+	dir := t.TempDir()
+	artifactPath := filepath.Join(dir, "zedhub-controller")
+	if err := os.WriteFile(artifactPath, []byte("controller binary bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checksums, err := Checksums([]string{artifactPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(dir, "manifest.json")
+	m := Manifest{
+		SourceRevision: "abc123def456",
+		GoVersion:      "go1.26.9",
+		Target:         "linux-amd64",
+		Flags:          []string{"-trimpath", "-buildvcs=false"},
+		Artifact:       checksums[0].Path,
+		SHA256:         checksums[0].SHA256,
+	}
+	if err := WriteManifest(manifestPath, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyManifest(manifestPath, artifactPath); err != nil {
+		t.Fatalf("VerifyManifest valid failed: %v", err)
+	}
+
+	if err := os.WriteFile(artifactPath, []byte("tampered bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyManifest(manifestPath, artifactPath); err == nil {
+		t.Fatal("VerifyManifest accepted tampered artifact")
+	}
+}
+
+func TestChecksumsTextWriteAndVerify(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "alpha.bin")
+	b := filepath.Join(dir, "beta.bin")
+	if err := os.WriteFile(a, []byte("alpha"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b, []byte("beta"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checksumsPath := filepath.Join(dir, "SHA256SUMS")
+	if err := WriteChecksumsText(checksumsPath, []string{b, a}); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyChecksumsFile(checksumsPath, []string{a, b}); err != nil {
+		t.Fatalf("VerifyChecksumsFile valid failed: %v", err)
+	}
+
+	// Missing artifact fails closed.
+	if err := VerifyChecksumsFile(checksumsPath, []string{a}); err == nil {
+		t.Fatal("VerifyChecksumsFile accepted missing artifact")
+	}
+
+	// Tampered artifact fails closed.
+	if err := os.WriteFile(b, []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyChecksumsFile(checksumsPath, []string{a, b}); err == nil {
+		t.Fatal("VerifyChecksumsFile accepted tampered artifact")
+	}
+
+	// Path traversal in checksum manifest fails closed.
+	if _, err := ParseChecksumsText([]byte("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ../escape\n")); err == nil {
+		t.Fatal("ParseChecksumsText accepted path traversal")
+	}
+}
+
+func TestVerifySBOMEnforcesStructureDependenciesAndLicenses(t *testing.T) {
+	deps := []Dependency{
+		{Name: "example.test/a", Version: "v1.0.0", License: "Apache-2.0"},
+		{Name: "example.test/b", Version: "v2.0.0", License: "MIT"},
+	}
+	raw, err := GenerateSBOM("zedhub", "0.0.0-test", deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := VerifySBOM(raw, SBOMVerifyOptions{
+		ExpectedName:         "zedhub",
+		ExpectedVersion:      "0.0.0-test",
+		ExpectedDependencies: deps,
+		CheckDependencies:    true,
+	})
+	if err != nil {
+		t.Fatalf("VerifySBOM valid failed: %v", err)
+	}
+	if report.ComponentCount != 2 || report.UnknownLicenses != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+
+	// Dependency mismatch fails closed.
+	if _, err := VerifySBOM(raw, SBOMVerifyOptions{
+		ExpectedName:         "zedhub",
+		ExpectedVersion:      "0.0.0-test",
+		ExpectedDependencies: deps[:1],
+		CheckDependencies:    true,
+	}); !errors.Is(err, ErrSBOMMismatch) {
+		t.Fatalf("dependency mismatch err = %v, want ErrSBOMMismatch", err)
+	}
+
+	// Unknown license fails closed unless explicitly allowed.
+	unknownRaw, err := GenerateSBOM("zedhub", "0.0.0-test", []Dependency{
+		{Name: "example.test/u", Version: "v0.1.0", License: "unknown"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifySBOM(unknownRaw, SBOMVerifyOptions{
+		ExpectedName:    "zedhub",
+		ExpectedVersion: "0.0.0-test",
+	}); !errors.Is(err, ErrUnknownLicense) {
+		t.Fatalf("unknown license err = %v, want ErrUnknownLicense", err)
+	}
+	allowedReport, err := VerifySBOM(unknownRaw, SBOMVerifyOptions{
+		ExpectedName:         "zedhub",
+		ExpectedVersion:      "0.0.0-test",
+		AllowUnknownLicenses: true,
+	})
+	if err != nil || allowedReport.UnknownLicenses != 1 {
+		t.Fatalf("allow unknown failed: report=%+v err=%v", allowedReport, err)
+	}
+
+	// Empty-dependency SBOM verifies cleanly with zero unknown licenses.
+	emptyRaw, err := GenerateSBOM("zedhub", "0.0.0-test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyReport, err := VerifySBOM(emptyRaw, SBOMVerifyOptions{
+		ExpectedName:      "zedhub",
+		ExpectedVersion:   "0.0.0-test",
+		CheckDependencies: true,
+	})
+	if err != nil || emptyReport.ComponentCount != 0 {
+		t.Fatalf("empty SBOM verify failed: report=%+v err=%v", emptyReport, err)
+	}
+}

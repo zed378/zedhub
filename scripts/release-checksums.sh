@@ -1,9 +1,28 @@
 #!/usr/bin/env bash
-# Write sorted SHA-256 checksums for release evidence.
+# Write or verify sorted SHA-256 checksums for release evidence.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+command -v go >/dev/null || { echo 'release-checksums: missing Go' >&2; exit 1; }
+go_bin="$(go env GOROOT)/bin/go"
+[[ -x $go_bin ]] || { echo "release-checksums: missing Go binary at $go_bin" >&2; exit 1; }
+
+if [[ ${1:-} == --verify ]]; then
+  if [[ $# -lt 3 ]]; then
+    echo "usage: $0 --verify CHECKSUMS_FILE ARTIFACT..." >&2
+    exit 2
+  fi
+  checksums=$2
+  shift 2
+  [[ -f $checksums ]] || { echo "release-checksums: checksums file not found: $checksums" >&2; exit 1; }
+  for artifact in "$@"; do
+    [[ -f $artifact ]] || { echo "release-checksums: artifact not found: $artifact" >&2; exit 1; }
+  done
+  GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools verify-checksums -checksums "$checksums" "$@"
+  exit 0
+fi
+
 if [[ $# -lt 2 ]]; then
-  echo "usage: $0 OUTPUT_CHECKSUMS ARTIFACT..." >&2
+  echo "usage: $0 OUTPUT_CHECKSUMS ARTIFACT... | $0 --verify CHECKSUMS_FILE ARTIFACT..." >&2
   exit 2
 fi
 output=$1
@@ -11,13 +30,4 @@ shift
 for artifact in "$@"; do
   [[ -f $artifact ]] || { echo "release-checksums: artifact not found: $artifact" >&2; exit 1; }
 done
-tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-for artifact in "$@"; do
-  if command -v sha256sum >/dev/null; then digest=$(sha256sum "$artifact" | awk '{print $1}');
-  elif command -v shasum >/dev/null; then digest=$(shasum -a 256 "$artifact" | awk '{print $1}');
-  else echo 'release-checksums: sha256sum or shasum is required' >&2; exit 1; fi
-  printf '%s  %s\n' "$digest" "$(basename "$artifact")" >> "$tmp"
-done
-sort -k2,2 "$tmp" > "$output"
-echo "wrote $output"
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools checksums -output "$output" "$@"

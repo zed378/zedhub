@@ -15,7 +15,7 @@ synthetic bidirectional raw-UDP proof through full-cone and symmetric fixtures.
 --cleanup accepts only an alphanumeric run id printed by this script.
 EOF
 }
-CALIBRATE_ONLY=0 CLEANUP_ID= OUTPUT_DIR=
+CALIBRATE_ONLY=0 CLEANUP_ID= OUTPUT_DIR= PREFLIGHT_ONLY=${ZHLAB_PREFLIGHT_ONLY:-0}
 while (($#)); do
   case "$1" in
     --calibrate) CALIBRATE_ONLY=1 ;;
@@ -29,6 +29,15 @@ done
 [[ $(uname -s) == Linux ]] || lab_die "requires Linux on the dedicated lab VM"
 [[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 lab_require_commands ip nft go
+[[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
+if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
+  # A disposable zhlab namespace proves that this kernel/container permits netns creation.
+  preflight_ns="zhlab-preflight-$$"
+  ip netns add "$preflight_ns" || lab_die "kernel network namespace creation is unavailable"
+  ip netns del "$preflight_ns" || lab_die "could not remove preflight namespace $preflight_ns"
+  echo "test-lab: prerequisites passed (Linux, root, ip, nft, go, network namespaces)"
+  exit 0
+fi
 valid_run_id() { [[ "$1" =~ ^[A-Za-z0-9]+$ ]]; }
 
 cleanup_known_run() {
@@ -52,15 +61,37 @@ valid_run_id "$RUN_ID" || lab_die "ZHLAB_RUN_ID must contain only letters and di
 RUN_TAG="zhlab-$RUN_ID" SVC_NS="zhlab-$RUN_ID-svc"
 if [[ -z "$OUTPUT_DIR" ]]; then OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zhlab-$RUN_ID.XXXXXX"); else mkdir -p -- "$OUTPUT_DIR"; fi
 chmod 700 "$OUTPUT_DIR"
+ip route show > "$OUTPUT_DIR/root-ip-route.before.txt"
+ip -6 route show > "$OUTPUT_DIR/root-ip6-route.before.txt"
 NAMESPACES=() ECHO_PIDS=() CLEANED=0
 cleanup() {
   local status=$?
   [[ $CLEANED -eq 1 ]] && return "$status"
   CLEANED=1
-  local pid idx
+  local pid idx created
   for pid in "${ECHO_PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   for pid in "${ECHO_PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
   for ((idx=${#NAMESPACES[@]}-1; idx>=0; idx--)); do lab_delete_namespace "${NAMESPACES[$idx]}"; done
+  ip route show > "$OUTPUT_DIR/root-ip-route.after.txt"
+  ip -6 route show > "$OUTPUT_DIR/root-ip6-route.after.txt"
+  if ! cmp -s "$OUTPUT_DIR/root-ip-route.before.txt" "$OUTPUT_DIR/root-ip-route.after.txt" || \
+     ! cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt"; then
+    echo "test-lab: root namespace routes changed during run" >&2
+    status=1
+  fi
+  ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.remaining.txt"
+  if [[ -s "$OUTPUT_DIR/namespaces.remaining.txt" ]]; then
+    echo "test-lab: zhlab namespaces remain after cleanup" >&2
+    status=1
+  fi
+  {
+    echo "run_id=$RUN_ID"
+    created=$(IFS=,; echo "${NAMESPACES[*]}")
+    echo "namespaces_created=$created"
+    echo "namespaces_remaining=$(tr '\n' ',' < "$OUTPUT_DIR/namespaces.remaining.txt")"
+    echo "root_ipv4_routes_unchanged=$(cmp -s "$OUTPUT_DIR/root-ip-route.before.txt" "$OUTPUT_DIR/root-ip-route.after.txt" && echo true || echo false)"
+    echo "root_ipv6_routes_unchanged=$(cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt" && echo true || echo false)"
+  } > "$OUTPUT_DIR/run-summary.txt"
   if [[ $status -ne 0 ]]; then
     echo "test-lab: run $RUN_ID failed; scoped cleanup attempted (evidence: $OUTPUT_DIR)" >&2
   else
@@ -199,7 +230,19 @@ setup_profile restricted-cone 2 restricted-cone
 setup_profile port-restricted 3 port-restricted
 setup_profile symmetric 4 symmetric
 setup_profile cgnat 5 symmetric
-ip netns list | awk '/^zhlab-/{print}' > "$OUTPUT_DIR/namespaces.txt"
+while IFS=$'\t' read -r profile member nat member_ip public_ip service_ip uncontacted_ip; do
+  [[ -n "$profile" ]] || continue
+  if [[ "$profile" == cgnat ]]; then
+    for table_suffix in cgnat-local cgnat-provider; do
+      lab_ns_exec "zhlab-$RUN_ID-cgnat-$([[ "$table_suffix" == cgnat-local ]] && echo nat || echo provider)" \
+        nft list table ip "zhlab-$RUN_ID-$table_suffix" > "$OUTPUT_DIR/nft-$profile-$table_suffix.txt"
+    done
+  else
+    table_idx=$(case "$profile" in full-cone) echo 1;; restricted-cone) echo 2;; port-restricted) echo 3;; symmetric) echo 4;; esac)
+    lab_ns_exec "$nat" nft list table ip "zhlab-$RUN_ID-$table_idx" > "$OUTPUT_DIR/nft-$profile.txt"
+  fi
+done < "$OUTPUT_DIR/profiles.tsv"
+ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.txt"
 {
   echo "run_id=$RUN_ID"
   echo "kernel=$(uname -sr)"
@@ -209,6 +252,11 @@ ip netns list | awk '/^zhlab-/{print}' > "$OUTPUT_DIR/namespaces.txt"
   echo "probe_count=1 probe_timeout=500ms blocked_timeout=300ms echo_duration=60s"
   echo "readiness_attempts=100 readiness_interval=50ms (initial values; PG-24 pending)"
 } > "$OUTPUT_DIR/manifest.txt"
+cat > "$OUTPUT_DIR/artifacts.txt" <<'EOF'
+All artifacts are synthetic lab output generated from reserved documentation addresses and synthetic probes.
+No packet captures are taken or retained.
+Members have no inbound accept rule: the member-facing path admits conntrack replies to member-originated traffic and the profile-specific documented filter only. Restricted-cone and port-restricted profiles assert an inbound drop before the member sends any packet.
+EOF
 
 PROBE_SRC="$SCRIPT_DIR/cmd/udpprobe"
 [[ -f "$PROBE_SRC/main.go" ]] || lab_die "missing raw UDP probe source: $PROBE_SRC/main.go"
@@ -238,6 +286,27 @@ run_probe() {
     -targets="$service_ip:7001,$service_ip:7002" -count=1 -timeout=500ms -expect="$expect" \
     >>"$OUTPUT_DIR/probe-$profile.log" 2>&1
 }
+# Probe a bound member socket before the member sends anything. A reply would
+# prove unsolicited inbound reachability and fail this assertion.
+assert_unprimed_drop() {
+  local profile=$1 row member member_ip public_ip service_ip uncontacted_ip pid
+  row=$(awk -F '\t' -v p="$profile" '$1 == p {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+  IFS=$'\t' read -r _ member _ member_ip public_ip service_ip uncontacted_ip <<<"$row"
+  lab_ns_spawn "$member" "$PROBE_BIN" -mode=echo -local="$member_ip:40000" -duration=60s \
+    >"$OUTPUT_DIR/echo-unprimed-$profile.log" 2>&1 &
+  pid=$!; ECHO_PIDS+=("$pid")
+  wait_echo "$OUTPUT_DIR/echo-unprimed-$profile.log" "$pid"
+  if lab_ns_exec "$SVC_NS" "$PROBE_BIN" -mode=probe -local="$uncontacted_ip:7005" \
+    -targets="$public_ip:41000" -count=1 -timeout=300ms -expect=drop \
+    >"$OUTPUT_DIR/probe-unprimed-$profile.jsonl" 2>&1; then
+    echo "calibration_assertion=${profile}_unprimed_inbound_drop=passed" | tee -a "$OUTPUT_DIR/result.txt"
+  else
+    lab_die "$profile unprimed inbound packet was not dropped (see $OUTPUT_DIR/probe-unprimed-$profile.jsonl)"
+  fi
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+}
+assert_unprimed_drop restricted-cone
+assert_unprimed_drop port-restricted
 while IFS=$'\t' read -r profile member nat member_ip public_ip service_ip uncontacted_ip; do
   [[ -n "$profile" ]] || continue
   run_probe "$profile" "$member" "$member_ip" "$service_ip" reply

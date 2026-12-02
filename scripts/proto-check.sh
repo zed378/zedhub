@@ -7,7 +7,7 @@ cd "$ROOT_DIR"
 
 usage() {
     cat <<'USAGE'
-Usage: bash scripts/proto-check.sh [--against <buf-input>] [--initial-baseline]
+Usage: bash scripts/proto-check.sh [--against <buf-input>] [--initial-baseline] [--self-test]
 
 Normal checks require a prior schema reference, supplied with --against or
 BUF_BREAKING_AGAINST (for example: '.git#branch=main,subdir=proto'). Use
@@ -24,6 +24,7 @@ fail() {
 
 baseline=${BUF_BREAKING_AGAINST:-}
 initial_baseline=0
+self_test=1
 while (($#)); do
     case "$1" in
         --against)
@@ -33,6 +34,10 @@ while (($#)); do
             ;;
         --initial-baseline)
             initial_baseline=1
+            shift
+            ;;
+        --self-test)
+            self_test=1
             shift
             ;;
         --help|-h)
@@ -64,6 +69,14 @@ command -v buf >/dev/null || fail 'missing pinned Buf; run bash scripts/setup.sh
 command -v diff >/dev/null || fail 'missing diff utility required for generation drift comparison.'
 command -v cp >/dev/null || fail 'missing cp utility required for generation drift snapshots.'
 command -v mktemp >/dev/null || fail 'missing mktemp utility required for generation drift snapshots.'
+
+printf 'protobuf generation branch: '
+if [[ -d proto/gen/go ]]; then
+    printf 'checked-in output compared\n'
+else
+    printf 'temporary generation repeated and compared\n'
+fi
+printf 'generator versions: buf=%s; %s\n' "$(buf --version)" "$(awk '/remote:/ {print $3; exit}' proto/buf.gen.yaml)"
 
 printf 'Linting protobuf contracts.\n'
 buf lint proto
@@ -107,6 +120,27 @@ else
         [[ $diff_status -eq 1 ]] || fail 'could not compare repeated generated protobuf snapshots.'
         fail 'repeated protobuf generation produced different output.'
     fi
+fi
+
+if ((self_test)); then
+    # P0-04 AC-03: prove the drift check rejects a stale generated file. Generate
+    # into a disposable copy, mutate one generated file, and require diff to report
+    # the mismatch. This keeps the negative case independent of checked-in output.
+    drift_expected="$snapshot/drift/expected"
+    drift_mutated="$snapshot/drift/mutated"
+    mkdir -p "$drift_expected" "$drift_mutated"
+    cp -R "$snapshot/generated/proto/." "$drift_expected/"
+    cp -R "$snapshot/generated/proto/." "$drift_mutated/"
+    mutated_file=$(find "$drift_mutated/gen" -type f -print -quit)
+    [[ -n $mutated_file ]] || fail 'self-test: generation produced no file to mutate.'
+    printf '\n// stale-output self-test mutation\n' >> "$mutated_file"
+    if diff -ru "$drift_expected" "$drift_mutated" >/dev/null; then
+        fail 'self-test: drift comparison accepted a mutated generated file.'
+    else
+        drift_status=$?
+        [[ $drift_status -eq 1 ]] || fail 'self-test: drift comparison could not compare mutated output.'
+    fi
+    printf 'generation drift self-test passed: stale generated output rejected.\n'
 fi
 
 if ((initial_baseline)); then

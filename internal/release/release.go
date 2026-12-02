@@ -23,9 +23,18 @@ import (
 
 var ErrInvalidSignature = errors.New("invalid artifact signature")
 var ErrArtifactTooLarge = errors.New("artifact exceeds size limit")
+var ErrMetadataTooLarge = errors.New("metadata exceeds size limit")
+var ErrInvalidManifest = errors.New("invalid build manifest")
+var ErrInvalidChecksum = errors.New("invalid or mismatched checksum")
+var ErrInvalidSBOM = errors.New("invalid SBOM")
+var ErrUnknownLicense = errors.New("SBOM contains unknown dependency license")
+var ErrSBOMMismatch = errors.New("SBOM dependencies do not match expected module graph")
 
 // maxArtifactSize is an initial P0-09 bound for the test verifier's buffered input.
 const maxArtifactSize int64 = 64 << 20
+
+// maxMetadataSize bounds release metadata files (manifests, checksums, SBOMs, bundles).
+const maxMetadataSize int64 = 4 << 20
 
 // Manifest records deterministic inputs for one artifact build. It excludes
 // timestamps and host-specific paths so identical inputs can be compared.
@@ -34,6 +43,8 @@ type Manifest struct {
 	GoVersion      string   `json:"go_version"`
 	Target         string   `json:"target"`
 	Flags          []string `json:"flags,omitempty"`
+	Artifact       string   `json:"artifact,omitempty"`
+	SHA256         string   `json:"sha256,omitempty"`
 }
 
 func (m Manifest) Marshal() ([]byte, error) {
@@ -51,6 +62,48 @@ func WriteManifest(path string, m Manifest) error {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+func ReadManifest(path string) (Manifest, error) {
+	data, err := readBoundedFile(path, maxMetadataSize, ErrMetadataTooLarge)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("read manifest: %w", err)
+	}
+	var m Manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
+	}
+	if m.SourceRevision == "" || m.GoVersion == "" || m.Target == "" {
+		return Manifest{}, fmt.Errorf("%w: missing required fields", ErrInvalidManifest)
+	}
+	return m, nil
+}
+
+// VerifyManifest validates the manifest fields and, when the manifest records an
+// artifact name or digest, verifies them against artifactPath.
+func VerifyManifest(manifestPath, artifactPath string) error {
+	m, err := ReadManifest(manifestPath)
+	if err != nil {
+		return err
+	}
+	if m.Artifact == "" && m.SHA256 == "" {
+		return nil
+	}
+	if m.Artifact != "" && m.Artifact != filepath.Base(artifactPath) {
+		return fmt.Errorf("%w: artifact name %q does not match %q", ErrInvalidManifest, filepath.Base(artifactPath), m.Artifact)
+	}
+	if m.SHA256 != "" {
+		data, err := readReleaseFile(artifactPath)
+		if err != nil {
+			return fmt.Errorf("read artifact %q: %w", artifactPath, err)
+		}
+		digest := sha256.Sum256(data)
+		actual := hex.EncodeToString(digest[:])
+		if actual != strings.ToLower(m.SHA256) {
+			return fmt.Errorf("%w: digest mismatch", ErrInvalidManifest)
+		}
+	}
+	return nil
 }
 
 type Checksum struct {
@@ -82,6 +135,117 @@ func WriteChecksums(path string, artifacts []string) error {
 		return fmt.Errorf("marshal checksums: %w", err)
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+// FormatChecksumsText encodes sorted checksums in standard sha256sum text format.
+func FormatChecksumsText(checksums []Checksum) []byte {
+	sorted := append([]Checksum(nil), checksums...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	var buf bytes.Buffer
+	for _, entry := range sorted {
+		fmt.Fprintf(&buf, "%s  %s\n", strings.ToLower(entry.SHA256), entry.Path)
+	}
+	return buf.Bytes()
+}
+
+// WriteChecksumsText writes sorted SHA-256 checksums in sha256sum text format.
+func WriteChecksumsText(path string, artifacts []string) error {
+	if len(artifacts) == 0 {
+		return fmt.Errorf("%w: no artifacts provided", ErrInvalidChecksum)
+	}
+	checksums, err := Checksums(artifacts)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, FormatChecksumsText(checksums), 0o600)
+}
+
+// ParseChecksumsText parses sha256sum-formatted lines and rejects malformed lines,
+// duplicates, or path traversal names.
+func ParseChecksumsText(data []byte) ([]Checksum, error) {
+	if int64(len(data)) > maxMetadataSize {
+		return nil, ErrMetadataTooLarge
+	}
+	seen := make(map[string]struct{})
+	var out []Checksum
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimRight(rawLine, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return nil, fmt.Errorf("%w: malformed checksum line", ErrInvalidChecksum)
+		}
+		digest := strings.ToLower(fields[0])
+		if len(digest) != sha256.Size*2 {
+			return nil, fmt.Errorf("%w: invalid sha256 digest length", ErrInvalidChecksum)
+		}
+		if _, err := hex.DecodeString(digest); err != nil {
+			return nil, fmt.Errorf("%w: invalid sha256 hex", ErrInvalidChecksum)
+		}
+		name := fields[1]
+		if name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+			return nil, fmt.Errorf("%w: unsafe artifact name %q", ErrInvalidChecksum, name)
+		}
+		if _, dup := seen[name]; dup {
+			return nil, fmt.Errorf("%w: duplicate entry for %q", ErrInvalidChecksum, name)
+		}
+		seen[name] = struct{}{}
+		out = append(out, Checksum{Path: name, SHA256: digest})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: checksum manifest is empty", ErrInvalidChecksum)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// VerifyChecksums requires a 1:1 digest match between expected entries and artifacts.
+func VerifyChecksums(expected []Checksum, artifactPaths []string) error {
+	if len(expected) == 0 || len(artifactPaths) == 0 {
+		return fmt.Errorf("%w: empty expected list or artifact list", ErrInvalidChecksum)
+	}
+	actual, err := Checksums(artifactPaths)
+	if err != nil {
+		return err
+	}
+	if len(actual) != len(expected) {
+		return fmt.Errorf("%w: artifact count %d does not match manifest count %d", ErrInvalidChecksum, len(actual), len(expected))
+	}
+	sortedExpected := append([]Checksum(nil), expected...)
+	sort.Slice(sortedExpected, func(i, j int) bool { return sortedExpected[i].Path < sortedExpected[j].Path })
+	for i := range sortedExpected {
+		if actual[i].Path != sortedExpected[i].Path {
+			return fmt.Errorf("%w: artifact mismatch %q != %q", ErrInvalidChecksum, actual[i].Path, sortedExpected[i].Path)
+		}
+		if actual[i].SHA256 != strings.ToLower(sortedExpected[i].SHA256) {
+			return fmt.Errorf("%w: digest mismatch for %q", ErrInvalidChecksum, actual[i].Path)
+		}
+	}
+	return nil
+}
+
+// VerifyChecksumsFile reads a sha256sum text or JSON checksum file and verifies
+// every artifact in artifactPaths against it.
+func VerifyChecksumsFile(checksumPath string, artifactPaths []string) error {
+	data, err := readBoundedFile(checksumPath, maxMetadataSize, ErrMetadataTooLarge)
+	if err != nil {
+		return fmt.Errorf("read checksums %q: %w", checksumPath, err)
+	}
+	trimmed := bytes.TrimSpace(data)
+	var expected []Checksum
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &expected); err != nil {
+			return fmt.Errorf("%w: invalid checksum JSON: %v", ErrInvalidChecksum, err)
+		}
+	} else {
+		expected, err = ParseChecksumsText(data)
+		if err != nil {
+			return err
+		}
+	}
+	return VerifyChecksums(expected, artifactPaths)
 }
 
 func CompareFiles(left, right string) (bool, error) {
@@ -135,7 +299,11 @@ func (v Ed25519Verifier) Verify(ctx context.Context, artifact io.Reader, signatu
 	return VerifyEd25519(b, signature, v.PublicKey)
 }
 
-func readReleaseFile(path string) (data []byte, err error) {
+func readReleaseFile(path string) ([]byte, error) {
+	return readBoundedFile(path, maxArtifactSize, ErrArtifactTooLarge)
+}
+
+func readBoundedFile(path string, limit int64, tooLargeErr error) (data []byte, err error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, err
@@ -154,7 +322,14 @@ func readReleaseFile(path string) (data []byte, err error) {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	return io.ReadAll(file)
+	data, err = io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, tooLargeErr
+	}
+	return data, nil
 }
 
 type Dependency struct {
@@ -194,6 +369,103 @@ func GenerateSBOM(name, version string, dependencies []Dependency) ([]byte, erro
 		return nil, fmt.Errorf("marshal SBOM: %w", err)
 	}
 	return append(b, '\n'), nil
+}
+
+// SBOMVerifyOptions controls CycloneDX inventory validation.
+type SBOMVerifyOptions struct {
+	ExpectedName         string
+	ExpectedVersion      string
+	ExpectedDependencies []Dependency
+	CheckDependencies    bool
+	AllowUnknownLicenses bool
+}
+
+// SBOMReport summarizes validated SBOM contents.
+type SBOMReport struct {
+	ComponentCount  int
+	UnknownLicenses int
+	Dependencies    []Dependency
+}
+
+// VerifySBOM validates CycloneDX structure, dependency identity, license completeness,
+// and optionally reconciles components against ExpectedDependencies.
+func VerifySBOM(sbomJSON []byte, opts SBOMVerifyOptions) (*SBOMReport, error) {
+	if len(sbomJSON) == 0 {
+		return nil, fmt.Errorf("%w: empty SBOM", ErrInvalidSBOM)
+	}
+	if int64(len(sbomJSON)) > maxMetadataSize {
+		return nil, ErrMetadataTooLarge
+	}
+	var parsed sbom
+	if err := json.Unmarshal(sbomJSON, &parsed); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidSBOM, err)
+	}
+	if parsed.BOMFormat != "CycloneDX" || parsed.SpecVersion != "1.5" {
+		return nil, fmt.Errorf("%w: unsupported format %q/%q", ErrInvalidSBOM, parsed.BOMFormat, parsed.SpecVersion)
+	}
+	if parsed.Component.Type != "application" || parsed.Component.Name == "" || parsed.Component.Version == "" {
+		return nil, fmt.Errorf("%w: invalid root component", ErrInvalidSBOM)
+	}
+	if opts.ExpectedName != "" && parsed.Component.Name != opts.ExpectedName {
+		return nil, fmt.Errorf("%w: component name %q != %q", ErrInvalidSBOM, parsed.Component.Name, opts.ExpectedName)
+	}
+	if opts.ExpectedVersion != "" && parsed.Component.Version != opts.ExpectedVersion {
+		return nil, fmt.Errorf("%w: component version %q != %q", ErrInvalidSBOM, parsed.Component.Version, opts.ExpectedVersion)
+	}
+
+	seen := make(map[string]struct{}, len(parsed.Components))
+	unknownCount := 0
+	actualDeps := make([]Dependency, len(parsed.Components))
+	copy(actualDeps, parsed.Components)
+	for _, dep := range actualDeps {
+		if dep.Name == "" || dep.Version == "" || dep.License == "" {
+			return nil, fmt.Errorf("%w: component missing name, version, or license", ErrInvalidSBOM)
+		}
+		key := dep.Name + "@" + dep.Version
+		if _, dup := seen[key]; dup {
+			return nil, fmt.Errorf("%w: duplicate component %s", ErrInvalidSBOM, key)
+		}
+		seen[key] = struct{}{}
+		if strings.EqualFold(dep.License, "unknown") {
+			unknownCount++
+		}
+	}
+	sort.Slice(actualDeps, func(i, j int) bool {
+		if actualDeps[i].Name == actualDeps[j].Name {
+			return actualDeps[i].Version < actualDeps[j].Version
+		}
+		return actualDeps[i].Name < actualDeps[j].Name
+	})
+
+	report := &SBOMReport{
+		ComponentCount:  len(actualDeps),
+		UnknownLicenses: unknownCount,
+		Dependencies:    actualDeps,
+	}
+
+	if opts.CheckDependencies {
+		expectedDeps := make([]Dependency, len(opts.ExpectedDependencies))
+		copy(expectedDeps, opts.ExpectedDependencies)
+		sort.Slice(expectedDeps, func(i, j int) bool {
+			if expectedDeps[i].Name == expectedDeps[j].Name {
+				return expectedDeps[i].Version < expectedDeps[j].Version
+			}
+			return expectedDeps[i].Name < expectedDeps[j].Name
+		})
+		if len(actualDeps) != len(expectedDeps) {
+			return report, fmt.Errorf("%w: component count %d != expected %d", ErrSBOMMismatch, len(actualDeps), len(expectedDeps))
+		}
+		for i := range actualDeps {
+			if actualDeps[i] != expectedDeps[i] {
+				return report, fmt.Errorf("%w: component %+v != expected %+v", ErrSBOMMismatch, actualDeps[i], expectedDeps[i])
+			}
+		}
+	}
+
+	if unknownCount > 0 && !opts.AllowUnknownLicenses {
+		return report, fmt.Errorf("%w: %d component(s) have unknown license", ErrUnknownLicense, unknownCount)
+	}
+	return report, nil
 }
 
 // DependenciesFromGoListJSON converts `go list -m -json all` output into the P0-09

@@ -1173,3 +1173,42 @@ Outbox rows are kept for 30 days (`initial value`) and are never pruned while a 
 - A salted SHA-256 verifier only.
 
 **Consequences**: Pepper provisioning, backup, rotation and loss response must be documented before deployment (SG-05). P2 and later tables are out of scope.
+
+## ADR-062 — P1 echo grants table and canonical identifier text
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-01, P1-05, P1-07, P1-09 (PG-12, PG-08, ADR-029, ADR-054, ADR-055, ADR-061) |
+| Decision maker | Product owner |
+
+**Context**: Two gaps remained after ADR-054 and ADR-061:
+- The eight-table P1 schema of ADR-061 had no place for the directed echo grants that P1-01 and P1-09 require.
+- ADR-054 signs network and node IDs as UTF-8 strings, but ADR-061 stores them as 16-byte UUID BLOBs, and no rule said how the two forms map.
+
+**Decision**: The P1 schema adds a ninth table, `echo_grants`:
+
+| Column | Type and rule |
+|---|---|
+| `grant_id` | 16-byte BLOB primary key |
+| `network_id` | 16-byte BLOB |
+| `source_node_id` | 16-byte BLOB |
+| `dest_node_id` | 16-byte BLOB |
+| `created_at` | |
+| `created_by` | |
+
+Constraints on the table:
+- composite foreign keys `(network_id, source_node_id)` and `(network_id, dest_node_id)` to the nodes table;
+- `UNIQUE(network_id, source_node_id, dest_node_id)`;
+- `CHECK(source_node_id <> dest_node_id)`.
+
+Creating or deleting a grant writes the audit event, increments the network's `policy_revision` and appends the outbox row in the same transaction. `PeerView.may_initiate_echo` (ADR-055) is true exactly when a grant from the recipient to that peer exists.
+
+Every network and node ID has one canonical text form, the lowercase hyphenated RFC 9562 UUID string of 36 characters. That form is used in the challenge transcript, the REST API, the CLI and the netmap. Input in any other form, including uppercase, is rejected, not normalized. Lookup tags of pre-auth keys are unique per network (`UNIQUE(network_id, lookup_tag)`), because an ENROLL request names its network explicitly.
+
+**Alternatives considered**:
+- A list of destination nodes stored in the nodes row.
+- 32 lowercase hex characters without hyphens.
+
+**Consequences**: The P1-01 DDL and `docs/DATABASE/00` gain the table. The ADR-054 golden vectors use synthetic short IDs and stay valid as encoding tests. Implementation tests add a vector with canonical 36-character UUIDs.

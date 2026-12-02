@@ -1,6 +1,6 @@
 # 07 — Machine-Key Challenge Authentication
 
-**Status:** Specified — ADR-048 and ADR-046 settle the transcript structure, enrollment operation, connection-scoped sessions, version hello, and initial numeric bounds. Implementation remains blocked on the exact byte table and golden vectors, operation enum values (`PG-08`), CPU budgets (`SG-03`), and the still-open `SG-17` items.
+**Status:** Specified - ADR-054 fixes transcript bytes, operation values, direct Ed25519 and golden vectors; ADR-060 fixes initial admission budgets. PG-08 hello/service fields, support windows and key-rotation messages, SG-03 measurement/evidence, and SG-17 logical connection/deployment evidence remain open. No runtime implementation is claimed.
 
 This feature specification defines the Phase 1 target contract for [P1-07 — Machine-key challenge authentication](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-07--machine-key-challenge-authentication). It specifies how `zedhub-controller` issues, bounds, tracks, and atomically consumes fresh challenges in a volatile in-memory attempt ledger (`ADR-040`), how `zedhubd` proves possession of its Ed25519 machine private key over a canonical domain-separated transcript (`ADR-034`), and how challenge verification binds to enrollment (`P1-05`), netmap delivery (`P1-08`), and lifecycle state without relying on TLS channel binding or disclosing credential secrets. This document is specification material only; no runtime challenge ledger, transcript verifier, or control RPC is implemented or tested.
 
@@ -10,7 +10,7 @@ This feature specification defines the Phase 1 target contract for [P1-07 — Ma
 |---|---|
 | Task and phase | [P1-07 — Machine-key challenge authentication](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-07--machine-key-challenge-authentication); Phase 1, Core Overlay. Surfaces: `protocol`, `controller`, `agent`. Depends on `P1-05` (enrollment semantics), `P1-06` (bounded control protocol and TLS 1.3 transport), and accepted Phase 0 Foundation exit (`P0-10`). |
 | Baseline and authoring date | Zedhub baseline 2026-12-02; authored 2026-12-02. |
-| Decision status | **Accepted ADRs:** ADR-001, ADR-003, ADR-005, ADR-006, ADR-010, ADR-011, ADR-021, ADR-024, ADR-025, ADR-030, ADR-032, ADR-034, ADR-038, ADR-039, ADR-040, ADR-041, ADR-046 (initial protocol budgets), ADR-048 (fixed binary transcript structure, ENROLL, connection-scoped sessions, explicit version hello). **Proposed (unresolved):** ADR-019 (network lock deferred to P5; controller remains trusted for membership). **Still open:** transcript byte table and golden vectors, operation enum values (PG-08); unauthenticated CPU budget (SG-03); certificate rotation/header verification/deployment checks (SG-17). **Related open gaps:** SG-01, SG-10, PG-18, PG-19, PG-05. |
+| Decision status | **Accepted ADRs:** ADR-001, ADR-003, ADR-005, ADR-006, ADR-010, ADR-011, ADR-021, ADR-024, ADR-025, ADR-030, ADR-032, ADR-034, ADR-038, ADR-039, ADR-040, ADR-041, ADR-046 (initial protocol budgets), ADR-048 (fixed binary transcript structure, ENROLL, connection-scoped sessions, explicit version hello), ADR-054 (exact bytes/enum/direct signature/golden vectors), ADR-060 (initial admission budgets), ADR-062 (canonical network/node identifier text). **Proposed (unresolved):** ADR-019 (network lock deferred to P5; controller remains trusted for membership). **Still open:** hello/service fields, support windows and key-rotation messages (PG-08); admission measurement/evidence (SG-03); certificate rotation/header verification/deployment checks (SG-17). **Related open gaps:** SG-01, SG-10, PG-18, PG-19, PG-05. |
 | Traceability | **FR:** `FR-01`, `FR-02`, `FR-05`, `FR-07`, `FR-08`, `FR-10`, `FR-12`, `FR-22`, `FR-36` (`FR-03`/`FR-04`/`FR-33` remain P3). **NFR:** `NFR-05`, `NFR-08`, `NFR-10`, `NFR-12`, `NFR-13`, `NFR-16`, `NFR-18`, `NFR-20`, `NFR-21`, `NFR-27`, `NFR-30`. **Constraints:** `C-01`, `C-04`..`C-09`, `C-15`, `C-16`, `C-25`, `C-27`, `C-28`, `C-30`..`C-34`, `C-37`, `C-40`. **Risks:** `R-01`, `R-03`, `R-05`, `R-11`, `R-12`, `R-16`, `R-17`. **Acceptance:** `AC-04`, `AC-05`, `AC-07`, `AC-08`, `AC-18` (`AC-16` P3; `AC-28` P5). **Security controls:** `SC-02`, `SC-03`, `SC-04`, `SC-08`, `SC-11`, `SC-12`, `SC-17`, `SC-18`, `SC-20`. **Abuse cases:** `AB-02`, `AB-05`, `AB-21` (primary `P1-07` gates); `AB-01`, `AB-04`, `AB-10` (regression), `AB-13` (lifecycle boundary), `AB-15` (tenant boundary), `AB-20` (key custody boundary), `AB-24` (trust limit). |
 | Review roles | Controller/protocol implementation review, agent implementation review, security review (cryptographic transcript binding, concurrency/atomicity, replay/DoS bounds, redaction), and operator/lab review. No named assignees. |
 
@@ -39,7 +39,7 @@ This feature belongs in Phase 1 because `P1-05` (pre-auth enrollment), `P1-08` (
 | **Included in P1-07** | Volatile bounded in-memory challenge attempt ledger on the single controller (`ADR-040`); CSPRNG `32-byte` nonce and independent `128-bit` attempt identifier (`initial value`); monotonic `< 60 s` controller acceptance window (`initial value`); `4` per machine / `32` per trustworthy source / `4096` global caps (`initial value`) with reject-at-capacity and no live eviction; atomic claim-and-consume on first well-formed submission; Ed25519 signature verification over the `ADR-034`/`ADR-040` context-bound transcript; controller `boot_epoch` invalidation on restart; rejection of WireGuard node keys as machine auth; membership lifecycle gate before issuing netmap authority; handoff contract to `P1-05` enrollment/retry and `P1-08` authenticated netmap streaming; automated `AB-02`, `AB-05` (challenge capacity), and `AB-21` tests plus `AB-04` fuzzing/bounds for challenge messages. |
 | **Excluded (later phases or out of scope)** | Database-backed or HA-replicated challenge/session stores (`ADR-024`, `ADR-040`: single controller with volatile ledger); inner encrypted Noise/TLS channel inside Cloudflare Tunnel (`ADR-034`: explicitly rejected); TLS channel-binding / exporter proofs (`ADR-034`); P3 interactive browser login, `pending` node approval, node-key rotation, and expired-node re-authentication (`PG-18`, `FR-03`, `FR-04`, `FR-33`); P2 disco-key probe authentication (`PG-10`, `SG-11`) and relay-token signing/verification (`PG-11`, `SG-04`); P5 optional network lock signatures (`ADR-019` Proposed, `SG-08`); multi-network node membership (`Q-06` deferred); L2 bridging, mobile apps, third-party VPN protocols, SaaS dependencies, and Kubernetes operators (`01-PRODUCT-SCOPE.md`). |
 | **Prerequisites** | `P0-10` (Phase 0 Foundation exit accepted); `P1-02` (agent-local Ed25519 machine key generation and Linux owner-only storage per `ADR-038`); `P1-05` (enrollment & membership model alignment); `P1-06` (TLS 1.3 gRPC transport, server verification, bounded parsers, and `zedhub.control.v1` contract tooling). |
-| **Blocking open gaps** | **`PG-08`** (exact transcript byte table and golden vectors, operation enum values); **`SG-03`** (CPU budgets for unauthenticated issuance/verification). `ADR-048` settles fixed binary encoding, the domain prefix, `ENROLL`, connection-scoped sessions and version hello; `ADR-046` settles message sizes, deadlines and reconnect bounds. Remaining **`SG-17`** deployment and tunnel-test evidence is required before exposure. |
+| **Blocking open gaps** | **`PG-08`** (remaining hello/service fields, support windows and key-rotation messages); **`SG-03`** (P1-13 measurement and AB-04/AB-05 evidence for ADR-060 admission/worker limits). `ADR-048` settles fixed binary encoding, the domain prefix, `ENROLL`, connection-scoped sessions and version hello; `ADR-046` settles message sizes, deadlines and reconnect bounds. Remaining **`SG-17`** deployment and tunnel-test evidence is required before exposure. |
 
 ## 04 — Actors, ownership and permissions
 
@@ -60,7 +60,7 @@ Each challenge attempt in `zedhub-controller`'s volatile memory follows a strict
 
 | Prior attempt state | Initiating actor / event | Guard / authorization | Resulting attempt state | Observable output |
 |---|---|---|---|---|
-| `Absent` | Caller requests challenge (for `enroll` or `authenticate`) | Global count `< 4096`, per-machine count `< 4` (if machine identity known/present), per-trustworthy-source count `< 32` (`SG-17`), rate/CPU budget (`SG-03`) satisfied | `Pending` (deadline = `now_mono + lifetime`, `< 60 s` `initial value`) | Fresh `attempt_id` (128-bit), `nonce` (32-byte), `boot_epoch`, `controller_id`, expiry hint; no DB write. |
+| `Absent` | Caller requests challenge (for `enroll` or `authenticate`) | Global count `< 4096`, per-machine count `< 4` (if machine identity known/present), per-trustworthy-source count `< 32` (`SG-17`), ADR-060 rate/worker budgets satisfied | `Pending` (deadline = `now_mono + lifetime`, `< 60 s` `initial value`) | Fresh `attempt_id` (128-bit), `nonce` (32-byte), `boot_epoch`, `controller_id`, expiry hint; no DB write. |
 | `Absent` | Caller requests challenge when any cap (`4` / `32` / `4096`) is reached | Capacity check fails | `Absent` (no live record evicted) | Explicit capacity/throttling rejection (`ResourceExhausted`); `DET-02` counter incremented. |
 | `Pending` | First well-formed proof submission arrives before `deadline_mono` | Lookup by `attempt_id` succeeds in `Pending` AND `now_mono < deadline_mono` | Atomically transitions `Pending -> Verifying` (immediately unavailable to any other caller) | Proceeding to signature & context verification; concurrent submissions see non-pending state. |
 | `Verifying` | Ed25519 signature valid AND transcript matches bound context AND membership/enrollment valid | Signature check + context match + (`P1-05` redemption or `active` node check) all succeed | `Consumed` (retained in ledger until `deadline_mono`, then deleted) | Connection-scoped session/enrollment result (`ADR-048`), bound to selected version; zero secrets logged. |
@@ -74,15 +74,15 @@ Each challenge attempt in `zedhub-controller`'s volatile memory follows a strict
 1. **Normal existing-node authentication (`active` node -> `P1-08` netmap):**
    - `zedhubd` dials `zedhub-controller` over TLS 1.3 (port 443) and validates the server certificate and configured controller identity (`P1-06`).
    - Before authentication, both sides exchange supported major/minor ranges in an explicit hello, select the highest common minor within a common major, and fail explicitly if no major matches (`ADR-048`).
-   - `zedhubd` requests a challenge, identifying its `machine_pubkey` and intended authentication operation (enum values remain `PG-08`).
-   - Controller checks ledger caps (`< 4` for `machine_pubkey`, `< 32` for trustworthy source IP per `SG-17`, `< 4096` global; `initial value`) and remaining `SG-03` CPU budgets, creates a `Pending` attempt bound to the transcript context including the selected version, and returns the challenge (`ADR-048`).
-   - `zedhubd` constructs the versioned fixed binary transcript with prefix `zedhub.control.v1/machine-challenge/v1` (`ADR-048`; exact byte table/golden vectors remain `PG-08`), checks controller identity, operation, network context and selected version, and signs with its local Ed25519 machine private key (`P1-02`, `ADR-038`).
+   - `zedhubd` requests a challenge, identifying its `machine_pubkey` and intended authentication operation (AUTHENTICATE=1, ENROLL=2; ADR-054).
+   - Controller checks ledger caps (`< 4` for `machine_pubkey`, `< 32` for trustworthy source IP per `SG-17`, `< 4096` global; `initial value`) and ADR-060 admission budgets, creates a `Pending` attempt bound to the transcript context including the selected version, and returns the challenge (`ADR-048`).
+   - `zedhubd` constructs the versioned fixed binary transcript with prefix `zedhub.control.v1/machine-challenge/v1` (`ADR-048`; exact byte table/golden vectors below, ADR-054), checks controller identity, operation, network context and selected version, and signs with its local Ed25519 machine private key (`P1-02`, `ADR-038`).
    - Controller parses the proof within `ADR-046` bounds, atomically consumes the attempt, verifies its signature/context and monotonic expiry, and checks SQLite membership is `active`. The `15 s` total handshake and `10 s` unary deadlines (`initial value`) remain binding even if the attempt has not expired.
    - After proof and membership checks, the attempt identifier becomes the session identifier, bound server-side to this TLS/gRPC connection, machine, node, network and selected version (`ADR-048`), allowing `SubscribeNetmap` (`P1-08`). It cannot authorize a different connection; connection loss or disable/remove ends authority and reconnect requires a fresh challenge.
 
 2. **Normal enrollment authentication (`Absent` -> `P1-05` active):**
    - After the explicit hello, `zedhubd` requests a challenge naming operation `ENROLL`, its machine public key and the requested network (`ADR-048`). The response does not disclose whether the machine is already known. The per-machine cap applies to the presented machine identity (`ADR-040`).
-   - `zedhubd` signs the fixed binary transcript binding `ENROLL`, requested network and selected version with its local Ed25519 machine key (`ADR-048`; byte table/golden vectors and enum values remain `PG-08`).
+   - `zedhubd` signs the fixed binary transcript binding `ENROLL`, requested network and selected version with its local Ed25519 machine key (`ADR-048`; byte table/golden vectors and enum values below, ADR-054).
    - Controller consumes the attempt and verifies proof before the enrollment RPC redeems the pre-auth key, `node_pubkey` and `client_op_id` through the `P1-05` / `ADR-032` atomic identity-bound transaction. Invalid proof never enters redemption or consumes a single-use pre-auth key. Successful proof and membership checks establish only the connection-scoped session above.
 
 3. **Denied and abuse flows (fail closed):**
@@ -129,7 +129,7 @@ Applicable NFRs: `NFR-05` (nodes per controller), `NFR-08` (private keys local),
 | Global outstanding ledger cap | `4096` attempts (reject at capacity; no live eviction) | `initial value` (accepted in `ADR-040`, reconcile with `SG-03`) |
 | Control message / handshake / unary RPC / stream write bounds | `1 MiB` message; `15 s` handshake; `10 s` unary deadline; `5 s` per stream write (`ADR-046`) | `initial value` |
 | Reconnect backoff | `1 s` to `60 s`, full jitter (`ADR-046`) | `initial value` |
-| Unauthenticated CPU budget | Not specified by `ADR-046` | **OPEN in `SG-03`** |
+| Unauthenticated admission / verification | ADR-060 table in [Control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md#pre-authentication-admission-budgets-adr-060), including 32 verifier workers | `initial value`; P1-13 measurement/evidence remains SG-03 |
 
 ## 08 — Architecture and trust boundaries
 
@@ -149,7 +149,7 @@ Applicable NFRs: `NFR-05` (nodes per controller), `NFR-08` (private keys local),
                                         v
 +-------------------------------------------------------------------------------+
 | zedhub-controller (single instance, ADR-024)                                  |
-|  - ADR-046 bounded parser/deadlines + remaining SG-03 CPU gate                |
+|  - ADR-046 bounded parser/deadlines + ADR-060 admission gate                |
 |  - Volatile Attempt Ledger (in-memory only, ADR-040):                         |
 |      * fresh boot_epoch per process start                                     |
 |      * caps: 4/machine, 32/trusted-source (SG-17), 4096 global (initial vals) |
@@ -174,22 +174,105 @@ Per [Control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) and `ADR-034`
 - **Challenge issuance semantics (`ADR-040`):**
   - Controller generates a `32-byte` CSPRNG `nonce` and an independent `128-bit` (`16-byte`) CSPRNG `attempt_id` (`initial values`).
   - Attempt expires at `issued_mono + lifetime`, where `lifetime < 60 s` in controller monotonic time (`initial value`).
-  - Controller tracks a fresh process-local `boot_epoch` (e.g., CSPRNG or monotonic boot nonce initialized at startup, exact wire type `PG-08`) so pre-restart attempts can never match post-restart verification.
+  - Controller tracks a fresh process-local `boot_epoch` (exactly 16 fresh CSPRNG bytes at every process start, never persisted/reused, ADR-054) so pre-restart attempts can never match post-restart verification.
 - **Enrollment and session contract (`ADR-048`):** The challenge request explicitly names `ENROLL` and the requested network, both bound into the transcript. Its challenge response does not disclose whether the machine is already known. After valid proof, the enrollment RPC redeems the pre-auth key using the `ADR-032` atomic identity-bound transaction. After proof and membership checks, the attempt identifier becomes a session identifier bound server-side to the TLS/gRPC connection, machine, node, and network, valid only while that connection lives; reconnect requires a fresh challenge, with no portable bearer session. Disabling/removing a node ends its streams immediately.
-- **Canonical signed transcript requirements (`ADR-034`, `ADR-040`):**
-  - The Ed25519 signature MUST cover a canonical, domain-separated byte sequence binding all of:
-    1. **Protocol / domain separation identifier** `zedhub.control.v1/machine-challenge/v1` (`ADR-048`),
-    2. **Controller identity** (configured controller identity/hostname so proofs cannot cross installations),
-    3. **Boot epoch** (so proofs cannot cross controller restarts),
-    4. **Attempt identifier** (`128-bit` independent ID),
-    5. **Challenge nonce** (`32-byte` CSPRNG),
-    6. **Machine public key** (exact 32-byte Ed25519 key),
-    7. **Intended operation** (explicit `ENROLL` for enrollment; operation enum values remain open in `PG-08`),
-    8. **Canonical network/enrollment context**, including the requested network for `ENROLL` (`ADR-048`; exact byte table remains open in `PG-08`), and
-    9. **Selected protocol major/minor version** from the explicit pre-authentication hello (`ADR-048`).
-  - `ADR-048` settles a versioned fixed binary layout with domain prefix `zedhub.control.v1/machine-challenge/v1`, fixed-width nonce, attempt identifier, machine public key and boot epoch, length-prefixed controller identity and canonical network/enrollment context, and an operation enum. Invalid lengths and unknown operations are rejected. The exact byte table and golden vectors and operation enum values remain open in `PG-08`; no values are assigned here.
+### Normative transcript bytes and validation (ADR-054)
+
+Let `C` be controller-identity byte length and `K` be the complete context byte length. Offsets are zero-based. These widths are exact protocol constants (ADR-054); resource limits are labelled `initial value` below.
+
+| Offset | Field | Bytes | Exact encoding |
+|---|---|---:|---|
+| 0 | domain | 38 | ASCII `zedhub.control.v1/machine-challenge/v1`, no NUL or prefix |
+| 38 | nonce | 32 | Independent CSPRNG octets, ADR-040 (`initial value`) |
+| 70 | attempt_id | 16 | Independent CSPRNG octets, ADR-040 (`initial value`); never interpreted as an integer |
+| 86 | machine_pubkey | 32 | Raw Ed25519 public key |
+| 118 | boot_epoch | 16 | Fresh CSPRNG octets at every controller process start; never persisted or reused |
+| 134 | controller_id_length | 2 | `u16be(C)` |
+| 136 | controller_id | C | Exact configured controller-identity UTF-8 bytes |
+| 136+C | context_length | 2 | `u16be(K)` |
+| 138+C | context | K | The nested table below, with no optional suffix |
+| 138+C+K | operation | 4 | `u32be`, values in the operation table below |
+| 142+C+K | selected_major | 4 | `u32be` of the explicit hello result |
+| 146+C+K | selected_minor | 4 | `u32be` of the explicit hello result |
+
+Total transcript length is exactly `150+C+K` bytes; reject any trailing bytes. The domain's `/v1` is the layout version; there is no extra layout-version field. P1 uses protocol major `1`, minor `0` as the **initial value**; encoders take the actually negotiated supported pair, never hard-code a default when hello is absent.
+
+| Context offset | Field | Bytes | Exact rule |
+|---|---|---:|---|
+| 0 | network_id_length | 2 | `u16be(N)` |
+| 2 | network_id | N | Lowercase hyphenated RFC 9562 UUID text, exactly 36 ASCII characters (ADR-062) |
+| 2+N | node_id_length | 2 | `u16be(D)` |
+| 4+N | node_id | D | Lowercase hyphenated RFC 9562 UUID text, exactly 36 ASCII characters (ADR-062), or empty for ENROLL |
+
+`K = 4+N+D`. Bounds (ADR-054/ADR-062): `1 <= C <= 255`; network ID has exactly 36 ASCII bytes; AUTHENTICATE node ID has exactly 36 ASCII bytes and ENROLL node ID has zero bytes. Thus `K` is 76 bytes for AUTHENTICATE and 40 bytes for ENROLL; maximum complete transcript length is 481 bytes (derived from the fixed domain/key/nonce fields and controller ID maximum, not a performance claim). Do not accept a longer context merely because `u16` could represent it. ADR-046's `1 MiB` serialized-message bound and `15 s` total handshake / `10 s` unary deadlines (all **initial values**) still apply independently.
+
+Identity and validation rules:
+
+- Network and node IDs always use canonical lowercase hyphenated RFC 9562 UUID text of exactly 36 characters in the transcript, API, CLI and netmap (ADR-062). Reject uppercase, missing-hyphen, malformed, or whitespace-padded forms; do not normalize. AUTHENTICATE carries a node ID in this form; ENROLL carries an empty node ID. The transcript length prefixes count the 36 ASCII bytes.
+- `controller_id` is the configured controller identity referenced by P1-07 section 09, encoded by the same UTF-8/control-character rule. Both sides must compare it byte-for-byte to their configured value; an arbitrary challenge-provided replacement must not be accepted. No new installation UUID, certificate hash, URL rewriting or inferred hostname normalization is introduced. Certificate/server-identity validation remains separately mandatory. Exact configuration provisioning remains outside U50; deployments must agree on these bytes before signing.
+- For AUTHENTICATE, the agent supplies its already-known network and node IDs. The ledger binds the request bytes; after proof, repository lookup must match `(machine_pubkey, network_id, node_id)` and current active membership and unexpired node key. Claimed IDs convey no authority.
+- For ENROLL, `network_id` is the explicitly requested network and `node_id` is **always empty**, even on identity-bound retry. Never resolve and insert a known node ID into the challenge response. This keeps the response shape independent of machine existence (ADR-048). The new or recovered node ID is bound server-side only after ADR-032 redemption/retry commits. An unknown enrollment cannot sign a controller-assigned node ID that does not yet exist.
+- The context has no pre-auth secret, credential verifier, password, WireGuard private key, endpoint, timestamp, node public key or `client_op_id`. P1-05 already keeps the pre-auth credential outside the transcript. Node public key and `client_op_id` remain enrollment-RPC inputs validated in the atomic ADR-032 identity/retry transaction; this challenge is not presented as a detached signature of the entire enrollment RPC. The accepted trusted-edge boundary remains in force.
+- Explicit hello occurs before challenge issuance. Sign its **selected major/minor pair**, not raw protobuf hello bytes or offered ranges. Both agent and controller check the result against their offers and the ledger; the agent refuses a selection inconsistent with the highest common minor in the exchanged supported ranges. This does not independently protect negotiation against an actively malicious trusted edge. Exact hello message fields, range validation and selection between multiple common majors remain separate PG-08 work; P1 offers only major 1.
+- **TLS binding contributes zero bytes.** No exporter, TLS session ID, certificate fingerprint, Cloudflare request ID or source IP enters this layout. Bind issuance, proof and subsequent RPC authority server-side to the ADR-048 connection and the immutable attempt context. After valid proof and authorization/commit, the exact 16-byte attempt ID becomes the connection-scoped session ID. It is never a portable bearer token. Restart rotates `boot_epoch` and discards pending attempts/sessions. A changed context consumes a structurally valid pending submission and fails closed; it never restores that attempt to pending (ADR-040).
+- Reconstruct the bytes from the immutable attempt ledger and validated request context; do not verify an arbitrary caller-supplied opaque transcript as authority. Agent and controller reject unknown operations, invalid fixed lengths, inconsistent nested lengths, missing hello, disallowed empty fields and trailing bytes. Decoder fuzzing begins with implementation. Cryptographic validation does not replace membership checks.
+
+
+### Operation values (ADR-054)
+
+The future proto enum name is `MachineChallengeOperation`: `MACHINE_CHALLENGE_OPERATION_UNSPECIFIED = 0`, `MACHINE_CHALLENGE_OPERATION_AUTHENTICATE = 1`, `MACHINE_CHALLENGE_OPERATION_ENROLL = 2`. Zero is an explicit proto3 sentinel and **always invalid on issuance and proof**; it is not an implicit authenticate default. Sign `00000001` or `00000002` as four big-endian bytes. Reject every other numeric value in P1, including unknown proto3 enum integers and negative values before unsigned conversion. Do not allocate future rotation, recovery, approval or re-authentication values now; additive future assignments require a reviewed contract and negotiation, and never reinterpret or reuse 0/1/2. AUTHENTICATE cannot mutate keys or reactivate membership.
+
+| MachineChallengeOperation | Numeric value | Signed u32be bytes | P1 behavior |
+|---|---:|---|---|
+| MACHINE_CHALLENGE_OPERATION_UNSPECIFIED | 0 | 00000000 | Reject issuance and proof |
+| MACHINE_CHALLENGE_OPERATION_AUTHENTICATE | 1 | 00000001 | Existing active membership only |
+| MACHINE_CHALLENGE_OPERATION_ENROLL | 2 | 00000002 | P1-05 atomic enrollment/retry |
+
+### Direct signature input (ADR-054)
+
+Use ordinary RFC 8032 Ed25519 with the raw complete transcript `T` as the message: signature input is exactly `T`, signature is 64 raw bytes, verification uses the exact 32-byte machine Ed25519 public key. In Go terms this means the ordinary `crypto/ed25519` signing/verification semantics, with no external hash, no Ed25519ph, no Ed25519ctx, no extra context string and no protobuf/JSON serialization between encoder and signer. Ed25519's internal hashing remains part of Ed25519. Only the locally retained machine private key signs; WireGuard Curve25519 material cannot substitute. No fallback algorithm is tried on verification failure.
+
+### Golden transcript vectors (ADR-054)
+
+Both vectors use these public, synthetic inputs: controller ID `controller.test`, network ID `net-test`, selected version `1.0`; nonce octets `00..1f`; attempt octets `20..2f`; boot epoch octets `40..4f`. Public machine key is the public RFC 8032 Ed25519 test-vector key `d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a`, used only as a public synthetic fixture; no associated private seed is included or used here. Counters/patterned octets are fixtures only, never production randomness.
+
+**ENROLL:** operation 2; empty node ID; `C=15`, `N=8`, `D=0`, `K=12`; total **177 bytes**. Concatenate the following hex lines with **no whitespace bytes**; line breaks are for review only. Each line corresponds to one outer field in the byte table (the context line includes its two nested prefixes).
+
+```text
+7a65646875622e636f6e74726f6c2e76312f6d616368696e652d6368616c6c656e67652f7631
+000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+202122232425262728292a2b2c2d2e2f
+d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+404142434445464748494a4b4c4d4e4f
+000f
+636f6e74726f6c6c65722e74657374
+000c
+00086e65742d746573740000
+00000002
+00000001
+00000000
+```
+
+**AUTHENTICATE:** operation 1; node ID `node-test`; `C=15`, `N=8`, `D=9`, `K=21`; total **186 bytes**. Concatenation rule is identical.
+
+```text
+7a65646875622e636f6e74726f6c2e76312f6d616368696e652d6368616c6c656e67652f7631
+000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+202122232425262728292a2b2c2d2e2f
+d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+404142434445464748494a4b4c4d4e4f
+000f
+636f6e74726f6c6c65722e74657374
+0015
+00086e65742d7465737400096e6f64652d74657374
+00000001
+00000001
+00000000
+```
+
+
 - **Atomic consumption & verification order (`ADR-040`):**
-  1. Enforce `ADR-046`'s `1 MiB` serialized control-message maximum and `15 s` total handshake / `10 s` unary deadlines (`initial value`), parser bounds, and remaining `SG-03` CPU budgets before unbounded decoding/allocation (`AB-04`). The `< 60 s` ledger lifetime does not extend these RPC or handshake deadlines.
+  1. Enforce `ADR-046`'s `1 MiB` serialized control-message maximum and `15 s` total handshake / `10 s` unary deadlines (`initial value`), parser bounds, and ADR-060 admission budgets before unbounded decoding/allocation (`AB-04`). The `< 60 s` ledger lifetime does not extend these RPC or handshake deadlines.
   2. Validate structural well-formedness of the proof submission (exact `16-byte` `attempt_id`, `32-byte` Ed25519 `machine_pubkey`, `64-byte` Ed25519 signature, bounded fields).
   3. Atomically look up `attempt_id` in the volatile ledger: require state `Pending` and `now_mono < deadline_mono`, and transition `Pending -> Verifying` under synchronization. If not `Pending` or already expired, fail closed without cryptographic verification or state mutation (`AB-02`).
   4. Verify bound context fields (`boot_epoch`, `controller_id`, `machine_pubkey`, `operation`, enrollment/network context, selected protocol version) and verify the Ed25519 signature over the fixed binary transcript (`ADR-048`).
@@ -198,7 +281,7 @@ Per [Control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) and `ADR-034`
 - **Session handoff & version negotiation (`ADR-048`):**
   - `ADR-048` settles session handling: an explicit hello precedes authentication and exchanges supported major/minor ranges; select the highest common minor within a common major, failing explicitly if no major matches. Bind the selected version into transcript and session. After proof and membership checks, the attempt identifier becomes a session identifier bound server-side to the TLS/gRPC connection, machine identity, node, and network, valid only while that connection lives. Reconnect requires a fresh challenge; no portable bearer session exists. Disabling or removing a node ends its streams immediately.
 - **Parser fuzzing & size limits (`C-28`, `AB-04`):**
-  - Every hello, challenge request, challenge response, and proof parser introduced by `P1-07` MUST enforce `ADR-046`'s `1 MiB` control-message maximum (`initial value`), strict transcript lengths and known operations (`ADR-048`), explicit pre-allocation field bounds, and Go fuzz targets (`go test -fuzz`) from introduction. Exact byte widths and golden vectors remain `PG-08` work.
+  - Every hello, challenge request, challenge response, and proof parser introduced by `P1-07` MUST enforce `ADR-046`'s `1 MiB` control-message maximum (`initial value`), strict transcript lengths and known operations (`ADR-048`), explicit pre-allocation field bounds, and Go fuzz targets (`go test -fuzz`) from introduction. Exact widths/vectors follow ADR-054 above; hello/service fields stay PG-08.
 
 ## 10 — Data plane and WireGuard
 
@@ -235,7 +318,7 @@ Not applicable to `P1-07`. `zedhub-relay` (`P2`, `PG-11`, `SG-04`) forwards Wire
 | **Curve25519 Node key** (`ADR-006`) | WireGuard data-plane key only; **rejected** as challenge signer | `180-day` default lifetime (`initial value`). Node-key expiry blocks active netmap streaming even when the machine key signs validly; offline use stops at controller-issued `not_after` minus `5 min` (`initial value`, `ADR-045`), further bounded by snapshot lease (`ADR-051`). | Persisted-cache format/integrity (`SG-01`/`PG-09`); P3 node-key rotation & re-authentication (`PG-18`, `FR-33`). |
 | **Curve25519 Disco key** (`ADR-006`) | Not used in `P1-07` | Generated locally (`P1-02`); P2 NAT traversal only. | Disco lifecycle (`SG-10`, `PG-10`). |
 | **Pre-auth key** (`ADR-032`, `ADR-048`) | Enrollment credential redeemed in `P1-05` after valid `ENROLL` proof | Never substitutes for a machine signature; redemption uses the atomic identity-bound transaction. | Numeric confirmation (`SG-15`). |
-| **Challenge `nonce` & `attempt_id`** (`ADR-040`) | Ephemeral one-time proof context | `32-byte` nonce + `128-bit` `attempt_id` (`initial values`); `< 60 s` monotonic lifetime; consumed on first well-formed submission; cleared on restart. | Exact transcript byte table/golden vectors and operation enum values (`PG-08`); unauthenticated CPU budgets (`SG-03`). |
+| **Challenge `nonce` & `attempt_id`** (`ADR-040`) | Ephemeral one-time proof context | `32-byte` nonce + `128-bit` `attempt_id` (`initial values`); `< 60 s` monotonic lifetime; consumed on first well-formed submission; cleared on restart. | ADR-054 fixes exact bytes, golden vectors, operations and direct signature input; ADR-060 fixes initial admission budgets. PG-08 hello/service fields and SG-03 measurement/evidence remain open. |
 | **Control session** (`ADR-048`) | Connection-scoped authenticated state linking proof to control RPCs | Attempt identifier becomes session identifier, bound to verified machine/node/network, selected version and TLS/gRPC connection; ends with connection and immediately on disable/remove; reconnect requires fresh challenge. | Lifecycle decided by `ADR-048`; no portable bearer credential or persisted session. |
 
 **Lifecycle gating rules (`09-ENROLLMENT-AND-NODE-LIFECYCLE.md`, `ADR-032`):**
@@ -280,14 +363,14 @@ Not applicable to `P1-07`. Machine-key authentication occurs over the underlay T
 | **Relay / direct-path loss** | Not applicable to control challenge (uses outbound TLS 1.3 directly to controller, `ADR-021`). If TLS 1.3 to controller fails, authentication fails closed without plaintext fallback (`FR-22`, `AB-10`). |
 | **Host interruption / agent crash** | Ephemeral challenge state on `zedhubd` is discarded; on restart `zedhubd` reloads its owner-only machine private key (`ADR-038`, `P1-02`), obtains a fresh challenge (never replaying an old signature), and performs `ADR-032` retry if enrollment was interrupted. |
 | **Clock skew** | Challenge `< 60 s` acceptance window (`initial value`) is measured exclusively on the **controller's monotonic clock** (`ADR-040`); skewed agent wall clocks cannot extend challenge validity. Offline use follows `ADR-045`/`ADR-051`: at most `24 h`, bounded by node-key `not_after - 5 min` (`initial values`); monotonic measurement within a process, and rollback beyond the persisted-observation margin after restart fails closed until authenticated time/state. Cache format/integrity remain `SG-01`/`PG-09`; operational time sync remains `PG-29`. |
-| **Mixed versions** | Schema remains inside `zedhub.control.v1` and passes `buf breaking` (`NFR-21`, `C-34`). Unsupported `protocol_major` or missing required transcript/auth fields fail closed explicitly; version selection follows the explicit `ADR-048` hello; exact byte table and enum values remain open in `PG-08`. |
+| **Mixed versions** | Schema remains inside `zedhub.control.v1` and passes `buf breaking` (`NFR-21`, `C-34`). Unsupported `protocol_major` or missing required transcript/auth fields fail closed explicitly; version selection follows the explicit `ADR-048` hello; exact bytes/enums follow ADR-054; hello fields, support windows and key-rotation messages stay PG-08. |
 
 ## 20 — Threats, abuse cases, controls and detection
 
 | AB reference | Asset / actor / scenario | Preventive control | Detection reference | Negative test and phase |
 |---|---|---|---|---|
 | **AB-02** | Device identity & control session; attacker replays a captured Ed25519 signature across attempts, reconnects, concurrent requests, or controller restarts; substitutes `machine_pubkey`, `node_pubkey` (Curve25519), `network_id`, `controller_id`, or `operation`; or submits after expiry. | `SC-02`: TLS 1.3 + Ed25519 signature over canonical domain-separated transcript (`ADR-034`, `ADR-040`), `< 60 s` monotonic lifetime (`initial value`), atomic single-use claim-and-consume on first well-formed submission, fresh `boot_epoch` per restart, WireGuard node-key rejection. | `DET-01`: replay, expired, unknown-attempt, context-mismatch, and invalid-proof rejections (grouped by result/network/node ID, never secret/signature material). | **P1 primary gate** (`TestAB02_*` below). |
-| **AB-05** | Controller availability; attacker or reconnect storm exhausts memory/CPU or evicts legitimate nodes. | `SC-08`, `NFR-20`: ledger caps `4` per machine / `32` per trustworthy source / `4096` global (`initial values`), no live eviction (`ADR-040`); `ADR-046` message/deadline/backoff bounds. Unauthenticated CPU budgets remain `SG-03`. | `DET-02`: ledger occupancy, capacity rejections and handshake/reconnect rates. | **P1 primary gate** (`TestAB05_*` below). |
+| **AB-05** | Controller availability; attacker or reconnect storm exhausts memory/CPU or evicts legitimate nodes. | `SC-08`, `NFR-20`: ledger caps `4` per machine / `32` per trustworthy source / `4096` global (`initial values`), no live eviction (`ADR-040`); `ADR-046` message/deadline/backoff bounds. ADR-060 admission/worker bounds apply; SG-03 measurement/evidence stays open. | `DET-02`: ledger occupancy, capacity rejections and handshake/reconnect rates. | **P1 primary gate** (`TestAB05_*` below). |
 | **AB-04** | Controller/agent availability; hostile input sends oversized, truncated, deeply nested, or malformed challenge requests/proofs or invalid key/signature lengths. | `SC-08`, `C-28`: pre-allocation byte/field limits (`SG-03`), strict length checks (32-byte key, 64-byte sig, 16-byte attempt ID), Go fuzz targets from introduction. | `DET-02`: parser rejection classes and size-limit counters. | **P1 parser gate** (`TestAB04_*` below; P5 broadens campaign per `PG-19`). |
 | **AB-21** | Secrets in telemetry; challenge errors, panics, metrics, or debug traces leak machine private keys, pre-auth keys, raw signatures, or session credentials. | `SC-11`: private keys never leave node; redaction of credentials, signatures, and session tokens from logs, errors, metrics, and test fixtures. | `DET-08`: synthetic sentinel canary checks across captured telemetry and test output. | **P1 primary gate** (`TestAB21_*` below). |
 | **AB-01** | Enrollment credential abuse; attacker pairs replayed/invalid challenge with pre-auth enrollment or omits fresh proof on `ADR-032` retry. | `SC-03`: `P1-07` verifies fresh proof before `P1-05` consumes single-use pre-auth key; `ADR-032` retry requires fresh proof. | `DET-01`: failed challenge/enrollment grouping. | **P1 (`P1-05`/`P1-07` integration)**. |
@@ -305,7 +388,7 @@ All tests below use synthetic test keys and canary sentinels only (never real cr
 2. **`TestAB02_Challenge_FailedAttemptConsumedOnce`** — Submit a well-formed challenge response with an invalid Ed25519 signature for a valid `Pending` `attempt_id`, then immediately submit the *valid* signature for that same `attempt_id`; assert the first submission atomically consumes the attempt (`Pending -> Verifying -> Consumed`) and the second submission fails closed (`ADR-040`).
 3. **`TestAB02_Challenge_ConcurrentSubmissionRace`** — Launch `N` concurrent goroutines (`go test -race`) submitting valid proofs for the same `attempt_id`; assert **exactly one** succeeds and `N-1` fail closed with zero duplicate sessions.
 4. **`TestAB02_Challenge_ExpiredRejectedAtBoundary`** — Advance/test the controller's monotonic clock at and past the `< 60 s` acceptance deadline (`initial value`), including while agent wall clock is skewed backward; assert expired attempts fail closed without ever returning to `Pending`.
-5. **`TestAB02_Challenge_ContextSubstitutionRejected`** — Mutate each bound field independently (`domain_separator`, `controller_id`, `boot_epoch`, `attempt_id`, `nonce`, `machine_pubkey`, operation, requested network/enrollment context, selected major/minor); assert every substitution fails (`ADR-048`; exact byte table remains `PG-08`).
+5. **`TestAB02_Challenge_ContextSubstitutionRejected`** — Mutate each bound field independently (`domain_separator`, `controller_id`, `boot_epoch`, `attempt_id`, `nonce`, `machine_pubkey`, operation, requested network/enrollment context, selected major/minor); assert every substitution fails (`ADR-048`; exact byte table above, ADR-054).
 6. **`TestAB02_Challenge_WireGuardNodeKeyRejected`** — Sign a challenge transcript with the node's Curve25519 WireGuard key (or present it as machine key); assert authentication fails closed (`ADR-005`).
 7. **`TestAB02_Challenge_ControllerRestartInvalidatesPendingAndSessions`** — Issue a pending challenge (and an active session), restart the controller (clearing volatile ledger and rotating `boot_epoch`), and submit the pre-restart proof; assert rejection and verify agent recovers only by fetching a fresh challenge under the new `boot_epoch` (`ADR-040`).
 8. **`TestAB02_Challenge_NonActiveMembershipDenied`** — For `disabled`, `expired`, and `removed` nodes (and `pending` once P3 exists), present a cryptographically valid Ed25519 signature over a fresh challenge; assert authentication denies session/netmap creation and leaves lifecycle state unchanged.
@@ -313,27 +396,39 @@ All tests below use synthetic test keys and canary sentinels only (never real cr
 10. **`TestAB05_Challenge_UntrustedSourceHeadersIgnored`** — Send spoofed `X-Forwarded-For` / arbitrary proxy headers when `SG-17` trusted source metadata is absent or unauthenticated; assert arbitrary headers cannot bypass limits or frame a victim's source-IP bucket (`ADR-040`).
 11. **`TestAB04_Challenge_OversizedMalformedAndFuzzedInputs`** — Send oversized fields, wrong-length keys/nonces/attempt IDs/signatures, truncated frames, and Go fuzz-generated corpus inputs (`go test -fuzz`); assert bounded rejection before unbounded allocation, zero panics, and zero ledger mutation.
 12. **`TestAB21_Challenge_NoSecretsInLogsErrorsOrMetrics`** — Exercise valid auth, invalid signature, replay, capacity exhaustion, and panic recovery with synthetic sentinel machine private keys, pre-auth keys, and session tokens; assert captured logs, gRPC status errors, metrics, and test output contain zero sentinels.
-13. **`TestAB02_Challenge_FixedTranscriptGoldenVectors`** — Once `PG-08` supplies the reviewed byte table and golden vectors, require agent/controller encoders to produce identical bytes under prefix `zedhub.control.v1/machine-challenge/v1`; reject invalid fixed/variable lengths and unknown operations (`ADR-048`, `AB-04`). Do not invent vectors in this specification.
+13. **`TestAB02_Challenge_FixedTranscriptGoldenVectors`** - Both agent/controller paths must match the literal ADR-054 ENROLL (177 B) and AUTHENTICATE (186 B) bytes in section 09. Planned single file: `internal/control/machine_challenge_transcript_test.go` (not created here). Keep expected hex independent of the encoder; assert each field/offset/length separately and round-trip decode. Cover maximum-length UTF-8 IDs, supported nonzero minor when available, empty-node ENROLL retry and equal known/unknown response shape. Never use production-encoder output as the expected oracle.
 14. **`TestAB01_Challenge_EnrollDoesNotDiscloseMembership`** — Request explicit `ENROLL` challenges for synthetic known and unknown machines in the requested network; assert the response does not disclose known-machine status. Invalid proof never redeems a pre-auth key; valid proof enters the `ADR-032` atomic identity-bound transaction. Substituting operation or requested network invalidates proof (`ADR-048`, `AB-02`).
 15. **`TestAB02_Challenge_ConnectionScopedSession`** — Reject reuse of an authenticated session identifier from another connection, machine, node or network; closing the connection ends its authority. Reconnect requires fresh proof; disabling/removing the node immediately ends its streams (`ADR-048`, `AB-13`).
 16. **`TestAB10_Challenge_HelloVersionBinding`** — Require hello before authentication; choose the highest common minor within a common major, reject no-common-major explicitly, and reject proof/session reuse after changing the selected version (`ADR-048`, `AB-02`). No unauthenticated fallback occurs.
 17. **`TestAB05_Challenge_DeadlineAndReconnectBounds`** — Exercise `ADR-046`'s `15 s` total handshake, `10 s` unary deadline and `1–60 s` full-jitter backoff (`initial values`); the ledger's longer lifetime must not keep timed-out work alive. Verify the `1 MiB` message boundary and oversize rejection before allocation (`AB-04`).
 
+18. **`TestAB04_Challenge_TranscriptNegativeBoundaries`** - Reject every truncation boundary, wrong domain, trailing bytes, wrong-endian prefixes, nested-length mismatch, oversized/invalid UTF-8 IDs, NUL/C0/DEL, inappropriate empty IDs, wrong fixed widths, zero/unknown/negative operation before unsigned conversion, and missing/inconsistent hello (ADR-054). Enforce bounds before allocation and fuzz each decoder.
+19. **`TestAB02_Challenge_DirectSignatureAndMutation`** - Generate synthetic signing keys only in memory on the simulated agent. Verify ordinary Ed25519 over raw T; reject external hashing, Ed25519ph, Ed25519ctx and fallback interpretations. Mutate every bound field separately, including node ID and selected major/minor; reject and consume a structurally valid pending submission (ADR-040/054). Never print/persist private bytes, signatures or session tokens.
+20. **`TestAB05_Challenge_AdmissionBudgetBoundaries`** - Test each ADR-060 bucket at burst, burst+1 and refill, concurrency limits 64 handlers/32 verifiers, and recovery, with/without source attribution and spoofed headers. Rejected work is not queued, creates no challenge/session and evicts no ledger entries. A first well-formed pending proof consumes its attempt before verification even if verifier admission is exhausted (ADR-040/060).
+
 ## 21 — Test plan, acceptance and evidence
+
+### Golden-vector and admission evidence plan (ADR-054, ADR-060)
+
+Reviewers independently derive each field from section 09 and check literal hex, offsets and lengths by hand and with an independent decoder. Compare both future call paths against those literals; encoder/decoder agreement alone is insufficient. Retain synthetic-only mutation, parser-boundary, first-failed-proof consumption, concurrent at-most-one (`-race`), monotonic expiry, restart, node/network/version substitution, cross-connection, identity-bound retry and inactive-membership evidence (AB-01/02/04/05/10/21). Keep the existing two ADR-054 golden vectors unchanged as synthetic encoding tests; plan a third vector using canonical lowercase hyphenated 36-character network and node UUIDs (ADR-062), without computing its expected bytes here. Add rejection tests for an uppercase UUID, a UUID without hyphens, and a UUID with surrounding whitespace.
+
+Follow the ADR-060 table and P1-13 measurement plan in [Control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md#pre-authentication-admission-budgets-adr-060): CPU-seconds, peak goroutines, allocations, queue depth, accepted/rejected counts and latency, with/without source attribution, separate TLS/hello/challenge/valid-invalid proof loads, at most 32 workers, no unbounded queue and recovery. Record host/Go version, rate/concurrency and duration. Capacity targets require owner approval after measurement.
+
+
 
 No test below has been executed by authoring this specification. Per [Test Strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [Acceptance Criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), completion of `P1-07` requires passing evidence across:
 
 | Test layer | Planned cases and assertions | Acceptance / AB mapping |
 |---|---|---|
-| **Unit / property** | CSPRNG `32-byte` nonce and `128-bit` `attempt_id` generation; fixed binary transcript serialization against reviewed golden vectors (still `PG-08`); invalid lengths/unknown operations; selected-version binding (`ADR-048`); Ed25519 verification and Curve25519 rejection; monotonic expiry; ledger state machine/caps; `ADR-046` deadline and backoff boundaries. | `AC-05`, `AB-02`, `AB-04`, `AB-05`, `AB-10` |
+| **Unit / property** | CSPRNG `32-byte` nonce and `128-bit` `attempt_id` generation; fixed binary serialization against both literal ADR-054 golden vectors plus the planned canonical-UUID vector (ADR-062); reject uppercase, unhyphenated and whitespace-padded UUID text; invalid lengths/unknown operations; selected-version binding (`ADR-048`); Ed25519 verification and Curve25519 rejection; monotonic expiry; ledger state machine/caps; `ADR-046` deadline and backoff boundaries. | `AC-05`, `AB-02`, `AB-04`, `AB-05`, `AB-10` |
 | **Protocol / contract** | `buf lint` and `buf breaking` against `main` for challenge/auth protobuf additions (`PG-08`); parser size-limit tests and `go test -fuzz` targets for all challenge request/response decoders. | `AC-05`, `AB-04`, `NFR-13`, `NFR-21` |
 | **Component integration (controller + agent, `-race`)** | TLS 1.3 gRPC handshake -> challenge -> Ed25519 proof -> `active` membership check -> `P1-08` netmap stream; `P1-05` enrollment + `ADR-032` fresh-challenge retry; concurrent replay race (`-race`); controller restart invalidating pre-restart challenges and triggering clean reconnect; `disabled`/`expired`/`removed` denial; TLS failure fail-closed (`AB-10`). | `AC-04`, `AC-05`, `AC-07`, `AB-01`, `AB-02`, `AB-10`, `AB-13` |
 | **Cloudflare Tunnel integration (`SG-17`)** | Challenge, enrollment, replay rejection, origin auth, source-metadata enforcement, and secret redaction exercised through the `SG-17` tunnel configuration before exposing public tunnel endpoints. | `AC-05`, `SG-17`, `ADR-034` |
-| **Abuse suite (`make test-abuse`)** | All 17 mandatory cases above, including non-disclosing `ENROLL`, connection-bound sessions, immediate disable/remove termination, no-common-major failure, version substitution and deadline boundaries (`ADR-046`, `ADR-048`), mapped per `scripts/test-abuse.sh`. | `AB-01`, `AB-02`, `AB-04`, `AB-05`, `AB-10`, `AB-13`, `AB-21` |
+| **Abuse suite (`make test-abuse`)** | All mandatory cases above, including non-disclosing `ENROLL`, connection-bound sessions, immediate disable/remove termination, no-common-major failure, version substitution and deadline boundaries (`ADR-046`, `ADR-048`), mapped per `scripts/test-abuse.sh`. | `AB-01`, `AB-02`, `AB-04`, `AB-05`, `AB-10`, `AB-13`, `AB-21` |
 | **NAT lab (`make test-lab`, Linux VM)** | Required because `P1-07` touches keys and control protocol (`AGENTS.md`): enroll and authenticate NATed and reachable Linux nodes in `zhlab-` namespaces, verify WireGuard traffic, restart controller, verify reconnect re-authenticates with fresh challenge while preserving established tunnel continuity (`P1-13`). | `AC-05`, `AC-06`, `AC-07` |
 | **Performance** | No P1 latency or throughput target claimed (`PG-05` open). | N/A (`PG-05`) |
 
-**Evidence to retain in `MEMORY/records/` (`ADR-025`):** Exact git commit, host OS/kernel, Go toolchain (`go1.26.9` or current pinned version), full local outputs of `make check`, `make test` (`-race`), `make test-abuse`, and Linux `make test-lab`, plus synthetic-only redacted logs and fuzz corpus summaries.
+**Evidence to retain in `MEMORY/records/` (`ADR-025`):** Exact git commit, host OS/kernel, Go toolchain (`go1.27.4` (ADR-053)), full local outputs of `make check`, `make test` (`-race`), `make test-abuse`, and Linux `make test-lab`, plus synthetic-only redacted logs and fuzz corpus summaries.
 
 ## 22 — Delivery, operations, documentation and open decisions
 
@@ -342,16 +437,16 @@ No test below has been executed by authoring this specification. Per [Test Strat
 | **Phase work** | Implement `P1-07` only after `P0-10` exit is accepted, `P1-05` and `P1-06` dependencies are ready, and blocking gaps `PG-08`, `SG-03`, and `SG-17` are closed. Do not implement P3 node-key rotation/re-auth (`FR-33`) or P5 network lock (`ADR-019`) early. |
 | **Deployment / release** | Controller listens on private HTTPS origin TCP `8443` (`initial value`, `ADR-039`) behind `cloudflared` on Cloudflare TCP `443` (or direct public TCP `443`), with authenticated encrypted origin transport (`SG-17`). No changes to release signing (`ADR-028`) beyond `P0-09`/`P5`. |
 | **Operation** | Emit `DET-01` (auth/replay/invalid-proof outcomes by network, result, and non-secret node/key ID) and `DET-02` (ledger occupancy, capacity rejections, parser failures). Follow `Q-10` operational log retention (`30 days` `initial value`) and `PG-27`/`PG-29` metric/clock-sync contracts. Never log private keys, signatures, or session tokens (`AB-21`). |
-| **Documentation** | Implement the accepted `ADR-046`/`ADR-048` contract after the remaining `PG-08` byte table/golden vectors/enum values, `SG-03` CPU budgets and `SG-17` deployment evidence are resolved. Write generated protocol contracts through `proto/` and review `buf breaking --against '.git#branch=main,subdir=proto'`. Coordinate deliberate protocol/key-management documentation updates; do not modify `docs/PLAN/` or `docs/SECURITY/` incidentally. |
+| **Documentation** | Implement the accepted ADR-046/048/054/060 contract only after remaining PG-08 hello/service details, SG-03 measurement/evidence and SG-17 logical connection/deployment questions are resolved. Write generated protocol contracts through `proto/` and review `buf breaking --against '.git#branch=main,subdir=proto'`. Coordinate deliberate protocol/key-management documentation updates; do not modify `docs/PLAN/` or `docs/SECURITY/` incidentally. |
 | **Completion record** | Record implementation, review, and local `make` evidence (`ADR-025`) in `MEMORY/records/` and update `TASKS/PROGRESS.md` and `TASKS/PHASE-1-CORE-OVERLAY.md` in the same commit. |
 
 ### Open decisions blocking or constraining `P1-07`
 
 | Backlog / ADR ID | Exact unanswered question | Affected contract | Needed before |
 |---|---|---|---|
-| **[PG-08](../../TASKS/BACKLOG.md#plan-gaps)** | Exact transcript byte table and golden vectors; operation enum numeric values. | Sections 05, 09, 14, 19, 21 | Before P1-07 protocol implementation/review |
-| **[SG-03](../../TASKS/BACKLOG.md#security-gaps)** | Unauthenticated CPU budgets; P2 candidate, probe, and relay budgets. `ADR-046` sets P1 control message, peer, delta, queue, subscription, stream, deadline, and reconnect bounds as `initial value`. | Sections 05, 07, 09, 19, 20 (`AB-04`, `AB-05`) | Before implementation of remaining bounded unauthenticated work; P2 before disco/relay |
-| **[SG-17](../../TASKS/BACKLOG.md#security-gaps)** (`ADR-034`, `ADR-049`) | Origin mTLS and conditional trust of overwritten Cloudflare source metadata are decided by `ADR-049`. Remaining: certificate issuance/rotation, exact header name and verification test, mandatory-tunnel deployment checks, and enrollment/replay/redaction/stream test evidence. | Sections 04, 07, 08, 18, 20, 21 | Before control/enrollment exposure |
+| **[PG-08](../../TASKS/BACKLOG.md#plan-gaps)** | ADR-054 settles bytes, operations, direct signing and vectors; hello/service fields, support windows and P3 key-rotation messages stay open. | Sections 05, 09, 14, 19, 21 | Before P1-07 protocol implementation/review |
+| **[SG-03](../../TASKS/BACKLOG.md#security-gaps)** | ADR-060 settles initial admission; P1-13 measurement/evidence and P2 candidate/probe/relay budgets stay open. `ADR-046` sets P1 control message, peer, delta, queue, subscription, stream, deadline, and reconnect bounds as `initial value`. | Sections 05, 07, 09, 19, 20 (`AB-04`, `AB-05`) | Before implementation of remaining bounded unauthenticated work; P2 before disco/relay |
+| **[SG-17](../../TASKS/BACKLOG.md#security-gaps)** (`ADR-034`, `ADR-049`) | Origin mTLS and conditional trust of overwritten Cloudflare source metadata are decided by `ADR-049`. Remaining: per-agent logical connection identity through Cloudflare (a shared origin HTTP/2 socket is insufficient), certificate issuance/rotation, exact header name and verification test, mandatory-tunnel deployment checks, and enrollment/replay/redaction/stream test evidence. | Sections 04, 07, 08, 18, 20, 21 | Before control/enrollment exposure |
 | **[SG-01](../../TASKS/BACKLOG.md#security-gaps)** / **PG-09** | Persisted-cache format and integrity protection; revocation-convergence evidence. Offline lease and expiry rules are decided by `ADR-045`; lease fields and persisted metadata by `ADR-051`. | Sections 10, 14, 19 | `P1-08` / `P1-10` cache implementation and P3 expiry evidence (`AB-13`) |
 | **[SG-10](../../TASKS/BACKLOG.md#security-gaps)** (`ADR-038`) | Machine-key recovery and rotation beyond P1, disco-key lifecycle, and Windows/macOS key storage (`P4`); Linux owner-only files settled by `ADR-038`. | Sections 11, 14 | `P1-02` (Linux `AB-20`) / P3–P4 recovery & platforms |
 | **[PG-18](../../TASKS/BACKLOG.md#plan-gaps)** (`ADR-032`) | Full lifecycle transitions beyond P1 (`pending` approval, interactive enrollment, P3 node-key re-authentication and rotation, recovery). | Sections 03, 14 | P3 lifecycle/approval work |

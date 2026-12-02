@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies the separation of coordination availability from established tunnel availability and identifies failure behavior that still needs a contract. Baseline date: 2026-12-02. It supplies scenarios for the [test strategy](../TESTING/00-TEST-STRATEGY.md) and [runbooks](../DEVOPS/03-RUNBOOKS.md), without claiming measured recovery times.
+This document specifies the separation of coordination availability from established tunnel availability and identifies failure behavior that still needs a contract. Baseline date: 2026-12-02. ADR-057 and ADR-058 settle P1 restart and persisted-record behavior; SG-01 revocation-convergence evidence remains open. It supplies scenarios for the [test strategy](../TESTING/00-TEST-STRATEGY.md) and [runbooks](../DEVOPS/03-RUNBOOKS.md), without claiming measured recovery times.
 
 ## Availability boundary
 
@@ -10,7 +10,7 @@ Member nodes need no public IP. The controller and at least one relay must still
 
 The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Relays carry WireGuard ciphertext when direct paths do not work.
 
-Established tunnels keep working on the last netmap when the controller is down only within the offline lease and key-expiry bounds of ADR-045. This availability property does not authorize expired keys or bypass already known policy restrictions. Persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01.
+Established tunnels keep working on the last netmap when the controller is down only within the offline lease and key-expiry bounds of ADR-045. This availability property does not authorize expired keys or bypass already known policy restrictions. Under ADR-057, a daemon restart always closes the packet gate, clears live request state, and waits for a fresh authenticated full snapshot; a running daemon may retain established tunnels during an outage within the lease bounds. The persisted record supplies a revision floor and diagnostics only and never reopens traffic in P1 (ADR-058).
 
 ## Failure-domain diagram
 
@@ -30,14 +30,15 @@ Loss of the control path is distinct from loss of the data path.
 | Failure | Specified effect or boundary | Unresolved contract |
 |---|---|---|
 | Controller process restarts | Established tunnels must not drop solely because of restart | Reconnect scheduling and netmap reconciliation: SG-01 |
-| Controller host or database unavailable | Existing tunnels use the last netmap within the ADR-045 lease and key-expiry bounds; enrollment and fresh coordination cannot be assumed available | Persisted-cache format and integrity protection, revocation-convergence evidence: SG-01 |
+| Agent process restarts | Close gate, clear live request state, and require a fresh authenticated full snapshot before reopening; controller outage keeps the gate closed | Revocation-convergence evidence: SG-01 |
+| Controller host or database unavailable | Existing tunnels use the last netmap within the ADR-045 lease and key-expiry bounds; enrollment and fresh coordination cannot be assumed available | Revocation-convergence evidence: SG-01 |
 | Agent loses controller connectivity | Reconnect with backoff; retain separation from data-path state | Backoff values, jitter, and retry budget: SG-01 |
 | Home relay fails | A working direct path can continue | Alternate-relay selection and recovery bound: PG-11 and SG-01 |
 | Direct path fails | Relay is the Phase 2 fallback path | Detection and switch timing: SG-01 |
 | All usable paths fail | Connection fails closed | Diagnostic mapping and retry behavior: SG-01 |
 | Node changes networks or public endpoint | Phase 2 roaming must recover a usable authorized path | Recovery target and candidate invalidation: SG-01 |
 | Control-plane partition | Nodes may hold different last-known membership or policy | Revocation and stale-state exposure: SG-01 |
-| Clock skew | Node-key use stops at controller-issued UTC `not_after` minus 5 min (`initial value`); use monotonic time within a process and fail closed after an unsafe backward clock on restart (ADR-045) | Persisted-cache format and integrity protection: SG-01; other credential clocks are not settled by ADR-045 |
+| Clock skew | Node-key use stops at controller-issued UTC `not_after` minus 5 min (`initial value`); use monotonic time within a process and fail closed after an unsafe backward clock on restart (ADR-045) | Other credential clocks are not settled by ADR-045 |
 | DNS upstream or resolver fails | No authorization broadening | Host restoration and cache behavior: PG-17 |
 
 ## Controller outage and cached state
@@ -50,7 +51,9 @@ In particular, offline peers may not learn a remote administrative removal immed
 
 The controller-issued UTC `not_after` is authoritative for node-key expiry. The agent stops key use at `not_after` minus 5 min (`initial value`); a fast clock may expire a key early but must not extend its use. Within one process lifetime the agent measures the remaining lifetime with monotonic time (ADR-045).
 
-The agent may persist the cache for restart only when its remaining lifetime can be checked safely. After restart, a wall clock earlier than the last persisted observation by more than the 5 min margin (`initial value`) keeps the agent fail-closed until it obtains authenticated time or state (ADR-045). The persisted-cache format and integrity protection remain open under SG-01; this decision does not establish a working restart cache.
+The agent persists a versioned record under root-owned `0700`/`0600` storage with a separate random 32-byte node-local HMAC-SHA-256 key (ADR-058). The record contains the authenticated source snapshot, complete materialized effective view, identity and controller-origin binding, lease/clock data, `history_epoch`, `seq`, and `policy_revision`. Its v1 fixed layout is 162 bytes plus controller-origin, source-snapshot, and effective-view payloads; each payload is bounded to 1,048,576 bytes (`initial value`) and the complete record to 2,099,362 bytes (`initial value`). The MAC covers the exact bytes before the 32-byte tag under domain `zedhub.agent/netmap-cache/v1` plus a zero byte. A corrupt, tampered, foreign, or future-version record is rejected; the agent does not repair it, fall back to an older record, or decode it as authority.
+
+Writes use a random exclusive no-follow temporary file in the same protected directory, full write, file `fsync`, atomic rename, and directory `fsync`. Any failure means persistence failed and no prior cache becomes fallback authority. The key is neither the machine key nor the WireGuard key, and is never transmitted or logged. On every daemon restart the agent first closes and verifies the packet gate and clears both live sets, then ignores the record for traffic authorization and obtains a fresh authenticated full snapshot. The record remains available for diagnostics and revision-floor checks only (ADR-057); a controller outage therefore keeps the gate closed after restart.
 
 ## Relay loss and path changes
 
@@ -93,14 +96,15 @@ The ADR-045 offline lease and clock margin are `initial value`, not measured out
 | Scenario | Required evidence | Phase or abuse case |
 |---|---|---|
 | Controller restart during traffic | Established WireGuard traffic continues using the last netmap | P1 exit criterion |
+| Agent restart during controller outage | Gate is closed and live request state is empty; no packet passes until a fresh authenticated full snapshot is installed | P1; ADR-057, AB-13 |
 | Many reconnecting agents | Bounded controller resource use under subscription/reconnect pressure | P1; AB-05 |
 | Relay/direct path loss | No downgrade or plaintext fallback | P2; AB-10 |
 | Network change | Authorized connectivity recovers within the defined target | P2 exit criterion; target pending |
 | Expiry while disconnected | No expiry bypass under the resolved stale-state contract | P3; AB-13 |
-| Restore or stale update replay | Old state cannot silently undo resolved authorization protections | P5 recovery testing; SG-01 |
+| Restore or stale update replay | HMAC/tamper, foreign-node/network, future-version, and stale record inputs are rejected; old state cannot silently undo resolved authorization protections | P1; ADR-057/058, AB-04/AB-13 |
 
 Use the [NAT lab](../TESTING/01-NAT-LAB.md) for controlled NAT and path failures. Results must record the active path, membership/key validity, applied policy version, and control connectivity without logging secrets.
 
 ## Plan gap
 
-ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock restart behavior. Persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01 in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff, path-switch thresholds and roaming targets are not settled by ADR-045. Until resolved, remaining specification gaps cannot be advertised as guarantees.
+ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock behavior. ADR-057 settles that P1 never reopens traffic from disk after restart; ADR-058 settles the HMAC-protected record and atomic write. SG-01 revocation-convergence evidence remains open in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff, path-switch thresholds and roaming targets are not settled by ADR-045. Until resolved, remaining specification gaps cannot be advertised as guarantees.

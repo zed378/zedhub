@@ -1,6 +1,6 @@
 # 01 — Netmap
 
-**Status:** Specified — ADR-029, ADR-030, ADR-045, ADR-046 and ADR-051 contracts accepted; persisted-cache format and integrity protection remain open (PG-09 / SG-01); baseline 2026-12-02.
+**Status:** Specified — ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-057 and ADR-058 contracts accepted; SG-01 revocation-convergence evidence remains open; baseline 2026-12-02.
 
 This document defines the controller's per-node network view and the safety requirements for snapshots, deltas, sequence numbers, and local application. A netmap supplies the public information and inbound policy an agent needs to configure WireGuard and discover permitted peers. ADR-030 selects snapshot-plus-delta synchronization; ADR-051 settles the typed P1 wire contract, policy revision, outbox cutover and lease metadata, with ADR-046 bounds.
 
@@ -12,7 +12,7 @@ The controller is trusted for membership until the optional network lock in ADR-
 A netmap is not independent proof that the controller is uncompromised.
 See [the decision register](../../MEMORY/DECISIONS.md).
 
-The baseline admits one network per node under ADR-010.
+Network and node identifiers in all netmap messages use the lowercase hyphenated RFC 9562 UUID text form of exactly 36 characters; reject any other form without normalization (ADR-062). This applies to `network_id` and recipient, self, peer, inbound-grant source, and peer-removal node IDs. The baseline admits one network per node under ADR-010.
 Multi-network membership remains Q-06 in [the backlog](../../TASKS/BACKLOG.md).
 A stream cannot select an arbitrary network merely by providing its identifier.
 
@@ -71,7 +71,7 @@ The following proposed field table is **to be written to `proto/` in P1-08 and r
 | `NetmapSnapshot` | `1: SelfNode self`, `2: repeated PeerView peers`, `3: repeated InboundEchoGrant inbound_grants` | Replaces the complete view, including the entire grant set. |
 | `NetmapDelta` | `1: SelfNode self_update`, `2: repeated PeerView upsert_peers`, `3: repeated string remove_peer_ids`, `4: InboundFilterUpdate filter_update` | Absent self/filter update means unchanged; peer upserts and removals are explicit. |
 | `SelfNode` | `1: string node_id`, `2: string network_id`, `3: NodeLifecycleState lifecycle_state`, `4: bytes node_public_key`, `5: repeated string addresses`, `6: int64 node_key_expires_unix_s` | WireGuard public key is exactly 32 bytes; expiry is controller-issued UTC `not_after`. |
-| `PeerView` | `1: string node_id`, `2: bytes node_public_key`, `3: repeated string allowed_ips`, `4: repeated string endpoints`, `5: NodeLifecycleState lifecycle_state`, `6: int64 node_key_expires_unix_s` | Public key is exactly 32 bytes; P1 AllowedIPs contain assigned host addresses only; endpoints are bounded reachable endpoint values. |
+| `PeerView` | `1: string node_id`, `2: bytes node_public_key`, `3: repeated string allowed_ips`, `4: repeated string endpoints`, `5: NodeLifecycleState lifecycle_state`, `6: int64 node_key_expires_unix_s`, `7: bool may_initiate_echo` | Field 7 is an ADR-055 amendment of the ADR-051 table; it is written to `proto/` in P1-08 and reviewed with `buf breaking`. Public key is exactly 32 bytes; P1 AllowedIPs contain assigned host addresses only; endpoints are bounded reachable endpoint values. |
 | `InboundEchoGrant` | `1: string grant_id`, `2: string source_node_id`, `3: repeated string source_ips` | Typed P1 inbound grant; confers no reverse-initiation permission. |
 | `InboundFilterUpdate` | `1: bool replace_all`, `2: repeated InboundEchoGrant grants` | `replace_all` must be true in P1; a present update replaces the complete grant set, including replacement with an empty set. |
 
@@ -120,7 +120,7 @@ Agents continue using the last valid netmap subject to enforced validity.
 This does not promise delivery of revocation during a partition.
 ADR-045 and ADR-051 grant at most 24 h (`initial value`) of offline use from the last authenticated full snapshot, further bounded by node-key expiry. Full snapshots carry `lease_issued_unix_s` and `lease_expires_unix_s`; expiry is no later than issue plus 24 h (`initial value`) and controller-issued node-key `not_after` minus 5 min (`initial value`). Deltas cannot renew or extend the lease. When the lease ends, the agent closes the overlay gate.
 
-Within one process lifetime, the agent measures validity with monotonic time (ADR-045). Persist for restart only when remaining lifetime can be checked safely. After restart, wall time earlier than the last persisted observation by more than 5 min (`initial value`) keeps the agent fail-closed until authenticated time or state is obtained. A fast wall clock may expire authority early but cannot extend it. Persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01; the lease is a validity bound, not evidence of revocation delivery during an outage.
+Within one process lifetime, the agent measures validity with monotonic time (ADR-045). In P1, **every daemon restart closes the packet gate, clears live request state, and requires a fresh authenticated full snapshot before reopening traffic** (ADR-057). The persisted record supplies only a revision floor and diagnostics; it never reopens traffic from disk. A controller outage therefore keeps the gate closed after restart. A fast wall clock may expire authority early but cannot extend it. Revocation-convergence evidence remains open under SG-01; the lease is a validity bound, not evidence of revocation delivery during an outage.
 See [failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md).
 
 ## Persistence and audit
@@ -130,7 +130,37 @@ ADR-030 requires the transactional outbox record, state change and required admi
 Uncommitted or rolled-back changes cannot become authoritative stream updates.
 ADR-051 assigns every committed outbox event a monotonic commit position. Under the recipient's per-view sequencer, subscribe takes one consistent committed database snapshot and captures its high-water position. Before releasing the cutover, initialize history and sequence and queue every later relevant commit exactly once as consecutive deltas. Commits covered by the snapshot are reflected in it; later commits cannot be lost between snapshot construction and subscription. The dispatcher re-reads committed state only, never transaction-local payload. Physical outbox tables, indexes and isolation details remain PG-12.
 
-For restart use, ADR-051 requires the protected cache to store the authenticated snapshot, `lease_issued_unix_s`, `lease_expires_unix_s`, `history_epoch`, `seq`, `policy_revision` and last observed wall-clock time. ADR-045 safe remaining-lifetime checks still apply; this list does not settle persisted-cache format or integrity protection (PG-09 / SG-01).
+For restart diagnostics and revision-floor use, ADR-051/ADR-057/ADR-058 require a protected, versioned record containing the authenticated source snapshot, materialized effective view, lease and identity metadata, `history_epoch`, `seq`, `policy_revision`, and last observed clocks. It is HMAC-SHA-256 protected with a separate random 32-byte node-local key and written atomically; it is never restart authority in P1. A corrupt, tampered, foreign, or future-version record is rejected and the agent waits for a fresh snapshot.
+
+The v1 record is one uncompressed binary sequence with no padding, terminator, optional fields, or trailing bytes. Integers are unsigned big-endian unless specified; signed integers use two's complement. The complete layout is:
+
+| Field | Bytes / encoding |
+|---|---|
+| `magic` | 8 bytes, hex `5a 48 4e 4d 41 50 00 00` (`ZHNMAP` plus two zero bytes) |
+| `format_version` | `uint16`, value `1` |
+| `state` | `uint8`: `0` invalid/reserved; `1` `IN_USE`; `2` `READY`; `3` `BLOCKED`; other values invalid |
+| `reserved` | `uint8`, value `0` |
+| `record_len` | `uint32`, total bytes including the MAC; must equal file size |
+| `boot_id` | 16 bytes, Linux boot UUID in textual hex order with hyphens removed |
+| `machine_public_key` | 32 bytes, local Ed25519 public identity |
+| `snapshot_received_boottime_ns` | `uint64` |
+| `deadline_boottime_ns` | `uint64`, conservative and never increased |
+| `last_observed_boottime_ns` | `uint64` |
+| `last_observed_wall_unix_ns` | `int64`, highest retained wall-clock observation |
+| `latest_history_epoch` | `uint64` |
+| `latest_seq` | `uint64` |
+| `latest_policy_revision` | `uint64` |
+| `controller_origin_len` | `uint16`, UTF-8 length 1..2048 bytes (`initial value`) |
+| `controller_origin` | Normalized configured HTTPS origin; no userinfo, path, query, or fragment |
+| `source_snapshot_len` | `uint32`, 1..1,048,576 bytes (`initial value`) |
+| `source_snapshot` | Exact serialized authenticated `NetmapEnvelope` snapshot bytes, without gRPC framing |
+| `effective_view_len` | `uint32`, 1..1,048,576 bytes (`initial value`) |
+| `effective_view` | Serialized complete validated `NetmapSnapshot` after accepted deltas |
+| `tag` | 32-byte HMAC-SHA-256 |
+
+Fixed bytes, including all length prefixes and the tag, total 162; therefore `record_len = 162 + controller_origin_len + source_snapshot_len + effective_view_len`, with a maximum of 2,099,362 bytes (`initial value`). The MAC input is ASCII `zedhub.agent/netmap-cache/v1`, one zero byte, and every preceding record byte starting at `magic`. Verify it in constant time before protobuf decoding. The source snapshot remains unchanged; the effective view records accepted deltas. No pre-auth key, session, proof, private key, relay credential, packet, or echo-request state is cached.
+
+Writes create a random `.netmap-cache-<128-bit-random-hex>.tmp` with exclusive no-follow creation and mode `0600` in the protected directory, write and sync fully, atomically rename over `netmap.cache`, then sync the directory. Any failure means persistence failed; no older cache is promoted. Initial key creation uses the same sequence without overwriting an existing key. The separate random 32-byte key is root-owned, never transmitted or logged, and is neither the machine nor WireGuard key (ADR-058).
 Storage requirements are in [the data model](../DATABASE/00-DATA-MODEL.md).
 Transient path probes and subscriptions are not automatically administrative state changes.
 
@@ -172,8 +202,8 @@ The [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) defines thes
 
 ## Gap handoff
 
-ADR-030 and ADR-051 settle the PG-09 delivery and typed wire contract, policy revision and sequencer cutover; the proposed field table still needs P1-08 schema writing and `buf breaking` review. PG-09 / SG-01 persisted-cache format and integrity protection remain open.
-ADR-029 and ADR-051 settle the SG-16 deny-barrier, rollback and wire-revision direction; restart recovery details remain open.
+ADR-030, ADR-051, ADR-055, ADR-057 and ADR-058 settle the typed wire contract, `may_initiate_echo`, policy revision/sequencer cutover, HMAC-protected persisted record, atomic write, and P1 restart behavior. The `PeerView` field table still needs P1-08 schema writing and `buf breaking` review. SG-01 revocation-convergence evidence remains open.
+ADR-029 and ADR-051 settle the SG-16 deny-barrier and wire-revision direction; ADR-057 requires the gate to stay closed after every restart until a fresh authenticated full snapshot arrives.
 ADR-029 settles the SG-14 minimal reciprocal view; return-traffic semantics (SG-13) and the P3 test matrix remain open.
-ADR-045 settles SG-01 outage, expiry and clock direction; revocation-convergence evidence remains open alongside cache format and integrity. ADR-046 settles the listed SG-03 bounds; CPU budgets for unauthenticated work and P2 candidate, probe and relay budgets remain open. ADR-042 settles the PG-14 enforcement hook; exact rule layout and unavailable-nftables fail-closed behavior remain open.
+ADR-045 settles SG-01 outage, expiry and clock direction; revocation-convergence evidence remains open. ADR-046 settles the listed SG-03 bounds; CPU budgets for unauthenticated work and P2 candidate, probe and relay budgets remain open. ADR-042 settles the PG-14 enforcement hook; exact rule layout and unavailable-nftables fail-closed behavior remain open.
 These remaining items stay open in the [backlog](../../TASKS/BACKLOG.md).

@@ -33,7 +33,7 @@ Relay TLS protects the relay transport in addition to WireGuard's endpoint encry
 
 The receiving filter runs after decryption in an agent-owned `inet` nftables table, on the managed tunnel interface's input and forward paths (ADR-042).
 The same policy semantics apply to wireguard-go TUN and Linux kernel WireGuard; direct and relayed traffic converges on that filter.
-Policy updates are atomic, and the drop gate stays closed until the ADR-029 deny-barrier installation sequence verifies.
+The nftables replacement transaction is atomic; the drop gate isolates the separate WireGuard and route changes until the ADR-055 deny-barrier installation verifies.
 The agent manages only its own table and never modifies other nftables tables.
 Every accepted packet must pass peer source binding and receiving policy before delivery.
 No error or performance mode permits plaintext or unauthenticated fallback (AB-10).
@@ -75,10 +75,85 @@ Policy must work identically over direct and relay paths.
 
 For P1 and P2, overlay traffic is limited to ICMP/ICMPv6 echo between two named nodes under an audited administrator grant; each initiation direction requires an explicit grant, and membership or tags do not create grants (ADR-029). Application traffic waits for P3.
 
-For an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses. B gains no reverse-initiation permission, and unrelated nodes remain invisible (ADR-029). There is no implied full-mesh peer list or implied allow-all return path. A directional P1/P2 grant permits only Echo Request initiation (ICMPv4 type 8 code 0; ICMPv6 type 128 code 0). An Echo Reply (ICMPv4 type 0 code 0; ICMPv6 type 129 code 0) is permitted only when it reverses a live request recorded by the initiating agent, matching network and policy revision, node identities, tunnel source and destination, address family, identifier, and sequence. A reply is not reverse initiation. No ICMP error classes pass in P1 (ADR-043). SG-13 still tracks live-request state bounds and timeout, and fragment handling; SG-14 still tracks the P3 test matrix.
+For an A-to-B permission, both endpoints learn the minimal reciprocal peer identity, public node key and tunnel addresses, plus the explicit outbound permission bit (ADR-029/055). B gains no reverse-initiation permission, and unrelated nodes remain invisible. A directional grant permits only ICMPv4 8/0 or ICMPv6 128/0 Echo Request initiation. Replies (ICMPv4 0/0, ICMPv6 129/0) must reverse a live recorded request, matching network, policy revision, node identities, addresses, family, identifier and sequence (ADR-043/056). No ICMP error classes pass in P1. SG-14 still tracks the P3 test matrix.
 
-Policy-view installation uses the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify it, then reopen the gate. A failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields and restart recovery remain open under SG-16 and PG-09. PG-14 still tracks exact rule layout, fail-closed behavior when nftables is unavailable, MTU behavior, bounded queues, and AB-10/AB-11/AB-12 evidence.
-AB-11 and AB-12 verify compilation correctness and peer-list isolation.
+### Fixed table, chains and sets (ADR-055)
+
+The agent owns one `inet zedhub_filter` table per agent/network namespace, with one managed tunnel interface (ADR-010). `IF` below means the already validated, agent-owned tunnel interface name, not a wildcard, prefix, underlay interface, or arbitrary caller-supplied nft expression. All base chains use `type filter`, `policy accept`; rules jump into overlay handling only for the stated interface match. Every overlay path has an explicit terminal drop. Base-chain accept does not override a drop in another administrator-owned table.
+
+| Chain | Hook | Priority | Scope and behavior |
+|---|---|---|---|
+| `pre_frag` | `prerouting` | `-450` | `iifname IF` only: reject inner fragments before the conventional defragmentation priority `-400`; apply the closed gate here as well. |
+| `out_frag` | `output` | `-450` | `oifname IF` only: same early fragment and gate checks for locally generated traffic. |
+| `in_filter` | `input` | `-10` | `iifname IF`: gate, source/destination binding, then `echo_in`; all other interfaces continue. |
+| `fwd_filter` | `forward` | `-10` | Drop every packet with `iifname IF` OR `oifname IF` in P1. Subnet/exit/transit routing is out of P1. |
+| `out_filter` | `output` | `-10` | `oifname IF`: gate, local source/known destination binding, then `echo_out`. |
+| `gate` | regular chain | none | Return only when the matched managed ingress or egress interface is present in `gate_open`; otherwise drop. Callers scope the jump to `IF`. |
+| `echo_in` | regular chain | none | Explicit inbound Echo Request grant OR exact live-request Echo Reply match; terminal drop. |
+| `echo_out` | regular chain | none | Explicit outbound Echo Request permission plus successful live-state recording; Echo Reply only toward a current inbound-granted peer; terminal drop. |
+
+Priority numbers are exact ordering choices (ADR-055), not latency targets. Pre-defragmentation ordering must be demonstrated on supported kernels for decrypted TUN and kernel-WireGuard reinjection; reject an unsupported host instead of assuming input-hook fragment checks suffice. Other tables may further deny traffic; the agent never adjusts their priorities or rules to make ping succeed.
+
+| Named set | Key type / exact semantic key | Bound and source |
+|---|---|---|
+| `gate_open` | `ifname`, singleton value `IF`; timeout flag | Maximum 1 element (`initial value`); empty means closed. Check ingress or egress interface membership as appropriate. On reopening use a timeout no greater than remaining authenticated snapshot lease or earliest installed node-key expiry minus the accepted skew margin, rounded down to kernel timer precision. Zero/negative lifetime means remain closed. Never extend it from a delta or solely from a timer tick. |
+| `self4`, `self6` | `ipv4_addr`, `ipv6_addr` | Maximum 1 each (`initial value`); assigned local address only. |
+| `peer4`, `peer6` | `ipv4_addr`, `ipv6_addr` | Maximum 49 each (`initial value`, ADR-046); each address resolves uniquely to one active peer identity/key. |
+| `grant_in4`, `grant_in6` | `ipv4_addr . ipv4_addr`, `ipv6_addr . ipv6_addr`; `(peer source, self destination)` | Maximum 49 each (`initial value`); deduplicated explicit inbound grants only. |
+| `grant_out4`, `grant_out6` | same address-pair types; `(self source, peer destination)` | Maximum 49 each (`initial value`); explicit outbound permission only, never the reciprocal peer list. |
+| `live4`, `live6` | `typeof ip saddr . ip daddr . icmp id . icmp sequence`; v6 uses `ip6` / `icmpv6` | Logical `(initiator address, responder address, identifier, sequence)`; address fields 32/128 bits and each echo field 16 bits. Separate families; timeout/dynamic sets; maximum 2,048 per family, 4,096 per agent, 5-second timeout from first insertion and 1-second garbage-collection interval (all `initial value`, ADR-056). Use nft `typeof` declarations to retain the actual echo-field datatype. |
+
+Network ID, local node ID, active `policy_revision`, and the address-to-peer-ID/key mapping belong to the table's single verified installation context. They are **not read from unauthenticated packet bytes**. Clear both live sets whenever network, recipient, revision, peer identity/key, address ownership, or installation generation changes; flush them on every barrier for simplicity. This scopes each stored tuple to exactly one network/revision/identity mapping, including an equal-revision endpoint-only update. P1's exact, unique `/32` and `/128` AllowedIPs bind inbound source addresses to authenticated WireGuard peers; nft address sets alone cannot establish that identity (ADR-055/056).
+
+### Explicit outbound permission (ADR-055)
+
+`PeerView` gains `7: bool may_initiate_echo`, default false, as an ADR-055 amendment to the ADR-051 field table. True means the recipient node has an explicit current echo initiation grant to that peer; false still allows minimal reciprocal key/address disclosure and replying to inbound-granted requests. Full snapshots and peer upserts carry its complete value; revocation sends an upsert with false or removes the peer. Include the flag in effective-policy consistency checks and protected persisted state. `grant_out*` is built only from true flags. P1-08 must add the field to `proto/` and review schema/version capability checks with `buf breaking`; no schema is implemented by this specification. An older sender, missing field, or unsupported permission representation yields no outbound permission, never an inferred grant.
+
+### Echo matching, exhaustion and fragments (ADR-055/056)
+
+- Before recording an outbound request, require the open gate, correct local source, the peer destination in `grant_out*`, and exactly v4 type/code `8/0` or v6 `128/0`. Record its tuple using insertion that does not refresh an existing element's expiration; an inbound packet never inserts or extends a live-request entry.
+- Acceptance of the outbound packet is a **separate positive membership check after insertion**, with a terminal drop if insertion failed or the key is absent. A full set must never fall through to an unconditional accept. Memory-allocation failure follows the same drop path. Existing live entries remain usable; no eviction of a live entry to admit a new request. Distinct families have separate fixed quotas; unused v4 quota is not silently borrowed by v6. No per-peer fairness guarantee is claimed.
+- An inbound reply must be v4 `0/0` or v6 `129/0`, come from the uniquely bound peer address, target the local assigned address, and match `(reply destination, reply source, id, sequence)` in the current live set. Expiration is enforced by lookup even if garbage collection has not reclaimed storage. Duplicate matching replies are allowed only within that original live interval; replies do not refresh it. This does not claim one-time reply consumption, which ADR-043 does not require.
+- Outbound Echo Replies may pass only from self to a current `grant_in*` source. Authorization at the remote initiating node still requires its own live tuple. Echo Reply permission does not create an outbound Echo Request grant.
+- No `ct state established,related accept`, no ICMP errors (including quoted authorized packets), no TCP/UDP/non-echo protocols, no NS/NA/multicast exceptions, and no payload-based exception. Packet diagnostics expose bounded reason counters without packet contents.
+
+At scoped `pre_frag`/`out_frag` priority `-450`, drop IPv4 whenever `(frag_off & 0x3fff) != 0`: MF or nonzero offset, including first fragments, tiny fragments, overlapping fragments and trailing fragments. DF alone is not a fragment. For P1 IPv6, require the base-header Next Header to be ICMPv6 (`58`); reject **all** extension-header chains, which includes Fragment Header (`44`), atomic fragments, and fragmentation hidden behind another extension header. Repeat basic family/type/code and complete echo-header availability checks at receiving/output filters. Drop malformed/truncated headers; never parse transport offsets before fragment/extension validation. Reject forwarded overlay packets even if previously defragmented. Do not modify host defragmentation/conntrack sysctls or flush shared conntrack state (ADR-055/056).
+
+### Five-step deny barrier (ADR-055/057)
+
+Before entering the barrier, validate the complete candidate view and identity mapping within ADR-046 bounds, including recipient/network, key validity, exact non-overlapping AllowedIPs, history/sequence and policy-revision checks (ADR-051). Reject malformed views before generating nft input. A policy integrity conflict closes the gate and requests resync; a mere stale/gapped delta does not speculatively alter installed policy. After this validation, serialize these five steps:
+
+1. In a first acknowledged transaction, flush only `gate_open` in the owned table. Verify it is empty. Keep peers/routes unchanged until this succeeds. The early and input/output gates now deny both directions; P1 forward is always denied. Before modifying grants, peers or routes, durably raise the revision floor and mark the validated candidate pending as described below.
+2. In **one** subsequent `nft -f` batch, flush/repopulate `self*`, `peer*`, `grant_in*`, and `grant_out*` from the complete replacement view (including empty grant lists), and flush `live4`/`live6`. Leave `gate_open` empty throughout. An error aborts this entire nft transaction; do not retry individual permissive lines. Never delete/recreate the table to replace a grant set on an active interface.
+3. Install WireGuard exact peer configuration and owned host routes while the gate remains closed. There is no cross-subsystem kernel transaction spanning nftables, WireGuard, and routes: **barrier isolation plus verification**, not a claim of all-subsystem atomic commit, provides safety.
+4. Read back and compare table structure/static sets, narrow AllowedIPs, peer identities, and routes with the candidate. Persist the nondecreasing revision floor and committed installation metadata and clear pending before opening (ADR-057).
+5. Only after verification and durable commit, add the timed singleton `IF` to `gate_open` in a final acknowledged transaction. Serializing installs prevents an older completion from opening a newer candidate's gate.
+
+Generate rules from typed, validated data; no shell interpolation or untrusted nft syntax. All transaction acknowledgements must be observed. Initial creation installs the full closed ruleset before link-up, peer installation, or overlay routes. Any installation/verification failure keeps the gate closed and detaches as below. Rollback requires a new higher revision, never an older view (ADR-029/051/055).
+
+### Detach on filter failure (ADR-055)
+
+Missing `nft`, unsupported kernel expressions/hooks, permission denial, or a failed or unknown-outcome transaction requires detachment: bring the **owned** interface down via netlink, clear its peers, remove its owned routes, and return `filter_unavailable` from `up`. This applies to initial creation and to grant replacement, peer/route install, readback verification, and final gate opening; an acknowledged closed gate does not permit retaining an attachment after failure. For an existing attachment first attempt to close/verify the gate; if that fails or its outcome is unknown, isolate the owned link immediately. Never reopen the previous wider view. Control/status may remain available for diagnosis and authenticated resync. This ADR-055 behavior supersedes the U51 pack's narrower `filter_apply_failed`/keep-attached behavior.
+
+Successful `nft -c` syntax checking is not installation evidence; only acknowledged transactions and readback qualify. Detect failed/missing dynamic-set support in an isolated pre-link-up capability probe inside the agent's own table. If an nft subprocess times out, cancel and reap it, treat the outcome as unknown, and isolate the owned link before considering another transaction. Use a transaction deadline of 5 seconds (`initial value`) and measure it in P1-13; never overlap old and new writers. Do not use `iptables`, another backend's permissive mode, global route changes, or edits to someone else's firewall as recovery.
+
+If even privileged netlink isolation fails, report `filter_isolation_failed` and stop attachment/reopening attempts. Do **not** claim containment was observed: this means loss of the required host control capability and needs host-administrator intervention. Arbitrary root deletion of the table or loss of all administrative capabilities is outside an unprivileged-peer threat guarantee. Preserve the closed table during partial teardown; delete it only after the owned interface and routes are proven absent (ADR-055).
+
+### Restart, durable ordering and teardown (ADR-057)
+
+On every daemon restart acquire exclusive agent ownership, close/read back the gate or isolate the owned link as above, clear both live sets, and reconstruct device/filter/routes only from a **newly authenticated full snapshot**. When the controller is unavailable stay closed. Never reopen from disk in P1, including after an orderly restart or with a valid HMAC-protected record. Uninterrupted daemon operation through controller restarts still uses the ADR-045 lease. An interrupted barrier is abandoned rather than resumed at its last step. The persisted record supplies the revision floor and diagnostics; it is not restart authorization (ADR-057/058).
+
+Use the approved P1-08/P1-02 protected-state record, not a parallel cache format. The U51 logical installation metadata comprises `format_version`, `network_id`, `recipient_node_id`, `revision_floor` (`uint64`), optional `pending_policy_revision` (`uint64`), `pending` (bool), and committed installation identity (`history_epoch`, `seq`, effective-policy digest). Integration/encoding of that metadata and the effective-policy digest remains explicitly open under PG-09 where the P1-08 record does not yet define it; no hash encoding is selected here. The ADR-058 protected record and atomic writes belong to P1-08. This dependency must be resolved before the affected installer ships.
+
+- With the gate closed, durably raise `revision_floor` to the greatest fully validated candidate revision seen and store `pending=true` with its revision **before modifying grants, peers or routes**. Atomic replacement must synchronize data and the parent directory under the approved protected-state contract. Persistence failure keeps the gate closed.
+- After complete apply and verification, durably store committed installation identity, retain the nondecreasing floor, and clear pending **before** the final gate-open transaction. A crash after durable commit but before gate-open still requires a fresh authenticated snapshot and complete closed reinstall on restart.
+- Do not trust an open singleton, existing route, rule comment, or interface existence as proof of policy correctness. Confirm table/interface ownership using protected enrollment/state association plus expected schema; a name collision with unknown ownership is an error, never permission to delete it. Interface aliases/table comments assist diagnostics but are not authentication.
+- Any pending/committed revision below `revision_floor`, regression across histories, equal-revision policy conflict, corrupt protected install metadata, or mismatched network/recipient keeps attachment closed. A fresh controller snapshot at the same candidate revision with identical effective policy may complete a previously interrupted install; rollback requires a higher revision. Missing metadata on an already enrolled identity is a recovery error requiring authenticated reconciliation, never silent floor zeroing.
+- Normal down/uninstall: close gate, clear live sets, remove owned peers/routes, delete owned link, then delete owned table. Preserve a closed table if link deletion fails. Crash during any step leaves either a closed filter or a down/absent interface; restart runs the ownership and fresh-snapshot checks. Never flush the host ruleset.
+
+For a crash during a **closed** barrier, closure persists in the kernel until explicit verified reopening. A crash during steady open operation is different: the existing filter persists, its timed singleton cannot outlive the authenticated lease/key cutoff, and the service manager should promptly invoke owned-link isolation on abnormal exit. No instantaneous kill-detection guarantee is claimed. Restart always closes before inspection/reconfiguration. A live controller connection failure alone must not trigger crash cleanup or revoke still-valid offline operation (ADR-057).
+
+MTU and packet-queue sizing remain **OPEN under PG-14**. SG-13/SG-16 behavior is decided by ADR-055/056/057; supported-kernel, fault-injection, capacity and crash evidence remains unrun. SG-01 revocation-convergence evidence remains open.
 
 ## Transport choice and continuity
 
@@ -89,13 +164,13 @@ The exact path ranking and timing are PG-13 in [NAT traversal](05-NAT-TRAVERSAL.
 
 Established tunnels continue on the last netmap when the controller restarts.
 Key expiry still forces re-authentication; continuity does not mean expired peers may remain authorized indefinitely.
-Cached-state validity, expiry during outages, and revocation bounds remain SG-01 in the [agent document](03-AGENT.md).
+ADR-057 limits offline continuity to a continuously running daemon: every restart waits for a fresh authenticated snapshot. ADR-058 protects the persisted revision floor and diagnostics; SG-01 revocation-convergence evidence remains open in the [agent document](03-AGENT.md).
 Optional network lock in ADR-019 would constrain membership trust; it is not baseline protection against AB-24.
 
 ## Limits and performance evidence
 
 Message parsers must have size limits and fuzzing evidence.
-MTU selection, fragmentation behavior, relay framing ceilings, and transport backpressure must be resolved before implementing affected paths under PG-14.
+P1 fragment rejection is specified by ADR-055/056 above. MTU selection, packet-queue sizing, relay framing ceilings, and transport backpressure remain open under PG-14 before affected paths can ship.
 This document does not select arbitrary packet sizes or buffer counts.
 Direct setup time, relay overhead, and agent resource use are unmeasured and must be expressed as targets in the [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
@@ -111,10 +186,10 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 
 | Gap | Required resolution |
 |---|---|
-| SG-13 | ADR-043 settles P1/P2 Echo Request initiation, matched Echo Reply behavior, and denial of ICMP error classes. Still open: live-request state bounds and timeout, fragment handling; non-port protocols and IPv6 control traffic beyond the settled echo classes remain open. |
+| SG-13 | ADR-043/055/056 settle P1 echo matching, live-set bounds/timeout and pre-defragmentation rejection. Capacity, expiry, insertion-failure and both-backend fragment evidence remains unrun; later non-port protocols and IPv6 control traffic remain open. |
 | SG-14 | The P3 test matrix remains open; ADR-029 settles the P1/P2 grant direction and minimal reciprocal peer view. |
-| SG-16 | ADR-029 settles deny-barrier order and higher-revision rollback; wire revision fields, restart recovery, and implementation details remain open. |
-| PG-14 | ADR-042 settles the agent-owned `inet` nftables receiving filter on the managed tunnel interface's input and forward paths, common semantics for wireguard-go and kernel WireGuard, atomic updates, and a closed drop gate until deny-barrier verification; the agent never modifies other tables. Still open: exact rule layout, fail-closed behavior without nftables, MTU behavior, bounded queues, and AB-10/AB-11/AB-12 evidence. |
+| SG-16 | ADR-051/055/057 settle revision semantics, five-step barrier and fresh-snapshot-only restart. Protected install-metadata/effective-policy-digest integration remains open under PG-09 where not defined by P1-08; crash-ordering evidence remains unrun. |
+| PG-14 | ADR-055 fixes `inet zedhub_filter`, chains/hooks/sets, outbound permission and detach-on-failure. MTU and packet-queue sizing stay OPEN; supported-kernel pre-defragmentation ordering and AB-10/AB-11/AB-12 evidence remain unrun. |
 
-Both gaps are tracked in the [backlog](../../TASKS/BACKLOG.md) and must be closed in the affected feature specifications.
+Remaining gaps and evidence are tracked in the [backlog](../../TASKS/BACKLOG.md); decided behavior above does not establish implementation or lab success.
 The [test strategy](../TESTING/00-TEST-STRATEGY.md) must cover whichever host mechanisms are selected.

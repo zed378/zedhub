@@ -1,8 +1,8 @@
 # 00 — Data Model
 
-**Status:** Specified — needs owner decision; baseline 2026-12-02.
+**Status:** Specified — P1 physical storage contract accepted by ADR-061 and extended with `echo_grants` by ADR-062; baseline 2026-12-02. Implementation and pinned-driver/Goose verification remain outstanding.
 
-This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. It separates the required logical model from physical schema decisions that are still open (PG-12). No tables or migrations are implemented. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
+This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery; ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. Remaining PG-12 implementation checks stay explicit. No tables or migrations are implemented. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
 
 ## Authority and storage direction
 
@@ -21,8 +21,9 @@ See [the decision register](../../MEMORY/DECISIONS.md) and [the backlog](../../T
 
 ## Logical table catalog
 
-Names below are descriptive logical labels, not accepted SQL identifiers.
-Primary-key representation, columns, DDL, and indexes are PG-12.
+Names below are descriptive logical labels. Accepted P1 SQL identifiers,
+columns, constraints and indexes are recorded in the physical-schema section
+and the exact DDL in P1-01 section 16.2.1 (ADR-061).
 Phase denotes introduction of the corresponding feature.
 
 | Logical table | Required facts | Keys and relationships | Phase |
@@ -31,8 +32,11 @@ Phase denotes introduction of the corresponding feature.
 | Nodes | Machine identity, network, lifecycle, metadata | Stable node key; exactly one network per baseline node | P1 |
 | Node public-key history | Machine, node, disco public keys; applicable validity | Associated node; unambiguous active key ownership and rotation history | P1; disco use P2 |
 | Address allocations | Assigned IPv4 and IPv6 | Network and node references; unique in-network allocation | P1 |
-| Pre-auth credentials | Verification material, network, expiry, reuse policy, optional tags, consumption | Network reference; race-safe single-use or reusable semantics | P1 |
+| Pre-auth credentials | Verification material, network, expiry, reuse policy, optional tags, consumption | Network reference; network-scoped unique lookup tag; race-safe single-use or reusable semantics (ADR-061, ADR-062) | P1 |
+| Echo grants | Directed source/destination node pair, network, creator and creation time | Composite network/node foreign keys; unique directed pair; no self-grant (ADR-062) | P1 |
 | Audit events | Actor, action, target, result context, event time | Associated mutation; applicable network scope | P1 |
+| Enrollment retry bindings | Operation and public-key identity, credential/network, resulting node, commit time | Composite identity-bound retry key and scoped foreign keys (ADR-032, ADR-061) | P1 |
+| Netmap outbox | Commit position, network policy revision, scope, change kind, commit time | Transactional committed publication and sequencer cutover (ADR-051, ADR-061) | P1 |
 | Relay configuration | Approved relays and relay-map source facts | Stable relay identity and distribution scope | P2 |
 | Accounts | Local or external identity linkage, account state | Stable user identity; unambiguous provider mapping | P3 |
 | Password and TOTP protection | Argon2id hash and protected TOTP material | Associated local account; no plaintext credential exposure | P3 |
@@ -45,7 +49,7 @@ Phase denotes introduction of the corresponding feature.
 | Route advertisements and approvals | Prefix, node, approval state | Node and network references; advertisement is not approval | P4 |
 
 A separate physical table is not required for every row.
-Normalized associations and historical records need PG-12 schema review.
+Later-phase associations and historical records need separate schema review.
 Persistence of candidates, liveness, compiled netmaps, and relay tokens is not decided.
 Do not persist them merely because they appear on a control stream.
 
@@ -64,16 +68,21 @@ Do not persist them merely because they appear on a control stream.
 | Audit atomicity | Admin mutation and audit event commit or roll back together |
 
 Use database constraints where expressible and transactionally tested domain checks elsewhere.
-Exact uniqueness scopes, deletion behavior, and address reuse after removal are PG-12.
+P1 uniqueness and deletion rules follow ADR-061 and ADR-062 below; addresses are never reused
+after removal in P1 (ADR-031). Echo grants use the accepted `echo_grants` table (ADR-062).
 Client-supplied identifiers never constitute authorization evidence.
 A valid foreign key does not replace an API permission check.
 See [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
 
 ## Node and credential lifecycle
 
-Node states are pending, active, expired, disabled, and removed.
+Logical node states are pending, active, expired, disabled, and removed.
+The accepted P1 `nodes.state` CHECK admits only active, disabled, expired and
+removed; enrollment inserts active and approval-required enrollment fails
+closed until the later approval workflow (ADR-061).
 Transitions follow [node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
-Removed-node representation, tombstones, history, and address release are PG-12.
+P1 removal retains the terminal node tombstone and address rows for the lifetime
+of the installation (ADR-031, ADR-061); it never hard-deletes the node.
 Removal does not silently mean deleting all audit history.
 
 Machine keys identify devices to the controller.
@@ -91,7 +100,7 @@ Offline expiry and key overlap are SG-01 and PG-08.
 | Node public keys | Allowed controller facts; still protect membership metadata |
 | Local passwords | Argon2id hashes only; parameters need security specification |
 | API tokens | Token hashes; raw values never in audit or diagnostics |
-| Pre-auth keys | Only required verification material; protection format is PG-12 |
+| Pre-auth keys | Indexed keyed lookup tag plus salted verifier, version 1; raw token and pepper never stored (ADR-061) |
 | Session cookies | Never raw audit payloads; validation representation is PG-12 |
 | TOTP secrets | Sensitive verification material; encryption and custody are PG-12 |
 | Controller TLS and relay-signing private keys | Server secrets; custody and storage location need deliberate design |
@@ -107,6 +116,60 @@ operations, key loss and recovery behavior, and tested restore evidence remain
 SG-05.
 Database theft remains AB-22 even when passwords are hashed.
 
+### Pre-auth credential representation (ADR-061)
+
+Store `lookup_tag = HMAC-SHA-256(pepper, token)` and
+`verifier = SHA-256(salt || token)` as separate 32-byte BLOBs, a random
+32-byte per-credential salt, and `verifier_version = 1`. The 32-byte pepper
+lives in a root-owned controller secret file outside SQLite. Locate one row
+using `(network_id,lookup_tag)`, then compare the salted verifier in constant
+time and enforce network scope, expiry, revocation and consumption policy.
+Single-use consumption is an atomic conditional update in the serialized write
+transaction. An identical committed identity-bound retry returns the existing
+non-secret result without consuming again; a distinct second enrollment fails
+for a consumed key (ADR-032, ADR-061). Never persist or log the token or pepper.
+Pepper provisioning, backup, rotation and loss response remain SG-05 and must
+be documented before deployment.
+
+## P1 physical schema (ADR-061, ADR-062)
+
+The accepted R10/U54 option A contract has eight original application tables,
+extended by the ninth `echo_grants` table under ADR-062, excluding
+Goose metadata. The exact SQL, including every column, CHECK, foreign key,
+unique constraint and index, is in [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062).
+Tables use SQLite `STRICT`; random UUID identifiers are 16-byte BLOBs checked
+for length. The retry table instead has its specified composite key, and the
+outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
+in UTC; booleans are constrained integers. Never infer ordering from rowids.
+
+| SQL table | Physical identity and integrity contract | Additional indexes |
+|---|---|---|
+| `networks` | `network_id` primary key; unique `name` and `ipv6_ula_prefix`; positive key lifetime, boolean approval flag, nonnegative durable `policy_revision`; prefixes and creation/update times | Unique constraints provide indexes |
+| `nodes` | `node_id` primary key; network FK with delete restriction; globally unique 32-byte `machine_pubkey`; P1 state CHECK; unique `(network_id,node_id)`; name and lifecycle timestamps | `(network_id,state,node_id)`, `(network_id,created_at,node_id)` |
+| `node_public_keys` | `key_id` primary key; composite `(network_id,node_id)` FK with delete restriction; globally unique 32-byte node public key; nullable 32-byte disco key; key creation/expiry/supersession times; unique `(network_id,node_id,key_id)` | Partial unique `(node_id) WHERE superseded_at IS NULL`; `(network_id,node_id,created_at)` |
+| `address_allocations` | `allocation_id` primary key; composite node/network FK with delete restriction; 4-byte IPv4 and 16-byte IPv6; unique `(network_id,ipv4)`, `(network_id,ipv6)` and `(network_id,node_id)`; allocation time | Unique constraints provide indexes |
+| `preauth_credentials` | `credential_id` primary key; network FK with delete restriction; version 1; 32-byte salt, lookup tag and verifier; boolean reusable, nonnegative use count; creation/expiry/consumption/revocation times and creator; unique `(network_id,credential_id)` | Unique `(network_id,lookup_tag)`; `(network_id,expires_at,revoked_at)` |
+| `enrollment_retry_bindings` | Primary key `(client_op_id,machine_pubkey)`; operation ID 1–128 bytes; 32-byte machine/node public keys; credential, network and node IDs; commit time; credential FK with delete restriction plus composite network/node and network/credential FKs | `(network_id,committed_at)` |
+| `audit_events` | `event_id` primary key; nullable network FK with delete restriction; actor/action/target/outcome, valid JSON sanitized metadata and event time | `(network_id,occurred_at,event_id)`, `(occurred_at,event_id)` |
+| `netmap_outbox` | Positive `commit_pos INTEGER PRIMARY KEY AUTOINCREMENT`; network FK with delete restriction; nonnegative resulting policy revision, nullable 16-byte scoped node ID, change kind and commit time | `(network_id,commit_pos)` |
+| `echo_grants` (ADR-062) | 16-byte `grant_id` primary key; 16-byte network, source-node and destination-node IDs; creation time and creator; composite source and destination FKs to `(network_id,node_id)`; unique `(network_id,source_node_id,dest_node_id)`; `source_node_id <> dest_node_id` | Unique directed-pair constraint provides lookup index |
+
+`policy_revision` has unsigned application semantics but SQLite INTEGER is
+signed: reject an increment at `2^63-1` before any mutation. Outbox positions
+are strictly increasing across committed events, not necessarily consecutive;
+`AUTOINCREMENT` prevents reuse after pruning. Fail closed before exhaustion;
+never wrap (ADR-061). Composite network-scoped relationships reject
+cross-network links. Removal never deletes P1 node/address rows.
+
+**PG-12 remains open:** Pinned SQLite driver selection and verification of
+immediate-write support, Goose locking/transaction and dirty-state behavior,
+pool sizing/retry policy, and the detailed upgrade compatibility matrix require
+implementation verification. `echo_grants` is the accepted ninth P1 table;
+`UNIQUE(network_id,lookup_tag)` is the accepted network-scoped uniqueness rule,
+not a global uniqueness requirement (ADR-062). P2+ tables and REST idempotency
+storage are outside these nine tables; a P1 REST store requires a separately
+approved contract (ADR-061, ADR-062).
+
 ## Transactions and publication
 
 Check authorization on each administrative request.
@@ -114,12 +177,44 @@ Commit the authorized mutation and its audit event in one transaction.
 Concurrent revocation or scope changes cannot produce unauthorized commits.
 Address allocation and credential redemption are race-safe.
 An audit write failure prevents the admin mutation from committing.
-Isolation strategy and contention behavior are PG-12.
+Under ADR-061, every connection sets and verifies `PRAGMA foreign_keys=ON`
+(effective value `1`), `PRAGMA busy_timeout=5000` (`initial value`),
+`PRAGMA journal_mode=WAL` and `PRAGMA synchronous=FULL`. Fail connection
+initialization if any effective setting cannot be confirmed. This per-connection
+requirement follows ADR-061 even where R10/U54 mentions database-open scope.
+Every write begins with `BEGIN IMMEDIATE` or the pinned driver's verified
+equivalent before read-modify-write decisions. Keep transactions short; no
+network, signature or user-wait I/O occurs inside them. Busy-timeout expiry
+rolls back the entire transaction and returns a safe retryable storage error.
+Driver support, pool sizing and any retry policy remain PG-12 checks.
 
 Publish netmaps only from committed state.
 Rollback cannot leave subscribers with a newly authorized peer or route.
-Snapshot races, restart recovery, and commit-to-stream ordering are PG-09.
-An outbox or another publication mechanism is not selected here.
+ADR-030/ADR-051 select a transactional outbox. Every netmap-visible mutation,
+its network `policy_revision` increment, audit row and outbox row commit in the
+same transaction; rollback changes none of them. A consistent committed read
+returns view inputs, network revision and the matching outbox high-water commit
+position for the per-view sequencer cutover. Notify subscribers only after
+successful commit; dispatchers re-read committed state. Fresh snapshots are
+required on reconnect/restart; P1 makes no resumable-replay promise (ADR-061).
+
+## Retention (ADR-061)
+
+Retain outbox rows for 30 days (`initial value`), but never prune by wall-clock
+age alone while a live in-process sequencer may still refer to the position.
+Bounded maintenance transactions may prune only after confirming no active
+subscriber requires those rows. Otherwise defer pruning and alert on disk
+growth. Pruning never changes policy revisions or reuses commit positions.
+
+Keep node tombstones and their addresses for the P1 installation lifetime
+(ADR-031, ADR-061). Retain identity-bound retry bindings for 30 days (`initial
+value`); after expiry the tuple is a new request and a consumed credential still
+cannot enroll another node. Keep revoked/expired credentials for audit; never
+purge credentials while retry bindings reference them. Audit rows are append-only
+in ordinary repository operations and kept for one year (`initial value`, Q-10),
+then pruned in bounded maintenance transactions that record the retention action
+without rewriting retained rows. Operational-log retention remains a separate
+30-day initial value. Referential integrity still applies to every prune.
 
 ## Migration policy
 
@@ -132,16 +227,38 @@ operations. Adoption of Goose is conditional on verifying its locking and
 transaction behavior with the pinned SQLite driver (PG-12).
 Test interruption and failure; never leave a partially usable authorization schema.
 Take a recoverable backup before destructive changes.
-DDL, keys, indexes, deletion and retention, protected columns, driver
-transaction mode, busy timeout, migration recovery, and the upgrade/rollback
-matrix remain PG-12.
+ADR-061 fixes the DDL, keys, indexes, P1 retention, credential columns, write
+transaction direction and SQLite settings. Concrete pinned-driver/Goose locking,
+transactional DDL rollback and dirty-state detection remain PG-12 verification
+requirements, together with the detailed supported upgrade compatibility matrix.
 Mixed-controller HA migration requirements are outside 1.0 (ADR-024).
 Do not promise automatic downgrade after a destructive migration.
 
 Backups contain sensitive membership and account state.
 Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
 Q-10 accepts audit retention of one year and operational logs of 30 days, both initial values.
-Removed-node and tombstone retention remain PG-12; these periods do not settle those separate lifecycle questions.
+Node/address and retry/outbox retention follow the separate ADR-061 rules above.
+
+### Dirty migration and incompatible schema recovery (ADR-061)
+
+Run ordered embedded up-migrations under the verified lock before binding any
+listener. A newer schema rejects an older binary; current-version startup does
+not rerun migrations. Require a consistent SQLite online backup before a
+destructive or data-rewriting migration (ADR-037). Migration SQL failure,
+schema validation failure, or a dirty/incomplete version stops startup before
+serving. Never automatically clear migration state, rerun an uncertain
+non-idempotent migration, or downgrade.
+
+For a dirty migration, stop every controller process; preserve DB/WAL/SHM and
+safe diagnostics; take/verify an encrypted consistent incident backup if still
+readable; inspect the exact migration version and transaction outcome. Restore
+the last verified compatible backup. ADR-061 requires recovery from backup and
+overrides R10/U54's reviewed-forward-repair alternative. Tooling for inspection
+and pinned-driver dirty-state handling remain implementation checks under PG-12.
+Ambiguous migration outcomes require restore rather than guessing. Restart only
+after integrity checks, `PRAGMA foreign_key_check`, schema-version validation
+and repository smoke checks pass. This is a target recovery procedure, not
+evidence of a completed restore drill (SG-05, PG-21, PG-22).
 
 ## Backend compatibility
 
@@ -164,6 +281,12 @@ The table describes verification requirements, not achieved backend parity.
 | Evidence | Phase | Abuse cases |
 |---|---|---|
 | Concurrent single-use redemption and credential expiry | P1 | AB-01 |
+| Distinct second use of a consumed key rejected; identical committed retry returns only the existing result (ADR-061) | P1 | AB-01 |
+| Network-scoped tag lookup; duplicate tag within a network rejected; equal synthetic tag bytes may exist in different networks; cross-network retry credential FK rejected (ADR-061, ADR-062) | P1 | AB-01, AB-15 |
+| Echo-grant duplicate, self-grant and cross-network composite-FK rejection; create/delete `policy_revision`, audit and outbox atomicity including rollback (ADR-062) | P1 | AB-15, AB-21 |
+| Strictly monotonic committed outbox positions under concurrent writers and after pruning/restart; policy-revision overflow fails before mutation (ADR-061) | P1 | AB-21; repository ordering evidence |
+| All four effective pragmas verified per pooled connection; dangling and cross-network FKs fail (ADR-061) | P1 | AB-15 |
+| Dirty/failed migration refuses startup with no listener; backup recovery checks precede serving (ADR-061) | P1 | AB-21; migration recovery evidence |
 | Audit-failure rollback and secret-free output | P1 | AB-21 |
 | Scoped policy, membership, and lifecycle invariants | P3 | AB-11, AB-12, AB-13 |
 | Cross-network identifiers and role assignments rejected | P3 | AB-15 |
@@ -186,7 +309,8 @@ These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and 
 | PG-09 | Netmap schema, sequences, restart/resume, coherent apply, committed publication | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | PG-10 | Disco cryptography, encoding, hint transport, candidate safety, scheduling, mappings | [Disco](../PROTOCOL/02-DISCO-MESSAGES.md) |
 | PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
-| PG-12 | Physical schema, keys, uniqueness, deletion, protected credentials, migrations, isolation | This document |
+| PG-12 | ADR-061/062 settle the nine-table P1 DDL, settings, verifier, retention, recovery, echo-grant representation and network-scoped lookup-tag uniqueness; still verify pinned driver/Goose behavior and define detailed upgrade matrix/pool/retry policy | This document and P1-01 section 16 |
+| SG-05 | Supported encrypted volumes, encrypted backup/restore evidence and key loss/recovery; ADR-061 pepper provisioning, backup, rotation and loss response before deployment | At-rest storage and operations |
 | SG-01 | Offline expiry, revocation, cached authority, clocks, rotation overlap | Control, netmap, relay, lifecycle |
 | SG-14 | Directed ACL visibility versus reciprocal WireGuard peer configuration | Netmap and policy compilation |
 | SG-03 | Message, queue, connection, probe, timing, rate-limit budgets | All [protocol documents](../PROTOCOL/00-CONTROL-PROTOCOL.md) |

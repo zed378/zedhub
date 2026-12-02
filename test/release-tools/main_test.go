@@ -5,12 +5,16 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -23,6 +27,197 @@ import (
 	"github.com/zed378/zedhub/internal/release"
 	"google.golang.org/protobuf/encoding/protojson"
 )
+
+// One release ships the same binary name for several platforms; the SBOM must
+// keep them apart instead of rejecting them as duplicates.
+func TestArtifactSBOMSeparatesSameNameAcrossPlatforms(t *testing.T) {
+	dir := t.TempDir()
+	var paths []string
+	for _, arch := range []string{"amd64", "arm64"} {
+		path := filepath.Join(dir, "linux-"+arch, "tiny")
+		cmd := exec.Command("go", "build", "-trimpath", "-o", path, "./testdata/tiny")
+		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build tiny for %s: %v\n%s", arch, err, output)
+		}
+		paths = append(paths, path)
+	}
+	moduleCache := filepath.Join(dir, "empty-module-cache")
+	if err := os.Mkdir(moduleCache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sbom, err := release.GenerateArtifactSBOM("0.0.0-test", paths, moduleCache)
+	if err != nil {
+		t.Fatalf("generate SBOM for same name on two platforms: %v", err)
+	}
+	for _, want := range []string{`"artifact:tiny_linux_amd64"`, `"artifact:tiny_linux_arm64"`} {
+		if !bytes.Contains(sbom, []byte(want)) {
+			t.Fatalf("SBOM lacks %s", want)
+		}
+	}
+}
+
+func TestArtifactSBOMUsesEmbeddedBuildInfoAndRejectsChangedArtifact(t *testing.T) {
+	dir := t.TempDir()
+	artifactPath := filepath.Join(dir, "tiny")
+	cmd := exec.Command("go", "build", "-trimpath", "-o", artifactPath, "./testdata/tiny")
+	cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("build tiny artifact: %v\n%s", err, output)
+	}
+	info, err := buildinfo.ReadFile(artifactPath)
+	if err != nil {
+		t.Fatalf("read tiny artifact build info: %v", err)
+	}
+	if len(info.Deps) == 0 {
+		t.Fatal("tiny artifact must link a third-party module for inventory coverage")
+	}
+
+	moduleCache := filepath.Join(dir, "empty-module-cache")
+	if err := os.Mkdir(moduleCache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sbomPath := filepath.Join(dir, "tiny.cdx.json")
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"sbom", "-version", "0.0.0-test", "-output", sbomPath, "-module-cache", moduleCache, artifactPath}, &stdout, &stderr); err != nil {
+		t.Fatalf("generate artifact SBOM: %v\n%s", err, stderr.String())
+	}
+	sbom, err := os.ReadFile(sbomPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeatedSBOM, err := release.GenerateArtifactSBOM("0.0.0-test", []string{artifactPath}, moduleCache)
+	if err != nil {
+		t.Fatalf("regenerate artifact SBOM: %v", err)
+	}
+	if !bytes.Equal(sbom, repeatedSBOM) {
+		t.Fatal("artifact SBOM encoding is not deterministic")
+	}
+	var doc struct {
+		Metadata struct {
+			Component struct {
+				Version string `json:"version"`
+			} `json:"component"`
+		} `json:"metadata"`
+		Components []struct {
+			Type    string `json:"type"`
+			Name    string `json:"name"`
+			Version string `json:"version"`
+			BOMRef  string `json:"bom-ref"`
+			Hashes  []struct {
+				Algorithm string `json:"alg"`
+				Content   string `json:"content"`
+			} `json:"hashes"`
+			Properties []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"properties"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(sbom, &doc); err != nil {
+		t.Fatalf("decode generated SBOM: %v", err)
+	}
+	if doc.Metadata.Component.Version != "0.0.0-test" {
+		t.Fatalf("SBOM release version = %q", doc.Metadata.Component.Version)
+	}
+	artifactComponents := make([]struct {
+		Name       string `json:"name"`
+		Properties []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"properties"`
+	}, 0)
+	moduleComponents := make(map[string]struct {
+		Version    string `json:"version"`
+		Properties []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"properties"`
+	})
+	for _, component := range doc.Components {
+		if component.Type == "application" && component.Name == filepath.Base(artifactPath)+"_"+runtime.GOOS+"_"+runtime.GOARCH {
+			if len(component.Hashes) != 1 || component.Hashes[0].Algorithm != "SHA-256" {
+				t.Fatalf("artifact hash metadata = %+v", component.Hashes)
+			}
+			artifactComponents = append(artifactComponents, struct {
+				Name       string `json:"name"`
+				Properties []struct {
+					Name  string `json:"name"`
+					Value string `json:"value"`
+				} `json:"properties"`
+			}{component.Name, component.Properties})
+		}
+		if component.Type == "library" {
+			moduleComponents[component.Name] = struct {
+				Version    string `json:"version"`
+				Properties []struct {
+					Name  string `json:"name"`
+					Value string `json:"value"`
+				} `json:"properties"`
+			}{component.Version, component.Properties}
+		}
+	}
+	if len(artifactComponents) != 1 || len(moduleComponents) != len(info.Deps) {
+		t.Fatalf("artifact/module component counts = %d/%d, build info dependencies = %d", len(artifactComponents), len(moduleComponents), len(info.Deps))
+	}
+	properties := func(values []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}) map[string]string {
+		result := make(map[string]string, len(values))
+		for _, property := range values {
+			result[property.Name] = property.Value
+		}
+		return result
+	}
+	artifactProperties := properties(artifactComponents[0].Properties)
+	if artifactProperties["go.version"] != info.GoVersion || artifactProperties["go.main.path"] != info.Main.Path || artifactProperties["go.main.version"] != info.Main.Version || artifactProperties["go.main.sum"] != info.Main.Sum {
+		t.Fatalf("SBOM main build properties = %+v, build info main=%+v go=%s", artifactProperties, info.Main, info.GoVersion)
+	}
+	for i, dep := range info.Deps {
+		got, ok := moduleComponents[dep.Path]
+		if !ok || got.Version != dep.Version {
+			t.Fatalf("dependency %d %s@%s absent or mismatched from SBOM: %+v", i, dep.Path, dep.Version, got)
+		}
+		gotProperties := properties(got.Properties)
+		if gotProperties["go.sum"] != dep.Sum {
+			t.Fatalf("dependency %d sum = %q, build info has %q", i, gotProperties["go.sum"], dep.Sum)
+		}
+		if dep.Replace == nil {
+			if gotProperties["go.replace.path"] != "" || gotProperties["go.replace.version"] != "" || gotProperties["go.replace.sum"] != "" {
+				t.Fatalf("dependency %d has unexpected replacement metadata: %+v", i, gotProperties)
+			}
+		} else if gotProperties["go.replace.path"] != dep.Replace.Path || gotProperties["go.replace.version"] != dep.Replace.Version || gotProperties["go.replace.sum"] != dep.Replace.Sum {
+			t.Fatalf("dependency %d replacement = %+v, build info has %+v", i, gotProperties, dep.Replace)
+		}
+	}
+	if err := release.VerifyArtifactSBOM(sbom, "0.0.0-test", []string{artifactPath}, moduleCache, true); err != nil {
+		t.Fatalf("verify matching artifact SBOM: %v", err)
+	}
+	if err := run([]string{"verify-sbom", "-sbom", sbomPath, "-version", "0.0.0-test", "-module-cache", moduleCache, "-allow-unknown", artifactPath}, &stdout, &stderr); err != nil {
+		t.Fatalf("verify matching artifact SBOM command: %v", err)
+	}
+	if err := release.VerifyArtifactSBOM(sbom, "0.0.0-test", []string{artifactPath}, moduleCache, false); !errors.Is(err, release.ErrUnknownLicense) {
+		t.Fatalf("unknown license verification error = %v, want ErrUnknownLicense", err)
+	}
+
+	if err := os.WriteFile(artifactPath, append(mustReadFile(t, artifactPath), 0), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := release.VerifyArtifactSBOM(sbom, "0.0.0-test", []string{artifactPath}, moduleCache, true); !errors.Is(err, release.ErrSBOMMismatch) {
+		t.Fatalf("tampered artifact verification error = %v, want ErrSBOMMismatch", err)
+	}
+}
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
 
 func TestReleaseToolsVerify(t *testing.T) {
 	dir := t.TempDir()
@@ -114,52 +309,6 @@ func TestReleaseToolsManifestChecksumsSBOMAndSelfTest(t *testing.T) {
 		artifactPath,
 	}, &stdout, &stderr); err != nil {
 		t.Fatalf("verify-checksums failed: %v", err)
-	}
-
-	// SBOM generation and verification.
-	modDir := filepath.Join(dir, "mod")
-	if err := os.Mkdir(modDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(modDir, "LICENSE"), []byte("SPDX-License-Identifier: Apache-2.0\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	modulesPath := filepath.Join(dir, "modules.json")
-	modStream := func() []byte {
-		var buf bytes.Buffer
-		for _, item := range []any{
-			map[string]any{"Path": "github.com/zed378/zedhub", "Main": true},
-			map[string]any{"Path": "example.test/dep", "Version": "v0.1.0", "Dir": modDir},
-		} {
-			b, _ := json.Marshal(item)
-			buf.Write(b)
-			buf.WriteByte('\n')
-		}
-		return buf.Bytes()
-	}()
-	if err := os.WriteFile(modulesPath, modStream, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sbomPath := filepath.Join(dir, "sbom.cdx.json")
-	if err := run([]string{
-		"sbom",
-		"-modules", modulesPath,
-		"-version", "0.0.0-test",
-		"-output", sbomPath,
-	}, &stdout, &stderr); err != nil {
-		t.Fatalf("sbom failed: %v", err)
-	}
-	stdout.Reset()
-	if err := run([]string{
-		"verify-sbom",
-		"-sbom", sbomPath,
-		"-version", "0.0.0-test",
-		"-modules", modulesPath,
-	}, &stdout, &stderr); err != nil {
-		t.Fatalf("verify-sbom failed: %v", err)
-	}
-	if !strings.Contains(stdout.String(), "components=1 unknown_licenses=0") {
-		t.Fatalf("unexpected verify-sbom output: %q", stdout.String())
 	}
 
 	// Self-test runs end-to-end negative and positive harness cases.

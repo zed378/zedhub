@@ -296,32 +296,16 @@ func verifyChecksumsCmd(args []string, stdout, stderr io.Writer) error {
 
 func writeSBOMCmd(args []string, stderr io.Writer) error {
 	flags := newFlagSet("sbom", stderr)
-	moduleListPath := flags.String("modules", "", "JSON stream from go list -m -json all")
+	moduleCache := flags.String("module-cache", "", "local Go module cache path used for offline license lookup")
 	outputPath := flags.String("output", "", "SBOM output path")
 	version := flags.String("version", "", "artifact version")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *moduleListPath == "" || *outputPath == "" || *version == "" {
-		return errors.New("modules, output, and version are required")
+	if *moduleCache == "" || *outputPath == "" || *version == "" || len(flags.Args()) == 0 {
+		return errors.New("module-cache, output, version, and at least one artifact are required")
 	}
-	root, err := os.OpenRoot(filepath.Dir(*moduleListPath))
-	if err != nil {
-		return fmt.Errorf("open module list root: %w", err)
-	}
-	defer func() {
-		_ = root.Close()
-	}()
-	moduleList, err := root.Open(filepath.Base(*moduleListPath))
-	if err != nil {
-		return fmt.Errorf("read module list: %w", err)
-	}
-	dependencies, readErr := release.DependenciesFromGoListJSON(moduleList)
-	closeErr := moduleList.Close()
-	if readErr != nil || closeErr != nil {
-		return fmt.Errorf("read module list: %w", errors.Join(readErr, closeErr))
-	}
-	sbom, err := release.GenerateSBOM("zedhub", *version, dependencies)
+	sbom, err := release.GenerateArtifactSBOM(*version, flags.Args(), *moduleCache)
 	if err != nil {
 		return fmt.Errorf("generate SBOM: %w", err)
 	}
@@ -334,42 +318,23 @@ func writeSBOMCmd(args []string, stderr io.Writer) error {
 func verifySBOMCmd(args []string, stdout, stderr io.Writer) error {
 	flags := newFlagSet("verify-sbom", stderr)
 	sbomPath := flags.String("sbom", "", "SBOM JSON file")
-	name := flags.String("name", "zedhub", "expected root component name")
 	version := flags.String("version", "", "expected root component version")
-	modulesPath := flags.String("modules", "", "optional JSON stream from go list -m -json all")
+	moduleCache := flags.String("module-cache", "", "local Go module cache path used for offline license lookup")
 	allowUnknown := flags.Bool("allow-unknown", false, "allow unknown dependency licenses")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *sbomPath == "" || *version == "" {
-		return errors.New("sbom and version are required")
+	if *sbomPath == "" || *version == "" || *moduleCache == "" || len(flags.Args()) == 0 {
+		return errors.New("sbom, version, module-cache, and at least one artifact are required")
 	}
 	sbomBytes, err := readBoundedFile(*sbomPath, 4<<20)
 	if err != nil {
 		return fmt.Errorf("read SBOM: %w", err)
 	}
-	opts := release.SBOMVerifyOptions{
-		ExpectedName:         *name,
-		ExpectedVersion:      *version,
-		AllowUnknownLicenses: *allowUnknown,
-	}
-	if *modulesPath != "" {
-		modBytes, err := readBoundedFile(*modulesPath, 16<<20)
-		if err != nil {
-			return fmt.Errorf("read module list: %w", err)
-		}
-		deps, err := release.DependenciesFromGoListJSON(bytes.NewReader(modBytes))
-		if err != nil {
-			return fmt.Errorf("parse module list: %w", err)
-		}
-		opts.ExpectedDependencies = deps
-		opts.CheckDependencies = true
-	}
-	report, err := release.VerifySBOM(sbomBytes, opts)
-	if err != nil {
+	if err := release.VerifyArtifactSBOM(sbomBytes, *version, flags.Args(), *moduleCache, *allowUnknown); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "verified sbom: components=%d unknown_licenses=%d\n", report.ComponentCount, report.UnknownLicenses)
+	_, err = fmt.Fprintf(stdout, "verified sbom against %d artifact(s)\n", len(flags.Args()))
 	return err
 }
 

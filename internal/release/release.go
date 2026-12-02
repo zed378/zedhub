@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,7 +29,7 @@ var ErrInvalidManifest = errors.New("invalid build manifest")
 var ErrInvalidChecksum = errors.New("invalid or mismatched checksum")
 var ErrInvalidSBOM = errors.New("invalid SBOM")
 var ErrUnknownLicense = errors.New("SBOM contains unknown dependency license")
-var ErrSBOMMismatch = errors.New("SBOM dependencies do not match expected module graph")
+var ErrSBOMMismatch = errors.New("SBOM does not match artifact build information")
 
 // maxArtifactSize is an initial P0-09 bound for the test verifier's buffered input.
 const maxArtifactSize int64 = 64 << 20
@@ -466,6 +467,285 @@ func VerifySBOM(sbomJSON []byte, opts SBOMVerifyOptions) (*SBOMReport, error) {
 		return report, fmt.Errorf("%w: %d component(s) have unknown license", ErrUnknownLicense, unknownCount)
 	}
 	return report, nil
+}
+
+type artifactSBOMDocument struct {
+	BOMFormat    string                   `json:"bomFormat"`
+	SpecVersion  string                   `json:"specVersion"`
+	Version      int                      `json:"version"`
+	Metadata     artifactSBOMMetadata     `json:"metadata"`
+	Components   []artifactSBOMComponent  `json:"components"`
+	Dependencies []artifactSBOMDependency `json:"dependencies"`
+}
+
+type artifactSBOMMetadata struct {
+	Component artifactSBOMComponent `json:"component"`
+}
+
+type artifactSBOMComponent struct {
+	Type       string                 `json:"type"`
+	Name       string                 `json:"name"`
+	Version    string                 `json:"version,omitempty"`
+	BOMRef     string                 `json:"bom-ref,omitempty"`
+	Hashes     []artifactSBOMHash     `json:"hashes,omitempty"`
+	Licenses   []artifactSBOMLicense  `json:"licenses,omitempty"`
+	Properties []artifactSBOMProperty `json:"properties,omitempty"`
+}
+
+type artifactSBOMHash struct {
+	Algorithm string `json:"alg"`
+	Content   string `json:"content"`
+}
+
+type artifactSBOMLicense struct {
+	License artifactSBOMLicenseDetails `json:"license"`
+}
+
+type artifactSBOMLicenseDetails struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+type artifactSBOMProperty struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type artifactSBOMDependency struct {
+	Ref       string   `json:"ref"`
+	DependsOn []string `json:"dependsOn"`
+}
+
+type artifactModule struct {
+	Name           string `json:"name"`
+	Version        string `json:"version"`
+	Sum            string `json:"sum"`
+	ReplacePath    string `json:"replace_path,omitempty"`
+	ReplaceVersion string `json:"replace_version,omitempty"`
+	ReplaceSum     string `json:"replace_sum,omitempty"`
+	License        string `json:"license"`
+}
+
+type artifactSnapshot struct {
+	Name         string
+	GoVersion    string
+	MainPath     string
+	MainVersion  string
+	MainSum      string
+	SHA256       string
+	Dependencies []artifactModule
+}
+
+// GenerateArtifactSBOM derives a deterministic CycloneDX document from the
+// build information embedded in each shipped artifact. License lookup reads
+// only the local module cache and leaves unavailable identifiers as unknown.
+func GenerateArtifactSBOM(version string, artifactPaths []string, moduleCache string) ([]byte, error) {
+	if version == "" || len(artifactPaths) == 0 {
+		return nil, errors.New("SBOM requires a version and at least one artifact")
+	}
+	artifacts := make([]artifactSnapshot, 0, len(artifactPaths))
+	seenNames := make(map[string]struct{}, len(artifactPaths))
+	for _, path := range artifactPaths {
+		snapshot, err := readArtifactSnapshot(path, moduleCache)
+		if err != nil {
+			return nil, fmt.Errorf("inspect artifact %q: %w", path, err)
+		}
+		if _, exists := seenNames[snapshot.Name]; exists {
+			return nil, fmt.Errorf("duplicate artifact name %q", snapshot.Name)
+		}
+		seenNames[snapshot.Name] = struct{}{}
+		artifacts = append(artifacts, snapshot)
+	}
+	sort.Slice(artifacts, func(i, j int) bool { return artifacts[i].Name < artifacts[j].Name })
+
+	doc := artifactSBOMDocument{
+		BOMFormat: "CycloneDX", SpecVersion: "1.5", Version: 1,
+		Metadata: artifactSBOMMetadata{Component: artifactSBOMComponent{Type: "application", Name: "zedhub", Version: version}},
+	}
+	moduleComponents := make(map[string]artifactSBOMComponent)
+	for _, artifact := range artifacts {
+		artifactRef := "artifact:" + artifact.Name
+		properties := make([]artifactSBOMProperty, 0, 4)
+		properties = appendArtifactSBOMProperty(properties, "go.version", artifact.GoVersion)
+		properties = appendArtifactSBOMProperty(properties, "go.main.path", artifact.MainPath)
+		properties = appendArtifactSBOMProperty(properties, "go.main.version", artifact.MainVersion)
+		properties = appendArtifactSBOMProperty(properties, "go.main.sum", artifact.MainSum)
+		doc.Components = append(doc.Components, artifactSBOMComponent{
+			Type: "application", Name: artifact.Name, Version: version, BOMRef: artifactRef,
+			Hashes: []artifactSBOMHash{{Algorithm: "SHA-256", Content: artifact.SHA256}}, Properties: properties,
+		})
+		moduleRefs := make([]string, 0, len(artifact.Dependencies))
+		for _, dependency := range artifact.Dependencies {
+			ref := artifactModuleRef(dependency)
+			moduleRefs = append(moduleRefs, ref)
+			if _, exists := moduleComponents[ref]; exists {
+				continue
+			}
+			license := artifactSBOMLicenseDetails{}
+			if strings.EqualFold(dependency.License, "unknown") {
+				license.Name = "unknown"
+			} else {
+				license.ID = dependency.License
+			}
+			dependencyProperties := make([]artifactSBOMProperty, 0, 4)
+			dependencyProperties = appendArtifactSBOMProperty(dependencyProperties, "go.sum", dependency.Sum)
+			dependencyProperties = appendArtifactSBOMProperty(dependencyProperties, "go.replace.path", dependency.ReplacePath)
+			dependencyProperties = appendArtifactSBOMProperty(dependencyProperties, "go.replace.version", dependency.ReplaceVersion)
+			dependencyProperties = appendArtifactSBOMProperty(dependencyProperties, "go.replace.sum", dependency.ReplaceSum)
+			moduleComponents[ref] = artifactSBOMComponent{
+				Type: "library", Name: dependency.Name, Version: dependency.Version, BOMRef: ref,
+				Licenses:   []artifactSBOMLicense{{License: license}},
+				Properties: dependencyProperties,
+			}
+		}
+		sort.Strings(moduleRefs)
+		doc.Dependencies = append(doc.Dependencies, artifactSBOMDependency{Ref: artifactRef, DependsOn: moduleRefs})
+	}
+	moduleRefs := make([]string, 0, len(moduleComponents))
+	for ref := range moduleComponents {
+		moduleRefs = append(moduleRefs, ref)
+	}
+	sort.Strings(moduleRefs)
+	for _, ref := range moduleRefs {
+		doc.Components = append(doc.Components, moduleComponents[ref])
+	}
+	sort.Slice(doc.Components, func(i, j int) bool { return doc.Components[i].BOMRef < doc.Components[j].BOMRef })
+	sort.Slice(doc.Dependencies, func(i, j int) bool { return doc.Dependencies[i].Ref < doc.Dependencies[j].Ref })
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("marshal artifact SBOM: %w", err)
+	}
+	return append(encoded, '\n'), nil
+}
+
+func appendArtifactSBOMProperty(properties []artifactSBOMProperty, name, value string) []artifactSBOMProperty {
+	if value == "" {
+		return properties
+	}
+	return append(properties, artifactSBOMProperty{Name: name, Value: value})
+}
+
+// VerifyArtifactSBOM requires exact deterministic agreement between the SBOM
+// and the supplied artifacts' build information and byte digests.
+func VerifyArtifactSBOM(sbomJSON []byte, version string, artifactPaths []string, moduleCache string, allowUnknownLicenses bool) error {
+	if len(sbomJSON) == 0 || int64(len(sbomJSON)) > maxMetadataSize {
+		return fmt.Errorf("%w: empty or oversized SBOM", ErrInvalidSBOM)
+	}
+	var supplied artifactSBOMDocument
+	if err := json.Unmarshal(sbomJSON, &supplied); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidSBOM, err)
+	}
+	if supplied.BOMFormat != "CycloneDX" || supplied.SpecVersion != "1.5" || supplied.Version != 1 {
+		return fmt.Errorf("%w: unsupported CycloneDX format", ErrInvalidSBOM)
+	}
+	expected, err := GenerateArtifactSBOM(version, artifactPaths, moduleCache)
+	if err != nil {
+		return err
+	}
+	if !allowUnknownLicenses {
+		for _, component := range supplied.Components {
+			for _, license := range component.Licenses {
+				if strings.EqualFold(license.License.ID, "unknown") || strings.EqualFold(license.License.Name, "unknown") {
+					return ErrUnknownLicense
+				}
+			}
+		}
+	}
+	if !bytes.Equal(sbomJSON, expected) {
+		return ErrSBOMMismatch
+	}
+	return nil
+}
+
+// artifactSBOMName qualifies the file name with its target platform, because
+// one release ships the same binary name for several GOOS/GOARCH pairs.
+func artifactSBOMName(path string, info *buildinfo.BuildInfo) string {
+	settings := make(map[string]string, len(info.Settings))
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	name := filepath.Base(path)
+	if goos, goarch := settings["GOOS"], settings["GOARCH"]; goos != "" && goarch != "" {
+		name += "_" + goos + "_" + goarch
+		if goarm := settings["GOARM"]; goarm != "" {
+			name += "v" + goarm
+		}
+	}
+	return name
+}
+
+func readArtifactSnapshot(path, moduleCache string) (artifactSnapshot, error) {
+	data, err := readReleaseFile(path)
+	if err != nil {
+		return artifactSnapshot{}, err
+	}
+	info, err := buildinfo.ReadFile(path)
+	if err != nil {
+		return artifactSnapshot{}, fmt.Errorf("read embedded Go build information: %w", err)
+	}
+	if info.Main.Path == "" {
+		return artifactSnapshot{}, errors.New("embedded Go build information has no main module")
+	}
+	digest := sha256.Sum256(data)
+	snapshot := artifactSnapshot{
+		Name: artifactSBOMName(path, info), GoVersion: info.GoVersion,
+		MainPath: info.Main.Path, MainVersion: info.Main.Version, MainSum: info.Main.Sum,
+		SHA256: hex.EncodeToString(digest[:]),
+	}
+	for _, dependency := range info.Deps {
+		if dependency == nil || dependency.Path == "" || dependency.Version == "" {
+			return artifactSnapshot{}, errors.New("embedded Go dependency is missing path or version")
+		}
+		entry := artifactModule{Name: dependency.Path, Version: dependency.Version, Sum: dependency.Sum}
+		moduleDir := filepath.Join(moduleCache, escapeModuleCachePart(dependency.Path)+"@"+escapeModuleCachePart(dependency.Version))
+		if dependency.Replace != nil {
+			entry.ReplacePath = dependency.Replace.Path
+			entry.ReplaceVersion = dependency.Replace.Version
+			entry.ReplaceSum = dependency.Replace.Sum
+			if dependency.Replace.Version == "" {
+				moduleDir = dependency.Replace.Path
+				if !filepath.IsAbs(moduleDir) {
+					moduleDir, err = filepath.Abs(moduleDir)
+					if err != nil {
+						return artifactSnapshot{}, fmt.Errorf("resolve local replacement for %s: %w", dependency.Path, err)
+					}
+				}
+			} else {
+				moduleDir = filepath.Join(moduleCache, escapeModuleCachePart(dependency.Replace.Path)+"@"+escapeModuleCachePart(dependency.Replace.Version))
+			}
+		}
+		entry.License, err = licenseFromModuleDir(moduleDir)
+		if err != nil {
+			return artifactSnapshot{}, fmt.Errorf("read license metadata for %s: %w", dependency.Path, err)
+		}
+		snapshot.Dependencies = append(snapshot.Dependencies, entry)
+	}
+	sort.Slice(snapshot.Dependencies, func(i, j int) bool {
+		if snapshot.Dependencies[i].Name == snapshot.Dependencies[j].Name {
+			return snapshot.Dependencies[i].Version < snapshot.Dependencies[j].Version
+		}
+		return snapshot.Dependencies[i].Name < snapshot.Dependencies[j].Name
+	})
+	return snapshot, nil
+}
+
+func escapeModuleCachePart(value string) string {
+	var escaped strings.Builder
+	for _, character := range value {
+		if character >= 'A' && character <= 'Z' {
+			escaped.WriteByte('!')
+			escaped.WriteRune(character + ('a' - 'A'))
+		} else {
+			escaped.WriteRune(character)
+		}
+	}
+	return escaped.String()
+}
+
+func artifactModuleRef(dependency artifactModule) string {
+	encoded, _ := json.Marshal(dependency)
+	digest := sha256.Sum256(encoded)
+	return "module:" + hex.EncodeToString(digest[:])
 }
 
 // DependenciesFromGoListJSON converts `go list -m -json all` output into the P0-09

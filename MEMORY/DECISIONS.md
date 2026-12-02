@@ -941,3 +941,235 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 **Alternatives considered** — Stay on Go 1.26 with sigstore-go v1.3.0.
 
 **Consequences** — Reproducible-build comparisons before and after this change are not comparable. The lab VM keeps Ubuntu's packaged Go at `/usr/bin/go`; lab runs put `/usr/local/go/bin` first on `PATH`.
+
+## ADR-054 — Machine-challenge transcript bytes, operation values and signature input
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-05, P1-06, P1-07 (PG-08) |
+| Decision maker | Product owner |
+
+**Context**: ADR-048 chose a fixed binary transcript but left the byte table, the operation enum values and the signature input open.
+
+**Decision**: The transcript is the following fields in order, with no padding, no terminator and no trailing bytes:
+1. the 38-byte ASCII domain `zedhub.control.v1/machine-challenge/v1`;
+2. nonce, 32 B;
+3. attempt id, 16 B;
+4. raw Ed25519 machine public key, 32 B;
+5. controller boot epoch, 16 B, fresh random bytes at every process start;
+6. `u16be` length plus the controller id;
+7. `u16be` length plus a context made of `u16be` length plus network id, then `u16be` length plus node id;
+8. `u32be` operation;
+9. `u32be` selected major;
+10. `u32be` selected minor.
+
+Other rules:
+- Lengths are unsigned 16-bit big-endian. The controller id and network id are 1 to 255 bytes, and the node id is 1 to 255 bytes for AUTHENTICATE and empty for ENROLL (`initial value` maxima). IDs are opaque UTF-8 strings with no control characters, compared byte for byte.
+- No TLS channel-binding bytes enter the transcript; ADR-034 binding is server-side to the attempt and connection.
+- Operation enum `MachineChallengeOperation`: `UNSPECIFIED = 0` (always rejected), `AUTHENTICATE = 1`, `ENROLL = 2`. No other values are allocated.
+- The signature is ordinary RFC 8032 Ed25519 over the raw transcript, not over a hash of it, with no Ed25519ph or Ed25519ctx and no fallback algorithm.
+
+The golden vectors are ENROLL at 177 bytes and AUTHENTICATE at 186 bytes, from synthetic public inputs. They were checked by an independent encoding and are recorded in the P1-07 specification.
+
+**Alternatives considered**:
+- `u32be` length prefixes.
+- ENROLL = 1.
+- Ed25519 over SHA-256 of the transcript.
+
+**Consequences**: The rest of PG-08 stays open: the hello message fields, the support windows and the P3 key-rotation messages. How a connection-scoped session is identified through Cloudflare Tunnel must be shown in P1-06 (SG-17).
+
+## ADR-055 — Linux nftables layout, outbound echo permission and filter failure
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-08, P1-09, P1-10 (PG-14, ADR-042, ADR-043) |
+| Decision maker | Product owner |
+
+**Context**: ADR-042 fixed an agent-owned `inet` table but left the layout and failure behavior open. The netmap carries only inbound grants. Peer visibility is reciprocal, so a visible peer is not necessarily one the node may ping.
+
+**Decision**:
+
+The agent owns one table, `inet zedhub_filter`, with these base chains, all scoped to the managed tunnel interface:
+
+| Chain | Hook | Priority |
+|---|---|---|
+| `pre_frag` | prerouting | −450 |
+| `out_frag` | output | −450 |
+| `in_filter` | input | −10 |
+| `fwd_filter` | forward | −10 |
+| `out_filter` | output | −10 |
+
+The two −450 chains drop inner fragments before defragmentation. `fwd_filter` drops everything in P1. The table also has the regular chains `gate`, `echo_in` and `echo_out`. It has these named sets (maxima are `initial value`):
+
+| Set | Maximum |
+|---|---|
+| `gate_open` | 1 element; its timeout is no longer than the lease |
+| `self4`, `self6` | 1 each |
+| `peer4`, `peer6` | 49 each |
+| `grant_in4`, `grant_in6` | 49 each |
+| `grant_out4`, `grant_out6` | 49 each |
+| `live4`, `live6` | see ADR-056 |
+
+A policy update follows the deny barrier:
+1. Flush `gate_open` and verify that it is empty.
+2. Repopulate every set, and flush the live sets, in one `nft -f` transaction.
+3. Install the WireGuard peers and routes.
+4. Read everything back and verify it.
+5. Open the gate.
+
+The agent generates rules only from typed, validated data.
+
+`PeerView` gains the additive field `7: bool may_initiate_echo`, default false. The `grant_out` sets are built only from true values. An older sender, or a missing field, means no outbound permission.
+
+If nftables is missing, a hook or expression is unsupported, permission is denied, or a transaction fails or has an unknown outcome, the agent detaches. It brings the owned interface down, removes its peers and owned routes, and `up` returns `filter_unavailable`.
+
+**Alternatives considered**:
+- A per-interface table `zedhub_filter_<ifindex>`.
+- Keeping a down interface for retry.
+
+**Consequences**: The field must be added to `proto/` in P1-08 and reviewed with `buf breaking`, which amends the ADR-051 field table. MTU and packet-queue sizing stay open under PG-14. Ordering before defragmentation must be shown on the supported kernels for both WireGuard backends.
+
+## ADR-056 — Echo live-request state bounds
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-09, P1-10 (SG-13, ADR-043) |
+| Decision maker | Product owner |
+
+**Context**: ADR-043 allows a reply only when it matches a live recorded request. The bounds of that state were open.
+
+**Decision**: `live4` and `live6` are kernel nftables dynamic sets with timeouts. They are keyed by initiator address, responder address, echo identifier and sequence. Each family holds at most 2,048 entries, 4,096 per agent, with a 5-second timeout from insertion and a 1-second garbage-collection interval (all `initial value`). Requests that do not fit are dropped. There is no userspace packet queue and no conntrack-based authorization. Inner fragments are dropped before defragmentation (ADR-055).
+
+**Alternatives considered**: 4,096 entries per family with a 10-second timeout.
+
+**Consequences**: P1-13 measures the loss of legitimate delayed replies before these values are tuned.
+
+## ADR-057 — Agent restart always waits for a fresh authenticated snapshot in P1
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-08, P1-10 (SG-16, SG-01, ADR-045) |
+| Decision maker | Product owner |
+
+**Context**: ADR-045 allows conditional restart from a protected cache. Two proposals differed. One always refreshes on restart. The other restores a cleanly written cache within the same boot.
+
+**Decision**: On every daemon restart the agent takes exclusive ownership, closes the gate and reads it back, clears both live sets, and reopens traffic only from a new authenticated full snapshot. It never reopens from disk in P1. While the controller is unreachable, the gate stays closed after a restart. A running daemon keeps its tunnels through a controller outage within ADR-045 bounds. The persisted state holds the revision floor and diagnostics. A restart that interrupted a barrier recovers the same way.
+
+**Alternatives considered**: Restore a READY cache written at orderly shutdown, with the same Linux boot ID and a valid `CLOCK_BOOTTIME` deadline.
+
+**Consequences**: An orderly daemon restart during a controller outage loses overlay connectivity until the controller returns. Restore from cache may be proposed again in P3 with its own evidence.
+
+## ADR-058 — Persisted netmap state is HMAC-protected with a node-local key
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-08, P1-10 (PG-09, SG-01, ADR-038, ADR-051) |
+| Decision maker | Product owner |
+
+**Context**: ADR-051 lists what the agent persists. The format and integrity protection were open.
+
+**Decision**: The agent persists the ADR-051 state in a versioned record under root-owned `0700`/`0600` storage (ADR-038). The record is protected with HMAC-SHA-256 under a separate random 32-byte node-local key. That key is neither the machine key nor the WireGuard key. Writes are atomic: temporary file, `fsync`, rename, directory `fsync`. A record that is corrupt, fails the MAC, belongs to another node or network, or is from an unknown future version is rejected, and the agent waits for a fresh snapshot. Under ADR-057 the record supplies the revision floor and diagnostics; it never reopens traffic in P1.
+
+**Alternatives considered**: A SHA-256 checksum relying on file permissions only.
+
+**Consequences**: The exact byte layout is written in the P1-08 specification. SG-01 revocation-convergence evidence stays open.
+
+## ADR-059 — Safe creation of the agent's local control socket on Linux
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-11 (SG-06, ADR-044) |
+| Decision maker | Product owner |
+
+**Context**: ADR-044 fixed the socket path and modes. Creation that is safe against stale sockets and symlinks was open.
+
+**Decision**: Socket creation proceeds in this order:
+1. Open `/run` and then `zedhub` as directory file descriptors with `O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`. Require root ownership and no group or other write permission.
+2. Hold a nonblocking exclusive `flock` on `agent.sock.lock`, a root-owned `0600` regular file, for the listener's lifetime. If the lock is held, exit without touching the socket.
+3. With the lock held, unlink an existing `agent.sock` only if it is a root-owned socket. Refuse symlinks, non-sockets and foreign ownership.
+4. Set umask `0077`, bind, then `fchownat` followed by `fchmodat` (`0660` with an operator group, else `0600`), using no-follow flags.
+5. Recheck the device, inode, owner and mode.
+
+On orderly shutdown, unlink only the inode the daemon bound.
+
+**Alternatives considered**:
+- A connect probe before unlinking.
+- A temporary socket and rename.
+
+**Consequences**: Go and Linux support for no-follow `fchmodat`, and the systemd `RuntimeDirectory` cleanup, are verified during implementation. AB-20 evidence stays open.
+
+## ADR-060 — Controller admission budgets before authentication
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-06, P1-07, P1-08 (SG-03, ADR-040, ADR-046, ADR-049) |
+| Decision maker | Product owner |
+
+**Context**: ADR-040 caps outstanding attempts but not the CPU spent on verification. SG-03 left unauthenticated CPU and rate budgets open.
+
+**Decision**: All values are `initial value`.
+
+| Budget | Per source | Global | Per machine identity |
+|---|---|---|---|
+| Concurrent TLS handshakes | 20 | 200 | none |
+| TLS handshake rate | 10/s, burst 20 | 100/s, burst 200 | none |
+| Hello and challenge requests, checked before parsing | 20/s, burst 40 | 200/s, burst 400 | 5/s, burst 10 |
+| Hello and challenge handlers in flight | none | 64 | none |
+| Ed25519 proof verifications | none | 100/s, burst 200, on 32 workers | 5/s, burst 10 |
+
+Per-source buckets apply only when the trusted client-address condition of ADR-049 is verified; otherwise only the global and identity buckets apply. An attempt is consumed on its first well-formed proof, before verification. When a budget is exhausted, the controller rejects the work with resource-exhausted or closes the connection. It does not queue the work and does not evict ledger entries. The ADR-046 15-second handshake deadline still applies.
+
+**Alternatives considered**:
+- Lower conservative values.
+- Global-only limits.
+
+**Consequences**: P1-13 measures CPU, goroutines, rejection counts and latency under over-budget load, with and without source attribution. Any capacity target is set after measurement.
+
+## ADR-061 — P1 physical SQLite schema and pre-auth key verifier
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P1-01, P1-04, P1-05, P1-08, P1-09 (PG-12, ADR-036, ADR-037, ADR-051) |
+| Decision maker | Product owner |
+
+**Context**: ADR-036 chose embedded Goose migrations but left the physical schema, the credential column formats and the SQLite settings open.
+
+**Decision**:
+
+The P1 schema has eight normalized tables with 16-byte random UUID primary keys stored as `BLOB`. It includes the durable per-network `policy_revision` and a `netmap_outbox` keyed by an `AUTOINCREMENT` `commit_pos`. It also includes enrollment retry bindings and audit events. The exact DDL is recorded in the P1-01 specification.
+
+A pre-auth key is stored as two values:
+- `lookup_tag = HMAC-SHA-256(pepper, token)`, indexed;
+- `verifier = SHA-256(salt || token)`, with a random 32-byte per-credential salt and a format version, compared in constant time.
+
+The 32-byte pepper lives in a root-owned controller secret file outside SQLite. Plaintext tokens and the pepper never enter the database.
+
+Each connection sets and verifies:
+- `foreign_keys=ON`;
+- `busy_timeout=5000` (`initial value`);
+- `journal_mode=WAL`;
+- `synchronous=FULL`.
+
+Outbox rows are kept for 30 days (`initial value`) and are never pruned while a live sequencer may refer to them. A dirty Goose migration stops start-up until it is recovered from backup.
+
+**Alternatives considered**:
+- An Argon2id verifier per credential.
+- A salted SHA-256 verifier only.
+
+**Consequences**: Pepper provisioning, backup, rotation and loss response must be documented before deployment (SG-05). P2 and later tables are out of scope.

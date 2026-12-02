@@ -2,7 +2,7 @@
 
 A compact status board for every task card. **Start here** to see what is in scope now. Update it in the same commit as the work it reflects (global Definition of Done in [`00-TASK-CONVENTIONS.md`](00-TASK-CONVENTIONS.md)). Sizes are relative estimates (S, M, L); P3 to P5 cards get sizes when their phase starts.
 
-> State on 2026-12-02: P0-01 to P0-05 DONE (recorded `make` runs on the Linux lab VM, ADR-025); P0-06 and P0-07 in REVIEW (lab runs with 14 passing calibration assertions; PG-24 details decided in ADR-047; DoD check at P0-10); P0-08 BLOCKED (CI deferred, ADR-025); P0-09 TODO (signer identity literals open, ADR-028). The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
+> State on 2026-12-02: P0-01 to P0-05 DONE (recorded `make` runs on the Linux lab VM, ADR-025); P0-06 and P0-07 in REVIEW (lab runs with 14 passing calibration assertions; PG-24 details decided in ADR-047; DoD check at P0-10); P0-08 BLOCKED (CI deferred, ADR-025); P0-09 IN PROGRESS (offline SBOM, manifest, checksum and reproducible-build checks pass; sigstore-go integration per ADR-052 and the SG-09 signer literals remain). Latest evidence: commit 8b35bb5. The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
 
 > Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-034. P0 exit evidence is recorded local/VM runs, not CI (ADR-025); do not claim CI results.
 
@@ -32,7 +32,7 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | PG-24 decided (ADR-047); DoD check at P0-10 | REVIEW |
 | P0-07 | Raw UDP proof and lab evidence | M | P0-06 | PG-24 decided (ADR-047); DoD check at P0-10 | REVIEW |
 | P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Deferred by owner (ADR-025) | BLOCKED |
-| P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 (signer identity) | TODO |
+| P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 (signer identity), ADR-052 (sigstore-go) | IN PROGRESS |
 | P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | — | TODO |
 
 ## P1 — Core overlay

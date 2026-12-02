@@ -4,6 +4,16 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-02 — P0 exit evidence at 8b35bb5; ADR-048 to ADR-052
+
+- Negative checks, unsupported-target failures, build manifest with static-link check, proto drift self-test, lab artifacts and preflight, release SBOM/manifest/reproducible checks: all recorded at commit 8b35bb5 on the lab VM.
+- `.gitattributes` pins LF; Windows archives had broken every bash entry point with CRLF.
+- `LICENSE` (Apache-2.0, ADR-022) added.
+- ADR-048 (PG-08), ADR-049 (SG-17 mTLS origin), ADR-050 (PG-11 egress), ADR-051 (PG-09 netmap wire contract), ADR-052 (sigstore-go for release verification).
+- P1 specifications P1-06, P1-10, P1-11, P1-12.
+
+Evidence: [P0 exit evidence record](records/2026-12-02-P0-exit-evidence-8b35bb5.md).
+
 ## 2026-12-02 — Lab host evidence, owner decisions ADR-035 to ADR-041, rename to Zedhub
 
 - **Rename (ADR-041):** the project is Zedhub; module `github.com/zed378/zedhub`, binaries `zedhubd`, `zedhub-controller`, `zedhub-relay`, `zedhub`, protobuf package `zedhub.control.v1`. Entries below keep the old name.

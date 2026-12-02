@@ -32,11 +32,13 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) error {
 	if len(args) < 1 {
-		return errors.New("usage: release-tools verify|manifest|verify-manifest|checksums|verify-checksums|sbom|verify-sbom|self-test [flags]")
+		return errors.New("usage: release-tools verify|verify-sigstore|manifest|verify-manifest|checksums|verify-checksums|sbom|verify-sbom|self-test [flags]")
 	}
 	switch args[0] {
 	case "verify":
 		return verifyCmd(args[1:], stdout, stderr)
+	case "verify-sigstore":
+		return verifySigstoreCmd(args[1:], stdout, stderr)
 	case "manifest":
 		return manifestCmd(args[1:], stdout, stderr)
 	case "verify-manifest":
@@ -125,6 +127,79 @@ func verifyCmd(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("verification failed: %w", err)
 	}
 	_, err = fmt.Fprintln(stdout, "verified test artifact")
+	return err
+}
+
+func verifySigstoreCmd(args []string, stdout, stderr io.Writer) error {
+	flags := newFlagSet("verify-sigstore", stderr)
+	artifactPath := flags.String("artifact", "", "artifact file path")
+	artifactDigest := flags.String("artifact-digest", "", "artifact digest as <alg>:<hex> (sha256, sha384, or sha512)")
+	bundlePath := flags.String("bundle", "", "Sigstore bundle JSON file path")
+	trustedRootPath := flags.String("trusted-root", "", "Sigstore trusted-root JSON file path")
+	issuer := flags.String("issuer", "", "expected exact OIDC issuer")
+	subject := flags.String("subject", "", "expected exact certificate SAN subject")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if (*artifactPath == "" && *artifactDigest == "") || (*artifactPath != "" && *artifactDigest != "") {
+		return errors.New("exactly one of artifact or artifact-digest is required")
+	}
+	if *bundlePath == "" || *trustedRootPath == "" || *issuer == "" || *subject == "" {
+		return errors.New("bundle, trusted-root, issuer, and subject are required")
+	}
+
+	trustedRootJSON, err := release.ReadSigstoreMetadata(*trustedRootPath)
+	if err != nil {
+		return fmt.Errorf("read trusted root: %w", err)
+	}
+	bundleJSON, err := release.ReadSigstoreMetadata(*bundlePath)
+	if err != nil {
+		return fmt.Errorf("read bundle: %w", err)
+	}
+
+	verifier, err := release.NewSigstoreVerifier(release.SigstoreConfig{
+		TrustedRootJSON: trustedRootJSON,
+		Issuer:          *issuer,
+		Subject:         *subject,
+	})
+	if err != nil {
+		return fmt.Errorf("sigstore verifier config: %w", err)
+	}
+
+	if *artifactDigest != "" {
+		alg, hexDigest, ok := strings.Cut(*artifactDigest, ":")
+		if !ok || alg == "" || hexDigest == "" || len(hexDigest) > 128 {
+			return errors.New("artifact-digest must be <alg>:<hex>")
+		}
+		digestBytes, err := hex.DecodeString(hexDigest)
+		if err != nil {
+			return fmt.Errorf("decode artifact-digest hex: %w", err)
+		}
+		if err := verifier.VerifyDigest(context.Background(), alg, digestBytes, bundleJSON); err != nil {
+			return fmt.Errorf("sigstore verification failed: %w", err)
+		}
+		_, err = fmt.Fprintln(stdout, "verified sigstore bundle")
+		return err
+	}
+
+	root, err := os.OpenRoot(filepath.Dir(*artifactPath))
+	if err != nil {
+		return fmt.Errorf("open artifact root: %w", err)
+	}
+	defer func() {
+		_ = root.Close()
+	}()
+	f, err := root.Open(filepath.Base(*artifactPath))
+	if err != nil {
+		return fmt.Errorf("open artifact: %w", err)
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	if err := verifier.Verify(context.Background(), f, bundleJSON); err != nil {
+		return fmt.Errorf("sigstore verification failed: %w", err)
+	}
+	_, err = fmt.Fprintln(stdout, "verified sigstore bundle")
 	return err
 }
 

@@ -1,0 +1,4 @@
+# Shell scripts, the Makefile and the lab run on Linux and through Git Bash;
+# CRLF breaks them (set -o pipefail fails). Keep every text file LF on all
+# platforms, including Windows checkouts with core.autocrlf=true.
+* text=auto eol=lf

@@ -10,7 +10,7 @@ usage() {
 Usage: bash scripts/proto-check.sh [--against <buf-input>] [--initial-baseline]
 
 Normal checks require a prior schema reference, supplied with --against or
-BUF_BREAKING_AGAINST (for example: '.git#branch=main'). Use
+BUF_BREAKING_AGAINST (for example: '.git#branch=main,subdir=proto'). Use
 --initial-baseline only when establishing the first schema with no prior
 contract; buf breaking is not applicable on that one invocation. All later
 checks must provide the committed baseline explicitly.
@@ -119,3 +119,27 @@ else
     printf 'Checking protobuf compatibility against %s.\n' "$baseline"
     buf breaking proto --against "$baseline"
 fi
+
+# P0-04 DoD: prove the breaking gate itself works. A compatible fixture (new
+# field number) must pass and an incompatible fixture (changed field type) must
+# fail against an unmodified copy of the current schema.
+printf 'Self-testing buf breaking with proto/testdata fixtures.\n'
+fixtures=proto/testdata/buf-breaking
+target=zedhub/control/v1/control.proto
+for fixture in compatible incompatible; do
+    [[ -f $fixtures/$fixture-control.proto.txt ]] || fail "missing self-test fixture $fixtures/$fixture-control.proto.txt."
+done
+for copy in base compatible incompatible; do
+    mkdir -p "$snapshot/selftest/$copy"
+    cp -R proto/. "$snapshot/selftest/$copy/"
+    rm -rf -- "$snapshot/selftest/$copy/testdata" "$snapshot/selftest/$copy/gen"
+done
+cp "$fixtures/compatible-control.proto.txt" "$snapshot/selftest/compatible/$target"
+cp "$fixtures/incompatible-control.proto.txt" "$snapshot/selftest/incompatible/$target"
+if ! buf breaking "$snapshot/selftest/compatible" --against "$snapshot/selftest/base"; then
+    fail 'self-test: buf breaking rejected the compatible fixture.'
+fi
+if buf breaking "$snapshot/selftest/incompatible" --against "$snapshot/selftest/base" >/dev/null 2>&1; then
+    fail 'self-test: buf breaking accepted the incompatible fixture.'
+fi
+printf 'buf breaking self-test passed: compatible accepted, incompatible rejected.\n'

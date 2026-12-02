@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document defines the target placement of Zedhub source, deployment assets, tests, specifications, execution plans, and historical records. The baseline date is 2026-12-02. The tree below is planned, not evidence that code, tooling, or deployment directories exist.
+This document defines the placement of Zedhub source, deployment assets, tests, specifications, execution plans, and historical records. The baseline date is 2026-12-02. P0-01 command skeletons and P0-02 Makefile/scripts exist; runtime overlay code and deployment capabilities remain phase-gated. The tree shows intended locations and does not claim every listed directory or capability is implemented.
 
 ## Target tree
 
@@ -21,6 +21,7 @@ zedhub/
   scripts/
   test/
     lab/
+    release-tools/
   docs/
   TASKS/
   MEMORY/
@@ -43,6 +44,8 @@ One Go module covers the Go components (ADR-001). Its pinned toolchain and depen
 | `deploy/` | Compose definitions and systemd units | No Kubernetes operator in the baseline. |
 | `scripts/` | Repeatable development, build, and release helpers | No real credentials or host-specific secrets. |
 | `test/lab/` | Linux namespace and nftables NAT lab assets | Isolated networking and deterministic cleanup. |
+| `test/release-tools/` | Test-only release verification utilities and their tests | Not distributed as product commands. |
+| `test/lab/cmd/udpprobe/` | Test-only UDP probe used by NAT lab scenarios | Lab support utility, not a product command. |
 | `docs/` | What must be true | Target specification, not a completion ledger. |
 | `TASKS/` | Work order and completion evidence required | Phase gates and card acceptance conditions. |
 | `MEMORY/` | What happened and why | ADRs, change records, changelog, feature specifications. |

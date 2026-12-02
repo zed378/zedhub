@@ -56,3 +56,14 @@ func TestScanForSecretPatternsAcceptsSafeOutput(t *testing.T) {
 		t.Fatal("safe synthetic diagnostic was rejected")
 	}
 }
+
+func TestScanForSecretPatternsAcceptsRedactedOutput(t *testing.T) {
+	value := "SYNTHETIC_KEY_VALUE"
+	input := "token=" + value + " password='" + value + "' Authorization: Bearer " + value
+	if err := ScanForSecretPatterns(strings.NewReader(Redact(input))); err != nil {
+		t.Fatalf("redacted diagnostic was rejected: %v", err)
+	}
+	if err := ScanForSecretPatterns(strings.NewReader("token=REDACTED")); err == nil {
+		t.Fatal("value without the exact marker was accepted")
+	}
+}

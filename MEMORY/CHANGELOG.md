@@ -4,6 +4,16 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-02 — Lab host evidence, owner decisions ADR-035 to ADR-041, rename to Zedhub
+
+- **Rename (ADR-041):** the project is Zedhub; module `github.com/zed378/zedhub`, binaries `zedhubd`, `zedhub-controller`, `zedhub-relay`, `zedhub`, protobuf package `zedhub.control.v1`. Entries below keep the old name.
+- **Owner decisions:** ADR-035 (P1 bootstrap by host OS administrator, PG-01), ADR-036 (embedded Goose migrations, PG-12), ADR-037 (encrypted volume and separately encrypted backups, SG-05), ADR-038 (owner-only key files on Linux, SG-10), ADR-039 (shared controller endpoint and relay ports, PG-07), ADR-040 (volatile challenge attempt ledger, SG-02).
+- **P0-02, P0-03, P0-04 (DONE):** every `make` entry point exits 0 on the Linux lab VM; `buf breaking` self-test; AB-21 found and fixed a scanner false positive on redacted output.
+- **P0-06, P0-07 (REVIEW):** the NAT lab asserts mapping and filtering for every profile (14 assertions); the bind conflict and the background-process kill defect are fixed. PG-24 details await the owner.
+- **P1 specifications:** P1-04, P1-05, P1-08, P1-09 written with open items kept under their gap IDs.
+
+Evidence: [lab host evidence record](records/2026-12-02-P0-02-to-P0-07-lab-host-evidence.md).
+
 ## 2026-12-02 — Owner answers to Q-01 to Q-13
 
 - Owner answered Q-01 to Q-11 and Q-13; Q-12 partly (GitHub, no CI for now; tracker open). PG-02 (RBAC table) and the REST conventions accepted.

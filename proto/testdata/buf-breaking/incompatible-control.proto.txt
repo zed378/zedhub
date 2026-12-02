@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package zedhub.control.v1;
+
+option go_package = "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1;controlv1";
+
+// ControlEnvelope is a versioned foundation placeholder. It intentionally
+// carries no RPC, authentication, session, or netmap semantics; those wire
+// contracts remain subject to PG-08 and PG-09.
+message ControlEnvelope {
+  // Incompatible self-test mutation: changing the type of field number 1.
+  string protocol_major = 1;
+
+  // Protocol minor version for future compatible additions.
+  uint32 protocol_minor = 2;
+}

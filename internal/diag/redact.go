@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -46,10 +47,28 @@ func ScanForSecretPatterns(output io.Reader) error {
 	text := string(data)
 	count := 0
 	for _, pattern := range secretPatterns {
+		if pattern == credentialAssignment {
+			count += unredactedAssignments(text)
+			continue
+		}
 		count += len(pattern.FindAllStringIndex(text, -1))
 	}
 	if count != 0 {
 		return fmt.Errorf("diagnostic output contains %d secret-like value(s)", count)
 	}
 	return nil
+}
+
+// unredactedAssignments counts credential assignments whose value is not the
+// Redacted marker, so output already passed through Redact scans clean (AB-21).
+func unredactedAssignments(text string) int {
+	count := 0
+	for _, m := range credentialAssignment.FindAllStringSubmatchIndex(text, -1) {
+		// The unquoted value class stops before ']', so a redacted value is
+		// captured as the marker without its closing bracket.
+		if !strings.HasPrefix(text[m[3]:], Redacted) {
+			count++
+		}
+	}
+	return count
 }

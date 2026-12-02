@@ -141,7 +141,7 @@ initial values or targets in the approved test specification.
 
 | Record | Content |
 |---|---|
-| Reproduction manifest | Revision, candidate Ubuntu 24.04 LTS image, exact kernel build, nftables/conntrack versions, architecture, VM allocation and run seed |
+| Reproduction manifest | Revision, OS image (currently Ubuntu 26.04.1 LTS), exact kernel build, nftables/conntrack versions, architecture, VM allocation and run seed |
 | Model proof | Per-profile construction, mapping samples, filtering probes, routing and scoped rule summaries |
 | Calibration result | Fixed-socket remote tuples, translated public IP/port observations, contacted/uncontacted source probes and expected/observed allow/deny assertions |
 | Connectivity | Synthetic traffic results, selected path and recovery timing |
@@ -149,8 +149,10 @@ initial values or targets in the approved test specification.
 | Security | Related AB-nn assertions, negative outcomes and bounded-resource evidence |
 | Cleanup | Owned-resource inventory and teardown result |
 
-Privileged execution belongs in a dedicated isolated Linux VM. Ubuntu 24.04
-LTS is the candidate image; record the exact kernel build before acceptance.
+Privileged execution belongs in a dedicated isolated Linux VM. Until P0-10, runs
+use the shared owner VM (ADR-027 amendment), Ubuntu 26.04.1 LTS with kernel
+7.0.0-38-generic, confined to `zhlab-` namespaces, links and tables; whether that
+evidence is accepted, and the image for a dedicated VM, are decided at P0-10.
 Never flush the host ruleset, reuse production keys or log test secrets.
 Missing privileges produce an explicit skipped result, not a pass. Real-
 network field evidence complements this reproducible lab and must state its

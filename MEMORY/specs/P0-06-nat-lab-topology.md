@@ -12,7 +12,7 @@ This specification defines the target contract for P0-06: an isolated Linux netw
 | Baseline and authoring date | 2026-12-02 baseline; authored 2026-12-02. |
 | Prerequisite evidence | P0-02 repeatable developer commands and P0-03 safe diagnostic harness must meet their DoD before implementation acceptance. No completion is inferred from scaffold files. |
 | Primary authority | [NAT lab](../../docs/TESTING/01-NAT-LAB.md), [test strategy](../../docs/TESTING/00-TEST-STRATEGY.md), [NAT traversal](../../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), and the P0-06 card. |
-| Decision status | ADR-007 supplies the traversal context. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; its candidate image is Ubuntu 24.04 LTS and the exact kernel build must be recorded before acceptance. PG-24 remains open for the listed implementation and model-matrix details. ADR-004, ADR-018 and ADR-019 remain Proposed and are not dependencies of this lab. |
+| Decision status | ADR-007 supplies the traversal context. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; runs currently use the shared owner VM (ADR-027 amendment, Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic, `zhlab-` scope only); acceptance of that evidence is decided at P0-10. PG-24 remains open for the listed implementation and model-matrix details. ADR-004, ADR-018 and ADR-019 remain Proposed and are not dependencies of this lab. |
 | Traceability | [AC-02](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md); future support for AC-06 and AC-09..AC-12. [FR-15..FR-20](../../docs/PLAN/02-REQUIREMENTS.md) are future consumers, not P0 delivery claims. [NFR-12 and NFR-23](../../docs/PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md) inform safe evidence and gates. AB-07 isolation-harness preparation only. |
 | Review roles | Lab implementer, Linux networking/operator reviewer, and security reviewer; owner approval of PG-24. No named assignees are selected here. |
 
@@ -68,7 +68,7 @@ The [functional catalog](../../docs/PLAN/02-REQUIREMENTS.md) assigns product tra
 
 [NFR-12](../../docs/PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md) requires secret-free diagnostics; NFR-23 places this harness in the required foundation gates. Repeatability and host preservation are correctness obligations, not latency claims.
 
-Record source revision, candidate Ubuntu 24.04 LTS image, exact Linux kernel build, nftables/conntrack versions, architecture, VM/hardware allocation, run seed, topology, probe directions and destinations, observed mappings, filtering outcomes and failures. Follow the [performance method](../../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) if recording durations: label setup/cleanup time in its units and separate it from product direct-path or roaming time. The numeric run-scoped port range, exact probe counts/timeouts and acceptance thresholds remain `initial value` proposals pending PG-24 approval; the exact kernel build is recorded before acceptance. Product performance targets remain Q-02/Q-03 and PG-05. Missing thresholds cannot be reported as passed.
+Record source revision, OS image (currently Ubuntu 26.04.1 LTS), exact Linux kernel build, nftables/conntrack versions, architecture, VM/hardware allocation, run seed, topology, probe directions and destinations, observed mappings, filtering outcomes and failures. Follow the [performance method](../../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) if recording durations: label setup/cleanup time in its units and separate it from product direct-path or roaming time. The numeric run-scoped port range, exact probe counts/timeouts and acceptance thresholds remain `initial value` proposals pending PG-24 approval; the exact kernel build is recorded before acceptance. Product performance targets remain Q-02/Q-03 and PG-05. Missing thresholds cannot be reported as passed.
 
 ## 08 — Architecture and trust boundaries
 
@@ -156,7 +156,7 @@ No address prefix is approved as a product IPAM default, no subnet/default route
 
 | Failure class | Required harness outcome |
 |---|---|
-| Missing privileges, nftables or approved kernel support | Report unavailable/skipped with cause; the required lab gate is unsatisfied, never passed. Run on the dedicated Linux VM, candidate Ubuntu 24.04 LTS, and record the exact kernel build before acceptance. |
+| Missing privileges, nftables or approved kernel support | Report unavailable/skipped with cause; the required lab gate is unsatisfied, never passed. Run on the lab VM (currently the shared owner VM, Ubuntu 26.04.1 LTS) and record the exact kernel build. |
 | Partial setup or calibration failure | Retain sanitized failure observations, clean owned resources, and report cleanup outcome separately. A model mismatch blocks fixture acceptance. |
 | Catchable interruption | Stop owned activity and attempt scoped teardown; verify remaining resources. |
 | Uncatchable termination or host interruption | Recover using verifiable ownership; do not delete ambiguous or unrelated resources. Retry only after reconciliation. |

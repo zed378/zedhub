@@ -23,6 +23,18 @@ lab_ns_exec() {
   esac
 }
 
+# lab_ns_spawn is lab_ns_exec for background use: call it as `lab_ns_spawn ns cmd &`.
+# exec replaces the background subshell, so $! is the process itself and kill
+# stops it; with lab_ns_exec, kill would only end the wrapper subshell.
+lab_ns_spawn() {
+  local namespace=$1
+  shift
+  case "$namespace" in
+    zhlab-*) exec ip netns exec "$namespace" "$@" ;;
+    *) lab_die "refusing namespace outside zhlab- prefix: $namespace" ;;
+  esac
+}
+
 lab_ns_exists() {
   local namespace=$1
   case "$namespace" in zhlab-*) ;; *) return 1 ;; esac

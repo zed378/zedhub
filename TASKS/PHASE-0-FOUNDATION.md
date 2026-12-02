@@ -54,7 +54,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW |
+| **Status** | DONE |
 | **Size** | M (estimate) |
 | **Depends on** | P0-01 |
 | **References** | [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Git and review](../docs/ENGINEERING/03-GIT-AND-REVIEW-CONVENTIONS.md) |
@@ -73,7 +73,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW |
+| **Status** | DONE |
 | **Size** | M (estimate) |
 | **Depends on** | P0-02 |
 | **References** | [Errors, logging, and context](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md) |
@@ -92,7 +92,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW |
+| **Status** | DONE |
 | **Size** | M (estimate) |
 | **Depends on** | P0-02 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md) |
@@ -130,7 +130,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | BLOCKED — PG-24 must resolve nftables/conntrack calibration and model list |
+| **Status** | REVIEW — lab runs on the shared owner VM (ADR-027 amendment); PG-24 run-scoped port range and P2 model list await owner approval |
 | **Size** | L (estimate) |
 | **Depends on** | P0-02, P0-03 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT traversal](../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md) |
@@ -149,7 +149,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | BLOCKED — depends on P0-06 and PG-24 |
+| **Status** | REVIEW — raw UDP proof and calibration assertions pass on the lab VM; depends on PG-24 owner approval |
 | **Size** | M (estimate) |
 | **Depends on** | P0-06 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [Performance method](../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) |

@@ -1,26 +1,26 @@
 # 04 — Local Development
 
-**Status:** Specified — needs owner decision
+**Status:** Foundation entry points exist; runtime capabilities remain phase-gated
 
-This document defines the planned local development entry points and safe test environment for Zedhub as of 2026-12-02. The repository has no application code or working Makefile in this baseline. Commands below are future tooling contracts, not instructions claimed to work today.
+This document describes the local development entry points and safe test environment for Zedhub as of 2026-12-02. P0-01 command skeletons and P0-02 Makefile and scripts exist. Runtime overlay capabilities remain phase-gated; passing skeleton checks does not establish runtime overlay coverage. The pinned Go toolchain is `go1.26.9`. Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
 
 ## Prerequisites and open decisions
 
 | Prerequisite | Requirement or unresolved choice |
 |---|---|
-| Go | Pinned toolchain in `go.mod`; exact version selected during foundation work. |
+| Go | `go1.26.9`, pinned by `go.mod`. |
 | Contract tools | Protobuf generation, lint, and breaking checks, including `buf breaking`. |
 | Static analysis | Lint, vet, staticcheck, gosec, govulncheck. |
 | NAT lab host | Linux with network namespaces and nftables; controlled privilege for lab setup. |
 | Console tools | Follow ADR-018 after stack confirmation in Q-07; no frontend version chosen here. |
-| CI parity | Local checks match the chosen CI platform; hosting and CI are Q-12. |
+| CI | No CI for now; record local command evidence per [ADR-025](../../MEMORY/DECISIONS.md#adr-025--no-ci-for-now). |
 | Signing | Foundation supplies a release-signing skeleton; custody is Q-13. |
 
-Tool versions and installation sources must become reproducible foundation inputs. Do not rely on whatever happens to be installed globally. Do not execute an unreviewed network installation script as a setup shortcut.
+`scripts/setup.sh` is the source of pinned development-tool versions and installation sources. Do not rely on whatever happens to be installed globally. Do not execute an unreviewed network installation script as a setup shortcut.
 
 ## Planned Makefile contract
 
-| Planned command | Required scope | Completion evidence |
+| Command | Current scope | Completion evidence |
 |---|---|---|
 | `make setup` | Prepare or verify pinned development tools and report missing prerequisites. | Tool versions and actionable failures without secrets. |
 | `make check` | Formatting, lint, vet, staticcheck, gosec, govulncheck, contract lint and compatibility checks. | Non-success outcome for failed checks; identify each failure. |
@@ -29,7 +29,7 @@ Tool versions and installation sources must become reproducible foundation input
 | `make test-abuse` | Applicable AB-nn security regression scenarios. | Explicit AB-nn-to-test mapping and results. |
 | `make build-all` | Build the supported component OS/architecture matrix. | Artifact matrix with successes and failures. |
 
-These commands are specified for [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md). Later phases extend suites as capabilities are added. A suite that does not yet contain a scenario must not report that scenario as passed.
+These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md). GNU make, race-enabled tests, and the privileged NAT lab run on the Linux lab host. The lab uses a dedicated Linux VM and explicit nftables profiles per [ADR-027](../../MEMORY/DECISIONS.md#adr-027--nat-lab-explicit-nftables-profiles-on-a-dedicated-linux-vm). Later phases extend suites as capabilities are added. A suite that does not yet contain a scenario must not report that scenario as passed.
 
 ## Build matrix
 
@@ -41,7 +41,7 @@ These commands are specified for [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md). L
 
 Per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries), Windows and macOS each use separate amd64 and arm64 binaries; Windows 386 and macOS universal binaries are excluded. `scripts/build-all.sh` defaults `WINDOWS_ARCHES` and `MACOS_ARCHES` to `amd64 arm64`; both remain overridable with space-separated lists. Windows arm64 is compile-only until Wintun and WireGuard userspace integration support is verified (PG-30). Minimum Windows 10/11 releases to test remain open under [PG-30](../../TASKS/BACKLOG.md), and packaging remains PG-15. Agent runtime availability follows phase gates; Phase 1 exercises Linux and Phase 4 adds Windows and macOS. Cross-compilation establishes no target-host runtime support (ADR-033).
 
-The agent uses wireguard-go by default and Linux kernel WireGuard when available. Windows uses Wintun and macOS uses utun. Record the selected backend in runtime evidence; a cross-compiled artifact does not demonstrate driver or routing behavior.
+The agent uses wireguard-go by default and Linux kernel WireGuard when available. Windows uses Wintun and macOS uses utun. Record the selected backend in runtime evidence; a cross-compiled artifact does not demonstrate driver or routing behavior. Windows and macOS build as separate amd64 and arm64 binaries per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries).
 
 ## Isolated development environment
 

@@ -1,6 +1,6 @@
 # P1-08 — Netmap Snapshots, Deltas, and Reconnect Control
 
-**Status:** Specified — needs owner decision (blocked on PG-09, PG-08, SG-01, SG-03, SG-13, SG-16, PG-14, PG-12, and SG-17 before implementation).
+**Status:** Specified — ADR-051 and ADR-046 settle the typed netmap message family, policy revision semantics, outbox cutover, snapshot lease fields, and initial numeric bounds. Implementation remains blocked on persisted-cache format and integrity (`SG-01`), the still-open `PG-08`, `SG-13`, `SG-16`, `PG-14`, `PG-12`, and `SG-17` items, plus remaining `PG-09` details.
 
 This feature specification defines the target contract for `P1-08` (netmap snapshots, deltas, and reconnect control) in the Zedhub baseline dated 2026-12-02. It connects the [P1-08 task card](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-08--netmap-snapshots-deltas-and-reconnect-control) to the [netmap specification](../../docs/PROTOCOL/01-NETMAP.md), [control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [controller architecture](../../docs/ARCHITECTURE/02-CONTROLLER.md), [reliability and failure modes](../../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [ADR-029](../DECISIONS.md#adr-029--early-policy-reciprocal-visibility-and-consistent-installation), and [ADR-030](../DECISIONS.md#adr-030--netmap-delivery-snapshots-plus-deltas). This specification describes target behavior only; no runtime netmap streaming code exists in the repository, and no test is claimed to have run or passed.
 
@@ -10,7 +10,7 @@ This feature specification defines the target contract for `P1-08` (netmap snaps
 |---|---|
 | Task and phase | `P1-08` — Netmap snapshots, deltas, and reconnect control; Phase 1 (Core Overlay). Surfaces: `controller`, `agent`, `protocol`. Depends on `P1-04` (IP allocation), `P1-07` (machine-key challenge authentication), `P1-09` authorization rules (peer visibility and inbound filter before peer distribution), and the Phase 0 foundation exit (`P0-10`). |
 | Baseline and authoring date | Zedhub baseline 2026-12-02; authored 2026-12-02. |
-| Decision status | Accepted specifications: ADR-003, ADR-004 (SQLite WAL default; Q-04), ADR-005, ADR-006, ADR-009, ADR-010, ADR-013, ADR-021, ADR-024 (single controller, no HA for 1.0; Q-11), ADR-025 (no CI for now; Q-12), ADR-029 (PG-04 early ping-only grants, SG-14 minimal reciprocal view, SG-16 deny barrier), ADR-030 (PG-09 snapshots plus deltas, transactional outbox, history epoch, 64-bit per-view sequence, no P1 resumable replay), ADR-031, ADR-032, ADR-034 (Cloudflare accepted trusted control edge). Proposed ADR dependency: ADR-019 (network lock deferred to P5; controller remains trusted for membership until enabled). Open owner decisions blocking P1-08 implementation: `PG-09` (exact wire fields, queue limits), `PG-08` (RPC service/method names, session binding, version negotiation), `SG-01` (cached-netmap validity, offline expiry, clock skew, agent restart cache persistence, revocation propagation), `SG-03` (numeric bounds for messages, collections, queues, subscriptions, deadlines, reconnect backoff), `SG-16` (wire revision fields and restart recovery details), `PG-14` (deny-barrier enforcement hook), `SG-13` (P1 ICMP/ICMPv6 classes and return-traffic semantics), `PG-12` (outbox physical schema and isolation), `SG-17` (origin authentication and tunnel stream testing), `PG-05` (NFR-03 fan-out target). |
+| Decision status | Accepted specifications: ADR-003, ADR-004 (SQLite WAL default; Q-04), ADR-005, ADR-006, ADR-009, ADR-010, ADR-013, ADR-021, ADR-024 (single controller, no HA for 1.0; Q-11), ADR-025 (no CI for now; Q-12), ADR-029 (PG-04 early ping-only grants, SG-14 minimal reciprocal view, SG-16 deny barrier), ADR-030 (PG-09 snapshots plus deltas, transactional outbox, history epoch, 64-bit per-view sequence, no P1 resumable replay), ADR-031, ADR-032, ADR-034 (Cloudflare accepted trusted control edge). Proposed ADR dependency: ADR-019 (network lock deferred to P5; controller remains trusted for membership until enabled). Decided by `ADR-046` and `ADR-051`: typed envelope/snapshot/delta/peer-view family; durable network `policy_revision`; sequencer cutover; full-snapshot lease timestamps; and initial netmap bounds. Still open: persisted-cache format and integrity (`SG-01`), remaining `PG-08` and `PG-09` details, `SG-16` restart recovery, `PG-14`, `SG-13`, `PG-12`, and `SG-17` follow-up evidence; `PG-05` target remains tracked. |
 | Traceability | Functional: `FR-01`, `FR-05`, `FR-06`, `FR-07`, `FR-08`, `FR-09`, `FR-10`, `FR-12`, `FR-13`, `FR-22`, `FR-31` (P3 full compiler; P1 subset via `P1-09`/ADR-029), `FR-32` (P3 full filter; P1 subset via `P1-09`/ADR-029), `FR-36`. Non-functional: `NFR-03`, `NFR-05`, `NFR-08`, `NFR-10`, `NFR-11`, `NFR-12`, `NFR-13`, `NFR-16`, `NFR-18`, `NFR-20`, `NFR-21`, `NFR-27`. Constraints: `C-04`..`C-09`, `C-14`, `C-15`, `C-18`, `C-25`..`C-28`, `C-31`..`C-34`, `C-37`. Acceptance: `AC-05`, `AC-07`, `AC-18` (and early alignment with `AC-06`, `AC-15`). Abuse cases: `AB-03`, `AB-04`, `AB-05`, `AB-10`, `AB-12` (early P1 visibility regression), `AB-13` (boundary alignment; P3 gate), `AB-21`, `AB-24` (baseline trust disclosure). |
 | Review roles | Protocol/controller implementation review, agent/data-plane implementation review, security architecture review, and operator/reliability review (no named assignees). |
 
@@ -32,7 +32,7 @@ This work belongs in Phase 1 because overlay connectivity (`P1-10`) and authoriz
 ## 03 — Scope, exclusions and dependencies
 
 **Included in P1-08:**
-- Versioned netmap protobuf envelope design (draft pending `PG-09`/`PG-08`) within `zedhub.control.v1`, preserving `ControlEnvelope` compatibility.
+- Typed envelope/snapshot/delta/peer-view family accepted by `ADR-051`, within `zedhub.control.v1`; write the field table to `proto/` and review compatibility with `buf breaking`. Persisted-cache format/integrity remain `SG-01`/`PG-09` work.
 - Transactional outbox publication from committed controller database state and serialized snapshot-cutover vs. delta fan-out (`ADR-030`).
 - Per-subscriber bounded outbound queues, slow-consumer eviction/resync, connection/subscription limits, and bounded reconnect backoff with jitter (`SG-03`).
 - Agent validation of recipient, network, epoch, `seq`, `base_seq`, bounds, and atomic view installation via the ADR-029 deny barrier (`SG-16`).
@@ -139,16 +139,16 @@ When measured in P1-13 / P5 under [00-TARGETS-AND-METHOD.md](../../docs/PERFORMA
 
 Per [Control Protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../../docs/PROTOCOL/01-NETMAP.md):
 - **Transport:** Outbound `zedhubd` gRPC over TLS 1.3 on TCP port 443; server identity and certificate verified; no plaintext, anonymous, or TLS < 1.3 fallback (`FR-07`, `FR-22`).
-- **Authentication binding:** Netmap subscription requires an active authenticated session established via `P1-07` Ed25519 machine-key challenge signature bound to a controller-created attempt/session identifier (`ADR-034`; exact transcript and session representation remain open in `PG-08`/`SG-02`). Unauthenticated streams are rejected immediately.
+- **Authentication binding (`ADR-048`):** Netmap subscription requires `P1-07` proof and membership checks. The attempt identifier becomes a session identifier bound server-side to the TLS/gRPC connection, machine, node, network and negotiated version; no portable bearer session exists. Connection loss ends authority and reconnect requires a fresh challenge. Disable/remove immediately ends the node's streams. Exact transcript byte table/golden vectors and operation enum values remain `PG-08` work.
 - **Version compatibility (`NFR-21`, `C-34`):** Current committed `proto/zedhub/control/v1/control.proto` defines `ControlEnvelope` (`protocol_major = 1`, `protocol_minor = 2`). All new messages belong in `zedhub.control.v1` and must pass `buf lint` and `buf breaking` (`FILE` mode in `proto/buf.yaml`) against committed `main`. Removed field numbers and names must never be reused; incompatible major versions fail explicitly (`PG-08`).
 
-**DRAFT Protobuf Proposal — PENDING `PG-09` and `PG-08` Owner Approval (do not implement or copy into `.proto` before approval):**
+**Proposed protobuf field table — contract decided by `ADR-051`; to be written to `proto/` in P1-08 and reviewed with `buf breaking`.**
 
 ```protobuf
-// DRAFT — PENDING PG-09 / PG-08 APPROVAL. Field numbers and names are provisional.
+// ADR-051 proposed field table; write to proto in P1-08 and review with buf breaking.
 service ControlService {
   // Server-streaming RPC opened only after P1-07 machine-key session auth.
-  // Exact RPC factoring (auth RPCs vs stream metadata) remains PG-08.
+  // ADR-048: connection-scoped session, bound to authenticated machine/node/network/version.
   rpc SubscribeNetmap(SubscribeNetmapRequest) returns (stream NetmapEnvelope);
 }
 
@@ -169,14 +169,16 @@ message NetmapEnvelope {
   uint64 history_epoch = 5;      // Distinguishes controller restarts & seq exhaustion (ADR-030)
   uint64 seq = 6;                // Unsigned 64-bit per-view sequence, >= 1 (ADR-030)
   uint64 base_seq = 7;           // 0 for snapshot; must equal installed seq for delta (ADR-030)
-  uint64 policy_revision = 8;    // Monotonic revision for SG-16 deny-barrier & higher-rev rollback
+  uint64 policy_revision = 8;    // Durable network revision; same revision with changed effective policy is an integrity error (ADR-051)
   int64 generated_unix_ns = 9;   // Informational only; never used for ordering or expiry trust
 
   oneof payload {
     NetmapSnapshot snapshot = 10;
     NetmapDelta delta = 11;
-    // Future: ResyncNotice if graceful server-side reset signal is selected in PG-09
   }
+  // ADR-051 / U42 PG-09d field table: populated only for a full snapshot.
+  int64 lease_issued_unix_s = 12;
+  int64 lease_expires_unix_s = 13; // <= issue + 24 h and node-key not_after - 5 min (initial values)
 }
 
 message NetmapSnapshot {
@@ -190,7 +192,7 @@ message NetmapDelta {
   optional SelfNode self_update = 1;
   repeated PeerView upsert_peers = 2;
   repeated string remove_peer_ids = 3;         // Removes peer keys, addresses, endpoints, grants together
-  optional InboundFilterUpdate filter_update = 4; // Explicit full replacement or rule delta (pending PG-09/SG-16)
+  optional InboundFilterUpdate filter_update = 4; // Absent: unchanged; present: full grant replacement (ADR-051)
 }
 
 message SelfNode {
@@ -199,7 +201,7 @@ message SelfNode {
   NodeLifecycleState lifecycle_state = 3;
   bytes node_public_key = 4;     // 32-byte Curve25519 WireGuard public key
   repeated string addresses = 5; // Stable CIDR/IPs allocated by P1-04
-  int64 node_key_expires_unix_s = 6; // Validity metadata; offline enforcement remains SG-01
+  int64 node_key_expires_unix_s = 6; // Authoritative not_after; early stop per ADR-045/ADR-051
 }
 
 message PeerView {
@@ -215,13 +217,12 @@ message InboundEchoGrant {
   string grant_id = 1;
   string source_node_id = 2;     // Initiator permitted to send ICMP/ICMPv6 echo request
   repeated string source_ips = 3;
-  // Exact ICMP/ICMPv6 classes and return-traffic semantics remain open in SG-13
+  // ADR-043: echo-request initiation only; replies must match a live request.
 }
 
 message InboundFilterUpdate {
-  bool replace_all = 1;
+  bool replace_all = 1; // MUST be true in P1 (ADR-051 / U42 PG-09a)
   repeated InboundEchoGrant grants = 2;
-  repeated string remove_grant_ids = 3;
 }
 
 enum NodeLifecycleState {
@@ -235,17 +236,20 @@ enum NodeLifecycleState {
 ```
 
 **Sequencing, serialization, and bounds rules:**
-1. **Consistent snapshot cutover (`ADR-030` accepted PG-09 option A):** On subscribe, the controller reads the node's authorized state in one consistent committed database snapshot (`READ`/`SNAPSHOT` transaction) while holding/coordinating with the per-node hub cutover lock/sequence counter so any commit serialized *before* the read is reflected in the snapshot and any commit serialized *after* the read is queued as a consecutive delta starting at `base_seq = snapshot.seq`, never lost and never duplicated out of order.
+1. **Per-view sequencer cutover (`ADR-030`, `ADR-051`):** Every committed outbox event has a monotonic commit position. A subscription takes a consistent committed database snapshot and its high-water position under the recipient's sequencer, then queues every later relevant commit as consecutive deltas before releasing the cutover. The dispatcher reads committed state only. This prevents a lost or duplicated update across snapshot-to-delta handoff.
 2. **Delta validation on agent:**
    - Reject if `network_id` or `recipient_node_id` does not match the agent's authenticated identity.
    - Reject if `protocol_major` is unsupported.
-   - Snapshot: must have `base_seq == 0` and `seq >= 1`. Replaces current installed base (even across `history_epoch` change).
-   - Delta: must match active `history_epoch`, have `base_seq == installed_seq`, and `seq == installed_seq + 1` (and `policy_revision >= installed_policy_revision`).
+   - Snapshot: must have `base_seq == 0` and `seq >= 1`. Replaces the full view including grants, even across `history_epoch` change. Its envelope carries `lease_issued_unix_s` and `lease_expires_unix_s` at fields 12/13, following the field table referenced by `ADR-051`; expiry is no later than issue plus `24 h` and node-key `not_after - 5 min` (`initial values`). `generated_unix_ns` is not lease authority.
+   - Delta: must match active `history_epoch`, have `base_seq == installed_seq`, and `seq == installed_seq + 1`; it cannot extend the snapshot lease.
+   - Every envelope carries `uint64 policy_revision` from a durable per-network counter that never decreases or repeats and increments on every committed change that can affect a compiled view. A delta must be at or above the installed revision; a snapshot may establish a higher revision after an epoch change. Same revision with different effective policy is an integrity error: resynchronize and fail closed.
+   - A delta's absent `self_update` / `filter_update` means unchanged. Present `filter_update` replaces the complete grant set with `replace_all = true` in P1, rather than applying partial rule removals (`ADR-051`, U42 PG-09a). Validate the resulting complete view, including the 49-peer limit, before installation.
    - Exact duplicate (`epoch == installed_epoch && seq == installed_seq` with identical canonical payload digest): treat as no-op (`01-NETMAP.md`).
    - Conflicting duplicate (same `(epoch, seq)` with different digest), gap (`seq > installed_seq + 1`), stale (`seq < installed_seq`), wrong `base_seq`, or epoch mismatch on a delta: **do not apply speculatively**; close stream and resubscribe with backoff for a fresh snapshot (`ADR-030`).
-3. **Bounds (`SG-03`, `AB-04`, `AB-05`) — ALL NUMERIC VALUES OPEN IN `SG-03`:**
-   - Maximum encoded gRPC message size (agent receive & controller send), maximum `peers` count per snapshot/delta, maximum `addresses`/`allowed_ips`/`endpoints` per peer, maximum `inbound_grants` per view, maximum active subscriptions per node (target: 1 active stream, replacing or rejecting duplicates), maximum concurrent handshakes/subscribes, per-subscriber outbound queue depth, send/write deadlines, keepalive intervals, and reconnect backoff (`initial`, `max`, `multiplier`, `jitter`) are **open in `SG-03`** and block implementation until approved.
+3. **Bounds (`SG-03`, `AB-04`, `AB-05`) — limits from `ADR-046`:**
+   - Control message <= 1 MiB; <= 49 peers per recipient view; delta <= 256 KiB (oversize requires snapshot resubscription); per-subscriber queue <= 8 entries or 512 KiB, whichever first (close slow stream on overflow); 1 subscription per authenticated node and 250 controller streams total; unary deadline 10 s, handshake 15 s, stream write 5 s per send; reconnect backoff 1 to 60 s with full jitter. All are `initial value` per `ADR-046`.
    - Every decoder must enforce gRPC/protobuf size and collection limits before allocating slices or maps and have a dedicated `go test -fuzz` target (`C-28`, `AB-04`).
+   - `ADR-046` does not assign per-field string/address/endpoint/grant maxima or unauthenticated CPU budgets; keep those remaining validation details in `SG-03` and do not infer numerical values from the whole-message cap.
 
 ## 10 — Data plane and WireGuard
 
@@ -261,7 +265,7 @@ Netmap delivery (`P1-08`) supplies the authenticated inputs consumed by `P1-09` 
   5. Verify that peers, `AllowedIPs`, routes, and inbound filter rules match the candidate view.
   6. Reopen the overlay packet gate.
   - **Failure:** If step 3, 4, or 5 fails, keep the packet gate **closed** (`fail closed`, `FR-22`) and mark the local view dirty/unapplied until reconciled by a higher-revision valid view (`SG-16`). Rollback never replays an old `seq` or lower `policy_revision`.
-  - **Open dependency:** The exact Linux enforcement hook (`wireguard-go` tun/device wrapper vs. agent-owned `nftables` table) remains open in `PG-14`; exact P1 ICMP/ICMPv6 classes remain open in `SG-13`.
+  - **Remaining dependencies:** `ADR-042` selects the agent-owned `inet` nftables input/forward filter on the managed tunnel interface; exact rule layout and fail-closed evidence remain `PG-14`. `ADR-043` settles echo-request-only initiation with matched replies; live-request state bounds/timeout and evidence remain `SG-13`/`SG-03`.
 
 ## 11 — Agent and local host integration
 
@@ -269,7 +273,7 @@ Within `zedhubd`:
 - **Stream lifecycle ownership:** One controller-stream coordinator goroutine (owned by the `zedhubd` daemon lifecycle `context.Context`) manages TLS dial, `P1-07` authentication, `SubscribeNetmap` read loop, heartbeat/keepalive timeouts, and backoff timer (`00-GO-STANDARDS.md`). `zedhub down` or daemon shutdown cancels the context, closes the stream cleanly, and joins all goroutines before interface teardown (`P1-10`).
 - **Separation from WireGuard data plane (`FR-09`):** Cancelling or disconnecting the control stream **must not** tear down the WireGuard interface or drop established peer tunnels when a valid cached/installed netmap remains within `SG-01` validity rules.
 - **Local control socket (`P1-11`, `SG-06`, `AB-20`):** `zedhub status` reads a sanitized summary of control-stream state (connected/reconnecting/offline, `history_epoch`, `seq`, `policy_revision`, authorized peer summaries) over the privileged local socket (root + explicitly configured operator group only). Raw netmap envelopes, peer inventories outside `P1-09` visibility, private keys, and credentials are never exposed.
-- **Agent-restart netmap persistence:** Whether `zedhubd` persists the last valid netmap on disk across an agent process restart during a controller outage (and how integrity/expiry are checked at startup) is **open in `SG-01`**. Until `SG-01` is resolved, no unauthenticated or expired persistent cache may be assumed.
+- **Agent-restart netmap persistence:** Persist the authenticated snapshot, `lease_issued_unix_s`, `lease_expires_unix_s`, `history_epoch`, `seq`, `policy_revision`, and last observed wall-clock time in a protected cache only when remaining lifetime can be checked safely (`ADR-051`). Measure elapsed time monotonically within a process; after restart a wall clock earlier than the persisted observation by more than `5 min` (`initial value`) keeps the gate closed until authenticated time/state (`ADR-045`). Cache encoding and integrity protection remain open in `SG-01`/`PG-09`; no unauthenticated or expired persistent cache may be assumed.
 
 ## 12 — NAT traversal, roaming and path selection
 
@@ -293,8 +297,8 @@ Not applicable in Phase 1 (`P2` scope): `P1-08` does not populate `relay_map`, d
   - Re-enabling a `disabled` node (`disabled -> active` with unexpired node key per `ADR-032`) allows new subscription and emits deltas restoring authorized peer views.
   - `pending` nodes are not activated in P1 (`ADR-032` fails closed on approval-required networks in P1).
 - **Node-key expiry (`ADR-006`, `SG-01`, `AB-13`):**
-  - Default node-key lifetime is **180 days (`initial value`)**. `SelfNode` and `PeerView` carry `node_key_expires_unix_s` (pending `PG-09`).
-  - How an offline agent judges expiry under clock skew, and whether/when cached-netmap validity expires independently during controller outage, remain **open in `SG-01`**. P1-08 preserves expiry metadata in the contract and must not invent offline grace windows.
+  - Default node-key lifetime is **180 days (`initial value`)**. `SelfNode` and `PeerView` carry `node_key_expires_unix_s` in the typed contract accepted by `ADR-051`.
+  - Each authenticated full snapshot grants at most `24 h` offline use and expires no later than controller-issued node-key `not_after - 5 min` (`initial values`, `ADR-045`, `ADR-051`). Close the overlay gate at lease/key expiry. Deltas cannot extend the snapshot lease, including through a changed key-expiry field. In-process elapsed time is monotonic; restart uses the persisted observation/rollback rule in section 11. Persisted-cache format and integrity remain open in `SG-01`/`PG-09`, along with required revocation-convergence evidence.
 
 ## 15 — Identity, admin authorization and network ACL
 
@@ -307,13 +311,14 @@ Not applicable in Phase 1 (`P2` scope): `P1-08` does not populate `relay_map`, d
 
 ## 16 — Data model, transactions and migration
 
-Per [Data Model](../../docs/DATABASE/00-DATA-MODEL.md) and `ADR-030`:
+Per [Data Model](../../docs/DATABASE/00-DATA-MODEL.md), `ADR-030` and `ADR-051`:
 - **Transactional outbox (`ADR-030`):** Every administrative mutation affecting netmap state (node enrollment `P1-05`, node `disabled`/`removed`/`active` transition `P1-03`, IP allocation `P1-04`, or P1-09 A->B peer-grant create/revoke) must write:
   1. the domain row mutation,
   2. the required audit event (`FR-36`, `C-27`), and
   3. an outbox notification record (carrying monotonic commit sequence / affected network and node scope, never private keys or raw secrets)
   inside **one SQLite WAL database transaction**.
 - **Rollback safety:** If any of the three writes fails, the transaction rolls back and no outbox event is published (`AB-01`, `AC-18`).
+- **Durable revision and cutover (`ADR-051`):** Increment the durable per-network `uint64 policy_revision` on every committed change that can affect a compiled view; never decrease or reuse counter values across controller restart/epoch rollover. Outbox events have monotonic commit positions. Under the recipient sequencer, capture one consistent committed snapshot and its high-water position, then queue every later relevant commit as consecutive deltas before releasing cutover. Dispatcher reads committed state only. Neither this counter nor the commit position is the ephemeral per-view `seq`; physical schema/isolation remains `PG-12`.
 - **Transient vs. durable state:** Active gRPC stream handles, per-subscriber outbound queues, and ephemeral per-view `(history_epoch, seq)` delivery state are in-memory controller runtime state unless `PG-12` explicitly specifies durable outbox retention/checkpointing. Netmap payloads themselves need not be duplicated as long-term archives (`00-DATA-MODEL.md`).
 - **Open physical schema (`PG-12`):** Exact SQLite outbox table columns, primary keys, indexes, retention/pruning, and WAL isolation/busy-timeout configuration remain **open in `PG-12`** and must be settled before P1-01/P1-08 DB implementation.
 
@@ -332,13 +337,13 @@ Per [Data Model](../../docs/DATABASE/00-DATA-MODEL.md) and `ADR-030`:
 
 | Failure class | Required behavior and open gaps |
 |---|---|
-| Controller loss or partition | Established WireGuard tunnels continue using the last valid installed netmap (`FR-09`, `NFR-16`). New grants, enrollments, and revocations cannot arrive during the outage (`10-RELIABILITY-AND-FAILURE-MODES.md`). Cached-netmap max lifetime, offline revocation exposure bounds, and whether an agent restart preserves cached state across an outage remain **open in `SG-01`**. |
+| Controller loss or partition | Established tunnels continue only within the authenticated snapshot lease: at most `24 h`, further bounded by node-key `not_after - 5 min` (`initial values`, `ADR-045`, `ADR-051`). At expiry close the overlay gate; deltas cannot renew the lease. Offline revocation exposure is bounded by the remaining lease; convergence evidence is still required. Restart persistence is conditional on safe lifetime validation and protected cache format/integrity (`SG-01`/`PG-09`). |
 | Controller process restart | On restart, the controller initializes a new `history_epoch` (`ADR-030`) so stale deltas from pre-restart sessions are never misapplied. Reconnecting agents receive a fresh `NetmapSnapshot` compiled from committed SQLite WAL state and reconcile via the deny barrier (`SG-16` restart recovery details remain open). |
-| Agent disconnect / reconnect storm | Agent cancels stale stream, closes no active valid tunnel, and reconnects with bounded exponential backoff + jitter (`SG-03`). Controller enforces per-node stream uniqueness (replacing or rejecting duplicate streams) and global admission/handshake rate bounds (`AB-05`, `SG-03`). |
-| Slow consumer / queue overflow | Controller maintains a bounded per-subscriber queue (`SG-03`). When full, controller drops the slow subscriber's stream explicitly rather than blocking the outbox dispatcher or growing unbounded memory (`AB-05`). Agent reconnects with backoff for a fresh snapshot. |
+| Agent disconnect / reconnect storm | Cancel stale stream; preserve tunnels only within the valid snapshot lease. Reconnect uses fresh hello/challenge (`ADR-048`) and `1 s` initial / `60 s` maximum backoff with full jitter (`initial value`). Enforce `1` subscription per authenticated node and `250` total controller streams, `15 s` handshake and `10 s` unary deadlines (`initial values`, `ADR-046`); remaining CPU budgets stay `SG-03`. |
+| Slow consumer / queue overflow | `ADR-046`: at most `8` queued entries or `512 KiB`, whichever first, and `5 s` per stream send (`initial values`). Close the slow stream on overflow/deadline rather than blocking the dispatcher; reconnect obtains a fresh snapshot. Deltas above `256 KiB` (`initial value`) require snapshot resubscription. |
 | Host interruption / failed install | If the agent fails mid-install during the ADR-029 deny barrier, the overlay packet gate stays **closed** (`SG-16`); no partial or permissive state is left active. On agent shutdown (`zedhub down`), owned interface/routes are cleaned up cleanly (`P1-10`, `SG-06`). |
-| Clock skew | Sequence numbers (`seq`, `base_seq`) and `history_epoch` govern update ordering; wall-clock timestamps (`generated_unix_ns`) are never used for ordering (`01-NETMAP.md`). How node-key expiry and cached-netmap validity behave under forward/backward host clock skew remains **open in `SG-01`**. |
-| Mixed versions | Schema stays within `zedhub.control.v1` and passes `buf breaking` (`NFR-21`). Unsupported `protocol_major` or unknown incompatible fields fail closed with an explicit protocol error; no downgrade to unauthenticated or unfiltered mode (`AB-10`). Exact version negotiation rules remain **open in `PG-08`**. |
+| Clock skew | `seq`, `base_seq` and `history_epoch` govern ordering; `generated_unix_ns` is diagnostic only. Enforce explicit snapshot lease timestamps and authoritative key `not_after - 5 min` (`initial value`), using monotonic elapsed time within a process. After restart, rollback beyond the persisted-observation margin keeps the gate closed until authenticated time/state (`ADR-045`, `ADR-051`). A fast clock can expire early but cannot extend authority. Cache format/integrity remain `SG-01`/`PG-09`. |
+| Mixed versions | Schema stays within `zedhub.control.v1` and passes `buf breaking` (`NFR-21`). Unsupported `protocol_major` or unknown incompatible fields fail closed with an explicit protocol error; no downgrade to unauthenticated or unfiltered mode (`AB-10`). `ADR-048` requires an explicit version hello before authentication; select highest common minor within a common major and fail explicitly if no major matches. The selection is bound into transcript and session. |
 
 ## 20 — Threats, abuse cases, controls and detection
 
@@ -353,6 +358,17 @@ Per [Data Model](../../docs/DATABASE/00-DATA-MODEL.md) and `ADR-030`:
 | `AB-21` | Secrets or raw netmaps leaked in logs, errors, metrics, or test fixtures | Structured redaction; no private keys or tokens in netmaps; no raw netmap dumps in logs/metrics (`SC-11`, `SC-20`). | `DET-08`: synthetic canary scans across captured logs, errors, and metrics. | Run synthetic canary values through stream errors, slow-consumer evictions, and deny-barrier failures; assert zero canary/raw-netmap leaks (`P1-08`). |
 | `AB-24` | Compromised controller invents rogue peer in netmap | Baseline trust limit explicitly documented (`SC-17`); optional P5 network lock (`ADR-019` Proposed) not yet active. | `DET-06`, `DET-10`: audit/revision inspection (untrusted if controller host compromised). | Document baseline trust boundary in P1; rogue-peer rejection tests deferred to P5 if `ADR-019` is approved (`SG-08`). |
 
+### Mandatory decision-derived abuse tests (`ADR-046`, `ADR-048`, `ADR-051`)
+
+These are planned acceptance tests, not implemented or executed evidence:
+
+1. **`TestAB10_Netmap_DeltaCannotExtendLease`** — Submit otherwise consecutive deltas that supply later snapshot-only lease metadata or increase key expiry. Reject lease renewal from a delta and prove the gate still closes at the original snapshot deadline; only a new authenticated full snapshot grants a new lease (`AB-13`, `ADR-051`).
+2. **`TestAB10_Netmap_PolicyRevisionIntegrity`** — Reject a consecutive delta below installed `policy_revision`, a snapshot that rolls revision back across an epoch change, and different effective policy under the same revision. Keep the gate closed on the integrity error and resynchronize; identical duplicates remain no-ops. Restart the controller and verify the durable network counter never decreases/reuses revisions (`ADR-051`).
+3. **`TestAB05_Netmap_InitialBounds`** — Test the `1 MiB` control message, `256 KiB` delta, `49` resulting peers, `8` queued entries or `512 KiB` queue bytes, `1` subscription per node and `250` controller-stream boundaries (`initial values`, `ADR-046`). Oversize delta requires snapshot resubscription; queue overflow closes only the slow stream. Exercise `5 s` per-send deadline, `15 s` total handshake, `10 s` unary deadline and `1–60 s` full-jitter reconnect backoff; verify bounded rejection/allocation (`AB-04`).
+4. **`TestAB10_Netmap_HelloAndConnectionBinding`** — Reject hello with no common major before authentication; reject changed negotiated version or a valid session identifier copied to another connection/node/network. Reconnect requires fresh hello/challenge and a snapshot; disable/remove immediately ends active streams (`ADR-048`, `AB-12`, `AB-13`).
+5. **`TestAB13_Netmap_LeaseAndRestartClock`** — Enforce both snapshot lease timestamps, the `24 h` maximum and authoritative key `not_after - 5 min` (`initial values`). Expiry closes the gate. With a synthetic protected-cache fixture, verify all section 11 fields are retained, wall-clock rollback beyond the margin fails closed after restart, and a fast clock never extends authority (`ADR-045`, `ADR-051`). Production cache tests remain blocked on `SG-01`/`PG-09` format/integrity.
+6. **`TestAB12_Netmap_TypedGrantReplacement`** — Verify absent filter update leaves grants unchanged, present P1 update replaces the full set with `replace_all = true`, and removed grants cannot survive in the installed view. Reject partial-update semantics (`ADR-051`, U42 PG-09a).
+
 ## 21 — Test plan, acceptance and evidence
 
 Every `P1-08` test uses synthetic identities and isolated fixtures (`C-30`). No test is claimed to have run or passed in this specification.
@@ -361,10 +377,12 @@ Every `P1-08` test uses synthetic identities and isolated fixtures (`C-30`). No 
 |---|---|---|---|
 | Unit / property | Envelope validation (recipient/network mismatch, version check); sequence state machine (`snapshot`, consecutive `delta`, exact duplicate no-op, gap, stale `seq`, wrong `base_seq`, epoch change, `uint64` epoch rollover); backoff + jitter bounds; narrow `AllowedIPs` rejection. | `AC-05`, `AC-07`, `AB-03`, `AB-04`, `AB-10` | `go test -race` output, table-driven test matrix. |
 | Contract & fuzz | `buf lint`, `buf breaking` against committed `main`, reproducible `go generate` / proto generation check; Go fuzz target (`FuzzDecodeNetmapEnvelope`) covering malformed, truncated, and oversized inputs. | `NFR-21`, `NFR-13`, `AB-04` | Exact `buf` tool versions, commit hash, fuzz seed/corpus and crash-free run log. |
-| Storage integration | Real SQLite WAL tests for transactional commit of `(mutation + audit + outbox)`, rollback on audit/outbox failure, and serialized snapshot cutover vs. concurrent commits (no lost or duplicated updates). | `AC-18`, `FR-36` | `go test -race` against SQLite WAL with fault injection. |
+| Storage integration | Real SQLite WAL tests for atomic `(mutation + audit + outbox)` and durable network revision increment, rollback on failure, monotonic commit positions, and recipient-sequencer cutover vs. concurrent commits before/at/after the high-water position (no lost/duplicated updates, committed reads only). Restart/epoch change never resets the durable policy counter (`ADR-051`). | `AC-18`, `FR-36`, `AB-10` | `go test -race` against SQLite WAL with fault injection. |
 | Component integration | Authenticated vs. unauthenticated subscribe; `disabled`/`removed` stream termination and peer removal delta; slow consumer eviction under queue limit (`AB-05`); reconnect storm bounded load (`AB-05`); `A->B` vs. `C` visibility isolation (`AB-12`); deny-barrier close/clear/install/verify/reopen and fail-closed on simulated install error (`SG-16`); synthetic secret canary scan (`AB-21`). | `AC-05`, `AC-07`, `AB-04`, `AB-05`, `AB-12`, `AB-21` | Sanitized test logs, assertion summaries, canary check output. |
 | Linux NAT lab (`P1-10` / `P1-13`) | Reachable peer + NATed peer exchange WireGuard ICMP echo under `P1-09` grant; restart `zedhub-controller` mid-traffic, verify established tunnel continues on last netmap, then verify reconnect receives new `history_epoch` snapshot and reconciles without widening access; verify revoking grant/disabling peer tears down access. | `AC-06`, `AC-07`, `AB-03`, `AB-10` | Lab host/kernel record, `make test-lab` output, sanitized packet proof (no payloads/secrets). |
 | Performance (deferred / `PG-05`) | Measure `NFR-03` fan-out latency under `Q-02` scale (up to 5 networks, 50 nodes/network) once `PG-05` targets are owner-approved. | `NFR-03`, `NFR-05` | Lab benchmark report per [00-TARGETS-AND-METHOD.md](../../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md). |
+
+Acceptance additionally requires every mandatory decision-derived case in section 20: typed full-grant replacement, policy-revision integrity, non-renewable delta leases, protected-cache metadata/clock handling, connection/version binding, and every `ADR-046` boundary. Preserve the full local suite and Linux lab evidence required by `AGENTS.md`; specification review alone does not satisfy runtime acceptance.
 
 ## 22 — Delivery, operations, documentation and open decisions
 
@@ -373,6 +391,6 @@ Every `P1-08` test uses synthetic identities and isolated fixtures (`C-30`). No 
 | Phase work | `P1-08` is Phase 1 work depending on `P0-10` exit and `P1-04`, `P1-07`, `P1-09`. Do not begin `P1-08` implementation until `P0-10` passes and all blocking open decisions below are resolved. Do not start Phase 2 work (`disco`, `relay`) before `P1-14` exit review passes (`C-32`). |
 | Deployment / release | Controller runs as a static Linux binary/container (`ADR-017`) behind Cloudflare Tunnel (`ADR-021`) or on its own public IP (`ADR-034`). Long-lived gRPC streaming through Cloudflare Tunnel requires explicit verification under `SG-17` (`make` / lab / tunnel tests). No new inbound ports on agents (`C-05`). |
 | Operation | Emit bounded, secret-free structured logs and metrics (`DET-02`, `DET-06`, `DET-08`) covering active streams, outbox lag, queue evictions, reconnect rates, and deny-barrier failures. Exact metric names/buckets (`PG-27`), alert thresholds (`PG-28`), and log retention/rotation (`PG-29`, `Q-10`) remain open. |
-| Documentation | This file specifies `P1-08` only. Do not modify `docs/PLAN/` or `docs/SECURITY/` as a side effect (`C-33`). Update `proto/` only after `PG-08`/`PG-09` approval and record `buf breaking` checks. |
-| Open decisions | **Blocking `P1-08` implementation:** `PG-09` (exact protobuf message/field schema, outbox cutover details, queue limits); `PG-08` (RPC names, session binding, version negotiation); `SG-01` (offline cached-netmap validity lifetime, offline node-key expiry vs. clock skew, agent restart cache persistence, revocation convergence bounds); `SG-03` (numeric bounds for message size, collection counts, per-subscriber queue depth, active stream limits, write deadlines, reconnect backoff/jitter); `SG-16` (wire `policy_revision` semantics and restart recovery); `PG-14` (deny-barrier packet-filter hook on Linux); `SG-13` (P1 ICMP/ICMPv6 classes and return-traffic matching); `PG-12` (physical SQLite outbox table schema and isolation); `SG-17` (Cloudflare origin authentication and long-lived gRPC stream test evidence). **Non-blocking for P1-08 design but tracked:** `PG-05` (`NFR-03` fan-out numerical target), `PG-27`/`PG-28`/`PG-29` (observability catalog/thresholds/retention). |
+| Documentation | This file specifies `P1-08` only. Do not modify `docs/PLAN/` or `docs/SECURITY/` as a side effect (`C-33`). Write the decided typed field table to `proto/` in P1-08 and review with `buf breaking`; the remaining `PG-08` byte table and enum items stay open. |
+| Open decisions | **Remaining P1 dependencies:** `PG-08` (exact transcript byte table/golden vectors and operation enum values); `SG-01`/`PG-09` (persisted-cache format and integrity protection; revocation-convergence evidence); `SG-03` (unprovided per-field collection/string maxima and unauthenticated CPU budgets); `SG-16` (restart recovery details, not wire revision semantics); `PG-12` (physical SQLite outbox schema and isolation); remaining `PG-14`/`SG-13` implementation/evidence and `SG-17` deployment/tunnel evidence. `ADR-051` settles typed messages, durable network revision/integrity, sequencer cutover and lease metadata; writing the field table to `proto/` and reviewing it with `buf breaking` are implementation/verification work, not undecided design. `ADR-048` settles enrollment/session/version behavior, and `ADR-046` settles P1 message/peer/delta/queue/stream/deadline/backoff bounds. **Later/non-blocking scope:** `SG-03` P2 candidate/probe/relay budgets; `PG-05` fan-out numerical target; `PG-27`/`PG-28`/`PG-29` observability catalog/thresholds/retention. |
 | Completion record | Upon `P1-08` implementation and verification, record observed commands, host/toolchain (`go1.26.9`, Linux lab kernel), commit hash, and AB-nn evidence in `MEMORY/records/` and update `TASKS/PROGRESS.md` and `TASKS/PHASE-1-CORE-OVERLAY.md` per [task conventions](../../TASKS/00-TASK-CONVENTIONS.md) (no CI claims per `ADR-025`). |

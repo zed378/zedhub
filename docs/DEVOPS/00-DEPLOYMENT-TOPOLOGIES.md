@@ -40,8 +40,8 @@ The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no
 
 | Flow | Specified transport | Operator responsibility |
 |---|---|---|
-| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | Operator-provisioned certificate; authentication is open SG-17 |
-| Agent to controller | Outbound gRPC over TLS 1.3 through the controller HTTPS endpoint, TCP 443 (`initial value`) | Agent is configured with the controller URL only; trusted certificates and HTTP/2 support |
+| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | cloudflared validates the origin certificate; controller requires a dedicated cloudflared client certificate; listener accepts only the tunnel host or network (ADR-049) |
+| Agent to controller | Direct outbound TLS 1.3 or explicitly configured HTTP CONNECT proxy, then gRPC over end-to-end TLS 1.3 through the controller HTTPS endpoint, TCP 443 (`initial value`) | Agent validates the configured server identity; TLS-inspection certificates are rejected; proxy authentication is explicit (ADR-050) |
 | Agent to relay | TLS relay on TCP 443 (`initial value`) and authenticated relay on UDP 3479 (`initial value`) | Both ports are configurable and advertised explicitly |
 | Agent to STUN | STUN on UDP 3478 (`initial value`) | Permit selected port; STUN never authorizes forwarding |
 | Agent to peer | Authenticated traversal and WireGuard UDP | Permit outbound traffic and corresponding return packets |
@@ -50,7 +50,7 @@ The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no
 Member installations require no inbound port-forward. Router port mappings
 through UPnP-IGD, NAT-PMP or PCP are optional traversal attempts, not enrollment
 prerequisites. A failed secure path must never produce a plaintext fallback.
-TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. Proxy and TLS-inspection support remain PG-11. gRPC through Cloudflare Tunnel requires verification under PG-07.
+TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. ADR-050 specifies direct TLS 1.3 and explicit HTTP CONNECT with end-to-end identity validation and no TLS-inspection trust; proxy configuration format and authentication details remain PG-11. gRPC through Cloudflare Tunnel requires verification under PG-07.
 
 ## Reference deployment (ADR-021)
 
@@ -74,7 +74,7 @@ The owner's chosen deployment splits the two reachable components:
 
 - The controller host opens no inbound port; `cloudflared` keeps an outbound tunnel. Cloudflare must have gRPC enabled for the hostname, and long-lived netmap streams must be tested through it (PG-07).
 - The relay VPS needs TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 (`initial value`), plus its operator-provisioned certificate. The UDP ports are independently configurable and advertised explicitly.
-- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. SG-17 origin authentication remains open; it does not add an inner encrypted channel (ADR-034).
+- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. Under ADR-049, the origin hop uses mutual TLS, the listener is restricted to the tunnel host or network, and the Cloudflare client-address header is trusted for admission limits only when the tunnel path is mandatory and the header is overwritten by Cloudflare; otherwise machine-identity and global limits apply. This does not add an inner encrypted channel (ADR-034).
 - A deployment without Cloudflare (controller with its own public address) stays supported.
 
 ## Controller with several relays
@@ -120,7 +120,7 @@ Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/1
 | Separation | Controller and relay observe ciphertext only for user traffic |
 | Persistence | Restart and isolated restore checks preserve membership and policy |
 | Recovery | [Runbooks](03-RUNBOOKS.md) exercised against the selected topology |
-| Port allocation | PG-07: listener ports, endpoint and initial port plan are specified by ADR-039; SG-17 origin authentication, PG-11 proxy/TLS-inspection support, gRPC-through-Tunnel verification, and firewall/certificate tables remain open |
+| Port allocation | PG-07: listener ports and endpoint plan are specified by ADR-039; ADR-049 settles origin mTLS, listener restriction and the guarded client-address-header rule; ADR-050 settles direct TLS/explicit CONNECT and rejection of TLS inspection. Certificate issuance/rotation, exact header verification, proxy configuration format/authentication, gRPC-through-Tunnel verification, and firewall/certificate tables remain open |
 | HA design | PG-20: controller ownership and failover semantics remain unspecified |
 
 No Kubernetes operator, hosted offering, L2 bridge or other VPN protocol

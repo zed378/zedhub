@@ -10,7 +10,7 @@ Member nodes need no public IP. The controller and at least one relay must still
 
 The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Relays carry WireGuard ciphertext when direct paths do not work.
 
-Established tunnels keep working on the last netmap when the controller is down. This availability property does not authorize expired keys or bypass already known policy restrictions. The precise stale-state and expiry contract remains SG-01.
+Established tunnels keep working on the last netmap when the controller is down only within the offline lease and key-expiry bounds of ADR-045. This availability property does not authorize expired keys or bypass already known policy restrictions. Persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01.
 
 ## Failure-domain diagram
 
@@ -30,25 +30,27 @@ Loss of the control path is distinct from loss of the data path.
 | Failure | Specified effect or boundary | Unresolved contract |
 |---|---|---|
 | Controller process restarts | Established tunnels must not drop solely because of restart | Reconnect scheduling and netmap reconciliation: SG-01 |
-| Controller host or database unavailable | Existing tunnels use the last netmap; enrollment and fresh coordination cannot be assumed available | Cached-state lifetime and admission behavior: SG-01 |
+| Controller host or database unavailable | Existing tunnels use the last netmap within the ADR-045 lease and key-expiry bounds; enrollment and fresh coordination cannot be assumed available | Persisted-cache format and integrity protection, revocation-convergence evidence: SG-01 |
 | Agent loses controller connectivity | Reconnect with backoff; retain separation from data-path state | Backoff values, jitter, and retry budget: SG-01 |
 | Home relay fails | A working direct path can continue | Alternate-relay selection and recovery bound: PG-11 and SG-01 |
 | Direct path fails | Relay is the Phase 2 fallback path | Detection and switch timing: SG-01 |
 | All usable paths fail | Connection fails closed | Diagnostic mapping and retry behavior: SG-01 |
 | Node changes networks or public endpoint | Phase 2 roaming must recover a usable authorized path | Recovery target and candidate invalidation: SG-01 |
 | Control-plane partition | Nodes may hold different last-known membership or policy | Revocation and stale-state exposure: SG-01 |
-| Clock skew | Affects key, token, certificate, and challenge validity decisions | Trusted time, tolerance, and unsafe-clock handling: SG-01 |
+| Clock skew | Node-key use stops at controller-issued UTC `not_after` minus 5 min (`initial value`); use monotonic time within a process and fail closed after an unsafe backward clock on restart (ADR-045) | Persisted-cache format and integrity protection: SG-01; other credential clocks are not settled by ADR-045 |
 | DNS upstream or resolver fails | No authorization broadening | Host restoration and cache behavior: PG-17 |
 
 ## Controller outage and cached state
 
-The agent's last netmap supports established tunnels during controller outage. A controller restart must not require every existing WireGuard tunnel to be recreated.
+The agent's last authenticated full snapshot grants at most 24 h (`initial value`) of offline use, further bounded by node-key expiry (ADR-045). The lease runs from that snapshot, not from the start of the outage. When the lease ends, the agent closes the overlay packet gate. Within those bounds, a controller restart must not require every existing WireGuard tunnel to be recreated (ADR-045).
 
 No new policy, membership, candidate, or relay-map update can be assumed to arrive during an outage. Agents cannot claim knowledge of changes they have not received.
 
-In particular, offline peers may not learn a remote administrative removal immediately. Revocation convergence, local expiry enforcement, and the maximum useful lifetime of cached state need an explicit security contract before implementation.
+In particular, offline peers may not learn a remote administrative removal immediately. A revoked node may retain its last policy only within the ADR-045 lease and key-expiry bounds; revocation-convergence evidence remains open under SG-01.
 
-Whether the last netmap survives an agent process restart is unspecified. Persistence, integrity checking, and startup behavior for cached state remain SG-01.
+The controller-issued UTC `not_after` is authoritative for node-key expiry. The agent stops key use at `not_after` minus 5 min (`initial value`); a fast clock may expire a key early but must not extend its use. Within one process lifetime the agent measures the remaining lifetime with monotonic time (ADR-045).
+
+The agent may persist the cache for restart only when its remaining lifetime can be checked safely. After restart, a wall clock earlier than the last persisted observation by more than the 5 min margin (`initial value`) keeps the agent fail-closed until it obtains authenticated time or state (ADR-045). The persisted-cache format and integrity protection remain open under SG-01; this decision does not establish a working restart cache.
 
 ## Relay loss and path changes
 
@@ -70,9 +72,9 @@ The [netmap contract](../PROTOCOL/01-NETMAP.md) owns deltas and sequence numbers
 
 Policy visibility, packet filtering, assigned addresses, and approved routes are related state. Application ordering and interruption recovery must be specified so partial updates cannot create broader access. The exact atomicity mechanism remains SG-01.
 
-For P1 and P2, only audited administrator grants between two named nodes permit ICMP/ICMPv6 echo; each initiation direction must be granted explicitly, and membership or tags never create a grant. Application traffic waits for P3 (ADR-029). For an A-to-B grant, both endpoints learn only the other's identity, node public key, and tunnel addresses; B cannot initiate toward A, and unrelated nodes remain invisible (ADR-029). Return-traffic semantics and ICMP/ICMPv6 details remain open in SG-13.
+For P1 and P2, only audited administrator grants between two named nodes permit ICMP/ICMPv6 echo; each initiation direction must be granted explicitly, and membership or tags never create a grant. Application traffic waits for P3 (ADR-029). For an A-to-B grant, both endpoints learn only the other's identity, node public key, and tunnel addresses; B cannot initiate toward A, and unrelated nodes remain invisible (ADR-029). ADR-043 limits P1 to Echo Request initiation and matched replies, with no ICMP error classes; live-request state bounds and timeout, and fragment-handling details, remain open under SG-13.
 
-The receiving agent always enforces the policy it is required to apply. A network error must not disable packet filtering, widen AllowedIPs, or admit unauthenticated peer data. Policy-view updates use the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields, restart recovery, and enforcement-hook details remain open under SG-16 and PG-14. Offline expiry, revocation convergence, cached-state validity, and atomic application remain open under SG-01.
+The receiving agent always enforces the policy it is required to apply. A network error must not disable packet filtering, widen AllowedIPs, or admit unauthenticated peer data. Policy-view updates use the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields, restart recovery, and enforcement-hook details remain open under SG-16 and PG-14. ADR-045 settles offline lifetime and conservative node-key expiry; persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01.
 
 ## Recovery and operational boundaries
 
@@ -84,7 +86,7 @@ The receiving agent always enforces the policy it is required to apply. A networ
 | Capacity and latency | Measured against labelled targets, not assumed from architecture | Q-02; [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md) |
 | Incident diagnosis | Separate control, relay, direct-path, DNS, and authorization failures | [Observability](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) |
 
-This document assigns no numeric recovery time, outage tolerance, retry interval, or availability percentage. Roaming and path-setup targets must be labelled and reconciled with [non-functional requirements](../PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md).
+The ADR-045 offline lease and clock margin are `initial value`, not measured outage or recovery guarantees. This document assigns no numeric recovery time, retry interval, or availability percentage. Roaming and path-setup targets must be labelled and reconciled with [non-functional requirements](../PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md).
 
 ## Verification obligations
 
@@ -101,4 +103,4 @@ Use the [NAT lab](../TESTING/01-NAT-LAB.md) for controlled NAT and path failures
 
 ## Plan gap
 
-Open security gap SG-01 in the [backlog](../../TASKS/BACKLOG.md): resolve offline expiry versus tunnel continuity, revocation convergence, cached-state persistence/lifetime, clock skew, atomic netmap application, backoff, path-switch thresholds, and roaming targets. Until resolved, these are specification gaps and cannot be advertised as guarantees.
+ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock restart behavior. Persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01 in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff, path-switch thresholds and roaming targets are not settled by ADR-045. Until resolved, remaining specification gaps cannot be advertised as guarantees.

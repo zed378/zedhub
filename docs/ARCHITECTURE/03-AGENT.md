@@ -74,10 +74,10 @@ Failed secure setup fails closed; path selection never grants membership or pack
 
 ## Packet and DNS responsibilities
 
-The receiving agent checks every packet against its compiled inbound filter.
+The receiving agent checks every packet against its compiled inbound filter. On Linux, the filter runs after decryption in an agent-owned `inet` nftables table on the managed tunnel interface's input and forward paths (ADR-042). The same policy semantics apply to wireguard-go TUN and kernel WireGuard; direct and relayed packets converge on this filter. Policy updates are atomic, and the drop gate remains closed until the ADR-029 deny-barrier installation sequence verifies. The agent manages only its own table and never modifies other nftables tables.
 Peer AllowedIPs are exactly the peer's assigned addresses plus approved routes.
 P3 introduces the full ACL compiler/filter evidence; P1 must already test peer source-address spoofing (AB-03).
-The kernel and userspace paths must preserve the same security invariants; their integration gap is PG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
+The kernel and userspace paths must preserve the same security invariants; remaining integration details are tracked under PG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
 
 The agent provides a local resolver for `<node>.<network>.<base-domain>`.
 The default base domain is `zh.internal` (initial value); the base domain is configurable.
@@ -93,7 +93,7 @@ Resolver installation, failure, and restoration behavior follows the [DNS specif
 | `zedhub ping <peer>` | Diagnose connectivity to an authorized peer | Does not bypass policy |
 | `zedhub netcheck` | Diagnose NAT and relay reachability | No unrestricted third-party probe service |
 
-The socket is accessible only to root/Administrators and an explicitly configured operator group.
+On Linux, the local control socket is `/run/zedhub/agent.sock` in a root-owned, non-root-writable `/run/zedhub` directory. The socket is `root:<operator-group>` mode `0660` when an operator group is explicitly configured, otherwise `root:root` mode `0600`. The daemon also checks Linux peer credentials and group membership, accepts root, and exposes only documented control operations (ADR-044). The socket is accessible only to root/Administrators and an explicitly configured operator group.
 The CLI cannot bypass the daemon's caller checks.
 Logs, errors, metrics, and test output must omit private keys, pre-auth keys, API tokens, cookies, passwords, and TOTP secrets.
 Diagnostic output must respect peer visibility minimization.
@@ -111,7 +111,7 @@ The [test strategy](../TESTING/00-TEST-STRATEGY.md) and [NAT lab](../TESTING/01-
 | Gap | Required resolution before affected implementation |
 |---|---|
 | SG-01 | Define cached-netmap persistence and validity, restart behavior during controller outage, key-expiry enforcement without coordination, clock-skew handling, and revocation propagation bounds. Keep established-tunnel continuity without granting indefinite stale authorization. |
-| SG-06 | Define platform socket/named transport and access-control mapping, operator-group configuration, privileged operation boundaries, local key storage integration, and interface/route/DNS restoration on down, crash, or uninstall. |
+| SG-06 | ADR-044 settles the Linux socket path, directory ownership, socket modes, peer-credential check, group membership check, and documented operation boundary. Still open: stale-socket and symlink-safe creation, AB evidence for unauthorized local callers, other platform transports, local key-storage integration, and interface/route/DNS restoration on down, crash, or uninstall. |
 
 Both gaps are tracked in the [backlog](../../TASKS/BACKLOG.md).
 Neither a new timeout value nor a platform privilege mechanism is selected here.

@@ -1,6 +1,6 @@
 # 00 — Control Protocol
 
-**Status:** Specified — needs owner decision; baseline 2026-12-02.
+**Status:** Specified — baseline 2026-12-02; ADR-048, ADR-049 and ADR-050 accepted (specification).
 
 This document defines the outbound agent-to-controller control contract: gRPC over TLS, machine-key authentication, enrollment, and a long-lived netmap subscription. It specifies required behavior rather than an implemented protobuf schema. ADR-005 and ADR-006 in [the decision register](../../MEMORY/DECISIONS.md) govern transport and key roles; unresolved wire details remain plan gaps.
 
@@ -31,21 +31,21 @@ The reference deployment places the controller behind Cloudflare Tunnel on HTTPS
 
 TLS server authentication and machine-key authentication serve separate purposes.
 A successful TLS connection alone does not authorize a node.
-Using port 443 does not guarantee that every proxy permits gRPC.
-Proxy compatibility requires explicit tests.
+Using port 443 does not guarantee that every proxy permits gRPC. The agent supports direct outbound TLS 1.3 and an explicitly configured HTTP CONNECT proxy for control and relay TCP connections. After CONNECT, it validates the configured server identity and end-to-end TLS 1.3; TLS-inspection certificates are rejected. Proxy authentication is explicit and securely supplied. A proxy failure closes the connection without a weaker or unauthenticated fallback (ADR-050). The proxy configuration format remains PG-11.
 
-Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), Cloudflare is an accepted trusted control-plane edge and trusted web origin for the ADR-021 deployment. It terminates TLS and can read and alter control messages, public keys, netmaps, enrollment pre-auth keys, console passwords, TOTP submissions, session cookies and SPA delivery. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel. The origin path from cloudflared to the controller must be authenticated and encrypted; the exact origin authentication method remains open in SG-17. HttpOnly cookies, TOTP, CSRF tokens and redaction do not protect against the TLS terminator. Machine signatures still prove possession but do not make a malicious edge harmless. Operators who cannot accept this boundary must run the controller on its own public address. Enrollment, replay, redaction and long-lived gRPC streams through the tunnel still require SG-17 evidence.
+Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), Cloudflare is an accepted trusted control-plane edge and trusted web origin for the ADR-021 deployment. It terminates TLS and can read and alter control messages, public keys, netmaps, enrollment pre-auth keys, console passwords, TOTP submissions, session cookies and SPA delivery. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel. Under ADR-049, cloudflared validates the origin certificate, the controller requires a dedicated cloudflared client certificate, and the origin listener accepts only the tunnel host or network. The controller trusts Cloudflare's client-address header for per-source admission limits only when the tunnel path is mandatory and Cloudflare overwrites caller-supplied copies; otherwise machine-identity and global limits apply. HttpOnly cookies, TOTP, CSRF tokens and redaction do not protect against the TLS terminator. Machine signatures still prove possession but do not make a malicious edge harmless. Operators who cannot accept this boundary must run the controller on its own public address. Enrollment, replay, redaction and long-lived gRPC streams through the tunnel still require evidence under SG-17.
 
 ## Logical RPC catalog
 
 These are responsibilities, not accepted protobuf service or method names.
-Exact names, messages, field numbers, and authenticated-session representation are PG-08.
+Exact names, messages and field numbers remain PG-08; the session lifecycle and authentication operations below follow ADR-048.
 
 | Logical operation | Caller state | Contract |
 |---|---|---|
-| Obtain challenge | New or reconnecting agent | Return a fresh challenge with bounded validity and request context |
+| Version hello | New connection | Exchange supported major/minor ranges and select the highest common minor within a common major; fail explicitly when no major overlaps |
+| Obtain challenge | New or reconnecting agent | Return a fresh challenge with bounded validity, selected version and request context |
 | Prove machine identity | Agent holding the machine private key | Verify the signature and consume the challenge without accepting replay |
-| Enroll node | Agent proving machine identity | P1 uses ADR-032 atomic pre-auth redemption and identity-bound retry; rejects tags and networks requiring approval; interactive login and manual approval remain P3 |
+| Enroll node (`ENROLL`) | Unknown agent proving machine identity | Bind the requested network and operation into the challenge; after valid proof redeem the pre-auth key with ADR-032's atomic identity-bound transaction; do not disclose whether the machine is known in the challenge response |
 | Publish node state | Authenticated node | Accept only that node's authorized public-key and endpoint updates |
 | Subscribe to netmap | Authenticated node | Stream only the requesting node's network view and policy |
 | Publish candidates | Authenticated node | Accept bounded candidate updates for NAT traversal |
@@ -62,6 +62,7 @@ Having a known machine public key does not by itself reactivate membership.
 | zedhubd |                              | controller |
 +----+-----+                              +------+-----+
      | outbound TLS 1.3; validate server         |
+     | version hello; select compatible version  |
      |----------------------------------------->|
      | request machine-key challenge            |
      |----------------------------------------->|
@@ -82,7 +83,7 @@ Enrollment is required before an unknown machine becomes a network member.
 For an existing node, identity proof is followed by current membership checks.
 Reconnects must not reuse a consumed authentication challenge.
 
-Under ADR-040, the single controller admits challenge attempts into a volatile bounded ledger, and the first well-formed proof submission atomically consumes its attempt before signature verification, including when verification fails. Only a valid proof followed by current membership checks may lead to authorized operations; proof-to-session issuance and enrollment handoff remain PG-08. A controller restart discards pending attempts, so agents retry with a fresh challenge (ADR-040).
+Under ADR-040, the single controller admits challenge attempts into a volatile bounded ledger, and the first well-formed proof submission atomically consumes its attempt before signature verification, including when verification fails. Only a valid proof followed by current membership checks may lead to authorized operations. For `ENROLL`, the enrollment RPC redeems the pre-auth key before an authenticated node session is issued. A controller restart discards pending attempts, so agents retry with a fresh challenge (ADR-040).
 
 ## Challenge security
 
@@ -93,13 +94,13 @@ Under ADR-034, sign a canonical, domain-separated application transcript bound t
 
 Under [ADR-040](../../MEMORY/DECISIONS.md#adr-040--volatile-machine-key-challenge-attempt-ledger), the single controller (ADR-024) keeps challenge attempts in a volatile bounded in-memory ledger; no database write is required per challenge. Each attempt has a 32-byte CSPRNG nonce (`initial value`) and an independent 128-bit random attempt identifier (`initial value`). Acceptance requires an age of less than 60 seconds (`initial value`), measured by the controller's monotonic clock.
 
-The signed transcript binds the protocol/domain identifier, controller identity, boot epoch, attempt identifier, nonce, machine public key, intended operation and enrollment/network context (ADR-040, ADR-034). Exact fields, canonical bytes, the literal domain separator and the unknown-machine enrollment representation remain PG-08; these required bindings do not approve an ad hoc wire encoding.
+The signed transcript uses a versioned fixed binary layout (ADR-048). It begins with the domain prefix `zedhub.control.v1/machine-challenge/v1`, followed by fixed-width nonce, attempt identifier, machine public key and boot epoch fields, then length-prefixed controller instance identity and canonical network/enrollment context fields, and the operation enum in fixed order. Invalid lengths and unknown operations are rejected. The transcript binds the selected protocol version, controller identity, boot epoch, attempt identifier, nonce, machine public key, intended operation and enrollment/network context (ADR-040, ADR-048). The exact byte table, operation enum values and golden vectors remain PG-08.
 
 The first well-formed submission atomically consumes the attempt even when its signature fails; concurrent or later submissions cannot reuse it (ADR-040). Pending attempts are discarded on controller restart, and agents retry with a fresh challenge (ADR-040).
 
 Outstanding-attempt limits are 4 per machine identity (`initial value`), 32 per trustworthy source address (`initial value`) and 4096 globally (`initial value`); issuance at capacity is rejected without evicting live records (ADR-040). Source address is an admission heuristic only, never an authenticated identity. Behind Cloudflare, trustworthy source metadata depends on SG-17; without it, only machine and global caps apply (ADR-040). Arbitrary forwarded headers and cloudflared's socket address must not be assumed to identify the agent.
 
-Proof-to-session issuance, enrollment handoff, subsequent RPC binding and session lifecycle remain PG-08. CPU and any remaining timeout budgets remain SG-03; attempt-count caps alone do not bound verification CPU. AB-02 evidence remains outstanding under SG-02 (ADR-040).
+After proof and membership checks, the attempt identifier becomes the session identifier and is bound server-side to the TLS/gRPC connection, machine identity, node and network. It is valid only while that connection lives; reconnect requires a fresh challenge. Disabling or removing a node ends its streams immediately, and a controller restart invalidates connection sessions (ADR-048). CPU and any remaining timeout budgets remain SG-03; attempt-count caps alone do not bound verification CPU. AB-02 evidence remains outstanding under SG-02 (ADR-040).
 
 Authentication failures must avoid disclosing credential material.
 Pre-auth keys are enrollment credentials, not machine keys.
@@ -133,11 +134,12 @@ See [failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md).
 ## Versioning and parser bounds
 
 Control schemas belong in the planned proto directory.
+Before authentication, an explicit hello exchanges supported major and minor ranges. The highest common minor within a common major is selected; no common major fails explicitly. The selected version is bound into the challenge transcript and session. Within a major, only additive compatible changes are allowed; authentication or transcript changes require a new major (ADR-048).
 Protocol changes are versioned and backward compatible within a major version.
 The contract gate runs protobuf lint and buf breaking.
 Removed field identifiers must not be reused.
 Incompatible versions fail explicitly instead of falling back to unauthenticated behavior.
-Version negotiation and support windows are PG-08.
+Support windows and exact hello message fields remain PG-08.
 
 Every message parser has a size limit and a fuzz target.
 Limits cover decoded collections as well as transport message sizes.
@@ -164,9 +166,9 @@ Fuzzing is required when a parser is introduced, even though Phase 5 also consol
 
 | Reference | Required resolution |
 |---|---|
-| PG-08 | Protobuf services; exact canonical transcript fields/bytes, literal domain separator and unknown-machine enrollment representation under ADR-034/ADR-040; proof-to-session issuance, subsequent RPC binding, session lifecycle, enrollment handoff, rotation contract and version negotiation remain open |
+| PG-08 | Protobuf services; exact transcript byte table, operation enum values and golden vectors; key-rotation contract and support windows remain open. ADR-048 settles the domain prefix, fixed binary layout, `ENROLL` representation, connection-scoped sessions and explicit version selection |
 | SG-02 | ADR-040 settles the volatile bounded ledger, nonce and attempt-identifier construction, monotonic lifetime, atomic first-submission consumption, capacity refusal and pending-attempt discard on restart; AB-02 evidence remains open, with exact transcript bytes in PG-08, CPU and remaining timeout budgets in SG-03, and trustworthy source metadata in SG-17 |
-| SG-17 | ADR-034 trust direction decided; origin authentication method, trustworthy source metadata for ADR-040 per-source admission and tunnel enrollment/replay/redaction/long-lived-stream tests still open |
+| SG-17 | ADR-034 trust direction and ADR-049 origin mTLS/listener/header trust rule decided; certificate issuance and rotation, exact header verification and tunnel enrollment/replay/redaction/long-lived-stream tests remain open |
 | PG-09 | Snapshot/delta delivery and durable commit-to-stream ordering |
 | SG-01 | Cached authorization, key expiry, revocation, and clock skew during outages |
 | SG-03 | Parser, subscription, deadline, reconnect, and resource budgets |

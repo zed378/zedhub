@@ -31,7 +31,10 @@ Relay TLS protects the relay transport in addition to WireGuard's endpoint encry
                                         permitted local/routed IP delivery
 ```
 
-The diagram states required security ordering, not an approved kernel hook implementation.
+The receiving filter runs after decryption in an agent-owned `inet` nftables table, on the managed tunnel interface's input and forward paths (ADR-042).
+The same policy semantics apply to wireguard-go TUN and Linux kernel WireGuard; direct and relayed traffic converges on that filter.
+Policy updates are atomic, and the drop gate stays closed until the ADR-029 deny-barrier installation sequence verifies.
+The agent manages only its own table and never modifies other nftables tables.
 Every accepted packet must pass peer source binding and receiving policy before delivery.
 No error or performance mode permits plaintext or unauthenticated fallback (AB-10).
 
@@ -72,9 +75,9 @@ Policy must work identically over direct and relay paths.
 
 For P1 and P2, overlay traffic is limited to ICMP/ICMPv6 echo between two named nodes under an audited administrator grant; each initiation direction requires an explicit grant, and membership or tags do not create grants (ADR-029). Application traffic waits for P3.
 
-For an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses. B gains no reverse-initiation permission, and unrelated nodes remain invisible (ADR-029). There is no implied full-mesh peer list or implied allow-all return path. Return-traffic semantics (SG-13) and the P3 test matrix (SG-14) remain open.
+For an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses. B gains no reverse-initiation permission, and unrelated nodes remain invisible (ADR-029). There is no implied full-mesh peer list or implied allow-all return path. A directional P1/P2 grant permits only Echo Request initiation (ICMPv4 type 8 code 0; ICMPv6 type 128 code 0). An Echo Reply (ICMPv4 type 0 code 0; ICMPv6 type 129 code 0) is permitted only when it reverses a live request recorded by the initiating agent, matching network and policy revision, node identities, tunnel source and destination, address family, identifier, and sequence. A reply is not reverse initiation. No ICMP error classes pass in P1 (ADR-043). SG-13 still tracks live-request state bounds and timeout, and fragment handling; SG-14 still tracks the P3 test matrix.
 
-Policy-view installation uses the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify it, then reopen the gate. A failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields, restart recovery, and the enforcement hook remain open under SG-16, PG-09 and PG-14.
+Policy-view installation uses the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify it, then reopen the gate. A failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields and restart recovery remain open under SG-16 and PG-09. PG-14 still tracks exact rule layout, fail-closed behavior when nftables is unavailable, MTU behavior, bounded queues, and AB-10/AB-11/AB-12 evidence.
 AB-11 and AB-12 verify compilation correctness and peer-list isolation.
 
 ## Transport choice and continuity
@@ -108,10 +111,10 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 
 | Gap | Required resolution |
 |---|---|
-| SG-13 | Exact ICMP/ICMPv6 classes and error handling, return-traffic semantics, fragments, non-port protocols, and IPv6 control traffic remain open. |
+| SG-13 | ADR-043 settles P1/P2 Echo Request initiation, matched Echo Reply behavior, and denial of ICMP error classes. Still open: live-request state bounds and timeout, fragment handling; non-port protocols and IPv6 control traffic beyond the settled echo classes remain open. |
 | SG-14 | The P3 test matrix remains open; ADR-029 settles the P1/P2 grant direction and minimal reciprocal peer view. |
 | SG-16 | ADR-029 settles deny-barrier order and higher-revision rollback; wire revision fields, restart recovery, and implementation details remain open. |
-| PG-14 | Specify how wireguard-go and Linux kernel WireGuard share direct/relay transport and enforce inbound packet policy. Define packet interception/delivery, source-binding/filter hooks, MTU behavior, and bounded queues without routing plaintext through infrastructure; the enforcement hook for the deny barrier remains open. |
+| PG-14 | ADR-042 settles the agent-owned `inet` nftables receiving filter on the managed tunnel interface's input and forward paths, common semantics for wireguard-go and kernel WireGuard, atomic updates, and a closed drop gate until deny-barrier verification; the agent never modifies other tables. Still open: exact rule layout, fail-closed behavior without nftables, MTU behavior, bounded queues, and AB-10/AB-11/AB-12 evidence. |
 
 Both gaps are tracked in the [backlog](../../TASKS/BACKLOG.md) and must be closed in the affected feature specifications.
 The [test strategy](../TESTING/00-TEST-STRATEGY.md) must cover whichever host mechanisms are selected.

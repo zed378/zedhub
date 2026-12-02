@@ -33,12 +33,12 @@ set +e
 missing_output=$(cd "$setup_root" && bash scripts/setup.sh --verify 2>&1)
 missing_status=$?
 set -e
-record setup_missing_pinned_tool "$missing_status" "$missing_output" 'Missing pinned tool: golangci-lint@v2.6.2'
+record setup_missing_pinned_tool "$missing_status" "$missing_output" 'Missing pinned tool: golangci-lint@'
 
 # Version mismatch case: fake only `go version -m` for the isolated setup tree.
 cat > "$tmp_root/fakebin/go" <<'EOF'
 #!/usr/bin/env bash
-if [[ $1 == env && $2 == GOVERSION ]]; then echo go1.26.9; exit 0; fi
+if [[ $1 == env && $2 == GOVERSION ]]; then awk '$1 == "go" {print "go" $2}' go.mod; exit 0; fi
 if [[ $1 == version && $2 == -m ]]; then echo 'mod example.invalid/wrong v0.0.0'; exit 0; fi
 exit 2
 EOF

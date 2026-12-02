@@ -924,3 +924,20 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 **Alternatives considered** — Keep the custom verifier for production (no dependency, but hand-written cryptographic parsing on the updater path needs deep security review); keep it only as a test harness and decide at P5-08.
 
 **Consequences** — Adds a sizeable dependency tree that govulncheck, the SBOM and the provenance review must cover. Still open: pinned sigstore-go version, trust-root snapshot format and rotation, the literal issuer and subject (SG-09), and evidence from a real bundle.
+
+## ADR-053 — Go toolchain 1.27.4 and analyzer pins for it
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | P0-01, P0-02, P0-09 (ADR-052) |
+| Decision maker | Product owner |
+
+**Context** — sigstore-go v1.4.0 and later (ADR-052) require Go 1.27. The project was pinned to go1.26.9. The newest sigstore-go for Go 1.26 was v1.3.0.
+
+**Decision** — Pin `go 1.27.4` in `go.mod` and install Go 1.27.4 on the Windows development host and the lab VM (`/usr/local/go`). Use sigstore-go v1.4.1. The analyzers pinned in `scripts/setup.sh` that cannot read Go 1.27 export data move to golangci-lint v2.15.0, staticcheck v0.8.2 and gosec v2.30.0. govulncheck moves from v1.1.4 to v1.8.0: v1.1.4 is built with golang.org/x/tools v0.29.0, whose SSA builder panics (`unexpected expr: *ast.KeyValueExpr`) on this module under Go 1.27.4. buf v1.47.2 and gitleaks v8.28.0 are unchanged.
+
+**Alternatives considered** — Stay on Go 1.26 with sigstore-go v1.3.0.
+
+**Consequences** — Reproducible-build comparisons before and after this change are not comparable. The lab VM keeps Ubuntu's packaged Go at `/usr/bin/go`; lab runs put `/usr/local/go/bin` first on `PATH`.

@@ -2,13 +2,13 @@
 
 **Status:** Foundation entry points exist; runtime capabilities remain phase-gated
 
-This document describes the local development entry points and safe test environment for Zedhub as of 2026-12-02. P0-01 command skeletons and P0-02 Makefile and scripts exist. Runtime overlay capabilities remain phase-gated; passing skeleton checks does not establish runtime overlay coverage. The pinned Go toolchain is `go1.26.9`. Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
+This document describes the local development entry points and safe test environment for Zedhub as of 2026-12-02. P0-01 command skeletons and P0-02 Makefile and scripts exist. Runtime overlay capabilities remain phase-gated; passing skeleton checks does not establish runtime overlay coverage. The pinned Go toolchain is `go1.27.4` (ADR-053). Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
 
 ## Prerequisites and open decisions
 
 | Prerequisite | Requirement or unresolved choice |
 |---|---|
-| Go | `go1.26.9`, pinned by `go.mod`. |
+| Go | `go1.27.4`, pinned by `go.mod` (ADR-053). |
 | Contract tools | Protobuf generation, lint, and breaking checks, including `buf breaking`. |
 | Static analysis | Lint, vet, staticcheck, gosec, govulncheck. |
 | NAT lab host | Linux with network namespaces and nftables; controlled privilege for lab setup. |

@@ -16,7 +16,7 @@ A self-hosted mesh VPN. Devices behind NAT, CGNAT, home routers, or mobile hotsp
 
 ## The rendezvous point
 
-Member devices need no public IP. The controller and at least one relay do need to be reachable from every device, because that is where devices find each other. The expected deployment is one small VPS with a public address that runs both. A host reached through an existing port-forward or reverse tunnel also works. Where your controller runs is open question [Q-01](TASKS/BACKLOG.md).
+Member devices need no public IP. The controller and at least one relay do need to be reachable from every device, because that is where devices find each other. The reference deployment (ADR-021) puts the controller behind a Cloudflare Tunnel, so its host has no open inbound port, and runs the relay with STUN on its own small VPS, because STUN must see real UDP source addresses. A controller with its own public address also works; Zerohub does not depend on Cloudflare.
 
 ```text
        laptop (home NAT)                      server (office, CGNAT)
@@ -91,16 +91,16 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | P2 NAT traversal and relay | STUN, hole punching, relay over UDP and TCP/TLS, path upgrade, roaming, `netcheck` |
 | P3 Policy, identity, DNS | Local accounts with TOTP, optional OIDC, admin roles, ACL policy, key expiry, internal DNS, audit API |
 | P4 Console, routing, platforms | Web console, API tokens, subnet routers, exit nodes, Windows and macOS agents, packages |
-| P5 Hardening and release | Backup and restore, optional PostgreSQL and HA, network lock, fuzzing, external review, 1.0 |
+| P5 Hardening and release | Backup and restore, network lock, fuzzing, external review, 1.0 (no HA controller for 1.0, ADR-024) |
 
 A phase starts only after the previous one meets its exit criteria ([`docs/PLAN/05-IMPLEMENTATION-ROADMAP.md`](docs/PLAN/05-IMPLEMENTATION-ROADMAP.md)).
 
 ## Where to start
 
 1. [`docs/PLAN/00-PROJECT-CONTEXT.md`](docs/PLAN/00-PROJECT-CONTEXT.md) and [`docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md`](docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md) for the design.
-2. [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for what is in scope now, and [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md) for the 13 owner questions that still need answers.
+2. [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for what is in scope now, and [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md) for the remaining open questions and gaps.
 3. [`AGENTS.md`](AGENTS.md) before changing anything.
 
 ## License
 
-Not chosen yet ([Q-08](TASKS/BACKLOG.md)).
+Apache-2.0 ([ADR-022](MEMORY/DECISIONS.md)). The `LICENSE` file is added before the first public release.

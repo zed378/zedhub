@@ -13,8 +13,8 @@ All engineering, design, and security work is already written in **`docs/`** (ma
 ## Current state
 
 - **No code exists yet.** Check `cmd/`, `internal/`, `proto/` before assuming otherwise. Until code exists, the active phase is **Phase 0, Foundation** ([`TASKS/PROGRESS.md`](TASKS/PROGRESS.md)).
-- Three ADRs are still **Proposed**: ADR-004 (SQLite default, PostgreSQL for HA), ADR-018 (SvelteKit console), ADR-019 (network lock). Do not treat them as accepted.
-- Thirteen owner questions (Q-01 to Q-13), 29 plan gaps (PG-01 to PG-29), and 16 security gaps (SG-01 to SG-16) are open in [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md). [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) shows which cards wait on which entry.
+- One ADR is still **Proposed**: ADR-019 (network lock). Do not treat it as accepted. Owner decisions of 2026-12-02 are ADR-021 to ADR-026: controller behind Cloudflare Tunnel with the relay on its own VPS, Apache-2.0, cosign keyless signing, no HA for 1.0, **no CI for now** (record local `make` evidence instead and never claim CI results), and the accepted RBAC table and REST conventions.
+- Owner questions Q-01 to Q-13 are answered except the issue tracker part of Q-12. Plan gaps (PG-nn) and security gaps (SG-nn, including SG-17 on the Cloudflare TLS termination) are open in [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md). [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) shows which cards wait on which entry.
 
 ## Setup, build, and test commands
 

@@ -10,12 +10,12 @@ Do not start this phase until [Phase 4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) pa
 
 | Decision or input | Treatment |
 |---|---|
-| Q-04 / ADR-004 | SQLite default and PostgreSQL for HA remain Proposed; confirm storage direction before the conditional backend work. |
-| Q-11 | HA controller implementation is conditional on the owner decision; single-controller recovery still requires evidence. |
+| Q-04 / ADR-004 | Accepted: SQLite default, PostgreSQL only for HA. |
+| Q-11 / ADR-024 | No HA for 1.0: P5-01 and P5-02 are DROPPED; single-controller backup and restore (P5-03) still requires evidence. |
 | ADR-019 | Network lock is Proposed and optional. Obtain an accepted decision and a feature specification before implementation. |
-| Q-02 / Q-03 | Agree scale/performance targets and test topology; relay bandwidth costs remain deployment input. |
-| Q-08 / Q-12 / Q-13 | Resolve release license, hosting/CI/tracker, and signing custody before the affected release steps. |
-| Q-10 | Resolve audit and log retention; proposed durations remain initial values until approved. |
+| Q-02 / Q-03 | Answered: small scale, one unmetered relay. Numeric targets remain PG-05. |
+| Q-08 / Q-12 / Q-13 | Apache-2.0 (ADR-022), no CI for now (ADR-025, revisit before P5-08), cosign keyless (ADR-023). Issue tracker still open. |
+| Q-10 | Answered: audit 1 year, logs 30 days. |
 
 All answers and explicit deferrals belong in the [backlog](BACKLOG.md) and [decision register](../MEMORY/DECISIONS.md). Optional does not mean implemented: record acceptance, deferral, or exclusion and its consequences. Until network lock is implemented and enabled, the controller is fully trusted for membership and a compromised controller can add a rogue node.
 
@@ -27,7 +27,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO — conditional on Q-04 and Q-11 / db, controller |
+| Status / surface | DROPPED — no HA for 1.0 (ADR-024) / db, controller |
 | Depends on | Phase 4 exit gate; recorded storage/HA decisions |
 | Specification required | Yes — data model, migrations, and transaction semantics |
 | References | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [decisions](../MEMORY/DECISIONS.md) |
@@ -39,7 +39,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO — conditional on Q-11 / controller, protocol, db, infra |
+| Status / surface | DROPPED — no HA for 1.0 (ADR-024) / controller, protocol, db, infra |
 | Depends on | P5-01 if PostgreSQL/HA is selected; Q-11 owner answer |
 | Specification required | Yes — shared authority, concurrency, and netmap consistency |
 | References | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [netmap](../docs/PROTOCOL/01-NETMAP.md), [deployment topologies](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) |

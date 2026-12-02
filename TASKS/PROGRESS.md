@@ -4,17 +4,19 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-02: specification baseline only. No code exists and no card has started. The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
 
+> Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-026. P0 exit evidence is recorded local runs, not CI (ADR-025); do not claim CI results.
+
 ## Summary
 
-| Phase | File | Cards | TODO | WIP / REVIEW | DONE | Exit card |
-|---|---|---|---|---|---|---|
-| **P0 Foundation (active)** | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 10 | 0 | 0 | P0-10 |
-| P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 14 | 14 | 0 | 0 | P1-14 |
-| P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | P2-12 |
-| P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | P3-10 |
-| P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | P4-10 |
-| P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 10 | 0 | 0 | P5-10 |
-| **Total** | | **66** | **66** | **0** | **0** | |
+| Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
+|---|---|---|---|---|---|---|---|---|
+| **P0 Foundation (active)** | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 9 | 0 | 1 | 0 | — | P0-10 |
+| P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 14 | 14 | 0 | 0 | 0 | — | P1-14 |
+| P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
+| P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
+| P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
+| P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
+| **Total** | | **66** | **63** | **0** | **1** | **0** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -26,24 +28,24 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P0-02 | Repeatable local developer commands | M | P0-01 | — | TODO |
 | P0-03 | Secret hygiene and safe diagnostic harness | M | P0-02 | — | TODO |
 | P0-04 | Protobuf generation and compatibility checks | M | P0-02 | — | TODO |
-| P0-05 | Cross-platform build matrix | M | P0-01, P0-02 | Q-09 | TODO |
+| P0-05 | Cross-platform build matrix | M | P0-01, P0-02 | — | TODO |
 | P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | PG-24 | TODO |
 | P0-07 | Raw UDP proof and lab evidence | M | P0-06 | PG-24 | TODO |
-| P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Q-12 | TODO |
-| P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | Q-13, SG-09 | TODO |
-| P0-10 | Foundation exit review | S | P0-01 to P0-09 | — | TODO |
+| P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Deferred by owner (ADR-025) | BLOCKED |
+| P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 (signer identity) | TODO |
+| P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | — | TODO |
 
 ## P1 — Core overlay
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | Q-04, PG-12, SG-05 | TODO |
+| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 | TODO |
 | P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | TODO |
 | P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | TODO |
 | P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 (IPAM part) | TODO |
-| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-18, SG-15 | TODO |
-| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, SG-03 | TODO |
-| P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | SG-02 | TODO |
+| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-18, SG-15, SG-17 | TODO |
+| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, SG-03, SG-17 | TODO |
+| P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | SG-02, SG-17 | TODO |
 | P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-16 | TODO |
 | P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, SG-14 | TODO |
 | P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-14 | TODO |
@@ -59,7 +61,7 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P2-01 | STUN discovery and candidate inventory | M | P1-14 | PG-07, PG-13 | TODO |
 | P2-02 | Disco keys and authenticated probe messages | L | P2-01 | PG-10, SG-11 | TODO |
 | P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | PG-13, SG-03 | TODO |
-| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | SG-04, Q-03 | TODO |
+| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | SG-04 | TODO |
 | P2-05 | Relay forwarding over TCP/TLS and UDP | L | P2-04 | PG-11 | TODO |
 | P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | TODO |
 | P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | PG-13 | TODO |
@@ -75,44 +77,44 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 |---|---|---|---|---|---|
 | P3-01 | Local accounts and TOTP | — | P2-12 | SG-07 | TODO |
 | P3-02 | Sessions and CSRF protection | — | P3-01 | SG-07 | TODO |
-| P3-03 | Optional OIDC integration | — | P3-01, P3-02 | Q-05, SG-12 | TODO |
-| P3-04 | Administrative RBAC at every API boundary | — | P3-01, P3-02 | PG-02 | TODO |
+| P3-03 | Optional OIDC integration (not required for P3 exit, Q-05) | — | P3-01, P3-02 | SG-12 | TODO |
+| P3-04 | Administrative RBAC at every API boundary | — | P3-01, P3-02 | — | TODO |
 | P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | TODO |
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | TODO |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | TODO |
 | P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01, SG-15 | TODO |
 | P3-09 | Internal DNS and split DNS | — | P3-06, P3-07, P3-08 | PG-17 | TODO |
-| P3-10 | Audit API and phase acceptance | — | P3-01 to P3-09 | Q-10 | TODO |
+| P3-10 | Audit API and phase acceptance | — | P3-01 to P3-09 | — | TODO |
 
 ## P4 — Console, routing, platforms
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
 | P4-01 | Scoped management API tokens | — | P3-10 | SG-07, SG-15 | TODO |
-| P4-02 | Embedded console foundation | — | P3-10 | Q-07 | TODO |
+| P4-02 | Embedded console foundation | — | P3-10 | PG-26 | TODO |
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — | TODO |
 | P4-04 | Approved subnet routes | — | P3-10 | PG-16 | TODO |
 | P4-05 | Approved exit nodes | — | P4-04 | PG-16 | TODO |
-| P4-06 | Windows agent and local CLI | — | P3-10 | Q-09, PG-15, SG-06, SG-10 | TODO |
-| P4-07 | macOS agent and local CLI | — | P3-10 | Q-09, PG-15, SG-06, SG-10 | TODO |
+| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, SG-06, SG-10 | TODO |
+| P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, SG-06, SG-10 | TODO |
 | P4-08 | Metrics, logs, and alerts | — | P3-10 | PG-23 | TODO |
-| P4-09 | Packages and reference deployment | — | P4-06, P4-07 | Q-08, Q-13, PG-15 | TODO |
+| P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | TODO |
 | P4-10 | Cross-platform E2E and phase handoff | — | P4-01 to P4-09 | — | TODO |
 
 ## P5 — Hardening and release
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P5-01 | PostgreSQL backend and repository parity | — | P4-10 | Q-04, Q-11 | TODO |
-| P5-02 | Conditional HA controller | — | P5-01 | Q-11, PG-20 | TODO |
+| P5-01 | PostgreSQL backend and repository parity | — | P4-10 | — | DROPPED (no HA for 1.0, ADR-024) |
+| P5-02 | Conditional HA controller | — | P5-01 | — | DROPPED (no HA for 1.0, ADR-024) |
 | P5-03 | Backup, restore, and database theft response | — | P4-10 | PG-21, PG-22, SG-05 | TODO |
 | P5-04 | Optional network lock | — | P4-10 | ADR-019 disposition, SG-08 | TODO |
 | P5-05 | Parser fuzzing and protocol hardening campaign | — | P4-10 | PG-19 | TODO |
-| P5-06 | Performance and capacity evidence | — | P4-10 | Q-02, Q-03, PG-05 | TODO |
+| P5-06 | Performance and capacity evidence | — | P4-10 | PG-05 | TODO |
 | P5-07 | External review and security findings closure | — | P4-10, P5-05 | PG-19 | TODO |
-| P5-08 | Reproducible signed releases and update verification | — | P4-10 | Q-08, Q-12, Q-13, PG-06, SG-09 | TODO |
+| P5-08 | Reproducible signed releases and update verification | — | P4-10 | PG-06, SG-09, ADR-025 revisit (CI) | TODO |
 | P5-09 | Operator/user documentation and response exercises | — | P5-03, P5-08 | — | TODO |
-| P5-10 | Acceptance and 1.0 release gate | — | P5-01 to P5-09 | Owner disposition of conditional cards | TODO |
+| P5-10 | Acceptance and 1.0 release gate | — | P5-03 to P5-09 | — | TODO |
 
 ## Updating this board
 

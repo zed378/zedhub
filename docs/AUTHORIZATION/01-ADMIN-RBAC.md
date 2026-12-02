@@ -1,6 +1,6 @@
 # 01 — Admin RBAC
 
-**Status:** Specified — proposed default grants, needs owner confirmation (PG-02). Baseline: 2026-12-02.
+**Status:** Specified — grants accepted by the product owner on 2026-12-02 (ADR-026).
 
 This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the permission contract that still needs approval. It applies equally to REST callers, the embedded console and controller administration commands. It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -13,7 +13,7 @@ This document specifies the boundary between management authentication and manag
 5. Network boundaries apply to resource lookup, mutation and returned collections.
 6. Authentication alone grants no administrative operation.
 
-The baseline names four roles: owner, network-admin, network-auditor and member. The grants below are the **proposed default** for PG-02. They are what implementation builds against unless the product owner changes them; any change goes through PG-02 and updates this table, the [route catalog](../API/01-MANAGEMENT-API.md), and the tests together.
+The baseline names four roles: owner, network-admin, network-auditor and member. The grants below were accepted by the product owner on 2026-12-02 (ADR-026). Any change needs a new ADR and updates this table, the [route catalog](../API/01-MANAGEMENT-API.md), and the tests together.
 
 ## Role catalog
 
@@ -28,7 +28,7 @@ A user may hold several bindings (for example network-admin in one network and m
 
 See [Identity and Sessions](00-IDENTITY-AND-SESSIONS.md) for authentication and [Management API](../API/01-MANAGEMENT-API.md) for the routes that check each permission.
 
-## Permission table (proposed default, PG-02)
+## Permission table (accepted, ADR-026)
 
 `Yes` means allowed within the role's scope. `Own` means only for resources the caller owns (their own nodes, their own tokens). `No` means denied. Everything not listed is denied.
 
@@ -71,7 +71,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
 - **Break-glass.** `zerohub-controller admin` commands on the controller host act as owner, need host root access, and write audit events with the actor recorded as the host command.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
-These defaults close the "operation grants", "delegation", "owner lifecycle", "self-service", and "multiple bindings" questions of PG-02 once the product owner confirms them. Visibility of sensitive account fields stays part of SG-07.
+These rules closed PG-02. Visibility of sensitive account fields stays part of SG-07.
 
 ## Authorization at the point of use
 

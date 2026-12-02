@@ -101,6 +101,11 @@ These entries from the [backlog](../../TASKS/BACKLOG.md) must be closed before t
 | PG-16 | Define transit ACL semantics, approved route overlap/selection, exit-node consent and DNS/route rollback across supported hosts. An approved exit is a decryption endpoint, unlike a relay. | P4 routing; P3 DNS host integration |
 | PG-19 | Define the phase-specific parser fuzzing evidence and how P5 expands it, plus the approved critical/high finding classification used by the release gate. | Parser feature readiness; P5 review |
 
+## Owner decisions after the baseline (2026-12-02)
+
+- **No CI for now (ADR-025).** Where an exit criterion says "CI green", the evidence until CI exists is a recorded local run of `make check`, `make test` and, where required, `make test-lab`, naming host, toolchain and commit. P0-08 is deferred. CI is revisited before P5-08.
+- **No HA for 1.0 (ADR-024).** The P5 PostgreSQL and HA cards are dropped; P5 delivers tested backup and restore.
+
 ## Gate review procedure
 
 1. Review the phase cards and their linked feature specifications against the fixed scope and ADR statuses.

@@ -92,7 +92,7 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 | Field | Value |
 |---|---|
 | Date | 2026-12-02 |
-| Status | Proposed |
+| Status | Accepted (2026-12-02, owner answer to Q-04) |
 | Task | (baseline) |
 | Decision maker | Product owner |
 
@@ -330,7 +330,7 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 | Field | Value |
 |---|---|
 | Date | 2026-12-02 |
-| Status | Proposed |
+| Status | Accepted (2026-12-02, owner answer to Q-07) |
 | Task | (baseline) |
 | Decision maker | Product owner |
 
@@ -364,7 +364,7 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 | Field | Value |
 |---|---|
 | Date | 2026-12-02 |
-| Status | Accepted (specification) |
+| Status | Accepted (specification); the license question is decided by ADR-022 |
 | Task | (baseline) |
 | Decision maker | Product owner |
 
@@ -375,3 +375,105 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 **Alternatives considered** — Copying code from other VPN projects is outside the baseline; changing that scope requires a Product owner-approved ADR. No license for Zerohub is selected here.
 
 **Consequences** — Library provenance and licensing need explicit tracking. The team owns its control, disco, and relay protocol implementation and validation. No distribution permission or chosen project license may be inferred from the specification.
+
+## ADR-021 — Reference deployment: controller behind Cloudflare Tunnel, relay on its own VPS
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | Q-01 |
+| Decision maker | Product owner |
+
+**Context** — Member nodes need no public IP, but the controller and at least one relay must be reachable from every node. The owner prefers not to expose the controller host directly. The relay also answers STUN, and STUN must see each node's real UDP source address; most reverse tunnels hide it and do not carry UDP.
+
+**Decision** — The reference deployment runs `zerohub-controller` behind a Cloudflare Tunnel, reachable only over HTTPS and gRPC on 443. `zerohub-relay` with STUN runs alone on a small VPS with a public IP, with its own TLS certificate. Zerohub itself does not depend on Cloudflare: a controller with a public address remains a supported topology, and nothing in the product calls a Cloudflare API.
+
+**Alternatives considered** — *Controller and relay both on one public VPS*: the simplest topology and the original reference, but exposes the controller host directly. *Relay behind the tunnel as well*: no public host at all, but STUN fails, so nearly every connection falls back to relay over TCP. *A self-hosted tunnel (frp, rathole, SSH -R) to an own VPS*: no third party, but more to operate. *A tunnel that forwards UDP with source addresses intact*: would also allow the relay behind it, but is less common and harder to verify.
+
+**Consequences** — Hole punching works because the relay sees real addresses. The controller host has no open inbound port. But Cloudflare becomes a third party in the control path: it terminates TLS and can read control-plane traffic, including pre-auth keys at enrollment and console passwords at login (SG-17). The machine-key challenge cannot use TLS channel binding. gRPC streaming through Cloudflare must be enabled and tested for long-lived netmap streams. Two hosts to operate instead of one. Hard rule 17 is respected because the product stays usable without Cloudflare; this ADR records the operator's deployment choice.
+
+## ADR-022 — License: Apache-2.0
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | Q-08 |
+| Decision maker | Product owner |
+
+**Context** — Zerohub's own license was open (ADR-020). It decides who may use, modify and ship Zerohub, and it constrains which dependencies are acceptable.
+
+**Decision** — Zerohub is licensed under Apache-2.0. Every source file carries the license header chosen in P0, and the repository gets a `LICENSE` file before the first public release.
+
+**Alternatives considered** — *Proprietary, internal only*: keeps full control, but rules out outside use and contribution. *MPL-2.0*: file-level copyleft keeps changes to Zerohub's files open, at the cost of a less familiar license for adopters. *AGPL-3.0*: forces anyone running a modified controller as a service to publish changes, which deters some adopters.
+
+**Consequences** — Anyone may use and ship Zerohub, including inside closed products, with an explicit patent grant. Modifications need not be shared. Dependencies must be compatible with distribution under Apache-2.0; GPL-only dependencies cannot be linked into the binaries. The SBOM and dependency check enforce this.
+
+## ADR-023 — Release signing: Sigstore cosign keyless
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | Q-13 |
+| Decision maker | Product owner |
+
+**Context** — Hard rule 18 requires signed releases and an updater that verifies signatures. The custody of the signing key was open. There is no CI for now (ADR-025).
+
+**Decision** — Release artifacts are signed with Sigstore cosign in keyless mode: a short-lived certificate bound to an OIDC identity, recorded in the public transparency log. While there is no CI, the release manager signs by hand with their own OIDC identity; when CI exists, signing moves to the CI workflow identity. Verifiers pin the expected identity and issuer.
+
+**Alternatives considered** — *An offline long-lived key*: no external service, but the key must be guarded, backed up and rotated by hand. *A hardware token*: strong custody, but every release needs the token present, and loss of the token needs a recovery plan.
+
+**Consequences** — No long-lived signing key to protect. Verification depends on the Sigstore trust root and, for online checks, on the transparency log being reachable; offline verification needs the bundle shipped with the artifact. Compromise of the signer's OIDC account allows valid-looking signatures until the pinned identity is changed (SG-09). Changing the signer identity later (person to CI workflow) is a planned updater-trust change, not an incident.
+
+## ADR-024 — Single controller with backup and restore; no HA for 1.0
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | Q-11 |
+| Decision maker | Product owner |
+
+**Context** — The target scale is small (Q-02). While the controller is down, established tunnels keep working on the last netmap; only joins, policy changes, approvals and key rotation wait.
+
+**Decision** — 1.0 ships a single controller with tested backup and restore. No HA controller is built. Cards P5-01 (PostgreSQL backend) and P5-02 (HA controller) are DROPPED, because ADR-004 reserves PostgreSQL for HA. PG-20 is closed.
+
+**Alternatives considered** — *An HA controller pair on PostgreSQL*: removes the controller as a single point of failure for control operations, but adds a database server, failover design and split-brain testing that the target scale does not need.
+
+**Consequences** — Less to build and operate. A controller outage blocks control operations until restore; restore time and data loss limits (PG-21) and restore consistency (PG-22) become the important numbers. Revisit when the scale or availability requirement grows; the repository interface keeps PostgreSQL possible later.
+
+## ADR-025 — No CI for now
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | Q-12 |
+| Decision maker | Product owner |
+
+**Context** — The repository is on GitHub. The plan assumed CI from Phase 0 (P0-08), and the P0 exit criterion includes "CI green".
+
+**Decision** — No CI pipeline for now. P0-08 is deferred (BLOCKED on this decision). Until CI exists, the evidence for a card or phase exit is a recorded local run of `make check`, `make test` and, where required, `make test-lab`, with host, toolchain and commit named in the MEMORY record. The P0 exit is evaluated on that evidence. Revisit before P5-08 (release), because reproducible releases need an automated, repeatable build.
+
+**Alternatives considered** — *GitHub Actions now*: automatic checks on every push, but the NAT lab needs root and network namespaces that hosted runners may not provide. *A self-hosted runner*: runs the lab, but is another host to maintain.
+
+**Consequences** — Nothing stops a commit that breaks the build or tests; the discipline sits with each contributor and each record. "CI green" must not be claimed anywhere. Local evidence depends on the contributor's environment, so records must name it. Release reproducibility is not proven until a repeatable build exists.
+
+## ADR-026 — RBAC default grants and REST conventions accepted
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-02 |
+| Decision maker | Product owner |
+
+**Context** — The baseline review proposed a permission table and REST conventions where the drafts had left everything open.
+
+**Decision** — The permission table and rules in [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md) (owner global; network-admin, network-auditor and member per network; no escalation through grants or tokens; last-owner protection; bootstrap and break-glass) and the conventions in [API Standards](../docs/API/00-API-STANDARDS.md) (cursor pagination, `Idempotency-Key`, `ETag`/`If-Match`, `camelCase`, `Cache-Control: no-store`, unauthenticated `/healthz` for liveness only) are accepted. PG-02 is closed.
+
+**Alternatives considered** — *Leave the grants open until Phase 3*: delays nothing in P0 to P2, but leaves the API route catalog without permissions to test. *Finer-grained custom roles*: more flexible, but more to test and explain at the target scale.
+
+**Consequences** — P3-04 builds and tests exactly this table. Any later change needs a new ADR and updates the table, the route catalog and the tests together.

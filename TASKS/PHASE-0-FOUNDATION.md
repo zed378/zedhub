@@ -168,7 +168,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | BLOCKED — Q-12 must select repository hosting and CI platform |
+| **Status** | BLOCKED — deferred by the owner: no CI for now (ADR-025); P0 exit uses recorded local evidence |
 | **Size** | M (estimate) |
 | **Depends on** | P0-02, P0-03, P0-04, P0-05, P0-07 |
 | **References** | [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [Backlog](BACKLOG.md) Q-12 |

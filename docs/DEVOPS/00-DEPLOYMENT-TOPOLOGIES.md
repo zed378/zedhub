@@ -54,6 +54,31 @@ prerequisites. A failed secure path must never produce a plaintext fallback.
 TCP 443 alone does not guarantee passage through an authenticated HTTP proxy;
 proxy and TLS-inspection behavior remain PG-07.
 
+## Reference deployment (ADR-021)
+
+The owner's chosen deployment splits the two reachable components:
+
+```text
+ nodes (behind NAT)                                     nodes (behind NAT)
+      |  HTTPS + gRPC 443                     UDP relay + STUN,   |
+      v                                       TLS 443 fallback    v
+ +-------------------+   outbound tunnel   +----------------------------+
+ | Cloudflare edge   | <---------------- + | small VPS, public IP       |
+ | (terminates TLS)  |                   | | zerohub-relay + STUN       |
+ +---------+---------+                   | +----------------------------+
+           | cloudflared tunnel          |
+           v                             |
+ +-------------------+                   |
+ | controller host   |  no inbound port  |
+ | zerohub-controller|-------------------+ (relay map points nodes at the VPS)
+ +-------------------+
+```
+
+- The controller host opens no inbound port; `cloudflared` keeps an outbound tunnel. Cloudflare must have gRPC enabled for the hostname, and long-lived netmap streams must be tested through it (PG-07).
+- The relay VPS needs its relay UDP port, the STUN port, and TCP 443 open, and its own certificate (ACME on the VPS).
+- Cloudflare terminates TLS and can read control-plane traffic, including pre-auth keys and console logins. Private keys and user traffic are not exposed. Whether an end-to-end layer is added inside TLS is SG-17, decided before P1-05.
+- A deployment without Cloudflare (controller with its own public address) stays supported.
+
 ## Controller with several relays
 
 ```text

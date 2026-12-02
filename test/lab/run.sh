@@ -13,9 +13,16 @@ Usage: test/lab/run.sh [--calibrate] [--cleanup RUN_ID] [--output DIR]
 Without --calibrate, configure all five profiles, run calibration, then run a
 synthetic bidirectional raw-UDP proof through full-cone and symmetric fixtures.
 --cleanup accepts only an alphanumeric run id printed by this script.
+ZHLAB_INTERRUPT_AT optionally self-sends TERM at after-namespaces,
+after-nftables, or during-probes (P0-06 cleanup test only).
 EOF
 }
 CALIBRATE_ONLY=0 CLEANUP_ID= OUTPUT_DIR= PREFLIGHT_ONLY=${ZHLAB_PREFLIGHT_ONLY:-0}
+INTERRUPT_AT=${ZHLAB_INTERRUPT_AT:-}
+case "$INTERRUPT_AT" in
+  ''|after-namespaces|after-nftables|during-probes) ;;
+  *) lab_die "invalid ZHLAB_INTERRUPT_AT: $INTERRUPT_AT" ;;
+esac
 while (($#)); do
   case "$1" in
     --calibrate) CALIBRATE_ONLY=1 ;;
@@ -103,6 +110,17 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+interrupt_at() {
+  local stage=$1
+  if [[ "$INTERRUPT_AT" == "$stage" ]]; then
+    # P0-06: prove the checkpoint was reached, not merely an earlier setup failure.
+    echo "interrupt_at=$stage"
+    kill -TERM "$$"
+    # P0-06: fail visibly if a caller has prevented signal delivery.
+    lab_die "TERM did not stop the runner at $stage"
+  fi
+}
+
 new_namespace() {
   local namespace=$1
   [[ "$namespace" == zhlab-* ]] || lab_die "namespace is not zhlab-scoped: $namespace"
@@ -126,12 +144,10 @@ setup_profile() {
   local public_ip="198.18.${idx}.2" service_ip="198.18.${idx}.1"
   local uncontacted_ip="198.18.${idx}.3"
   local table="zhlab-${RUN_ID}-${idx}" p1=41000 p2=41000 p3=41000
-  new_namespace "$member"; new_namespace "$nat"
   new_veth_pair "$m_if" "$n_if" "$member" "$nat"
   if [[ "$profile" == cgnat ]]; then
     local provider="zhlab-$RUN_ID-$profile-provider"
     local p_if="zhlab-p${idx}-${RUN_ID:0:5}" q_if="zhlab-q${idx}-${RUN_ID:0:5}"
-    new_namespace "$provider"
     new_veth_pair "$e_if" "$p_if" "$nat" "$provider"
     new_veth_pair "$q_if" "$s_if" "$provider" "$SVC_NS"
     lab_ns_exec "$member" ip addr add "$member_ip/24" dev "$m_if"
@@ -225,11 +241,18 @@ EOF
 }
 
 new_namespace "$SVC_NS"
+for profile in full-cone restricted-cone port-restricted symmetric cgnat; do
+  new_namespace "zhlab-$RUN_ID-$profile-member"
+  new_namespace "zhlab-$RUN_ID-$profile-nat"
+done
+new_namespace "zhlab-$RUN_ID-cgnat-provider"
+interrupt_at after-namespaces
 setup_profile full-cone 1 full-cone
 setup_profile restricted-cone 2 restricted-cone
 setup_profile port-restricted 3 port-restricted
 setup_profile symmetric 4 symmetric
 setup_profile cgnat 5 symmetric
+interrupt_at after-nftables
 while IFS=$'\t' read -r profile member nat member_ip public_ip service_ip uncontacted_ip; do
   [[ -n "$profile" ]] || continue
   if [[ "$profile" == cgnat ]]; then
@@ -280,6 +303,31 @@ wait_echo() {
   lab_die "echo readiness timed out: $log"
 }
 start_echo 7001; start_echo 7002
+# P0-06: interrupt with live echo servers and an owned, socket-bound probe.
+# The unused service port holds the probe in its bounded receive wait; normal
+# calibration traffic and timeouts remain unchanged when injection is disabled.
+if [[ "$INTERRUPT_AT" == during-probes ]]; then
+  lab_ns_spawn "zhlab-$RUN_ID-full-cone-member" "$PROBE_BIN" -mode=probe \
+    -local=10.77.1.2:40000 -targets=198.18.1.1:7099 -count=1 -timeout=5s -expect=drop \
+    > "$OUTPUT_DIR/interrupt-probe.log" 2>&1 &
+  probe_pid=$!
+  ECHO_PIDS+=("$probe_pid")
+  probe_ready=0
+  # P0-06: 100 attempts at 10ms are initial test-tooling bounds. /proc reports
+  # sockets in the child's netns; 9C40 is UDP port 40000, not a root mutation.
+  for ((attempt=0; attempt<100; attempt++)); do
+    kill -0 "$probe_pid" 2>/dev/null || lab_die "interruption probe exited before readiness"
+    if [[ $(readlink "/proc/$probe_pid/exe" 2>/dev/null) == "$PROBE_BIN" ]] && \
+       grep -q ':9C40 ' "/proc/$probe_pid/net/udp"; then
+      probe_ready=1
+      break
+    fi
+    sleep 0.01
+  done
+  [[ "$probe_ready" -eq 1 ]] || lab_die "interruption probe readiness timed out"
+  echo "interrupt_probe_pid=$probe_pid"
+  interrupt_at during-probes
+fi
 run_probe() {
   local profile=$1 member=$2 member_ip=$3 service_ip=$4 expect=$5
   lab_ns_exec "$member" "$PROBE_BIN" -mode=probe -local="$member_ip:40000" \

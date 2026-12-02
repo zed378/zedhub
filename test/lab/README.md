@@ -77,3 +77,33 @@ values recorded in the manifest, pending PG-24 approval. All payloads are synthe
 Acceptance requires Linux calibration, inspection of mapping/filtering evidence
 and repeated cleanup checks. These request/reply checks do not establish
 independent member-to-member initiation in both directions.
+
+## Interruption cleanup test (P0-06)
+
+From the repository root on the Linux lab VM:
+
+```bash
+sudo env PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off bash test/lab/interrupt-test.sh
+```
+
+The test requests `TERM` via `ZHLAB_INTERRUPT_AT=after-namespaces`,
+`after-nftables`, and `during-probes`. The first checkpoint follows creation of
+all namespaces, the second follows installation of all profile rules, and the
+third has live echo servers and a socket-bound probe. Injection is disabled
+unless explicitly requested; an unknown stage fails before setup.
+
+Each stage requires exit 143, its checkpoint marker and a cleanup summary. It
+checks for remaining run-owned namespaces, veths (including the runner's
+truncated interface IDs), and probe executables, then compares root IPv4/IPv6
+routes across all tables, links and the SHA-256 hash of `nft --stateless list
+ruleset`. Root inspection is read-only; live counters are omitted from the
+hash. Concurrent unrelated networking changes fail the comparison and require
+inspection; the test never restores or changes root networking.
+
+Successful stages print `interrupt_cleanup=<stage>=passed`. A private directory
+printed as `interrupt_evidence=...` retains runner logs, exit statuses and root
+snapshots. Each stage has a 120-second timeout and a 10-second TERM grace period
+(`initial values` for test tooling). A timeout or a missing checkpoint fails;
+it cannot substitute for the requested self-interruption. No Linux execution
+result is implied by the presence of this test. Shared-VM evidence acceptance
+remains a P0-10 decision (ADR-027 amendment).

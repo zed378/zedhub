@@ -1,0 +1,55 @@
+// Package diag provides bounded helpers for keeping credentials out of diagnostics.
+package diag
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+)
+
+const (
+	// Redacted replaces a value that must not be exposed in diagnostic output.
+	Redacted           = "[REDACTED]"
+	maxDiagnosticBytes = 1 << 20
+)
+
+var (
+	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;\}\]]+)`)
+	bearerCredential     = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+`)
+	syntheticSecret      = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)
+	privateKeyBlock      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	secretPatterns       = []*regexp.Regexp{credentialAssignment, bearerCredential, syntheticSecret, privateKeyBlock}
+)
+
+// Redact removes credential-shaped values and private-key blocks before a
+// diagnostic is displayed. Callers must still avoid serializing secret-bearing
+// structures because no general string filter can recognize every secret form.
+func Redact(diagnostic string) string {
+	redacted := privateKeyBlock.ReplaceAllString(diagnostic, Redacted)
+	redacted = credentialAssignment.ReplaceAllString(redacted, "${1}"+Redacted)
+	redacted = bearerCredential.ReplaceAllString(redacted, "${1}"+Redacted)
+	return syntheticSecret.ReplaceAllString(redacted, Redacted)
+}
+
+// ScanForSecretPatterns fails when diagnostic output contains a recognizable
+// credential or the deliberate synthetic sentinel used by the AB-21 harness.
+// Its error reports only a count, never a matched value.
+func ScanForSecretPatterns(output io.Reader) error {
+	data, err := io.ReadAll(io.LimitReader(output, maxDiagnosticBytes+1))
+	if err != nil {
+		return errors.New("read diagnostic output")
+	}
+	if len(data) > maxDiagnosticBytes {
+		return fmt.Errorf("diagnostic output exceeds %d byte scan limit", maxDiagnosticBytes)
+	}
+	text := string(data)
+	count := 0
+	for _, pattern := range secretPatterns {
+		count += len(pattern.FindAllStringIndex(text, -1))
+	}
+	if count != 0 {
+		return fmt.Errorf("diagnostic output contains %d secret-like value(s)", count)
+	}
+	return nil
+}

@@ -1,0 +1,53 @@
+title = "Zerohub secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "zerohub-private-key-block"
+description = "Private key PEM block"
+regex = '''-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----'''
+keywords = ["PRIVATE KEY"]
+
+[[rules]]
+id = "zerohub-wireguard-key"
+description = "WireGuard key assignment"
+regex = '''(?i)(?:private[_-]?key|node[_-]?key|machine[_-]?key|disco[_-]?key)\s*[:=]\s*["']?[A-Za-z0-9+/]{43}=["']?'''
+keywords = ["private", "node", "machine", "disco"]
+
+[[rules]]
+id = "zerohub-preauth-key"
+description = "Pre-authentication credential assignment"
+regex = '''(?i)(?:pre[_-]?auth[_-]?key|api[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?'''
+keywords = ["pre", "api"]
+
+
+# P0-03 / AB-21: cover login credentials and session material as well as keys.
+[[rules]]
+id = "zerohub-session-credential"
+description = "Password, session cookie, or TOTP secret assignment"
+regex = '''(?i)\b(?:password|passwd|session[_-]?cookie|cookie|totp[_-]?secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?'''
+keywords = ["password", "passwd", "cookie", "totp"]
+
+[[rules]]
+id = "zerohub-bearer-credential"
+description = "Bearer authorization credential"
+# 20+ characters: shorter runs match prose such as "bearer credentials." (P0-03).
+regex = '''(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}'''
+keywords = ["bearer"]
+
+# Agent run output is git-excluded scratch data that can hold synthetic AB-21
+# harness values; it is never committed (P0-03).
+[[allowlists]]
+description = "Git-excluded Codex agent run logs"
+paths = ['''(^|[\\/])\.codex-runs[\\/]''']
+
+# The DET-06 row of the detection table is prose that the default
+# generic-api-key rule reads as a secret ("policy/netmap"). Allow exactly that
+# value in exactly that file. targetRules is not honored for extended default
+# rules in gitleaks v8.28.0, so the path AND value pair is the scope.
+[[allowlists]]
+description = "Detection-table prose in docs/SECURITY/04"
+paths = ['''docs[\\/]SECURITY[\\/]04-DETECTION-AND-INCIDENT-RESPONSE\.md$''']
+condition = "AND"
+regexes = ['''^policy/netmap$''']

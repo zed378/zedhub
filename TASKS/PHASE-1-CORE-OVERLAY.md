@@ -23,8 +23,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | Reference or gap | Required handling |
 |---|---|
-| Q-04 / Proposed ADR-004 | SQLite default is the planned P1 path, pending owner confirmation. P1-01 is blocked until this decision is resolved. Do not silently substitute PostgreSQL. |
-| Q-01 | Production controller reachability, domain, and TLS source remain open. Isolated lab TLS and synthetic hosts do not decide production deployment. |
+| Q-04 / Accepted ADR-004, ADR-024 | SQLite WAL is the accepted P1 backend. Version 1.0 uses a single controller with tested backup and restore; PostgreSQL and HA are not built for 1.0. |
+| Q-01 | ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. The domain remains unchosen; SG-17 and PG-08 remain open for control-path trust and the protocol contract. |
 | Q-02 | Capacity and timeout values must come from approved specifications and be labelled targets or initial values until measured. |
 | Bootstrap administration before P3 | P1-03 must specify the controller-host admin CLI authorization boundary. Local accounts, TOTP, sessions, and general admin RBAC remain P3. Any exposed management REST surface must already authorize every request. |
 | Default deny before P3 | P1-09 must specify the minimum authorized peer/packet admission model and visibility boundary. Register missing semantics as a plan/security gap through the [backlog](BACKLOG.md) workflow; no permissive temporary policy. |
@@ -35,18 +35,18 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | BLOCKED — Q-04 must confirm the planned storage choice |
+| **Status** | TODO — storage choice accepted in ADR-004/ADR-024; P0 exit and specification readiness still apply |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10 |
-| **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, [Backlog](BACKLOG.md) Q-04 |
+| **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004 and ADR-024, [Backlog](BACKLOG.md) Q-04 and Q-11 |
 | **Specification required** | Yes — schema, migrations, and state changes |
 | **Surface** | db, controller |
 
 **Goal** — persist core controller state behind one repository interface, with audit events in the same transaction as administrative mutations.
 
-**Steps** — resolve Q-04; specify schema constraints and transaction boundaries; implement the confirmed P1 backend and migrations; build repository conformance tests reusable by a future PostgreSQL backend.
+**Steps** — specify schema constraints and transaction boundaries; implement the accepted SQLite WAL backend and migrations; build repository conformance tests reusable by a future PostgreSQL backend.
 
-**Definition of Done** — planned SQLite WAL configuration is tested if confirmed. Networks, nodes, public keys, pre-auth-key verifiers, address assignments, and audit records survive restart. Uniqueness and foreign-key constraints reject invalid state. Mutation failure rolls back its audit event, and audit-write failure rolls back its mutation. No node private key or raw enrollment credential is stored. PostgreSQL and HA implementation remain P5.
+**Definition of Done** — the accepted SQLite WAL configuration (ADR-004) is tested. Networks, nodes, public keys, pre-auth-key verifiers, address assignments, and audit records survive restart. Uniqueness and foreign-key constraints reject invalid state. Mutation failure rolls back its audit event, and audit-write failure rolls back its mutation. No node private key or raw enrollment credential is stored. PostgreSQL and HA are not built for 1.0; the controller uses tested backup and restore (ADR-024).
 
 **Abuse cases tested** — AB-01 for transactional consumption primitives; AB-21 for repository errors and diagnostics.
 
@@ -141,7 +141,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 **Steps** — implement approved protobuf contracts and version negotiation; enforce TLS verification and explicit message/read bounds; add bounded cancellation, deadlines, and parser fuzz targets.
 
-**Definition of Done** — wrong-host, untrusted, expired-certificate, and older-TLS attempts fail without plaintext fallback. Malformed, oversized, unsupported-version, and truncated inputs are rejected before unbounded allocation or work. Every introduced parser has a fuzz target and a size limit. `buf breaking`, protobuf lint, and generation checks pass. Lab certificate provisioning does not decide Q-01. Fuzzing starts with the parser; P5 broadens campaigns rather than postponing this obligation.
+**Definition of Done** — wrong-host, untrusted, expired-certificate, and older-TLS attempts fail without plaintext fallback. Malformed, oversized, unsupported-version, and truncated inputs are rejected before unbounded allocation or work. Every introduced parser has a fuzz target and a size limit. `buf breaking`, protobuf lint, and generation checks pass. The reference deployment is the controller behind Cloudflare Tunnel and the relay on its own public VPS (ADR-021). SG-17 and PG-08 must be resolved before exposing the affected control and enrollment paths; lab certificate provisioning does not settle them. Fuzzing starts with the parser; P5 broadens campaigns rather than postponing this obligation.
 
 **Abuse cases tested** — AB-04 for malformed and oversized control messages; AB-21 for transport errors. Secure-path failure regressions support AB-10 before its P2 gate.
 
@@ -274,7 +274,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 **Steps** — run unit, repository, protocol, local privilege, and lab tests; inject controller restart and stream flooding; inspect safe packet and output evidence.
 
-**Definition of Done** — CI and required lab jobs pass with explicit AB-01..AB-05, AB-20, and AB-21 mappings. Tests prove failed/replayed enrollment and challenges do not create authorized state, source spoofing is blocked, parser inputs and subscription work are bounded, unauthorized local clients fail, and diagnostic paths disclose no credentials. Each parser's size bound and fuzz target are exercised. Two Linux nodes, one NATed and one reachable, exchange WireGuard traffic before and after controller restart. Fault-injection results are evidence, not unmeasured performance claims.
+**Definition of Done** — recorded local `make check`, `make test`, and required Linux `make test-lab` runs pass with explicit AB-01..AB-05, AB-20, and AB-21 mappings; the MEMORY record names the host, toolchain, and commit (ADR-025; no CI for now). Tests prove failed/replayed enrollment and challenges do not create authorized state, source spoofing is blocked, parser inputs and subscription work are bounded, unauthorized local clients fail, and diagnostic paths disclose no credentials. Each parser's size bound and fuzz target are exercised. Two Linux nodes, one NATed and one reachable, exchange WireGuard traffic before and after controller restart. Fault-injection results are evidence, not unmeasured performance claims.
 
 **Abuse cases tested** — AB-01, AB-02, AB-03, AB-04, AB-05, AB-20, AB-21; preserve earlier AB-10/AB-11/AB-12/AB-15 regressions without claiming the later phase gates are complete.
 

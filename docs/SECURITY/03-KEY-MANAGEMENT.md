@@ -25,10 +25,10 @@ This document specifies the key roles, custody boundaries, lifecycle requirement
 | Relay token | Signed bearer credential | Agent and verifying relay | Authorizes relay use; must have bounded scope and expiry; token validation details require SG-04 |
 | Admin session cookie | Opaque/session credential | Browser and controller session store | Authenticates browser requests; CSRF protection required |
 | API token | Opaque bearer credential | Issuing client; controller stores hash | API authentication subject to scope and per-request authorization |
-| Pre-auth key | Enrollment credential | Issuer and joining agent | Enrollment only; single-use or reusable, expiry and optional tags; no log/artifact storage |
+| Pre-auth key | Opaque scoped enrollment credential (ADR-032) | Admin issuance path and joining agent; controller stores only a verifier | Network-scoped, shown once, mandatory expiry, single use by default, revocable; P1 rejects tag requests; no log/artifact storage |
 | Account password | Human secret; Argon2id verifier | User and controller account verifier | Local account login; global admins also require TOTP |
 | TOTP secret | Shared second-factor secret | Authenticator and protected controller storage | Required for global admin authentication; exact recovery and storage contract is SG-07 |
-| Release signing key | Custody mechanism unresolved by Q-13 | Release signing authority | Signs release artifacts; custody and recovery require SG-09 |
+| Release signer identity | Sigstore cosign keyless; one dedicated release OIDC identity (ADR-028) | Release authority; verifier pins exact issuer and subject | Shipped Sigstore bundle supports offline verification; literal identity values and emergency policy/root delivery remain SG-09/PG-06 |
 | Network-lock administrator keys | Offline signing keys, if proposed ADR-019 is accepted and implemented | Trusted administrator-controlled nodes | Optional Phase 5 membership signatures; not a baseline guarantee; design requires SG-08 |
 
 ## 3. Generation and storage
@@ -69,22 +69,30 @@ On node disable/removal, controller distribution and new relay authorization mus
 The behavior of existing tunnels while disconnected from the controller must align with the failure-mode specification and AB-13.
 Do not invent immediate revocation guarantees that the control path cannot deliver.
 
-Pre-auth credentials support single-use or reusable modes, expiry, and optional tags.
-Usage consumption and enrollment creation must be atomic where a key is single-use.
-Revocation must prevent future enrollment attempts.
+Under ADR-032, pre-auth keys are opaque, network-scoped credentials with at least 256 random bits (initial value), shown once with only a verifier stored by the controller. They have mandatory expiry (proposed maximum 24 hours, initial value), are single use by default and revocable, and may be issued only by admins (ADR-026). P1 rejects tag requests. Numeric parameters require confirmation in the P1-05 specification.
+One transaction checks the key, binds machine key and node key, allocates addresses and consumes the key (ADR-032). A retry with the same identity and tuple receives the same result; any other identity is rejected. The redemption record must retain the bound identity tuple.
+Revoking a pre-auth key prevents future enrollment only; already enrolled nodes require a separate disable or remove (ADR-032).
 API-token revocation and session invalidation must take effect at their defined point of use; exact caches and times require SG-07.
+
+### Release signer policy (ADR-028)
+
+One dedicated release OIDC identity is trusted for manual Sigstore cosign keyless signing; verification pins its issuer and subject exactly. Literal issuer URL and subject remain SG-09. When CI is introduced, a separately pinned CI identity is added for a bounded migration window, then the manual identity is removed; no CI exists now (ADR-025).
+
+Each artifact ships its Sigstore bundle, including the certificate chain and transparency-log inclusion proof needed for offline verification (ADR-028). The agent embeds a versioned Sigstore trust-root snapshot and identity policy. Verification must validate artifact bytes, bundle, certificate chain, log proof, pinned roots and exact identity policy offline; a missing or invalid bundle fails closed. A valid shipped bundle does not require a reachable transparency log.
+
+The trust-root snapshot and identity policy may be updated only through a trusted signed release or a separate emergency policy authority that cannot sign binaries (ADR-028). The emergency authority and trust-root update delivery remain SG-09/PG-06; updater transport, rollback protection and remaining rotation/revocation mechanics remain PG-06. These requirements do not claim an implemented updater or completed AB-23 evidence.
 
 ## 6. Backup, recovery, and compromise
 
 Controller backups protect identity and membership data and must not add node private keys.
 Recovery procedures must restore policy and audit integrity without logging raw secrets.
-Backup encryption, server signing-key backup/rotation, TOTP recovery, and release signing-key recovery are owner decisions or gaps, not implied by having backups.
+Backup encryption, server signing-key backup/rotation and TOTP recovery remain owner decisions or gaps, not implied by having backups. Release signer recovery follows ADR-028; literal signer identity values, the emergency policy authority and trust-root update delivery remain SG-09/PG-06.
 See AB-22, AB-23 and the [backup specification](../DEVOPS/02-BACKUP-AND-RESTORE.md).
 
 On suspected node-key exposure, disable the node, block its old public identity from new netmaps and relay authorization, rotate/re-enroll on the host, and assess traffic exposure.
 On controller-signing-key exposure, treat relay tokens as suspect and rotate/revoke according to SG-04.
 On controller TLS-key exposure, replace the certificate/key and assess endpoint trust according to the operator's certificate mechanism.
-On release-key exposure, stop releases, validate distributed artifacts, rotate trust material and notify operators through the documented release channel.
+On suspected release-signer account compromise, stop publication and update delivery, deny the identity, treat artifacts from the exposure window as suspect, and rebuild and reissue from reviewed tagged source under a replacement identity (ADR-028). Apply trust-policy changes only through the trusted signed-release or separate emergency policy authority paths above; SG-09/PG-06 still govern their unresolved details.
 Detailed response sequences are in [SECURITY/04](04-DETECTION-AND-INCIDENT-RESPONSE.md).
 
 ## 7. Required verification
@@ -96,10 +104,10 @@ Detailed response sequences are in [SECURITY/04](04-DETECTION-AND-INCIDENT-RESPO
 | Node-key expiry is enforced | AB-13 tests cover active, cached, offline, restart, re-authentication and clock conditions after SG-01 is resolved |
 | Public-key visibility is minimized | AB-12 tests inspect full and delta netmaps for disallowed peers |
 | Relay authorization cannot be forged | AB-08 tests reject invalid, expired and wrong-scope tokens on each supported relay transport |
-| Update trust is verified | AB-23 tests reject unsigned and tampered artifacts before installation |
+| Update trust is verified | AB-23 tests reject unsigned/tampered artifacts, wrong signer identities and missing/invalid bundles; valid shipped bundles verify offline against pinned identity policy and versioned trust roots (ADR-028) |
 | Secret handling is clean | AB-21 synthetic-sentinel tests cover debug, failure, metrics and test output |
 
 ## 8. Open key-management gaps
 
-Track SG-01 through SG-11 in [TASKS/BACKLOG.md](../../TASKS/BACKLOG.md).
-In particular, do not treat node expiry, relay authorization, local key storage, identity recovery, backup encryption, network lock, or release signing custody as implementation-ready until their gaps are resolved.
+Track SG-01 through SG-11, SG-15 and PG-06 in [TASKS/BACKLOG.md](../../TASKS/BACKLOG.md).
+Do not treat node expiry, relay authorization, local key storage, identity recovery, backup encryption, network lock, or the remaining release trust-policy details as implementation-ready until their gaps are resolved. ADR-028 and ADR-032 settle the directions above, not every implementation detail. SG-09 still requires literal issuer/subject values and the emergency policy authority; PG-06 still requires trust-root update delivery and the remaining updater contract.

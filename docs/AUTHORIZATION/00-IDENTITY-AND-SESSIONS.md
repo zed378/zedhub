@@ -9,20 +9,20 @@ This document specifies how people and nodes authenticate to Zerohub, how browse
 | Principal or credential | Purpose | Authority boundary |
 |---|---|---|
 | Local account | User or administrator login | Authentication alone grants no administrative permission |
-| Optional OIDC identity | Login through an operator-selected provider | Q-05 and SG-12 govern integration and account mapping |
+| Optional OIDC identity | Login through an operator-selected provider | Q-05 accepts optional later integration; SG-12 governs integration and account mapping |
 | Browser session | Same-origin console and management API access | Server checks the current principal and scope on every request |
 | API token | Programmatic management API access in Phase 4 | Scope and lifecycle contract remains SG-15 |
 | Machine key | Ed25519 device identity for the control protocol | Does not grant a human administrator role |
 | Node key | Curve25519 WireGuard peer identity | Subject to expiry, membership and ACL |
 | Disco key | Curve25519 NAT-traversal message protection | Does not authorize enrollment or administration |
-| Pre-auth key | Enrollment of a node into a network | Single-use or reusable, expiring, with optional tags |
+| Pre-auth key | Enrollment of a node into a network | Opaque, network-scoped, expiring and revocable; single-use default; P1 rejects tag requests (ADR-032) |
 | Relay token | Controller-authorized relay use | Does not grant management API access |
 
 Private machine, node and disco keys stay on the node that generated them. The controller stores and distributes their public keys only. Controller TLS and relay-token signing keys are separate assets; this rule does not imply that the controller has no secrets. See [Key Management](../SECURITY/03-KEY-MANAGEMENT.md).
 
 ## Local accounts
 
-Local accounts are the baseline identity option under ADR-012. Passwords use Argon2id; plaintext passwords must not be persisted, returned in errors, or logged. Account records and password hashes belong to the [data model](../DATABASE/00-DATA-MODEL.md).
+Local accounts with TOTP in P3 are the accepted initial identity path (Q-05, ADR-012); OIDC remains optional for later enablement. Passwords use Argon2id; plaintext passwords must not be persisted, returned in errors, or logged. Account records and password hashes belong to the [data model](../DATABASE/00-DATA-MODEL.md).
 
 TOTP is required for global administrators. A partially completed password/TOTP login must not acquire global administrative authority. Whether a role is global, and how that role is assigned, must follow the approved PG-02 permission model.
 
@@ -38,7 +38,9 @@ Values must be approved and labelled as initial values where unmeasured. This sp
 
 ## Browser sessions
 
-The console uses a same-origin cookie session with CSRF protection under ADR-018. The console stack remains Proposed until Q-07 is answered; that question does not remove the session and CSRF requirements.
+Accepted ADR-018 (Q-07) selects a SvelteKit static SPA using the static adapter and TypeScript strict mode, embedded in the controller with `go:embed`. The console uses same-origin cookie sessions with CSRF protection; exact session parameters remain SG-07.
+
+Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), the ADR-021 Cloudflare Tunnel deployment accepts Cloudflare as a trusted edge and trusted web origin. Cloudflare can read and alter control-plane traffic and SPA delivery, including netmaps, enrollment pre-auth keys, console passwords, TOTP submissions and session cookies. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel; the cloudflared-to-controller origin path must be authenticated and encrypted, with its exact authentication method still open in SG-17. HttpOnly cookies, TOTP, CSRF tokens and log redaction do not protect against the TLS terminator. Machine signatures prove machine-key possession but do not make a malicious edge harmless. Operators who cannot accept this trust boundary must run the controller on its own public address, a supported ADR-021 topology. SG-17 still requires tunnel tests for enrollment, replay, redaction and long-lived streams; this decision does not settle SG-07 session lifecycle or implement P3 login early.
 
 ~~~text
 Browser -> controller login -> local authentication or optional OIDC
@@ -63,11 +65,11 @@ Session cookies, passwords and TOTP secrets must never appear in logs, metrics, 
 | Logout, revocation and concurrent sessions | OPEN, SG-07 |
 | Session changes after password, TOTP or role changes | OPEN, SG-07 |
 | Authentication and CSRF errors | Follow [API Standards](../API/00-API-STANDARDS.md); disclosure details remain SG-07 |
-| Audit and operational retention | Q-10 |
+| Audit and operational retention | Q-10 accepts audit events for one year and operational logs for 30 days, both initial values |
 
 ## Optional OIDC
 
-OIDC is optional, not a third-party SaaS dependency. The operator may use an external provider; Q-05 asks whether the existing in-house identity service should be integrated.
+OIDC is optional, not a third-party SaaS dependency. Q-05 accepts local accounts with TOTP first and optional OIDC later; P3-03 is not required for the P3 exit. The operator may use an external provider once the integration contract is approved.
 
 Provider trust configuration, issuer/audience validation, login response validation, account linking, claim-to-group mapping and role assignment are unresolved in SG-12. No email address, display name or group claim is an automatic grant of administrator authority.
 
@@ -75,7 +77,7 @@ Before enabling OIDC, its feature specification must settle how global-admin TOT
 
 ## Node authentication and enrollment
 
-The agent opens an outbound gRPC connection over TLS 1.3 to controller port 443. It authenticates by signing a server nonce with the Ed25519 machine key. Challenge replay resistance is required by AB-02; challenge lifetime and binding details belong to the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
+The agent opens an outbound gRPC connection over TLS 1.3 to controller port 443. Under ADR-034, it authenticates with an Ed25519 machine-key signature over a canonical, domain-separated challenge transcript bound to a controller-created attempt/session identifier, rather than TLS channel binding. Challenge replay resistance is required by AB-02; exact fields, encoding, lifetime, limits, session handoff and lifecycle remain PG-08/SG-02 in the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 
 Enrollment uses a pre-auth key or interactive login through the controller login page. Optional manual approval leaves a node pending until approval. Possession of an enrollment credential must not bypass its expiry, permitted use count, network binding or approval requirements.
 
@@ -83,7 +85,9 @@ Machine-key authentication, enrollment approval and node-key validity are separa
 
 The lifecycle states are pending, active, expired, disabled and removed. Their transitions are specified in [Enrollment and Node Lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md). Node-key expiry forces re-authentication; the default expiry is 180 days, an initial value under ADR-006.
 
-Pre-auth key exposure, tag assignment, interactive-login binding and credential revocation details remain SG-15. Credentials a person pastes into chat must never be written into any file.
+Under [ADR-032](../../MEMORY/DECISIONS.md#adr-032--enrollment-identity-bound-retry-and-opaque-scoped-pre-auth-keys), pre-auth keys are opaque CSPRNG credentials containing at least 256 random bits (`initial value`), shown once with only a verifier stored. Only administrators issue or revoke them within ADR-026 authority. Keys have immutable network scope, mandatory expiry and a proposed maximum validity of 24 hours (`initial value`), for both single-use and explicitly selected reusable mode; single use is the default. Confirm the numeric parameters in the P1-05 specification. Reads and lists return metadata only; renewal issues a new key. P1 rejects tag requests. Redemption checks committed scope, expiry, use count and revocation state transactionally, without a positive authorization cache. Revocation prevents future enrollment only; existing membership requires separate disable/remove.
+
+ADR-032 requires identity-bound retry: one transaction checks the key, binds machine and node public keys to the network, allocates addresses and consumes the key according to its use mode. The same proven identity and exact enrollment tuple receive the same nonsecret result after fresh proof and current membership checks; another identity or changed tuple is rejected. The [lifecycle contract](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md#transition-boundaries) defines the P1 subset. Interactive-login binding (P3), tag assignment semantics (P3) and API token lifecycle (P4) remain SG-15; the full later lifecycle remains PG-18. Credentials a person pastes into chat must never be written into any file.
 
 ## Authority and failure behavior
 

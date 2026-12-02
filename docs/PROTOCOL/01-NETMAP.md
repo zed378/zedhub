@@ -1,8 +1,8 @@
 # 01 — Netmap
 
-**Status:** Specified — needs owner decision; baseline 2026-12-02.
+**Status:** Specified — ADR-029 and ADR-030 directions accepted; remaining contract details open; baseline 2026-12-02.
 
-This document defines the controller's per-node network view and the safety requirements for snapshots, deltas, sequence numbers, and local application. A netmap supplies the public information and inbound policy an agent needs to configure WireGuard and discover permitted peers. Exact serialization and synchronization rules remain unresolved contract work.
+This document defines the controller's per-node network view and the safety requirements for snapshots, deltas, sequence numbers, and local application. A netmap supplies the public information and inbound policy an agent needs to configure WireGuard and discover permitted peers. ADR-030 selects snapshot-plus-delta synchronization; exact message fields, numeric bounds (SG-03) and queue limits remain open in PG-09.
 
 ## Ownership and distribution
 
@@ -19,7 +19,7 @@ A stream cannot select an arbitrary network merely by providing its identifier.
 ## Logical contents
 
 This is a semantic catalog, not protobuf field definitions.
-Field layout, optionality, identifiers, and encoded bounds are PG-09.
+ADR-030 selects the envelope semantics below; exact field layout, optionality, identifiers, numeric bounds (SG-03) and queue limits remain PG-09.
 
 | Content | Purpose | Constraint |
 |---|---|---|
@@ -50,14 +50,16 @@ Receiving agents enforce that filter on every packet.
 WireGuard peer configuration separately enforces source-address ownership.
 An allowed source cannot impersonate another node by supplying its tunnel address.
 
-Directional policy raises a contract issue: a receiver needs enough peer information to authenticate a permitted inbound sender.
-How to represent this without leaking forbidden peer relationships is SG-14.
-This document does not silently make ACL rules bidirectional.
-Resolve that gap with [network ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md).
+ADR-029 settles SG-14 with a minimal reciprocal view: for an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses.
+B gains no reverse-initiation permission, and unrelated nodes remain invisible.
+Return-traffic semantics (SG-13) and the P3 test matrix (SG-14) remain open.
+See [network ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md).
 DNS, candidates, and routes must follow the same visibility boundary.
 See [DNS architecture](../ARCHITECTURE/08-DNS.md).
 
 ## Snapshots and deltas
+
+ADR-030 selects a versioned protobuf envelope bound to the network and authenticated recipient, with a history epoch, unsigned 64-bit per-view sequence and base sequence for deltas. Exact message fields remain PG-09.
 
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
@@ -65,20 +67,20 @@ Deltas need explicit additions, replacements, and removals.
 Absence from a delta does not mean removal from the complete view.
 Removal semantics cover peer keys, candidates, routes, DNS, and filters together.
 
-| Event | Required safety behavior | Unresolved wire detail |
+| Event | Required safety behavior | Contract status |
 |---|---|---|
-| Initial subscription | Establish a complete validated view before granting connectivity | Snapshot envelope and readiness |
-| Normal update | Apply only against the matching preceding state | Sequence representation and base revision |
-| Duplicate update | Do not duplicate effects or restore removed authority | Duplicate recognition |
-| Missing or reordered update | Detect discontinuity; do not guess omitted state | Resynchronization exchange |
-| Controller restart | Distinguish new stream history from older sequences | Restart discriminator or equivalent |
-| Reconnect | Recover a coherent view without restoring stale grants | Resume cursor or full-snapshot choice |
-| Slow consumer | Bound queued work and recover explicitly | Buffer cap and termination status |
+| Initial subscription | Establish a complete validated snapshot before granting connectivity | Full snapshot, ADR-030; exact fields remain PG-09 |
+| Normal update | Accept only consecutive deltas against the installed base | Epoch, 64-bit per-view sequence and delta base sequence, ADR-030 |
+| Duplicate update | Do not duplicate effects or restore removed authority | Exact duplicate is a no-op; conflicting identity reuse triggers resubscribe, ADR-030 / accepted PG-09 option A |
+| Missing, reordered or wrong-base update | Do not apply speculatively; resubscribe for a fresh snapshot | ADR-030 |
+| Controller restart | Distinguish stream histories with a history epoch | ADR-030; recovery details remain SG-16 |
+| Reconnect | Obtain a fresh complete snapshot; no resumable replay in P1 | ADR-030 |
+| Slow consumer | Bound queued work and recover explicitly | Queue limits remain PG-09 / SG-03 |
 
-All unresolved cells belong to PG-09.
-Delta encoding and resumability trade-offs need an explicit contract decision.
-Sequence numbers describe view ordering; timestamps alone are insufficient.
-Their width, scope, wrap behavior, and persistence are not selected here.
+ADR-030 selects snapshots plus deltas rather than resumable replay in P1.
+Sequence numbers describe per-view ordering; timestamps alone are insufficient.
+Under the accepted PG-09 option A (ADR-030), sequence exhaustion starts a fresh authenticated history rather than wrapping in place.
+Exact message fields, numeric bounds (SG-03) and queue limits remain open in PG-09.
 
 ## Applying a view
 
@@ -86,7 +88,9 @@ Validate recipient, version, lifecycle, addresses, public keys, routes, and boun
 An invalid update cannot widen access.
 Policy, WireGuard peer state, routing, and DNS must converge to one coherent view.
 Application failure cannot leave a new path enabled with an outdated permissive filter.
-Platform-specific apply, rollback, and deny-during-transition mechanics are PG-09.
+ADR-029 selects the SG-16 deny barrier: validate the complete candidate view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen.
+A failed install keeps the gate closed; rollback is a new higher revision, never a replayed old view.
+Revision fields on the wire (PG-09), restart recovery details (SG-16) and the enforcement hook (PG-14) remain open.
 
 WireGuard AllowedIPs are exactly the peer's assigned addresses plus admin-approved routes.
 An exit route requires Phase 4 approval and policy checks.
@@ -105,9 +109,10 @@ See [failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md).
 ## Persistence and audit
 
 Membership, public keys, policy, and approved routes derive from committed state.
-An admin mutation and its audit event are atomic.
+ADR-030 requires the transactional outbox record, state change and required admin audit event in the same transaction; publication is driven from that outbox.
 Uncommitted or rolled-back changes cannot become authoritative stream updates.
-Snapshot races with concurrent updates are PG-09.
+Under accepted PG-09 option A (ADR-030), build each view from one consistent committed read and serialize subscriber publication and snapshot cutover so concurrent commits are included in the snapshot or delivered afterward, never lost.
+Exact message fields, numeric bounds (SG-03) and queue limits remain open in PG-09.
 Storage requirements are in [the data model](../DATABASE/00-DATA-MODEL.md).
 Transient path probes and subscriptions are not automatically administrative state changes.
 
@@ -134,8 +139,8 @@ The [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) defines thes
 
 ## Gap handoff
 
-PG-09 covers wire schema, sequences, resynchronization, apply ordering, and stream consistency.
-SG-01 covers outage, expiry, and clock semantics.
-SG-14 covers directed ACLs and reciprocal cryptographic peer information.
-SG-03 covers resource limits.
-All four are open in the [backlog](../../TASKS/BACKLOG.md).
+ADR-030 settles the PG-09 envelope and delivery direction; exact message fields, numeric bounds (SG-03) and queue limits remain open.
+ADR-029 settles the SG-16 deny-barrier and rollback direction; wire revision fields (PG-09) and restart recovery details remain open.
+ADR-029 settles the SG-14 minimal reciprocal view; return-traffic semantics (SG-13) and the P3 test matrix remain open.
+SG-01 covers unresolved outage, expiry, and clock semantics; PG-14 covers the unresolved enforcement hook.
+These remaining items stay open in the [backlog](../../TASKS/BACKLOG.md).

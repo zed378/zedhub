@@ -8,7 +8,12 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-02 | P0-05 | [Cross-platform build matrix](records/2026-12-02-P0-05-build-matrix.md) | ADR-033 applied (`amd64`/`arm64` defaults for Windows/macOS); 28-target PowerShell loop and Linux VM `make build-all` (`zed-research`, `d8a886a`) exited 0; compilation evidence only |
 | 2026-12-02 | DOC (owner answers) | [Owner answers to Q-01 to Q-13](records/2026-12-02-DOC-owner-answers.md) | Answers recorded; ADR-004/018 Accepted; ADR-021 to ADR-026 added; P5-01/02 dropped; SG-17 opened; no code |
+| 2026-12-02 | P0-04 | [Protobuf generation and compatibility checks](records/2026-12-02-P0-04-protobuf-checks.md) | 22-section spec, `buf.yaml`, `buf.gen.yaml`, `control.proto` placeholder, and `proto-check` scripts created; `buf` execution pending `.tools/bin` install |
+| 2026-12-02 | P0-03 | [Secret hygiene and safe diagnostic harness](records/2026-12-02-P0-03-secret-hygiene.md) | `.gitleaks.toml`, `internal/diag` redaction/scanner, AB-21 harness tests, and synthetic fixtures added; `go test`/`go vet` pass, `gitleaks` CLI not installed |
+| 2026-12-02 | P0-02 | [Repeatable local developer commands](records/2026-12-02-P0-02-local-dev-commands.md) | `Makefile` and `scripts/*.sh`/`ps1` created and syntax/failure-verified; GNU `make` and `.tools/bin` pinned tools not yet installed |
+| 2026-12-02 | P0-01 | [Repository and component skeletons](records/2026-12-02-P0-01-repository-skeletons.md) | `go.mod` (Go 1.26.5), `.gitignore`, 4 command skeletons, `internal/` packages, and placeholder dirs created; `go test`/`go vet`/`go build` pass |
 | 2026-12-02 | DOC (baseline) | [Baseline specification](records/2026-12-02-DOC-baseline-specification.md) | Whole specification drafted by 14 Codex lanes and reviewed; gap IDs consolidated, RBAC and API routes proposed; no code |
 
 ## Maintenance

@@ -1,6 +1,6 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified — needs owner decision. Baseline: 2026-12-02.
+**Status:** Specified — ADR-029 direction accepted; remaining contract details open. Baseline: 2026-12-02.
 
 This document specifies the required semantics of Zerohub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. It includes schema requirements and illustrative assertions without choosing the JSON grammar, which is still open. PG-03 tracks that grammar; [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
@@ -101,7 +101,7 @@ Network policy + membership/public keys + identity/tag bindings
                versioned netmap distribution
 ~~~
 
-The exact assertion evaluation order and distribution transaction model remain PG-03 and SG-16. The pipeline does not authorize a partially validated policy.
+The exact assertion evaluation order remains PG-03. ADR-029 selects deny-barrier installation (SG-16); ADR-030 selects transactional-outbox publication with the state change and its audit event (PG-09). The pipeline does not authorize a partially validated policy.
 
 1. Resolve the policy's network and approved version before evaluating selectors.
 2. Validate syntax and semantics within approved bounds; malformed policy cannot widen access.
@@ -113,13 +113,13 @@ The exact assertion evaluation order and distribution transaction model remain P
 
 Exact treatment of unresolved identities, empty selector sets and identities that later change is PG-03. Tag assignment authority is PG-02; a node must not gain ACL authority merely by claiming a tag in an advertisement.
 
-The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). Commit, rollout, rollback and stale-update handling require SG-16.
+The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). ADR-029 settles the SG-16 installation and rollback direction; revision fields on the wire (PG-09) and restart recovery details remain open.
 
 ## Directed access and peer visibility
 
 An allow from one node to another must not silently become permission to initiate traffic in the reverse direction. However, WireGuard peer setup and authorized replies require a consistent treatment of reciprocal peer information.
 
-The baseline does not settle that interaction. SG-14 must define how directional access, permitted return traffic and the minimum necessary peer disclosure satisfy visibility minimization. SG-13 must define return-packet enforcement. Do not solve either gap by sending every node the full network peer list.
+ADR-029 settles SG-14 with a minimal reciprocal view: for an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses. B gains no reverse-initiation permission; unrelated nodes stay invisible. Return-traffic semantics remain open in SG-13, and the P3 test matrix remains open in SG-14. Do not distribute the full network peer list.
 
 ## Receiving-agent enforcement
 
@@ -146,7 +146,7 @@ All administrative policy mutations require controller-side authorization and an
 
 Invalid or unsupported policy must not create a wider effective policy. A disconnected node continues using its last netmap as specified in [Reliability and Failure Modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md). The baseline does not define a maximum offline duration, revocation deadline or expiry clock tolerance; SG-01 must reconcile those with fail-closed behavior.
 
-SG-16 must define policy revision identity, update ordering, restart recovery, rollback authorization and the treatment of interrupted installation. Do not assume that the controller publishing a change proves every receiving agent is already enforcing it.
+ADR-029 selects a deny barrier for SG-16: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed. Rollback is a new higher revision, never a replayed old view. Revision fields on the wire (PG-09) and restart recovery details remain open in SG-16. Do not assume that the controller publishing a change proves every receiving agent is already enforcing it.
 
 ## Required test assertions
 
@@ -168,6 +168,6 @@ The approved grammar must include allow and deny assertions and tests for invali
 
 Phase 3 owns the complete policy parser, validator, assertions, compiler, visibility minimization and packet filter. Default deny and narrow AllowedIPs are earlier hard rules, not permissions to leave Phase 1 or Phase 2 unrestricted.
 
-PG-04 must define the limited early-phase enforcement needed by those phases without starting the complete later-phase feature. It is a prerequisite to exposing early overlay connectivity.
+ADR-029 settles the PG-04 direction: until the P3 compiler exists, P1 and P2 permit only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. Exact ICMP/ICMPv6 classes and error handling (SG-13), bounds, and the enforcement hook (PG-14) remain open under PG-04 and must be settled before exposing early overlay connectivity.
 
-PG-02, PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). Their existence is deliberate: no unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.
+PG-02, PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). ADR-029 settles only the directions identified above; their remaining details stay open. No unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.

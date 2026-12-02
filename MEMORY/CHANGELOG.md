@@ -12,6 +12,18 @@ This changelog summarizes significant recorded changes to Zerohub and links thei
 
 Evidence: [owner answers record](records/2026-12-02-DOC-owner-answers.md).
 
+## 2026-12-02 — Phase 0 Foundation scaffolding (P0-01 to P0-04) and specs (P0-06, P0-09)
+
+- **P0-05 (DONE):** Applied ADR-033 (`amd64`/`arm64` defaults for Windows/macOS) in `scripts/build-all.sh` and `docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`; verified 28-target cross-compilation in PowerShell and `make build-all` (exit 0) on Linux VM `zed-research` (`7.0.0-38-generic`, `go1.26.9`, snapshot `d8a886a`). Compilation proves no runtime support.
+- **Round 3 docs:** Applied ADR-027 (`docs/TESTING/01-NAT-LAB.md`, `MEMORY/specs/P0-06-nat-lab-topology.md`), ADR-028 (`docs/DEVOPS/01-CI-CD-AND-RELEASE.md`, `P5-08`), ADR-029/030/031 (`02-NETWORK-ACL-POLICY.md`, `01-NETMAP.md`, `07-ADDRESSING-AND-ROUTING.md`), and ADR-032/034 (`09-ENROLLMENT-AND-NODE-LIFECYCLE.md`, `00-IDENTITY-AND-SESSIONS.md`, `00-CONTROL-PROTOCOL.md`).
+- **P0-01 (DONE):** Created `go.mod` (`github.com/zerohub/zerohub`, Go `1.26.5`), `.gitignore`, `internal/version`, `cmd/{zerohub-controller,zerohub-relay,zerohubd,zerohub}`, `internal/{controller,relay,agent,cli}`, `pkg/README.md`, `console/README.md`, `deploy/README.md`, and `test/lab/README.md`. Verified `go test -count=1 ./...` (28 passed), `go vet ./...`, and `go build ./cmd/...`.
+- **P0-02 (REVIEW):** Created `Makefile` and `scripts/{setup,check,test-abuse,build-all}.sh`, `scripts/check.ps1`; verified Bash/PowerShell syntax and failure propagation. GNU `make` and `.tools/bin` pinned tools are not yet installed on this host.
+- **P0-03 (REVIEW):** Created `.gitleaks.toml`, `internal/diag/redact.go`, `internal/diag/redact_test.go` (AB-21 harness), and `test/fixtures/{README.md,synthetic.json}`; `go test` and `go vet` pass for `./internal/diag`, `gitleaks` CLI not installed locally.
+- **P0-04 (REVIEW):** Created `MEMORY/specs/P0-04-protobuf-generation.md` (22 sections), `proto/{buf.yaml,buf.gen.yaml}`, `proto/zerohub/control/v1/control.proto`, and `scripts/proto-check.{sh,ps1}`; `buf` execution pending `.tools/bin` install.
+- **Backlog & specs:** Registered `PG-30` in `TASKS/BACKLOG.md` (Windows/macOS architecture matrix for `P0-05` / `Q-09`) and drafted `MEMORY/specs/P0-06-nat-lab-topology.md` (`PG-24`) and `MEMORY/specs/P0-09-release-signing-skeleton.md` (`Q-13`, `SG-09`). `P0-05` through `P0-09` are `BLOCKED` on open owner/gap decisions.
+
+Evidence: [P0-01](records/2026-12-02-P0-01-repository-skeletons.md), [P0-02](records/2026-12-02-P0-02-local-dev-commands.md), [P0-03](records/2026-12-02-P0-03-secret-hygiene.md), [P0-04](records/2026-12-02-P0-04-protobuf-checks.md).
+
 ## 2026-12-02 — Baseline specification
 
 - First version of the full specification: `docs/` (plan, architecture, protocol, API, database, security, authorization, observability, console, DevOps, engineering, testing, performance), `TASKS/` (66 cards in six phases, progress board, backlog), `MEMORY/` (ADR-001 to ADR-020, templates), `README.md`, `AGENTS.md`.

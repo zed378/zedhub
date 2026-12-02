@@ -1,8 +1,8 @@
 # 01 — CI/CD and Release
 
-**Status:** Specified — needs owner decision
+**Status:** Specified — ADR-023, ADR-025 and ADR-028 applied; exact issuer and subject literals, emergency trust-policy authority, and trust-root update delivery remain open under SG-09/PG-06.
 
-This document specifies the checks and evidence required to turn tagged Zerohub source into signed release artifacts. The baseline date is 2026-12-02. No pipeline, signing service, binary or updater is claimed to exist. Repository hosting, CI platform and issue tracker remain Q-12; release-key custody remains Q-13.
+This document specifies the checks and evidence required to turn tagged Zerohub source into signed release artifacts. The baseline date is 2026-12-02. No CI pipeline exists (ADR-025); until CI exists, releases are built and signed manually from a tagged commit with recorded local evidence. No signing service, binary or updater is claimed to exist. Repository hosting, CI platform and issue tracker remain Q-12; the signer policy follows ADR-023 and ADR-028.
 
 ## References and authority
 
@@ -11,7 +11,7 @@ This document specifies the checks and evidence required to turn tagged Zerohub 
 | [Engineering standards](../ENGINEERING/00-GO-STANDARDS.md) | Pinned Go toolchain and source checks |
 | [Test strategy](../TESTING/00-TEST-STRATEGY.md) | Test layers and evidence |
 | [Task conventions](../../TASKS/00-TASK-CONVENTIONS.md) | Definition of Done and feature specifications |
-| [Decisions](../../MEMORY/DECISIONS.md) | ADR-001, ADR-016, ADR-017, ADR-020 |
+| [Decisions](../../MEMORY/DECISIONS.md) | ADR-001, ADR-016, ADR-017, ADR-020, ADR-023, ADR-025, ADR-028 |
 | [Backlog](../../TASKS/BACKLOG.md) | Q-07, Q-08, Q-09, Q-12, Q-13 |
 
 ## Pipeline contract
@@ -72,10 +72,19 @@ first-release platform scope; it does not silently remove baseline targets.
 | Release notes | Changed behavior, migrations, compatibility and known limitations |
 | Recovery evidence | Applicable backup/restore and rollback rehearsal |
 
+## Signing and verification policy
+
+ADR-023 selects Sigstore cosign keyless signing. Under ADR-028, one dedicated release OIDC identity is trusted while releases are signed manually; the verifier pins that identity's exact issuer and subject. The literal issuer URL and subject remain owner-supplied values under SG-09 and are not selected here. Each release artifact ships its Sigstore bundle, including the transparency-log inclusion proof and certificate chain needed for offline verification.
+
+The agent embeds a versioned Sigstore trust-root snapshot and the exact identity policy. Verification succeeds offline when the artifact bytes, bundle, certificate chain, log proof, pinned roots and identity policy validate. A missing or invalid bundle fails closed. A reachable transparency log may provide additional freshness evidence, but an unreachable log does not invalidate a valid shipped bundle. Trust-root update delivery and the separate emergency authority that may change signer policy but cannot sign binaries remain PG-06 details.
+
+When CI is introduced, a separately pinned CI OIDC identity is added for a bounded migration window; the manual identity is then removed. Until that migration, the release manager records local build and verification evidence for each manually signed artifact. On suspected signer-account compromise, stop publication and update delivery, deny the identity, treat artifacts from the exposure window as suspect, and rebuild and reissue from reviewed tagged source under a replacement identity.
+
 Do not publish test signing keys as trusted release keys. Signing authority
-must be separated from unreviewed changes and untrusted build input; exact CI
-permissions and custody design depend on Q-12 and Q-13. Own-project licensing
-remains Q-08, so no license text is selected here.
+must be separated from unreviewed changes and untrusted build input. Exact CI
+permissions remain deferred until CI exists (ADR-025); the literal signer
+identity values and emergency policy authority remain open under SG-09/PG-06.
+Own-project licensing remains Q-08, so no license text is selected here.
 
 ## Updates and rollback
 

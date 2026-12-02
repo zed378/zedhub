@@ -2,21 +2,21 @@
 
 A compact status board for every task card. **Start here** to see what is in scope now. Update it in the same commit as the work it reflects (global Definition of Done in [`00-TASK-CONVENTIONS.md`](00-TASK-CONVENTIONS.md)). Sizes are relative estimates (S, M, L); P3 to P5 cards get sizes when their phase starts.
 
-> State on 2026-12-02: specification baseline only. No code exists and no card has started. The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
+> State on 2026-12-02: P0-01 and P0-05 DONE; P0-02 to P0-04 in REVIEW (awaiting GNU make / `.tools/bin` pinned tools execution on Linux VM); P0-06 to P0-08 BLOCKED (`PG-24`, and the owner's CI deferral in ADR-025); P0-09 in progress (U04). The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
 
-> Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-026. P0 exit evidence is recorded local runs, not CI (ADR-025); do not claim CI results.
+> Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-034. P0 exit evidence is recorded local/VM runs, not CI (ADR-025); do not claim CI results.
 
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
 |---|---|---|---|---|---|---|---|---|
-| **P0 Foundation (active)** | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 9 | 0 | 1 | 0 | — | P0-10 |
+| **P0 Foundation (active)** | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 2 | 3 | 3 | 2 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 14 | 14 | 0 | 0 | 0 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **66** | **63** | **0** | **1** | **0** | **2** | |
+| **Total** | | **66** | **56** | **3** | **3** | **2** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -24,13 +24,13 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P0-01 | Repository and component skeletons | S | — | — | TODO |
-| P0-02 | Repeatable local developer commands | M | P0-01 | — | TODO |
-| P0-03 | Secret hygiene and safe diagnostic harness | M | P0-02 | — | TODO |
-| P0-04 | Protobuf generation and compatibility checks | M | P0-02 | — | TODO |
-| P0-05 | Cross-platform build matrix | M | P0-01, P0-02 | — | TODO |
-| P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | PG-24 | TODO |
-| P0-07 | Raw UDP proof and lab evidence | M | P0-06 | PG-24 | TODO |
+| P0-01 | Repository and component skeletons | S | — | — | DONE |
+| P0-02 | Repeatable local developer commands | M | P0-01 | — | REVIEW |
+| P0-03 | Secret hygiene and safe diagnostic harness | M | P0-02 | — | REVIEW |
+| P0-04 | Protobuf generation and compatibility checks | M | P0-02 | — | REVIEW |
+| P0-05 | Cross-platform build matrix | M | P0-01, P0-02 | — | DONE |
+| P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | PG-24 | BLOCKED |
+| P0-07 | Raw UDP proof and lab evidence | M | P0-06 | PG-24 | BLOCKED |
 | P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Deferred by owner (ADR-025) | BLOCKED |
 | P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 (signer identity) | TODO |
 | P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | — | TODO |
@@ -95,8 +95,8 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — | TODO |
 | P4-04 | Approved subnet routes | — | P3-10 | PG-16 | TODO |
 | P4-05 | Approved exit nodes | — | P4-04 | PG-16 | TODO |
-| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, SG-06, SG-10 | TODO |
-| P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, SG-06, SG-10 | TODO |
+| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
+| P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
 | P4-08 | Metrics, logs, and alerts | — | P3-10 | PG-23 | TODO |
 | P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | TODO |
 | P4-10 | Cross-platform E2E and phase handoff | — | P4-01 to P4-09 | — | TODO |

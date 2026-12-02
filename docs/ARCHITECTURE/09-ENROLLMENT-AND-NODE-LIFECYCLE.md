@@ -20,13 +20,15 @@ Machine-key authentication and WireGuard node-key identity serve different purpo
 
 | Method | Specified behavior |
 |---|---|
-| Pre-auth key | Single-use or reusable; has expiry and optional tags |
+| Pre-auth key | Opaque, network-scoped, expiring and revocable; single-use by default; P1 rejects tag requests (ADR-032) |
 | Interactive login | User authenticates through the controller's login page |
 | Manual approval | A network may require approval; the joining node remains `pending` until approved |
 
 The node joins exactly one network in the baseline. Q-06 covers multi-network membership. Local accounts and optional OIDC are specified by [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md); integration with an existing identity service remains Q-05.
 
 Enrollment secrets, passwords, TOTP secrets, session cookies, API tokens, and private keys must not appear in logs, errors, fixtures, or repository files.
+
+Under [ADR-032](../../MEMORY/DECISIONS.md#adr-032--enrollment-identity-bound-retry-and-opaque-scoped-pre-auth-keys), only administrators issue or revoke pre-auth keys, within ADR-026 authority. Keys contain at least 256 random bits (`initial value`), are shown once, and only a verifier is stored. Network scope is immutable. Expiry is mandatory, with a proposed maximum validity of 24 hours (`initial value`) for single-use and explicitly selected reusable keys; confirm these numeric parameters in the P1-05 specification. Renewal issues a new key. Revocation prevents future enrollment; disabling or removing an already enrolled node is a separate action. Check committed credential scope, expiry, use count and revocation state at redemption, ordered transactionally against revocation; P1 has no positive authorization cache. Interactive enrollment binding (P3) and API token lifecycle (P4) remain open under SG-15.
 
 ## Enrollment flow
 
@@ -49,7 +51,11 @@ Controller evaluates enrollment and network approval requirement
 Active node -> machine-key challenge authentication -> netmap stream
 ```
 
-This is the logical flow, not a selected RPC ordering or browser-to-agent callback mechanism. Challenge binding, nonce freshness, and credential redemption details belong to the control contract and PG-18.
+This is the logical flow, not a selected RPC ordering or browser-to-agent callback mechanism. ADR-032 settles P1 redemption and retry below; challenge field encoding, nonce freshness, session handoff and limits remain PG-08/SG-02 in the control contract. Interactive login and manual approval remain P3 work.
+
+Per ADR-032, one transaction checks the pre-auth key, binds the proven machine public identity and node public key to the network, allocates addresses, consumes the key according to its use mode, and creates membership. Bind the result to the client operation identity and exact enrollment tuple. After an ambiguous failure, the same identity and tuple receive the same nonsecret result after fresh machine proof and current membership checks, without consuming again or creating another member. A different identity, tuple or network is rejected. State changes and their required audit event commit together; failure rolls back the transaction. Exact wire fields and handoff remain PG-08.
+
+The reference enrollment path uses Cloudflare Tunnel (ADR-021); Cloudflare is a trusted control-plane edge under ADR-034 and can read and alter enrollment traffic, including pre-auth keys. See the [control transport trust boundary](../PROTOCOL/00-CONTROL-PROTOCOL.md#transport). This does not expose node private keys or plaintext user traffic.
 
 ## State catalog
 
@@ -67,14 +73,24 @@ These are membership states, not connection states. An active node can be offlin
 
 | Transition or action | Specified rule | Remaining detail |
 |---|---|---|
-| Join requiring approval | Remain pending until authorized approval | Credential redemption timing: PG-18 |
-| Join without approval requirement | Enrollment can establish active membership | Exact commit/protocol sequence: PG-18 |
+| Join requiring approval | P1 fails closed without activation or credential consumption; P3 keeps the node pending until authorized approval (ADR-032) | P3 approval and rejection lifecycle: PG-18 |
+| Join without approval requirement | P1 establishes active membership through the atomic identity-bound transaction (ADR-032) | Wire fields and handoff: PG-08 |
 | Pending approval | Administrative authorization and transactional audit required | Reject/cancel transition: PG-18 |
 | Node-key expiry | Force re-authentication | Offline cutoff, clock handling, and renewal sequencing: PG-18 and SG-01 |
 | Disable or remove | Administrative authorization and transactional audit required | Distribution, acknowledgements, and convergence bounds: PG-18 |
-| Re-authenticate or re-enable | Must not bypass membership approval or policy | Permitted source states and preserved identity: PG-18 |
+| Re-authenticate or re-enable | Must not bypass membership approval or policy; ADR-032 fixes the P1 enable guard below | P3 re-authentication source states and preserved identity: PG-18 |
 
-No additional lifecycle states are introduced here. Whether removal is terminal, whether disabled nodes may re-enable, and how pending enrollment expires are deliberately unresolved.
+The accepted P1 transition subset follows ADR-032 and the accepted PG-18 option A:
+
+| Source | Destination | P1 guard |
+|---|---|---|
+| Absent | `active` | Valid pre-auth redemption; network must not require approval |
+| `active` | `disabled` | Explicit authorized administration and transactional audit |
+| `active`, `disabled`, `expired` | `removed` | Explicit authorized administration and transactional audit |
+| `disabled` | `active` | Explicit authorized enable, unexpired node key, no approval bypass |
+| `active` | `expired` | Node-key expiry enforced locally and at the controller; offline timing remains SG-01 |
+
+Under ADR-032, every unlisted P1 transition is denied. P1 rejects reactivation of expired nodes until P3 re-authentication exists. Pending enrollment and approval are not exposed in P1; enabling unsupported approval configuration also fails closed. Removed identities are terminal tombstones; re-enrollment requires fresh authorized enrollment with a fresh machine identity. Tombstone minimization and retention remain PG-12/PG-16 and Q-10. Disable/remove invalidate new subscriptions and update authorized peer views; offline revocation timing remains SG-01. Local down changes connectivity only. The full matrix beyond P1, pending expiry and rejection, interactive callbacks, re-authentication, key rotation and recovery remain open under PG-18 (with SG-10 for rotation/recovery); no additional states are introduced.
 
 ## Authorization and distribution
 
@@ -106,6 +122,6 @@ Device key loss, replacement-device enrollment, machine-key rotation, and stolen
 
 ## Plan gap and decisions
 
-Open gap PG-18 in the [backlog](../../TASKS/BACKLOG.md): specify the complete transition matrix, pre-auth redemption atomicity, interactive callback, re-authentication, key rotation/recovery, removal retention, and revocation distribution before the relevant phase begins.
+ADR-032 decides the P1 transaction, retry and transition subset and opaque pre-auth key policy above. PG-18 remains open in the [backlog](../../TASKS/BACKLOG.md) for the complete matrix beyond P1, interactive login, re-authentication and key rotation (P3), including recovery, removal retention and revocation distribution details. SG-15 remains open for interactive enrollment binding (P3) and API tokens (P4). PG-08/SG-02 still require exact challenge encoding, handoff, limits and session lifecycle; SG-17 still requires the origin authentication method and tunnel evidence under ADR-034.
 
 ADR-005, ADR-006, ADR-010, ADR-011, ADR-012, and ADR-019 govern these boundaries. See [decisions](../../MEMORY/DECISIONS.md), [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md), and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).

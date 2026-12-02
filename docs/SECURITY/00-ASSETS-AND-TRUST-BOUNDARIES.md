@@ -9,8 +9,8 @@ This document identifies what Zerohub must protect, which components are trusted
 Zerohub is a self-hosted L3 mesh VPN using WireGuard for endpoint traffic.
 Member nodes initiate outbound connections and need no public IP or port forwarding.
 The controller and at least one relay must nevertheless be reachable by every node.
-A VPS with a public address is the reference deployment; port forwarding or an existing reverse tunnel are alternatives under Q-01 in the [backlog](../../TASKS/BACKLOG.md).
-Controller, relay, and agent operation has no third-party SaaS dependency.
+The reference deployment places the controller behind Cloudflare Tunnel and the relay with STUN on its own public VPS (ADR-021, ADR-034). A controller on its own public address remains supported for operators who cannot accept Cloudflare as a trusted party.
+Cloudflare is an accepted trusted control-plane edge and trusted web origin in the tunnel deployment (ADR-034); direct public-address deployment does not require it.
 An optional OIDC provider is an explicit identity integration, subject to Q-05.
 
 The controller is the coordination authority, policy decision point, and membership authority.
@@ -35,7 +35,7 @@ Local applications and endpoint hosts can access traffic before encryption and a
 | Pre-auth credentials | Enrollment caller and controller verification path | Scope, expiry, usage constraints; no logs or artifact storage | AB-01, AB-21 |
 | Sessions, API tokens, passwords, TOTP secrets | Identity and administration paths | Secret handling, request authorization, CSRF defenses for cookie sessions | AB-14, AB-16, AB-25 |
 | Audit records | Controller database and authorized audit readers | Admin mutation and event commit together; sensitive values excluded | AB-15, AB-21, AB-24 |
-| Release signing key | Release signing custody, Q-13 | Separate from ordinary runtime credentials; restricted signing use | AB-23 |
+| Release signer identity and verification policy | Dedicated release OIDC identity; versioned trust roots and exact issuer/subject policy at verifier (ADR-028) | Restricted signing authority; shipped Sigstore bundle and offline verification; SG-09/PG-06 details remain open | AB-23 |
 | Release binaries and update metadata | Build, distribution, agent updater | Reproducibility from tagged source; signature verification before installation | AB-23 |
 | User traffic | Sending and receiving endpoints | End-to-end encryption in transit; no controller or relay plaintext access | AB-03, AB-10, AB-19 |
 | Traffic metadata and endpoint candidates | Nodes, controller, relays as needed | Visibility minimization; no claim of metadata anonymity | AB-07, AB-09, AB-12 |
@@ -69,6 +69,8 @@ None of these exceptions permits storing a node private key at the controller.
 The drawing describes trust boundaries, not a requirement for separate physical hosts.
 Controller and relay may share a host; compromise then crosses both roles.
 
+In the reference tunnel deployment, the logical HTTPS/gRPC paths above pass through Cloudflare TLS termination (ADR-034). There is no inner encrypted channel. The origin path from cloudflared to the controller must be authenticated and encrypted; the exact origin authentication method remains open under SG-17.
+
 ## 4. Boundary obligations
 
 | Boundary | Untrusted input / risk | Required check at point of use | Specification |
@@ -90,6 +92,8 @@ A compromised controller can authorize a rogue peer and change policy.
 WireGuard does not independently establish that a peer was approved by an offline administrator.
 Proposed ADR-019 network lock is a Phase 5 option; it is not a baseline guarantee.
 AB-24 tests and documents this limit rather than claiming that encryption removes it.
+
+Under ADR-034, anyone controlling the Cloudflare account or edge can read and alter control messages, public keys, netmaps and endpoint addresses, enrollment pre-auth keys, console passwords, TOTP submissions, session cookies, and SPA delivery. HttpOnly cookies, TOTP, CSRF tokens and redaction do not protect against the TLS terminator. Machine signatures prove possession of the machine key but do not make a malicious edge harmless; node private keys and plaintext user traffic are not exposed by this TLS termination. The proof signs a canonical, domain-separated transcript bound to a controller-created attempt/session identifier instead of TLS channel binding. Exact transcript fields/encoding and session handoff/limits remain PG-08/SG-02; origin authentication and tunnel enrollment, replay, redaction and long-lived-stream tests remain SG-17.
 
 A malicious relay can observe source addresses, destination node keys, timing, sizes, and connection availability.
 It can delay, drop, or replay ciphertext, but must not be able to decrypt or forge accepted user packets.

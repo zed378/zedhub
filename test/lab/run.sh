@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# P0-06/P0-07 privileged Linux NAT harness. Every object is run-scoped and
+# prefixed zhlab-. Veths are created directly inside run-owned namespaces.
+set -Eeuo pipefail
+IFS=$'\n\t'
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib/common.sh
+source "$SCRIPT_DIR/lib/common.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: test/lab/run.sh [--calibrate] [--cleanup RUN_ID] [--output DIR]
+Without --calibrate, configure all five profiles, run calibration, then run a
+synthetic bidirectional raw-UDP proof through full-cone and symmetric fixtures.
+--cleanup accepts only an alphanumeric run id printed by this script.
+EOF
+}
+CALIBRATE_ONLY=0 CLEANUP_ID= OUTPUT_DIR=
+while (($#)); do
+  case "$1" in
+    --calibrate) CALIBRATE_ONLY=1 ;;
+    --cleanup) (($# >= 2)) || lab_die "--cleanup requires a run id"; CLEANUP_ID=$2; shift ;;
+    --output) (($# >= 2)) || lab_die "--output requires a directory"; OUTPUT_DIR=$2; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) lab_die "unknown argument: $1" ;;
+  esac
+  shift
+done
+[[ $(uname -s) == Linux ]] || lab_die "requires Linux on the dedicated lab VM"
+[[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
+lab_require_commands ip nft go
+valid_run_id() { [[ "$1" =~ ^[A-Za-z0-9]+$ ]]; }
+
+cleanup_known_run() {
+  local tag=$1 profile
+  for profile in full-cone restricted-cone port-restricted symmetric cgnat; do
+    lab_delete_namespace "$tag-$profile-member"
+    lab_delete_namespace "$tag-$profile-nat"
+    lab_delete_namespace "$tag-$profile-provider"
+  done
+  lab_delete_namespace "$tag-svc"
+}
+if [[ -n "$CLEANUP_ID" ]]; then
+  valid_run_id "$CLEANUP_ID" || lab_die "cleanup run id must contain only letters and digits"
+  cleanup_known_run "zhlab-$CLEANUP_ID"
+  echo "test-lab: removed only namespaces for run $CLEANUP_ID"
+  exit 0
+fi
+
+RUN_ID=${ZHLAB_RUN_ID:-$(date -u +%Y%m%d%H%M%S)$$}
+valid_run_id "$RUN_ID" || lab_die "ZHLAB_RUN_ID must contain only letters and digits"
+RUN_TAG="zhlab-$RUN_ID" SVC_NS="zhlab-$RUN_ID-svc"
+if [[ -z "$OUTPUT_DIR" ]]; then OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zhlab-$RUN_ID.XXXXXX"); else mkdir -p -- "$OUTPUT_DIR"; fi
+chmod 700 "$OUTPUT_DIR"
+NAMESPACES=() ECHO_PIDS=() CLEANED=0
+cleanup() {
+  local status=$?
+  [[ $CLEANED -eq 1 ]] && return "$status"
+  CLEANED=1
+  local pid idx
+  for pid in "${ECHO_PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${ECHO_PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
+  for ((idx=${#NAMESPACES[@]}-1; idx>=0; idx--)); do lab_delete_namespace "${NAMESPACES[$idx]}"; done
+  if [[ $status -ne 0 ]]; then
+    echo "test-lab: run $RUN_ID failed; scoped cleanup attempted (evidence: $OUTPUT_DIR)" >&2
+  else
+    echo "test-lab: run $RUN_ID cleaned up (evidence: $OUTPUT_DIR)"
+  fi
+  return "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+new_namespace() {
+  local namespace=$1
+  [[ "$namespace" == zhlab-* ]] || lab_die "namespace is not zhlab-scoped: $namespace"
+  if lab_ns_exists "$namespace"; then lab_die "namespace already exists: $namespace"; fi
+  ip netns add "$namespace"
+  NAMESPACES+=("$namespace")
+}
+new_veth_pair() {
+  local left=$1 right=$2 left_ns=$3 right_ns=$4
+  [[ "$left" == zhlab-* && "$right" == zhlab-* ]] || lab_die "veth names must be zhlab-scoped"
+  lab_ns_exec "$left_ns" ip link add "$left" type veth peer name "$right" netns "$right_ns"
+  lab_ns_exec "$left_ns" ip link set "$left" up
+  lab_ns_exec "$right_ns" ip link set "$right" up
+}
+setup_profile() {
+  local profile=$1 idx=$2 mode=$3
+  local member="zhlab-$RUN_ID-$profile-member" nat="zhlab-$RUN_ID-$profile-nat"
+  local m_if="zhlab-m${idx}-${RUN_ID:0:5}" n_if="zhlab-n${idx}-${RUN_ID:0:5}"
+  local e_if="zhlab-e${idx}-${RUN_ID:0:5}" s_if="zhlab-s${idx}-${RUN_ID:0:5}"
+  local member_ip="10.77.${idx}.2" member_net="10.77.${idx}.0/24"
+  local public_ip="198.18.${idx}.2" service_ip="198.18.${idx}.1"
+  local table="zhlab-${RUN_ID}-${idx}" p1=41000 p2=41000
+  new_namespace "$member"; new_namespace "$nat"
+  new_veth_pair "$m_if" "$n_if" "$member" "$nat"
+  if [[ "$profile" == cgnat ]]; then
+    local provider="zhlab-$RUN_ID-$profile-provider"
+    local p_if="zhlab-p${idx}-${RUN_ID:0:5}" q_if="zhlab-q${idx}-${RUN_ID:0:5}"
+    new_namespace "$provider"
+    new_veth_pair "$e_if" "$p_if" "$nat" "$provider"
+    new_veth_pair "$q_if" "$s_if" "$provider" "$SVC_NS"
+    lab_ns_exec "$member" ip addr add "$member_ip/24" dev "$m_if"
+    lab_ns_exec "$member" ip route add default via "10.77.${idx}.1" dev "$m_if"
+    lab_ns_exec "$nat" ip addr add "10.77.${idx}.1/24" dev "$n_if"
+    lab_ns_exec "$nat" ip addr add "172.31.${idx}.2/24" dev "$e_if"
+    lab_ns_exec "$nat" ip route add default via "172.31.${idx}.1" dev "$e_if"
+    lab_ns_exec "$provider" ip addr add "172.31.${idx}.1/24" dev "$p_if"
+    lab_ns_exec "$provider" ip addr add "$public_ip/24" dev "$q_if"
+    lab_ns_exec "$provider" ip route add "$member_net" via "172.31.${idx}.2" dev "$p_if"
+    lab_ns_exec "$provider" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
+    lab_ns_exec "$nat" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
+    lab_ns_exec "$SVC_NS" ip addr add "$service_ip/24" dev "$s_if"
+    lab_ns_exec "$nat" nft -f - <<EOF
+table ip "zhlab-${RUN_ID}-cgnat-local" {
+  chain prerouting { type nat hook prerouting priority -100; policy accept;
+    ip daddr 172.31.${idx}.2 udp dport 40000 dnat to $member_ip:40000 }
+  chain postrouting { type nat hook postrouting priority 100; policy accept;
+    ip saddr $member_net ip daddr $service_ip udp dport { 7001, 7002 } snat to 172.31.${idx}.2:40000 }
+  chain forward { type filter hook forward priority 0; policy drop;
+    iifname "$n_if" oifname "$e_if" udp accept
+    iifname "$e_if" oifname "$n_if" ct state established,related accept }
+}
+EOF
+    lab_ns_exec "$provider" nft -f - <<EOF
+table ip "zhlab-${RUN_ID}-cgnat-provider" {
+  chain prerouting { type nat hook prerouting priority -100; policy accept;
+    ip daddr $public_ip udp dport 41000 dnat to 172.31.${idx}.2:40000
+    ip daddr $public_ip udp dport 41001 dnat to 172.31.${idx}.2:40000
+    ip daddr $public_ip udp dport 41002 dnat to 172.31.${idx}.2:40000 }
+  chain postrouting { type nat hook postrouting priority 100; policy accept;
+    ip saddr 172.31.${idx}.0/24 ip daddr $service_ip udp dport 7001 snat to $public_ip:41000
+    ip saddr 172.31.${idx}.0/24 ip daddr $service_ip udp dport 7002 snat to $public_ip:41000 }
+  chain forward { type filter hook forward priority 0; policy drop;
+    iifname "$p_if" oifname "$q_if" udp accept
+    ct state established,related accept
+    iifname "$q_if" oifname "$p_if" ip saddr $service_ip udp dport 40000 accept }
+}
+EOF
+  else
+    new_veth_pair "$e_if" "$s_if" "$nat" "$SVC_NS"
+    [[ "$mode" == symmetric ]] && p1=41001 && p2=41002
+    lab_ns_exec "$member" ip addr add "$member_ip/24" dev "$m_if"
+    lab_ns_exec "$member" ip route add default via "10.77.${idx}.1" dev "$m_if"
+    lab_ns_exec "$nat" ip addr add "10.77.${idx}.1/24" dev "$n_if"
+    lab_ns_exec "$nat" ip addr add "$public_ip/24" dev "$e_if"
+    lab_ns_exec "$nat" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
+    lab_ns_exec "$SVC_NS" ip addr add "$service_ip/24" dev "$s_if"
+    lab_ns_exec "$nat" nft -f - <<EOF
+table ip "${table}" {
+  chain prerouting { type nat hook prerouting priority -100; policy accept;
+    ip daddr $public_ip udp dport 41000 dnat to $member_ip:40000
+    ip daddr $public_ip udp dport 41001 dnat to $member_ip:40000
+    ip daddr $public_ip udp dport 41002 dnat to $member_ip:40000 }
+  chain postrouting { type nat hook postrouting priority 100; policy accept;
+    ip saddr $member_net ip daddr $service_ip udp dport 7001 snat to $public_ip:$p1
+    ip saddr $member_net ip daddr $service_ip udp dport 7002 snat to $public_ip:$p2 }
+  chain forward { type filter hook forward priority 0; policy drop;
+    iifname "$n_if" oifname "$e_if" ip saddr $member_net udp accept
+    ct state established,related accept
+$(case "$mode" in
+  full-cone) printf '    iifname "%s" oifname "%s" udp dport 40000 accept\n' "$e_if" "$n_if" ;;
+  restricted-cone) printf '    iifname "%s" oifname "%s" ip saddr %s udp dport 40000 accept\n' "$e_if" "$n_if" "$service_ip" ;;
+  port-restricted|symmetric) printf '    iifname "%s" oifname "%s" ip saddr %s udp sport { 7001, 7002 } udp dport 40000 accept\n' "$e_if" "$n_if" "$service_ip" ;;
+esac)
+    counter drop
+  }
+}
+EOF
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$profile" "$member" "$nat" "$member_ip" "$public_ip" "$service_ip" >> "$OUTPUT_DIR/profiles.tsv"
+}
+
+new_namespace "$SVC_NS"
+setup_profile full-cone 1 full-cone
+setup_profile restricted-cone 2 restricted-cone
+setup_profile port-restricted 3 port-restricted
+setup_profile symmetric 4 symmetric
+setup_profile cgnat 5 symmetric
+ip netns list | awk '/^zhlab-/{print}' > "$OUTPUT_DIR/namespaces.txt"
+{
+  echo "run_id=$RUN_ID"
+  echo "kernel=$(uname -sr)"
+  echo "nft=$(nft --version 2>&1)"
+  echo "profiles=full-cone,restricted-cone,port-restricted,symmetric,cgnat"
+  echo "synthetic_only=true"
+  echo "probe_count=1 probe_timeout=500ms blocked_timeout=300ms echo_duration=60s"
+  echo "readiness_attempts=100 readiness_interval=50ms (initial values; PG-24 pending)"
+} > "$OUTPUT_DIR/manifest.txt"
+
+PROBE_SRC="$SCRIPT_DIR/cmd/udpprobe"
+[[ -f "$PROBE_SRC/main.go" ]] || lab_die "missing raw UDP probe source: $PROBE_SRC/main.go"
+PROBE_BIN="$OUTPUT_DIR/udpprobe"
+go build -trimpath -o "$PROBE_BIN" ./test/lab/cmd/udpprobe
+start_echo() {
+  local port=$1
+  lab_ns_exec "$SVC_NS" "$PROBE_BIN" -mode=echo -listen="0.0.0.0:$port" -duration=60s >"$OUTPUT_DIR/echo-$port.log" 2>&1 &
+  ECHO_PIDS+=( "$!" )
+  wait_echo "$OUTPUT_DIR/echo-$port.log" "$!"
+}
+wait_echo() {
+  local log=$1 pid=$2 attempt
+  # P0-07: readiness precedes assertions; bounds are initial PG-24 values.
+  for ((attempt=0; attempt<100; attempt++)); do
+    if grep -q '"event":"listening"' "$log"; then return 0; fi
+    kill -0 "$pid" 2>/dev/null || lab_die "echo exited before readiness: $log"
+    sleep 0.05
+  done
+  lab_die "echo readiness timed out: $log"
+}
+start_echo 7001; start_echo 7002
+run_probe() {
+  local profile=$1 member=$2 member_ip=$3 service_ip=$4 expect=$5
+  lab_ns_exec "$member" "$PROBE_BIN" -mode=probe -local="$member_ip:40000" \
+    -targets="$service_ip:7001,$service_ip:7002" -count=1 -timeout=500ms -expect="$expect" \
+    >>"$OUTPUT_DIR/probe-$profile.log" 2>&1
+}
+while IFS=$'\t' read -r profile member nat member_ip public_ip service_ip; do
+  [[ -n "$profile" ]] || continue
+  run_probe "$profile" "$member" "$member_ip" "$service_ip" reply
+done < "$OUTPUT_DIR/profiles.tsv"
+if ((CALIBRATE_ONLY == 1)); then
+  echo "calibration=passed (probe exit status and reflected endpoints are in $OUTPUT_DIR)" | tee "$OUTPUT_DIR/result.txt"
+  exit 0
+fi
+full_row=$(awk -F '\t' '$1 == "full-cone" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+sym_row=$(awk -F '\t' '$1 == "symmetric" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+IFS=$'\t' read -r _ full_member _ full_ip _ full_service <<<"$full_row"
+IFS=$'\t' read -r _ sym_member _ sym_ip _ sym_service <<<"$sym_row"
+run_probe full-cone "$full_member" "$full_ip" "$full_service" reply
+run_probe symmetric "$sym_member" "$sym_ip" "$sym_service" reply
+port_row=$(awk -F '\t' '$1 == "port-restricted" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+IFS=$'\t' read -r _ port_member port_nat port_ip port_public port_service <<<"$port_row"
+# P0-07: release the service tuple for positive controls on a live member socket.
+kill "${ECHO_PIDS[0]}"
+wait "${ECHO_PIDS[0]}" || true
+unset 'ECHO_PIDS[0]'
+lab_ns_exec "$port_member" "$PROBE_BIN" -mode=echo -local="$port_ip:40000" \
+  -targets="$port_service:7002" -timeout=500ms -duration=60s \
+  >"$OUTPUT_DIR/echo-port-restricted.log" 2>&1 &
+ECHO_PIDS+=( "$!" )
+wait_echo "$OUTPUT_DIR/echo-port-restricted.log" "$!"
+positive_control() {
+  lab_ns_exec "$SVC_NS" "$PROBE_BIN" -mode=probe -local="$port_service:7001" \
+    -targets="$port_public:41000" -count=1 -timeout=500ms -expect=reply \
+    >>"$OUTPUT_DIR/blocked-positive.log" 2>&1
+}
+positive_control
+lab_ns_exec "$port_nat" nft list ruleset >"$OUTPUT_DIR/blocked-before.nft"
+# P0-07: uncontacted port 7003 must be filtered despite the live echo target.
+if lab_ns_exec "$SVC_NS" "$PROBE_BIN" -mode=probe -local="$port_service:7003" \
+  -targets="$port_public:41000" -count=1 -timeout=300ms -expect=drop >"$OUTPUT_DIR/blocked.log" 2>&1; then
+  positive_control
+  lab_ns_exec "$port_nat" nft list ruleset >"$OUTPUT_DIR/blocked-after.nft"
+  echo "blocked_delivery=passed" | tee -a "$OUTPUT_DIR/result.txt"
+else
+  echo "blocked_delivery=failed" | tee -a "$OUTPUT_DIR/result.txt" >&2
+  exit 1
+fi
+echo "raw_udp=passed (synthetic proof; see $OUTPUT_DIR)" | tee -a "$OUTPUT_DIR/result.txt"

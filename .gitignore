@@ -1,0 +1,21 @@
+bin/
+dist/
+.tools/
+*.exe
+*.out
+coverage.*
+tmp/
+
+# Local secrets
+.env
+.env.*
+!.env.example
+/secrets/
+/.secrets/
+/local-secrets/
+*.secret
+*.token
+*.key
+*.pem
+*.p12
+*.pfx

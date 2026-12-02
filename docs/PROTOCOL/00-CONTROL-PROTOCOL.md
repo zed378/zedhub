@@ -14,7 +14,7 @@ Its conventions are in [API standards](../API/00-API-STANDARDS.md).
 
 Member nodes initiate outbound connections and need no public address.
 The controller and at least one relay must nevertheless be reachable by every node.
-The reference deployment is a VPS; domain, reachability, and certificate source remain Q-01 in [the backlog](../../TASKS/BACKLOG.md).
+The reference deployment places the controller behind Cloudflare Tunnel on HTTPS/gRPC port 443 and the relay with STUN on its own public VPS (ADR-021). A controller on its own public address remains supported; Zerohub does not call a Cloudflare API.
 
 ## Transport
 
@@ -34,6 +34,8 @@ A successful TLS connection alone does not authorize a node.
 Using port 443 does not guarantee that every proxy permits gRPC.
 Proxy compatibility requires explicit tests.
 
+Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), Cloudflare is an accepted trusted control-plane edge and trusted web origin for the ADR-021 deployment. It terminates TLS and can read and alter control messages, public keys, netmaps, enrollment pre-auth keys, console passwords, TOTP submissions, session cookies and SPA delivery. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel. The origin path from cloudflared to the controller must be authenticated and encrypted; the exact origin authentication method remains open in SG-17. HttpOnly cookies, TOTP, CSRF tokens and redaction do not protect against the TLS terminator. Machine signatures still prove possession but do not make a malicious edge harmless. Operators who cannot accept this boundary must run the controller on its own public address. Enrollment, replay, redaction and long-lived gRPC streams through the tunnel still require SG-17 evidence.
+
 ## Logical RPC catalog
 
 These are responsibilities, not accepted protobuf service or method names.
@@ -43,7 +45,7 @@ Exact names, messages, field numbers, and authenticated-session representation a
 |---|---|---|
 | Obtain challenge | New or reconnecting agent | Return a fresh challenge with bounded validity and request context |
 | Prove machine identity | Agent holding the machine private key | Verify the signature and consume the challenge without accepting replay |
-| Enroll node | Agent proving machine identity | Apply pre-auth-key or interactive-login authorization and network approval rules |
+| Enroll node | Agent proving machine identity | P1 uses ADR-032 atomic pre-auth redemption and identity-bound retry; rejects tags and networks requiring approval; interactive login and manual approval remain P3 |
 | Publish node state | Authenticated node | Accept only that node's authorized public-key and endpoint updates |
 | Subscribe to netmap | Authenticated node | Stream only the requesting node's network view and policy |
 | Publish candidates | Authenticated node | Accept bounded candidate updates for NAT traversal |
@@ -85,8 +87,9 @@ Reconnects must not reuse a consumed authentication challenge.
 Reject reused, expired, malformed, or incorrectly signed challenges.
 Concurrent verification must not allow the same challenge to succeed twice.
 An authentication proof must not authorize a different device or controller context.
-The signed transcript, nonce construction, validity interval, and connection or session binding are PG-08.
-No implementation may substitute an ad hoc transcript while that gap is unresolved.
+Under ADR-034, sign a canonical, domain-separated application transcript bound to a controller-created authentication-attempt/session identifier, rather than TLS channel binding. Client-to-Cloudflare TLS and the controller's origin connection are separate; an outer TLS exporter cannot supply this binding. Proof must be associated server-side with the authorized session and subsequent RPCs. Machine proof does not grant membership or protect against an actively malicious trusted edge.
+
+Exact transcript fields and encoding, domain separator, nonce construction, identifiers, proof-to-session issuance, enrollment handoff and subsequent RPC binding remain PG-08/SG-02. Nonce lifetime, one-time consumption, concurrent verification, outstanding-attempt limits, session lifecycle, restart invalidation and replay-cache retention remain explicitly open in those gaps. ADR-034 selects the binding direction, not an approved wire schema or numeric budget; no implementation may substitute an ad hoc transcript while those details remain unresolved.
 
 Authentication failures must avoid disclosing credential material.
 Pre-auth keys are enrollment credentials, not machine keys.
@@ -151,10 +154,12 @@ Fuzzing is required when a parser is introduced, even though Phase 5 also consol
 
 | Reference | Required resolution |
 |---|---|
-| PG-08 | Protobuf services, signed transcript, session binding, enrollment handoff, rotation contract, version negotiation |
+| PG-08 | Protobuf services; exact canonical transcript fields/encoding and controller-attempt/session binding under ADR-034; session issuance/lifecycle, enrollment handoff, rotation contract, version negotiation |
+| SG-02 | Challenge lifetime, nonce construction, one-time use/concurrency, outstanding-attempt limits, restart invalidation and replay-cache retention |
+| SG-17 | ADR-034 trust direction decided; origin authentication method and tunnel enrollment/replay/redaction/long-lived-stream tests still open |
 | PG-09 | Snapshot/delta delivery and durable commit-to-stream ordering |
 | SG-01 | Cached authorization, key expiry, revocation, and clock skew during outages |
 | SG-03 | Parser, subscription, deadline, reconnect, and resource budgets |
 
-These are open gaps in the [backlog](../../TASKS/BACKLOG.md), not owner decisions.
+These remaining details are open gaps in the [backlog](../../TASKS/BACKLOG.md); ADR-032 and ADR-034 settle only the directions identified above.
 The related [netmap contract](01-NETMAP.md) defines the data distributed by the stream.

@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision; baseline 2026-12-02.
 
-This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. It separates the required logical model from physical schema decisions that are still open (PG-12). No tables or migrations are implemented. ADR-004 proposes SQLite with WAL by default and PostgreSQL for later HA; Q-04 must confirm that choice.
+This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. It separates the required logical model from physical schema decisions that are still open (PG-12). No tables or migrations are implemented. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
 
 ## Authority and storage direction
 
@@ -13,9 +13,9 @@ Relay queues are not a controller traffic archive.
 See [controller architecture](../ARCHITECTURE/02-CONTROLLER.md).
 
 One repository interface isolates persistence from domain behavior.
-Phase 1 intends SQLite, subject to Q-04.
-SQLite WAL is the proposed single-host default.
-PostgreSQL and HA are Phase 5 work if Q-11 requires them.
+Phase 1 uses the accepted SQLite WAL single-host default (ADR-004).
+Version 1.0 uses one controller with tested backup and restore (ADR-024).
+PostgreSQL and HA are not built for 1.0.
 Neither the backend nor HA is implemented.
 See [the decision register](../../MEMORY/DECISIONS.md) and [the backlog](../../TASKS/BACKLOG.md).
 
@@ -95,7 +95,7 @@ Offline expiry and key overlap are SG-01 and PG-08.
 | Session cookies | Never raw audit payloads; validation representation is PG-12 |
 | TOTP secrets | Sensitive verification material; encryption and custody are PG-12 |
 | Controller TLS and relay-signing private keys | Server secrets; custody and storage location need deliberate design |
-| OIDC configuration secrets | Protect if Q-05 selects OIDC; never put real credentials in artifacts |
+| OIDC configuration secrets | Protect when optional OIDC is enabled later (Q-05); never put real credentials in artifacts |
 
 Public-key-only controller storage concerns node identity and traffic keys.
 It does not eliminate the controller's own TLS and relay-signing secrets.
@@ -124,19 +124,19 @@ Track installed schema version and reject unsafe incompatible startup.
 Test interruption and failure; never leave a partially usable authorization schema.
 Take a recoverable backup before destructive changes.
 Tool, numbering, lock ownership, and upgrade/rollback matrix are PG-12.
-Expand/contract requirements across mixed controller versions depend on Phase 5 HA.
+Mixed-controller HA migration requirements are outside 1.0 (ADR-024).
 Do not promise automatic downgrade after a destructive migration.
 
 Backups contain sensitive membership and account state.
 Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
-Retention is Q-10: proposed audit retention is one year and operational logs 30 days, both initial values.
-Those proposals are not accepted retention policy here.
+Q-10 accepts audit retention of one year and operational logs of 30 days, both initial values.
+Removed-node and tombstone retention remain PG-12; these periods do not settle those separate lifecycle questions.
 
 ## Backend compatibility
 
 | Concern | SQLite direction | PostgreSQL direction |
 |---|---|---|
-| Deployment | Proposed single-host WAL default | Proposed Phase 5 HA backend |
+| Deployment | Accepted single-host WAL default (ADR-004) | Reserved for HA; not built for 1.0 (ADR-024) |
 | Shared behavior | Repository contract and domain constraints | Same contract and test suite |
 | Concurrency | Test writer contention and races | Test isolation and multi-controller races |
 | Types and ordering | Avoid implicit coercion and accidental row order | Preserve externally visible semantics |
@@ -145,7 +145,7 @@ Those proposals are not accepted retention policy here.
 
 Do not emulate HA by sharing a SQLite file among controller hosts.
 PostgreSQL coordination and subscription ownership remain unresolved.
-Q-04 and Q-11 gate backend and HA commitments.
+Q-04 and Q-11 are answered: SQLite WAL is accepted, and PostgreSQL and HA are outside 1.0 (ADR-004, ADR-024).
 The table describes verification requirements, not achieved backend parity.
 
 ## Required evidence

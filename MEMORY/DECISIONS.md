@@ -477,3 +477,139 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 **Alternatives considered** — *Leave the grants open until Phase 3*: delays nothing in P0 to P2, but leaves the API route catalog without permissions to test. *Finer-grained custom roles*: more flexible, but more to test and explain at the target scale.
 
 **Consequences** — P3-04 builds and tests exactly this table. Any later change needs a new ADR and updates the table, the route catalog and the tests together.
+
+## ADR-027 — NAT lab: explicit nftables profiles on a dedicated Linux VM
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-24 (P0-06, P0-07) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Plain Linux masquerade does not produce endpoint-dependent (symmetric) mapping, and this Windows host's WSL has no passwordless root, so the lab had neither a method nor a host.
+
+**Decision** — Explicit nftables profiles (endpoint-independent SNAT plus per-profile inbound filtering for the three cone types; destination-keyed SNAT map for symmetric; two chained routers for CGNAT), calibrated by probing from one fixed socket to several remote tuples, run on a dedicated Linux VM with a pinned image and kernel. The image is a candidate Ubuntu 24.04 LTS; the exact kernel build is recorded and approved before acceptance. Cone fixtures must keep one mapping across destinations; the symmetric fixture must change it; filtering is probed from the contacted source, an uncontacted address and an uncontacted port.
+
+**Alternatives considered** — *Kernel-observed profiles*: no synthetic rules, but the symmetric fixture may never appear and P0-06 would stay blocked. *Router appliance per member*: tests a real router implementation at the cost of heavier setup and less control over port allocation. Hosts: *WSL2 with sudo* (kernel harder to pin), *cloud VM* (cost and remote evidence retrieval).
+
+**Consequences** — Results hold only for the calibrated fixture profiles and destination set; no claim about arbitrary real-world NATs. Someone must provision the VM. Remaining PG-24 items are listed in the backlog. **Amendment 2026-12-02 (product owner):** for now the lab runs on an owner-provided shared VM (Ubuntu 26.04.1 LTS, kernel 7.0.0-38-generic) that also hosts unrelated Docker services. Lab code therefore touches only `zhlab-` network namespaces, links and nftables tables and never the root namespace. Whether evidence from this shared VM is accepted for the P0 exit is decided at the P0-10 review.
+
+## ADR-028 — Release signer identity: one dedicated identity, offline bundle verification
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-09 (P0-09, P5-08) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — ADR-023 chose cosign keyless but left open which identities verifiers trust, what happens when the transparency log is unreachable, and how to respond to signer-account compromise.
+
+**Decision** — One dedicated release OIDC identity, issuer and subject pinned exactly; a CI identity is added later with a bounded migration window, then the manual identity is removed; the Sigstore bundle ships with each artifact and verification works offline; a missing or invalid bundle fails closed. The agent embeds a versioned Sigstore trust-root snapshot and the identity policy, updated only through a trusted signed release or a separate emergency policy authority that cannot sign binaries. On suspected compromise: stop publishing, deny the identity, treat artifacts from the exposure window as suspect, rebuild from reviewed tagged source under a new identity.
+
+**Alternatives considered** — *Allowlist of several maintainers with online-first verification*: more available, larger blast radius, cached-result semantics complicate revocation. *Organization or domain policy*: least administration, but any member account can produce valid signatures, which conflicts with AB-23.
+
+**Consequences** — One person or account is a single point of availability for releases until CI exists. The literal issuer and subject must be recorded before P5 acceptance.
+
+## ADR-029 — Early policy, reciprocal visibility and consistent installation
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-04, SG-14, SG-16 (P1-08, P1-09, P1-10) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Default deny applies from the first connection in P1, but the ACL compiler arrives in P3. Directional permissions must coexist with WireGuard's need for both peers' keys, and an agent must never run a new path with an old, wider filter.
+
+**Decision** — (1) PG-04: Until the P3 compiler exists, traffic is allowed only by audited admin grants between two named nodes for ICMP/ICMPv6 echo, each direction explicit. Membership or tags never create a grant. (2) SG-14: Minimal reciprocal view: for an A-to-B permission both ends learn only the other's identity, node public key and tunnel addresses; B still may not initiate; unrelated nodes stay invisible. (3) SG-16: Deny barrier: validate the complete view, close the packet gate, clear flows no longer allowed, install filter/peer/route state, verify, then reopen; a failed install keeps the gate closed; rollback is a new higher revision, never a replayed old view.
+
+**Alternatives considered** — PG-04 *literal service grants* (pairs plus TCP/UDP ports) would run real applications earlier at the cost of flow tracking and more abuse tests in P1. SG-14 *mandatory two-way grants* is simpler but cannot express one-way policy. SG-16 *staged generations* keeps unaffected traffic flowing during changes but needs per-platform staging.
+
+**Consequences** — Only ping crosses the overlay in P1 and P2; application traffic waits for P3. A policy change briefly pauses overlay traffic on the affected agent. Tests must show B cannot initiate toward A and C sees neither.
+
+## ADR-030 — Netmap delivery: snapshots plus deltas
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-09 (P1-06, P1-08) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — The netmap documents give safety requirements but no wire representation, sequence scope or resynchronization contract.
+
+**Decision** — Versioned protobuf envelope bound to network and recipient with history epoch and 64-bit per-view sequence; full snapshot on subscribe and reconnect, then consecutive deltas against the installed base; no resumable replay in P1; publication from a transactional outbox. A delta that does not apply to the installed base causes a resubscribe and a fresh snapshot.
+
+**Alternatives considered** — *Full snapshots only*: simpler and probably enough at the Q-02 scale, but changes the scope of card P1-08.
+
+**Consequences** — P1-08 builds delta encoding but not replay storage. The outbox is written in the same transaction as the state change and its audit event.
+
+## ADR-031 — P1 address allocation without reuse
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-16, P1 part (P1-04) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Addresses must be stable, and reusing an address too early could let a stale netmap send traffic to a new node.
+
+**Decision** — P1 addressing: explicit per-network IPv4 prefix chosen by the admin (from 100.64.0.0/10 by default), random ULA /48, transactional lowest-free allocation, and no reuse of removed nodes' addresses in P1.
+
+**Alternatives considered** — *Reuse after a quarantine interval*: uses address space better, but the quarantine length depends on stale-map and offline-key windows that are not yet defined.
+
+**Consequences** — Address space is consumed by removed nodes until a later reuse rule exists; at the Q-02 scale this is not a constraint. Subnet routes and exit nodes (P4) remain open in PG-16.
+
+## ADR-032 — Enrollment: identity-bound retry and opaque scoped pre-auth keys
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-18, SG-15 (P1-05) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Enrollment must redeem a pre-auth key atomically and behave correctly when the agent retries after an ambiguous failure.
+
+**Decision** — (1) PG-18: Identity-bound retry: one transaction checks the key, binds machine key and node key, allocates addresses and consumes the key; a retry with the same identity and tuple gets the same result, any other identity is rejected. (2) SG-15: Opaque scoped pre-auth keys: at least 256 random bits (initial value), shown once, only a verifier stored, network-scoped, mandatory expiry (proposed maximum 24 hours, initial value), single use by default, revocable, issued by admins only (ADR-026). Revoking a key prevents future enrollment only; enrolled nodes need a separate disable or remove. P1 rejects tag requests.
+
+**Alternatives considered** — PG-18 *consume and reconcile*: never replays results, but needs an operator to issue a new key after an ambiguous timeout. SG-15 *signed claims*: adds a signing key, parser and rotation without removing the database check.
+
+**Consequences** — The redemption record must store the bound identity tuple to answer retries. The numeric parameters are initial values to confirm in the P1-05 specification.
+
+## ADR-033 — Windows and macOS agent architectures: amd64 and arm64, separate binaries
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-30 (P0-05) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Q-09 requires Linux, Windows and macOS agents at 1.0; ADR-016 names the platforms but not their CPU architectures, so P0-05 had no complete build matrix.
+
+**Decision** — Windows amd64 and arm64, macOS amd64 and arm64, built as separate per-architecture binaries; no Windows 386, no macOS universal binary. `scripts/build-all.sh` uses WINDOWS_ARCHES="amd64 arm64" and MACOS_ARCHES="amd64 arm64".
+
+**Alternatives considered** — *Add Windows 386*: more reach, but Wintun and wireguard-go support for 386 is unproven and adds test burden. *macOS universal binary*: one artifact, but needs a macOS-native merge and signature validation step that the build script does not have.
+
+**Consequences** — Four Windows/macOS agent artifacts per release. Windows arm64 is accepted for compilation only until Wintun support is verified. Cross-compilation proves nothing about runtime behavior on those platforms.
+
+## ADR-034 — Cloudflare accepted as a trusted edge for the control plane and console
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-17, PG-08 (P1-05, P1-06, P1-07) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — ADR-021 places the controller behind Cloudflare Tunnel, which terminates TLS and can read and alter control-plane traffic, pre-auth keys at enrollment, and console passwords, TOTP codes and session cookies.
+
+**Decision** — Cloudflare is an accepted trusted party for the control plane and the console (trusted edge, trusted web origin). No inner encrypted channel. The origin path from cloudflared to the controller must be authenticated and encrypted. The machine-key challenge signs a canonical, domain-separated transcript bound to a controller-created attempt/session identifier instead of TLS channel binding. Machine signatures still prove possession of the machine key, but do not make a malicious edge harmless. HttpOnly cookies, TOTP, CSRF tokens and redaction are not described as protection against the TLS terminator.
+
+**Alternatives considered** — *Untrusted edge for agents*: an inner encrypted channel (for example a Noise pattern) with the controller key pinned in each agent; console still trusted to Cloudflare; large P1 protocol scope. *Untrusted edge for everything*: inner channel plus a signed local console bundle with a loopback gateway; the largest scope and a new component.
+
+**Consequences** — Smallest P1 scope. Anyone controlling the Cloudflare account or edge can read pre-auth keys and console credentials and could tamper with netmaps; the threat model must state this, and operators who cannot accept it must run the controller on its own public address (still supported). Private keys and user traffic are unaffected. Revisit if the deployment or threat model changes.

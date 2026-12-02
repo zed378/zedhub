@@ -35,7 +35,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | DONE |
 | **Size** | S (estimate) |
 | **Depends on** | None |
 | **References** | [Repository structure](../docs/ENGINEERING/01-REPOSITORY-STRUCTURE.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [ADRs](../MEMORY/DECISIONS.md) ADR-001, ADR-016 |
@@ -54,7 +54,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW |
 | **Size** | M (estimate) |
 | **Depends on** | P0-01 |
 | **References** | [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Git and review](../docs/ENGINEERING/03-GIT-AND-REVIEW-CONVENTIONS.md) |
@@ -73,7 +73,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW |
 | **Size** | M (estimate) |
 | **Depends on** | P0-02 |
 | **References** | [Errors, logging, and context](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md) |
@@ -92,7 +92,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW |
 | **Size** | M (estimate) |
 | **Depends on** | P0-02 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md) |
@@ -111,7 +111,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | DONE |
 | **Size** | M (estimate) |
 | **Depends on** | P0-01, P0-02 |
 | **References** | [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Repository structure](../docs/ENGINEERING/01-REPOSITORY-STRUCTURE.md), [ADRs](../MEMORY/DECISIONS.md) ADR-016, ADR-017 |
@@ -130,7 +130,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | BLOCKED — PG-24 must resolve nftables/conntrack calibration and model list |
 | **Size** | L (estimate) |
 | **Depends on** | P0-02, P0-03 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT traversal](../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md) |
@@ -149,7 +149,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | BLOCKED — depends on P0-06 and PG-24 |
 | **Size** | M (estimate) |
 | **Depends on** | P0-06 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [Performance method](../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) |
@@ -187,7 +187,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | TODO — custody decided (ADR-023, cosign keyless); signer identity policy is SG-09 |
 | **Size** | M (estimate) |
 | **Depends on** | P0-03, P0-05 |
 | **References** | [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Backlog](BACKLOG.md) Q-08, Q-13 |

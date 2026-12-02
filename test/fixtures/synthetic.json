@@ -1,0 +1,6 @@
+{
+  "network_id": "network-synthetic-0001",
+  "node_id": "node-synthetic-0001",
+  "operation": "diagnostic-harness-example",
+  "status": "synthetic"
+}

@@ -70,9 +70,11 @@ Default deny applies when the compiled policy does not permit a flow.
 Transport authentication alone is insufficient authorization for application traffic.
 Policy must work identically over direct and relay paths.
 
-Peer visibility is minimized: an agent is told only about peers it may talk to.
-The relationship between directional permissions, replies, and reciprocal WireGuard configuration needs the explicit compilation contract recorded as SG-14 below.
-There is no implied full-mesh peer list or implied allow-all return path.
+For P1 and P2, overlay traffic is limited to ICMP/ICMPv6 echo between two named nodes under an audited administrator grant; each initiation direction requires an explicit grant, and membership or tags do not create grants (ADR-029). Application traffic waits for P3.
+
+For an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses. B gains no reverse-initiation permission, and unrelated nodes remain invisible (ADR-029). There is no implied full-mesh peer list or implied allow-all return path. Return-traffic semantics (SG-13) and the P3 test matrix (SG-14) remain open.
+
+Policy-view installation uses the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify it, then reopen the gate. A failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields, restart recovery, and the enforcement hook remain open under SG-16, PG-09 and PG-14.
 AB-11 and AB-12 verify compilation correctness and peer-list isolation.
 
 ## Transport choice and continuity
@@ -106,8 +108,10 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 
 | Gap | Required resolution |
 |---|---|
-| SG-14 | Specify directional ACL semantics, response traffic, peer visibility in both directions, and reciprocal WireGuard configuration. Reconcile receiving enforcement with the rule that nodes learn only peers they may talk to; do not relax that rule silently. |
-| PG-14 | Specify how wireguard-go and Linux kernel WireGuard share direct/relay transport and enforce inbound packet policy. Define packet interception/delivery, source-binding/filter hooks, MTU behavior, and bounded queues without routing plaintext through infrastructure. |
+| SG-13 | Exact ICMP/ICMPv6 classes and error handling, return-traffic semantics, fragments, non-port protocols, and IPv6 control traffic remain open. |
+| SG-14 | The P3 test matrix remains open; ADR-029 settles the P1/P2 grant direction and minimal reciprocal peer view. |
+| SG-16 | ADR-029 settles deny-barrier order and higher-revision rollback; wire revision fields, restart recovery, and implementation details remain open. |
+| PG-14 | Specify how wireguard-go and Linux kernel WireGuard share direct/relay transport and enforce inbound packet policy. Define packet interception/delivery, source-binding/filter hooks, MTU behavior, and bounded queues without routing plaintext through infrastructure; the enforcement hook for the deny barrier remains open. |
 
 Both gaps are tracked in the [backlog](../../TASKS/BACKLOG.md) and must be closed in the affected feature specifications.
 The [test strategy](../TESTING/00-TEST-STRATEGY.md) must cover whichever host mechanisms are selected.

@@ -1,8 +1,8 @@
 # 01 — NAT Lab
 
-**Status:** Specified — needs owner decision
+**Status:** Ready for implementation review except for the PG-24 open items listed below
 
-This document specifies the Linux network-namespace and nftables lab required to test Zerohub traversal and relay behavior from the 2026-12-02 baseline. It defines test topology, evidence and safety boundaries; no lab scripts currently exist. Member nodes need no public IP, while the controller and at least one relay must remain reachable from every simulated member network.
+This document specifies the Linux network-namespace and nftables lab required to test Zerohub traversal and relay behavior from the 2026-12-02 baseline. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; this document records that construction and the remaining PG-24 review items. No lab scripts currently exist. Member nodes need no public IP, while the controller and at least one relay must remain reachable from every simulated member network.
 
 ## References
 
@@ -36,22 +36,48 @@ The topology must not connect test forwarding to an unintended host interface.
 
 ## NAT behavior catalog
 
-| Model | Mapping/filter behavior to demonstrate | Calibration evidence |
+| Model | Approved profile construction (ADR-027) | Calibration evidence |
 |---|---|---|
-| Full-cone | Endpoint-independent mapping and filtering | Same external mapping across destinations; outside probe admitted |
-| Restricted-cone | Endpoint-independent mapping, source-address-dependent filtering | Outside source admitted only after traffic to that address |
-| Port-restricted | Endpoint-independent mapping, address-and-port-dependent filtering | Outside source admitted only after traffic to that tuple |
-| Symmetric | Endpoint-dependent mapping with restrictive return filtering | External mapping changes with remote endpoint; unrelated probe denied |
-| CGNAT | Nested subscriber/provider translations | Both translation layers and their mapping/filter behavior recorded |
+| Full-cone | Endpoint-independent SNAT mapping; inbound filtering permits returns independently of the contacted destination. | Same external mapping across destinations; probes from contacted and uncontacted sources are admitted. |
+| Restricted-cone | Endpoint-independent SNAT mapping; inbound filtering permits a source address only after the member contacts that address. | Same mapping across destinations; an uncontacted source address is denied until contacted. |
+| Port-restricted | Endpoint-independent SNAT mapping; inbound filtering permits a source address and port only after the member contacts that tuple. | Same mapping across destinations; an uncontacted source port is denied until contacted. |
+| Symmetric | Destination-address-and-port-keyed SNAT map over controlled probe destinations, with restrictive return filtering. | External mapping changes with the remote tuple; an unrelated probe is denied. |
+| CGNAT | Two separately configured, chained router namespaces; record each router's mapping and filtering rather than assigning one generic model. | Both translation layers and their mapping/filter behavior recorded. |
 
 CGNAT describes deployment layering, not a unique NAT mapping algorithm.
 Every CGNAT case must name its component behaviors. A test name or a generic
 masquerade rule does not prove a cone or symmetric model.
 
-PG-24: exact nftables/conntrack construction, port allocation, model
-calibration and supported kernel baseline require a reviewed lab design.
-In particular, ordinary Linux masquerading must not be labelled symmetric
-NAT without demonstrating endpoint-dependent mapping.
+ADR-027 fixes the profile construction above. Exact nftables/conntrack rules,
+the numeric run-scoped port range, the supported kernel build, detailed
+calibration acceptance parameters and the P2 model-pair list remain PG-24
+review items. Ordinary Linux masquerading must not be labelled symmetric NAT
+without demonstrating endpoint-dependent mapping.
+
+### Calibration procedure and assertions (ADR-027)
+
+Before any Zerohub test, open one fixed internal UDP socket and send probes to
+several controlled remote IP/port tuples. Record the translated public IP and
+port at each receiver. The three cone profiles must keep the same translated
+mapping as the remote tuple changes; the symmetric profile must produce a
+different mapping when the remote tuple changes. For CGNAT, capture the
+translation at both chained routers and name the component behavior at each
+layer.
+
+Run filtering probes independently of the mapping probes: probe from the
+source that was contacted, from an uncontacted source address, and from an
+uncontacted source port. Assert this initial-value result matrix:
+
+| Profile | Contacted source | Uncontacted source address | Uncontacted source port |
+|---|---|---|---|
+| Full-cone | Allow | Allow | Allow |
+| Restricted-cone | Allow | Deny | Allow |
+| Port-restricted | Allow | Deny | Deny |
+| Symmetric | Allow for the contacted tuple | Deny | Deny |
+
+Record the same allow/deny observations for each CGNAT layer. Exact probe
+counts, timeout values and other acceptance thresholds remain PG-24 items
+and must be approved before acceptance.
 
 ## Pair matrix and phase requirements
 
@@ -69,6 +95,14 @@ behavior depends on mapping, filtering and nested NAT conditions. PG-24 must
 resolve the exact model combinations to which that criterion applies before
 P2 can pass. Do not silently relax the gate or claim all real-world CGNAT
 devices behave like a successful lab topology.
+
+**Initial value proposals pending owner approval under PG-24:** allocate a
+deterministic, non-overlapping UDP port range per run from an operator-
+configured lab pool (the numeric bounds are still open); and use every ordered
+pair of the five catalog profiles for P2, with direct paths for all pairs
+except symmetric-to-symmetric, which uses the relay. The owner must approve
+the numeric range and the exact treatment of the two CGNAT component profiles
+before the P2 matrix is accepted.
 
 ## Test sequence
 
@@ -107,14 +141,17 @@ initial values or targets in the approved test specification.
 
 | Record | Content |
 |---|---|
-| Reproduction manifest | Revision, kernel, nftables/conntrack versions and run seed |
-| Model proof | Mapping samples, filtering probes, routing and scoped rule summaries |
+| Reproduction manifest | Revision, candidate Ubuntu 24.04 LTS image, exact kernel build, nftables/conntrack versions, architecture, VM allocation and run seed |
+| Model proof | Per-profile construction, mapping samples, filtering probes, routing and scoped rule summaries |
+| Calibration result | Fixed-socket remote tuples, translated public IP/port observations, contacted/uncontacted source probes and expected/observed allow/deny assertions |
 | Connectivity | Synthetic traffic results, selected path and recovery timing |
 | Protocol | Netmap/candidate sequence observations and redacted errors |
 | Security | Related AB-nn assertions, negative outcomes and bounded-resource evidence |
 | Cleanup | Owned-resource inventory and teardown result |
 
-Privileged execution belongs in an isolated Linux host/VM. Never flush the
-host ruleset, reuse production keys or log test secrets. Missing privileges
-produce an explicit skipped result, not a pass. Real-network field evidence
-complements this reproducible lab and must state its unmodelled conditions.
+Privileged execution belongs in a dedicated isolated Linux VM. Ubuntu 24.04
+LTS is the candidate image; record the exact kernel build before acceptance.
+Never flush the host ruleset, reuse production keys or log test secrets.
+Missing privileges produce an explicit skipped result, not a pass. Real-
+network field evidence complements this reproducible lab and must state its
+unmodelled conditions.

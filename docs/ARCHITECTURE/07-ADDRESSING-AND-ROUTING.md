@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies network address ownership, peer routing, and the Phase 4 subnet-router and exit-node boundaries. Baseline date: 2026-12-02. It connects the [data plane](04-DATA-PLANE-WIREGUARD.md), [policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md), and [data model](../DATABASE/00-DATA-MODEL.md) without selecting unresolved allocation or route-conflict algorithms.
+This document specifies network address ownership, peer routing, and the Phase 4 subnet-router and exit-node boundaries. Baseline date: 2026-12-02. It connects the [data plane](04-DATA-PLANE-WIREGUARD.md), [policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md), and [data model](../DATABASE/00-DATA-MODEL.md) with P1 allocation selected by ADR-031 and unresolved route-conflict details left open.
 
 ## Network boundary
 
@@ -14,14 +14,14 @@ Address and route decisions must preserve network isolation. Matching an address
 
 | Address property | Specification |
 |---|---|
-| IPv4 allocation | Configurable per-network prefix; default source range is 100.64.0.0/10 |
-| IPv6 allocation | Per-network IPv6 /48 ULA prefix |
+| IPv4 allocation | Explicit per-network prefix chosen by the admin, from 100.64.0.0/10 by default; ADR-031 |
+| IPv6 allocation | Random per-network ULA /48; ADR-031 |
 | Node assignment | Stable per node per network |
-| Allocation authority | Controller IPAM |
+| Allocation authority | Controller IPAM, transactional lowest-free allocation; ADR-031 |
 | Persistence | Controller data model stores assignments |
 | Peer ownership | WireGuard AllowedIPs identify the peer's assigned addresses and admin-approved routes exactly |
 
-The CIDR lengths above are address-format decisions, not measured capacity claims. The default IPv4 per-network prefix length is unspecified. The allocation algorithm, ULA generation method, reservation rules, and exhaustion response remain PG-16.
+The CIDR lengths above are address-format decisions, not measured capacity claims. ADR-031 requires an explicit IPv4 prefix rather than inventing a default prefix length, random ULA /48 generation and transactional lowest-free allocation. Eligible prefix lengths and precise host-overlap detection remain open in PG-16 for the P1-04 specification.
 
 ## Allocation flow
 
@@ -40,7 +40,7 @@ Agent: WireGuard AllowedIPs + host routes + inbound packet filter
 
 The [node lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) governs whether a node is active. Allocation must not turn a pending, expired, disabled, or removed node into an authorized peer.
 
-Whether an address is reserved before approval, retained after removal, or reused later remains PG-16. Stable assignment does not imply a decided address-reuse policy.
+ADR-031 prohibits reuse of removed nodes' addresses in P1: retain their allocations rather than transferring them to a new identity. Address space remains consumed until a later reuse rule is approved. Pre-approval reservation and any later reuse contract remain PG-16.
 
 ## Conflict handling
 
@@ -51,7 +51,7 @@ Whether an address is reserved before approval, retained after removal, or reuse
 | Overlay prefix overlaps host connectivity | Define detection and operator resolution before installing conflicting routes; PG-16 |
 | Advertised LAN prefix overlaps overlay addresses | Define validation and precedence; PG-16 |
 | Multiple nodes advertise the same prefix | Define approval and route-selection behavior; PG-16 |
-| Removed node's address is reassigned | Define stale-peer and cached-state handling; PG-16 and SG-01 |
+| Removed node's address is reassigned | Prohibited in P1 by ADR-031; any later reuse requires PG-16 and SG-01 stale-state rules |
 
 This document does not choose automatic renumbering, route metrics, or competing-router failover.
 
@@ -99,6 +99,6 @@ Routing tests belong to the [test strategy](../TESTING/00-TEST-STRATEGY.md) and 
 
 ## Plan gap and decisions
 
-Open gap PG-16 in the [backlog](../../TASKS/BACKLOG.md): complete IPAM allocation/reuse, overlap handling, route competition, subnet return paths, and exit-node selection/failure/DNS semantics before implementing the affected behavior.
+ADR-031 settles the P1 direction of PG-16: explicit admin-selected per-network IPv4 prefix, random ULA /48, transactional lowest-free allocation and no reuse of removed nodes' addresses in P1. Eligible prefix lengths and precise host-overlap detection remain open for the P1-04 specification. PG-16 routing work for P4 remains open in the [backlog](../../TASKS/BACKLOG.md): overlap handling, route competition and precedence, subnet return paths/source NAT, transit ACL semantics, and exit-node selection/failure/DNS semantics must be approved before the affected behavior is implemented.
 
 ADR-009 defines addressing, ADR-010 defines tenancy, ADR-013 defines ACL enforcement, and ADR-015 places subnet routers and exit nodes in Phase 4. See [decisions](../../MEMORY/DECISIONS.md).

@@ -86,14 +86,14 @@ Assess whether a shared host also exposed the controller role.
 Endpoint WireGuard encryption should protect user traffic; investigate any evidence of endpoint compromise separately.
 Validate with AB-08..AB-10 and check direct path or another authorized relay recovery.
 
-### Leaked release signing key
+### Compromised release signer identity (ADR-028)
 
 Pause new release publication and updater delivery through the configured channel.
-Preserve signing and build evidence; assume artifacts signed during the exposure window may be malicious.
-Revoke or replace trust material using the resolved Q-13 procedure and communicate the verified recovery path to operators.
+Preserve signing and build evidence; on suspected signer-account compromise, deny the identity and treat artifacts signed during the exposure window as suspect (ADR-028).
+Change signer policy and versioned Sigstore trust roots only through a trusted signed release or a separate emergency policy authority that cannot sign binaries (ADR-028), and communicate the verified recovery path to operators. Literal issuer/subject values and the emergency authority remain SG-09; trust-root update delivery and the remaining updater/revocation/rollback contract remain PG-06. Do not invent a recovery mechanism while those details are unresolved.
 Inventory versions and installation evidence where available; advise affected operators to isolate and rebuild untrusted endpoints.
-Publish only from reviewed tagged source with new provenance evidence.
-Validate with AB-23; do not treat a valid old signature as proof of safety during the compromise window.
+Rebuild and reissue only from reviewed tagged source under a replacement identity, pinned by exact issuer and subject, with new provenance evidence and a Sigstore bundle shipped with each artifact (ADR-028).
+Validate recovery with AB-23, including offline bundle verification and rejection of denied identities or missing/invalid bundles; do not treat a valid old signature as proof of safety during the compromise window (ADR-028).
 
 ## 5. Exercises and review
 

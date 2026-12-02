@@ -6,7 +6,7 @@ This document specifies the separation of coordination availability from establi
 
 ## Availability boundary
 
-Member nodes need no public IP. The controller and at least one relay must still be reachable from every node to provide rendezvous and fallback. Hosting, domain, and certificate source remain Q-01 in the [backlog](../../TASKS/BACKLOG.md).
+Member nodes need no public IP. The controller and at least one relay must still be reachable from every node to provide rendezvous and fallback. ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. The domain remains unchosen; control-path trust and protocol details remain SG-17 and PG-08 in the [backlog](../../TASKS/BACKLOG.md).
 
 The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Relays carry WireGuard ciphertext when direct paths do not work.
 
@@ -70,15 +70,17 @@ The [netmap contract](../PROTOCOL/01-NETMAP.md) owns deltas and sequence numbers
 
 Policy visibility, packet filtering, assigned addresses, and approved routes are related state. Application ordering and interruption recovery must be specified so partial updates cannot create broader access. The exact atomicity mechanism remains SG-01.
 
-The receiving agent always enforces the policy it is required to apply. A network error must not disable packet filtering, widen AllowedIPs, or admit unauthenticated peer data.
+For P1 and P2, only audited administrator grants between two named nodes permit ICMP/ICMPv6 echo; each initiation direction must be granted explicitly, and membership or tags never create a grant. Application traffic waits for P3 (ADR-029). For an A-to-B grant, both endpoints learn only the other's identity, node public key, and tunnel addresses; B cannot initiate toward A, and unrelated nodes remain invisible (ADR-029). Return-traffic semantics and ICMP/ICMPv6 details remain open in SG-13.
+
+The receiving agent always enforces the policy it is required to apply. A network error must not disable packet filtering, widen AllowedIPs, or admit unauthenticated peer data. Policy-view updates use the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). Wire revision fields, restart recovery, and enforcement-hook details remain open under SG-16 and PG-14. Offline expiry, revocation convergence, cached-state validity, and atomic application remain open under SG-01.
 
 ## Recovery and operational boundaries
 
 | Area | Target specification | Decision dependency |
 |---|---|---|
-| Controller storage | SQLite WAL default and PostgreSQL for HA are proposed through ADR-004 | Q-04 |
-| HA deployment | Phase 5, conditional on need | Q-11 |
-| Backup and restore | Controller recovery procedure and validation evidence | [Backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) |
+| Controller storage | Accepted SQLite WAL single-host default; PostgreSQL is reserved for HA and not built for 1.0 | ADR-004; ADR-024 |
+| Controller deployment | Single controller with tested backup and restore; no HA for 1.0 | ADR-024 |
+| Backup and restore | Controller recovery procedure and validation evidence; recovery targets and restore consistency remain PG-21 and PG-22 | ADR-024; [Backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) |
 | Capacity and latency | Measured against labelled targets, not assumed from architecture | Q-02; [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md) |
 | Incident diagnosis | Separate control, relay, direct-path, DNS, and authorization failures | [Observability](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) |
 

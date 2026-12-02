@@ -117,7 +117,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 | References | [CI/CD and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |
 | Goal | Produce reproducible binaries from tagged source and require signature verification before the agent updater installs artifacts. |
 | Definition of done | Independent rebuild comparison covers release targets; signatures, provenance, dependency/license SBOM, and verification instructions accompany artifacts. Negative update tests reject unsigned, tampered, and untrusted-signature artifacts before installation. Signing custody and compromise/rotation procedure follow Q-13's accepted answer. Missing updater semantics are resolved in a feature specification, not invented during packaging. |
-| Abuse cases / evidence | AB-23, AB-20, AB-21; retain rebuild commands, verification results, tampering tests, and a release-key compromise exercise. |
+| Abuse cases / evidence | AB-23, AB-20, AB-21; retain rebuild commands, verification results, tampering tests, offline bundle verification, trust-root rotation, bounded signer migration, and a compromised-identity recovery exercise. |
 
 ### P5-09 — Operator/user documentation and response exercises
 

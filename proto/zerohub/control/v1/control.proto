@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package zerohub.control.v1;
+
+option go_package = "github.com/zerohub/zerohub/proto/gen/go/zerohub/control/v1;controlv1";
+
+// ControlEnvelope is a versioned foundation placeholder. It intentionally
+// carries no RPC, authentication, session, or netmap semantics; those wire
+// contracts remain subject to PG-08 and PG-09.
+message ControlEnvelope {
+  // Protocol major version for future compatibility checks.
+  uint32 protocol_major = 1;
+
+  // Protocol minor version for future compatible additions.
+  uint32 protocol_minor = 2;
+}

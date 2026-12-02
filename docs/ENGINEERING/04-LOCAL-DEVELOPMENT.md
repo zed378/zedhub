@@ -37,9 +37,9 @@ These commands are specified for [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md). L
 |---|---|
 | `zerohub-controller` | Linux amd64, arm64 |
 | `zerohub-relay` | Linux amd64, arm64 |
-| `zerohubd` and `zerohub` | Linux amd64, arm64, armv7; Windows 10/11; macOS |
+| `zerohubd` and `zerohub` | Linux amd64, arm64, armv7; Windows 10/11 amd64, arm64; macOS amd64, arm64 (ADR-033) |
 
-ADR-016 does not enumerate Windows or macOS architectures. Their exact architecture matrix requires an owner answer under [Q-09](../../TASKS/BACKLOG.md) before the corresponding build and runtime checks are declared complete. Agent runtime availability follows phase gates; Phase 1 exercises Linux and Phase 4 adds Windows and macOS.
+Per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries), Windows and macOS each use separate amd64 and arm64 binaries; Windows 386 and macOS universal binaries are excluded. `scripts/build-all.sh` defaults `WINDOWS_ARCHES` and `MACOS_ARCHES` to `amd64 arm64`; both remain overridable with space-separated lists. Windows arm64 is compile-only until Wintun and WireGuard userspace integration support is verified (PG-30). Minimum Windows 10/11 releases to test remain open under [PG-30](../../TASKS/BACKLOG.md), and packaging remains PG-15. Agent runtime availability follows phase gates; Phase 1 exercises Linux and Phase 4 adds Windows and macOS. Cross-compilation establishes no target-host runtime support (ADR-033).
 
 The agent uses wireguard-go by default and Linux kernel WireGuard when available. Windows uses Wintun and macOS uses utun. Record the selected backend in runtime evidence; a cross-compiled artifact does not demonstrate driver or routing behavior.
 

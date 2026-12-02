@@ -18,18 +18,20 @@ All engineering, design, and security work is already written in **`docs/`** (ma
 
 ## Setup, build, and test commands
 
-> There is no toolchain yet. P0-01 and P0-02 create it. The planned contract is in [`docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md). Replace this note with the real commands as soon as they exist, and keep the section accurate: a stale section is worse than an empty one.
+P0-01 repository and command skeletons and the P0-02 Makefile/scripts now exist. These are foundation entry points; there is no runtime overlay, implemented NAT lab, or CI pipeline yet. The development contract is in [`docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md); its baseline wording predates these skeletons.
 
-| Command (planned) | Purpose |
+Use GNU make and Bash (Linux, macOS, or Git Bash/WSL on Windows), with the Go toolchain pinned in `go.mod`. Race-enabled tests also require a supported host and C compiler. Install the pinned development tools with `bash scripts/setup.sh --install`; setup verifies Go rather than installing it.
+
+| Command | Current behavior and limitations |
 |---|---|
-| `make setup` | Install or verify the pinned toolchain and tools |
-| `make check` | Format, lint, `go vet`, staticcheck, gosec, govulncheck, protobuf lint and `buf breaking` |
-| `make test` | Unit and non-privileged integration tests, with the race detector |
-| `make test-lab` | Privileged Linux NAT lab scenarios (network namespaces, nftables) |
-| `make test-abuse` | AB-nn security regression tests |
-| `make build-all` | Every supported OS and architecture |
+| `make setup` | Verify the pinned Go toolchain and development tools in `.tools/bin`; report missing or mismatched prerequisites. |
+| `make check` | Verify tool pins, check formatting, run lint, `go vet`, staticcheck, gosec, govulncheck, and delegate contract checks to `scripts/proto-check.sh`; missing prerequisites or incomplete contract tooling fail. |
+| `make test` | Run existing unit and non-privileged integration tests with `go test -race -count=1 -v ./...`; passing skeleton tests does not establish runtime overlay coverage. |
+| `make test-lab` | Require a dedicated Linux host/VM, root, iproute2, nftables, and `test/lab/run.sh`; fail while the P0-06/P0-07 lab runner is missing. |
+| `make test-abuse` | Run race-enabled tests under `test/abuse` and require passing `TestABnn` mappings; empty or skipped suites fail, and unimplemented AB-nn cases remain incomplete. |
+| `make build-all` | Cross-compile skeleton commands for the Linux matrix plus Windows and macOS `amd64`/`arm64` defaults (ADR-033, overridable via `WINDOWS_ARCHES` and `MACOS_ARCHES`). Compilation does not establish target-host runtime support; Windows `arm64` remains compile-only until Wintun support is verified (PG-30). |
 
-Run the relevant tests before treating a change as done. A change that touches keys, the control protocol, the netmap, ACL compilation or the packet filter, enrollment, the relay, authentication, authorization, or the data model **needs the full suite plus `make test-lab`**: these areas have cross-cutting invariants that a narrow test run does not catch.
+Run the relevant tests before treating a change as done. A change that touches keys, the control protocol, the netmap, ACL compilation or the packet filter, enrollment, the relay, authentication, authorization, or the data model **needs the full suite plus `make test-lab`**: these areas have cross-cutting invariants that a narrow test run does not catch. Until the required suites and lab exist and run, report validation as incomplete rather than passed.
 
 ## Where the specification is for which task
 

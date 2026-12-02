@@ -1,0 +1,94 @@
+# 06 — Relay
+
+**Status:** Specified
+
+This document specifies the self-hosted relay's responsibilities, trust boundary, and relationship to direct connectivity. Baseline date: 2026-12-02. It describes the target system, with protocol details owned by the [relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) and execution owned by [Phase 2](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md).
+
+## Role and reachability
+
+`zerohub-relay` runs on Linux amd64 or arm64 and forwards encrypted WireGuard packets between nodes that cannot connect directly. It also answers STUN binding requests.
+
+Member nodes need no public IP address. The controller and at least one relay must nevertheless be reachable from every node. The reference deployment is a small VPS with a public address; an existing port-forward or reverse tunnel is an alternative whose suitability remains Q-01 in the [backlog](../../TASKS/BACKLOG.md).
+
+The relay may share a host with `zerohub-controller`. Additional relays may run on separate hosts. Available regions, hosts, and bandwidth cost remain Q-03.
+
+## Data path
+
+```text
+node A: zerohubd                         node B: zerohubd
+  WireGuard encrypts                      WireGuard decrypts
+          |                                      ^
+          | outbound relay connection            |
+          v                                      |
+      +----------------------------------------------+
+      | zerohub-relay                                 |
+      | destination node key -> ciphertext forwarding |
+      +----------------------------------------------+
+
+Controller -> relay map and signed relay tokens -> agents
+Controller does not carry the user data path.
+```
+
+The relay forwards packets addressed by destination node key. WireGuard encryption remains end to end between the member nodes, including when a relay transport uses TLS.
+
+## Responsibilities
+
+| Surface | Required behavior | Contract |
+|---|---|---|
+| Relay transport | Forward encrypted WireGuard packets over TLS on TCP port 443 and over UDP | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) |
+| Authentication | Verify a controller-signed relay token before allowing node use | [Key management](../SECURITY/03-KEY-MANAGEMENT.md) |
+| STUN | Answer binding requests used to learn reflexive addresses | [NAT traversal](05-NAT-TRAVERSAL.md) |
+| Relay map | Be discoverable through the controller-distributed relay map | [Netmap](../PROTOCOL/01-NETMAP.md) |
+| Home relay | Allow agents to select a home relay by measured latency | [Agent](03-AGENT.md) |
+| Failure handling | Permit path selection to recover through working authorized paths | [Failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) |
+
+TCP port 443 is the specified relay TLS transport port. UDP listener ports, STUN listener ports, and same-host listener sharing are not decided here; see PG-11 below.
+
+## Relationship to direct paths
+
+Relay is the fallback path from the first packet in Phase 2. Agents also exchange candidates through the controller and probe for a direct path.
+
+When NAT traversal succeeds, agents select the best working candidate pair and upgrade from relay to direct. Hard NAT with endpoint-dependent mapping on both sides uses relay; the baseline does not use birthday-paradox port spraying.
+
+Path timing, hysteresis, and recovery thresholds belong to the [NAT traversal specification](05-NAT-TRAVERSAL.md). This document supplies no unmeasured latency or throughput guarantee.
+
+## Trust and authorization
+
+| Actor or material | Trust boundary |
+|---|---|
+| Controller | Signs authorization for relay access and distributes relay information |
+| Agent | Holds private keys and produces or consumes WireGuard ciphertext |
+| Relay operator | Can observe relay metadata and availability; cannot decrypt user traffic |
+| Relay token holder | Must be authenticated through a valid controller-signed token |
+| On-path attacker | Must not cause plaintext or unauthenticated fallback |
+
+Relay authorization does not replace network ACL enforcement. The receiving agent applies its packet filter to every packet, and WireGuard AllowedIPs remain restricted to assigned peer addresses and admin-approved routes.
+
+A compromised controller is fully trusted for membership until the proposed Phase 5 network lock. Relay encryption does not remove that membership risk; see ADR-019 in [decisions](../../MEMORY/DECISIONS.md).
+
+## Limits and failure behavior
+
+All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, token lifetime, and rate limits must be specified before implementation; this architecture does not assign numeric defaults.
+
+TLS on TCP port 443 is intended to work through HTTP-only egress. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; explicit proxy behavior remains PG-11.
+
+When a relay is unavailable, an already working direct path can continue. Agents must not send plaintext to preserve connectivity. Relay reconnection and alternate-relay behavior are specified with the [failure modes](10-RELIABILITY-AND-FAILURE-MODES.md).
+
+## Verification obligations
+
+| Abuse case | Required evidence | Phase |
+|---|---|---|
+| AB-08 | Unauthenticated and expired-token relay use is rejected | P2 |
+| AB-09 | Metadata exposure and collection are documented and tested against the logging contract | P2 |
+| AB-10 | Secure-path failure never selects plaintext or unauthenticated transport | P2 |
+| AB-21 | Relay diagnostics contain no secrets | P1 baseline; exercised for relay in P2 |
+
+The [NAT lab](../TESTING/01-NAT-LAB.md) must exercise relay fallback, direct-path upgrade, and relay loss. Performance measurements belong to [targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md), with deployment scale pending Q-02.
+
+## Plan gap
+
+Open gap PG-11 in the [backlog](../../TASKS/BACKLOG.md): define relay/STUN UDP ports, TCP listener sharing with the controller, explicit HTTP proxy support, token scope and expiry enforcement, keepalive and queue limits, and failover semantics. None of those values or mechanisms is selected by this document.
+
+## Related decisions
+
+ADR-007 specifies NAT traversal, ADR-008 specifies self-hosted ciphertext relaying, ADR-016 specifies platforms, and ADR-017 specifies deployment. Their records are in [decisions](../../MEMORY/DECISIONS.md).

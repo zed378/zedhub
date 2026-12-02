@@ -1,0 +1,96 @@
+# 00 — Test Strategy
+
+**Status:** Specified
+
+This document defines the test layers and evidence required for the Zerohub baseline dated 2026-12-02. It specifies future verification; no test suite or passing result exists by virtue of this document. Security-relevant work is incomplete without its assigned abuse-case tests, and phase progression requires the preceding phase's exit evidence.
+
+## Related authority
+
+| Reference | Subject |
+|---|---|
+| [Acceptance criteria](../PLAN/06-ACCEPTANCE-CRITERIA.md) | Product acceptance identifiers AC-nn |
+| [Abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) | Fixed AB-01 through AB-25 meanings |
+| [NAT lab](01-NAT-LAB.md) | Reproducible topology and traversal evidence |
+| [CI and release](../DEVOPS/01-CI-CD-AND-RELEASE.md) | Required gates and artifact trust |
+| [Performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md) | Targets, workloads and measurement rules |
+| [Task conventions](../../TASKS/00-TASK-CONVENTIONS.md) | Per-task evidence and completion rules |
+
+## Test layers
+
+| Layer | Scope | Required observations |
+|---|---|---|
+| Unit/property | IP allocation, policy compilation, framing, expiry calculations | Boundary inputs, deterministic results and invalid-state rejection |
+| Contract | Protobuf and REST schemas, error forms and version behavior | Lint, `buf breaking`, compatible major-version evolution |
+| Storage integration | Repository operations, constraints, migrations and audit transactions | Real SQLite; same suite on PostgreSQL when added |
+| Component integration | Machine-key auth, netmap streaming, relay tokens, local socket | Real boundaries; negative authorization and disconnect behavior |
+| Network lab | WireGuard, STUN, disco, candidates, relay and roaming | Packet/path evidence under controlled NAT conditions |
+| Cross-platform E2E | Agent, CLI, interface, DNS and route lifecycle | Installation, traffic, failure recovery and removal on target hosts |
+| Console/API E2E | Administrator workflows, sessions and permissions | API parity, cross-network denial and accessibility checks |
+| Fuzzing | Every network protocol parser | Bounded reads, malformed inputs and reproducible regression corpus |
+| Performance | Setup, fan-out, relay overhead, memory and capacity | Measured distributions against labelled targets |
+| Recovery/release | Restore, signatures, updater and reproducibility | Security state preserved and tampered artifacts rejected |
+
+Mocks can isolate pure logic; they cannot establish actual NAT behavior,
+WireGuard source-address enforcement, filesystem privilege boundaries or
+database atomicity. Use the real boundary for those claims.
+
+## Phase evidence map
+
+| Phase | Exit evidence | Abuse cases due |
+|---|---|---|
+| P0 | CI green, all-target builds, protobuf checks, lab raw UDP through different NAT types | No product abuse case claimed complete by scaffolding |
+| P1 | Linux WireGuard exchange with one NATed and one reachable node; controller restart preserves established tunnels | AB-01..AB-05, AB-20, AB-21 |
+| P2 | All lab NAT combinations connect; specified direct combinations use direct, symmetric-to-symmetric uses relay; roaming measured | AB-06..AB-10 |
+| P3 | Identity, authorization, policy and enrollment cases have passing automated tests | AB-11..AB-15, AB-17, AB-25; rerun AB-01 for approval flows |
+| P4 | API/console parity; Windows/macOS cross-platform E2E; approved routing only | AB-16, AB-18, AB-19; platform regressions for AB-20 |
+| P5 | Acceptance criteria met, external review, fuzzing, measured targets, restore/release evidence; no critical/high findings open | AB-22..AB-24 |
+
+Early parser size-limit and malformed-message tests are mandatory from their
+feature phase. The Phase 5 fuzzing campaign adds sustained coverage and review;
+it does not postpone the rule that every protocol parser is fuzzed.
+
+AB-24 must document the pre-network-lock limitation. A passing test that
+demonstrates controller authority is not evidence that compromise is prevented.
+If network lock is selected, unsigned-peer rejection needs separate evidence.
+
+## Security assertions across layers
+
+| Invariant | Required negative test |
+|---|---|
+| Private keys stay local | Enrollment and diagnostics never transmit or print private material |
+| Ciphertext-only transit | Relay capture cannot expose user plaintext; secure-path failure sends no plaintext fallback |
+| Exact AllowedIPs | A malicious peer cannot inject another member's source address |
+| Default deny | Receiving agent rejects traffic absent from compiled policy |
+| Minimal peer visibility | Denied peer identity and endpoint data do not appear in delivered netmap |
+| Per-request API authorization | Wrong network scope and insufficient role fail for every route group |
+| Atomic audit | Failed audit persistence cannot leave a successful unaudited state mutation |
+| Local privilege boundary | Unauthorized local users cannot control root/SYSTEM daemon operations |
+| Expiry | Loss of controller connectivity does not extend node or token validity |
+
+## Fixtures and isolation
+
+Use generated test identities, isolated test networks and synthetic traffic.
+No real credentials, production keys or user data belong in fixtures or output.
+Test failure messages and captured artifacts obey the same redaction rule.
+Credentials pasted into chat are never copied into test files.
+
+The privileged NAT lab runs on a dedicated Linux host/VM boundary. Cleanup
+removes only resources created for that run. It must not flush host firewall
+rules or alter production forwarding. Platform E2E requires real target
+semantics; a cross-compiled binary alone is not platform acceptance.
+
+## Evidence and failure handling
+
+Every report records source revision, command, toolchain, host/kernel,
+topology, test identities, seed where relevant, outcomes and skips. Link
+results to task IDs, AB-nn and AC-nn as applicable. Preserve a minimal
+reproduction for failures without exposing secrets.
+
+Retries retain the original failure and reason. A flaky test remains an open
+failure to investigate rather than becoming a passing phase gate through
+repetition. Any temporarily excluded test names its owner and blocking task.
+
+Capacity depends on Q-02. Roaming and other timing results use targets from
+the performance document; no invented numeric deadline is introduced here.
+NAT model fidelity and the absolute P2 direct-path expectation require PG-24
+resolution in the [lab specification](01-NAT-LAB.md).

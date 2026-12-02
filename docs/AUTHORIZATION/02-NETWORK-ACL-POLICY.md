@@ -1,0 +1,173 @@
+# 02 — Network ACL Policy
+
+**Status:** Specified — needs owner decision. Baseline: 2026-12-02.
+
+This document specifies the required semantics of Zerohub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. It includes schema requirements and illustrative assertions without choosing the JSON grammar, which is still open. PG-03 tracks that grammar; [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
+
+## Accepted policy model
+
+ADR-013 defines a versioned, validated JSON policy document with test assertions. Sources may be users, groups, tags or node IPs. Policy states which sources may reach which destinations and ports.
+
+The controller compiles policy per node. Each node receives only the peers it is allowed to talk to, together with the packet filter needed for inbound enforcement. The controller is the policy decision point; every agent is an enforcement point.
+
+| Invariant | Required consequence |
+|---|---|
+| Default deny | No matching allow means no permitted packet access |
+| Receiving-agent enforcement | Check ACL on every inbound packet |
+| Visibility minimization | Netmaps do not disclose peers outside permitted communication |
+| Network tenancy | Resolve policy principals and destinations within the correct network |
+| Narrow peer routes | AllowedIPs contain exactly assigned peer addresses and approved routes |
+| Encrypted paths only | Failure to establish a secure path fails closed |
+| Trusted membership authority | The controller is fully trusted for membership until optional network lock |
+
+Policy cannot make an unapproved route effective. It cannot grant management API privileges, move a node between networks or bypass key expiry.
+
+## Schema requirements
+
+The following table is a semantic schema, not an approved JSON Schema. All exact field names, selector encodings, validation limits and compatibility rules remain OPEN in PG-03. Implementation must not treat an example here as a finalized public contract.
+
+| Semantic element | Required meaning | Unresolved detail |
+|---|---|---|
+| Policy version | Identify a supported policy representation | Version syntax and evolution, PG-03 |
+| Network association | Bind evaluation to one network | Embedded field versus enclosing API resource, PG-03 |
+| Source selectors | Users, groups, tags and node IPs | Canonical identities, expansion and ownership rules, PG-03 |
+| Destination selectors | Identify authorized destinations | Supported forms and route destinations, PG-03 |
+| Port conditions | State permitted destination ports | Encoding, ranges and protocol interactions, PG-03 |
+| Allow rules | Describe permitted source/destination access | Rule grammar and matching semantics, PG-03 |
+| Test assertions | Describe expected allow/deny results | Assertion grammar and reporting, PG-03 |
+| Bounds | Bound parsing and compilation work | Size, nesting and expansion limits, PG-03 |
+
+Omitted permissions remain denied. The baseline does not choose explicit deny rules, rule ordering, wildcard syntax, group nesting or precedence; none is assumed. Unrecognized or invalid input must not acquire allow semantics.
+
+### Illustrative JSON
+
+This is synthetic notation for review under PG-03. The keys, version marker and selector strings are illustrative, not accepted schema fields or production defaults. The example expresses one intended allow and two expected denials.
+
+~~~json
+{
+  "version": "OPEN: PG-03",
+  "allow": [
+    {
+      "sources": ["tag:web-example"],
+      "destinations": ["tag:api-example"],
+      "protocol": "tcp",
+      "destinationPorts": [443]
+    }
+  ],
+  "tests": [
+    {
+      "source": "tag:web-example",
+      "destination": "tag:api-example",
+      "protocol": "tcp",
+      "destinationPort": 443,
+      "expect": "allow"
+    },
+    {
+      "source": "tag:web-example",
+      "destination": "tag:api-example",
+      "protocol": "tcp",
+      "destinationPort": 22,
+      "expect": "deny"
+    },
+    {
+      "source": "tag:unknown-example",
+      "destination": "tag:api-example",
+      "protocol": "tcp",
+      "destinationPort": 443,
+      "expect": "deny"
+    }
+  ]
+}
+~~~
+
+Port numbers here identify example services; they are not measured performance values. The example introduces no default allow rule and makes no decision about return packets, covered by SG-13.
+
+## Compilation requirements
+
+~~~text
+Network policy + membership/public keys + identity/tag bindings
+        + assigned addresses + approved routes
+                            |
+                            v
+                  bounded validation
+                            |
+                            v
+             assertion checks + per-node compilation
+                            |
+                            v
+              visible peer set + inbound packet filter
+                            |
+                            v
+               versioned netmap distribution
+~~~
+
+The exact assertion evaluation order and distribution transaction model remain PG-03 and SG-16. The pipeline does not authorize a partially validated policy.
+
+1. Resolve the policy's network and approved version before evaluating selectors.
+2. Validate syntax and semantics within approved bounds; malformed policy cannot widen access.
+3. Bind users, groups, tags and node IPs to the correct network and authorized identity data.
+4. Compile permitted communication into the node-specific peer view and receiving filter.
+5. Keep peer AllowedIPs limited to assigned addresses plus admin-approved routes.
+6. Check the approved test assertions and reject a policy that fails its required assertions.
+7. Distribute mutually consistent peer and filter state through the netmap contract.
+
+Exact treatment of unresolved identities, empty selector sets and identities that later change is PG-03. Tag assignment authority is PG-02; a node must not gain ACL authority merely by claiming a tag in an advertisement.
+
+The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). Commit, rollout, rollback and stale-update handling require SG-16.
+
+## Directed access and peer visibility
+
+An allow from one node to another must not silently become permission to initiate traffic in the reverse direction. However, WireGuard peer setup and authorized replies require a consistent treatment of reciprocal peer information.
+
+The baseline does not settle that interaction. SG-14 must define how directional access, permitted return traffic and the minimum necessary peer disclosure satisfy visibility minimization. SG-13 must define return-packet enforcement. Do not solve either gap by sending every node the full network peer list.
+
+## Receiving-agent enforcement
+
+The local packet filter enforces approved policy on every inbound packet. Direct and relayed paths must have the same ACL outcome; changing path is not an authorization event.
+
+WireGuard source ownership and the packet filter provide distinct checks. A member must not spoof another node's assigned tunnel IP by relying on broad AllowedIPs. Admin-approved subnet routes and exits remain subject to ACL.
+
+| Packet class or state | Required treatment or unresolved contract |
+|---|---|
+| Unmatched source/destination/port | Deny |
+| Source outside the peer's allowed address set | Reject; AB-03 |
+| Unauthorized cross-network traffic | Deny |
+| Approved subnet or exit traffic | Apply route approval and ACL together |
+| Return packets and connection tracking | OPEN, SG-13 |
+| Fragments and non-port protocols | OPEN, SG-13; no implicit bypass |
+| IPv6 control traffic | OPEN, SG-13; no assumed blanket allow |
+| Expired, disabled or removed peer | Honor lifecycle restrictions; offline timing is SG-01 |
+
+IPv4 and IPv6 both belong in policy tests. A node key, a relay connection or a controller session must not bypass packet authorization.
+
+## Policy changes and failure behavior
+
+All administrative policy mutations require controller-side authorization and an audit event in the same database transaction. Authorization to validate or inspect policy is also part of the PG-02 route matrix.
+
+Invalid or unsupported policy must not create a wider effective policy. A disconnected node continues using its last netmap as specified in [Reliability and Failure Modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md). The baseline does not define a maximum offline duration, revocation deadline or expiry clock tolerance; SG-01 must reconcile those with fail-closed behavior.
+
+SG-16 must define policy revision identity, update ordering, restart recovery, rollback authorization and the treatment of interrupted installation. Do not assume that the controller publishing a change proves every receiving agent is already enforcing it.
+
+## Required test assertions
+
+| Test family | Expected evidence | Abuse cases |
+|---|---|---|
+| Default deny | Empty/unmatched policy cannot permit traffic | AB-11 |
+| Selector isolation | Identity/tag/IP resolution cannot cross network boundaries | AB-11, AB-15 |
+| Source ownership | A peer cannot impersonate another assigned address | AB-03 |
+| Visibility | Disallowed peers are absent from the delivered peer view | AB-12 |
+| Path equivalence | Direct and relay paths enforce the same allow/deny result | AB-10, AB-11 |
+| Expiry and stale state | Reconnect and cached state cannot bypass approved expiry rules | AB-13 |
+| Parser bounds | Malformed or oversized control-carried policy is rejected safely | AB-04 |
+| Route approval | Unapproved subnet and exit advertisements remain ineffective | AB-18, AB-19 |
+| Safe diagnostics | Compile errors and packet diagnostics disclose no secrets | AB-21 |
+
+The approved grammar must include allow and deny assertions and tests for invalid input. Compiler and receiving-filter tests must agree on effective access, including negative cases, route destinations and both address families.
+
+## Phase boundaries and open work
+
+Phase 3 owns the complete policy parser, validator, assertions, compiler, visibility minimization and packet filter. Default deny and narrow AllowedIPs are earlier hard rules, not permissions to leave Phase 1 or Phase 2 unrestricted.
+
+PG-04 must define the limited early-phase enforcement needed by those phases without starting the complete later-phase feature. It is a prerequisite to exposing early overlay connectivity.
+
+PG-02, PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). Their existence is deliberate: no unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.

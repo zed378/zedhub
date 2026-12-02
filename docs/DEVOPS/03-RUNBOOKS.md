@@ -1,0 +1,106 @@
+# 03 — Runbooks
+
+**Status:** Specified — needs owner decision
+
+This document specifies operational diagnosis and recovery procedures for Zerohub as of 2026-12-02. Commands are named only where the specification defines their interface; implementation-specific flags, alert thresholds and service commands remain unresolved. These procedures require future tests and operator evidence before use as verified runbooks.
+
+## Entry points and evidence rules
+
+| Reference | Use |
+|---|---|
+| [Failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) | Expected outage behavior |
+| [Observability](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) | Logs, metrics and alert definitions |
+| [Incident response](../SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md) | Security containment and DET-nn rules |
+| [Backup and restore](02-BACKUP-AND-RESTORE.md) | State recovery and reconciliation |
+| [Backlog](../../TASKS/BACKLOG.md) | Q-01, Q-03, Q-10, Q-13 and operational gaps |
+
+Record symptom time, affected network/node identifiers, versions, path type
+and redacted errors. Never collect private keys, pre-auth keys, API tokens,
+session cookies, passwords or TOTP secrets. Packet capture must not become
+a plaintext-traffic collection procedure. Exact safe diagnostic bundles and
+service actions are open gap PG-23 in the [backlog](../../TASKS/BACKLOG.md).
+
+## Triage matrix
+
+| Symptom | First checks | Boundary to preserve |
+|---|---|---|
+| No control session | Reachability, DNS, TLS validity, clock, controller health | No certificate-validation bypass |
+| Peer unavailable | `zerohub status`, authorization, expiry, `zerohub ping <peer>` | Never widen ACL or AllowedIPs as a diagnostic shortcut |
+| Relay-only path | `zerohub netcheck`, candidate exchange, NAT type evidence | Relay is an intended secure fallback |
+| Relay path failure | Relay health, reachability, map freshness, token validity | Never permit anonymous relay access |
+| DNS failure | Local resolver, split routes, upstream reachability | Do not redirect unrelated DNS through an untrusted resolver |
+| Unexpected access | Policy revision, node identity, receiving filter, audit | Treat as a security incident |
+
+## Controller unavailable
+
+1. Determine whether failure is process health, host connectivity, TLS or database access.
+2. Inspect redacted service errors and resource pressure; preserve evidence.
+3. Confirm established tunnels continue on the last netmap, subject to expiry.
+4. Tell operators that fresh enrollment, membership and policy changes cannot be relied on.
+5. Recover the service using the selected deployment's reviewed service action.
+6. Verify authenticated reconnects, netmap convergence and transactional audit writes.
+
+Do not rebuild the controller database merely to clear a process failure.
+If host or database recovery is needed, use the isolated restore process.
+A controller outage must not cause expired credentials to be accepted.
+
+## Direct path unavailable or node roams
+
+1. Compare status and netcheck output before and after the network change.
+2. Check that the home relay remains reachable and authorized.
+3. Observe candidate refresh, authenticated probes and selected path changes.
+4. Verify application traffic remains WireGuard-encrypted on every path.
+5. Compare recovery against the labelled target in [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
+
+Hard NAT can require relay use. A persistent relay path is not by itself an
+incident. Distinguish expected fallback from a regression in a lab-supported
+direct-path combination. No birthday-paradox port spraying is permitted.
+
+## Relay unavailable or bandwidth exhausted
+
+| Action | Required observation |
+|---|---|
+| Identify impact | Separate direct peers from relay-dependent peers |
+| Check transport | Distinguish TCP/TLS reachability from UDP reachability |
+| Check authorization | Reject invalid or expired relay tokens; do not disable verification |
+| Check host limits | Measure bandwidth, connection pressure and resource use |
+| Recover | Restore relay or exercise alternate reachable relay selection where configured |
+| Verify | Ciphertext-only forwarding, authorized use and path recovery |
+
+Available hosts and metered-bandwidth actions depend on Q-03. Alternate-relay
+selection timing and exact failover procedures require protocol evidence;
+they are not an unconditional availability guarantee.
+
+## DNS, certificate and clock failures
+
+| Failure | Procedure | Completion evidence |
+|---|---|---|
+| Internal name failure | Compare node/network names and authorized netmap DNS data | Correct authorized answer; denied names remain undisclosed |
+| External lookup failure | Check previous host resolver and split-DNS routing | Unrelated names follow intended upstream resolution |
+| TLS expiry | Check selected certificate source, renewal and served chain | Fresh authenticated control session without bypass |
+| Clock skew | Compare host time with deployment time source; inspect auth failures | Challenges, token expiry and node expiry follow specified validity |
+
+Clock tolerance and exact failure policy require the lifecycle and protocol
+specifications. Local expiry enforcement must not be suspended to restore
+connectivity. Agent resolver recovery must preserve host networking settings.
+
+## Security incidents and release recovery
+
+| Trigger | Immediate direction | Related cases |
+|---|---|---|
+| Leaked pre-auth key | Stop further enrollment with the key; inspect joined identities | AB-01 |
+| Compromised node | Revoke/disable identity and review policy and route exposure | AB-03, AB-11, AB-18, AB-19 |
+| Compromised controller | Isolate authority; treat membership and distributed state as untrusted | AB-24 |
+| Compromised relay | Remove trust in host/tokens as appropriate; inspect metadata exposure | AB-08, AB-09 |
+| Leaked release key | Stop release distribution and invoke signing-key incident procedure | AB-23 |
+
+Use the security playbooks for detailed containment and DET-nn mappings.
+Until optional network lock exists, a compromised controller can add a rogue
+member; TLS and WireGuard do not prevent that membership attack.
+
+## Runbook acceptance
+
+Every procedure needs an owner, trigger, safe evidence source, stop condition,
+recovery action and tested verification. Those concrete operational bindings
+are PG-23. Retention is Q-10. An operational result is recorded in
+[memory](../../MEMORY/README.md); it does not silently rewrite design intent.

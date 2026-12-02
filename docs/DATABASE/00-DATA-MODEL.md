@@ -1,0 +1,183 @@
+# 00 — Data Model
+
+**Status:** Specified — needs owner decision; baseline 2026-12-02.
+
+This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. It separates the required logical model from physical schema decisions that are still open (PG-12). No tables or migrations are implemented. ADR-004 proposes SQLite with WAL by default and PostgreSQL for later HA; Q-04 must confirm that choice.
+
+## Authority and storage direction
+
+The database is authoritative for networks, membership, public keys, addresses, policy, accounts, and audit.
+It never contains node machine, WireGuard, or disco private keys.
+The controller and relays never persist plaintext user traffic.
+Relay queues are not a controller traffic archive.
+See [controller architecture](../ARCHITECTURE/02-CONTROLLER.md).
+
+One repository interface isolates persistence from domain behavior.
+Phase 1 intends SQLite, subject to Q-04.
+SQLite WAL is the proposed single-host default.
+PostgreSQL and HA are Phase 5 work if Q-11 requires them.
+Neither the backend nor HA is implemented.
+See [the decision register](../../MEMORY/DECISIONS.md) and [the backlog](../../TASKS/BACKLOG.md).
+
+## Logical table catalog
+
+Names below are descriptive logical labels, not accepted SQL identifiers.
+Primary-key representation, columns, DDL, and indexes are PG-12.
+Phase denotes introduction of the corresponding feature.
+
+| Logical table | Required facts | Keys and relationships | Phase |
+|---|---|---|---|
+| Networks | Identity, name, prefixes, domain, configuration | Stable network key; parent of scoped facts | P1 |
+| Nodes | Machine identity, network, lifecycle, metadata | Stable node key; exactly one network per baseline node | P1 |
+| Node public-key history | Machine, node, disco public keys; applicable validity | Associated node; unambiguous active key ownership and rotation history | P1; disco use P2 |
+| Address allocations | Assigned IPv4 and IPv6 | Network and node references; unique in-network allocation | P1 |
+| Pre-auth credentials | Verification material, network, expiry, reuse policy, optional tags, consumption | Network reference; race-safe single-use or reusable semantics | P1 |
+| Audit events | Actor, action, target, result context, event time | Associated mutation; applicable network scope | P1 |
+| Relay configuration | Approved relays and relay-map source facts | Stable relay identity and distribution scope | P2 |
+| Accounts | Local or external identity linkage, account state | Stable user identity; unambiguous provider mapping | P3 |
+| Password and TOTP protection | Argon2id hash and protected TOTP material | Associated local account; no plaintext credential exposure | P3 |
+| Sessions | Validation and revocation state | Account reference and current authorization | P3 |
+| Role assignments | Owner, network-admin, network-auditor, member grants | Explicit global or network scope and valid principal | P3 |
+| Groups and tags | Policy identities and authorized assignments | Network scope; valid user/node associations | P3 |
+| Policy revisions | Versioned JSON policy, validation, test assertions | Network reference; distinguish current revision | P3 |
+| DNS configuration | Base domain and split-DNS rules | Network reference; derive node records from membership | P3 |
+| API token records | Token hash, scope, expiry, revocation | Issuing authority and permitted scope | P4 |
+| Route advertisements and approvals | Prefix, node, approval state | Node and network references; advertisement is not approval | P4 |
+
+A separate physical table is not required for every row.
+Normalized associations and historical records need PG-12 schema review.
+Persistence of candidates, liveness, compiled netmaps, and relay tokens is not decided.
+Do not persist them merely because they appear on a control stream.
+
+## Relationship and integrity constraints
+
+| Invariant | Enforcement requirement |
+|---|---|
+| Network isolation | Every scoped record and lookup has an unambiguous network boundary |
+| One network per node | Reject a second baseline membership; Q-06 governs future changes |
+| Public-key ownership | Key mappings cannot silently switch identities |
+| Address uniqueness | Concurrent allocation cannot assign an in-network address to distinct active nodes |
+| Referential integrity | Reject dangling account, network, node, role, policy, and approval references |
+| Credential consumption | Single-use redemption succeeds at most once, including concurrent requests |
+| Policy activation | Invalid or failing policy assertions cannot become active |
+| Route approval | Unapproved advertisements cannot become effective routes |
+| Audit atomicity | Admin mutation and audit event commit or roll back together |
+
+Use database constraints where expressible and transactionally tested domain checks elsewhere.
+Exact uniqueness scopes, deletion behavior, and address reuse after removal are PG-12.
+Client-supplied identifiers never constitute authorization evidence.
+A valid foreign key does not replace an API permission check.
+See [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
+
+## Node and credential lifecycle
+
+Node states are pending, active, expired, disabled, and removed.
+Transitions follow [node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
+Removed-node representation, tombstones, history, and address release are PG-12.
+Removal does not silently mean deleting all audit history.
+
+Machine keys identify devices to the controller.
+Node keys identify WireGuard peers and have expiry and rotation.
+The default node-key lifetime is 180 days, an initial value.
+Disco public keys support authenticated discovery.
+Expiry forces re-authentication; a machine signature alone does not cancel it.
+Offline expiry and key overlap are SG-01 and PG-08.
+
+## Sensitive-data handling
+
+| Data | Persistence boundary |
+|---|---|
+| Node private keys | Never in controller database, fixtures, audit, or logs |
+| Node public keys | Allowed controller facts; still protect membership metadata |
+| Local passwords | Argon2id hashes only; parameters need security specification |
+| API tokens | Token hashes; raw values never in audit or diagnostics |
+| Pre-auth keys | Only required verification material; protection format is PG-12 |
+| Session cookies | Never raw audit payloads; validation representation is PG-12 |
+| TOTP secrets | Sensitive verification material; encryption and custody are PG-12 |
+| Controller TLS and relay-signing private keys | Server secrets; custody and storage location need deliberate design |
+| OIDC configuration secrets | Protect if Q-05 selects OIDC; never put real credentials in artifacts |
+
+Public-key-only controller storage concerns node identity and traffic keys.
+It does not eliminate the controller's own TLS and relay-signing secrets.
+That distinction never permits importing a node private key.
+Encryption at rest and recovery-key custody are not selected here.
+Database theft remains AB-22 even when passwords are hashed.
+
+## Transactions and publication
+
+Check authorization on each administrative request.
+Commit the authorized mutation and its audit event in one transaction.
+Concurrent revocation or scope changes cannot produce unauthorized commits.
+Address allocation and credential redemption are race-safe.
+An audit write failure prevents the admin mutation from committing.
+Isolation strategy and contention behavior are PG-12.
+
+Publish netmaps only from committed state.
+Rollback cannot leave subscribers with a newly authorized peer or route.
+Snapshot races, restart recovery, and commit-to-stream ordering are PG-09.
+An outbox or another publication mechanism is not selected here.
+
+## Migration policy
+
+Version and review schema changes; test supported starting schemas.
+Track installed schema version and reject unsafe incompatible startup.
+Test interruption and failure; never leave a partially usable authorization schema.
+Take a recoverable backup before destructive changes.
+Tool, numbering, lock ownership, and upgrade/rollback matrix are PG-12.
+Expand/contract requirements across mixed controller versions depend on Phase 5 HA.
+Do not promise automatic downgrade after a destructive migration.
+
+Backups contain sensitive membership and account state.
+Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
+Retention is Q-10: proposed audit retention is one year and operational logs 30 days, both initial values.
+Those proposals are not accepted retention policy here.
+
+## Backend compatibility
+
+| Concern | SQLite direction | PostgreSQL direction |
+|---|---|---|
+| Deployment | Proposed single-host WAL default | Proposed Phase 5 HA backend |
+| Shared behavior | Repository contract and domain constraints | Same contract and test suite |
+| Concurrency | Test writer contention and races | Test isolation and multi-controller races |
+| Types and ordering | Avoid implicit coercion and accidental row order | Preserve externally visible semantics |
+| Foreign keys | Verify effective enforcement | Verify constraints and deletion behavior |
+| Migration and backup | Backend-aware WAL-safe procedures | Backend-aware consistent procedures |
+
+Do not emulate HA by sharing a SQLite file among controller hosts.
+PostgreSQL coordination and subscription ownership remain unresolved.
+Q-04 and Q-11 gate backend and HA commitments.
+The table describes verification requirements, not achieved backend parity.
+
+## Required evidence
+
+| Evidence | Phase | Abuse cases |
+|---|---|---|
+| Concurrent single-use redemption and credential expiry | P1 | AB-01 |
+| Audit-failure rollback and secret-free output | P1 | AB-21 |
+| Scoped policy, membership, and lifecycle invariants | P3 | AB-11, AB-12, AB-13 |
+| Cross-network identifiers and role assignments rejected | P3 | AB-15 |
+| Token hashes, revocation, scope checks | P4 | AB-16 |
+| Advertisement and approval separation | P4 | AB-18, AB-19 |
+| Restore testing and database-theft exposure assessment | P5 | AB-22 |
+| Optional network lock and compromised-controller limits | P5 | AB-24 |
+
+Use [test strategy](../TESTING/00-TEST-STRATEGY.md) and [the abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md).
+Network lock remains Proposed under ADR-019.
+Database constraints alone do not prevent a compromised controller from admitting rogue members.
+
+## Open gaps
+
+These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and the protocols it stores state for.
+
+| ID | Unresolved work | Affected contract |
+|---|---|---|
+| PG-08 | RPC schema, machine-proof transcript, sessions, versions, enrollment and rotation | [Control](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
+| PG-09 | Netmap schema, sequences, restart/resume, coherent apply, committed publication | [Netmap](../PROTOCOL/01-NETMAP.md) |
+| PG-10 | Disco cryptography, encoding, hint transport, candidate safety, scheduling, mappings | [Disco](../PROTOCOL/02-DISCO-MESSAGES.md) |
+| PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
+| PG-12 | Physical schema, keys, uniqueness, deletion, protected credentials, migrations, isolation | This document |
+| SG-01 | Offline expiry, revocation, cached authority, clocks, rotation overlap | Control, netmap, relay, lifecycle |
+| SG-14 | Directed ACL visibility versus reciprocal WireGuard peer configuration | Netmap and policy compilation |
+| SG-03 | Message, queue, connection, probe, timing, rate-limit budgets | All [protocol documents](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
+
+Resolve each affected gap through the feature-specification and decision process before implementing that contract.

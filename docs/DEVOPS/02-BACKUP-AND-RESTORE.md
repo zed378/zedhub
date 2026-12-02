@@ -1,0 +1,98 @@
+# 02 — Backup and Restore
+
+**Status:** Specified — needs owner decision
+
+This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite WAL is the proposed default and PostgreSQL is a proposed Phase 5 backend under ADR-004; Q-04 and Q-11 remain open.
+
+## References
+
+| Reference | Subject |
+|---|---|
+| [Data model](../DATABASE/00-DATA-MODEL.md) | Authoritative tables and migration rules |
+| [Key management](../SECURITY/03-KEY-MANAGEMENT.md) | Key custody, expiry and rotation |
+| [Failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) | Behavior during control-plane loss |
+| [Runbooks](03-RUNBOOKS.md) | Operational recovery entry points |
+| [Backlog](../../TASKS/BACKLOG.md) | Q-04, Q-10, Q-11 and recovery gaps |
+
+## Recovery scope
+
+| Asset | Recoverable material | Security boundary |
+|---|---|---|
+| Controller database | Networks, nodes, public keys, allocations, policy, approvals | Contains sensitive membership and access metadata |
+| Identity records | Accounts, password hashes, token hashes and authorization state | Hashes remain sensitive; sessions require explicit restore handling |
+| Audit records | Database audit table and required retained evidence | Integrity and retention must survive recovery |
+| Controller configuration | Selected domains, TLS references and deployment configuration | Secret values require separate protected handling |
+| Controller TLS key | Protected key backup or documented certificate reissuance path | Never included in public artifacts |
+| Relay token signing key | Protected recovery or rotation path | Compromise changes relay authorization trust |
+| Relay configuration | Relay map inputs and host configuration | Does not include user-traffic plaintext |
+| Release signing key | Separate custody and recovery process under Q-13 | Not a routine controller backup item |
+| Node machine/node/disco private keys | Excluded from controller and central backup | Private keys never leave their generating node |
+
+Losing a node's private keys requires a defined re-enrollment and old-identity
+removal process. Restoring controller public-key records cannot recreate node
+keys. Controller recovery must never ask members to upload private keys.
+
+## Consistency requirements
+
+| Backend | Required backup property | Invalid shortcut |
+|---|---|---|
+| SQLite WAL | Transactionally consistent snapshot through a supported SQLite backup mechanism or controlled shutdown | Copying only the live main database file while WAL writes continue |
+| PostgreSQL, if selected | Consistent snapshot with documented database/version recovery requirements | Assuming a file copy of a running database is sufficient |
+| Configuration and keys | Snapshot manifest ties state to schema, application version and key identifiers | Keeping an unlabelled archive with unknown key dependencies |
+
+Exact tooling, schedule, destination, encryption/key custody, retention,
+RPO and RTO are PG-21. No recovery-time or data-loss number is promised.
+Q-10 covers audit/log retention; it does not by itself choose backup retention.
+Off-host recovery needs explicit operator provisioning; no SaaS dependency
+is introduced by this specification.
+
+## Backup acceptance procedure
+
+1. Record source application version, database schema version and snapshot time.
+2. Produce a consistent database snapshot and required configuration manifest.
+3. Protect secrets and backup access according to the key-management design.
+4. Verify archive integrity without printing credentials or database contents.
+5. Restore the snapshot into an isolated recovery environment.
+6. Exercise the restore checks below and retain redacted evidence.
+7. Record failures as incomplete backup evidence and repair the recovery path.
+
+A completed copy is not evidence that an installation can be restored.
+Backup jobs must expose failure through [observability](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md).
+
+## Restore procedure and acceptance
+
+| Step | Check before continuing |
+|---|---|
+| Contain | Recovery controller cannot advertise stale state to production agents |
+| Select | Snapshot identity, integrity, schema and application compatibility are known |
+| Recover | Database, configuration and required key references are available |
+| Inspect | Membership, policy, IP uniqueness and approved routes remain consistent |
+| Reconcile | Revocations, removals and privilege changes since snapshot are identified |
+| Validate | Isolated test identities exercise enrollment, netmap, ACL and relay authorization |
+| Authorize | Operator approves production cutover only after security reconciliation |
+| Observe | Control streams, audit writes and relay authentication behave as specified |
+
+Database rollback can resurrect revoked tokens, removed nodes and older ACLs.
+Do not reconnect production members until stale security state is reconciled.
+Audit evidence after the snapshot must be preserved where available rather
+than silently overwritten by the restored database.
+
+PG-22 covers restore epochs, stale-netmap rejection, session/token
+invalidation, signing-key rotation and reconciliation of post-snapshot
+revocations. These are required design questions, not assumed mechanisms.
+See AB-22 and AB-24 in the [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md).
+
+## Recovery drills
+
+| Scenario | Evidence |
+|---|---|
+| Host loss | New isolated host restores authoritative state from retained material |
+| Corrupt snapshot | Integrity failure prevents use; operator identifies an earlier valid snapshot |
+| Missing key | Recovery fails explicitly and follows key-recovery or rotation procedure |
+| Old security state | Revoked membership is not silently reinstated at production cutover |
+| Migration mismatch | Incompatible binary/schema combination is rejected or follows reviewed recovery |
+| Controller outage | Established tunnels remain on last netmap subject to local expiry enforcement |
+
+Backup/restore belongs to Phase 5. Earlier persistence and controller restart
+tests remain required by Phase 1. Availability during an outage does not
+prove durable recovery or protection against a compromised controller.

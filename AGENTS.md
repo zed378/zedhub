@@ -1,0 +1,117 @@
+# AGENTS.md
+
+Instructions for any AI coding agent (Claude Code, Codex, and others) and for human contributors working in this repository. This file follows the [agents.md](https://agents.md) convention. If a `CLAUDE.md` is added later, keep it identical to this file: when one changes, change the other.
+
+## Project summary
+
+This repository builds **Zerohub**, a self-hosted L3 mesh VPN on WireGuard. Member nodes run an agent (`zerohubd`) that makes only outbound connections, so they join without a public IP. A self-hosted controller (`zerohub-controller`) coordinates networks, nodes, public keys, addresses, and policy. Self-hosted relays (`zerohub-relay`) forward ciphertext when NAT traversal cannot build a direct path. Everything is Go.
+
+All engineering, design, and security work is already written in **`docs/`** (map in [`docs/README.md`](docs/README.md)) and is authoritative. **Do not re-derive the architecture, protocol, data model, API shapes, key model, or policy rules. Look them up.** Decisions and their alternatives are in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md) (ADR-001 to ADR-020).
+
+**All documents, code comments, and commit messages are written in English.**
+
+## Current state
+
+- **No code exists yet.** Check `cmd/`, `internal/`, `proto/` before assuming otherwise. Until code exists, the active phase is **Phase 0, Foundation** ([`TASKS/PROGRESS.md`](TASKS/PROGRESS.md)).
+- Three ADRs are still **Proposed**: ADR-004 (SQLite default, PostgreSQL for HA), ADR-018 (SvelteKit console), ADR-019 (network lock). Do not treat them as accepted.
+- Thirteen owner questions (Q-01 to Q-13), 29 plan gaps (PG-01 to PG-29), and 16 security gaps (SG-01 to SG-16) are open in [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md). [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) shows which cards wait on which entry.
+
+## Setup, build, and test commands
+
+> There is no toolchain yet. P0-01 and P0-02 create it. The planned contract is in [`docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md). Replace this note with the real commands as soon as they exist, and keep the section accurate: a stale section is worse than an empty one.
+
+| Command (planned) | Purpose |
+|---|---|
+| `make setup` | Install or verify the pinned toolchain and tools |
+| `make check` | Format, lint, `go vet`, staticcheck, gosec, govulncheck, protobuf lint and `buf breaking` |
+| `make test` | Unit and non-privileged integration tests, with the race detector |
+| `make test-lab` | Privileged Linux NAT lab scenarios (network namespaces, nftables) |
+| `make test-abuse` | AB-nn security regression tests |
+| `make build-all` | Every supported OS and architecture |
+
+Run the relevant tests before treating a change as done. A change that touches keys, the control protocol, the netmap, ACL compilation or the packet filter, enrollment, the relay, authentication, authorization, or the data model **needs the full suite plus `make test-lab`**: these areas have cross-cutting invariants that a narrow test run does not catch.
+
+## Where the specification is for which task
+
+| Task | Main documents |
+|---|---|
+| First time in the repo | [`docs/PLAN/00`](docs/PLAN/00-PROJECT-CONTEXT.md), [`01`](docs/PLAN/01-PRODUCT-SCOPE.md), [`docs/ARCHITECTURE/00`](docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md) |
+| What is in scope now | [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md), [`docs/PLAN/05`](docs/PLAN/05-IMPLEMENTATION-ROADMAP.md) |
+| Component boundaries | [`docs/ARCHITECTURE/01`](docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md) |
+| Controller | [`docs/ARCHITECTURE/02`](docs/ARCHITECTURE/02-CONTROLLER.md) |
+| Agent, local socket, CLI | [`docs/ARCHITECTURE/03`](docs/ARCHITECTURE/03-AGENT.md) |
+| **WireGuard data plane, AllowedIPs** | [`docs/ARCHITECTURE/04`](docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md) (required before touching peer configuration) |
+| NAT traversal, STUN, hole punching, path selection | [`docs/ARCHITECTURE/05`](docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [`docs/PROTOCOL/02`](docs/PROTOCOL/02-DISCO-MESSAGES.md) |
+| Relay | [`docs/ARCHITECTURE/06`](docs/ARCHITECTURE/06-RELAY.md), [`docs/PROTOCOL/03`](docs/PROTOCOL/03-RELAY-PROTOCOL.md) |
+| IP allocation, subnet routers, exit nodes | [`docs/ARCHITECTURE/07`](docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md) |
+| DNS | [`docs/ARCHITECTURE/08`](docs/ARCHITECTURE/08-DNS.md) |
+| **Enrollment and node lifecycle** | [`docs/ARCHITECTURE/09`](docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
+| Controller outage, relay loss, clock skew | [`docs/ARCHITECTURE/10`](docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) |
+| **Control protocol and netmap** | [`docs/PROTOCOL/00`](docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [`01`](docs/PROTOCOL/01-NETMAP.md) |
+| REST API | [`docs/API/00`](docs/API/00-API-STANDARDS.md), [`01`](docs/API/01-MANAGEMENT-API.md) |
+| Database, migrations | [`docs/DATABASE/00`](docs/DATABASE/00-DATA-MODEL.md) |
+| Accounts, sessions, OIDC | [`docs/AUTHORIZATION/00`](docs/AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) |
+| Admin roles and permissions per route | [`docs/AUTHORIZATION/01`](docs/AUTHORIZATION/01-ADMIN-RBAC.md) |
+| **ACL policy, compilation, peer visibility** | [`docs/AUTHORIZATION/02`](docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md) |
+| **Security: assets, threats, abuse cases** | [`docs/SECURITY/00`](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) to [`05`](docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) (`02` required before touching keys, protocol, relay, enrollment, policy, or the API) |
+| Key types, storage, rotation, expiry | [`docs/SECURITY/03`](docs/SECURITY/03-KEY-MANAGEMENT.md) |
+| Logs, metrics, alerts, what must never be logged | [`docs/OBSERVABILITY/00`](docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) |
+| Web console | [`docs/FRONTEND/00`](docs/FRONTEND/00-CONSOLE.md) |
+| How to write Go code here | [`docs/ENGINEERING/00`](docs/ENGINEERING/00-GO-STANDARDS.md) to [`04`](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md) |
+| Deployment, CI/CD, release, backup, runbooks | [`docs/DEVOPS/`](docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) |
+| Tests and the NAT lab | [`docs/TESTING/00`](docs/TESTING/00-TEST-STRATEGY.md), [`01`](docs/TESTING/01-NAT-LAB.md) |
+| Performance targets | [`docs/PERFORMANCE/00`](docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) |
+| Definition of done | [`TASKS/00-TASK-CONVENTIONS.md`](TASKS/00-TASK-CONVENTIONS.md), [`docs/PLAN/06`](docs/PLAN/06-ACCEPTANCE-CRITERIA.md) |
+| Why a decision was made | [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md) |
+| Open questions and gaps | [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md) |
+
+## Workflow for a task
+
+Order: read the task card in `TASKS/` → read every document in its References → check `TASKS/BACKLOG.md` for entries the card waits on → write the feature specification when required → **tests first** for security-relevant behavior, including the card's AB-nn cases → implementation → update contracts and documents → a record in `MEMORY/records/` → update `TASKS/PROGRESS.md` and the phase file in the same commit.
+
+A feature specification ([`docs/PLAN/09`](docs/PLAN/09-FEATURE-SPECIFICATION-TEMPLATE.md), stored in `MEMORY/specs/<task-id>-<slug>.md`, all 22 sections filled) is **required** for anything that touches keys, authentication, authorization, ACL policy, the control or relay protocol, the data model, enrollment, the relay, or the updater. Skip it only for trivial changes (typos, configuration, text).
+
+If an answer is not in `docs/`, it is a real gap: add it to `TASKS/BACKLOG.md` and stop that part of the work. Do not decide it silently. If the documents turn out to be wrong, follow the deviation protocol in [`TASKS/00-TASK-CONVENTIONS.md`](TASKS/00-TASK-CONVENTIONS.md): stop, write an ADR, raise it with the product owner.
+
+## Code style
+
+- **Go**, one module, toolchain pinned in `go.mod`. `gofmt`, `go vet`, staticcheck, gosec, govulncheck clean. Details in [`docs/ENGINEERING/00`](docs/ENGINEERING/00-GO-STANDARDS.md) and [`02`](docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md).
+- Package layout per [`docs/ENGINEERING/01`](docs/ENGINEERING/01-REPOSITORY-STRUCTURE.md): commands in `cmd/`, implementation in `internal/`, `pkg/` only for packages deliberately made public.
+- Every network read has a size limit and a deadline. Every goroutine has an owner and a way to stop. `context.Context` flows through every blocking call.
+- Protocol messages are defined in `proto/` and generated; never hand-edit generated code.
+- SQL is parameterized only, and only the repository package runs SQL.
+- **Code comments** explain *why*, and refer to IDs (ADR-nnn, AB-nn, PG-nn). A TODO carries a task ID.
+- **Commits**: one logical change, subject `P1-07: verify machine-key challenge signature`, with a `Refs:` trailer naming the documents implemented. Details in [`docs/ENGINEERING/03`](docs/ENGINEERING/03-GIT-AND-REVIEW-CONVENTIONS.md).
+
+## Hard rules (do not violate)
+
+1. **Private keys never leave the node that generated them.** The controller stores and transmits public keys only. Nothing logs a private key, pre-auth key, API token, session cookie, password, or TOTP secret.
+2. **The controller and relays never see plaintext user traffic.** No feature may add a path where they do.
+3. **No plaintext or unauthenticated fallback.** If a secure path cannot be established, the connection fails closed.
+4. **Default deny.** A node reaches a peer only when the compiled policy allows it, and a node is told about a peer only when it may talk to it.
+5. **ACL is enforced on the receiving agent on every packet.** Hiding something in the UI is not a control. Controller-side authorization is enforced on every API request.
+6. **WireGuard `AllowedIPs` for a peer are exactly that peer's assigned addresses plus admin-approved routes.** Never wider.
+7. **Every console capability exists in the REST API.** No console-only shortcut.
+8. **Every state-changing admin action writes an audit event in the same transaction.**
+9. **Every protocol message parser is fuzzed and has a size limit.** No unbounded reads from the network.
+10. **The agent's local control socket is accessible only to root/Administrators** and an explicitly configured operator group.
+11. **A security-relevant feature is not done without its abuse-case tests** (AB-nn in [`docs/SECURITY/02`](docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md)).
+12. **No secrets, real keys, or real user data** in the repository, fixtures, logs, or test output. Credentials a person pastes into a chat or command are never written into any file, document, or commit.
+13. **Do not build phase N+1 before phase N meets its exit criteria** ([`docs/PLAN/05`](docs/PLAN/05-IMPLEMENTATION-ROADMAP.md)).
+14. **Unmeasured performance numbers are labelled** `target`, `estimate`, or `initial value`. Never present them as fact.
+15. **`docs/PLAN/` and `docs/SECURITY/` are design intent.** Do not edit them as a side effect of feature work. If the plan must change, that is a separate deliberate change the product owner knows about.
+16. **Protocol changes are versioned and backward compatible within a major version.** `buf breaking` passes.
+17. **Do not introduce L2 bridging, Kubernetes, a SaaS dependency, or code copied from other VPN projects** without an ADR approved by the product owner.
+18. **Release binaries are reproducible from tagged source and signed.** The agent's updater verifies signatures before installing.
+19. **Do not describe a capability as working before it ships and is tested.** This applies to documents, UI text, release notes, and code comments.
+
+## PR and change instructions
+
+- Title starts with the task ID. The description links the `docs/` sections the change implements, so reviewers check against the specification, not only against the diff.
+- List the tests added and run, by layer ([`docs/TESTING/00`](docs/TESTING/00-TEST-STRATEGY.md)), and the AB-nn cases they cover.
+- State any deviation from the documents with its ADR link. A documented deviation is a decision; an undocumented one is a bug not yet found.
+- Include the `MEMORY/records/` record and the `TASKS/PROGRESS.md` update in the same change.
+
+## When uncertain
+
+Ask rather than assume. The documents are detailed so that implementation does not require guessing. A question they do not answer is a gap to raise, not a decision to make silently.

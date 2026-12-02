@@ -1,0 +1,377 @@
+# 03 — Decision Log
+
+**Status:** Specified — baseline dated 2026-12-02; Proposed decisions require owner confirmation.
+
+This log records Zerohub's baseline architectural choices, why they were made, the alternatives considered, and their costs. Acceptance is acceptance of the specification, not a claim of implementation, measurement, or security validation.
+
+## Format
+
+Use this format for subsequent decisions:
+
+```markdown
+## ADR-NNN — Title
+
+| Field | Value |
+|---|---|
+| Date | YYYY-MM-DD |
+| Status | Proposed / Accepted (specification) / Superseded by ADR-NNN / Rejected |
+| Task | P<phase>-<nn> |
+| Decision maker | Named accountable owner |
+
+**Context** — The need, constraints, and relevant evidence.
+
+**Decision** — The chosen approach and its scope.
+
+**Alternatives considered** — The recorded options and why they were not chosen.
+Distinguish an evaluated alternative from an option still awaiting a decision.
+
+**Consequences** — Benefits, costs, limitations, and conditions for revisiting.
+Include disadvantages and link unresolved owner questions.
+```
+
+All baseline ADRs are dated 2026-12-02, have task `(baseline)`, and name the Product owner as decision maker.
+ADRs use increasing identifiers that are never reused.
+Keep superseded decisions and identify their successors.
+A Proposed decision is unresolved and cannot be treated as an approved implementation choice.
+Owner questions are tracked in the [backlog](../TASKS/BACKLOG.md).
+The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifies this documentation change.
+
+## ADR-001 — Go for every component
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — The controller, relay, agent, and CLI need a maintainable implementation with a small team's toolchain.
+
+**Decision** — Implement every component in Go, using one module and a pinned toolchain version in `go.mod`. No particular toolchain version is selected here.
+
+**Alternatives considered** — Rust with boringtun could reduce memory use but was judged to require slower development and offer fewer ready libraries for this design. Splitting Go and Rust would require maintaining two toolchains.
+
+**Consequences** — A shared language and module simplify development and builds. Platform integration and performance still need validation; language selection provides no measured memory or throughput guarantee.
+
+## ADR-002 — L3 overlay on WireGuard, no L2
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Zerohub needs encrypted device connectivity without designing a new traffic-encryption protocol or an Ethernet broadcast domain.
+
+**Decision** — Use IP routing over point-to-point WireGuard tunnels per peer pair. Use `wireguard-go` userspace by default and Linux kernel WireGuard when available. L2 bridging is outside the baseline and requires a later ADR to revisit.
+
+**Alternatives considered** — A ZeroTier-style L2 virtual switch would require a custom crypto and protocol design and audit, plus broadcast-domain handling. IPsec (IKEv2) has native stacks on every target OS, but each platform configures it differently, NAT traversal needs UDP encapsulation on top, and per-peer mesh configuration with IKE is much heavier than exchanging WireGuard public keys. OpenVPN hub-and-spoke sends all traffic through a server.
+
+**Consequences** — WireGuard supplies the data-plane encryption model and L3 keeps routing explicit. Ethernet bridging and broadcast/multicast emulation are unavailable. Kernel and userspace paths need consistent policy and routing tests.
+
+## ADR-003 — Self-hosted controller as the only coordination authority
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Membership, policy, addressing, and endpoint discovery need one administrative authority per installation.
+
+**Decision** — Use one self-hosted controller deployment to hold installation state and coordinate nodes. It receives public node keys only and never sees plaintext user traffic.
+
+**Alternatives considered** — Fully decentralized gossip or DHT coordination removes a single administration point but makes ACL and revocation management harder. Nebula-style static CA certificates avoid live coordination but use lighthouse-based NAT discovery.
+
+**Consequences** — Membership and policy administration have one authority. Availability and recovery need explicit treatment. A compromised controller can add rogue members until the proposed network lock in ADR-019 is implemented and enabled; encryption alone does not remove that trust.
+
+## ADR-004 — Storage: SQLite by default, PostgreSQL for HA
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Proposed |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — A single-host installation needs manageable persistence, while a possible later HA controller needs shared storage.
+
+**Decision** — Propose a single repository interface with SQLite in WAL mode as the default and a PostgreSQL backend added in Phase 5 for HA. Both backends must run the same test suite if this proposal is confirmed. Q-04 confirms the storage choice; Q-11 determines whether HA is required.
+
+**Alternatives considered** — PostgreSQL only reduces backend variation but is heavier for a small self-hosted installation. It remains an unresolved option under Q-04.
+
+**Consequences** — The proposed default reduces initial deployment dependencies. Supporting two backends creates migration, transaction, and test obligations. Phase cards that mention SQLite do not settle Q-04 or authorize starting later-phase HA work.
+
+## ADR-005 — Control protocol: gRPC over TLS 1.3 on port 443, node-key challenge auth
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Agents behind NAT need outbound coordination and timely updates through restrictive egress networks.
+
+**Decision** — The agent opens an outbound gRPC connection over TLS 1.3 on port 443. Despite the historical title's “node-key” wording, authentication uses the machine key: the agent signs a server nonce with its Ed25519 machine private key. The WireGuard node key is not the challenge-signing key. A long-lived server-streaming RPC delivers netmaps; reconnects use backoff.
+
+**Alternatives considered** — A custom Noise protocol adds audit work. HTTP long-poll is simpler but adds latency and load. MQTT introduces another broker.
+
+**Consequences** — Control authentication is separated from WireGuard traffic keys. Challenge freshness, replay protection, bounded parsing, and reconnect load need abuse-case tests. Use of port 443 alone does not prove compatibility with every egress policy.
+
+## ADR-006 — Key model: machine key, node key, private keys never leave the device
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Device identity, tunnel encryption, and NAT discovery have distinct purposes and lifecycles.
+
+**Decision** — Use a long-lived Ed25519 machine key for device identity, a rotated Curve25519 WireGuard node key with expiry, and a Curve25519 disco key for NAT-traversal probes. Node-key expiry is 180 days as an initial value and forces re-authentication. Private keys never leave the node that generated them; the controller stores only their public keys.
+
+**Alternatives considered** — *One key for everything* (the WireGuard key also authenticates to the controller): simpler, but rotating the WireGuard key would change the device's identity, and a key used for two protocols widens the impact of a flaw in either. *Controller-generated keys pushed to devices*: simpler enrollment, but the controller would hold private keys, which breaks the rule that only the device ever has them. *X.509 device certificates from a controller CA*: familiar tooling, but adds certificate lifecycle and revocation lists on top of what the netmap already distributes.
+
+**Consequences** — The controller cannot recover node private keys. Endpoint key storage, rotation, expiry, and re-authentication become explicit implementation and test obligations. The distinct keys add lifecycle complexity.
+
+## ADR-007 — NAT traversal: STUN + candidate exchange through the controller + UDP hole punching
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Member nodes can be behind NAT, CGNAT, home routers, or mobile hotspots and must not require inbound port forwarding.
+
+**Decision** — Agents learn reflexive addresses using STUN on relays, publish local, reflexive, and relay candidates to the controller, and receive permitted peers' candidates in netmaps. They probe candidate pairs concurrently with authenticated, encrypted disco ping/pong messages and select the best working pair. Relay is the fallback from the first packet. Attempt UPnP-IGD, NAT-PMP, and PCP port mapping when offered by the local router. Hard NAT with endpoint-dependent mapping at both ends falls back to relay.
+
+**Alternatives considered** — Birthday-paradox port spraying is excluded from the baseline. Router port mapping supplements traversal and is not a membership prerequisite.
+
+**Consequences** — Direct paths can avoid relay bandwidth, but success depends on network behavior and must be demonstrated in the NAT lab. Traversal adds candidate-validation, reflection, spoofing, and roaming risks; relay capacity remains necessary.
+
+## ADR-008 — Self-hosted relay forwarding ciphertext
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Some node pairs cannot establish a direct UDP path and still need encrypted connectivity.
+
+**Decision** — `zerohub-relay` forwards already encrypted WireGuard packets addressed by destination node key over TLS on TCP port 443 and over UDP. It cannot decrypt user traffic. The controller distributes a relay map; agents choose a home relay using measured latency. Relays verify controller-signed relay tokens so only controller-authenticated nodes can use them.
+
+**Alternatives considered** — TURN adds a heavier media-oriented protocol. Routing through the controller couples the control and data planes.
+
+**Consequences** — The fallback remains self-hosted and preserves payload encryption. Operators must provide reachable relay hosts, bandwidth, and token-key custody. Relays still observe connection and traffic metadata. TCP/TLS addresses restrictive egress, but specific HTTP-only environments require verification; Q-01 and Q-03 remain open.
+
+## ADR-009 — Addressing: per-network IPv4 from 100.64.0.0/10 and IPv6 ULA
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Each network needs stable overlay addresses with configurable ranges.
+
+**Decision** — Allocate a configurable IPv4 prefix per network, carved by default from 100.64.0.0/10, and an IPv6 /48 ULA prefix. Keep node addresses stable within their network. For each peer, WireGuard `AllowedIPs` must contain exactly its assigned addresses plus admin-approved routes.
+
+**Alternatives considered** — *RFC 1918 ranges (10/8, 172.16/12, 192.168/16)*: these collide with the LANs that devices sit on, which breaks local access or overlay routing far more often than 100.64.0.0/10 does. *IPv6 only*: avoids collisions completely, but many applications and some host networks still need IPv4. *Addresses chosen by the device*: no central allocation, but collisions and spoofing become the controller's problem anyway. The per-network configurable prefix is the response to the remaining collision risk with ISPs that use shared address space.
+
+**Consequences** — Stable addresses support policy and DNS. The IPv4 default can conflict with an ISP or another VPN; operators need a configurable prefix. Route approval and address assignment must prevent broad peer routes and source-IP spoofing.
+
+## ADR-010 — Networks are the tenancy unit
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — A controller installation can serve multiple administrative networks without exposing one network's resources to another.
+
+**Decision** — Use networks as the tenancy unit. A node joins exactly one network in the baseline. Administrative roles are global or network-scoped.
+
+**Alternatives considered** — Multi-network membership on a single device is deferred under Q-06; no answer is selected here.
+
+**Consequences** — Network ownership is an explicit authorization boundary. Every management request needs scope enforcement, and cross-network IDOR requires tests. A device requiring simultaneous network membership is outside the baseline.
+
+## ADR-011 — Enrollment: pre-auth keys and interactive login, optional manual approval
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Nodes need both unattended enrollment and a user-driven joining flow.
+
+**Decision** — Support pre-auth keys with single-use or reusable behavior, expiry, and optional tags, plus interactive login through the controller's login page. A network may require administrator approval, leaving a joining node `pending` until approved.
+
+**Alternatives considered** — *Pre-auth keys only*: good for servers and automation, but every user device needs a key handed out by an administrator. *Interactive login only*: good for user devices, but headless servers cannot complete a browser login unattended. *Manual approval always required*: strongest control, but blocks automated server enrollment; it is therefore a per-network setting. *Device certificates issued out of band*: needs a PKI the self-hoster must run.
+
+**Consequences** — Operators can enroll unattended and interactive nodes. Reusable or leaked keys create enrollment risk; expiry, usage checks, approval, and audit behavior need explicit tests. Pending membership must not imply active access.
+
+## ADR-012 — Identity: local accounts, optional OIDC
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Self-hosted administration needs identity without a mandatory external SaaS dependency.
+
+**Decision** — Support local accounts using Argon2id password hashing and require TOTP for global administrators. Optionally integrate an external OIDC provider. Whether an existing in-house provider is used remains Q-05.
+
+**Alternatives considered** — Q-05 leaves local-only initial deployment versus in-house OIDC integration open. No identity-provider product or library is selected in this ADR.
+
+**Consequences** — Local sign-in keeps the installation independent of an external identity service. Password, TOTP, session, brute-force, and optional OIDC handling expand the authentication test surface. No external provider is assumed available.
+
+## ADR-013 — ACL policy: default deny, tag/group based, enforced on the receiving node
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Network membership must not imply unrestricted lateral access or visibility into every peer.
+
+**Decision** — Use a versioned, validated per-network JSON policy with test assertions. Sources may be users, groups, tags, or node IPs; destinations and ports define reachability. The controller compiles per-node peer visibility and inbound packet filters. Default deny applies; a node learns only peers it may communicate with. The receiving agent enforces ACL on every packet. The controller authorizes every API request.
+
+**Alternatives considered** — *Enforcement on the sending node*: a compromised sender simply skips it. *Enforcement at the controller or a central gateway*: would require traffic to pass through infrastructure, contradicting direct paths and the rule that infrastructure never sees plaintext. *Distribute the full peer list and filter locally*: simpler compilation, but every node learns the whole network topology, which a compromised node can then use. *A general-purpose policy language (Rego, Cedar)*: more expressive, but harder to compile into per-node packet filters and harder for administrators to test. UI hiding is not an authorization control.
+
+**Consequences** — Policy decisions and packet enforcement have explicit locations. Compiler defects or stale enforcement can violate isolation; compile assertions, visibility tests, and ACL abuse cases are required. Policy compilation does not make a malicious endpoint trustworthy.
+
+## ADR-014 — Internal DNS on the agent
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Nodes need names within their network while retaining normal host DNS behavior.
+
+**Decision** — The agent runs a local resolver for `<node>.<network>.<base-domain>`. The base domain is configurable, with `zh.internal` as an initial value. Forward other queries to the host's previous resolver. Network administrators may configure split DNS routes.
+
+**Alternatives considered** — *Write entries into the hosts file*: no resolver needed, but every netmap change rewrites a system file, and split DNS is impossible. *A DNS server on the controller*: one place to manage, but name resolution then depends on the controller being reachable and the controller learns every lookup. *A public domain under the operator's control*: works without agent integration, but publishes internal names and addresses. The default `zh.internal` follows the `.internal` name reserved for private use; it is an initial value and configurable.
+
+**Consequences** — Overlay names can be resolved locally from coordinated state. Host resolver integration and restoration vary by platform. Forwarding and split DNS introduce hijack and routing risks that require the specified DNS abuse tests.
+
+## ADR-015 — Subnet routers and exit nodes (Phase 4)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Later-phase use cases include access to a node's LAN and routing internet traffic through a chosen node.
+
+**Decision** — In Phase 4, allow nodes to advertise LAN prefixes as subnet routers or `0.0.0.0/0` and `::/0` as exit nodes. Advertisements take effect only after administrator approval and remain subject to ACL.
+
+**Alternatives considered** — Automatic activation of an advertised prefix is excluded by the approval requirement. No other routing mode is selected in the baseline.
+
+**Consequences** — Approved routing extends connectivity beyond overlay addresses. A router or exit node is an endpoint for forwarded traffic and can expose traffic after tunnel decryption. Route approval, precise `AllowedIPs`, and abuse tests are required; the controller and relay still never receive plaintext user traffic.
+
+## ADR-016 — Platforms
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Platform scope must bound implementation, packaging, and testing.
+
+**Decision** — Specify agents for Linux amd64, arm64, and armv7; Windows 10/11 using Wintun; and macOS using utun. Controller and relay target Linux amd64 and arm64 only. Mobile clients are outside the baseline. Q-09 determines which agent platforms are required at first release without changing the stated target scope.
+
+**Alternatives considered** — iOS and Android applications are explicitly out of scope. The first-release subset remains unresolved under Q-09.
+
+**Consequences** — Agent networking, privileges, DNS, packaging, and end-to-end tests span different operating systems. Phase 1 starts with Linux and Phase 4 covers Windows and macOS; this ADR does not bypass phase gates.
+
+## ADR-017 — Deployment: single static binaries, Docker Compose or systemd, no Kubernetes
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Self-hosters need a deployment that they can operate without an orchestration platform.
+
+**Decision** — Ship controller and relay as static binaries and container images. Support Docker Compose or systemd. The reference deployment uses a VPS with controller and relay together, with automatic ACME TLS or operator-supplied certificates. Member nodes need no public IP, but the controller and at least one relay must be reachable by every node. Q-01 selects the host, domain, and certificate source; an existing port-forward or reverse tunnel is an alternative reachability arrangement.
+
+**Alternatives considered** — Kubernetes operators are outside baseline scope. A future Kubernetes scope change requires a Product owner-approved ADR.
+
+**Consequences** — The reference installation limits deployment dependencies. Reachability, TLS, upgrades, bandwidth, and host security remain operator responsibilities. This is a specified topology, not an already deployed service or a guarantee for every reverse tunnel.
+
+## ADR-018 — Web console embedded in the controller
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Proposed |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Administrators need a web console that follows the same management contract as other clients.
+
+**Decision** — Propose a SvelteKit static SPA using the static adapter and TypeScript strict mode, embedded with `go:embed` in the controller binary. Use same-origin cookie sessions with CSRF protection. Every console capability must exist in the REST API regardless of the stack decision. Q-07 confirms the console stack.
+
+**Alternatives considered** — *React*, used in a sibling project, has a larger library ecosystem and shared team experience, at the cost of a larger runtime. *Server-rendered HTML from Go templates*: no JavaScript build step, but interactive screens such as policy editing and live node status are harder to build. *A separately deployed console*: independent release cadence, but cross-origin sessions and a second deployment for self-hosters. Q-07 settles the framework.
+
+**Consequences** — Embedding can simplify deployment and align console and controller releases. It couples frontend assets to binary releases and adds a frontend build toolchain. Stack-specific implementation must await the owner decision; API parity and session security are already baseline requirements.
+
+## ADR-019 — Network lock deferred to Phase 5
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Proposed |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — A compromised controller can authorize a rogue node. End-to-end WireGuard encryption does not independently verify that the controller's membership decision is legitimate.
+
+**Decision** — Propose an optional Phase 5 network lock: node keys additionally require signatures from offline admin signing keys held on trusted nodes, and agents reject unsigned peers. This is not a baseline guarantee. Until an approved mechanism is implemented and enabled, the controller is fully trusted for membership.
+
+**Alternatives considered** — *Build network lock in Phase 1*: closes AB-24 early, but adds offline key ceremony, quorum, and recovery design before the basic overlay works. *Never build it*: simplest, but leaves a compromised controller able to add members indefinitely. *Out-of-band fingerprint verification by users*: no protocol work, but does not scale and is skipped in practice. Until network lock exists, the controller is fully trusted for membership, and the threat model says so.
+
+**Consequences** — An enabled lock could reduce the controller's unilateral membership authority. It adds signing-key custody, availability, enrollment, and recovery complexity. AB-24 must state the present limitation explicitly; recording this proposal does not claim that rogue membership is prevented.
+
+## ADR-020 — No code from other VPN projects; license open
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted (specification) |
+| Task | (baseline) |
+| Decision maker | Product owner |
+
+**Context** — Zerohub needs a clear implementation provenance and dependency-license record without inheriting another VPN's protocol or source design.
+
+**Decision** — Use other VPN projects as prior art only. Do not copy their source code. Zerohub is wire-incompatible with them. Third-party libraries such as `wireguard-go`, Wintun, `grpc-go`, and `pion/stun` are allowed under their licenses and must be tracked in an SBOM. Zerohub's own license remains Q-08.
+
+**Alternatives considered** — Copying code from other VPN projects is outside the baseline; changing that scope requires a Product owner-approved ADR. No license for Zerohub is selected here.
+
+**Consequences** — Library provenance and licensing need explicit tracking. The team owns its control, disco, and relay protocol implementation and validation. No distribution permission or chosen project license may be inferred from the specification.

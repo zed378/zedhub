@@ -1,0 +1,117 @@
+# 03 — Agent
+
+**Status:** Specified
+
+This document specifies `zerohubd` as the privileged endpoint agent at the 2026-12-02 baseline. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents.
+
+## Host role
+
+The agent holds node private keys and configures the host's virtual network attachment.
+It initiates outbound control and relay connections so member hosts require neither public IP addresses nor inbound router configuration.
+The controller and at least one relay must still be reachable from every node; Q-01 selects that infrastructure.
+Local application traffic is encrypted before it leaves the endpoint and decrypted only at the receiving endpoint.
+
+| Platform | Target support | Network attachment |
+|---|---|---|
+| Linux | amd64, arm64, armv7 | wireguard-go by default; kernel WireGuard when available |
+| Windows | Windows 10/11 | Wintun with WireGuard userspace integration |
+| macOS | macOS agent | utun with WireGuard userspace integration |
+
+Linux core overlay arrives in P1; Windows and macOS arrive in P4.
+First-release platform priority remains Q-09.
+No mobile agent is in the baseline.
+
+## Logical responsibilities
+
+```text
+ zerohub CLI ---- privileged local socket ---- zerohubd
+                                                |
+                  +-----------------------------+------------------+
+                  |                             |                  |
+             key custody                  control session    local DNS
+                  |                             |                  |
+                  +---- WireGuard + receiving packet filter -------+
+                                    |
+                      traversal and transport path selection
+                              /                  \
+                       direct UDP          relay ciphertext path
+```
+
+These are responsibility boundaries, not a fixed goroutine or package design.
+Implementation must keep cancellation, resource limits, and errors explicit according to the [Go standards](../ENGINEERING/00-GO-STANDARDS.md).
+
+## Identity and control state
+
+| Material or state | Agent requirement |
+|---|---|
+| Machine key | Generate and retain long-lived Ed25519 private identity locally; sign controller nonce |
+| Node key | Generate and retain Curve25519 WireGuard private key locally; support rotation and expiry |
+| Disco key | Generate and retain Curve25519 traversal private key locally; authenticate and encrypt disco messages |
+| Netmap | Consume only authenticated controller updates; configure authorized peers, addresses, routes, and filter |
+| Relay token | Present controller-signed admission evidence; never log its value |
+| Enrollment evidence | Use pre-auth key or interactive login without logging credentials |
+
+Node-key default expiry is 180 days (initial value), and expiry forces re-authentication (ADR-006).
+Private keys never leave the generating node; the controller receives public keys only.
+Exact key-file protection, replacement, and recovery rules belong in [key management](../SECURITY/03-KEY-MANAGEMENT.md).
+The agent must not treat possession of a machine key as permission to ignore lifecycle restrictions.
+
+## Operating flow
+
+| Event | Required behavior | Contract |
+|---|---|---|
+| `zerohub up` | Begin the requested local connection/enrollment workflow through the daemon | [Lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
+| Control connect | Verify TLS 1.3 server, answer machine-key challenge, subscribe to netmap | [Control](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
+| Netmap received | Configure assigned addresses, allowed peers/routes, and inbound policy | [Netmap](../PROTOCOL/01-NETMAP.md) |
+| Peer traffic begins | Use encrypted relay fallback while discovering a direct path | [Relay](06-RELAY.md) |
+| Traversal succeeds | Select the best working candidate pair and upgrade to direct transport | [Traversal](05-NAT-TRAVERSAL.md) |
+| Host network changes | Refresh candidates, probe paths, and recover connectivity | [Failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) |
+| Controller unavailable | Reconnect with backoff while established tunnels use the last netmap within validity rules | SG-01 below |
+| `zerohub down` | End the requested local connection workflow | Host teardown details remain SG-06 |
+
+There is no plaintext or unauthenticated fallback.
+Failed secure setup fails closed; path selection never grants membership or packet authorization.
+
+## Packet and DNS responsibilities
+
+The receiving agent checks every packet against its compiled inbound filter.
+Peer AllowedIPs are exactly the peer's assigned addresses plus approved routes.
+P3 introduces the full ACL compiler/filter evidence; P1 must already test peer source-address spoofing (AB-03).
+The kernel and userspace paths must preserve the same security invariants; their integration gap is PG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
+
+The agent provides a local resolver for `<node>.<network>.<base-domain>`.
+The default base domain is `zh.internal` (initial value); the base domain is configurable.
+Other queries are forwarded to the host's previous resolver; administrators may configure split DNS routes.
+Resolver installation, failure, and restoration behavior follows the [DNS specification](08-DNS.md), including AB-17.
+
+## Local control and diagnostics
+
+| CLI command | Required purpose | Exposure restriction |
+|---|---|---|
+| `zerohub up` / `zerohub down` | Control local network participation | Privileged socket caller |
+| `zerohub status` | Show local participation and connectivity state | No private keys, credentials, or unauthorized peer list |
+| `zerohub ping <peer>` | Diagnose connectivity to an authorized peer | Does not bypass policy |
+| `zerohub netcheck` | Diagnose NAT and relay reachability | No unrestricted third-party probe service |
+
+The socket is accessible only to root/Administrators and an explicitly configured operator group.
+The CLI cannot bypass the daemon's caller checks.
+Logs, errors, metrics, and test output must omit private keys, pre-auth keys, API tokens, cookies, passwords, and TOTP secrets.
+Diagnostic output must respect peer visibility minimization.
+
+## Verification boundaries
+
+P1 evidence covers control authentication, direct connectivity, local privilege isolation, bounded parsers, and secret redaction: AB-02, AB-03, AB-04, AB-20, AB-21.
+P2 evidence adds traversal spoofing/reflection, relay admission, roaming, and fail-closed transport: AB-06 through AB-10.
+P3 evidence adds ACL, visibility, expiry, and DNS: AB-11, AB-12, AB-13, AB-17.
+P4 routing and platform evidence includes AB-18 and AB-19; P5 updater evidence includes AB-23.
+The [test strategy](../TESTING/00-TEST-STRATEGY.md) and [NAT lab](../TESTING/01-NAT-LAB.md) define execution evidence.
+
+## Unresolved contracts
+
+| Gap | Required resolution before affected implementation |
+|---|---|
+| SG-01 | Define cached-netmap persistence and validity, restart behavior during controller outage, key-expiry enforcement without coordination, clock-skew handling, and revocation propagation bounds. Keep established-tunnel continuity without granting indefinite stale authorization. |
+| SG-06 | Define platform socket/named transport and access-control mapping, operator-group configuration, privileged operation boundaries, local key storage integration, and interface/route/DNS restoration on down, crash, or uninstall. |
+
+Both gaps are tracked in the [backlog](../../TASKS/BACKLOG.md).
+Neither a new timeout value nor a platform privilege mechanism is selected here.

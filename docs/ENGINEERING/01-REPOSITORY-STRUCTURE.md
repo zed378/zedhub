@@ -1,0 +1,99 @@
+# 01 — Repository Structure
+
+**Status:** Specified
+
+This document defines the target placement of Zerohub source, deployment assets, tests, specifications, execution plans, and historical records. The baseline date is 2026-12-02. The tree below is planned, not evidence that code, tooling, or deployment directories exist.
+
+## Target tree
+
+```text
+zerohub/
+  cmd/
+    zerohub-controller/
+    zerohub-relay/
+    zerohubd/
+    zerohub/
+  internal/
+  pkg/
+  proto/
+  console/
+  deploy/
+  scripts/
+  test/
+    lab/
+  docs/
+  TASKS/
+  MEMORY/
+```
+
+One Go module covers the Go components (ADR-001). Its pinned toolchain and dependency checksums are added during foundation work; no module path or version is selected by this document.
+
+## Directory responsibilities
+
+| Path | Responsibility | Boundary |
+|---|---|---|
+| `cmd/zerohub-controller` | Controller executable wiring, including admin subcommands | Domain behavior belongs in implementation packages. |
+| `cmd/zerohub-relay` | Relay executable wiring | Relay forwarding never gains access to traffic plaintext. |
+| `cmd/zerohubd` | Agent executable wiring | Owns privileged agent lifecycle through platform adapters. |
+| `cmd/zerohub` | Local CLI wiring | Talks to the daemon over the restricted local socket. |
+| `internal/` | Private implementation packages | Keep coordination, packet handling, policy, and persistence responsibilities explicit. |
+| `pkg/` | Deliberately public reusable packages | Add only with an explicit supported public contract. |
+| `proto/` | Versioned control protocol schemas | Contract lint, generation, and breaking checks apply. |
+| `console/` | Web console source and static build inputs | Embedded SPA stack remains proposed under ADR-018, Q-07. |
+| `deploy/` | Compose definitions and systemd units | No Kubernetes operator in the baseline. |
+| `scripts/` | Repeatable development, build, and release helpers | No real credentials or host-specific secrets. |
+| `test/lab/` | Linux namespace and nftables NAT lab assets | Isolated networking and deterministic cleanup. |
+| `docs/` | What must be true | Target specification, not a completion ledger. |
+| `TASKS/` | Work order and completion evidence required | Phase gates and card acceptance conditions. |
+| `MEMORY/` | What happened and why | ADRs, change records, changelog, feature specifications. |
+
+Detailed internal package names are left to task specifications rather than invented here. See the [components and boundaries](../ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md) before selecting dependencies.
+
+## Dependency direction
+
+```text
+binary entry points
+       |
+       v
+component orchestration -----> domain rules / contract types
+       |
+       v
+transport / repository / operating-system adapters
+
+console ---- REST API ---- controller
+CLI ------- local socket - agent
+```
+
+This diagram expresses responsibility, not mandatory package names. The CLI must not bypass daemon authorization by editing its key store or network interface directly. The console must not introduce capabilities absent from the REST API.
+
+The controller is the coordination authority and persistence owner. The relay is a ciphertext forwarder and STUN service. The agent owns local keys, WireGuard configuration, path selection, inbound filtering, and local DNS. Do not share private node keys through a convenience package or controller API.
+
+## Source and generated artifacts
+
+- Keep generated code identifiable and reproducible from checked contract sources.
+- Keep hand-written logic outside generated files.
+- Review schema and generated changes together with compatibility results.
+- Record generation tool versions in foundation tooling rather than relying on a developer's global installation.
+- Keep built binaries, transient lab state, coverage output, and local secrets out of source control.
+- Track dependency licenses and SBOM inputs without copying source from other VPN projects.
+
+The exact generated artifact locations and ignore rules are foundation deliverables. The [release specification](../DEVOPS/01-CI-CD-AND-RELEASE.md) governs distributed artifacts.
+
+## Tests and fixtures
+
+Place package-level tests with the behavior they exercise; shared system scenarios and NAT topology assets belong under the planned test tree. Fixtures contain synthetic identities and synthetic traffic only. Test output must not expose generated secret material.
+
+The NAT lab must cover full-cone, restricted-cone, port-restricted, symmetric NAT, and CGNAT. Its privileged setup and teardown follow the [NAT lab specification](../TESTING/01-NAT-LAB.md), not developer workstation firewall modifications performed ad hoc.
+
+## Document ownership
+
+| Need | Location |
+|---|---|
+| Find the authoritative contract | [Documentation map](../README.md) |
+| Find the phase and task conventions | [Task conventions](../../TASKS/00-TASK-CONVENTIONS.md) |
+| Record an unresolved question | [Backlog](../../TASKS/BACKLOG.md) |
+| Explain a decision | [Decision log](../../MEMORY/DECISIONS.md) |
+| Prepare a feature specification | [Feature template](../PLAN/09-FEATURE-SPECIFICATION-TEMPLATE.md) |
+| Record completed work | [Memory guide](../../MEMORY/README.md) |
+
+Directory creation alone provides no completion evidence for a capability. Phase N+1 begins only after Phase N meets its exit criteria in the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md).

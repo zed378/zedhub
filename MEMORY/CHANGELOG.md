@@ -4,6 +4,16 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-02: Go 1.27.4, sigstore-go verification, lab interruption cleanup
+
+- ADR-053: Go 1.27.4. golangci-lint, staticcheck, gosec and govulncheck move to builds that work with Go 1.27; the old govulncheck v1.1.4 panicked.
+- P0-09: release bundles are verified offline with sigstore-go v1.4.1. The tests use a real public-good bundle with one exact issuer and subject, plus negative cases.
+- P0-06: `interrupt-test.sh` passes for all three interruption stages. Each run leaves the root namespace unchanged.
+- ADR-042 to ADR-051 applied to the architecture and protocol documents and to the P1-01 and P1-05 to P1-09 specifications. New P1-13 specification.
+- Defect found: the SBOM lists the whole module graph (390 modules), not the shipped binaries, which link none of them. A fix is in progress.
+
+Evidence: [P0 evidence at d74a0be](records/2026-12-02-P0-evidence-d74a0be.md).
+
 ## 2026-12-02 — P0 exit evidence at 8b35bb5; ADR-048 to ADR-052
 
 - Negative checks, unsupported-target failures, build manifest with static-link check, proto drift self-test, lab artifacts and preflight, release SBOM/manifest/reproducible checks: all recorded at commit 8b35bb5 on the lab VM.

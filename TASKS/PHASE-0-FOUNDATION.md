@@ -130,7 +130,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW — lab runs on the shared owner VM (ADR-027 amendment); PG-24 run-scoped port range and P2 model list await owner approval |
+| **Status** | REVIEW — lab runs on the shared owner VM (ADR-027 amendment); PG-24 details decided (ADR-047); interruption cleanup passes for all three stages at d74a0be; DoD check at P0-10 |
 | **Size** | L (estimate) |
 | **Depends on** | P0-02, P0-03 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT traversal](../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md) |
@@ -149,7 +149,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW — raw UDP proof and calibration assertions pass on the lab VM; depends on PG-24 owner approval |
+| **Status** | REVIEW — raw UDP proof and 16 calibration assertions pass on the lab VM (PG-24 decided, ADR-047); DoD check at P0-10 |
 | **Size** | M (estimate) |
 | **Depends on** | P0-06 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [Performance method](../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) |
@@ -187,7 +187,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO — custody decided (ADR-023, cosign keyless); signer identity policy is SG-09 |
+| **Status** | IN PROGRESS — sigstore-go offline verification integrated and tested against a real public-good bundle (ADR-052, ADR-053); SBOM scope defect being fixed (R10b); signer literals SG-09 and trusted-root distribution PG-06 open |
 | **Size** | M (estimate) |
 | **Depends on** | P0-03, P0-05 |
 | **References** | [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Backlog](BACKLOG.md) Q-08, Q-13 |

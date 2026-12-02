@@ -614,6 +614,108 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 
 **Consequences** — Smallest P1 scope. Anyone controlling the Cloudflare account or edge can read pre-auth keys and console credentials and could tamper with netmaps; the threat model must state this, and operators who cannot accept it must run the controller on its own public address (still supported). Private keys and user traffic are unaffected. Revisit if the deployment or threat model changes.
 
+## ADR-035 — P1 bootstrap and interim administration restricted to the host OS administrator
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-01 (P1-03) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — P1 needs bootstrap and management operations before local accounts, sessions and RBAC exist in P3. The admin CLI had no interim authentication contract.
+
+**Decision** — Until P3 authorization exists, bootstrap and interim admin CLI actions are permitted only to the local root/Administrator on the controller host. Bootstrap is one-time. Remote management is denied until requests can be authorized. Every state change commits with its audit event in one transaction (hard rule 8), recording the host command as the actor.
+
+**Alternatives considered** — *Host administrator plus a one-time bootstrap credential* consumed when the first owner is created; adds secret provisioning and recovery.
+
+**Consequences** — Fits the existing host trust boundary; does not protect against compromise of the controller host's administrator. Still open: exact CLI command authorization checks, local-only exposure mechanism and failure behavior, to be written in the P1-03 specification.
+
+## ADR-036 — Embedded Goose migrations for the SQLite schema
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-12 (P1-01) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — The physical schema and migration tooling were unspecified.
+
+**Decision** — Versioned, reviewed SQL migrations are embedded in the controller binary and applied with the Goose library before serving, under a migration lock and recorded schema version. SQLite writes use short transactions with serialized read-modify-write. Adoption is conditional on verifying Goose's locking and transaction behavior with the pinned SQLite driver.
+
+**Alternatives considered** — *Repository-owned runner*: no dependency, but locking and partial-migration recovery become project code. *External migration step*: an extra operator step and version-mismatch risk.
+
+**Consequences** — Adds one dependency. Still open: DDL, keys, indexes, deletion and retention, protected columns, driver transaction mode, busy timeout and migration recovery. PostgreSQL isolation stays outside 1.0.
+
+## ADR-037 — Controller data at rest: encrypted host volume and separately encrypted backups
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-05 (P1-01, P5) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Encryption at rest for the controller database and backups and its key custody were undecided.
+
+**Decision** — Operators must run the live database on an operator-managed full-volume-encrypted filesystem. Every backup is encrypted with a separate, offline, operator-held key.
+
+**Alternatives considered** — *Application-level field and backup encryption* with an external master key; more key-rotation and recovery complexity. *Backups only*; the live database file relies on filesystem permissions.
+
+**Consequences** — Protects stolen disks and backup media without an always-available key service. Unlock, key custody and restore drills are operator responsibilities. Still open: supported volume mechanisms, key loss and recovery behavior, tested restore evidence (AB-22). Field-level encryption is not adopted unless separately decided.
+
+## ADR-038 — Linux node private keys in owner-only persistent files
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-10, Linux part (P1-02) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Per-platform private-key storage was undecided.
+
+**Decision** — On Linux the agent stores its keys in its persistent state directory, readable only by the agent's service identity: owner-only directory and key-file permissions, restrictive creation mode, atomic replacement, safe symlink handling, and fail closed at startup if those permissions cannot be established or verified.
+
+**Alternatives considered** — *Linux kernel keyring*: narrower filesystem exposure, unsolved persistence across reboot. *TPM-sealed keys*: needs TPM hardware and harder recovery.
+
+**Consequences** — Works across distributions and unattended restarts; host root can still read the keys. Still open: machine-key recovery and rotation, disco-key lifecycle, Windows and macOS storage (P4), AB-06/AB-20 evidence.
+
+## ADR-039 — Shared controller endpoint and relay port plan
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-07 (P1 controller listener, P2 relay, deployment docs) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Listener and port allocation for gRPC control, REST/console, the relay and STUN were not specified.
+
+**Decision** — One controller hostname and HTTPS endpoint serves gRPC by its service routes and the REST API and console by distinct paths over HTTP/2. Agents are configured only with the controller URL; relay addresses arrive in the netmap. In the reference deployment (ADR-021) the public endpoint is Cloudflare TCP 443 and cloudflared connects to a private HTTPS origin on TCP 8443 (`initial value`), never plaintext. The relay owns TCP 443 on its own VPS, with UDP STUN 3478 and authenticated relay UDP 3479 (`initial value`), independently configurable and advertised explicitly; STUN never authorizes forwarding. Single-host installs bind controller and relay TCP 443 to separate IP addresses.
+
+**Alternatives considered** — *Statically configured relay endpoints in each agent*; relay rotation would require reconfiguring every node.
+
+**Consequences** — Smallest controller configuration; no relay protocol multiplexing. Certificates on origins and relay are operator-provisioned (externally managed ACME DNS-01 or supplied). Still open: origin authentication (SG-17), explicit proxy and TLS-inspection support (PG-11), verification of gRPC through Cloudflare Tunnel.
+
+## ADR-040 — Volatile machine-key challenge attempt ledger
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-02 (P1-05, P1-06, P1-07) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Challenge nonce lifetime, binding, one-time use and replay-cache behavior were undecided.
+
+**Decision** — The single controller (ADR-024) keeps pending challenge attempts in bounded memory. Each attempt has a CSPRNG nonce of 32 bytes and an independent 128-bit random attempt identifier, and is accepted for less than 60 seconds of controller monotonic time. The signed transcript (ADR-034) binds the protocol/domain identifier, controller identity, boot epoch, attempt identifier, nonce, machine public key, intended operation and enrollment/network context. The first well-formed submission atomically consumes the attempt even when its signature fails. Limits: 4 outstanding attempts per machine identity, 32 per trustworthy source address, 4096 globally; issuance at capacity is rejected without evicting live records. A controller restart discards pending attempts and agents retry. All numbers are `initial value`.
+
+**Alternatives considered** — *Database-backed ledger*: survives restart, but adds a write per login and periodic cleanup.
+
+**Consequences** — No database write per challenge. Source address is only an admission heuristic; with Cloudflare in front, trusted source metadata depends on SG-17, otherwise only machine and global caps apply. Still open: exact transcript fields and canonical bytes (PG-08), CPU and timeout budgets (SG-03), AB-02 evidence.
+
 ## ADR-041 — Project renamed from Zerohub to Zedhub
 
 | Field | Value |
@@ -629,3 +731,102 @@ The [baseline record](records/2026-12-02-DOC-baseline-specification.md) identifi
 
 **Consequences** — A mechanical rename across code, documents and scripts, including the protobuf package (`zerohub.control.v1` becomes `zedhub.control.v1`, file `proto/zedhub/control/v1/control.proto`). `buf breaking` against the pre-rename schema reports that change; it is accepted once because no protocol version has been released (hard rule 16 applies from the first release), and the compatibility baseline restarts at the rename commit. Git history, `MEMORY/records/` and `MEMORY/CHANGELOG.md` entries dated before the rename keep the old name as historical evidence. Identifiers that embed the name (binaries, scanner rule IDs, temporary-directory prefixes) change with it. The local working-directory name is outside the repository and is changed by the owner.
 
+## ADR-042 — Linux receiving packet filter in an agent-owned nftables table
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-14 (P1-09, P1-10) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Hard rule 5 requires the receiving agent to enforce ACL on every packet; the Linux enforcement point was undecided.
+
+**Decision** — The agent filters decrypted traffic after it leaves the WireGuard tunnel interface, in an agent-owned `inet` nftables table on the input and forward paths, limited to the managed tunnel interface. The same policy semantics apply to wireguard-go TUN and kernel WireGuard, and direct and relayed traffic converge on the same filter. Policy updates are applied atomically, and a drop gate stays closed until the ADR-029 deny-barrier installation sequence verifies.
+
+**Alternatives considered** — *Backend-specific filters* (userspace hook for wireguard-go, nftables for kernel WireGuard): duplicated enforcement and parity tests. *wireguard-go only in P1*: defers kernel WireGuard support.
+
+**Consequences** — One enforcement path for both backends. The agent needs nftables and the privileges to manage its own table, and must never touch other tables. Still open: exact rule layout, behavior when nftables is unavailable (fail closed), and the AB-10/AB-11/AB-12 evidence.
+
+## ADR-043 — P1 ping grants: echo request only, with matched replies
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-13 (P1-09, P1-10) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — ADR-029 limits P1 grants to ping; which ICMP classes pass and how replies are matched was open.
+
+**Decision** — A directional grant permits only Echo Request initiation (ICMPv4 type 8 code 0; ICMPv6 type 128 code 0). An Echo Reply (ICMPv4 type 0 code 0; ICMPv6 type 129 code 0) is permitted only when it reverses a live request recorded by the initiating agent, matching network and policy revision, node identities, tunnel source and destination, address family, identifier and sequence. A reply is not reverse initiation. No ICMP error classes pass in P1.
+
+**Alternatives considered** — *Echo plus related errors* that quote a live authorized flow; needs bounded nested-header parsing. *Reciprocal grants for replies*; a one-way grant would not allow a normal exchange.
+
+**Consequences** — Path-MTU and unreachable diagnostics do not cross the overlay in P1. Still open: live-request state bounds and timeout (SG-03 values apply where relevant), fragment handling (drop).
+
+## ADR-044 — Linux local control socket on the filesystem with group access
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-06 (P1-11) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Hard rule 10 restricts the local socket to root and an explicitly configured operator group; location and ownership were open.
+
+**Decision** — The socket is `/run/zedhub/agent.sock`. `/run/zedhub` is root-owned and not writable by non-root users. The socket is `root:<operator-group>` mode `0660` when a group is explicitly configured, otherwise `root:root` mode `0600`. The daemon additionally checks Linux peer credentials and group membership, accepts root, and exposes only documented control operations.
+
+**Alternatives considered** — *Abstract Unix socket* relying only on peer credentials. *Root-only socket* with elevation required for every CLI call.
+
+**Consequences** — Two independent gates: filesystem mode and peer-credential check. Still open: stale-socket and symlink-safe creation details, the AB evidence for unauthorized local callers.
+
+## ADR-045 — 24-hour offline netmap lease and conservative key expiry under clock skew
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-01 (P1-08, P1-10) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — How long an agent may use its last netmap while the controller is unreachable, and how node-key expiry is judged with an unreliable clock, were open.
+
+**Decision** — Each authenticated full snapshot grants at most 24 hours (`initial value`) of offline use, further bounded by node-key expiry; when the lease ends the agent closes the overlay gate. The cache is persisted for restart only when its remaining lifetime can be checked safely. Node-key expiry uses the controller-issued UTC `not_after` as authoritative and stops use at `not_after` minus 5 minutes (`initial value`). Within one process lifetime the agent measures with monotonic time; after a restart, a wall clock earlier than the last persisted observation by more than the margin keeps the agent fail-closed until it obtains authenticated time or state.
+
+**Alternatives considered** — Leases of 1 hour or 7 days; exact local UTC expiry without margin; requiring fresh controller validation after any disconnect.
+
+**Consequences** — A revoked node can keep its last policy for up to one day while disconnected from the controller. A fast clock can expire a key early but cannot extend it. Still open: the persisted-cache format and integrity protection, and revocation-convergence evidence.
+
+## ADR-046 — Initial numeric budgets for the control protocol
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | SG-03 (P1-06 to P1-08) |
+| Decision maker | Product owner (options prepared by a Codex decision pack, reviewed by Claude Code) |
+
+**Context** — Hard rule 9 requires size limits on every parser; the numbers were open.
+
+**Decision** — All values are `initial value`, sized for the Q-02 small deployment: serialized control message at most 1 MiB; at most 49 peers in one recipient view; serialized delta at most 256 KiB (oversize means resubscribe for a snapshot); per-subscriber pending delta queue 8 entries or 512 KiB, whichever comes first, with the slow stream closed on overflow; 1 subscription per authenticated node and 250 controller streams in total; unary RPC deadline 10 s; authentication handshake 15 s in total; stream write deadline 5 s per send; client reconnect backoff 1 s initial, 60 s maximum, full jitter.
+
+**Alternatives considered** — A four-times larger envelope; a smaller envelope that does not cover 50 nodes per network.
+
+**Consequences** — Installations beyond the small-deployment envelope are rejected or resynchronized until values are tuned from measurements. Still open: CPU budgets for unauthenticated work, P2 candidate, probe and relay budgets.
+
+## ADR-047 — NAT lab port ranges and the P2 model-pair list
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-02 |
+| Status | Accepted |
+| Task | PG-24 remaining details (P0-06, P0-07, P2 exit) |
+| Decision maker | Product owner (proposal prepared by Claude Code from the P0-06 specification and lab runs) |
+
+**Context** — ADR-027 left the run-scoped UDP port range and the P2 model-pair list open.
+
+**Decision** — Run-scoped UDP ports, used only inside `zhlab-` namespaces: member and public mapping ports 40000–41999 and service ports 7001–7099 (`initial value`). The P2 model catalog is all five lab profiles: full-cone, restricted-cone, port-restricted, symmetric and CGNAT. P2 covers all 25 ordered pairs with secure connectivity; a direct path is required for every pair except where both sides are symmetric. A profile counts as symmetric by its calibrated mapping behavior.
+
+**Consequences** — P0-06 and P0-07 have no remaining PG-24 blocker. Probe counts and timeouts stay `initial value`. Whether shared-VM evidence is accepted is still decided at P0-10 (ADR-027 amendment).

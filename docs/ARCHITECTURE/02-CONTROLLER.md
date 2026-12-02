@@ -7,13 +7,13 @@ This document specifies `zedhub-controller` as Zedhub's coordination and adminis
 ## Deployment and reachability
 
 The controller runs on Linux amd64/arm64 as a static binary or container image.
-Reference deployment uses Docker Compose with a co-hosted relay; systemd is also in scope (ADR-017).
-ACME or operator-supplied certificates secure the deployment.
-The chosen host, domain, and certificate source are Q-01.
+The reference deployment places it behind Cloudflare Tunnel, with the relay on its own VPS (ADR-021).
+One controller hostname and HTTPS endpoint serves gRPC on its service routes and REST/console on distinct paths over HTTP/2 (ADR-039).
+Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext. Origin and relay certificates are operator-provisioned (ADR-039). Origin authentication remains SG-17; gRPC streaming through Cloudflare Tunnel still requires verification (PG-07).
 
 Member nodes need no public IP, but every node must reach the controller and at least one relay.
-A public-address VPS is the reference; port-forwarded or reverse-tunnel infrastructure may be used if it carries the required traffic.
-Agent control connections are outbound gRPC over TLS 1.3 on TCP 443.
+Agents are configured with the controller URL only; relay endpoints are advertised in the netmap (ADR-039).
+Agent control connections are outbound gRPC over TLS 1.3 through the controller HTTPS endpoint on TCP 443 (`initial value`).
 The controller does not route user traffic and must never receive plaintext user packets.
 
 ## Logical responsibilities
@@ -59,8 +59,7 @@ The controller does hold infrastructure secrets, including its TLS key and relay
 ## Control-session behavior
 
 The agent initiates the TLS connection and verifies the controller's certificate.
-Machine-key authentication requires a signature over a server nonce using the node's Ed25519 machine key.
-The controller must reject replayed challenges (AB-02); exact nonce lifetime and context binding are protocol contracts, not values selected here.
+Machine-key authentication follows the volatile bounded challenge attempt contract in [the control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md#challenge-security) (ADR-040).
 Successful machine authentication does not override pending, expired, disabled, or removed membership restrictions.
 
 The controller streams netmap updates on a long-lived server-streaming RPC.
@@ -110,7 +109,5 @@ Controller compromise response is specified in [incident response](../SECURITY/0
 
 ## Open architecture contract
 
-PG-07: define how gRPC control, REST/console HTTPS, ACME handling, and a co-hosted relay share or separate reachable listeners when TCP 443 is required.
-This specification does not choose hostnames, addresses, TLS termination placement, or protocol multiplexing.
-This must be reconciled with Q-01 and the [deployment topologies](../DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) before implementing listeners.
-No plaintext backend or unauthenticated path is implied by co-hosting.
+PG-07 (partly decided by ADR-039): one controller HTTPS endpoint routes gRPC by service and REST/console by path; the reference public endpoint is TCP 443 (`initial value`) through Cloudflare Tunnel to private HTTPS origin TCP 8443 (`initial value`). Relay TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 are `initial value`, configurable and advertised explicitly. Single-host installs bind controller and relay TCP 443 (`initial value`) to separate addresses. Certificates are operator-provisioned.
+Still open: SG-17 origin authentication; PG-11 proxy and TLS-inspection support; verification of gRPC through Cloudflare Tunnel; deployment firewall and certificate tables. No plaintext backend or unauthenticated path is implied.

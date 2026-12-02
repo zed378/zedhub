@@ -100,7 +100,11 @@ Offline expiry and key overlap are SG-01 and PG-08.
 Public-key-only controller storage concerns node identity and traffic keys.
 It does not eliminate the controller's own TLS and relay-signing secrets.
 That distinction never permits importing a node private key.
-Encryption at rest and recovery-key custody are not selected here.
+Under ADR-037, operators must run the live database on an operator-managed
+full-volume-encrypted filesystem. Every backup must be encrypted with a
+separate offline operator-held key. Supported volume mechanisms, key custody
+operations, key loss and recovery behavior, and tested restore evidence remain
+SG-05.
 Database theft remains AB-22 even when passwords are hashed.
 
 ## Transactions and publication
@@ -119,11 +123,18 @@ An outbox or another publication mechanism is not selected here.
 
 ## Migration policy
 
-Version and review schema changes; test supported starting schemas.
-Track installed schema version and reject unsafe incompatible startup.
+Versioned, reviewed SQL migrations are embedded in the controller binary and
+applied with the Goose library before the controller serves requests (ADR-036).
+Migration runs hold a migration lock and record the installed schema version;
+startup does not serve while a required migration is pending or fails.
+SQLite writes use short transactions with serialized read-modify-write
+operations. Adoption of Goose is conditional on verifying its locking and
+transaction behavior with the pinned SQLite driver (PG-12).
 Test interruption and failure; never leave a partially usable authorization schema.
 Take a recoverable backup before destructive changes.
-Tool, numbering, lock ownership, and upgrade/rollback matrix are PG-12.
+DDL, keys, indexes, deletion and retention, protected columns, driver
+transaction mode, busy timeout, migration recovery, and the upgrade/rollback
+matrix remain PG-12.
 Mixed-controller HA migration requirements are outside 1.0 (ADR-024).
 Do not promise automatic downgrade after a destructive migration.
 

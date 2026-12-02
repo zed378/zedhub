@@ -22,15 +22,15 @@ See [relay architecture](../ARCHITECTURE/06-RELAY.md) and [trust boundaries](../
 
 | Transport | Baseline requirement | Unresolved contract |
 |---|---|---|
-| TCP with TLS on port 443 | Outbound relay transport intended to work through HTTP-only egress | TLS policy, application handshake, HTTP proxy or CONNECT behavior |
-| UDP | Alternative relay transport | Port, session establishment, authentication, replay protection |
-| STUN binding service | Discover reflexive agent addresses | Listeners and separation from authenticated forwarding |
+| TCP with TLS on TCP 443 (`initial value`) | Outbound relay transport | Independently configurable and advertised; TLS policy, application handshake and HTTP proxy/CONNECT behavior remain PG-11 |
+| Authenticated UDP on UDP 3479 (`initial value`) | Alternative relay transport | Independently configurable and advertised; session establishment, authentication and replay protection remain PG-11 |
+| STUN on UDP 3478 (`initial value`) | Discover reflexive agent addresses | Independently configurable and advertised; STUN never authorizes forwarding |
 
 TLS on port 443 alone does not establish HTTP-only proxy compatibility.
 That requirement needs a mechanism and tests under PG-11.
 STUN responses do not authorize forwarding or membership.
 UDP must not become an unauthenticated forwarding path.
-Listener sharing and protocol demultiplexing are PG-11.
+Under ADR-039, the reference relay runs on its own VPS. Single-host installs bind controller TCP 443 (`initial value`) and relay TCP 443 (`initial value`) to separate addresses. Proxy and TLS-inspection support remain PG-11.
 
 ## Relay map and home relay
 

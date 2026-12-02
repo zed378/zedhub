@@ -82,6 +82,8 @@ Enrollment is required before an unknown machine becomes a network member.
 For an existing node, identity proof is followed by current membership checks.
 Reconnects must not reuse a consumed authentication challenge.
 
+Under ADR-040, the single controller admits challenge attempts into a volatile bounded ledger, and the first well-formed proof submission atomically consumes its attempt before signature verification, including when verification fails. Only a valid proof followed by current membership checks may lead to authorized operations; proof-to-session issuance and enrollment handoff remain PG-08. A controller restart discards pending attempts, so agents retry with a fresh challenge (ADR-040).
+
 ## Challenge security
 
 Reject reused, expired, malformed, or incorrectly signed challenges.
@@ -89,7 +91,15 @@ Concurrent verification must not allow the same challenge to succeed twice.
 An authentication proof must not authorize a different device or controller context.
 Under ADR-034, sign a canonical, domain-separated application transcript bound to a controller-created authentication-attempt/session identifier, rather than TLS channel binding. Client-to-Cloudflare TLS and the controller's origin connection are separate; an outer TLS exporter cannot supply this binding. Proof must be associated server-side with the authorized session and subsequent RPCs. Machine proof does not grant membership or protect against an actively malicious trusted edge.
 
-Exact transcript fields and encoding, domain separator, nonce construction, identifiers, proof-to-session issuance, enrollment handoff and subsequent RPC binding remain PG-08/SG-02. Nonce lifetime, one-time consumption, concurrent verification, outstanding-attempt limits, session lifecycle, restart invalidation and replay-cache retention remain explicitly open in those gaps. ADR-034 selects the binding direction, not an approved wire schema or numeric budget; no implementation may substitute an ad hoc transcript while those details remain unresolved.
+Under [ADR-040](../../MEMORY/DECISIONS.md#adr-040--volatile-machine-key-challenge-attempt-ledger), the single controller (ADR-024) keeps challenge attempts in a volatile bounded in-memory ledger; no database write is required per challenge. Each attempt has a 32-byte CSPRNG nonce (`initial value`) and an independent 128-bit random attempt identifier (`initial value`). Acceptance requires an age of less than 60 seconds (`initial value`), measured by the controller's monotonic clock.
+
+The signed transcript binds the protocol/domain identifier, controller identity, boot epoch, attempt identifier, nonce, machine public key, intended operation and enrollment/network context (ADR-040, ADR-034). Exact fields, canonical bytes, the literal domain separator and the unknown-machine enrollment representation remain PG-08; these required bindings do not approve an ad hoc wire encoding.
+
+The first well-formed submission atomically consumes the attempt even when its signature fails; concurrent or later submissions cannot reuse it (ADR-040). Pending attempts are discarded on controller restart, and agents retry with a fresh challenge (ADR-040).
+
+Outstanding-attempt limits are 4 per machine identity (`initial value`), 32 per trustworthy source address (`initial value`) and 4096 globally (`initial value`); issuance at capacity is rejected without evicting live records (ADR-040). Source address is an admission heuristic only, never an authenticated identity. Behind Cloudflare, trustworthy source metadata depends on SG-17; without it, only machine and global caps apply (ADR-040). Arbitrary forwarded headers and cloudflared's socket address must not be assumed to identify the agent.
+
+Proof-to-session issuance, enrollment handoff, subsequent RPC binding and session lifecycle remain PG-08. CPU and any remaining timeout budgets remain SG-03; attempt-count caps alone do not bound verification CPU. AB-02 evidence remains outstanding under SG-02 (ADR-040).
 
 Authentication failures must avoid disclosing credential material.
 Pre-auth keys are enrollment credentials, not machine keys.
@@ -154,12 +164,12 @@ Fuzzing is required when a parser is introduced, even though Phase 5 also consol
 
 | Reference | Required resolution |
 |---|---|
-| PG-08 | Protobuf services; exact canonical transcript fields/encoding and controller-attempt/session binding under ADR-034; session issuance/lifecycle, enrollment handoff, rotation contract, version negotiation |
-| SG-02 | Challenge lifetime, nonce construction, one-time use/concurrency, outstanding-attempt limits, restart invalidation and replay-cache retention |
-| SG-17 | ADR-034 trust direction decided; origin authentication method and tunnel enrollment/replay/redaction/long-lived-stream tests still open |
+| PG-08 | Protobuf services; exact canonical transcript fields/bytes, literal domain separator and unknown-machine enrollment representation under ADR-034/ADR-040; proof-to-session issuance, subsequent RPC binding, session lifecycle, enrollment handoff, rotation contract and version negotiation remain open |
+| SG-02 | ADR-040 settles the volatile bounded ledger, nonce and attempt-identifier construction, monotonic lifetime, atomic first-submission consumption, capacity refusal and pending-attempt discard on restart; AB-02 evidence remains open, with exact transcript bytes in PG-08, CPU and remaining timeout budgets in SG-03, and trustworthy source metadata in SG-17 |
+| SG-17 | ADR-034 trust direction decided; origin authentication method, trustworthy source metadata for ADR-040 per-source admission and tunnel enrollment/replay/redaction/long-lived-stream tests still open |
 | PG-09 | Snapshot/delta delivery and durable commit-to-stream ordering |
 | SG-01 | Cached authorization, key expiry, revocation, and clock skew during outages |
 | SG-03 | Parser, subscription, deadline, reconnect, and resource budgets |
 
-These remaining details are open gaps in the [backlog](../../TASKS/BACKLOG.md); ADR-032 and ADR-034 settle only the directions identified above.
+These remaining details are open gaps in the [backlog](../../TASKS/BACKLOG.md); ADR-032, ADR-034 and ADR-040 settle only the directions identified above.
 The related [netmap contract](01-NETMAP.md) defines the data distributed by the stream.

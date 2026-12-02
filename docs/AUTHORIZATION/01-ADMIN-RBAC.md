@@ -12,6 +12,10 @@ This document specifies the boundary between management authentication and manag
 4. Every state-changing administrative action writes its audit event in the same transaction.
 5. Network boundaries apply to resource lookup, mutation and returned collections.
 6. Authentication alone grants no administrative operation.
+7. Until P3 authorization exists, bootstrap and interim controller administration
+   are permitted only to the local host OS root/Administrator. Bootstrap is
+   one-time, remote management is denied, and each state change commits with
+   its audit event in one transaction (ADR-035).
 
 The baseline names four roles: owner, network-admin, network-auditor and member. The grants below were accepted by the product owner on 2026-12-02 (ADR-026). Any change needs a new ADR and updates this table, the [route catalog](../API/01-MANAGEMENT-API.md), and the tests together.
 
@@ -67,8 +71,19 @@ Members are kept out of policy, routes, and other people's nodes because those r
 - **No escalation through grants.** A network-admin cannot grant network-admin or owner. Nobody can grant a role they do not hold at that scope.
 - **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too (SG-15).
 - **Last owner.** The last owner binding cannot be removed or disabled. Owner transfer adds the new owner before removing the old one.
-- **Bootstrap.** The first owner is created on the controller host with `zedhub-controller admin bootstrap`, which works only while no owner exists. Its authentication before Phase 3 is PG-01.
-- **Break-glass.** `zedhub-controller admin` commands on the controller host act as owner, need host root access, and write audit events with the actor recorded as the host command.
+- **Bootstrap (ADR-035).** The first owner is created on the controller host
+  with `zerohub-controller admin bootstrap`, which works only once while no owner
+  exists. Before P3 authorization exists, only the local host OS
+  root/Administrator may invoke it. Remote management is denied until an
+  independently authorized path exists. The exact command authorization check,
+  local-only exposure mechanism, and failure behavior remain PG-01.
+- **Interim administration and break-glass (ADR-035).** Until P3
+  authorization exists, `zedhub-controller admin` commands on the controller
+  host are available only to the local host OS root/Administrator and act as
+  owner. Every state-changing command commits its state change and audit event
+  in one transaction, recording the host command as actor. Remote management
+  requests are denied. The exact local exposure and failure contract remain
+  PG-01.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
 These rules closed PG-02. Visibility of sensitive account fields stays part of SG-07.
@@ -117,7 +132,13 @@ Cookie sessions and API tokens are supported management authentication modes. AP
 
 A token must not become an alternative route around approved permission checks. The relationship between token scope, issuing principal and later role changes must be decided in SG-15 before token operations are available.
 
-The controller-host admin CLI provides bootstrap and break-glass administration. Its privilege boundary and required audit behavior remain PG-01/PG-02. The agent CLI talks to a restricted local socket and is not the controller's administrative CLI.
+The controller-host admin CLI provides the ADR-035 bootstrap and interim
+break-glass administration boundary: local host OS root/Administrator only,
+one-time bootstrap, and remote management denied until P3 authorization exists.
+Every state-changing command writes its audit event in the same transaction and
+records the host command as actor. Exact command authorization checks,
+local-only exposure, and failure behavior remain PG-01. The agent CLI talks to
+a restricted local socket and is not the controller's administrative CLI.
 
 ## Audit requirements
 

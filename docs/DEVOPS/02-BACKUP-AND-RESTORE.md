@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite WAL is the proposed default and PostgreSQL is a proposed Phase 5 backend under ADR-004; Q-04 and Q-11 remain open.
+This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite WAL is the proposed default and PostgreSQL is a proposed Phase 5 backend under ADR-004; Q-04 and Q-11 remain open. Under ADR-037, the live database must be on an operator-managed full-volume-encrypted filesystem, and every backup must be encrypted with a separate offline operator-held key.
 
 ## References
 
@@ -40,8 +40,12 @@ keys. Controller recovery must never ask members to upload private keys.
 | PostgreSQL, if selected | Consistent snapshot with documented database/version recovery requirements | Assuming a file copy of a running database is sufficient |
 | Configuration and keys | Snapshot manifest ties state to schema, application version and key identifiers | Keeping an unlabelled archive with unknown key dependencies |
 
-Exact tooling, schedule, destination, encryption/key custody, retention,
-RPO and RTO are PG-21. No recovery-time or data-loss number is promised.
+Every backup is encrypted with a separate offline operator-held key (ADR-037).
+The live database is stored on an operator-managed full-volume-encrypted
+filesystem. Supported volume mechanisms, key custody procedures, key loss and
+recovery behavior, and tested restore evidence remain SG-05; exact tooling,
+schedule, destination, retention, RPO and RTO are PG-21. No recovery-time or
+data-loss number is promised.
 Q-10 covers audit/log retention; it does not by itself choose backup retention.
 Off-host recovery needs explicit operator provisioning; no SaaS dependency
 is introduced by this specification.

@@ -8,9 +8,9 @@ This document specifies the self-hosted relay's responsibilities, trust boundary
 
 `zedhub-relay` runs on Linux amd64 or arm64 and forwards encrypted WireGuard packets between nodes that cannot connect directly. It also answers STUN binding requests.
 
-Member nodes need no public IP address. The controller and at least one relay must nevertheless be reachable from every node. The reference deployment is a small VPS with a public address; an existing port-forward or reverse tunnel is an alternative whose suitability remains Q-01 in the [backlog](../../TASKS/BACKLOG.md).
+Member nodes need no public IP address. The controller and at least one relay must nevertheless be reachable from every node. The reference deployment places the relay on its own VPS with a public address (ADR-021). Its TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 listeners are `initial value`, independently configurable and advertised explicitly (ADR-039).
 
-The relay may share a host with `zedhub-controller`. Additional relays may run on separate hosts. Available regions, hosts, and bandwidth cost remain Q-03.
+For an optional single-host deployment, controller and relay TCP 443 (`initial value`) bind separate addresses (ADR-039). Additional relays may run on separate hosts. Available regions, hosts, and bandwidth cost remain Q-03.
 
 ## Data path
 
@@ -35,14 +35,14 @@ The relay forwards packets addressed by destination node key. WireGuard encrypti
 
 | Surface | Required behavior | Contract |
 |---|---|---|
-| Relay transport | Forward encrypted WireGuard packets over TLS on TCP port 443 and over UDP | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) |
+| Relay transport | Forward encrypted WireGuard packets over TLS on TCP 443 (`initial value`) and authenticated UDP 3479 (`initial value`), independently configurable and advertised | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) |
 | Authentication | Verify a controller-signed relay token before allowing node use | [Key management](../SECURITY/03-KEY-MANAGEMENT.md) |
 | STUN | Answer binding requests used to learn reflexive addresses | [NAT traversal](05-NAT-TRAVERSAL.md) |
 | Relay map | Be discoverable through the controller-distributed relay map | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | Home relay | Allow agents to select a home relay by measured latency | [Agent](03-AGENT.md) |
 | Failure handling | Permit path selection to recover through working authorized paths | [Failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) |
 
-TCP port 443 is the specified relay TLS transport port. UDP listener ports, STUN listener ports, and same-host listener sharing are not decided here; see PG-11 below.
+Relay TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 are `initial value` (ADR-039). STUN never authorizes forwarding. PG-11 still covers relay protocol details, transport security and proxy support; single-host TCP 443 listeners require separate addresses (ADR-039).
 
 ## Relationship to direct paths
 
@@ -70,7 +70,7 @@ A compromised controller is fully trusted for membership until the proposed Phas
 
 All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, token lifetime, and rate limits must be specified before implementation; this architecture does not assign numeric defaults.
 
-TLS on TCP port 443 is intended to work through HTTP-only egress. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; explicit proxy behavior remains PG-11.
+TLS on TCP 443 (`initial value`) is the relay transport specified by ADR-039. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; explicit proxy behavior remains PG-11.
 
 When a relay is unavailable, an already working direct path can continue. Agents must not send plaintext to preserve connectivity. Relay reconnection and alternate-relay behavior are specified with the [failure modes](10-RELIABILITY-AND-FAILURE-MODES.md).
 
@@ -87,7 +87,7 @@ The [NAT lab](../TESTING/01-NAT-LAB.md) must exercise relay fallback, direct-pat
 
 ## Plan gap
 
-Open gap PG-11 in the [backlog](../../TASKS/BACKLOG.md): define relay/STUN UDP ports, TCP listener sharing with the controller, explicit HTTP proxy support, token scope and expiry enforcement, keepalive and queue limits, and failover semantics. None of those values or mechanisms is selected by this document.
+Open gap PG-11 in the [backlog](../../TASKS/BACKLOG.md): define explicit HTTP proxy support, token scope and expiry enforcement, keepalive and queue limits, and failover semantics. ADR-039 sets initial relay/STUN UDP ports and requires separate addresses for single-host TCP 443 listeners; the remaining PG-11 protocol mechanisms are unresolved.
 
 ## Related decisions
 

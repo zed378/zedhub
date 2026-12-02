@@ -1,8 +1,8 @@
 # 00 — Deployment Topologies
 
-**Status:** Specified — needs owner decision
+**Status:** Specified
 
-This document defines Zedhub deployment boundaries and the reference topology as of 2026-12-02. It describes the intended installation, not an available deployment artifact. Member nodes need no public IP address, but the controller and at least one relay must be reachable from every node. A VPS with a public address is the reference; a port-forward or reverse tunnel is an alternative subject to Q-01.
+This document defines Zedhub deployment boundaries and the reference topology as of 2026-12-02. It describes the intended installation, not an available deployment artifact. Member nodes need no public IP address, but the controller and at least one relay must be reachable from every node. The reference controller is behind Cloudflare Tunnel and the relay runs on its own public VPS (ADR-021). A controller with its own public address remains supported.
 
 ## Authority and related documents
 
@@ -10,10 +10,10 @@ This document defines Zedhub deployment boundaries and the reference topology as
 |---|---|
 | [System architecture](../ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md) | Component relationships and trust boundaries |
 | [Relay](../ARCHITECTURE/06-RELAY.md) | Ciphertext forwarding and relay selection |
-| [Decisions](../../MEMORY/DECISIONS.md) | ADR-003, ADR-004, ADR-008, ADR-017 |
+| [Decisions](../../MEMORY/DECISIONS.md) | ADR-003, ADR-004, ADR-008, ADR-017, ADR-021, ADR-039 |
 | [Backlog](../../TASKS/BACKLOG.md) | Q-01, Q-03, Q-04, Q-11 and deployment gaps |
 
-## Single-host reference
+## Optional single-host deployment (ADR-039)
 
 ```text
 Member behind NAT ---- outbound TLS ----+
@@ -26,33 +26,31 @@ Member A ---> relay: WireGuard ciphertext ---> Member B
 
 | Element | Specification | Limitation |
 |---|---|---|
-| Controller | `zedhub-controller`, Linux amd64/arm64 | Single coordination authority per installation |
-| Relay | `zedhub-relay`, Linux amd64/arm64 | Can share controller host; failure then affects both services |
+| Controller | `zedhub-controller`, Linux amd64/arm64; shared HTTPS endpoint for gRPC service routes and REST/console paths | Single coordination authority; TCP 443 (`initial value`) binds one public address |
+| Relay | `zedhub-relay`, Linux amd64/arm64 | TCP 443 (`initial value`) binds a separate address; failure affects relay paths |
 | Store | SQLite WAL default proposed by ADR-004 | Q-04 must confirm storage choice |
 | Packaging | Static binaries and container images | Reference service management is Compose or systemd |
-| TLS | ACME automatic certificates or operator-supplied certificates | Domain, certificate source and validation method remain Q-01 |
+| TLS | Operator-provisioned certificates | Certificate issuance and renewal are operator responsibilities |
 | Agents | `zedhubd` on member hosts | Root/SYSTEM privileges require protected local control access |
 | CLI | `zedhub` on agent hosts | Talks to the local daemon; no remote administration socket implied |
 
-Everything is self-hosted. No third-party SaaS is a runtime dependency.
-ACME and optional external OIDC have their own reachability requirements;
-operator-supplied certificates and local accounts remain the specified alternatives.
+The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no Zedhub component calls a Cloudflare API. Controller origin and relay certificates are operator-provisioned (ADR-039).
 
 ## Connectivity contract
 
 | Flow | Specified transport | Operator responsibility |
 |---|---|---|
-| Agent to controller | Outbound gRPC over TLS 1.3, TCP 443 | Reachability, trusted certificates and HTTP/2 support |
-| Agent to relay | TLS over TCP 443 and UDP | Reachability for the supported relay transports |
-| Agent to STUN | STUN binding requests answered by relays | Permit selected STUN transport and port once PG-07 is closed |
+| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | Operator-provisioned certificate; authentication is open SG-17 |
+| Agent to controller | Outbound gRPC over TLS 1.3 through the controller HTTPS endpoint, TCP 443 (`initial value`) | Agent is configured with the controller URL only; trusted certificates and HTTP/2 support |
+| Agent to relay | TLS relay on TCP 443 (`initial value`) and authenticated relay on UDP 3479 (`initial value`) | Both ports are configurable and advertised explicitly |
+| Agent to STUN | STUN on UDP 3478 (`initial value`) | Permit selected port; STUN never authorizes forwarding |
 | Agent to peer | Authenticated traversal and WireGuard UDP | Permit outbound traffic and corresponding return packets |
-| Browser to controller | HTTPS, console and REST API | Same-origin access and correct certificate validation |
+| Browser to controller | HTTPS, console and REST API on the same controller endpoint | Distinct paths and correct certificate validation |
 
 Member installations require no inbound port-forward. Router port mappings
 through UPnP-IGD, NAT-PMP or PCP are optional traversal attempts, not enrollment
 prerequisites. A failed secure path must never produce a plaintext fallback.
-TCP 443 alone does not guarantee passage through an authenticated HTTP proxy;
-proxy and TLS-inspection behavior remain PG-07.
+TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. Proxy and TLS-inspection support remain PG-11. gRPC through Cloudflare Tunnel requires verification under PG-07.
 
 ## Reference deployment (ADR-021)
 
@@ -60,13 +58,13 @@ The owner's chosen deployment splits the two reachable components:
 
 ```text
  nodes (behind NAT)                                     nodes (behind NAT)
-      |  HTTPS + gRPC 443                     UDP relay + STUN,   |
-      v                                       TLS 443 fallback    v
+      |  HTTPS + gRPC TCP 443 (initial value)                     STUN UDP 3478 and relay TCP 443 / UDP 3479 (`initial value`) |
+      v                                                           v
  +-------------------+   outbound tunnel   +----------------------------+
  | Cloudflare edge   | <---------------- + | small VPS, public IP       |
  | (terminates TLS)  |                   | | zedhub-relay + STUN       |
  +---------+---------+                   | +----------------------------+
-           | cloudflared tunnel          |
+           | cloudflared to HTTPS origin TCP 8443 (initial value)          |
            v                             |
  +-------------------+                   |
  | controller host   |  no inbound port  |
@@ -75,8 +73,8 @@ The owner's chosen deployment splits the two reachable components:
 ```
 
 - The controller host opens no inbound port; `cloudflared` keeps an outbound tunnel. Cloudflare must have gRPC enabled for the hostname, and long-lived netmap streams must be tested through it (PG-07).
-- The relay VPS needs its relay UDP port, the STUN port, and TCP 443 open, and its own certificate (ACME on the VPS).
-- Cloudflare terminates TLS and can read control-plane traffic, including pre-auth keys and console logins. Private keys and user traffic are not exposed. Whether an end-to-end layer is added inside TLS is SG-17, decided before P1-05.
+- The relay VPS needs TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 (`initial value`), plus its operator-provisioned certificate. The UDP ports are independently configurable and advertised explicitly.
+- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. SG-17 origin authentication remains open; it does not add an inner encrypted channel (ADR-034).
 - A deployment without Cloudflare (controller with its own public address) stays supported.
 
 ## Controller with several relays
@@ -122,7 +120,7 @@ Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/1
 | Separation | Controller and relay observe ciphertext only for user traffic |
 | Persistence | Restart and isolated restore checks preserve membership and policy |
 | Recovery | [Runbooks](03-RUNBOOKS.md) exercised against the selected topology |
-| Port allocation | PG-07: listener ports, TCP 443 sharing, STUN ports, proxy support and ACME validation remain unspecified |
+| Port allocation | PG-07: listener ports, endpoint and initial port plan are specified by ADR-039; SG-17 origin authentication, PG-11 proxy/TLS-inspection support, gRPC-through-Tunnel verification, and firewall/certificate tables remain open |
 | HA design | PG-20: controller ownership and failover semantics remain unspecified |
 
 No Kubernetes operator, hosted offering, L2 bridge or other VPN protocol

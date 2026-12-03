@@ -1654,3 +1654,122 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Keeping the foreign key and removing network deletion from P1; soft deletion of networks.
 
 **Consequences**: Readers of the audit log must not assume that the network still exists. ADR-078 still forbids deleting a network with node history.
+
+## ADR-088 — Netmap digests are typed binary canonical forms with SHA-256
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-08, P1-09, P1-10 (PG-09, SG-16) |
+| Decision maker | Product owner |
+
+**Context**: The canonical bytes for duplicate detection and equal-revision comparison were open.
+
+**Decision**: Digests use a versioned, domain-separated binary form with sorted, length-prefixed typed fields and SHA-256, with golden vectors. The envelope digest covers all fields. The authorization digest covers identity, keys, addresses, grants and expiry; a change of endpoints alone is not an authorization conflict.
+
+**Alternatives considered**: Including endpoints in the authorization digest; canonical JSON.
+
+**Consequences**: The P1-08 specification fixes the exact byte tables before the code that depends on them.
+
+## ADR-089 — The agent keeps one versioned protected record with floor, pending and committed state (amends ADR-058)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-08, P1-09, P1-10 (PG-09, SG-16) |
+| Decision maker | Product owner |
+
+**Context**: The ADR-058 record had no place for the pending candidate and the committed installation.
+
+**Decision**: The record version is raised. One record holds the revision floor, the pending candidate and the last committed installation with their digests, replaced atomically under one HMAC. A missing or corrupt record never silently resets the floor.
+
+**Alternatives considered**: Keeping the version 1 record and adding a separate journal.
+
+**Consequences**: ADR-057 (fresh snapshot after restart) and the ADR-058 key separation still apply.
+
+## ADR-090 — P1 netmap content is a strict subset
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-08, P1-09 (PG-09, SG-03) |
+| Decision maker | Product owner |
+
+**Context**: Per-field netmap bounds were open.
+
+**Decision**: Each node has one IPv4 and one IPv6 address, at most one numeric UDP endpoint per peer, and no routes. A view carries at most 49 unique inbound grants and 49 peer upserts or removals. Unknown or repeated fields are rejected. These are `initial values`.
+
+**Alternatives considered**: Up to four endpoints per peer.
+
+**Consequences**: The P1-08 specification fixes the byte caps of each text field.
+
+## ADR-091 — A node's P1 WireGuard endpoint is set by the host administrator
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-08, P1-09, P1-10 (PG-09, PG-14) |
+| Decision maker | Product owner |
+
+**Context**: No document said how a node's endpoint reaches the netmap in P1.
+
+**Decision**: `zedhub-controller admin` sets a numeric UDP endpoint per node, matched by an explicit UDP bind setting on the agent. A change commits with its audit event, revision and outbox entry. An endpoint is disclosed only under existing grants, is never inferred from a control connection address and adds no authorization.
+
+**Alternatives considered**: A new agent self-report message on the control stream.
+
+**Consequences**: A schema migration is needed. Dynamic discovery is P2.
+
+## ADR-092 — P1 tunnel MTU is 1280
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-09, P1-10 (PG-14) |
+| Decision maker | Product owner |
+
+**Context**: MTU and queue bounds were open.
+
+**Decision**: The tunnel MTU is 1280 and the supported underlay MTU is at least 1360 bytes. TUN and UDP queues keep the documented backend defaults; excess packets are dropped without fallback. These are `initial values`.
+
+**Alternatives considered**: MTU 1420; deriving the MTU from the path.
+
+**Consequences**: The documents record the backend defaults that apply, and the lab verifies the MTU.
+
+## ADR-093 — The agent proxy configuration is strict JSON
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-10 (PG-11, ADR-081) |
+| Decision maker | Product owner |
+
+**Context**: The proxy file format was open.
+
+**Decision**: The file is JSON with `url` and `credentialsFile`, at most 4 KiB; unknown or repeated fields are rejected. The credentials file holds one `user:password` line and is at most 1 KiB. Ownership and permission rules of ADR-081 apply.
+
+**Alternatives considered**: A restricted key and value format.
+
+**Consequences**: Only the standard library parses it; repeated keys need an explicit check.
+
+## ADR-094 — WireGuard control uses wireguard-go, wgctrl and netlink from x/sys
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-09, P1-10 (ADR-002, ADR-055) |
+| Decision maker | Product owner |
+
+**Context**: Helper libraries for device, link and route control were not selected.
+
+**Decision**: The userspace backend uses wireguard-go. Peer configuration of both backends uses wgctrl. Links, addresses and routes use netlink through `golang.org/x/sys`. nftables stays one `nft -f` transaction.
+
+**Alternatives considered**: Adding a third-party netlink library; calling the `ip` and `wg` commands.
+
+**Consequences**: The new modules are pinned in `go.mod`, with licence and vulnerability checks.

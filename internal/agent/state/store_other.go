@@ -1,0 +1,31 @@
+//go:build !linux
+
+package state
+
+// FileStore is unavailable outside Linux in P1.
+type FileStore struct{}
+
+// OpenFileStore returns ErrUnsupportedPlatform on non-Linux operating systems.
+func OpenFileStore(string) (*FileStore, error) {
+	return nil, ErrUnsupportedPlatform
+}
+
+// CurrentBootID returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) CurrentBootID() ([16]byte, error) {
+	return [16]byte{}, ErrUnsupportedPlatform
+}
+
+// Load returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) Load(ExpectedBinding, bool) (*Record, bool, error) {
+	return nil, false, ErrUnsupportedPlatform
+}
+
+// Save returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) Save(Record) error {
+	return ErrUnsupportedPlatform
+}
+
+// Invalidate returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) Invalidate() error {
+	return ErrUnsupportedPlatform
+}

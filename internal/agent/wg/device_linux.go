@@ -1,0 +1,639 @@
+//go:build linux
+
+package wg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/admission"
+
+	"github.com/zed378/zedhub/internal/agent/filter"
+	"golang.org/x/sys/unix"
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/ipc"
+	"golang.zx2c4.com/wireguard/tun"
+	"golang.zx2c4.com/wireguard/wgctrl"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+)
+
+// Manager manages a Linux kernel or userspace wireguard-go device, plus its
+// netlink addresses and narrow host routes.
+type Manager struct {
+	mu      sync.Mutex
+	ifname  string
+	backend Backend
+	port    int
+
+	nl       *netlinkClient
+	wgClient *wgctrl.Client
+
+	// Userspace wireguard-go ownership (nil for BackendKernel).
+	tunDev   tun.Device
+	wgDev    *device.Device
+	uapiLn   net.Listener
+	uapiDone chan struct{}
+	uapiWG   sync.WaitGroup
+}
+
+var _ Dataplane = (*Manager)(nil)
+
+// NewManager validates configuration and prepares a Linux dataplane manager.
+func NewManager(cfg ManagerConfig) (*Manager, error) {
+	if err := filter.ValidateInterfaceName(cfg.InterfaceName); err != nil {
+		return nil, err
+	}
+	if cfg.Backend != BackendUserspace && cfg.Backend != BackendKernel {
+		return nil, fmt.Errorf("%w: unsupported backend %d", ErrInvalidConfig, cfg.Backend)
+	}
+	if cfg.ListenPort < 0 || cfg.ListenPort > 65535 {
+		return nil, fmt.Errorf("%w: invalid listen port", ErrInvalidConfig)
+	}
+	return &Manager{
+		ifname:  cfg.InterfaceName,
+		backend: cfg.Backend,
+		port:    cfg.ListenPort,
+	}, nil
+}
+
+// Close releases internal netlink and wgctrl handles without deleting kernel
+// state unless Teardown was called.
+func (m *Manager) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var errs []error
+	if m.wgClient != nil {
+		if err := m.wgClient.Close(); err != nil {
+			errs = append(errs, err)
+		}
+		m.wgClient = nil
+	}
+	if m.nl != nil {
+		if err := m.nl.close(); err != nil {
+			errs = append(errs, err)
+		}
+		m.nl = nil
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) ensureClientsLocked() error {
+	if m.nl == nil {
+		nl, err := openNetlinkClient()
+		if err != nil {
+			return err
+		}
+		m.nl = nl
+	}
+	if m.wgClient == nil {
+		wc, err := wgctrl.New()
+		if err != nil {
+			return fmt.Errorf("wgctrl client: %w", err)
+		}
+		m.wgClient = wc
+	}
+	return nil
+}
+
+// EnsureDevice verifies or creates the owned WireGuard interface before link-up.
+func (m *Manager) EnsureDevice(ctx context.Context, allowExistingOwned bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := m.ensureClientsLocked(); err != nil {
+		return err
+	}
+
+	info, err := m.nl.getLinkByName(m.ifname)
+	exists := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("query link %s: %w", m.ifname, err)
+	}
+
+	if m.backend == BackendKernel {
+		if exists {
+			if info.Kind != "wireguard" || !allowExistingOwned {
+				return fmt.Errorf("%w: link %s already exists (kind=%q)", ErrOwnershipCollision, m.ifname, info.Kind)
+			}
+			return nil
+		}
+		if err := m.nl.createWireGuardLink(m.ifname, TunnelMTU); err != nil {
+			return fmt.Errorf("create kernel wireguard link %s: %w", m.ifname, err)
+		}
+		return nil
+	}
+
+	// BackendUserspace: if we already own an active wireguard-go device in this
+	// process, keep it.
+	if m.wgDev != nil {
+		if !exists {
+			return fmt.Errorf("%w: userspace interface %s vanished", ErrVerificationMismatch, m.ifname)
+		}
+		return nil
+	}
+	if exists {
+		// On restart, an existing TUN device without a running process cannot be
+		// re-adopted; delete only if ownership is explicitly verified and kind=="tun".
+		if !allowExistingOwned || (info.Kind != "tun" && info.Kind != "") {
+			return fmt.Errorf("%w: link %s already exists (kind=%q)", ErrOwnershipCollision, m.ifname, info.Kind)
+		}
+		if err := m.isolateLinkLocked(info); err != nil {
+			return err
+		}
+		if err := m.nl.deleteLink(info.Index); err != nil {
+			return fmt.Errorf("delete stale owned link %s: %w", m.ifname, err)
+		}
+		if err := m.waitLinkAbsentLocked(ctx); err != nil {
+			return err
+		}
+	}
+
+	return m.startUserspaceDeviceLocked()
+}
+
+func (m *Manager) startUserspaceDeviceLocked() error {
+	tunDev, err := tun.CreateTUN(m.ifname, TunnelMTU)
+	if err != nil {
+		return fmt.Errorf("create wireguard-go TUN %s: %w", m.ifname, err)
+	}
+	cleanupTUN := true
+	defer func() {
+		if cleanupTUN {
+			_ = tunDev.Close()
+		}
+	}()
+
+	uapiFile, err := ipc.UAPIOpen(m.ifname)
+	if err != nil {
+		return fmt.Errorf("open UAPI socket %s: %w", m.ifname, err)
+	}
+	uapiLn, err := ipc.UAPIListen(m.ifname, uapiFile)
+	if err != nil {
+		_ = uapiFile.Close()
+		return fmt.Errorf("listen UAPI socket %s: %w", m.ifname, err)
+	}
+
+	wgDev := device.NewDevice(tunDev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	done := make(chan struct{})
+	m.tunDev = tunDev
+	m.wgDev = wgDev
+	m.uapiLn = uapiLn
+	m.uapiDone = done
+	cleanupTUN = false
+
+	m.uapiWG.Add(1)
+	go func() {
+		defer m.uapiWG.Done()
+		for {
+			c, aErr := uapiLn.Accept()
+			if aErr != nil {
+				return
+			}
+			m.uapiWG.Add(1)
+			go func(uc net.Conn) {
+				defer m.uapiWG.Done()
+				wgDev.IpcHandle(uc)
+			}(c)
+		}
+	}()
+
+	if _, err := m.wgClient.Device(m.ifname); err != nil {
+		m.stopUserspaceDeviceLocked()
+		return fmt.Errorf("verify userspace wgctrl access for %s: %w", m.ifname, err)
+	}
+	return nil
+}
+
+func (m *Manager) stopUserspaceDeviceLocked() {
+	if m.uapiLn != nil {
+		_ = m.uapiLn.Close()
+		m.uapiLn = nil
+	}
+	if m.wgDev != nil {
+		m.wgDev.Close()
+		m.wgDev = nil
+	}
+	m.tunDev = nil
+	m.uapiWG.Wait()
+	if m.uapiDone != nil {
+		close(m.uapiDone)
+		m.uapiDone = nil
+	}
+}
+
+// Apply installs exact WireGuard keys/peers/AllowedIPs via wgctrl and exact
+// interface addresses and peer host routes via netlink (ADR-094).
+func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := ValidateDeviceSpec(spec); err != nil {
+		return err
+	}
+	if err := m.ensureClientsLocked(); err != nil {
+		return err
+	}
+
+	info, err := m.nl.getLinkByName(m.ifname)
+	if err != nil {
+		return fmt.Errorf("apply query link %s: %w", m.ifname, err)
+	}
+
+	privBytes, ok := spec.PrivateKey.copyBytes()
+	if !ok {
+		return fmt.Errorf("%w: missing private key", ErrInvalidConfig)
+	}
+	privKey, err := wgtypes.NewKey(privBytes[:])
+	clear(privBytes[:])
+	if err != nil {
+		return fmt.Errorf("%w: invalid private key", ErrInvalidConfig)
+	}
+	defer clear(privKey[:])
+
+	peersCfg := make([]wgtypes.PeerConfig, 0, len(spec.Peers))
+	for _, p := range spec.Peers {
+		pubKey, kErr := wgtypes.NewKey(p.PublicKey[:])
+		if kErr != nil {
+			return fmt.Errorf("%w: invalid peer key", ErrInvalidConfig)
+		}
+		allowedNets := prefixesToIPNets(p.AllowedIPs)
+		var ep *net.UDPAddr
+		if p.Endpoint != nil {
+			ep = net.UDPAddrFromAddrPort(*p.Endpoint)
+		}
+		peersCfg = append(peersCfg, wgtypes.PeerConfig{
+			PublicKey:         pubKey,
+			Endpoint:          ep,
+			ReplaceAllowedIPs: true,
+			AllowedIPs:        allowedNets,
+		})
+	}
+
+	listenPort := spec.ListenPort
+	if err := m.wgClient.ConfigureDevice(m.ifname, wgtypes.Config{
+		PrivateKey:   &privKey,
+		ListenPort:   &listenPort,
+		ReplacePeers: true,
+		Peers:        peersCfg,
+	}); err != nil {
+		return fmt.Errorf("wgctrl configure %s: %w", m.ifname, err)
+	}
+
+	if err := m.reconcileAddrsLocked(info.Index, spec.SelfAddresses); err != nil {
+		return err
+	}
+	if err := m.nl.setLinkState(info.Index, true, uint32(spec.MTU)); err != nil { // #nosec G115 -- MTU validated == 1280
+		return fmt.Errorf("set link %s up: %w", m.ifname, err)
+	}
+	if err := m.reconcileRoutesLocked(info.Index, desiredPeerRoutes(spec.Peers)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Verify reads back kernel/wgctrl device state, addresses, MTU, link flags,
+// and routes, rejecting any divergence from spec.
+func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := ValidateDeviceSpec(spec); err != nil {
+		return err
+	}
+	if err := m.ensureClientsLocked(); err != nil {
+		return err
+	}
+
+	info, err := m.nl.getLinkByName(m.ifname)
+	if err != nil {
+		return fmt.Errorf("%w: query link %s: %w", ErrVerificationMismatch, m.ifname, err)
+	}
+	if info.Flags&unix.IFF_UP == 0 || info.MTU != uint32(spec.MTU) { // #nosec G115 -- MTU == 1280
+		return fmt.Errorf("%w: link %s flags/mtu mismatch (flags=%#x mtu=%d)", ErrVerificationMismatch, m.ifname, info.Flags, info.MTU)
+	}
+
+	dev, err := m.wgClient.Device(m.ifname)
+	if err != nil {
+		return fmt.Errorf("%w: wgctrl readback %s: %w", ErrVerificationMismatch, m.ifname, err)
+	}
+	if dev.PublicKey != wgtypes.Key(spec.PublicKey) {
+		return fmt.Errorf("%w: device public key mismatch", ErrVerificationMismatch)
+	}
+	if spec.ListenPort > 0 && dev.ListenPort != spec.ListenPort {
+		return fmt.Errorf("%w: listen port mismatch", ErrVerificationMismatch)
+	}
+	if err := verifyWGPeers(dev.Peers, spec.Peers); err != nil {
+		return err
+	}
+
+	actualAddrs, err := m.nl.listAddrs(info.Index)
+	if err != nil {
+		return fmt.Errorf("%w: list addresses: %w", ErrVerificationMismatch, err)
+	}
+	if !equalPrefixSets(actualAddrs, spec.SelfAddresses) {
+		return fmt.Errorf("%w: interface addresses diverge from view", ErrVerificationMismatch)
+	}
+
+	actualRoutes, err := m.nl.listRoutes(info.Index)
+	if err != nil {
+		return fmt.Errorf("%w: list routes: %w", ErrVerificationMismatch, err)
+	}
+	if !equalPrefixSets(actualRoutes, desiredPeerRoutes(spec.Peers)) {
+		return fmt.Errorf("%w: owned routes diverge from narrow peer AllowedIPs", ErrVerificationMismatch)
+	}
+	return nil
+}
+
+// Isolate brings the owned link down, clears WireGuard peers, and removes
+// owned routes and addresses (ADR-055 detach on filter failure).
+func (m *Manager) Isolate(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := m.ensureClientsLocked(); err != nil {
+		return fmt.Errorf("%w: %w", ErrIsolationFailed, err)
+	}
+	info, err := m.nl.getLinkByName(m.ifname)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%w: query link: %w", ErrIsolationFailed, err)
+	}
+	if err := m.isolateLinkLocked(info); err != nil {
+		return err
+	}
+	_ = ctx
+	return nil
+}
+
+// Teardown isolates the owned interface and deletes the owned link, proving
+// the link and routes are absent before returning (ADR-055/057).
+func (m *Manager) Teardown(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if err := m.ensureClientsLocked(); err != nil {
+		return err
+	}
+	info, err := m.nl.getLinkByName(m.ifname)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil {
+		if isoErr := m.isolateLinkLocked(info); isoErr != nil {
+			return isoErr
+		}
+	}
+
+	if m.backend == BackendUserspace {
+		m.stopUserspaceDeviceLocked()
+		// If link persisted (e.g., stale TUN), explicitly delete via netlink.
+		if info2, qErr := m.nl.getLinkByName(m.ifname); qErr == nil {
+			if dErr := m.nl.deleteLink(info2.Index); dErr != nil {
+				return fmt.Errorf("delete userspace link %s: %w", m.ifname, dErr)
+			}
+		}
+	} else if err == nil {
+		if dErr := m.nl.deleteLink(info.Index); dErr != nil {
+			return fmt.Errorf("delete kernel link %s: %w", m.ifname, dErr)
+		}
+	}
+	return m.waitLinkAbsentLocked(ctx)
+}
+
+func (m *Manager) isolateLinkLocked(info linkInfo) error {
+	var errs []error
+	if err := m.nl.setLinkState(info.Index, false, 0); err != nil {
+		errs = append(errs, fmt.Errorf("link down: %w", err))
+	}
+	if m.wgClient != nil {
+		if err := m.wgClient.ConfigureDevice(m.ifname, wgtypes.Config{ReplacePeers: true}); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("clear peers: %w", err))
+		}
+	}
+	if routes, rErr := m.nl.listRoutes(info.Index); rErr != nil {
+		errs = append(errs, fmt.Errorf("list routes: %w", rErr))
+	} else {
+		for _, rt := range routes {
+			if dErr := m.nl.delRoute(info.Index, rt); dErr != nil {
+				errs = append(errs, fmt.Errorf("delete route %v: %w", rt, dErr))
+			}
+		}
+	}
+	if addrs, aErr := m.nl.listAddrs(info.Index); aErr != nil {
+		errs = append(errs, fmt.Errorf("list addrs: %w", aErr))
+	} else {
+		for _, addr := range addrs {
+			if dErr := m.nl.delAddr(info.Index, addr); dErr != nil {
+				errs = append(errs, fmt.Errorf("delete addr %v: %w", addr, dErr))
+			}
+		}
+	}
+
+	// Verify isolation took effect.
+	checkInfo, qErr := m.nl.getLinkByName(m.ifname)
+	if qErr != nil && !errors.Is(qErr, os.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("verify link isolation: %w", qErr))
+	} else if qErr == nil {
+		if checkInfo.Flags&unix.IFF_UP != 0 {
+			errs = append(errs, errors.New("interface remained UP after isolation"))
+		}
+		if routes, rErr := m.nl.listRoutes(checkInfo.Index); rErr != nil || len(routes) != 0 {
+			errs = append(errs, errors.New("owned routes remained after isolation"))
+		}
+		if dev, wErr := m.wgClient.Device(m.ifname); wErr == nil && len(dev.Peers) != 0 {
+			errs = append(errs, errors.New("wireguard peers remained after isolation"))
+		}
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %w", ErrIsolationFailed, errors.Join(errs...))
+	}
+	return nil
+}
+
+func (m *Manager) waitLinkAbsentLocked(ctx context.Context) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, err := m.nl.getLinkByName(m.ifname)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w: interface %s still present after teardown", ErrIsolationFailed, m.ifname)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func (m *Manager) reconcileAddrsLocked(ifindex int32, desired []netip.Prefix) error {
+	current, err := m.nl.listAddrs(ifindex)
+	if err != nil {
+		return fmt.Errorf("list addresses: %w", err)
+	}
+	desiredSet := prefixSet(desired)
+	currentSet := prefixSet(current)
+	for _, p := range current {
+		if _, keep := desiredSet[p]; !keep {
+			if err := m.nl.delAddr(ifindex, p); err != nil {
+				return fmt.Errorf("delete stale address %v: %w", p, err)
+			}
+		}
+	}
+	for _, p := range desired {
+		if _, ok := currentSet[p]; !ok {
+			if err := m.nl.addAddr(ifindex, p); err != nil {
+				return fmt.Errorf("add address %v: %w", p, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) reconcileRoutesLocked(ifindex int32, desired []netip.Prefix) error {
+	current, err := m.nl.listRoutes(ifindex)
+	if err != nil {
+		return fmt.Errorf("list routes: %w", err)
+	}
+	desiredSet := prefixSet(desired)
+	currentSet := prefixSet(current)
+	for _, p := range current {
+		if _, keep := desiredSet[p]; !keep {
+			if err := m.nl.delRoute(ifindex, p); err != nil {
+				return fmt.Errorf("delete stale route %v: %w", p, err)
+			}
+		}
+	}
+	for _, p := range desired {
+		if _, ok := currentSet[p]; !ok {
+			if err := m.nl.addRoute(ifindex, p); err != nil {
+				return fmt.Errorf("add route %v: %w", p, err)
+			}
+		}
+	}
+	return nil
+}
+
+func desiredPeerRoutes(peers []admission.WireGuardPeer) []netip.Prefix {
+	var routes []netip.Prefix
+	for _, p := range peers {
+		routes = append(routes, p.AllowedIPs...)
+	}
+	return routes
+}
+
+func prefixesToIPNets(prefixes []netip.Prefix) []net.IPNet {
+	out := make([]net.IPNet, 0, len(prefixes))
+	for _, p := range prefixes {
+		addr := p.Addr()
+		bits := addr.BitLen()
+		mask := net.CIDRMask(p.Bits(), bits)
+		out = append(out, net.IPNet{
+			IP:   net.IP(addr.AsSlice()),
+			Mask: mask,
+		})
+	}
+	return out
+}
+
+func ipNetsToPrefixes(nets []net.IPNet) ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(nets))
+	for _, n := range nets {
+		addr, ok := netip.AddrFromSlice(n.IP)
+		if !ok {
+			return nil, fmt.Errorf("%w: invalid IPNet in wgctrl readback", ErrVerificationMismatch)
+		}
+		addr = addr.Unmap()
+		ones, bits := n.Mask.Size()
+		if bits != addr.BitLen() || ones != addr.BitLen() {
+			return nil, fmt.Errorf("%w: non-host AllowedIPs in wgctrl readback", ErrVerificationMismatch)
+		}
+		out = append(out, netip.PrefixFrom(addr, ones))
+	}
+	return out, nil
+}
+
+func verifyWGPeers(actual []wgtypes.Peer, expected []admission.WireGuardPeer) error {
+	if len(actual) != len(expected) {
+		return fmt.Errorf("%w: peer count mismatch (got %d, want %d)", ErrVerificationMismatch, len(actual), len(expected))
+	}
+	byKey := make(map[wgtypes.Key]wgtypes.Peer, len(actual))
+	for _, p := range actual {
+		byKey[p.PublicKey] = p
+	}
+	for _, want := range expected {
+		got, ok := byKey[wgtypes.Key(want.PublicKey)]
+		if !ok {
+			return fmt.Errorf("%w: missing configured peer in wgctrl readback", ErrVerificationMismatch)
+		}
+		gotPrefixes, err := ipNetsToPrefixes(got.AllowedIPs)
+		if err != nil {
+			return err
+		}
+		if !equalPrefixSets(gotPrefixes, want.AllowedIPs) {
+			return fmt.Errorf("%w: peer AllowedIPs mismatch in wgctrl readback", ErrVerificationMismatch)
+		}
+		if want.Endpoint != nil {
+			if got.Endpoint == nil {
+				return fmt.Errorf("%w: peer endpoint missing in wgctrl readback", ErrVerificationMismatch)
+			}
+			gotAddr, ok := netip.AddrFromSlice(got.Endpoint.IP)
+			if !ok || got.Endpoint.Port < 0 || got.Endpoint.Port > 65535 ||
+				netip.AddrPortFrom(gotAddr.Unmap(), uint16(got.Endpoint.Port)) != *want.Endpoint { // #nosec G115 -- port range checked
+				return fmt.Errorf("%w: peer endpoint mismatch in wgctrl readback", ErrVerificationMismatch)
+			}
+		}
+	}
+	return nil
+}
+
+func prefixSet(in []netip.Prefix) map[netip.Prefix]struct{} {
+	m := make(map[netip.Prefix]struct{}, len(in))
+	for _, p := range in {
+		m[netip.PrefixFrom(p.Addr().Unmap(), p.Bits())] = struct{}{}
+	}
+	return m
+}
+
+func equalPrefixSets(a, b []netip.Prefix) bool {
+	sa := sortedUniquePrefixes(a)
+	sb := sortedUniquePrefixes(b)
+	return slices.Equal(sa, sb)
+}
+
+func sortedUniquePrefixes(in []netip.Prefix) []netip.Prefix {
+	m := prefixSet(in)
+	out := make([]netip.Prefix, 0, len(m))
+	for p := range m {
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(x, y netip.Prefix) int {
+		if c := x.Addr().Compare(y.Addr()); c != 0 {
+			return c
+		}
+		return x.Bits() - y.Bits()
+	})
+	return out
+}

@@ -10,8 +10,9 @@ source "$SCRIPT_DIR/lib/common.sh"
 usage() {
   cat <<'EOF'
 Usage: test/lab/run.sh [--calibrate] [--cleanup RUN_ID] [--output DIR]
-Without --calibrate, configure all five profiles, run calibration, then run a
-synthetic bidirectional raw-UDP proof through full-cone and symmetric fixtures.
+Without --calibrate, configure all five profiles, run calibration (including
+symmetric filtering and separate CGNAT layers), then run a scoped rendezvous
+and bidirectional member-to-member raw-UDP proof through different NAT fixtures.
 --cleanup accepts only an alphanumeric run id printed by this script.
 ZHLAB_INTERRUPT_AT optionally self-sends TERM at after-namespaces,
 after-nftables, or during-probes (P0-06 cleanup test only).
@@ -34,8 +35,8 @@ while (($#)); do
   shift
 done
 [[ $(uname -s) == Linux ]] || lab_die "requires Linux on the dedicated lab VM"
-[[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 lab_require_commands ip nft go
+[[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 [[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
 if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
   # A disposable zhlab namespace proves that this kernel/container permits netns creation.
@@ -156,81 +157,126 @@ setup_profile() {
     lab_ns_exec "$nat" ip addr add "172.31.${idx}.2/24" dev "$e_if"
     lab_ns_exec "$nat" ip route add default via "172.31.${idx}.1" dev "$e_if"
     lab_ns_exec "$provider" ip addr add "172.31.${idx}.1/24" dev "$p_if"
+    lab_ns_exec "$provider" ip addr add "172.31.${idx}.3/24" dev "$p_if"
     lab_ns_exec "$provider" ip addr add "$public_ip/24" dev "$q_if"
-    lab_ns_exec "$provider" ip route add "$member_net" via "172.31.${idx}.2" dev "$p_if"
+    lab_ns_exec "$provider" ip route add "198.18.0.0/16" via "$service_ip" dev "$q_if"
     lab_ns_exec "$provider" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
     lab_ns_exec "$nat" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
     lab_ns_exec "$SVC_NS" ip addr add "$service_ip/24" dev "$s_if"
     lab_ns_exec "$SVC_NS" ip addr add "$uncontacted_ip/24" dev "$s_if"
+    # P0-06: customer/local NAT layer (port-restricted) maps member:40000 -> 172.31.x.2:40500.
     lab_ns_exec "$nat" nft -f - <<EOF
 table ip zhlab-${RUN_ID}-cgnat-local {
   chain prerouting {
     type nat hook prerouting priority -100; policy accept;
-    ip daddr 172.31.${idx}.2 udp dport 40000 dnat to $member_ip:40000
+    ip daddr 172.31.${idx}.2 udp dport 40500 dnat to $member_ip:40000
   }
   chain postrouting {
     type nat hook postrouting priority 100; policy accept;
-    ip saddr $member_net ip daddr $service_ip udp dport { 7001, 7002, 7003 } snat to 172.31.${idx}.2:40000
-  }
-  chain forward {
-    type filter hook forward priority 0; policy drop;
-    iifname "$n_if" oifname "$e_if" ip protocol udp accept
-    iifname "$e_if" oifname "$n_if" ct state established,related accept
-  }
-}
-EOF
-    lab_ns_exec "$provider" nft -f - <<EOF
-table ip zhlab-${RUN_ID}-cgnat-provider {
-  chain prerouting {
-    type nat hook prerouting priority -100; policy accept;
-    ip daddr $public_ip udp dport 41000 dnat to 172.31.${idx}.2:40000
-    ip daddr $public_ip udp dport 41001 dnat to 172.31.${idx}.2:40000
-    ip daddr $public_ip udp dport 41002 dnat to 172.31.${idx}.2:40000
-  }
-  chain postrouting {
-    type nat hook postrouting priority 100; policy accept;
-    ip saddr 172.31.${idx}.0/24 ip daddr $service_ip udp dport { 7001, 7002, 7003 } snat to $public_ip:41000
-  }
-  chain forward {
-    type filter hook forward priority 0; policy drop;
-    iifname "$p_if" oifname "$q_if" ip protocol udp accept
-    ct state established,related accept
-    iifname "$q_if" oifname "$p_if" ip saddr $service_ip udp dport 40000 accept
-  }
-}
-EOF
-  else
-    new_veth_pair "$e_if" "$s_if" "$nat" "$SVC_NS"
-    [[ "$mode" == symmetric ]] && p1=41001 && p2=41002 && p3=41003
-    lab_ns_exec "$member" ip addr add "$member_ip/24" dev "$m_if"
-    lab_ns_exec "$member" ip route add default via "10.77.${idx}.1" dev "$m_if"
-    lab_ns_exec "$nat" ip addr add "10.77.${idx}.1/24" dev "$n_if"
-    lab_ns_exec "$nat" ip addr add "$public_ip/24" dev "$e_if"
-    lab_ns_exec "$nat" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
-    lab_ns_exec "$SVC_NS" ip addr add "$service_ip/24" dev "$s_if"
-    lab_ns_exec "$SVC_NS" ip addr add "$uncontacted_ip/24" dev "$s_if"
-    lab_ns_exec "$nat" nft -f - <<EOF
-table ip ${table} {
-  chain prerouting {
-    type nat hook prerouting priority -100; policy accept;
-    ip daddr $public_ip udp dport 41000 dnat to $member_ip:40000
-    ip daddr $public_ip udp dport 41001 dnat to $member_ip:40000
-    ip daddr $public_ip udp dport 41002 dnat to $member_ip:40000
-  }
-  chain postrouting {
-    type nat hook postrouting priority 100; policy accept;
-    ip saddr $member_net ip daddr $service_ip udp dport 7001 snat to $public_ip:$p1
-    ip saddr $member_net ip daddr $service_ip udp dport 7002 snat to $public_ip:$p2
-    ip saddr $member_net ip daddr $service_ip udp dport 7003 snat to $public_ip:$p3
+    oifname "$e_if" ip saddr $member_net udp sport 40000 snat to 172.31.${idx}.2:40500
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
     iifname "$n_if" oifname "$e_if" ip saddr $member_net ip protocol udp accept
     ct state established,related accept
+    counter drop
+  }
+}
+EOF
+    # P0-06: provider NAT layer (restricted-cone); port 40501/41001 isolates direct provider-layer probes from cgnat-local.
+    lab_ns_exec "$provider" nft -f - <<EOF
+table ip zhlab-${RUN_ID}-cgnat-provider {
+  set contacted_ips {
+    type ipv4_addr
+    flags dynamic,timeout
+    timeout 60s
+    size 64
+  }
+  chain prerouting {
+    type nat hook prerouting priority -100; policy accept;
+    ip daddr $public_ip udp dport 41000 dnat to 172.31.${idx}.2:40500
+    ip daddr $public_ip udp dport 41001 dnat to 172.31.${idx}.2:40501
+  }
+  chain postrouting {
+    type nat hook postrouting priority 100; policy accept;
+    oifname "$q_if" ip saddr 172.31.${idx}.0/24 udp sport 40500 snat to $public_ip:41000
+    oifname "$q_if" ip saddr 172.31.${idx}.0/24 udp sport 40501 snat to $public_ip:41001
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+    iifname "$p_if" oifname "$q_if" ip saddr 172.31.${idx}.0/24 ip protocol udp add @contacted_ips { ip daddr } accept
+    ct state established,related accept
+    iifname "$q_if" oifname "$p_if" ip saddr @contacted_ips udp dport { 40500, 40501 } accept
+    counter drop
+  }
+}
+EOF
+  else
+    new_veth_pair "$e_if" "$s_if" "$nat" "$SVC_NS"
+    lab_ns_exec "$member" ip addr add "$member_ip/24" dev "$m_if"
+    lab_ns_exec "$member" ip route add default via "10.77.${idx}.1" dev "$m_if"
+    lab_ns_exec "$nat" ip addr add "10.77.${idx}.1/24" dev "$n_if"
+    lab_ns_exec "$nat" ip addr add "$public_ip/24" dev "$e_if"
+    lab_ns_exec "$nat" ip route add "198.18.0.0/16" via "$service_ip" dev "$e_if"
+    lab_ns_exec "$nat" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
+    lab_ns_exec "$SVC_NS" ip addr add "$service_ip/24" dev "$s_if"
+    lab_ns_exec "$SVC_NS" ip addr add "$uncontacted_ip/24" dev "$s_if"
+    lab_ns_exec "$nat" nft -f - <<EOF
+table ip ${table} {
+$(if [[ "$mode" == restricted-cone ]]; then
+cat <<'SET'
+  set contacted_ips {
+    type ipv4_addr
+    flags dynamic,timeout
+    timeout 60s
+    size 64
+  }
+SET
+fi)
+  chain prerouting {
+    type nat hook prerouting priority -100; policy accept;
+    ip daddr $public_ip udp dport 41000 dnat to $member_ip:40000
+    ip daddr $public_ip udp dport 41001 dnat to $member_ip:40000
+    ip daddr $public_ip udp dport 41002 dnat to $member_ip:40000
+$(if [[ "$mode" == symmetric ]]; then
+cat <<DNAT
+    ip daddr $public_ip udp dport 41003 dnat to $member_ip:40000
+    ip daddr $public_ip udp dport 41004 dnat to $member_ip:40000
+DNAT
+fi)
+  }
+  chain postrouting {
+    type nat hook postrouting priority 100; policy accept;
+$(if [[ "$mode" == symmetric ]]; then
+cat <<SNAT
+    ip saddr $member_net ip daddr $service_ip udp dport 7001 snat to $public_ip:41001
+    ip saddr $member_net ip daddr $service_ip udp dport 7002 snat to $public_ip:41002
+    ip saddr $member_net ip daddr $service_ip udp dport 7003 snat to $public_ip:41003
+    oifname "$e_if" ip saddr $member_net udp sport 40000 snat to $public_ip:41004
+SNAT
+else
+cat <<SNAT
+    oifname "$e_if" ip saddr $member_net udp sport 40000 snat to $public_ip:41000
+SNAT
+fi)
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
 $(case "$mode" in
-  full-cone) printf '    iifname "%s" oifname "%s" udp dport 40000 accept\n' "$e_if" "$n_if" ;;
-  restricted-cone) printf '    iifname "%s" oifname "%s" ip saddr %s udp dport 40000 accept\n' "$e_if" "$n_if" "$service_ip" ;;
-  port-restricted|symmetric) printf '    iifname "%s" oifname "%s" ip saddr %s udp sport { 7001, 7002 } udp dport 40000 accept\n' "$e_if" "$n_if" "$service_ip" ;;
+  full-cone)
+    printf '    iifname "%s" oifname "%s" ip saddr %s ip protocol udp accept\n' "$n_if" "$e_if" "$member_net"
+    printf '    ct state established,related accept\n'
+    printf '    iifname "%s" oifname "%s" udp dport 40000 accept\n' "$e_if" "$n_if"
+    ;;
+  restricted-cone)
+    printf '    iifname "%s" oifname "%s" ip saddr %s ip protocol udp add @contacted_ips { ip daddr } accept\n' "$n_if" "$e_if" "$member_net"
+    printf '    ct state established,related accept\n'
+    printf '    iifname "%s" oifname "%s" ip saddr @contacted_ips udp dport 40000 accept\n' "$e_if" "$n_if"
+    ;;
+  port-restricted|symmetric)
+    printf '    iifname "%s" oifname "%s" ip saddr %s ip protocol udp accept\n' "$n_if" "$e_if" "$member_net"
+    printf '    ct state established,related accept\n'
+    ;;
 esac)
     counter drop
   }
@@ -241,6 +287,7 @@ EOF
 }
 
 new_namespace "$SVC_NS"
+lab_ns_exec "$SVC_NS" sysctl -q -w net.ipv4.ip_forward=1 >/dev/null
 for profile in full-cone restricted-cone port-restricted symmetric cgnat; do
   new_namespace "zhlab-$RUN_ID-$profile-member"
   new_namespace "zhlab-$RUN_ID-$profile-nat"
@@ -271,6 +318,8 @@ ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$O
   echo "kernel=$(uname -sr)"
   echo "nft=$(nft --version 2>&1)"
   echo "profiles=full-cone,restricted-cone,port-restricted,symmetric,cgnat"
+  echo "cgnat_local_model=port-restricted"
+  echo "cgnat_provider_model=restricted-cone"
   echo "synthetic_only=true"
   echo "probe_count=1 probe_timeout=500ms blocked_timeout=300ms echo_duration=60s"
   echo "readiness_attempts=100 readiness_interval=50ms (initial values; PG-24 pending)"
@@ -278,7 +327,7 @@ ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$O
 cat > "$OUTPUT_DIR/artifacts.txt" <<'EOF'
 All artifacts are synthetic lab output generated from reserved documentation addresses and synthetic probes.
 No packet captures are taken or retained.
-Members have no inbound accept rule: the member-facing path admits conntrack replies to member-originated traffic and the profile-specific documented filter only. Restricted-cone and port-restricted profiles assert an inbound drop before the member sends any packet.
+Members have no inbound accept rule: the member-facing path admits conntrack replies to member-originated traffic and the profile-specific documented filter only. Restricted-cone, port-restricted, symmetric, and CGNAT profiles (plus both CGNAT layers independently) assert an inbound drop before sending any packet.
 EOF
 
 PROBE_SRC="$SCRIPT_DIR/cmd/udpprobe"
@@ -334,27 +383,35 @@ run_probe() {
     -targets="$service_ip:7001,$service_ip:7002" -count=1 -timeout=500ms -expect="$expect" \
     >>"$OUTPUT_DIR/probe-$profile.log" 2>&1
 }
-# Probe a bound member socket before the member sends anything. A reply would
-# prove unsolicited inbound reachability and fail this assertion.
-assert_unprimed_drop() {
-  local profile=$1 row member member_ip public_ip service_ip uncontacted_ip pid
-  row=$(awk -F '\t' -v p="$profile" '$1 == p {print; exit}' "$OUTPUT_DIR/profiles.tsv")
-  IFS=$'\t' read -r _ member _ member_ip public_ip service_ip uncontacted_ip <<<"$row"
-  lab_ns_spawn "$member" "$PROBE_BIN" -mode=echo -local="$member_ip:40000" -duration=60s \
-    >"$OUTPUT_DIR/echo-unprimed-$profile.log" 2>&1 &
+# Probe a bound socket before it sends anything. A reply would prove
+# unsolicited inbound reachability and fail this assertion.
+assert_unprimed_drop_endpoint() {
+  local label=$1 receiver_ns=$2 receiver_local=$3 sender_ns=$4 sender_local=$5 target_endpoint=$6 pid
+  lab_ns_spawn "$receiver_ns" "$PROBE_BIN" -mode=echo -local="$receiver_local" -duration=60s \
+    >"$OUTPUT_DIR/echo-unprimed-$label.log" 2>&1 &
   pid=$!; ECHO_PIDS+=("$pid")
-  wait_echo "$OUTPUT_DIR/echo-unprimed-$profile.log" "$pid"
-  if lab_ns_exec "$SVC_NS" "$PROBE_BIN" -mode=probe -local="$uncontacted_ip:7005" \
-    -targets="$public_ip:41000" -count=1 -timeout=300ms -expect=drop \
-    >"$OUTPUT_DIR/probe-unprimed-$profile.jsonl" 2>&1; then
-    echo "calibration_assertion=${profile}_unprimed_inbound_drop=passed" | tee -a "$OUTPUT_DIR/result.txt"
+  wait_echo "$OUTPUT_DIR/echo-unprimed-$label.log" "$pid"
+  if lab_ns_exec "$sender_ns" "$PROBE_BIN" -mode=probe -local="$sender_local" \
+    -targets="$target_endpoint" -count=1 -timeout=300ms -expect=drop \
+    >"$OUTPUT_DIR/probe-unprimed-$label.jsonl" 2>&1; then
+    echo "calibration_assertion=${label}_unprimed_inbound_drop=passed" | tee -a "$OUTPUT_DIR/result.txt"
   else
-    lab_die "$profile unprimed inbound packet was not dropped (see $OUTPUT_DIR/probe-unprimed-$profile.jsonl)"
+    lab_die "$label unprimed inbound packet was not dropped (see $OUTPUT_DIR/probe-unprimed-$label.jsonl)"
   fi
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
 }
-assert_unprimed_drop restricted-cone
-assert_unprimed_drop port-restricted
+assert_unprimed_drop() {
+  local profile=$1 target_port=${2:-41000} row member member_ip public_ip service_ip uncontacted_ip
+  row=$(awk -F '\t' -v p="$profile" '$1 == p {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+  IFS=$'\t' read -r _ member _ member_ip public_ip service_ip uncontacted_ip <<<"$row"
+  assert_unprimed_drop_endpoint "$profile" "$member" "$member_ip:40000" "$SVC_NS" "$uncontacted_ip:7005" "$public_ip:$target_port"
+}
+assert_unprimed_drop restricted-cone 41000
+assert_unprimed_drop port-restricted 41000
+assert_unprimed_drop symmetric 41003
+assert_unprimed_drop cgnat 41000
+assert_unprimed_drop_endpoint cgnat_local "zhlab-$RUN_ID-cgnat-member" "10.77.5.2:40000" "zhlab-$RUN_ID-cgnat-provider" "172.31.5.3:7005" "172.31.5.2:40500"
+assert_unprimed_drop_endpoint cgnat_provider "zhlab-$RUN_ID-cgnat-nat" "172.31.5.2:40501" "$SVC_NS" "198.18.5.3:7005" "198.18.5.2:41001"
 while IFS=$'\t' read -r profile member nat member_ip public_ip service_ip uncontacted_ip; do
   [[ -n "$profile" ]] || continue
   run_probe "$profile" "$member" "$member_ip" "$service_ip" reply
@@ -377,33 +434,23 @@ for profile in full-cone restricted-cone port-restricted cgnat; do
 done
 assert_mapping symmetric different
 
-if ((CALIBRATE_ONLY == 0)); then
-  # P0-07: repeat outbound delivery on the two extreme profiles as the raw UDP proof.
-  full_row=$(awk -F '\t' '$1 == "full-cone" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
-  IFS=$'\t' read -r _ full_member _ full_ip _ full_service _ <<<"$full_row"
-  sym_row=$(awk -F '\t' '$1 == "symmetric" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
-  IFS=$'\t' read -r _ sym_member _ sym_ip _ sym_service _ <<<"$sym_row"
-  run_probe full-cone "$full_member" "$full_ip" "$full_service" reply
-  run_probe symmetric "$sym_member" "$sym_ip" "$sym_service" reply
-fi
-
 # ADR-027 filtering calibration. The service echo servers hold 0.0.0.0:7001 and
 # 0.0.0.0:7002 for the whole run, so filtering probes use ports no echo holds
 # (7003 contacted, 7004 other port, 7005 from the uncontacted address); "drop"
 # then means the NAT filtered the packet, never that a bind failed.
-# inbound_probe sends from a service-namespace source tuple to the member's
-# public mapping and asserts reply (delivered) or drop (filtered by the NAT).
+# inbound_probe sends from a remote-side source tuple to the mapped endpoint
+# and asserts reply (delivered) or drop (filtered by the NAT).
 inbound_probe() {
-  local profile=$1 source=$2 public=$3 expect=$4 name=$5
-  if lab_ns_exec "$SVC_NS" "$PROBE_BIN" -mode=probe -local="$source" -targets="$public:41000" \
-    -count=1 -timeout=300ms -expect="$expect" >>"$OUTPUT_DIR/filter-$profile.log" 2>&1; then
-    echo "calibration_assertion=${profile}_${name}_${expect}=passed" | tee -a "$OUTPUT_DIR/result.txt"
+  local label=$1 sender_ns=$2 source=$3 target=$4 expect=$5 name=$6
+  if lab_ns_exec "$sender_ns" "$PROBE_BIN" -mode=probe -local="$source" -targets="$target" \
+    -count=1 -timeout=300ms -expect="$expect" >>"$OUTPUT_DIR/filter-$label.log" 2>&1; then
+    echo "calibration_assertion=${label}_${name}_${expect}=passed" | tee -a "$OUTPUT_DIR/result.txt"
   else
-    lab_die "$profile calibration assertion failed: $name from $source expected $expect (see $OUTPUT_DIR/filter-$profile.log)"
+    lab_die "$label calibration assertion failed: $name from $source expected $expect (see $OUTPUT_DIR/filter-$label.log)"
   fi
 }
 assert_filtering() {
-  local profile=$1 other_port=$2 uncontacted=$3 row member member_ip public_ip service_ip uncontacted_ip pid
+  local profile=$1 target_port=$2 other_port=$3 uncontacted=$4 row member member_ip public_ip service_ip uncontacted_ip pid
   row=$(awk -F '\t' -v p="$profile" '$1 == p {print; exit}' "$OUTPUT_DIR/profiles.tsv")
   IFS=$'\t' read -r _ member _ member_ip public_ip service_ip uncontacted_ip <<<"$row"
   # The member echo primes the mapping by contacting service:7003 from the
@@ -414,15 +461,163 @@ assert_filtering() {
   pid=$!
   ECHO_PIDS+=( "$pid" )
   wait_echo "$OUTPUT_DIR/echo-member-$profile.log" "$pid"
-  inbound_probe "$profile" "$service_ip:7003" "$public_ip" reply contacted_tuple
-  inbound_probe "$profile" "$service_ip:7004" "$public_ip" "$other_port" contacted_address_other_port
-  inbound_probe "$profile" "$uncontacted_ip:7005" "$public_ip" "$uncontacted" uncontacted_address
+  inbound_probe "$profile" "$SVC_NS" "$service_ip:7003" "$public_ip:$target_port" reply contacted_tuple
+  inbound_probe "$profile" "$SVC_NS" "$service_ip:7004" "$public_ip:$target_port" "$other_port" contacted_address_other_port
+  inbound_probe "$profile" "$SVC_NS" "$uncontacted_ip:7005" "$public_ip:$target_port" "$uncontacted" uncontacted_address
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
 }
-#                profile          other port  uncontacted address
-assert_filtering full-cone        reply       reply
-assert_filtering restricted-cone  reply       drop
-assert_filtering port-restricted  drop        drop
+#                profile          target_port other_port uncontacted_address
+assert_filtering full-cone        41000       reply      reply
+assert_filtering restricted-cone  41000       reply      drop
+assert_filtering port-restricted  41000       drop       drop
+assert_filtering symmetric        41003       drop       drop
+assert_filtering cgnat            41000       drop       drop
+
+# P0-06.2: observe both CGNAT translation and filtering layers independently.
+cgnat_member="zhlab-$RUN_ID-cgnat-member"
+cgnat_nat="zhlab-$RUN_ID-cgnat-nat"
+cgnat_provider="zhlab-$RUN_ID-cgnat-provider"
+
+# Layer 1 (customer/local NAT: port-restricted): member 10.77.5.2:40000 -> provider 172.31.5.1:{7001,7002}.
+lab_ns_spawn "$cgnat_provider" "$PROBE_BIN" -mode=echo -listen="172.31.5.1:7001" -duration=60s >"$OUTPUT_DIR/echo-cgnat-local-7001.log" 2>&1 &
+cgnat_e1=$!; ECHO_PIDS+=("$cgnat_e1"); wait_echo "$OUTPUT_DIR/echo-cgnat-local-7001.log" "$cgnat_e1"
+lab_ns_spawn "$cgnat_provider" "$PROBE_BIN" -mode=echo -listen="172.31.5.1:7002" -duration=60s >"$OUTPUT_DIR/echo-cgnat-local-7002.log" 2>&1 &
+cgnat_e2=$!; ECHO_PIDS+=("$cgnat_e2"); wait_echo "$OUTPUT_DIR/echo-cgnat-local-7002.log" "$cgnat_e2"
+run_probe cgnat_local "$cgnat_member" "10.77.5.2" "172.31.5.1" reply
+kill "$cgnat_e1" "$cgnat_e2" 2>/dev/null || true; wait "$cgnat_e1" "$cgnat_e2" 2>/dev/null || true
+assert_mapping cgnat_local same
+cgnat_local_obs=$(sed -n 's/.*"observed":"\([^"]*\)".*/\1/p' "$OUTPUT_DIR/probe-cgnat_local.log" | tail -n 1)
+[[ "$cgnat_local_obs" == "172.31.5.2:40500" ]] || lab_die "cgnat_local expected 172.31.5.2:40500, got $cgnat_local_obs"
+
+lab_ns_spawn "$cgnat_member" "$PROBE_BIN" -mode=echo -local="10.77.5.2:40000" \
+  -targets="172.31.5.1:7003" -timeout=500ms -duration=60s >"$OUTPUT_DIR/echo-member-cgnat_local.log" 2>&1 &
+pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-member-cgnat_local.log" "$pid"
+inbound_probe cgnat_local "$cgnat_provider" "172.31.5.1:7003" "172.31.5.2:40500" reply contacted_tuple
+inbound_probe cgnat_local "$cgnat_provider" "172.31.5.1:7004" "172.31.5.2:40500" drop contacted_address_other_port
+inbound_probe cgnat_local "$cgnat_provider" "172.31.5.3:7005" "172.31.5.2:40500" drop uncontacted_address
+kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+
+# Layer 2 (provider NAT: restricted-cone): nat 172.31.5.2:40501 -> SVC_NS 198.18.5.1:{7001,7002}.
+lab_ns_exec "$cgnat_nat" "$PROBE_BIN" -mode=probe -local="172.31.5.2:40501" \
+  -targets="198.18.5.1:7001,198.18.5.1:7002" -count=1 -timeout=500ms -expect=reply \
+  >>"$OUTPUT_DIR/probe-cgnat_provider.log" 2>&1
+assert_mapping cgnat_provider same
+cgnat_provider_obs=$(sed -n 's/.*"observed":"\([^"]*\)".*/\1/p' "$OUTPUT_DIR/probe-cgnat_provider.log" | tail -n 1)
+[[ "$cgnat_provider_obs" == "198.18.5.2:41001" ]] || lab_die "cgnat_provider expected 198.18.5.2:41001, got $cgnat_provider_obs"
+
+lab_ns_spawn "$cgnat_nat" "$PROBE_BIN" -mode=echo -local="172.31.5.2:40501" \
+  -targets="198.18.5.1:7003" -timeout=500ms -duration=60s >"$OUTPUT_DIR/echo-member-cgnat_provider.log" 2>&1 &
+pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-member-cgnat_provider.log" "$pid"
+inbound_probe cgnat_provider "$SVC_NS" "198.18.5.1:7003" "198.18.5.2:41001" reply contacted_tuple
+inbound_probe cgnat_provider "$SVC_NS" "198.18.5.1:7004" "198.18.5.2:41001" reply contacted_address_other_port
+inbound_probe cgnat_provider "$SVC_NS" "198.18.5.3:7005" "198.18.5.2:41001" drop uncontacted_address
+kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+
+{
+  printf 'layer\tmodel\tinternal\tmapped\tcontacted_tuple\tother_port\tuncontacted_addr\n'
+  printf 'cgnat-local\tport-restricted\t10.77.5.2:40000\t%s\treply\tdrop\tdrop\n' "$cgnat_local_obs"
+  printf 'cgnat-provider\trestricted-cone\t172.31.5.2:40501\t%s\treply\treply\tdrop\n' "$cgnat_provider_obs"
+} > "$OUTPUT_DIR/cgnat-layers.tsv"
+
+last_observed() {
+  sed -n 's/.*"observed":"\([^"]*\)".*/\1/p' "$1" | tail -n 1
+}
+
+if ((CALIBRATE_ONLY == 0)); then
+  # P0-07.1: scoped rendezvous via SVC_NS, then bidirectional member-to-member raw UDP
+  # directly through both NATs across different NAT profiles.
+  full_row=$(awk -F '\t' '$1 == "full-cone" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+  IFS=$'\t' read -r _ full_member _ full_ip _ full_service _ <<<"$full_row"
+  pr_row=$(awk -F '\t' '$1 == "port-restricted" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+  IFS=$'\t' read -r _ pr_member _ pr_ip _ pr_service _ <<<"$pr_row"
+  sym_row=$(awk -F '\t' '$1 == "symmetric" {print; exit}' "$OUTPUT_DIR/profiles.tsv")
+  IFS=$'\t' read -r _ sym_member _ sym_ip _ sym_service _ <<<"$sym_row"
+
+  lab_ns_exec "$full_member" "$PROBE_BIN" -mode=probe -local="$full_ip:40000" \
+    -targets="$full_service:7001" -count=1 -timeout=500ms -tag=rendezvous-full -expect=reply \
+    >"$OUTPUT_DIR/rendezvous-full-cone.log" 2>&1
+  lab_ns_exec "$pr_member" "$PROBE_BIN" -mode=probe -local="$pr_ip:40000" \
+    -targets="$pr_service:7001" -count=1 -timeout=500ms -tag=rendezvous-pr -expect=reply \
+    >"$OUTPUT_DIR/rendezvous-port-restricted.log" 2>&1
+  lab_ns_exec "$sym_member" "$PROBE_BIN" -mode=probe -local="$sym_ip:40000" \
+    -targets="$sym_service:7001" -count=1 -timeout=500ms -tag=rendezvous-sym -expect=reply \
+    >"$OUTPUT_DIR/rendezvous-symmetric.log" 2>&1
+
+  full_mapped=$(last_observed "$OUTPUT_DIR/rendezvous-full-cone.log")
+  pr_mapped=$(last_observed "$OUTPUT_DIR/rendezvous-port-restricted.log")
+  sym_rendezvous=$(last_observed "$OUTPUT_DIR/rendezvous-symmetric.log")
+  [[ -n "$full_mapped" && -n "$pr_mapped" && -n "$sym_rendezvous" ]] || lab_die "rendezvous failed to learn mapped endpoints"
+  {
+    printf 'profile\tmember_ns\tinternal\tlearned_mapped\n'
+    printf 'full-cone\t%s\t%s:40000\t%s\n' "$full_member" "$full_ip" "$full_mapped"
+    printf 'port-restricted\t%s\t%s:40000\t%s\n' "$pr_member" "$pr_ip" "$pr_mapped"
+    printf 'symmetric\t%s\t%s:40000\t%s\n' "$sym_member" "$sym_ip" "$sym_rendezvous"
+  } > "$OUTPUT_DIR/rendezvous.tsv"
+  echo "raw_udp_member_to_member=rendezvous_endpoints_learned=passed" | tee -a "$OUTPUT_DIR/result.txt"
+
+  # Unprimed negative check: full-cone cannot reach port-restricted before port-restricted primes full-cone.
+  lab_ns_spawn "$pr_member" "$PROBE_BIN" -mode=echo -local="$pr_ip:40000" -duration=60s \
+    >"$OUTPUT_DIR/echo-m2m-pr-unprimed.log" 2>&1 &
+  pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-m2m-pr-unprimed.log" "$pid"
+  lab_ns_exec "$full_member" "$PROBE_BIN" -mode=probe -local="$full_ip:40000" \
+    -targets="$pr_mapped" -count=1 -timeout=300ms -tag=m2m-unprimed -expect=drop \
+    >"$OUTPUT_DIR/m2m-full-to-pr-unprimed.log" 2>&1
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+  echo "raw_udp_member_to_member=full-cone_to_port-restricted_unprimed_drop=passed" | tee -a "$OUTPUT_DIR/result.txt"
+
+  # Direction 1: port-restricted-member -> full-cone-member (using SVC_NS-learned full_mapped).
+  lab_ns_spawn "$full_member" "$PROBE_BIN" -mode=echo -local="$full_ip:40000" -duration=60s \
+    >"$OUTPUT_DIR/echo-m2m-full-1.log" 2>&1 &
+  pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-m2m-full-1.log" "$pid"
+  lab_ns_exec "$pr_member" "$PROBE_BIN" -mode=probe -local="$pr_ip:40000" \
+    -targets="$full_mapped" -count=1 -timeout=500ms -tag=m2m-pr-to-full -expect=reply \
+    >"$OUTPUT_DIR/m2m-pr-to-full.log" 2>&1
+  pr_to_full_obs=$(last_observed "$OUTPUT_DIR/m2m-pr-to-full.log")
+  [[ "$pr_to_full_obs" == "$pr_mapped" ]] || lab_die "port-restricted->full-cone observed $pr_to_full_obs, expected $pr_mapped"
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+  echo "raw_udp_member_to_member=port-restricted_to_full-cone=passed" | tee -a "$OUTPUT_DIR/result.txt"
+
+  # Direction 2: full-cone-member -> port-restricted-member (port-restricted primes full_mapped, full-cone sends to pr_mapped).
+  lab_ns_spawn "$pr_member" "$PROBE_BIN" -mode=echo -local="$pr_ip:40000" \
+    -targets="$full_mapped" -timeout=500ms -duration=60s \
+    >"$OUTPUT_DIR/echo-m2m-pr-primed.log" 2>&1 &
+  pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-m2m-pr-primed.log" "$pid"
+  lab_ns_exec "$full_member" "$PROBE_BIN" -mode=probe -local="$full_ip:40000" \
+    -targets="$pr_mapped" -count=1 -timeout=500ms -tag=m2m-full-to-pr -expect=reply \
+    >"$OUTPUT_DIR/m2m-full-to-pr.log" 2>&1
+  full_to_pr_obs=$(last_observed "$OUTPUT_DIR/m2m-full-to-pr.log")
+  [[ "$full_to_pr_obs" == "$full_mapped" ]] || lab_die "full-cone->port-restricted observed $full_to_pr_obs, expected $full_mapped"
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+  echo "raw_udp_member_to_member=full-cone_to_port-restricted=passed" | tee -a "$OUTPUT_DIR/result.txt"
+
+  # Mixed extreme pair: symmetric <-> full-cone.
+  lab_ns_spawn "$full_member" "$PROBE_BIN" -mode=echo -local="$full_ip:40000" -duration=60s \
+    >"$OUTPUT_DIR/echo-m2m-full-2.log" 2>&1 &
+  pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-m2m-full-2.log" "$pid"
+  lab_ns_exec "$sym_member" "$PROBE_BIN" -mode=probe -local="$sym_ip:40000" \
+    -targets="$full_mapped" -count=1 -timeout=500ms -tag=m2m-sym-to-full -expect=reply \
+    >"$OUTPUT_DIR/m2m-sym-to-full.log" 2>&1
+  sym_peer_obs=$(last_observed "$OUTPUT_DIR/m2m-sym-to-full.log")
+  [[ -n "$sym_peer_obs" && "$sym_peer_obs" != "$sym_rendezvous" ]] || lab_die "symmetric->full-cone expected new peer mapping != $sym_rendezvous, got $sym_peer_obs"
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+  echo "raw_udp_member_to_member=symmetric_to_full-cone=passed" | tee -a "$OUTPUT_DIR/result.txt"
+
+  lab_ns_spawn "$sym_member" "$PROBE_BIN" -mode=echo -local="$sym_ip:40000" \
+    -targets="$full_mapped" -timeout=500ms -duration=60s \
+    >"$OUTPUT_DIR/echo-m2m-sym-primed.log" 2>&1 &
+  pid=$!; ECHO_PIDS+=("$pid"); wait_echo "$OUTPUT_DIR/echo-m2m-sym-primed.log" "$pid"
+  lab_ns_exec "$full_member" "$PROBE_BIN" -mode=probe -local="$full_ip:40000" \
+    -targets="$sym_rendezvous" -count=1 -timeout=300ms -tag=m2m-full-to-sym-drop -expect=drop \
+    >"$OUTPUT_DIR/m2m-full-to-sym-rendezvous-drop.log" 2>&1
+  echo "raw_udp_member_to_member=full-cone_to_symmetric_rendezvous_drop=passed" | tee -a "$OUTPUT_DIR/result.txt"
+  lab_ns_exec "$full_member" "$PROBE_BIN" -mode=probe -local="$full_ip:40000" \
+    -targets="$sym_peer_obs" -count=1 -timeout=500ms -tag=m2m-full-to-sym -expect=reply \
+    >"$OUTPUT_DIR/m2m-full-to-sym.log" 2>&1
+  full_to_sym_obs=$(last_observed "$OUTPUT_DIR/m2m-full-to-sym.log")
+  [[ "$full_to_sym_obs" == "$full_mapped" ]] || lab_die "full-cone->symmetric observed $full_to_sym_obs, expected $full_mapped"
+  kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+  echo "raw_udp_member_to_member=full-cone_to_symmetric_observed=passed" | tee -a "$OUTPUT_DIR/result.txt"
+fi
 
 echo "raw_udp=passed (synthetic proof; see $OUTPUT_DIR)" | tee -a "$OUTPUT_DIR/result.txt"

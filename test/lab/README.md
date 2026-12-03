@@ -25,23 +25,36 @@ The CGNAT profile uses two chained routers and records both translation layers.
 
 The script installs explicit endpoint-independent SNAT plus per-profile
 inbound filtering for full-cone, restricted-cone, and port-restricted fixtures.
-Symmetric NAT uses destination-keyed static SNAT ports. Fixture ports are
-run-scoped test values; plain masquerade is never called symmetric. The exact
-kernel baseline, acceptance thresholds, numeric port range, and P2 model-pair
-list remain PG-24 owner decisions.
+Symmetric NAT uses destination-keyed static SNAT ports with conntrack
+established-only return filtering. CGNAT chains a `port-restricted` local NAT
+(`cgnat-local`) and a `restricted-cone` provider NAT (`cgnat-provider`).
+Fixture ports are run-scoped test values; plain masquerade is never called
+symmetric. The exact kernel baseline, acceptance thresholds, numeric port
+range, and P2 model-pair list remain PG-24 owner decisions (ports/pairs settled
+by ADR-047).
 
 `run.sh --calibrate` builds `test/lab/cmd/udpprobe`, starts synthetic echo
 endpoints, and probes each profile from a fixed local UDP socket to two remote
 tuples. Probe logs record reflected endpoints and expected reply outcomes;
 `nft list table` output is retained per profile. Before any member sends a
-packet, restricted-cone and port-restricted profiles assert that inbound traffic
-to the member's bound socket is dropped. The
-default run adds mixed-profile raw UDP request/reply checks and a drop assertion
-against a live member echo socket behind port-restricted NAT. The member primes
-service port 7002. Allowed service port 7001 probes the same translated endpoint
-before and after uncontacted port 7003 expects a drop. Saved before/after NAT
-rulesets include the drop counter; inspect these on Linux, because a timeout
-alone cannot establish that nftables caused the loss.
+packet, restricted-cone, port-restricted, symmetric, and CGNAT profiles (plus
+both CGNAT layers separately) assert that unsolicited inbound traffic to the
+bound socket is dropped. Calibration then verifies mapping consistency (same
+across destinations for cone/CGNAT, different for symmetric) and filtering
+using service ports 7003 (contacted tuple), 7004 (contacted address, other
+port), and uncontacted address port 7005 across all five profiles, plus separate
+mapping and filtering assertions for both CGNAT layers (`cgnat_local` and
+`cgnat_provider`, recorded in `cgnat-layers.tsv`). Saved NAT rulesets include
+the drop counter; inspect these on Linux, because a timeout alone cannot
+establish that nftables caused the loss.
+
+The default run (`CALIBRATE_ONLY=0`) runs a scoped rendezvous step against
+`zhlab-*-svc` so members learn their mapped endpoints (`rendezvous.tsv`), then
+exchanges raw UDP end-to-end directly through both NATs between member
+namespaces behind different NAT profiles (`full-cone` <-> `port-restricted` in
+both directions after unprimed-drop confirmation, and `symmetric` <->
+`full-cone` including rejection of the stale symmetric rendezvous port and
+delivery over the observed peer-facing mapping).
 
 ## Lifecycle and safety
 
@@ -74,9 +87,21 @@ that outputs are synthetic and no packet captures are taken. Members accept
 conntrack replies and profile-specific filtering only; there is no general
 inbound accept rule. Count, timeout, readiness and echo-lifetime settings are initial tooling
 values recorded in the manifest, pending PG-24 approval. All payloads are synthetic.
-Acceptance requires Linux calibration, inspection of mapping/filtering evidence
-and repeated cleanup checks. These request/reply checks do not establish
-independent member-to-member initiation in both directions.
+Acceptance requires Linux calibration, inspection of mapping/filtering evidence,
+and repeated cleanup checks.
+
+## Negative preflight test (P0-06)
+
+From the repository root on Linux:
+
+```bash
+bash test/lab/negative-test.sh
+```
+
+`negative-test.sh` runs `ZHLAB_PREFLIGHT_ONLY=1 bash test/lab/run.sh` with a
+restricted temporary `PATH` that hides `nft` and then `ip`. Each case must exit
+nonzero with `missing required command: <tool>` and leave namespaces (and root
+routes, links, and stateless nftables ruleset hash when run as root) unchanged.
 
 ## Interruption cleanup test (P0-06)
 

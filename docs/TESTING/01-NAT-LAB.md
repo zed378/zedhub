@@ -2,7 +2,7 @@
 
 **Status:** Ready for implementation review except for the PG-24 open items listed below
 
-This document specifies the Linux network-namespace and nftables lab required to test Zedhub traversal and relay behavior from the 2026-12-02 baseline. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; this document records that construction and the remaining PG-24 review items. No lab scripts currently exist. Member nodes need no public IP, while the controller and at least one relay must remain reachable from every simulated member network.
+This document specifies the Linux network-namespace and nftables lab required to test Zedhub traversal and relay behavior from the 2026-12-02 baseline. ADR-027 accepts explicit nftables profiles on a dedicated Linux VM; this document records that construction and the remaining PG-24 review items (ports and P2 model pairs settled in ADR-047; shared-VM P0 evidence accepted in ADR-063). The P0-06/P0-07 runner scripts live in `test/lab/`. Member nodes need no public IP, while the controller and at least one relay must remain reachable from every simulated member network.
 
 ## References
 
@@ -29,10 +29,22 @@ CGNAT case: member -- local NAT -- provider NAT -- reachable network
 Reachable-peer case: member B joins reachable network directly
 ```
 
-Planned scripts live under `test/lab/`. Namespaces, veth pairs, routing and
-nftables rules create isolated member and router boundaries. The simulated
-reachable network needs no real public allocation and is not a public relay.
-The topology must not connect test forwarding to an unintended host interface.
+The P0-06/P0-07 runner scripts live under `test/lab/` (`run.sh`, `interrupt-test.sh`,
+`negative-test.sh`, and `cmd/udpprobe`). Namespaces, veth pairs, routing and
+nftables rules create isolated member and router boundaries (`zhlab-` prefixed).
+The simulated reachable service namespace (`zhlab-*-svc`) needs no real public
+allocation and is not a public relay. The topology must not connect test
+forwarding to an unintended host interface.
+
+In P0, `test/lab/run.sh` calibrates mapping and filtering across all five
+profiles (including `symmetric` filtering and separate mapping/filtering
+observations for both `cgnat` layers: `cgnat-local` port-restricted and
+`cgnat-provider` restricted-cone), then performs a scoped rendezvous against
+`zhlab-*-svc` and bidirectional member-to-member raw UDP delivery through both
+NATs (`full-cone` <-> `port-restricted` and `symmetric` <-> `full-cone`,
+including unprimed/wrong-port drops). `test/lab/negative-test.sh` checks
+`ZHLAB_PREFLIGHT_ONLY=1` failure when `nft` or `ip` is absent from `PATH`, and
+`test/lab/interrupt-test.sh` verifies `TERM` cleanup at three checkpoints.
 
 ## NAT behavior catalog
 

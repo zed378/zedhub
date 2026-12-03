@@ -1,0 +1,291 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
+	"github.com/zed378/zedhub/internal/controller/store"
+)
+
+const (
+	// DefaultBusyTimeoutMS is the ADR-061 per-connection busy timeout (initial value).
+	DefaultBusyTimeoutMS = 5000
+	// DefaultMaxOpenConns is an initial value for PG-12; must stay >= 2 so readers and
+	// Goose migration locking do not contend for a single pool slot.
+	DefaultMaxOpenConns = 4
+	// DefaultMaxIdleConns is an initial value for PG-12.
+	DefaultMaxIdleConns = 4
+)
+
+// Config configures opening the SQLite WAL repository.
+type Config struct {
+	Path                 string
+	MaxOpenConns         int
+	MaxIdleConns         int
+	MigrationLockTimeout time.Duration
+}
+
+// Store implements store.Repository backed by SQLite in WAL mode (ADR-004, ADR-061, ADR-066).
+type Store struct {
+	db      *sql.DB
+	writeMu sync.Mutex
+
+	// Test-only fault hook (always nil in production builds).
+	faultMu   sync.Mutex
+	faultStep string
+}
+
+var _ store.Repository = (*Store)(nil)
+
+type sqliteConnector struct {
+	drv *sqlite.Driver
+	dsn string
+}
+
+func (c *sqliteConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.drv.Open(c.dsn)
+}
+
+func (c *sqliteConnector) Driver() driver.Driver {
+	return c.drv
+}
+
+// Open opens and verifies the SQLite WAL database, applies embedded Goose migrations under lock,
+// and returns a ready Repository. Startup fails closed on pragma verification failure, dirty
+// migrations, newer schemas, or integrity/foreign-key errors (ADR-036, ADR-061, ADR-066).
+func Open(ctx context.Context, cfg Config) (*Store, error) {
+	migrations, err := fs.Sub(embeddedMigrationsFS, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("load embedded migrations: %w", store.ErrStorage)
+	}
+	return openWithMigrations(ctx, cfg, migrations)
+}
+
+func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS) (*Store, error) {
+	if strings.TrimSpace(cfg.Path) == "" {
+		return nil, fmt.Errorf("%w: database path is required", store.ErrInvalidInput)
+	}
+	absPath, err := filepath.Abs(cfg.Path)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid database path", store.ErrInvalidInput)
+	}
+	if strings.ContainsRune(absPath, '?') {
+		return nil, fmt.Errorf("%w: invalid database path character", store.ErrInvalidInput)
+	}
+
+	drv := &sqlite.Driver{}
+	drv.RegisterConnectionHook(configureAndVerifyConnection)
+
+	// _txlock=immediate ensures every read-write BeginTx executes BEGIN IMMEDIATE (ADR-061, ADR-066);
+	// ReadOnly BeginTx still uses deferred WAL read snapshots.
+	dsn := absPath + "?_txlock=immediate&_error_rc=1"
+	db := sql.OpenDB(&sqliteConnector{drv: drv, dsn: dsn})
+
+	maxOpen := cfg.MaxOpenConns
+	if maxOpen <= 0 {
+		maxOpen = DefaultMaxOpenConns
+	}
+	maxIdle := cfg.MaxIdleConns
+	if maxIdle <= 0 {
+		maxIdle = DefaultMaxIdleConns
+	}
+	if maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(maxIdle)
+
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, mapSQLiteError("open sqlite", err)
+	}
+
+	if err := runMigrationsAndValidate(ctx, db, absPath, migrationsFS, cfg.MigrationLockTimeout); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	return &Store{db: db}, nil
+}
+
+// configureAndVerifyConnection enforces and verifies all four ADR-061 settings on every
+// newly opened physical pool connection, failing initialization if any cannot be confirmed.
+func configureAndVerifyConnection(conn sqlite.ExecQuerierContext, _ string) error {
+	ctx := context.Background()
+
+	// Set busy_timeout first so subsequent persistent WAL pragma changes respect it.
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", DefaultBusyTimeoutMS), nil); err != nil {
+		return err
+	}
+	if err := verifyIntPragma(ctx, conn, "PRAGMA busy_timeout", DefaultBusyTimeoutMS); err != nil {
+		return err
+	}
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys = ON", nil); err != nil {
+		return err
+	}
+	if err := verifyIntPragma(ctx, conn, "PRAGMA foreign_keys", 1); err != nil {
+		return err
+	}
+
+	if err := ensureWALMode(ctx, conn); err != nil {
+		return err
+	}
+
+	if _, err := conn.ExecContext(ctx, "PRAGMA synchronous = FULL", nil); err != nil {
+		return err
+	}
+	if err := verifyIntPragma(ctx, conn, "PRAGMA synchronous", 2); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureWALMode(ctx context.Context, conn sqlite.ExecQuerierContext) error {
+	if err := verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal"); err == nil {
+		return nil
+	}
+
+	// Switching a brand-new database from DELETE to WAL mode requires an exclusive
+	// lock; when multiple processes/connections race at first open, SQLite can return
+	// SQLITE_BUSY immediately on lock upgrade without sleeping busy_timeout.
+	deadline := time.Now().Add(DefaultBusyTimeoutMS * time.Millisecond)
+	for {
+		_, err := conn.ExecContext(ctx, "PRAGMA journal_mode = WAL", nil)
+		if err == nil {
+			return verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal")
+		}
+		var sqErr *sqlite.Error
+		if !errors.As(err, &sqErr) || (sqErr.Code()&0xff) != sqlite3.SQLITE_BUSY {
+			return err
+		}
+		if err := verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal"); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func verifyIntPragma(ctx context.Context, conn sqlite.ExecQuerierContext, query string, want int64) error {
+	rows, err := conn.QueryContext(ctx, query, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	vals := make([]driver.Value, 1)
+	if err := rows.Next(vals); err != nil {
+		return errors.New("missing pragma result")
+	}
+	got, ok := vals[0].(int64)
+	if !ok || got != want {
+		return fmt.Errorf("pragma mismatch: got %v, want %d", vals[0], want)
+	}
+	return nil
+}
+
+func verifyTextPragma(ctx context.Context, conn sqlite.ExecQuerierContext, query string, want string) error {
+	rows, err := conn.QueryContext(ctx, query, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+
+	vals := make([]driver.Value, 1)
+	if err := rows.Next(vals); err != nil {
+		return errors.New("missing pragma result")
+	}
+	got, ok := vals[0].(string)
+	if !ok || !strings.EqualFold(got, want) {
+		return fmt.Errorf("pragma mismatch: got %v, want %s", vals[0], want)
+	}
+	return nil
+}
+
+// Ping verifies database connectivity and pool pragma health.
+func (s *Store) Ping(ctx context.Context) error {
+	return mapSQLiteError("ping", s.db.PingContext(ctx))
+}
+
+// SchemaVersion returns the highest applied migration version from goose_db_version.
+func (s *Store) SchemaVersion(ctx context.Context) (int64, error) {
+	var ver sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&ver); err != nil {
+		return 0, mapSQLiteError("schema version", err)
+	}
+	if !ver.Valid {
+		return 0, store.ErrDirtyMigration
+	}
+	return ver.Int64, nil
+}
+
+// Close closes the underlying SQLite database pool.
+func (s *Store) Close() error {
+	if s.db == nil {
+		return nil
+	}
+	return mapSQLiteError("close", s.db.Close())
+}
+
+// withWriteTx executes fn inside a serialized BEGIN IMMEDIATE transaction.
+// Every state-changing repository method runs through this boundary.
+func (s *Store) withWriteTx(ctx context.Context, op string, fn func(tx *sql.Tx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: false})
+	if err != nil {
+		return mapSQLiteError(op, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+
+	if err := fn(tx); err != nil {
+		return mapSQLiteError(op, err)
+	}
+	if err := s.checkFault("commit"); err != nil {
+		return mapSQLiteError(op, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return mapSQLiteError(op, err)
+	}
+	committed = true
+	return nil
+}
+
+// withReadTx executes fn inside a consistent WAL read-only snapshot transaction.
+func (s *Store) withReadTx(ctx context.Context, op string, fn func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return mapSQLiteError(op, err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	if err := fn(tx); err != nil {
+		return mapSQLiteError(op, err)
+	}
+	return nil
+}

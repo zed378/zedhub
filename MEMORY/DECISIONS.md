@@ -1297,3 +1297,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - `ncruces/go-sqlite3`, which runs SQLite compiled to WASM.
 
 **Consequences**: The build stays static for every target. Throughput relative to C SQLite is not measured; no performance claim is made until P1-13 measures it.
+
+## ADR-067 — One bidirectional control stream carries hello, challenge, proof and netmap
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-05, P1-06, P1-07, P1-08 (PG-08, SG-17, ADR-034, ADR-048) |
+| Decision maker | Product owner |
+
+**Context**: ADR-048 binds a session to the connection. Behind Cloudflare Tunnel, separate unary RPCs can travel on different HTTP/2 connections, so no per-agent connection handle survives the forwarding path without becoming a portable bearer token.
+
+**Decision**: The P1 control service has one bidirectional streaming RPC, `ControlService.Connect(stream AgentMessage) returns (stream ControllerMessage)`. The version hello, the challenge request and the challenge, the machine-key proof or ENROLL, and the netmap envelopes all travel on this stream. The session is the stream: authority gained by the proof exists only on that stream and ends when it closes. No session identifier is accepted on any other call. `SubscribeNetmap` is replaced by this stream. The ADR-046 message, deadline and backoff bounds apply to it, with the 15-second authentication handshake deadline measured from stream start to accepted proof.
+
+**Alternatives considered**: Separate unary hello and challenge RPCs with a separate server-streaming subscription, binding through the attempt id in metadata.
+
+**Consequences**: The P1-06, P1-07 and P1-08 specifications and the draft proto change. Rotating a netmap means opening a new stream with a new hello and proof. Long-lived stream behavior through Cloudflare Tunnel still needs evidence (SG-17, PG-07). Exact hello field validation and multi-major selection stay open (PG-08).
+
+## ADR-068 — Node lifecycle state wire numbers
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-08 (PG-09, ADR-051) |
+| Decision maker | Product owner |
+
+**Context**: ADR-051 fixed the netmap field table but gave no numbers for `NodeLifecycleState`.
+
+**Decision**: `0` unspecified (always rejected), `1` pending, `2` active, `3` expired, `4` disabled, `5` removed. In P1 a netmap carries only active peers; the other values serve P3.
+
+**Alternatives considered**: Active as `1`.
+
+**Consequences**: Numbers are fixed; they are never reused or renumbered.
+
+## ADR-069 — SQLite pool of four connections, no automatic busy retry
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-01 (PG-12, ADR-061, ADR-066) |
+| Decision maker | Product owner |
+
+**Context**: ADR-061 left the connection pool size and the busy-retry policy open.
+
+**Decision**: The repository uses a maximum of 4 open and 4 idle connections (`initial value`). Writes use immediate transactions with the ADR-061 `busy_timeout`. There is no automatic retry: a database that stays busy returns a distinct error and the caller decides.
+
+**Alternatives considered**: A single writer plus a separate read pool; a bounded automatic retry with backoff.
+
+**Consequences**: P1-13 measures contention before these values change. The multi-version upgrade matrix stays open (PG-12).
+
+## ADR-070 — Offline admin CLI writes the database directly; the daemon polls the outbox
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-03, P1-08 (PG-01, ADR-035, ADR-051) |
+| Decision maker | Product owner |
+
+**Context**: ADR-035 restricts P1 administration to the host OS administrator. How `zedhub-controller admin` commands reach a running daemon was open.
+
+**Decision**: The admin CLI opens the controller database itself with immediate transactions and writes the audit event in the same transaction. A running daemon detects changes by reading the netmap outbox for new `commit_pos` values every 1 second (`initial value`). There is no admin socket and no new network surface. Access is limited by root-only file permissions on the database and its directory.
+
+**Alternatives considered**: A root-only Unix socket to the daemon.
+
+**Consequences**: Netmap propagation of an admin change may lag by up to the poll interval plus delivery. The CLI refuses to run for a non-root caller and on a dirty or newer schema.

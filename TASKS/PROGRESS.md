@@ -39,7 +39,7 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 | TODO |
+| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 | REVIEW |
 | P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | TODO |
 | P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | TODO |
 | P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 | TODO |

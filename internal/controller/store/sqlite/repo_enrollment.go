@@ -1,0 +1,623 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/zed378/zedhub/internal/controller/store"
+)
+
+func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (*store.EnrollResult, error) {
+	if params.NetworkID.IsZero() || len(params.ClientOpID) == 0 || len(params.ClientOpID) > store.MaxClientOpIDLen || params.NodeName == "" || len(params.PresentedToken) == 0 {
+		return nil, fmt.Errorf("%w: invalid enrollment parameters", store.ErrInvalidInput)
+	}
+	if params.AllocateIPs == nil && (params.StaticIPv4 == nil || params.StaticIPv6 == nil) {
+		return nil, fmt.Errorf("%w: IP allocator or static addresses are required", store.ErrInvalidInput)
+	}
+	if err := params.Audit.Validate(); err != nil {
+		return nil, err
+	}
+	retention := params.RetryRetention
+	if retention <= 0 {
+		retention = store.DefaultRetryRetentionSeconds
+	}
+
+	var result *store.EnrollResult
+	err := s.withWriteTx(ctx, "enroll node", func(tx *sql.Tx) error {
+		net, err := scanNetwork(tx.QueryRowContext(
+			ctx,
+			`SELECT network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at
+			 FROM networks WHERE network_id = ?`,
+			params.NetworkID[:],
+		))
+		if err != nil {
+			return err
+		}
+		if net.RequireApproval {
+			return store.ErrApprovalUnsupported
+		}
+
+		// Check ADR-032 identity-bound retry binding within retention window.
+		retryHit, err := s.tryEnrollmentRetry(ctx, tx, params, retention)
+		if err != nil {
+			return err
+		}
+		if retryHit != nil {
+			retryHit.PolicyRevision = net.PolicyRevision
+			result = retryHit
+			return nil
+		}
+
+		// Fresh credential verification via network-scoped HMAC lookup tag + constant-time salted SHA-256 verifier (ADR-061, ADR-062).
+		lookupTag := store.ComputeLookupTag(params.Pepper, params.PresentedToken)
+		cred, err := scanPreAuthCredential(tx.QueryRowContext(
+			ctx,
+			`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
+			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+			 FROM preauth_credentials WHERE network_id = ? AND lookup_tag = ?`,
+			params.NetworkID[:], lookupTag[:],
+		))
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return store.ErrInvalidCredential
+			}
+			return err
+		}
+		if !store.VerifyPreAuthToken(params.Pepper, cred.VerifierVersion, cred.Salt, cred.LookupTag, cred.Verifier, params.PresentedToken) {
+			return store.ErrInvalidCredential
+		}
+		if cred.RevokedAt != nil {
+			return store.ErrCredentialRevoked
+		}
+		if cred.ExpiresAt <= params.NowUnix {
+			return store.ErrCredentialExpired
+		}
+		if !cred.Reusable && (cred.ConsumedAt != nil || cred.UseCount > 0) {
+			return store.ErrCredentialConsumed
+		}
+
+		// Allocate IPv4 and IPv6 addresses inside the serialized BEGIN IMMEDIATE write transaction (ADR-031).
+		var ipv4 [4]byte
+		var ipv6 [16]byte
+		if params.AllocateIPs != nil {
+			used4, used6, err := loadUsedAddresses(ctx, tx, params.NetworkID)
+			if err != nil {
+				return err
+			}
+			ipv4, ipv6, err = params.AllocateIPs(net.IPv4Prefix, net.IPv6ULAPrefix, used4, used6)
+			if err != nil {
+				return err
+			}
+		} else {
+			ipv4 = *params.StaticIPv4
+			ipv6 = *params.StaticIPv6
+		}
+
+		// Atomically consume or increment use count.
+		var updateRes sql.Result
+		if cred.Reusable {
+			updateRes, err = tx.ExecContext(
+				ctx,
+				`UPDATE preauth_credentials SET use_count = use_count + 1
+				 WHERE credential_id = ? AND network_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+				cred.CredentialID[:], params.NetworkID[:], params.NowUnix,
+			)
+		} else {
+			updateRes, err = tx.ExecContext(
+				ctx,
+				`UPDATE preauth_credentials SET consumed_at = ?, use_count = use_count + 1
+				 WHERE credential_id = ? AND network_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND use_count = 0`,
+				params.NowUnix, cred.CredentialID[:], params.NetworkID[:], params.NowUnix,
+			)
+		}
+		if err != nil {
+			return err
+		}
+		affected, err := updateRes.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return store.ErrCredentialConsumed
+		}
+
+		nodeID, err := store.NewID()
+		if err != nil {
+			return err
+		}
+		keyID, err := store.NewID()
+		if err != nil {
+			return err
+		}
+		allocID, err := store.NewID()
+		if err != nil {
+			return err
+		}
+		keyExpiresAt := params.NowUnix + net.NodeKeyLifetimeS
+
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, created_at, updated_at, removed_at)
+			 VALUES (?, ?, ?, 'active', ?, ?, ?, NULL)`,
+			nodeID[:], params.NetworkID[:], params.MachinePubKey[:], params.NodeName, params.NowUnix, params.NowUnix,
+		); err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
+			 VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
+			keyID[:], params.NetworkID[:], nodeID[:], params.NodePubKey[:], params.NowUnix, keyExpiresAt,
+		); err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO address_allocations (allocation_id, network_id, node_id, ipv4, ipv6, allocated_at)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+			allocID[:], params.NetworkID[:], nodeID[:], ipv4[:], ipv6[:], params.NowUnix,
+		); err != nil {
+			return err
+		}
+
+		// Replace expired retry binding if (client_op_id, machine_pubkey) existed past retention;
+		// otherwise insert fresh binding.
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO enrollment_retry_bindings (client_op_id, machine_pubkey, credential_id, network_id, node_pubkey, node_id, committed_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(client_op_id, machine_pubkey) DO UPDATE SET
+			   credential_id = excluded.credential_id,
+			   network_id = excluded.network_id,
+			   node_pubkey = excluded.node_pubkey,
+			   node_id = excluded.node_id,
+			   committed_at = excluded.committed_at`,
+			params.ClientOpID, params.MachinePubKey[:], cred.CredentialID[:], params.NetworkID[:], params.NodePubKey[:], nodeID[:], params.NowUnix,
+		); err != nil {
+			return err
+		}
+
+		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.NowUnix)
+		if err != nil {
+			return err
+		}
+
+		audit := params.Audit
+		if audit.TargetID == nil {
+			audit.TargetID = &nodeID
+		}
+		netID := params.NetworkID
+		if err := s.insertAuditEvent(ctx, tx, &netID, audit); err != nil {
+			return err
+		}
+
+		commitPos, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.enrolled", params.NowUnix)
+		if err != nil {
+			return err
+		}
+
+		result = &store.EnrollResult{
+			Node: store.NodeRecord{
+				Node: store.Node{
+					NodeID:        nodeID,
+					NetworkID:     params.NetworkID,
+					MachinePubKey: params.MachinePubKey,
+					State:         store.NodeStateActive,
+					Name:          params.NodeName,
+					CreatedAt:     params.NowUnix,
+					UpdatedAt:     params.NowUnix,
+				},
+				ActiveKey: store.NodePublicKey{
+					KeyID:      keyID,
+					NetworkID:  params.NetworkID,
+					NodeID:     nodeID,
+					NodePubKey: params.NodePubKey,
+					CreatedAt:  params.NowUnix,
+					ExpiresAt:  keyExpiresAt,
+				},
+				Allocation: store.AddressAllocation{
+					AllocationID: allocID,
+					NetworkID:    params.NetworkID,
+					NodeID:       nodeID,
+					IPv4:         ipv4,
+					IPv6:         ipv6,
+					AllocatedAt:  params.NowUnix,
+				},
+			},
+			PolicyRevision: newRev,
+			CommitPos:      commitPos,
+			Replayed:       false,
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store.EnrollNodeParams, retention int64) (*store.EnrollResult, error) {
+	var credIDB, netIDB, nodePubB, nodeIDB []byte
+	var committedAt int64
+	err := tx.QueryRowContext(
+		ctx,
+		`SELECT credential_id, network_id, node_pubkey, node_id, committed_at
+		 FROM enrollment_retry_bindings WHERE client_op_id = ? AND machine_pubkey = ?`,
+		params.ClientOpID, params.MachinePubKey[:],
+	).Scan(&credIDB, &netIDB, &nodePubB, &nodeIDB, &committedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Expired retry binding (> retention window): fall through to normal enrollment checks (ADR-061).
+	if params.NowUnix-committedAt > retention {
+		return nil, nil
+	}
+
+	boundCredID, err := bytesToID(credIDB)
+	if err != nil {
+		return nil, err
+	}
+	boundNetID, err := bytesToID(netIDB)
+	if err != nil {
+		return nil, err
+	}
+	boundNodePub, err := bytesTo32(nodePubB)
+	if err != nil {
+		return nil, err
+	}
+	boundNodeID, err := bytesToID(nodeIDB)
+	if err != nil {
+		return nil, err
+	}
+
+	if boundNetID != params.NetworkID || boundNodePub != params.NodePubKey {
+		return nil, store.ErrConflict
+	}
+
+	// Verify presented credential matches the bound credential_id using constant-time verification.
+	cred, err := scanPreAuthCredential(tx.QueryRowContext(
+		ctx,
+		`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
+		        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+		 FROM preauth_credentials WHERE network_id = ? AND credential_id = ?`,
+		params.NetworkID[:], boundCredID[:],
+	))
+	if err != nil {
+		return nil, store.ErrInvalidCredential
+	}
+	if !store.VerifyPreAuthToken(params.Pepper, cred.VerifierVersion, cred.Salt, cred.LookupTag, cred.Verifier, params.PresentedToken) {
+		return nil, store.ErrInvalidCredential
+	}
+	if cred.RevokedAt != nil {
+		return nil, store.ErrCredentialRevoked
+	}
+
+	rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, boundNodeID)
+	if err != nil {
+		return nil, err
+	}
+	if rec.Node.State != store.NodeStateActive {
+		return nil, store.ErrInvalidTransition
+	}
+
+	return &store.EnrollResult{
+		Node:     *rec,
+		Replayed: true,
+	}, nil
+}
+
+func loadUsedAddresses(ctx context.Context, tx *sql.Tx, networkID store.ID) ([][4]byte, [][16]byte, error) {
+	rows, err := tx.QueryContext(
+		ctx,
+		`SELECT ipv4, ipv6 FROM address_allocations WHERE network_id = ?`,
+		networkID[:],
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var v4 [][4]byte
+	var v6 [][16]byte
+	for rows.Next() {
+		var b4, b6 []byte
+		if err := rows.Scan(&b4, &b6); err != nil {
+			return nil, nil, err
+		}
+		a4, err := bytesTo4(b4)
+		if err != nil {
+			return nil, nil, err
+		}
+		a6, err := bytesTo16(b6)
+		if err != nil {
+			return nil, nil, err
+		}
+		v4 = append(v4, a4)
+		v6 = append(v6, a6)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return v4, v6, nil
+}
+
+func (s *Store) GetNode(ctx context.Context, networkID, nodeID store.ID) (*store.NodeRecord, error) {
+	if networkID.IsZero() || nodeID.IsZero() {
+		return nil, fmt.Errorf("%w: network_id and node_id are required", store.ErrInvalidInput)
+	}
+	var out *store.NodeRecord
+	err := s.withReadTx(ctx, "get node", func(tx *sql.Tx) error {
+		rec, err := getNodeRecordTx(ctx, tx, networkID, nodeID)
+		if err != nil {
+			return err
+		}
+		out = rec
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) GetNodeByMachinePubKey(ctx context.Context, machinePubKey [32]byte) (*store.NodeRecord, error) {
+	var out *store.NodeRecord
+	err := s.withReadTx(ctx, "get node by machine pubkey", func(tx *sql.Tx) error {
+		var nodeIDB, netIDB []byte
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT node_id, network_id FROM nodes WHERE machine_pubkey = ?`,
+			machinePubKey[:],
+		).Scan(&nodeIDB, &netIDB); err != nil {
+			return err
+		}
+		nid, err := bytesToID(netIDB)
+		if err != nil {
+			return err
+		}
+		id, err := bytesToID(nodeIDB)
+		if err != nil {
+			return err
+		}
+		rec, err := getNodeRecordTx(ctx, tx, nid, id)
+		if err != nil {
+			return err
+		}
+		out = rec
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) ListNodes(ctx context.Context, networkID store.ID, req store.PageRequest) (*store.Page[store.NodeRecord], error) {
+	if networkID.IsZero() {
+		return nil, fmt.Errorf("%w: network_id is required", store.ErrInvalidInput)
+	}
+	limit := req.NormalizeLimit()
+	var hasCursor bool
+	var curTime int64
+	var curID store.ID
+	if req.Cursor != "" {
+		var err error
+		curTime, curID, err = decodeTimeIDCursor(req.Cursor)
+		if err != nil {
+			return nil, err
+		}
+		hasCursor = true
+	}
+
+	var items []store.NodeRecord
+	var nextCursor string
+	err := s.withReadTx(ctx, "list nodes", func(tx *sql.Tx) error {
+		var rows *sql.Rows
+		var err error
+		if hasCursor {
+			rows, err = tx.QueryContext(
+				ctx,
+				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+				        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
+				        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
+				 FROM nodes n
+				 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
+				 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
+				 WHERE n.network_id = ? AND ((n.created_at > ?) OR (n.created_at = ? AND n.node_id > ?))
+				 ORDER BY n.created_at ASC, n.node_id ASC
+				 LIMIT ?`,
+				networkID[:], curTime, curTime, curID[:], limit+1,
+			)
+		} else {
+			rows, err = tx.QueryContext(
+				ctx,
+				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+				        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
+				        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
+				 FROM nodes n
+				 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
+				 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
+				 WHERE n.network_id = ?
+				 ORDER BY n.created_at ASC, n.node_id ASC
+				 LIMIT ?`,
+				networkID[:], limit+1,
+			)
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			rec, err := scanNodeRecord(rows)
+			if err != nil {
+				return err
+			}
+			items = append(items, *rec)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(items) > limit {
+			last := items[limit-1]
+			nextCursor = encodeTimeIDCursor(last.Node.CreatedAt, last.Node.NodeID)
+			items = items[:limit]
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &store.Page[store.NodeRecord]{Items: items, NextCursor: nextCursor}, nil
+}
+
+func (s *Store) TransitionNodeState(ctx context.Context, params store.TransitionNodeStateParams) (*store.NodeRecord, error) {
+	if params.NetworkID.IsZero() || params.NodeID.IsZero() || !params.ToState.IsValid() {
+		return nil, fmt.Errorf("%w: invalid node transition parameters", store.ErrInvalidInput)
+	}
+	if err := params.Audit.Validate(); err != nil {
+		return nil, err
+	}
+
+	var out *store.NodeRecord
+	err := s.withWriteTx(ctx, "transition node state", func(tx *sql.Tx) error {
+		rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		if !isAllowedP1Transition(rec.Node.State, params.ToState, rec.ActiveKey.ExpiresAt, params.NowUnix) {
+			return store.ErrInvalidTransition
+		}
+
+		var removedAt any
+		if params.ToState == store.NodeStateRemoved {
+			removedAt = params.NowUnix
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE nodes SET state = ?, updated_at = ?, removed_at = COALESCE(removed_at, ?)
+			 WHERE network_id = ? AND node_id = ?`,
+			string(params.ToState), params.NowUnix, removedAt, params.NetworkID[:], params.NodeID[:],
+		); err != nil {
+			return err
+		}
+
+		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.NowUnix)
+		if err != nil {
+			return err
+		}
+		netID := params.NetworkID
+		nodeID := params.NodeID
+		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+			return err
+		}
+		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.state."+string(params.ToState), params.NowUnix); err != nil {
+			return err
+		}
+
+		updated, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		out = updated
+		return nil
+	})
+	return out, err
+}
+
+// isAllowedP1Transition enforces the ADR-032 P1 lifecycle state machine.
+func isAllowedP1Transition(from, to store.NodeState, keyExpiresAt, nowUnix int64) bool {
+	switch from {
+	case store.NodeStateActive:
+		return to == store.NodeStateDisabled || to == store.NodeStateExpired || to == store.NodeStateRemoved
+	case store.NodeStateDisabled:
+		if to == store.NodeStateActive {
+			return keyExpiresAt > nowUnix
+		}
+		return to == store.NodeStateRemoved
+	case store.NodeStateExpired:
+		return to == store.NodeStateRemoved
+	case store.NodeStateRemoved:
+		return false
+	default:
+		return false
+	}
+}
+
+func getNodeRecordTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID) (*store.NodeRecord, error) {
+	return scanNodeRecord(tx.QueryRowContext(
+		ctx,
+		`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+		        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
+		        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
+		 FROM nodes n
+		 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
+		 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
+		 WHERE n.network_id = ? AND n.node_id = ?`,
+		networkID[:], nodeID[:],
+	))
+}
+
+func scanNodeRecord(r rowScanner) (*store.NodeRecord, error) {
+	var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B []byte
+	var stateStr string
+	var removedAt, supersededAt sql.NullInt64
+	var rec store.NodeRecord
+	if err := r.Scan(
+		&nodeIDB, &netIDB, &machineB, &stateStr, &rec.Node.Name, &rec.Node.CreatedAt, &rec.Node.UpdatedAt, &removedAt,
+		&keyIDB, &nodePubB, &discoB, &rec.ActiveKey.CreatedAt, &rec.ActiveKey.ExpiresAt, &supersededAt,
+		&allocIDB, &ip4B, &ip6B, &rec.Allocation.AllocatedAt,
+	); err != nil {
+		return nil, err
+	}
+	var err error
+	if rec.Node.NodeID, err = bytesToID(nodeIDB); err != nil {
+		return nil, err
+	}
+	if rec.Node.NetworkID, err = bytesToID(netIDB); err != nil {
+		return nil, err
+	}
+	if rec.Node.MachinePubKey, err = bytesTo32(machineB); err != nil {
+		return nil, err
+	}
+	rec.Node.State = store.NodeState(stateStr)
+	if !rec.Node.State.IsValid() {
+		return nil, store.ErrStorage
+	}
+	if removedAt.Valid {
+		v := removedAt.Int64
+		rec.Node.RemovedAt = &v
+	}
+
+	if rec.ActiveKey.KeyID, err = bytesToID(keyIDB); err != nil {
+		return nil, err
+	}
+	rec.ActiveKey.NetworkID = rec.Node.NetworkID
+	rec.ActiveKey.NodeID = rec.Node.NodeID
+	if rec.ActiveKey.NodePubKey, err = bytesTo32(nodePubB); err != nil {
+		return nil, err
+	}
+	if len(discoB) > 0 {
+		d, err := bytesTo32(discoB)
+		if err != nil {
+			return nil, err
+		}
+		rec.ActiveKey.DiscoPubKey = &d
+	}
+	if supersededAt.Valid {
+		v := supersededAt.Int64
+		rec.ActiveKey.SupersededAt = &v
+	}
+
+	if rec.Allocation.AllocationID, err = bytesToID(allocIDB); err != nil {
+		return nil, err
+	}
+	rec.Allocation.NetworkID = rec.Node.NetworkID
+	rec.Allocation.NodeID = rec.Node.NodeID
+	if rec.Allocation.IPv4, err = bytesTo4(ip4B); err != nil {
+		return nil, err
+	}
+	if rec.Allocation.IPv6, err = bytesTo16(ip6B); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}

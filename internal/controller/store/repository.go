@@ -1,0 +1,48 @@
+package store
+
+import "context"
+
+// Repository is the backend-agnostic persistence boundary for zedhub-controller (P1-01, ADR-004).
+// All SQL lives exclusively in the storage adapter package behind this interface.
+// Every state-changing operation commits its audit event (and, where netmap-visible state changes,
+// network policy_revision increment and netmap_outbox row) in the same atomic transaction (Hard rule 8).
+type Repository interface {
+	// Networks
+	CreateNetwork(ctx context.Context, params CreateNetworkParams) (*Network, error)
+	UpdateNetwork(ctx context.Context, params UpdateNetworkParams) (*Network, error)
+	DeleteNetwork(ctx context.Context, params DeleteNetworkParams) error
+	GetNetwork(ctx context.Context, networkID ID) (*Network, error)
+	GetNetworkByName(ctx context.Context, name string) (*Network, error)
+	ListNetworks(ctx context.Context, req PageRequest) (*Page[Network], error)
+
+	// Pre-auth credentials (ADR-032, ADR-061, ADR-062)
+	CreatePreAuthCredential(ctx context.Context, params CreatePreAuthCredentialParams) (*PreAuthCredential, error)
+	RevokePreAuthCredential(ctx context.Context, params RevokePreAuthCredentialParams) (*PreAuthCredential, error)
+	GetPreAuthCredential(ctx context.Context, networkID, credentialID ID) (*PreAuthCredential, error)
+	ListPreAuthCredentials(ctx context.Context, networkID ID, req PageRequest) (*Page[PreAuthCredential], error)
+
+	// Enrollment and nodes (ADR-031, ADR-032, ADR-061)
+	EnrollNode(ctx context.Context, params EnrollNodeParams) (*EnrollResult, error)
+	GetNode(ctx context.Context, networkID, nodeID ID) (*NodeRecord, error)
+	GetNodeByMachinePubKey(ctx context.Context, machinePubKey [32]byte) (*NodeRecord, error)
+	ListNodes(ctx context.Context, networkID ID, req PageRequest) (*Page[NodeRecord], error)
+	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
+
+	// Echo grants (ADR-029, ADR-043, ADR-062)
+	CreateEchoGrant(ctx context.Context, params CreateEchoGrantParams) (*EchoGrant, error)
+	DeleteEchoGrant(ctx context.Context, params DeleteEchoGrantParams) error
+	ListEchoGrants(ctx context.Context, networkID ID, req PageRequest) (*Page[EchoGrant], error)
+
+	// Netmap snapshot cutover, outbox, and retention (ADR-030, ADR-051, ADR-061)
+	ReadNetworkSnapshotForNode(ctx context.Context, networkID, recipientNodeID ID) (*NetmapSnapshotInput, error)
+	ListOutboxAfter(ctx context.Context, networkID ID, afterCommitPos int64, limit int) ([]OutboxEvent, error)
+	PruneOutbox(ctx context.Context, params PruneOutboxParams) (int64, error)
+	PruneExpiredRetryBindings(ctx context.Context, cutoffUnix int64, limit int) (int64, error)
+	PruneAuditEvents(ctx context.Context, params PruneAuditParams) (int64, error)
+
+	// Audit and diagnostics
+	ListAuditEvents(ctx context.Context, networkID *ID, req PageRequest) (*Page[AuditEvent], error)
+	SchemaVersion(ctx context.Context) (int64, error)
+	Ping(ctx context.Context) error
+	Close() error
+}

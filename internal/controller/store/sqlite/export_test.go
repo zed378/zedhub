@@ -1,0 +1,34 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"io/fs"
+)
+
+// FaultStep identifies a test-only fault-injection point inside write transactions.
+type FaultStep string
+
+const (
+	FaultRevisionBump FaultStep = "revision_bump"
+	FaultAuditInsert  FaultStep = "audit_insert"
+	FaultOutboxInsert FaultStep = "outbox_insert"
+	FaultCommit       FaultStep = "commit"
+)
+
+// RawDBForTesting exposes the underlying *sql.DB exclusively for sqlite package tests.
+func (s *Store) RawDBForTesting() *sql.DB {
+	return s.db
+}
+
+// SetFaultHookForTesting injects or clears a deterministic failure point in write transactions.
+func (s *Store) SetFaultHookForTesting(step FaultStep) {
+	s.faultMu.Lock()
+	s.faultStep = string(step)
+	s.faultMu.Unlock()
+}
+
+// OpenWithMigrationsForTesting opens a SQLite store using a caller-supplied migration FS.
+func OpenWithMigrationsForTesting(ctx context.Context, cfg Config, migrationsFS fs.FS) (*Store, error) {
+	return openWithMigrations(ctx, cfg, migrationsFS)
+}

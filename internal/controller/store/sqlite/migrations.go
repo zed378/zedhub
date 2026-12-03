@@ -1,0 +1,271 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
+
+	"github.com/zed378/zedhub/internal/controller/store"
+)
+
+//go:embed migrations/*.sql
+var embeddedMigrationsFS embed.FS
+
+var requiredApplicationTables = []string{
+	"networks",
+	"nodes",
+	"node_public_keys",
+	"address_allocations",
+	"preauth_credentials",
+	"enrollment_retry_bindings",
+	"audit_events",
+	"netmap_outbox",
+	"echo_grants",
+}
+
+// fileMigrationLocker implements goose/lock.Locker using an in-process mutex plus
+// an OS advisory file lock on <dbPath>.migrate.lock so concurrent processes serialize
+// startup migrations without adding unapproved tables to the SQLite schema (ADR-036).
+type fileMigrationLocker struct {
+	lockPath string
+	timeout  time.Duration
+
+	mu   sync.Mutex
+	file *os.File
+}
+
+var _ lock.Locker = (*fileMigrationLocker)(nil)
+
+func newFileMigrationLocker(dbPath string, timeout time.Duration) *fileMigrationLocker {
+	if timeout <= 0 {
+		timeout = 5 * time.Second // initial value matching busy_timeout
+	}
+	return &fileMigrationLocker{
+		lockPath: dbPath + ".migrate.lock",
+		timeout:  timeout,
+	}
+}
+
+func (l *fileMigrationLocker) Lock(ctx context.Context, _ *sql.DB) error {
+	l.mu.Lock()
+
+	if err := os.MkdirAll(filepath.Dir(l.lockPath), 0o700); err != nil {
+		l.mu.Unlock()
+		return fmt.Errorf("create lock dir: %w", store.ErrMigrationLock)
+	}
+
+	// #nosec G304 -- lockPath is derived strictly from the operator-configured DB path.
+	f, err := os.OpenFile(l.lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		l.mu.Unlock()
+		return fmt.Errorf("open migration lock: %w", store.ErrMigrationLock)
+	}
+
+	deadline := time.Now().Add(l.timeout)
+	for {
+		acquired, lockErr := tryFlock(f)
+		if lockErr != nil {
+			_ = f.Close()
+			l.mu.Unlock()
+			return fmt.Errorf("acquire migration lock: %w", store.ErrMigrationLock)
+		}
+		if acquired {
+			l.file = f
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			l.mu.Unlock()
+			return errors.Join(store.ErrMigrationLock, err)
+		}
+		if time.Now().After(deadline) {
+			_ = f.Close()
+			l.mu.Unlock()
+			return store.ErrMigrationLock
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			_ = f.Close()
+			l.mu.Unlock()
+			return errors.Join(store.ErrMigrationLock, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+func (l *fileMigrationLocker) Unlock(_ context.Context, _ *sql.DB) error {
+	f := l.file
+	l.file = nil
+	var err error
+	if f != nil {
+		err = unlockFlock(f)
+		if closeErr := f.Close(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}
+	l.mu.Unlock()
+	return err
+}
+
+func runMigrationsAndValidate(ctx context.Context, db *sql.DB, dbPath string, migrationsFS fs.FS, lockTimeout time.Duration) error {
+	locker := newFileMigrationLocker(dbPath, lockTimeout)
+
+	provider, err := goose.NewProvider(
+		goose.DialectSQLite3,
+		db,
+		migrationsFS,
+		goose.WithLocker(locker),
+		goose.WithDisableGlobalRegistry(true),
+	)
+	if err != nil {
+		return mapSQLiteError("init migration provider", err)
+	}
+
+	sources := provider.ListSources()
+	if len(sources) == 0 {
+		return fmt.Errorf("no embedded migrations: %w", store.ErrStorage)
+	}
+	knownVersions := make(map[int64]struct{}, len(sources))
+	var maxEmbedded int64
+	for _, src := range sources {
+		knownVersions[src.Version] = struct{}{}
+		if src.Version > maxEmbedded {
+			maxEmbedded = src.Version
+		}
+	}
+
+	// Acquire the migration lock across pre-flight inspection, Goose Up, and post-flight validation
+	// so concurrent processes cannot interleave inspection and DDL (ADR-036, ADR-061).
+	if err := locker.Lock(ctx, db); err != nil {
+		return err
+	}
+	preErr := inspectGooseState(ctx, db, knownVersions, maxEmbedded)
+	if unlockErr := locker.Unlock(ctx, db); unlockErr != nil && preErr == nil {
+		preErr = unlockErr
+	}
+	if preErr != nil {
+		return preErr
+	}
+
+	if _, err := provider.Up(ctx); err != nil {
+		return mapSQLiteError("apply migrations", err)
+	}
+
+	if err := locker.Lock(ctx, db); err != nil {
+		return err
+	}
+	defer func() {
+		_ = locker.Unlock(ctx, db)
+	}()
+
+	if err := inspectGooseState(ctx, db, knownVersions, maxEmbedded); err != nil {
+		return err
+	}
+	if err := validatePostMigrationDB(ctx, db); err != nil {
+		return err
+	}
+	return nil
+}
+
+// inspectGooseState enforces ADR-061's strict dirty-migration and newer-schema rules
+// before serving. Goose itself ignores is_applied=0 and newer DB versions in UpVersions,
+// so we check goose_db_version directly and fail closed without altering it.
+func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]struct{}, maxEmbedded int64) error {
+	var tableExists int
+	if err := db.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
+		goose.DefaultTablename,
+	).Scan(&tableExists); err != nil {
+		return mapSQLiteError("check migration table", err)
+	}
+	if tableExists == 0 {
+		return nil
+	}
+
+	rows, err := db.QueryContext(ctx, `SELECT version_id, is_applied FROM goose_db_version ORDER BY id ASC`)
+	if err != nil {
+		return mapSQLiteError("read migration state", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	rowCount := 0
+	hasZero := false
+	for rows.Next() {
+		var versionID int64
+		var isApplied int
+		if err := rows.Scan(&versionID, &isApplied); err != nil {
+			return mapSQLiteError("scan migration state", err)
+		}
+		rowCount++
+		if isApplied != 1 {
+			return store.ErrDirtyMigration
+		}
+		if versionID == 0 {
+			hasZero = true
+			continue
+		}
+		if versionID > maxEmbedded {
+			return store.ErrSchemaTooNew
+		}
+		if _, ok := knownVersions[versionID]; !ok {
+			return store.ErrDirtyMigration
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return mapSQLiteError("iterate migration state", err)
+	}
+	if rowCount == 0 || !hasZero {
+		return store.ErrDirtyMigration
+	}
+	return nil
+}
+
+func validatePostMigrationDB(ctx context.Context, db *sql.DB) error {
+	for _, table := range requiredApplicationTables {
+		var count int
+		if err := db.QueryRowContext(
+			ctx,
+			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
+			table,
+		).Scan(&count); err != nil {
+			return mapSQLiteError("validate schema tables", err)
+		}
+		if count != 1 {
+			return fmt.Errorf("missing required table: %w", store.ErrDirtyMigration)
+		}
+	}
+
+	var integrity string
+	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&integrity); err != nil {
+		return mapSQLiteError("integrity check", err)
+	}
+	if integrity != "ok" {
+		return fmt.Errorf("integrity check failed: %w", store.ErrDirtyMigration)
+	}
+
+	fkRows, err := db.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return mapSQLiteError("foreign key check", err)
+	}
+	defer func() { _ = fkRows.Close() }()
+	if fkRows.Next() {
+		return fmt.Errorf("foreign key check failed: %w", store.ErrForeignKey)
+	}
+	if err := fkRows.Err(); err != nil {
+		return mapSQLiteError("foreign key check iterate", err)
+	}
+	return nil
+}

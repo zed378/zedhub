@@ -55,7 +55,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW — implemented and verified with `make check/test/test-abuse/build-all` on the lab VM (2026-12-03 record); `test-lab` and specification updates for ADR-069/070 pending |
 | **Size** | M (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-02-node-keys.md), [ADRs](../MEMORY/DECISIONS.md) ADR-006, ADR-038, ADR-053 |

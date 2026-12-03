@@ -13,6 +13,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/cli"
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
@@ -300,6 +301,8 @@ func runAdminNode(ctx context.Context, args []string, stdout io.Writer, opts Opt
 		return runNodeGet(ctx, args[1:], stdout, opts)
 	case "rename":
 		return runNodeRename(ctx, args[1:], stdout, opts)
+	case "set-endpoint":
+		return runNodeSetEndpoint(ctx, args[1:], stdout, opts)
 	case "disable":
 		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateDisabled, "node.disable", "admin node disable")
 	case "enable":
@@ -417,13 +420,18 @@ func runNodeGet(ctx context.Context, args []string, stdout io.Writer, opts Optio
 	}
 	v4 := netip.AddrFrom4(nr.Allocation.IPv4)
 	v6 := netip.AddrFrom16(nr.Allocation.IPv6)
-	_, _ = fmt.Fprintf(stdout, "id=%s network_id=%s name=%s state=%s ipv4=%s ipv6=%s machine_key=%s node_key=%s key_expires_at=%s created_at=%s updated_at=%s\n",
+	epDisplay := nr.Node.Endpoint
+	if epDisplay == "" {
+		epDisplay = "none"
+	}
+	_, _ = fmt.Fprintf(stdout, "id=%s network_id=%s name=%s state=%s ipv4=%s ipv6=%s endpoint=%s machine_key=%s node_key=%s key_expires_at=%s created_at=%s updated_at=%s\n",
 		nr.Node.NodeID.String(),
 		nr.Node.NetworkID.String(),
 		nr.Node.Name,
 		nr.Node.State,
 		v4.String(),
 		v6.String(),
+		epDisplay,
 		hex.EncodeToString(nr.Node.MachinePubKey[:]),
 		hex.EncodeToString(nr.ActiveKey.NodePubKey[:]),
 		time.Unix(nr.ActiveKey.ExpiresAt, 0).UTC().Format(time.RFC3339),
@@ -502,6 +510,92 @@ func runNodeRename(ctx context.Context, args []string, stdout io.Writer, opts Op
 		nr.Node.NetworkID.String(),
 		nr.Node.Name,
 		nr.Node.State,
+	)
+	return nil
+}
+
+func runNodeSetEndpoint(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	target, remaining := extractLeadingTarget(args)
+	fs := flag.NewFlagSet("admin node set-endpoint", flag.ContinueOnError)
+	var dbPath, pepperPath, networkTarget, endpoint string
+	var clearEndpoint bool
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
+	fs.StringVar(&endpoint, "endpoint", "", "Numeric UDP endpoint ip:port or [ipv6]:port")
+	fs.BoolVar(&clearEndpoint, "clear", false, "Clear the node endpoint")
+	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+		return err
+	}
+	if target == "" {
+		if fs.NArg() != 1 {
+			return fmt.Errorf("%w: node id is required", cli.ErrInvalidFlag)
+		}
+		target = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if strings.TrimSpace(networkTarget) == "" {
+		return fmt.Errorf("%w: --network is required", store.ErrInvalidInput)
+	}
+	nodeID, err := store.ParseID(target)
+	if err != nil {
+		return fmt.Errorf("%w: invalid node id", store.ErrInvalidInput)
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if clearEndpoint == (endpoint != "") {
+		return fmt.Errorf("%w: specify exactly one of --endpoint or --clear", store.ErrInvalidInput)
+	}
+	action := "node.endpoint.clear"
+	if endpoint != "" {
+		if err := controlproto.ValidateEndpoint(endpoint); err != nil {
+			return fmt.Errorf("%w: invalid --endpoint", store.ErrInvalidInput)
+		}
+		action = "node.endpoint.set"
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	netRec, err := resolveNetwork(ctx, s, networkTarget)
+	if err != nil {
+		return err
+	}
+	nowUnix := opts.Now().UTC().Unix()
+	nr, err := s.SetNodeEndpoint(ctx, store.SetNodeEndpointParams{
+		NetworkID: netRec.NetworkID,
+		NodeID:    nodeID,
+		Endpoint:  endpoint,
+		NowUnix:   nowUnix,
+		Audit: store.AuditInput{
+			Actor:        "host command: admin node set-endpoint",
+			Action:       action,
+			TargetType:   "node",
+			TargetID:     &nodeID,
+			Outcome:      "success",
+			MetadataJSON: marshalAuditMeta(map[string]any{"endpointSet": endpoint != ""}),
+			OccurredAt:   nowUnix,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	epDisplay := nr.Node.Endpoint
+	if epDisplay == "" {
+		epDisplay = "none"
+	}
+	_, _ = fmt.Fprintf(stdout, "id=%s network_id=%s endpoint=%s\n",
+		nr.Node.NodeID.String(),
+		nr.Node.NetworkID.String(),
+		epDisplay,
 	)
 	return nil
 }

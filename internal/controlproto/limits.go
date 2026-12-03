@@ -41,13 +41,13 @@ const (
 	MinClientOpIDBytes      = 1
 	MaxClientOpIDBytes      = 128
 	MaxProtoRecursionDepth  = 16
-	MaxAddressesPerNode     = 16  // Initial pre-allocation bound
-	MaxEndpointsPerPeer     = 16  // Initial pre-allocation bound
-	MaxInboundGrantsPerView = 49  // Initial pre-allocation bound (ADR-055 grant_in4/6)
-	MaxSourceIPsPerGrant    = 16  // Initial pre-allocation bound
-	MaxGrantIDBytes         = 64  // Initial pre-allocation bound
-	MaxCIDRStringBytes      = 64  // Initial pre-allocation bound
-	MaxEndpointStringBytes  = 256 // Initial pre-allocation bound
+	MaxAddressesPerNode     = 2  // ADR-090: 1 IPv4 /32 + 1 IPv6 /128
+	MaxEndpointsPerPeer     = 1  // ADR-090: at most 1 numeric UDP endpoint per peer
+	MaxInboundGrantsPerView = 49 // ADR-046 / ADR-090: 49 unique grants
+	MaxSourceIPsPerGrant    = 2  // ADR-090: 1 IPv4 /32 + 1 IPv6 /128
+	MaxGrantIDBytes         = 64 // Initial P1 bound
+	MaxCIDRStringBytes      = 64 // Initial P1 bound
+	MaxEndpointStringBytes  = 64 // Initial P1 bound (numeric ip:port or [ipv6]:port <= 47 bytes)
 )
 
 var (

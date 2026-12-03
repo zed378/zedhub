@@ -1,0 +1,577 @@
+// Package netmap implements the agent-side P1 netmap receiver, validator,
+// sequence state machine, monotonic lease tracker, and control.NetmapHandler seam
+// (P1-08, ADR-030, ADR-045, ADR-051, ADR-088, ADR-090).
+package netmap
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/netmapdigest"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	// MaxSnapshotLease is the ADR-045 / ADR-051 offline lease ceiling (initial value).
+	MaxSnapshotLease = 24 * time.Hour
+	// NodeKeyExpiryMargin is the ADR-045 / ADR-051 early stop margin before key expiry (initial value).
+	NodeKeyExpiryMargin = 5 * time.Minute
+)
+
+var (
+	// ErrIdentityMismatch indicates an envelope targeted a different network, node, or key.
+	ErrIdentityMismatch = errors.New("agent netmap: recipient or key identity mismatch")
+	// ErrSequenceDivergence indicates a gap, stale seq, wrong base_seq, or epoch mismatch requiring resync.
+	ErrSequenceDivergence = errors.New("agent netmap: sequence or epoch divergence")
+	// ErrConflictingDuplicate indicates identical (epoch, seq) with a different envelope digest.
+	ErrConflictingDuplicate = errors.New("agent netmap: conflicting duplicate envelope")
+	// ErrPolicyRevisionConflict indicates a revision regression or same revision with altered effective policy.
+	ErrPolicyRevisionConflict = errors.New("agent netmap: policy revision integrity conflict")
+	// ErrLeaseExpired indicates the monotonic offline snapshot lease or key window expired.
+	ErrLeaseExpired = errors.New("agent netmap: snapshot lease expired")
+	// ErrMissingNodeID indicates the local node_id has not been bound via configuration or enrollment.
+	ErrMissingNodeID = errors.New("agent netmap: local node_id not bound")
+)
+
+// CandidateView contains a validated, materialized view ready for SG-16 deny-barrier application.
+type CandidateView struct {
+	SourceEnvelope    *controlv1.NetmapEnvelope
+	EffectiveView     *controlv1.NetmapSnapshot
+	EnvelopeDigest    [32]byte
+	AuthDigest        [32]byte
+	HistoryEpoch      uint64
+	Seq               uint64
+	PolicyRevision    uint64
+	IsSnapshot        bool
+	LeaseIssuedUnixS  int64
+	LeaseExpiresUnixS int64
+	LeaseDuration     time.Duration
+	MonotonicDeadline time.Time
+}
+
+// ViewApplier is the P1-09 / P1-10 data-plane installation seam.
+type ViewApplier interface {
+	ApplyView(ctx context.Context, view CandidateView) error
+	OnIntegrityError(ctx context.Context, err error)
+}
+
+// StatusSnapshot exposes sanitized synchronization metadata for zedhub status (AB-21).
+type StatusSnapshot struct {
+	HasInstalled      bool
+	HistoryEpoch      uint64
+	Seq               uint64
+	PolicyRevision    uint64
+	RevisionFloor     uint64
+	LeaseIssuedUnixS  int64
+	LeaseExpiresUnixS int64
+	LeaseExpired      bool
+	PeerCount         int
+	InboundGrantCount int
+}
+
+// ReceiverConfig configures an agent netmap Receiver.
+type ReceiverConfig struct {
+	NetworkID            string
+	NodeID               string
+	SelfNodePubKey       [controlproto.WireGuardPublicKeySize]byte
+	InitialRevisionFloor uint64
+	Applier              ViewApplier
+	MonoNow              func() time.Time
+	WallNow              func() time.Time
+	OnLeaseExpired       func()
+}
+
+// Receiver implements control.NetmapHandler with strict P1 bounds, ADR-088 digests,
+// ADR-030 sequencing, ADR-051 policy-revision integrity, and ADR-045 monotonic leases.
+type Receiver struct {
+	networkID      string
+	selfNodePubKey [controlproto.WireGuardPublicKeySize]byte
+	applier        ViewApplier
+	monoNow        func() time.Time
+	wallNow        func() time.Time
+	onLeaseExpired func()
+
+	nodeIDMu sync.RWMutex
+	nodeID   string
+
+	applyMu             sync.Mutex
+	hasInstalled        bool
+	installedEpoch      uint64
+	installedSeq        uint64
+	installedRevision   uint64
+	revisionFloor       uint64
+	installedEnvDigest  [32]byte
+	installedAuthDigest [32]byte
+	installedView       *controlv1.NetmapSnapshot
+	sourceSnapshot      *controlv1.NetmapEnvelope
+	leaseIssuedUnixS    int64
+	leaseExpiresUnixS   int64
+	monoDeadline        time.Time
+	leaseExpired        bool
+
+	statusMu sync.RWMutex
+	status   StatusSnapshot
+}
+
+var _ control.NetmapHandler = (*Receiver)(nil)
+
+// NewReceiver constructs a fail-closed agent netmap Receiver.
+func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
+	if err := controlproto.ValidateCanonicalUUID(cfg.NetworkID); err != nil {
+		return nil, fmt.Errorf("agent netmap network_id: %w", err)
+	}
+	if cfg.NodeID != "" {
+		if err := controlproto.ValidateCanonicalUUID(cfg.NodeID); err != nil {
+			return nil, fmt.Errorf("agent netmap node_id: %w", err)
+		}
+	}
+	if cfg.Applier == nil {
+		return nil, errors.New("agent netmap: view applier required")
+	}
+	monoNow := cfg.MonoNow
+	if monoNow == nil {
+		monoNow = time.Now
+	}
+	wallNow := cfg.WallNow
+	if wallNow == nil {
+		wallNow = func() time.Time { return time.Now().UTC() }
+	}
+	return &Receiver{
+		networkID:      cfg.NetworkID,
+		nodeID:         cfg.NodeID,
+		selfNodePubKey: cfg.SelfNodePubKey,
+		revisionFloor:  cfg.InitialRevisionFloor,
+		applier:        cfg.Applier,
+		monoNow:        monoNow,
+		wallNow:        wallNow,
+		onLeaseExpired: cfg.OnLeaseExpired,
+		status: StatusSnapshot{
+			RevisionFloor: cfg.InitialRevisionFloor,
+		},
+	}, nil
+}
+
+// SetNodeID binds the local canonical node UUID after ENROLL completes.
+func (r *Receiver) SetNodeID(nodeID string) error {
+	if err := controlproto.ValidateCanonicalUUID(nodeID); err != nil {
+		return err
+	}
+	r.nodeIDMu.Lock()
+	r.nodeID = nodeID
+	r.nodeIDMu.Unlock()
+	return nil
+}
+
+func (r *Receiver) currentNodeID() (string, error) {
+	r.nodeIDMu.RLock()
+	id := r.nodeID
+	r.nodeIDMu.RUnlock()
+	if id == "" {
+		return "", ErrMissingNodeID
+	}
+	return id, nil
+}
+
+// Status returns a sanitized copy of synchronization state without secrets or raw envelopes.
+func (r *Receiver) Status() StatusSnapshot {
+	r.statusMu.RLock()
+	defer r.statusMu.RUnlock()
+	return r.status
+}
+
+// BuildSubscribeRequest returns the in-stream SubscribeNetmapRequest carrying
+// diagnostic-only last-observed epoch/seq (ADR-030, ADR-067).
+func (r *Receiver) BuildSubscribeRequest(_ context.Context, selectedVer controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	if selectedVer.Major != controlproto.SupportedProtocolMajor || selectedVer.Minor != controlproto.SupportedProtocolMinor {
+		return nil, controlproto.ErrUnsupportedVersion
+	}
+	st := r.Status()
+	return &controlv1.SubscribeNetmapRequest{
+		ProtocolMajor:    selectedVer.Major,
+		ProtocolMinor:    selectedVer.Minor,
+		LastHistoryEpoch: st.HistoryEpoch,
+		LastSeq:          st.Seq,
+	}, nil
+}
+
+// HandleNetmap validates one NetmapEnvelope, verifies sequence/epoch/digest/revision/lease
+// invariants, and invokes the ViewApplier behind the SG-16 deny barrier.
+func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelope) error {
+	expectedNodeID, err := r.currentNodeID()
+	if err != nil {
+		return err
+	}
+	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+		return err
+	}
+	if env.GetNetworkId() != r.networkID || env.GetRecipientNodeId() != expectedNodeID {
+		return ErrIdentityMismatch
+	}
+
+	envDigest, err := netmapdigest.EnvelopeDigest(env)
+	if err != nil {
+		return err
+	}
+
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+
+	// Exact duplicate (epoch, seq, envelope digest) is a safe no-op (ADR-030).
+	if r.hasInstalled && env.GetHistoryEpoch() == r.installedEpoch && env.GetSeq() == r.installedSeq {
+		if envDigest == r.installedEnvDigest {
+			return nil
+		}
+		r.applier.OnIntegrityError(ctx, ErrConflictingDuplicate)
+		return ErrConflictingDuplicate
+	}
+
+	switch p := env.GetPayload().(type) {
+	case *controlv1.NetmapEnvelope_Snapshot:
+		return r.handleSnapshotLocked(ctx, env, p.Snapshot, envDigest, expectedNodeID)
+	case *controlv1.NetmapEnvelope_Delta:
+		return r.handleDeltaLocked(ctx, env, p.Delta, envDigest, expectedNodeID)
+	default:
+		return controlproto.ErrMalformedMessage
+	}
+}
+
+func (r *Receiver) handleSnapshotLocked(
+	ctx context.Context,
+	env *controlv1.NetmapEnvelope,
+	snap *controlv1.NetmapSnapshot,
+	envDigest [32]byte,
+	expectedNodeID string,
+) error {
+	if !bytes.Equal(snap.GetSelf().GetNodePublicKey(), r.selfNodePubKey[:]) {
+		return ErrIdentityMismatch
+	}
+	if env.GetPolicyRevision() < r.revisionFloor {
+		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
+		return ErrPolicyRevisionConflict
+	}
+
+	authDigest, err := netmapdigest.AuthorizationDigest(snap)
+	if err != nil {
+		return err
+	}
+	if r.hasInstalled && env.GetPolicyRevision() == r.installedRevision && authDigest != r.installedAuthDigest {
+		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
+		return ErrPolicyRevisionConflict
+	}
+
+	monoNow := r.monoNow()
+	wallNow := r.wallNow().UTC().Unix()
+	leaseDur, monoDeadline, err := computeMonotonicLease(
+		monoNow,
+		wallNow,
+		env.GetLeaseIssuedUnixS(),
+		env.GetLeaseExpiresUnixS(),
+		snap.GetSelf().GetNodeKeyExpiresUnixS(),
+	)
+	if err != nil {
+		r.applier.OnIntegrityError(ctx, err)
+		return err
+	}
+
+	effective := proto.Clone(snap).(*controlv1.NetmapSnapshot)
+	canonicalizeSnapshot(effective)
+	srcClone := proto.Clone(env).(*controlv1.NetmapEnvelope)
+
+	if env.GetPolicyRevision() > r.revisionFloor {
+		r.revisionFloor = env.GetPolicyRevision()
+	}
+
+	cand := CandidateView{
+		SourceEnvelope:    srcClone,
+		EffectiveView:     effective,
+		EnvelopeDigest:    envDigest,
+		AuthDigest:        authDigest,
+		HistoryEpoch:      env.GetHistoryEpoch(),
+		Seq:               env.GetSeq(),
+		PolicyRevision:    env.GetPolicyRevision(),
+		IsSnapshot:        true,
+		LeaseIssuedUnixS:  env.GetLeaseIssuedUnixS(),
+		LeaseExpiresUnixS: env.GetLeaseExpiresUnixS(),
+		LeaseDuration:     leaseDur,
+		MonotonicDeadline: monoDeadline,
+	}
+	if err := r.applier.ApplyView(ctx, cand); err != nil {
+		r.updateStatusLocked()
+		return err
+	}
+
+	r.hasInstalled = true
+	r.installedEpoch = env.GetHistoryEpoch()
+	r.installedSeq = env.GetSeq()
+	r.installedRevision = env.GetPolicyRevision()
+	r.installedEnvDigest = envDigest
+	r.installedAuthDigest = authDigest
+	r.installedView = effective
+	r.sourceSnapshot = srcClone
+	r.leaseIssuedUnixS = env.GetLeaseIssuedUnixS()
+	r.leaseExpiresUnixS = env.GetLeaseExpiresUnixS()
+	r.monoDeadline = monoDeadline
+	r.leaseExpired = false
+	_ = expectedNodeID
+	r.updateStatusLocked()
+	return nil
+}
+
+func (r *Receiver) handleDeltaLocked(
+	ctx context.Context,
+	env *controlv1.NetmapEnvelope,
+	delta *controlv1.NetmapDelta,
+	envDigest [32]byte,
+	expectedNodeID string,
+) error {
+	if !r.hasInstalled {
+		return fmt.Errorf("%w: delta before initial snapshot", ErrSequenceDivergence)
+	}
+	if env.GetHistoryEpoch() != r.installedEpoch {
+		return fmt.Errorf("%w: history_epoch mismatch", ErrSequenceDivergence)
+	}
+	if env.GetBaseSeq() != r.installedSeq || env.GetSeq() != r.installedSeq+1 {
+		return fmt.Errorf("%w: non-consecutive delta", ErrSequenceDivergence)
+	}
+	if env.GetPolicyRevision() < r.installedRevision || env.GetPolicyRevision() < r.revisionFloor {
+		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
+		return ErrPolicyRevisionConflict
+	}
+
+	monoNow := r.monoNow()
+	if r.leaseExpired || !monoNow.Before(r.monoDeadline) {
+		r.leaseExpired = true
+		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
+		r.updateStatusLocked()
+		return ErrLeaseExpired
+	}
+
+	candidate, err := materializeDelta(r.installedView, delta, r.networkID, expectedNodeID, r.selfNodePubKey)
+	if err != nil {
+		return err
+	}
+	authDigest, err := netmapdigest.AuthorizationDigest(candidate)
+	if err != nil {
+		return err
+	}
+	if env.GetPolicyRevision() == r.installedRevision && authDigest != r.installedAuthDigest {
+		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
+		return ErrPolicyRevisionConflict
+	}
+
+	// ADR-045 / ADR-051: a delta can never extend the snapshot lease or key expiry deadline.
+	candidateDeadline := r.monoDeadline
+	wallNow := r.wallNow().UTC().Unix()
+	keyRem := time.Duration(candidate.GetSelf().GetNodeKeyExpiresUnixS()-int64(NodeKeyExpiryMargin/time.Second)-wallNow) * time.Second
+	if keyRem <= 0 {
+		r.leaseExpired = true
+		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
+		r.updateStatusLocked()
+		return ErrLeaseExpired
+	}
+	if tightDeadline := monoNow.Add(keyRem); tightDeadline.Before(candidateDeadline) {
+		candidateDeadline = tightDeadline
+	}
+
+	if env.GetPolicyRevision() > r.revisionFloor {
+		r.revisionFloor = env.GetPolicyRevision()
+	}
+
+	cand := CandidateView{
+		SourceEnvelope:    proto.Clone(r.sourceSnapshot).(*controlv1.NetmapEnvelope),
+		EffectiveView:     candidate,
+		EnvelopeDigest:    envDigest,
+		AuthDigest:        authDigest,
+		HistoryEpoch:      env.GetHistoryEpoch(),
+		Seq:               env.GetSeq(),
+		PolicyRevision:    env.GetPolicyRevision(),
+		IsSnapshot:        false,
+		LeaseIssuedUnixS:  r.leaseIssuedUnixS,
+		LeaseExpiresUnixS: r.leaseExpiresUnixS,
+		LeaseDuration:     candidateDeadline.Sub(monoNow),
+		MonotonicDeadline: candidateDeadline,
+	}
+	if err := r.applier.ApplyView(ctx, cand); err != nil {
+		r.updateStatusLocked()
+		return err
+	}
+
+	r.installedSeq = env.GetSeq()
+	r.installedRevision = env.GetPolicyRevision()
+	r.installedEnvDigest = envDigest
+	r.installedAuthDigest = authDigest
+	r.installedView = candidate
+	r.monoDeadline = candidateDeadline
+	r.updateStatusLocked()
+	return nil
+}
+
+// CheckLease checks monotonic lease validity and invokes OnIntegrityError and
+// OnLeaseExpired once if the installed lease has expired (ADR-045).
+func (r *Receiver) CheckLease(ctx context.Context) bool {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	if !r.hasInstalled || r.leaseExpired {
+		return !r.leaseExpired
+	}
+	if r.monoNow().Before(r.monoDeadline) {
+		return true
+	}
+	r.leaseExpired = true
+	r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
+	r.updateStatusLocked()
+	if r.onLeaseExpired != nil {
+		r.onLeaseExpired()
+	}
+	return false
+}
+
+// RunLeaseMonitor periodically checks monotonic lease validity until ctx is canceled.
+func (r *Receiver) RunLeaseMonitor(ctx context.Context, interval time.Duration) error {
+	if interval <= 0 {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			r.CheckLease(ctx)
+		}
+	}
+}
+
+func (r *Receiver) updateStatusLocked() {
+	peerCount := 0
+	grantCount := 0
+	if r.installedView != nil {
+		peerCount = len(r.installedView.GetPeers())
+		grantCount = len(r.installedView.GetInboundGrants())
+	}
+	st := StatusSnapshot{
+		HasInstalled:      r.hasInstalled,
+		HistoryEpoch:      r.installedEpoch,
+		Seq:               r.installedSeq,
+		PolicyRevision:    r.installedRevision,
+		RevisionFloor:     r.revisionFloor,
+		LeaseIssuedUnixS:  r.leaseIssuedUnixS,
+		LeaseExpiresUnixS: r.leaseExpiresUnixS,
+		LeaseExpired:      r.leaseExpired,
+		PeerCount:         peerCount,
+		InboundGrantCount: grantCount,
+	}
+	r.statusMu.Lock()
+	r.status = st
+	r.statusMu.Unlock()
+}
+
+func computeMonotonicLease(
+	monoNow time.Time,
+	wallNowUnix int64,
+	issuedUnix int64,
+	expiresUnix int64,
+	keyExpiresUnix int64,
+) (time.Duration, time.Time, error) {
+	if issuedUnix <= 0 || expiresUnix <= issuedUnix {
+		return 0, time.Time{}, ErrLeaseExpired
+	}
+	maxDur := MaxSnapshotLease
+	declaredDur := time.Duration(expiresUnix-issuedUnix) * time.Second
+	if declaredDur < maxDur {
+		maxDur = declaredDur
+	}
+	keyCutoff := keyExpiresUnix - int64(NodeKeyExpiryMargin/time.Second)
+	if keyCutoff <= issuedUnix {
+		return 0, time.Time{}, ErrLeaseExpired
+	}
+	if keyDur := time.Duration(keyCutoff-issuedUnix) * time.Second; keyDur < maxDur {
+		maxDur = keyDur
+	}
+	// A fast local wall clock may expire authority early, never extend it (ADR-045).
+	if wallNowUnix > issuedUnix {
+		wallRem := time.Duration(expiresUnix-wallNowUnix) * time.Second
+		if wallRem < maxDur {
+			maxDur = wallRem
+		}
+		if wallKeyRem := time.Duration(keyCutoff-wallNowUnix) * time.Second; wallKeyRem < maxDur {
+			maxDur = wallKeyRem
+		}
+	}
+	if maxDur <= 0 {
+		return 0, time.Time{}, ErrLeaseExpired
+	}
+	return maxDur, monoNow.Add(maxDur), nil
+}
+
+func materializeDelta(
+	base *controlv1.NetmapSnapshot,
+	delta *controlv1.NetmapDelta,
+	networkID string,
+	recipientID string,
+	selfPub [controlproto.WireGuardPublicKeySize]byte,
+) (*controlv1.NetmapSnapshot, error) {
+	next := proto.Clone(base).(*controlv1.NetmapSnapshot)
+	if su := delta.GetSelfUpdate(); su != nil {
+		if !bytes.Equal(su.GetNodePublicKey(), selfPub[:]) {
+			return nil, ErrIdentityMismatch
+		}
+		next.Self = proto.Clone(su).(*controlv1.SelfNode)
+	}
+
+	peerMap := make(map[string]*controlv1.PeerView, len(next.GetPeers())+len(delta.GetUpsertPeers()))
+	for _, p := range next.GetPeers() {
+		peerMap[p.GetNodeId()] = p
+	}
+	for _, rmID := range delta.GetRemovePeerIds() {
+		delete(peerMap, rmID)
+	}
+	for _, up := range delta.GetUpsertPeers() {
+		peerMap[up.GetNodeId()] = proto.Clone(up).(*controlv1.PeerView)
+	}
+	if len(peerMap) > controlproto.MaxPeersPerView {
+		return nil, fmt.Errorf("%w: resulting peers exceed %d", controlproto.ErrCollectionLimit, controlproto.MaxPeersPerView)
+	}
+
+	peers := make([]*controlv1.PeerView, 0, len(peerMap))
+	for _, p := range peerMap {
+		peers = append(peers, p)
+	}
+	next.Peers = peers
+
+	if fu := delta.GetFilterUpdate(); fu != nil {
+		grants := make([]*controlv1.InboundEchoGrant, len(fu.GetGrants()))
+		for i, g := range fu.GetGrants() {
+			grants[i] = proto.Clone(g).(*controlv1.InboundEchoGrant)
+		}
+		next.InboundGrants = grants
+	}
+
+	canonicalizeSnapshot(next)
+	if err := controlproto.ValidateStrictP1Snapshot(next, networkID, recipientID); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+func canonicalizeSnapshot(snap *controlv1.NetmapSnapshot) {
+	slices.SortFunc(snap.Peers, func(a, b *controlv1.PeerView) int {
+		return strings.Compare(a.GetNodeId(), b.GetNodeId())
+	})
+	slices.SortFunc(snap.InboundGrants, func(a, b *controlv1.InboundEchoGrant) int {
+		if c := strings.Compare(a.GetSourceNodeId(), b.GetSourceNodeId()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.GetGrantId(), b.GetGrantId())
+	})
+}

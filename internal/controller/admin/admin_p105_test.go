@@ -35,8 +35,6 @@ import (
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/preauthkey"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func writeTestPepperFile(t *testing.T, dir string) string {
@@ -113,14 +111,26 @@ func (w *syncLineWriter) String() string {
 	return w.buf.String()
 }
 
-type failClosedNetmap struct{}
+var errSnapshotObserved = errors.New("synthetic snapshot observed")
 
-func (failClosedNetmap) BuildSubscribeRequest(_ context.Context, ver controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+type snapshotProbe struct {
+	networkID string
+	received  *controlv1.NetmapEnvelope
+}
+
+func (*snapshotProbe) BuildSubscribeRequest(_ context.Context, ver controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
 	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: ver.Major, ProtocolMinor: ver.Minor}, nil
 }
 
-func (failClosedNetmap) HandleNetmap(_ context.Context, _ *controlv1.NetmapEnvelope) error {
-	return errors.New("not implemented")
+func (p *snapshotProbe) HandleNetmap(_ context.Context, env *controlv1.NetmapEnvelope) error {
+	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+		return err
+	}
+	if env.NetworkId != p.networkID || env.GetSnapshot() == nil || env.Seq != 1 || env.BaseSeq != 0 {
+		return errors.New("unexpected initial netmap")
+	}
+	p.received = env
+	return errSnapshotObserved
 }
 
 func TestAdminCLI_PreAuthKeyLifecycle(t *testing.T) {
@@ -397,6 +407,33 @@ func TestAdminCLI_NodeLifecycle(t *testing.T) {
 		t.Fatalf("unexpected inspect output: %q", stdout.String())
 	}
 
+	// ADR-091: only an explicit numeric endpoint or a clear operation is accepted.
+	for _, tc := range []struct {
+		name  string
+		flags []string
+		code  int
+		want  string
+	}{
+		{"set", []string{"--endpoint", "198.51.100.2:51820"}, admin.ExitOK, "endpoint=198.51.100.2:51820"},
+		{"hostname", []string{"--endpoint", "peer.example:51820"}, admin.ExitUsage, ""},
+		{"zero-port", []string{"--endpoint", "198.51.100.2:0"}, admin.ExitUsage, ""},
+		{"both", []string{"--endpoint", "198.51.100.2:51820", "--clear"}, admin.ExitUsage, ""},
+		{"neither", nil, admin.ExitUsage, ""},
+		{"clear", []string{"--clear"}, admin.ExitOK, "endpoint=none"},
+	} {
+		t.Run("endpoint-"+tc.name, func(t *testing.T) {
+			stdout.Reset()
+			stderr.Reset()
+			args := append([]string{"admin", "node", "set-endpoint", nodeIDs[0], "--db", dbPath, "--network", "corp"}, tc.flags...)
+			if code := admin.RunWithOptions(ctx, args, &stdout, &stderr, "dev", opts); code != tc.code {
+				t.Fatalf("exit=%d want=%d stderr=%q", code, tc.code, stderr.String())
+			}
+			if tc.want != "" && !strings.Contains(stdout.String(), tc.want) {
+				t.Fatalf("output=%q want %q", stdout.String(), tc.want)
+			}
+		})
+	}
+
 	// node rename.
 	stdout.Reset()
 	stderr.Reset()
@@ -584,7 +621,7 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 		t.Fatalf("/api/v1/networks status = %d, want 403", respAPI.StatusCode)
 	}
 
-	// Verify gRPC ENROLL then AUTHENTICATE against serve, stopping cleanly at nil NetmapStreamer seam.
+	// P1-08: both enrollment and reconnect deliver a fresh authenticated snapshot.
 	id, err := keys.Generate()
 	if err != nil {
 		t.Fatal(err)
@@ -598,21 +635,25 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	enrollProbe := &snapshotProbe{networkID: netRec.NetworkID.String()}
 	clientEnroll, err := agentcontrol.NewClient(agentcontrol.ClientConfig{
 		ControllerURL: "https://" + listenAddr,
 		RootCAs:       pool,
 		Authenticator: enrollAuth,
-		NetmapHandler: failClosedNetmap{},
+		NetmapHandler: enrollProbe,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := clientEnroll.DialAndRunOnce(ctx); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("serve enroll err = %v, want FailedPrecondition (P1-08 seam)", err)
+	if err := clientEnroll.DialAndRunOnce(ctx); !errors.Is(err, errSnapshotObserved) {
+		t.Fatalf("serve enroll err = %v, want snapshot delivery", err)
 	}
 	self := enrollAuth.EnrolledSelf()
 	if self == nil || self.GetNodeId() == "" {
 		t.Fatalf("expected EnrolledSelf from serve")
+	}
+	if enrollProbe.received.RecipientNodeId != self.NodeId {
+		t.Fatal("enrollment snapshot recipient mismatch")
 	}
 
 	machAuth, err := agentcontrol.NewMachineAuthenticator(agentcontrol.MachineAuthenticatorConfig{
@@ -624,17 +665,21 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	authProbe := &snapshotProbe{networkID: netRec.NetworkID.String()}
 	clientAuth, err := agentcontrol.NewClient(agentcontrol.ClientConfig{
 		ControllerURL: "https://" + listenAddr,
 		RootCAs:       pool,
 		Authenticator: machAuth,
-		NetmapHandler: failClosedNetmap{},
+		NetmapHandler: authProbe,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := clientAuth.DialAndRunOnce(ctx); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("serve auth err = %v, want FailedPrecondition (P1-08 seam)", err)
+	if err := clientAuth.DialAndRunOnce(ctx); !errors.Is(err, errSnapshotObserved) {
+		t.Fatalf("serve auth err = %v, want snapshot delivery", err)
+	}
+	if authProbe.received.RecipientNodeId != self.NodeId {
+		t.Fatal("reconnect snapshot recipient mismatch")
 	}
 
 	stopServe()

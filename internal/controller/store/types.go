@@ -82,13 +82,14 @@ type Network struct {
 	UpdatedAt        int64
 }
 
-// Node represents a persisted node membership row (ADR-032, ADR-061).
+// Node represents a persisted node membership row (ADR-032, ADR-061, ADR-091).
 type Node struct {
 	NodeID        ID
 	NetworkID     ID
 	MachinePubKey [32]byte
 	State         NodeState
 	Name          string
+	Endpoint      string
 	CreatedAt     int64
 	UpdatedAt     int64
 	RemovedAt     *int64
@@ -214,6 +215,7 @@ type PeerSnapshot struct {
 	ActiveKey       NodePublicKey
 	Allocation      AddressAllocation
 	MayInitiateEcho bool
+	InboundGrantID  *ID
 }
 
 // NetmapSnapshotInput holds committed network state and the matching outbox high-water position (ADR-051).
@@ -345,6 +347,15 @@ type RenameNodeParams struct {
 	NetworkID ID
 	NodeID    ID
 	Name      string
+	NowUnix   int64
+	Audit     AuditInput
+}
+
+// SetNodeEndpointParams defines inputs for setting or clearing a node's P1 numeric UDP endpoint (ADR-091).
+type SetNodeEndpointParams struct {
+	NetworkID ID
+	NodeID    ID
+	Endpoint  string
 	NowUnix   int64
 	Audit     AuditInput
 }

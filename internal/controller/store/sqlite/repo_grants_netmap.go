@@ -30,6 +30,19 @@ func (s *Store) CreateEchoGrant(ctx context.Context, params store.CreateEchoGran
 			return err
 		}
 
+		// Reject grants targeting removed tombstones while preserving FK errors for unknown/cross-network nodes.
+		var removedCount int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT COUNT(*) FROM nodes WHERE network_id = ? AND node_id IN (?, ?) AND state = 'removed'`,
+			params.NetworkID[:], params.SourceNodeID[:], params.DestNodeID[:],
+		).Scan(&removedCount); err != nil {
+			return err
+		}
+		if removedCount > 0 {
+			return store.ErrInvalidTransition
+		}
+
 		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.CreatedAt)
 		if err != nil {
 			return err
@@ -224,10 +237,11 @@ func (s *Store) ReadNetworkSnapshotForNode(ctx context.Context, networkID, recip
 		// is true iff an edge (recipient -> peer) exists.
 		rows, err := tx.QueryContext(
 			ctx,
-			`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+			`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
 			        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
 			        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at,
-			        CASE WHEN out_g.grant_id IS NOT NULL THEN 1 ELSE 0 END AS may_initiate_echo
+			        CASE WHEN out_g.grant_id IS NOT NULL THEN 1 ELSE 0 END AS may_initiate_echo,
+			        in_g.grant_id
 			 FROM nodes n
 			 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
 			 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
@@ -247,18 +261,22 @@ func (s *Store) ReadNetworkSnapshotForNode(ctx context.Context, networkID, recip
 
 		var peers []store.PeerSnapshot
 		for rows.Next() {
-			var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B []byte
+			var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B, inGrantIDB []byte
 			var stateStr string
+			var endpoint sql.NullString
 			var removedAt, supersededAt sql.NullInt64
 			var mayInit int
 			var p store.PeerSnapshot
 			if err := rows.Scan(
-				&nodeIDB, &netIDB, &machineB, &stateStr, &p.Node.Name, &p.Node.CreatedAt, &p.Node.UpdatedAt, &removedAt,
+				&nodeIDB, &netIDB, &machineB, &stateStr, &p.Node.Name, &endpoint, &p.Node.CreatedAt, &p.Node.UpdatedAt, &removedAt,
 				&keyIDB, &nodePubB, &discoB, &p.ActiveKey.CreatedAt, &p.ActiveKey.ExpiresAt, &supersededAt,
 				&allocIDB, &ip4B, &ip6B, &p.Allocation.AllocatedAt,
-				&mayInit,
+				&mayInit, &inGrantIDB,
 			); err != nil {
 				return err
+			}
+			if endpoint.Valid {
+				p.Node.Endpoint = endpoint.String
 			}
 			if p.Node.NodeID, err = bytesToID(nodeIDB); err != nil {
 				return err
@@ -297,6 +315,13 @@ func (s *Store) ReadNetworkSnapshotForNode(ctx context.Context, networkID, recip
 				return err
 			}
 			p.MayInitiateEcho = mayInit == 1
+			if len(inGrantIDB) > 0 {
+				gid, err := bytesToID(inGrantIDB)
+				if err != nil {
+					return err
+				}
+				p.InboundGrantID = &gid
+			}
 			peers = append(peers, p)
 		}
 		if err := rows.Err(); err != nil {
@@ -369,6 +394,70 @@ func (s *Store) ListOutboxAfter(ctx context.Context, networkID store.ID, afterCo
 		return rows.Err()
 	})
 	return items, err
+}
+
+func (s *Store) ListOutboxEventsAfter(ctx context.Context, afterCommitPos int64, limit int) ([]store.OutboxEvent, error) {
+	if afterCommitPos < 0 {
+		return nil, fmt.Errorf("%w: invalid outbox commit position", store.ErrInvalidInput)
+	}
+	if limit <= 0 {
+		limit = store.DefaultPageLimit
+	}
+	if limit > store.MaxPageLimit {
+		limit = store.MaxPageLimit
+	}
+
+	var items []store.OutboxEvent
+	err := s.withReadTx(ctx, "list all outbox", func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(
+			ctx,
+			`SELECT commit_pos, network_id, policy_revision, scope_node_id, change_kind, committed_at
+			 FROM netmap_outbox
+			 WHERE commit_pos > ?
+			 ORDER BY commit_pos ASC
+			 LIMIT ?`,
+			afterCommitPos, limit,
+		)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+
+		for rows.Next() {
+			var nidB, scopeB []byte
+			var rev int64
+			var ev store.OutboxEvent
+			if err := rows.Scan(&ev.CommitPos, &nidB, &rev, &scopeB, &ev.ChangeKind, &ev.CommittedAt); err != nil {
+				return err
+			}
+			var err error
+			if ev.NetworkID, err = bytesToID(nidB); err != nil {
+				return err
+			}
+			if rev < 0 {
+				return store.ErrStorage
+			}
+			ev.PolicyRevision = uint64(rev)
+			if len(scopeB) > 0 {
+				sid, err := bytesToID(scopeB)
+				if err != nil {
+					return err
+				}
+				ev.ScopeNodeID = &sid
+			}
+			items = append(items, ev)
+		}
+		return rows.Err()
+	})
+	return items, err
+}
+
+func (s *Store) LatestOutboxCommitPos(ctx context.Context) (int64, error) {
+	var pos int64
+	err := s.withReadTx(ctx, "latest outbox commit pos", func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(commit_pos), 0) FROM netmap_outbox`).Scan(&pos)
+	})
+	return pos, err
 }
 
 func (s *Store) PruneOutbox(ctx context.Context, params store.PruneOutboxParams) (int64, error) {

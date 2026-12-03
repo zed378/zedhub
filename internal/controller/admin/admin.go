@@ -14,16 +14,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zed378/zedhub/internal/cli"
 	"github.com/zed378/zedhub/internal/controller/challenge"
 	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controller/ipam"
+	"github.com/zed378/zedhub/internal/controller/netmap"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 	"github.com/zed378/zedhub/internal/controller/transport"
+	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
@@ -115,7 +118,7 @@ func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -191,13 +194,15 @@ func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return runAdminPreAuthKey(ctx, args[1:], stdout, opts)
 	case "node":
 		return runAdminNode(ctx, args[1:], stdout, opts)
+	case "grant":
+		return runAdminGrant(ctx, args[1:], stdout, opts)
 	default:
 		return fmt.Errorf("%w: unknown admin subcommand", cli.ErrInvalidFlag)
 	}
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -211,9 +216,13 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  node list             List nodes in a network")
 	_, _ = fmt.Fprintln(w, "  node get              Inspect a node (alias: inspect)")
 	_, _ = fmt.Fprintln(w, "  node rename           Rename a non-removed node")
+	_, _ = fmt.Fprintln(w, "  node set-endpoint     Set or clear a node numeric UDP endpoint")
 	_, _ = fmt.Fprintln(w, "  node disable          Disable a node")
 	_, _ = fmt.Fprintln(w, "  node enable           Enable a disabled node with an unexpired key")
 	_, _ = fmt.Fprintln(w, "  node remove           Permanently tombstone and remove a node")
+	_, _ = fmt.Fprintln(w, "  grant create          Grant directed ICMP/ICMPv6 echo initiation")
+	_, _ = fmt.Fprintln(w, "  grant list            List directed echo grants in a network")
+	_, _ = fmt.Fprintln(w, "  grant revoke          Revoke a directed echo grant")
 }
 
 func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
@@ -673,8 +682,8 @@ func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts
 
 // runServe validates host permissions, pepper custody (ADR-076), applies forward SQLite
 // migrations (ADR-080), and starts the TLS 1.3 HTTP/2 controller transport boundary
-// (gRPC challenge handler when configured, fail-closed NetmapStreamer nil seam, /healthz,
-// and denied /api/v1/*).
+// (gRPC challenge handler when configured, per-node netmaps and the ADR-070 outbox
+// poller, /healthz, and denied /api/v1/*).
 func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	if err := opts.HostGuard.CheckAdminPrivilege(); err != nil {
 		return err
@@ -780,6 +789,17 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		challengeHandler = h
 	}
 
+	adm := transport.NewAdmissionController(nil)
+	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
+	hub, err := netmap.NewHub(netmap.HubConfig{
+		Repo:     s,
+		Registry: reg,
+		Now:      opts.Now,
+	})
+	if err != nil {
+		return fmt.Errorf("build controller netmap hub: %w", store.ErrStorage)
+	}
+
 	srv, err := transport.NewServer(transport.ServerConfig{
 		Certificates:           []tls.Certificate{cert},
 		OriginMTLS:             originMTLS,
@@ -788,11 +808,12 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		MandatoryTunnelPath:    mandatoryTunnel,
 		CloudflareOverwritesIP: cloudflareOverwritesIP,
 		SourceAttribution:      srcAttr,
+		Admission:              adm,
+		Registry:               reg,
 		ChallengeHandler:       challengeHandler,
-		// NetmapStreamer stays nil (P1-08 fail-closed seam).
-		NetmapStreamer: nil,
-		RESTHandler:    httpapi.NewHandler(),
-		HealthCheck:    s.Ping,
+		NetmapStreamer:         hub,
+		RESTHandler:            httpapi.NewHandler(),
+		HealthCheck:            s.Ping,
 	})
 	if err != nil {
 		return fmt.Errorf("build controller transport: %w", store.ErrInvalidInput)
@@ -804,21 +825,36 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 	}
 	_, _ = fmt.Fprintf(stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
 
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_ = hub.Run(runCtx)
+	}()
+
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- srv.Serve(ctx, ln)
+		errCh <- srv.Serve(runCtx, ln)
 	}()
 
 	select {
 	case <-ctx.Done():
+		cancelRun()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
-		if srvErr := <-errCh; srvErr != nil {
+		srvErr := <-errCh
+		wg.Wait()
+		if srvErr != nil {
 			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
 		}
 		return nil
 	case srvErr := <-errCh:
+		cancelRun()
+		wg.Wait()
 		if srvErr != nil {
 			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
 		}

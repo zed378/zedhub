@@ -32,6 +32,7 @@ type Repository interface {
 	GetNodeByMachinePubKey(ctx context.Context, machinePubKey [32]byte) (*NodeRecord, error)
 	ListNodes(ctx context.Context, networkID ID, req PageRequest) (*Page[NodeRecord], error)
 	RenameNode(ctx context.Context, params RenameNodeParams) (*NodeRecord, error)
+	SetNodeEndpoint(ctx context.Context, params SetNodeEndpointParams) (*NodeRecord, error)
 	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
 
 	// Echo grants (ADR-029, ADR-043, ADR-062)
@@ -39,9 +40,11 @@ type Repository interface {
 	DeleteEchoGrant(ctx context.Context, params DeleteEchoGrantParams) error
 	ListEchoGrants(ctx context.Context, networkID ID, req PageRequest) (*Page[EchoGrant], error)
 
-	// Netmap snapshot cutover, outbox, and retention (ADR-030, ADR-051, ADR-061)
+	// Netmap snapshot cutover, outbox, and retention (ADR-030, ADR-051, ADR-061, ADR-070)
 	ReadNetworkSnapshotForNode(ctx context.Context, networkID, recipientNodeID ID) (*NetmapSnapshotInput, error)
 	ListOutboxAfter(ctx context.Context, networkID ID, afterCommitPos int64, limit int) ([]OutboxEvent, error)
+	ListOutboxEventsAfter(ctx context.Context, afterCommitPos int64, limit int) ([]OutboxEvent, error)
+	LatestOutboxCommitPos(ctx context.Context) (int64, error)
 	PruneOutbox(ctx context.Context, params PruneOutboxParams) (int64, error)
 	PruneExpiredRetryBindings(ctx context.Context, cutoffUnix int64, limit int) (int64, error)
 	PruneAuditEvents(ctx context.Context, params PruneAuditParams) (int64, error)

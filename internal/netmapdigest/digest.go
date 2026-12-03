@@ -1,0 +1,373 @@
+// Package netmapdigest implements ADR-088 canonical binary SHA-256 digests
+// for NetmapSnapshot authorization consistency and NetmapEnvelope duplicate detection.
+package netmapdigest
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+)
+
+const (
+	// AuthorizationDigestDomain is the exact ADR-088 domain prefix for AuthorizationDigest.
+	AuthorizationDigestDomain = "zedhub.netmap.v1/authorization-digest/v1"
+	// EnvelopeDigestDomain is the exact ADR-088 domain prefix for EnvelopeDigest.
+	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
+)
+
+var (
+	// ErrInvalidInput indicates a nil or out-of-bounds netmap structure passed to digest encoding.
+	ErrInvalidInput = errors.New("netmapdigest: invalid netmap structure")
+)
+
+// AuthorizationDigest computes the canonical ADR-088 SHA-256 digest of a
+// materialized NetmapSnapshot, covering identity, keys, addresses, grants,
+// may_initiate_echo, and node-key expiry while excluding peer endpoints.
+func AuthorizationDigest(snap *controlv1.NetmapSnapshot) ([32]byte, error) {
+	preimage, err := authorizationPreimage(snap)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(preimage), nil
+}
+
+// EnvelopeDigest computes the canonical ADR-088 SHA-256 digest over all fields
+// of a NetmapEnvelope, including endpoints, lease metadata, and timestamps.
+func EnvelopeDigest(env *controlv1.NetmapEnvelope) ([32]byte, error) {
+	preimage, err := envelopePreimage(env)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(preimage), nil
+}
+
+func authorizationPreimage(snap *controlv1.NetmapSnapshot) ([]byte, error) {
+	if snap == nil || snap.GetSelf() == nil {
+		return nil, fmt.Errorf("%w: snapshot and self are required", ErrInvalidInput)
+	}
+	if len(snap.GetPeers()) > controlproto.MaxPeersPerView {
+		return nil, fmt.Errorf("%w: peer count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+	}
+	if len(snap.GetInboundGrants()) > controlproto.MaxInboundGrantsPerView {
+		return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
+	}
+
+	out := make([]byte, 0, 512)
+	out = append(out, AuthorizationDigestDomain...)
+
+	var err error
+	out, err = appendSelfNode(out, snap.GetSelf())
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendSortedPeers(out, snap.GetPeers(), false)
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendSortedGrants(out, snap.GetInboundGrants())
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
+	if env == nil {
+		return nil, fmt.Errorf("%w: nil netmap envelope", ErrInvalidInput)
+	}
+	if err := controlproto.ValidateCanonicalUUID(env.GetNetworkId()); err != nil {
+		return nil, fmt.Errorf("%w: invalid network_id", ErrInvalidInput)
+	}
+	if err := controlproto.ValidateCanonicalUUID(env.GetRecipientNodeId()); err != nil {
+		return nil, fmt.Errorf("%w: invalid recipient_node_id", ErrInvalidInput)
+	}
+
+	out := make([]byte, 0, 512)
+	out = append(out, EnvelopeDigestDomain...)
+	out = binary.BigEndian.AppendUint32(out, env.GetProtocolMajor())
+	out = binary.BigEndian.AppendUint32(out, env.GetProtocolMinor())
+	var err error
+	out, err = appendStr(out, env.GetNetworkId())
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendStr(out, env.GetRecipientNodeId())
+	if err != nil {
+		return nil, err
+	}
+	out = binary.BigEndian.AppendUint64(out, env.GetHistoryEpoch())
+	out = binary.BigEndian.AppendUint64(out, env.GetSeq())
+	out = binary.BigEndian.AppendUint64(out, env.GetBaseSeq())
+	out = binary.BigEndian.AppendUint64(out, env.GetPolicyRevision())
+	out = binary.BigEndian.AppendUint64(out, uint64(env.GetGeneratedUnixNs()))   // #nosec G115 -- ADR-088 encodes signed times as two's complement
+	out = binary.BigEndian.AppendUint64(out, uint64(env.GetLeaseIssuedUnixS()))  // #nosec G115 -- ADR-088 encodes signed times as two's complement
+	out = binary.BigEndian.AppendUint64(out, uint64(env.GetLeaseExpiresUnixS())) // #nosec G115 -- ADR-088 encodes signed times as two's complement
+
+	switch p := env.GetPayload().(type) {
+	case *controlv1.NetmapEnvelope_Snapshot:
+		if p == nil || p.Snapshot == nil || p.Snapshot.GetSelf() == nil {
+			return nil, fmt.Errorf("%w: nil snapshot or self", ErrInvalidInput)
+		}
+		if len(p.Snapshot.GetPeers()) > controlproto.MaxPeersPerView {
+			return nil, fmt.Errorf("%w: peer count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+		}
+		if len(p.Snapshot.GetInboundGrants()) > controlproto.MaxInboundGrantsPerView {
+			return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
+		}
+		out = append(out, 1)
+		out, err = appendSelfNode(out, p.Snapshot.GetSelf())
+		if err != nil {
+			return nil, err
+		}
+		out, err = appendSortedPeers(out, p.Snapshot.GetPeers(), true)
+		if err != nil {
+			return nil, err
+		}
+		out, err = appendSortedGrants(out, p.Snapshot.GetInboundGrants())
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+
+	case *controlv1.NetmapEnvelope_Delta:
+		if p == nil || p.Delta == nil {
+			return nil, fmt.Errorf("%w: nil delta", ErrInvalidInput)
+		}
+		if len(p.Delta.GetUpsertPeers()) > controlproto.MaxPeersPerView {
+			return nil, fmt.Errorf("%w: upsert_peers count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+		}
+		if len(p.Delta.GetRemovePeerIds()) > controlproto.MaxPeersPerView {
+			return nil, fmt.Errorf("%w: remove_peer_ids count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+		}
+		out = append(out, 2)
+		if su := p.Delta.GetSelfUpdate(); su != nil {
+			out = append(out, 1)
+			out, err = appendSelfNode(out, su)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			out = append(out, 0)
+		}
+		out, err = appendSortedPeers(out, p.Delta.GetUpsertPeers(), true)
+		if err != nil {
+			return nil, err
+		}
+		for _, rid := range p.Delta.GetRemovePeerIds() {
+			if err := controlproto.ValidateCanonicalUUID(rid); err != nil {
+				return nil, fmt.Errorf("%w: invalid remove_peer_id", ErrInvalidInput)
+			}
+		}
+		out, err = appendSortedStrings(out, p.Delta.GetRemovePeerIds())
+		if err != nil {
+			return nil, err
+		}
+		if fu := p.Delta.GetFilterUpdate(); fu != nil {
+			if len(fu.GetGrants()) > controlproto.MaxInboundGrantsPerView {
+				return nil, fmt.Errorf("%w: filter_update grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
+			}
+			out = append(out, 1, boolByte(fu.GetReplaceAll()))
+			out, err = appendSortedGrants(out, fu.GetGrants())
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			out = append(out, 0)
+		}
+		return out, nil
+
+	default:
+		return nil, fmt.Errorf("%w: missing netmap payload", ErrInvalidInput)
+	}
+}
+
+func appendSelfNode(dst []byte, s *controlv1.SelfNode) ([]byte, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: nil self node", ErrInvalidInput)
+	}
+	if err := controlproto.ValidateSelfNode(s); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+	var err error
+	dst, err = appendStr(dst, s.GetNodeId())
+	if err != nil {
+		return nil, err
+	}
+	dst, err = appendStr(dst, s.GetNetworkId())
+	if err != nil {
+		return nil, err
+	}
+	dst = binary.BigEndian.AppendUint32(dst, uint32(s.GetLifecycleState())) // #nosec G115 -- ValidateSelfNode checks range 1..5
+	dst, err = appendBytes(dst, s.GetNodePublicKey())
+	if err != nil {
+		return nil, err
+	}
+	dst, err = appendSortedStrings(dst, s.GetAddresses())
+	if err != nil {
+		return nil, err
+	}
+	dst = binary.BigEndian.AppendUint64(dst, uint64(s.GetNodeKeyExpiresUnixS())) // #nosec G115 -- ADR-088 encodes signed times as two's complement
+	return dst, nil
+}
+
+func appendSortedPeers(dst []byte, peers []*controlv1.PeerView, includeEndpoints bool) ([]byte, error) {
+	sorted := make([]*controlv1.PeerView, len(peers))
+	copy(sorted, peers)
+	for _, p := range sorted {
+		if p == nil {
+			return nil, fmt.Errorf("%w: nil peer view", ErrInvalidInput)
+		}
+		if err := controlproto.ValidateCanonicalUUID(p.GetNodeId()); err != nil {
+			return nil, fmt.Errorf("%w: invalid peer node_id", ErrInvalidInput)
+		}
+		if len(p.GetNodePublicKey()) != controlproto.WireGuardPublicKeySize {
+			return nil, fmt.Errorf("%w: invalid peer node_public_key", ErrInvalidInput)
+		}
+		if p.GetLifecycleState() < controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_PENDING ||
+			p.GetLifecycleState() > controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_REMOVED {
+			return nil, fmt.Errorf("%w: invalid peer lifecycle_state", ErrInvalidInput)
+		}
+		if len(p.GetAllowedIps()) > controlproto.MaxAddressesPerNode {
+			return nil, fmt.Errorf("%w: peer allowed_ips exceed bound", ErrInvalidInput)
+		}
+		if len(p.GetEndpoints()) > controlproto.MaxEndpointsPerPeer {
+			return nil, fmt.Errorf("%w: peer endpoints exceed bound", ErrInvalidInput)
+		}
+	}
+	slices.SortFunc(sorted, func(a, b *controlv1.PeerView) int {
+		return strings.Compare(a.GetNodeId(), b.GetNodeId())
+	})
+
+	var err error
+	dst, err = appendCount(dst, len(sorted))
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range sorted {
+		dst, err = appendStr(dst, p.GetNodeId())
+		if err != nil {
+			return nil, err
+		}
+		dst, err = appendBytes(dst, p.GetNodePublicKey())
+		if err != nil {
+			return nil, err
+		}
+		dst, err = appendSortedStrings(dst, p.GetAllowedIps())
+		if err != nil {
+			return nil, err
+		}
+		if includeEndpoints {
+			dst, err = appendSortedStrings(dst, p.GetEndpoints())
+			if err != nil {
+				return nil, err
+			}
+		}
+		dst = binary.BigEndian.AppendUint32(dst, uint32(p.GetLifecycleState()))      // #nosec G115 -- validated 1..5 above
+		dst = binary.BigEndian.AppendUint64(dst, uint64(p.GetNodeKeyExpiresUnixS())) // #nosec G115 -- ADR-088 encodes signed times as two's complement
+		dst = append(dst, boolByte(p.GetMayInitiateEcho()))
+	}
+	return dst, nil
+}
+
+func appendSortedGrants(dst []byte, grants []*controlv1.InboundEchoGrant) ([]byte, error) {
+	sorted := make([]*controlv1.InboundEchoGrant, len(grants))
+	copy(sorted, grants)
+	for _, g := range sorted {
+		if g == nil {
+			return nil, fmt.Errorf("%w: nil inbound grant", ErrInvalidInput)
+		}
+		if err := controlproto.ValidateOpaqueID(g.GetGrantId(), 1, controlproto.MaxGrantIDBytes); err != nil {
+			return nil, fmt.Errorf("%w: invalid grant_id", ErrInvalidInput)
+		}
+		if err := controlproto.ValidateCanonicalUUID(g.GetSourceNodeId()); err != nil {
+			return nil, fmt.Errorf("%w: invalid grant source_node_id", ErrInvalidInput)
+		}
+		if len(g.GetSourceIps()) > controlproto.MaxSourceIPsPerGrant {
+			return nil, fmt.Errorf("%w: grant source_ips exceed bound", ErrInvalidInput)
+		}
+	}
+	slices.SortFunc(sorted, func(a, b *controlv1.InboundEchoGrant) int {
+		if c := strings.Compare(a.GetSourceNodeId(), b.GetSourceNodeId()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.GetGrantId(), b.GetGrantId())
+	})
+
+	var err error
+	dst, err = appendCount(dst, len(sorted))
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range sorted {
+		dst, err = appendStr(dst, g.GetGrantId())
+		if err != nil {
+			return nil, err
+		}
+		dst, err = appendStr(dst, g.GetSourceNodeId())
+		if err != nil {
+			return nil, err
+		}
+		dst, err = appendSortedStrings(dst, g.GetSourceIps())
+		if err != nil {
+			return nil, err
+		}
+	}
+	return dst, nil
+}
+
+func appendSortedStrings(dst []byte, items []string) ([]byte, error) {
+	sorted := make([]string, len(items))
+	copy(sorted, items)
+	slices.Sort(sorted)
+
+	var err error
+	dst, err = appendCount(dst, len(sorted))
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sorted {
+		dst, err = appendStr(dst, s)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return dst, nil
+}
+
+func appendStr(dst []byte, s string) ([]byte, error) {
+	var err error
+	dst, err = appendCount(dst, len(s))
+	if err != nil {
+		return nil, err
+	}
+	return append(dst, s...), nil
+}
+
+func appendBytes(dst []byte, b []byte) ([]byte, error) {
+	var err error
+	dst, err = appendCount(dst, len(b))
+	if err != nil {
+		return nil, err
+	}
+	return append(dst, b...), nil
+}
+
+func appendCount(dst []byte, n int) ([]byte, error) {
+	if n < 0 || n > controlproto.MaxControlMessageBytes {
+		return nil, fmt.Errorf("%w: length out of bounds", ErrInvalidInput)
+	}
+	return binary.BigEndian.AppendUint32(dst, uint32(n)), nil // #nosec G115 -- bounded [0, MaxControlMessageBytes]
+}
+
+func boolByte(v bool) byte {
+	if v {
+		return 1
+	}
+	return 0
+}

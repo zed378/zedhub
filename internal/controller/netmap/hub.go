@@ -1,0 +1,641 @@
+// Package netmap implements controller-side per-node P1 netmap compilation,
+// transactional outbox polling (ADR-070), snapshot-to-delta sequencer cutover
+// (ADR-030, ADR-051), and the transport.NetmapStreamer seam.
+package netmap
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"math"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controller/transport"
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	// DefaultPollInterval is the ADR-070 controller outbox poll interval (initial value).
+	DefaultPollInterval = 1 * time.Second
+	// DefaultLeaseDuration is the ADR-045 / ADR-051 maximum offline snapshot lease (initial value).
+	DefaultLeaseDuration = 24 * time.Hour
+	// DefaultKeyExpiryMargin is the ADR-045 / ADR-051 node-key expiry skew margin (initial value).
+	DefaultKeyExpiryMargin = 5 * time.Minute
+
+	outboxPollBatchLimit = 200
+)
+
+// HubConfig configures the controller netmap compiler and outbox poller.
+type HubConfig struct {
+	Repo         store.Repository
+	Registry     *transport.StreamRegistry
+	Now          func() time.Time
+	PollInterval time.Duration
+	HistoryEpoch uint64
+	NewTicker    func(time.Duration) (<-chan time.Time, func())
+}
+
+// Hub compiles per-node minimal reciprocal views (ADR-029), sequences snapshot-to-delta
+// cutovers (ADR-030, ADR-051), and polls committed outbox events (ADR-070).
+type Hub struct {
+	repo         store.Repository
+	registry     *transport.StreamRegistry
+	now          func() time.Time
+	pollInterval time.Duration
+	newTicker    func(time.Duration) (<-chan time.Time, func())
+
+	epochMu      sync.Mutex
+	historyEpoch uint64
+
+	subsMu sync.Mutex
+	subs   map[store.ID]*subscriberState
+
+	pollMu        sync.Mutex
+	lastPolledPos int64
+	posInit       bool
+}
+
+var _ transport.NetmapStreamer = (*Hub)(nil)
+
+type subscriberState struct {
+	networkID store.ID
+	nodeID    store.ID
+	sender    *transport.SubscriberSender
+	cancel    context.CancelFunc
+
+	mu                 sync.Mutex
+	historyEpoch       uint64
+	seq                uint64
+	highWaterCommitPos int64
+	policyRevision     uint64
+	lastView           *controlv1.NetmapSnapshot
+	initialized        bool
+}
+
+// NewHub constructs a fail-closed controller netmap Hub.
+func NewHub(cfg HubConfig) (*Hub, error) {
+	if cfg.Repo == nil {
+		return nil, errors.New("controller netmap: repository required")
+	}
+	now := cfg.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	pollInterval := cfg.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = DefaultPollInterval
+	}
+	newTicker := cfg.NewTicker
+	if newTicker == nil {
+		newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
+	}
+	epoch := cfg.HistoryEpoch
+	if epoch == 0 {
+		var err error
+		epoch, err = randomNonZeroEpoch()
+		if err != nil {
+			return nil, err
+		}
+	}
+	h := &Hub{
+		repo:         cfg.Repo,
+		registry:     cfg.Registry,
+		now:          now,
+		pollInterval: pollInterval,
+		newTicker:    newTicker,
+		historyEpoch: epoch,
+		subs:         make(map[store.ID]*subscriberState),
+	}
+	if err := h.ensureInitialCommitPos(context.Background()); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// Run polls the netmap outbox at PollInterval until ctx is canceled (ADR-070).
+func (h *Hub) Run(ctx context.Context) error {
+	if err := h.ensureInitialCommitPos(ctx); err != nil && ctx.Err() == nil {
+		return err
+	}
+	tickCh, stop := h.newTicker(h.pollInterval)
+	defer stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tickCh:
+			_ = h.PollOnce(ctx)
+		}
+	}
+}
+
+// PollOnce reads newly committed outbox events and dispatches compiled deltas to
+// matching active subscribers in commit order.
+func (h *Hub) PollOnce(ctx context.Context) error {
+	h.pollMu.Lock()
+	defer h.pollMu.Unlock()
+
+	if err := h.ensureInitialCommitPosLocked(ctx); err != nil {
+		return err
+	}
+
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		events, err := h.repo.ListOutboxEventsAfter(ctx, h.lastPolledPos, outboxPollBatchLimit)
+		if err != nil {
+			return err
+		}
+		if len(events) == 0 {
+			return nil
+		}
+		for _, ev := range events {
+			h.dispatchEvent(ctx, ev)
+			if ev.CommitPos > h.lastPolledPos {
+				h.lastPolledPos = ev.CommitPos
+			}
+		}
+		if len(events) < outboxPollBatchLimit {
+			return nil
+		}
+	}
+}
+
+func (h *Hub) ensureInitialCommitPos(ctx context.Context) error {
+	h.pollMu.Lock()
+	defer h.pollMu.Unlock()
+	return h.ensureInitialCommitPosLocked(ctx)
+}
+
+func (h *Hub) ensureInitialCommitPosLocked(ctx context.Context) error {
+	if h.posInit {
+		return nil
+	}
+	pos, err := h.repo.LatestOutboxCommitPos(ctx)
+	if err != nil {
+		return err
+	}
+	h.lastPolledPos = pos
+	h.posInit = true
+	return nil
+}
+
+// StreamNetmap authenticates the recipient/network binding, performs atomic snapshot
+// cutover under the recipient's sequencer, and holds the stream open for deltas.
+func (h *Hub) StreamNetmap(
+	ctx context.Context,
+	session *transport.AuthenticatedSession,
+	req *controlv1.SubscribeNetmapRequest,
+	sender *transport.SubscriberSender,
+) error {
+	if session == nil || sender == nil {
+		return status.Error(codes.FailedPrecondition, "netmap session missing")
+	}
+	if err := controlproto.ValidateSubscribeNetmapRequest(req); err != nil {
+		return status.Error(codes.InvalidArgument, "invalid netmap subscription")
+	}
+	netID, err := store.ParseID(session.NetworkID)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, "invalid session network_id")
+	}
+	nodeID, err := store.ParseID(session.NodeID)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, "invalid session node_id")
+	}
+
+	subCtx, cancelSub := context.WithCancel(ctx)
+	defer cancelSub()
+
+	epoch := h.currentEpoch()
+	sub := &subscriberState{
+		networkID:    netID,
+		nodeID:       nodeID,
+		sender:       sender,
+		cancel:       cancelSub,
+		historyEpoch: epoch,
+	}
+
+	// Hold the per-view sequencer lock across registration, snapshot read, and catch-up
+	// delta delivery so no outbox commit after HighWaterCommitPos is lost or reordered (ADR-051).
+	sub.mu.Lock()
+	h.subsMu.Lock()
+	h.subs[nodeID] = sub
+	h.subsMu.Unlock()
+
+	defer func() {
+		h.subsMu.Lock()
+		if cur, ok := h.subs[nodeID]; ok && cur == sub {
+			delete(h.subs, nodeID)
+		}
+		h.subsMu.Unlock()
+	}()
+
+	initErr := h.initializeSubscriberLocked(subCtx, sub)
+	sub.mu.Unlock()
+	if initErr != nil {
+		return initErr
+	}
+
+	<-subCtx.Done()
+	return nil
+}
+
+func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberState) error {
+	snapInput, err := h.repo.ReadNetworkSnapshotForNode(ctx, sub.networkID, sub.nodeID)
+	if err != nil {
+		return mapStoreNetmapError(err)
+	}
+	now := h.now().UTC()
+	nowUnix := now.Unix()
+	if snapInput.Recipient.Node.State != store.NodeStateActive {
+		return status.Error(codes.PermissionDenied, "node membership is not active")
+	}
+	if snapInput.Recipient.ActiveKey.ExpiresAt <= nowUnix {
+		return status.Error(codes.PermissionDenied, "node key expired")
+	}
+
+	snapMsg, err := compileSnapshotView(snapInput, nowUnix)
+	if err != nil {
+		return err
+	}
+	issued, expires, err := computeSnapshotLease(nowUnix, snapInput.Recipient.ActiveKey.ExpiresAt)
+	if err != nil {
+		return err
+	}
+
+	env := &controlv1.NetmapEnvelope{
+		ProtocolMajor:     controlproto.SupportedProtocolMajor,
+		ProtocolMinor:     controlproto.SupportedProtocolMinor,
+		NetworkId:         sub.networkID.String(),
+		RecipientNodeId:   sub.nodeID.String(),
+		HistoryEpoch:      sub.historyEpoch,
+		Seq:               1,
+		BaseSeq:           0,
+		PolicyRevision:    snapInput.PolicyRevision,
+		GeneratedUnixNs:   now.UnixNano(),
+		LeaseIssuedUnixS:  issued,
+		LeaseExpiresUnixS: expires,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{
+			Snapshot: snapMsg,
+		},
+	}
+	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+		return status.Error(codes.FailedPrecondition, "compiled snapshot failed P1 bounds")
+	}
+	if err := sub.sender.Send(env); err != nil {
+		return err
+	}
+
+	sub.seq = 1
+	sub.highWaterCommitPos = snapInput.HighWaterCommitPos
+	sub.policyRevision = snapInput.PolicyRevision
+	sub.lastView = snapMsg
+	sub.initialized = true
+
+	// Catch up any commits committed between ReadNetworkSnapshotForNode and poller observation.
+	for {
+		catchup, err := h.repo.ListOutboxAfter(ctx, sub.networkID, sub.highWaterCommitPos, outboxPollBatchLimit)
+		if err != nil {
+			return mapStoreNetmapError(err)
+		}
+		if len(catchup) == 0 {
+			break
+		}
+		for _, ev := range catchup {
+			if err := h.applyEventToSubscriberLocked(ctx, sub, ev); err != nil {
+				return err
+			}
+		}
+		if len(catchup) < outboxPollBatchLimit {
+			break
+		}
+	}
+	return nil
+}
+
+func (h *Hub) dispatchEvent(ctx context.Context, ev store.OutboxEvent) {
+	h.subsMu.Lock()
+	targets := make([]*subscriberState, 0, len(h.subs))
+	for _, sub := range h.subs {
+		if sub.networkID == ev.NetworkID {
+			targets = append(targets, sub)
+		}
+	}
+	h.subsMu.Unlock()
+
+	for _, sub := range targets {
+		sub.mu.Lock()
+		if !sub.initialized || ev.CommitPos <= sub.highWaterCommitPos {
+			sub.mu.Unlock()
+			continue
+		}
+		err := h.applyEventToSubscriberLocked(ctx, sub, ev)
+		sub.mu.Unlock()
+		if err != nil {
+			sub.cancel()
+		}
+	}
+}
+
+func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberState, ev store.OutboxEvent) error {
+	if ev.CommitPos <= sub.highWaterCommitPos {
+		return nil
+	}
+
+	// If the event explicitly disabled, expired, or removed the subscriber itself,
+	// terminate the active stream immediately without disclosing peers (ADR-032, ADR-048).
+	if ev.ScopeNodeID != nil && *ev.ScopeNodeID == sub.nodeID &&
+		(ev.ChangeKind == "node.state.disabled" || ev.ChangeKind == "node.state.removed" || ev.ChangeKind == "node.state.expired") {
+		sub.highWaterCommitPos = ev.CommitPos
+		if h.registry != nil {
+			h.registry.RevokeNodeStream(sub.nodeID.String())
+		}
+		return status.Error(codes.PermissionDenied, "node membership revoked")
+	}
+
+	snapInput, err := h.repo.ReadNetworkSnapshotForNode(ctx, sub.networkID, sub.nodeID)
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidTransition) || errors.Is(err, store.ErrNotFound) {
+			sub.highWaterCommitPos = ev.CommitPos
+			if h.registry != nil {
+				h.registry.RevokeNodeStream(sub.nodeID.String())
+			}
+			return status.Error(codes.PermissionDenied, "node membership is not active")
+		}
+		return mapStoreNetmapError(err)
+	}
+
+	now := h.now().UTC()
+	nowUnix := now.Unix()
+	if snapInput.Recipient.Node.State != store.NodeStateActive || snapInput.Recipient.ActiveKey.ExpiresAt <= nowUnix {
+		sub.highWaterCommitPos = ev.CommitPos
+		if h.registry != nil {
+			h.registry.RevokeNodeStream(sub.nodeID.String())
+		}
+		return status.Error(codes.PermissionDenied, "node membership inactive or key expired")
+	}
+
+	nextSnap, err := compileSnapshotView(snapInput, nowUnix)
+	if err != nil {
+		return err
+	}
+	sub.highWaterCommitPos = max(ev.CommitPos, snapInput.HighWaterCommitPos)
+
+	delta := compileDelta(sub.lastView, nextSnap)
+	if delta == nil {
+		return nil
+	}
+
+	// ADR-030: never wrap uint64 sequence in place; rollover starts a fresh history_epoch on reconnect.
+	if sub.seq == math.MaxUint64 {
+		h.rotateEpoch(sub.historyEpoch)
+		return status.Error(codes.Aborted, "sequence epoch rollover")
+	}
+
+	nextSeq := sub.seq + 1
+	rev := snapInput.PolicyRevision
+	if rev < sub.policyRevision {
+		return status.Error(codes.Internal, "policy revision regression")
+	}
+
+	env := &controlv1.NetmapEnvelope{
+		ProtocolMajor:   controlproto.SupportedProtocolMajor,
+		ProtocolMinor:   controlproto.SupportedProtocolMinor,
+		NetworkId:       sub.networkID.String(),
+		RecipientNodeId: sub.nodeID.String(),
+		HistoryEpoch:    sub.historyEpoch,
+		Seq:             nextSeq,
+		BaseSeq:         sub.seq,
+		PolicyRevision:  rev,
+		GeneratedUnixNs: now.UnixNano(),
+		Payload: &controlv1.NetmapEnvelope_Delta{
+			Delta: delta,
+		},
+	}
+	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+		return status.Error(codes.FailedPrecondition, "compiled delta failed P1 bounds")
+	}
+	if err := sub.sender.Send(env); err != nil {
+		return err
+	}
+
+	sub.seq = nextSeq
+	sub.policyRevision = rev
+	sub.lastView = nextSnap
+	return nil
+}
+
+func (h *Hub) currentEpoch() uint64 {
+	h.epochMu.Lock()
+	defer h.epochMu.Unlock()
+	return h.historyEpoch
+}
+
+func (h *Hub) rotateEpoch(oldEpoch uint64) {
+	h.epochMu.Lock()
+	defer h.epochMu.Unlock()
+	if h.historyEpoch == oldEpoch {
+		h.historyEpoch++
+		if h.historyEpoch == 0 {
+			h.historyEpoch = 1
+		}
+	}
+}
+
+func compileSnapshotView(in *store.NetmapSnapshotInput, nowUnix int64) (*controlv1.NetmapSnapshot, error) {
+	v4 := netip.AddrFrom4(in.Recipient.Allocation.IPv4).String() + "/32"
+	v6 := netip.AddrFrom16(in.Recipient.Allocation.IPv6).String() + "/128"
+	self := &controlv1.SelfNode{
+		NodeId:              in.Recipient.Node.NodeID.String(),
+		NetworkId:           in.Recipient.Node.NetworkID.String(),
+		LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+		NodePublicKey:       append([]byte(nil), in.Recipient.ActiveKey.NodePubKey[:]...),
+		Addresses:           []string{v4, v6},
+		NodeKeyExpiresUnixS: in.Recipient.ActiveKey.ExpiresAt,
+	}
+
+	peers := make([]*controlv1.PeerView, 0, len(in.Peers))
+	grants := make([]*controlv1.InboundEchoGrant, 0, len(in.Peers))
+	for _, p := range in.Peers {
+		if p.Node.State != store.NodeStateActive || p.ActiveKey.ExpiresAt <= nowUnix {
+			continue
+		}
+		p4 := netip.AddrFrom4(p.Allocation.IPv4).String() + "/32"
+		p6 := netip.AddrFrom16(p.Allocation.IPv6).String() + "/128"
+		var endpoints []string
+		if p.Node.Endpoint != "" {
+			endpoints = []string{p.Node.Endpoint}
+		}
+		peers = append(peers, &controlv1.PeerView{
+			NodeId:              p.Node.NodeID.String(),
+			NodePublicKey:       append([]byte(nil), p.ActiveKey.NodePubKey[:]...),
+			AllowedIps:          []string{p4, p6},
+			Endpoints:           endpoints,
+			LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+			NodeKeyExpiresUnixS: p.ActiveKey.ExpiresAt,
+			MayInitiateEcho:     p.MayInitiateEcho,
+		})
+		if p.InboundGrantID != nil {
+			grants = append(grants, &controlv1.InboundEchoGrant{
+				GrantId:      p.InboundGrantID.String(),
+				SourceNodeId: p.Node.NodeID.String(),
+				SourceIps:    []string{p4, p6},
+			})
+		}
+	}
+
+	if len(peers) > controlproto.MaxPeersPerView {
+		return nil, status.Error(codes.FailedPrecondition, "peer count exceeds P1 maximum")
+	}
+	if len(grants) > controlproto.MaxInboundGrantsPerView {
+		return nil, status.Error(codes.FailedPrecondition, "inbound grant count exceeds P1 maximum")
+	}
+
+	slices.SortFunc(peers, func(a, b *controlv1.PeerView) int {
+		return strings.Compare(a.GetNodeId(), b.GetNodeId())
+	})
+	slices.SortFunc(grants, func(a, b *controlv1.InboundEchoGrant) int {
+		if c := strings.Compare(a.GetSourceNodeId(), b.GetSourceNodeId()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.GetGrantId(), b.GetGrantId())
+	})
+
+	return &controlv1.NetmapSnapshot{
+		Self:          self,
+		Peers:         peers,
+		InboundGrants: grants,
+	}, nil
+}
+
+func computeSnapshotLease(issuedUnix, nodeKeyExpiresUnix int64) (int64, int64, error) {
+	if issuedUnix <= 0 {
+		issuedUnix = 1
+	}
+	maxLease := issuedUnix + int64(DefaultLeaseDuration/time.Second)
+	keyCutoff := nodeKeyExpiresUnix - int64(DefaultKeyExpiryMargin/time.Second)
+	expires := min(maxLease, keyCutoff)
+	if expires <= issuedUnix {
+		return 0, 0, status.Error(codes.PermissionDenied, "node key within 5m expiry margin")
+	}
+	return issuedUnix, expires, nil
+}
+
+func compileDelta(prev, next *controlv1.NetmapSnapshot) *controlv1.NetmapDelta {
+	var delta controlv1.NetmapDelta
+	changed := false
+
+	if !proto.Equal(prev.GetSelf(), next.GetSelf()) {
+		delta.SelfUpdate = proto.Clone(next.GetSelf()).(*controlv1.SelfNode)
+		changed = true
+	}
+
+	prevByID := make(map[string]*controlv1.PeerView, len(prev.GetPeers()))
+	for _, p := range prev.GetPeers() {
+		prevByID[p.GetNodeId()] = p
+	}
+	nextByID := make(map[string]*controlv1.PeerView, len(next.GetPeers()))
+	for _, p := range next.GetPeers() {
+		nextByID[p.GetNodeId()] = p
+		oldP, ok := prevByID[p.GetNodeId()]
+		if !ok || !peerViewEqual(oldP, p) {
+			delta.UpsertPeers = append(delta.UpsertPeers, proto.Clone(p).(*controlv1.PeerView))
+			changed = true
+		}
+	}
+	for id := range prevByID {
+		if _, ok := nextByID[id]; !ok {
+			delta.RemovePeerIds = append(delta.RemovePeerIds, id)
+			changed = true
+		}
+	}
+	slices.Sort(delta.RemovePeerIds)
+	slices.SortFunc(delta.UpsertPeers, func(a, b *controlv1.PeerView) int {
+		return strings.Compare(a.GetNodeId(), b.GetNodeId())
+	})
+
+	if !grantsSliceEqual(prev.GetInboundGrants(), next.GetInboundGrants()) {
+		grantsCopy := make([]*controlv1.InboundEchoGrant, len(next.GetInboundGrants()))
+		for i, g := range next.GetInboundGrants() {
+			grantsCopy[i] = proto.Clone(g).(*controlv1.InboundEchoGrant)
+		}
+		delta.FilterUpdate = &controlv1.InboundFilterUpdate{
+			ReplaceAll: true,
+			Grants:     grantsCopy,
+		}
+		changed = true
+	}
+
+	if !changed {
+		return nil
+	}
+	return &delta
+}
+
+func peerViewEqual(a, b *controlv1.PeerView) bool {
+	if a.GetNodeId() != b.GetNodeId() ||
+		!bytes.Equal(a.GetNodePublicKey(), b.GetNodePublicKey()) ||
+		a.GetLifecycleState() != b.GetLifecycleState() ||
+		a.GetNodeKeyExpiresUnixS() != b.GetNodeKeyExpiresUnixS() ||
+		a.GetMayInitiateEcho() != b.GetMayInitiateEcho() {
+		return false
+	}
+	return slices.Equal(a.GetAllowedIps(), b.GetAllowedIps()) &&
+		slices.Equal(a.GetEndpoints(), b.GetEndpoints())
+}
+
+func grantsSliceEqual(a, b []*controlv1.InboundEchoGrant) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !proto.Equal(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func mapStoreNetmapError(err error) error {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, "stream canceled")
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, "netmap read timed out")
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrInvalidTransition):
+		return status.Error(codes.PermissionDenied, "node membership is not active")
+	case errors.Is(err, store.ErrBusy):
+		return status.Error(codes.Unavailable, "controller storage busy")
+	default:
+		return status.Error(codes.Internal, "netmap compilation failed")
+	}
+}
+
+func randomNonZeroEpoch() (uint64, error) {
+	var buf [8]byte
+	for {
+		if _, err := rand.Read(buf[:]); err != nil {
+			return 0, err
+		}
+		v := binary.BigEndian.Uint64(buf[:])
+		if v != 0 {
+			return v, nil
+		}
+	}
+}

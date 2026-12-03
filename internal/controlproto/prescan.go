@@ -98,55 +98,55 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		4: {wireType: protowire.VarintType},
 	},
 	kindNetmapEnvelope: {
-		1:  {wireType: protowire.VarintType},
-		2:  {wireType: protowire.VarintType},
-		3:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength},
-		4:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength},
-		5:  {wireType: protowire.VarintType},
-		6:  {wireType: protowire.VarintType},
-		7:  {wireType: protowire.VarintType},
-		8:  {wireType: protowire.VarintType},
-		9:  {wireType: protowire.VarintType},
-		10: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, nested: kindNetmapSnapshot},
-		11: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, nested: kindNetmapDelta},
-		12: {wireType: protowire.VarintType},
-		13: {wireType: protowire.VarintType},
+		1:  {wireType: protowire.VarintType, maxCount: 1},
+		2:  {wireType: protowire.VarintType, maxCount: 1},
+		3:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		4:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		5:  {wireType: protowire.VarintType, maxCount: 1},
+		6:  {wireType: protowire.VarintType, maxCount: 1},
+		7:  {wireType: protowire.VarintType, maxCount: 1},
+		8:  {wireType: protowire.VarintType, maxCount: 1},
+		9:  {wireType: protowire.VarintType, maxCount: 1},
+		10: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, maxCount: 1, nested: kindNetmapSnapshot},
+		11: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindNetmapDelta},
+		12: {wireType: protowire.VarintType, maxCount: 1},
+		13: {wireType: protowire.VarintType, maxCount: 1},
 	},
 	kindNetmapSnapshot: {
-		1: {wireType: protowire.BytesType, maxBytes: 4096, nested: kindSelfNode},
+		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
 		2: {wireType: protowire.BytesType, maxBytes: 16384, maxCount: MaxPeersPerView, nested: kindPeerView},
 		3: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: MaxInboundGrantsPerView, nested: kindInboundEchoGrant},
 	},
 	kindNetmapDelta: {
-		1: {wireType: protowire.BytesType, maxBytes: 4096, nested: kindSelfNode},
+		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
 		2: {wireType: protowire.BytesType, maxBytes: 16384, maxCount: MaxPeersPerView, nested: kindPeerView},
 		3: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: MaxPeersPerView},
-		4: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, nested: kindInboundFilterUpdate},
+		4: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindInboundFilterUpdate},
 	},
 	kindSelfNode: {
-		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength},
-		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength},
-		3: {wireType: protowire.VarintType},
-		4: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize},
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		3: {wireType: protowire.VarintType, maxCount: 1},
+		4: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
 		5: {wireType: protowire.BytesType, maxBytes: MaxCIDRStringBytes, maxCount: MaxAddressesPerNode},
-		6: {wireType: protowire.VarintType},
+		6: {wireType: protowire.VarintType, maxCount: 1},
 	},
 	kindPeerView: {
-		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength},
-		2: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize},
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
 		3: {wireType: protowire.BytesType, maxBytes: MaxCIDRStringBytes, maxCount: MaxAddressesPerNode},
 		4: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxEndpointsPerPeer},
-		5: {wireType: protowire.VarintType},
-		6: {wireType: protowire.VarintType},
-		7: {wireType: protowire.VarintType},
+		5: {wireType: protowire.VarintType, maxCount: 1},
+		6: {wireType: protowire.VarintType, maxCount: 1},
+		7: {wireType: protowire.VarintType, maxCount: 1},
 	},
 	kindInboundEchoGrant: {
-		1: {wireType: protowire.BytesType, maxBytes: MaxGrantIDBytes},
-		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength},
+		1: {wireType: protowire.BytesType, maxBytes: MaxGrantIDBytes, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
 		3: {wireType: protowire.BytesType, maxBytes: MaxCIDRStringBytes, maxCount: MaxSourceIPsPerGrant},
 	},
 	kindInboundFilterUpdate: {
-		1: {wireType: protowire.VarintType},
+		1: {wireType: protowire.VarintType, maxCount: 1},
 		2: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: MaxInboundGrantsPerView, nested: kindInboundEchoGrant},
 	},
 	kindEnrollRequest: {
@@ -197,6 +197,7 @@ func prescanFields(raw []byte, kind wireKind, depth int, meta *prescanMeta) erro
 		return ErrMalformedMessage
 	}
 	var counts [16]int
+	var oneofCount int
 	b := raw
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
@@ -219,8 +220,19 @@ func prescanFields(raw []byte, kind wireKind, depth int, meta *prescanMeta) erro
 			if idx < len(counts) {
 				counts[idx]++
 				if counts[idx] > rule.maxCount {
+					if rule.maxCount == 1 {
+						return fmt.Errorf("%w: repeated singular field %d", ErrMalformedMessage, num)
+					}
 					return fmt.Errorf("%w: field count exceeds %d", ErrCollectionLimit, rule.maxCount)
 				}
+			}
+		}
+
+		if (kind == kindNetmapEnvelope && (num == 10 || num == 11)) ||
+			kind == kindAgentMessage || kind == kindControllerMessage {
+			oneofCount++
+			if oneofCount > 1 {
+				return fmt.Errorf("%w: multiple oneof payloads prohibited", ErrMalformedMessage)
 			}
 		}
 

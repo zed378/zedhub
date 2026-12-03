@@ -55,6 +55,9 @@ func RunConformance(t *testing.T, factory Factory) {
 	t.Run("InstallationBootstrap", func(t *testing.T) {
 		testInstallationBootstrap(t, factory)
 	})
+	t.Run("NodeEndpointAndGlobalOutbox", func(t *testing.T) {
+		testNodeEndpointAndGlobalOutbox(t, factory)
+	})
 }
 
 func newAudit(action, targetType string, targetID *store.ID, now int64) store.AuditInput {
@@ -893,7 +896,7 @@ func testNetmapSnapshotCutoverAndMonotonicOutbox(t *testing.T, factory Factory) 
 	if err != nil {
 		t.Fatalf("ReadNetworkSnapshotForNode(A): %v", err)
 	}
-	if len(snapA.Peers) != 1 || snapA.Peers[0].Node.NodeID != nodeB || !snapA.Peers[0].MayInitiateEcho {
+	if len(snapA.Peers) != 1 || snapA.Peers[0].Node.NodeID != nodeB || !snapA.Peers[0].MayInitiateEcho || snapA.Peers[0].InboundGrantID != nil {
 		t.Fatalf("unexpected snapA peers: %+v", snapA.Peers)
 	}
 
@@ -901,8 +904,9 @@ func testNetmapSnapshotCutoverAndMonotonicOutbox(t *testing.T, factory Factory) 
 	if err != nil {
 		t.Fatalf("ReadNetworkSnapshotForNode(B): %v", err)
 	}
-	if len(snapB.Peers) != 1 || snapB.Peers[0].Node.NodeID != nodeA || snapB.Peers[0].MayInitiateEcho {
-		t.Fatalf("unexpected snapB peers (B must see A with MayInitiateEcho=false): %+v", snapB.Peers)
+	if len(snapB.Peers) != 1 || snapB.Peers[0].Node.NodeID != nodeA || snapB.Peers[0].MayInitiateEcho ||
+		snapB.Peers[0].InboundGrantID == nil || *snapB.Peers[0].InboundGrantID != gid {
+		t.Fatalf("unexpected snapB peers (B must see A with MayInitiateEcho=false and InboundGrantID=%s): %+v", gid, snapB.Peers)
 	}
 
 	snapC, err := repo.ReadNetworkSnapshotForNode(ctx, netID, nodeC)
@@ -1428,5 +1432,169 @@ func testInstallationBootstrap(t *testing.T, factory Factory) {
 	}
 	if len(freshAudits.Items) != 1 || freshAudits.Items[0].Action != store.AuditActionSystemBootstrap {
 		t.Fatalf("expected exactly 1 system.bootstrap audit on fresh repo, got %+v", freshAudits.Items)
+	}
+}
+
+func testNodeEndpointAndGlobalOutbox(t *testing.T, factory Factory) {
+	ctx := context.Background()
+	repo, reopen := factory(t)
+	defer func() { _ = repo.Close() }()
+
+	now := int64(1700010000)
+	netID := mustNewID(t)
+	if _, err := repo.CreateNetwork(ctx, store.CreateNetworkParams{
+		NetworkID:        netID,
+		Name:             "ep-net",
+		IPv4Prefix:       "100.64.90.0/24",
+		IPv6ULAPrefix:    "fd12:3456:0090::/48",
+		NodeKeyLifetimeS: 86400,
+		NowUnix:          now,
+		Audit:            newAudit("network.create", "network", &netID, now),
+	}); err != nil {
+		t.Fatalf("CreateNetwork: %v", err)
+	}
+
+	pepper := randomBytes32(t)
+	tok := make([]byte, 32)
+	_, _ = rand.Read(tok)
+	salt, tag, ver, _ := store.NewPreAuthVerifierMaterial(pepper, tok)
+	cid := mustNewID(t)
+	if _, err := repo.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
+		CredentialID:    cid,
+		NetworkID:       netID,
+		VerifierVersion: 1,
+		Salt:            salt,
+		LookupTag:       tag,
+		Verifier:        ver,
+		Reusable:        true,
+		CreatedAt:       now,
+		ExpiresAt:       now + 3600,
+		CreatedBy:       "cli:zedhub-controller-admin",
+		Audit:           newAudit("preauthkey.create", "preauth_credential", &cid, now),
+	}); err != nil {
+		t.Fatalf("CreatePreAuthCredential: %v", err)
+	}
+
+	resA, err := repo.EnrollNode(ctx, store.EnrollNodeParams{
+		NetworkID:      netID,
+		ClientOpID:     []byte("ep-a"),
+		MachinePubKey:  randomBytes32(t),
+		NodePubKey:     randomBytes32(t),
+		NodeName:       "ep-a",
+		PresentedToken: tok,
+		Pepper:         pepper,
+		AllocateIPs:    sequentialAllocator(2),
+		NowUnix:        now + 1,
+		RetryRetention: store.DefaultRetryRetentionSeconds,
+		Audit:          newAudit("node.enroll", "node", nil, now+1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resB, err := repo.EnrollNode(ctx, store.EnrollNodeParams{
+		NetworkID:      netID,
+		ClientOpID:     []byte("ep-b"),
+		MachinePubKey:  randomBytes32(t),
+		NodePubKey:     randomBytes32(t),
+		NodeName:       "ep-b",
+		PresentedToken: tok,
+		Pepper:         pepper,
+		AllocateIPs:    sequentialAllocator(2),
+		NowUnix:        now + 2,
+		RetryRetention: store.DefaultRetryRetentionSeconds,
+		Audit:          newAudit("node.enroll", "node", nil, now+2),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nodeA := resA.Node.Node.NodeID
+	nodeB := resB.Node.Node.NodeID
+
+	// Reject invalid endpoints before mutation.
+	for _, badEP := range []string{"not-an-ip", "198.51.100.1:0", "0.0.0.0:51820", "[fe80::1%eth0]:51820"} {
+		if _, err := repo.SetNodeEndpoint(ctx, store.SetNodeEndpointParams{
+			NetworkID: netID,
+			NodeID:    nodeA,
+			Endpoint:  badEP,
+			NowUnix:   now + 3,
+			Audit:     newAudit("node.endpoint.set", "node", &nodeA, now+3),
+		}); !errors.Is(err, store.ErrInvalidInput) {
+			t.Fatalf("SetNodeEndpoint(%q) err = %v, want ErrInvalidInput", badEP, err)
+		}
+	}
+
+	// Set valid endpoint on A, verify policy_revision + outbox + persistence across reopen.
+	updatedA, err := repo.SetNodeEndpoint(ctx, store.SetNodeEndpointParams{
+		NetworkID: netID,
+		NodeID:    nodeA,
+		Endpoint:  "198.51.100.10:51820",
+		NowUnix:   now + 4,
+		Audit:     newAudit("node.endpoint.set", "node", &nodeA, now+4),
+	})
+	if err != nil {
+		t.Fatalf("SetNodeEndpoint: %v", err)
+	}
+	if updatedA.Node.Endpoint != "198.51.100.10:51820" {
+		t.Fatalf("Endpoint = %q, want 198.51.100.10:51820", updatedA.Node.Endpoint)
+	}
+
+	// ADR-091: endpoint is disclosed only under an existing grant.
+	snapBNoGrant, err := repo.ReadNetworkSnapshotForNode(ctx, netID, nodeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapBNoGrant.Peers) != 0 {
+		t.Fatalf("node B without grant saw %d peers, want 0", len(snapBNoGrant.Peers))
+	}
+
+	gid := mustNewID(t)
+	if _, err := repo.CreateEchoGrant(ctx, store.CreateEchoGrantParams{
+		GrantID:      gid,
+		NetworkID:    netID,
+		SourceNodeID: nodeA,
+		DestNodeID:   nodeB,
+		CreatedAt:    now + 5,
+		CreatedBy:    "cli:zedhub-controller-admin",
+		Audit:        newAudit("grant.create", "echo_grant", &gid, now+5),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapBWithGrant, err := repo.ReadNetworkSnapshotForNode(ctx, netID, nodeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapBWithGrant.Peers) != 1 || snapBWithGrant.Peers[0].Node.Endpoint != "198.51.100.10:51820" {
+		t.Fatalf("snapBWithGrant peers = %+v, want endpoint 198.51.100.10:51820", snapBWithGrant.Peers)
+	}
+
+	// Global outbox query returns strictly monotonic events across all mutations.
+	latestPos, err := repo.LatestOutboxCommitPos(ctx)
+	if err != nil || latestPos <= 0 {
+		t.Fatalf("LatestOutboxCommitPos = %d, err=%v", latestPos, err)
+	}
+	events, err := repo.ListOutboxEventsAfter(ctx, 0, 50)
+	if err != nil || len(events) < 4 {
+		t.Fatalf("ListOutboxEventsAfter len=%d err=%v", len(events), err)
+	}
+
+	// Survives close/reopen, then clear endpoint.
+	_ = repo.Close()
+	repo = reopen(t)
+	defer func() { _ = repo.Close() }()
+
+	gotA, err := repo.GetNode(ctx, netID, nodeA)
+	if err != nil || gotA.Node.Endpoint != "198.51.100.10:51820" {
+		t.Fatalf("GetNode after reopen: got=%+v err=%v", gotA, err)
+	}
+	clearedA, err := repo.SetNodeEndpoint(ctx, store.SetNodeEndpointParams{
+		NetworkID: netID,
+		NodeID:    nodeA,
+		Endpoint:  "",
+		NowUnix:   now + 6,
+		Audit:     newAudit("node.endpoint.clear", "node", &nodeA, now+6),
+	})
+	if err != nil || clearedA.Node.Endpoint != "" {
+		t.Fatalf("clear endpoint: got=%+v err=%v", clearedA, err)
 	}
 }

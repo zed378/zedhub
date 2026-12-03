@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/netip"
 
 	"github.com/zed378/zedhub/internal/controller/store"
 )
@@ -421,7 +422,7 @@ func (s *Store) ListNodes(ctx context.Context, networkID store.ID, req store.Pag
 		if hasCursor {
 			rows, err = tx.QueryContext(
 				ctx,
-				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
 				        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
 				        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
 				 FROM nodes n
@@ -435,7 +436,7 @@ func (s *Store) ListNodes(ctx context.Context, networkID store.ID, req store.Pag
 		} else {
 			rows, err = tx.QueryContext(
 				ctx,
-				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
 				        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
 				        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
 				 FROM nodes n
@@ -501,6 +502,64 @@ func (s *Store) RenameNode(ctx context.Context, params store.RenameNodeParams) (
 		}
 		netID := params.NetworkID
 		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+			return err
+		}
+		updated, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		out = updated
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) SetNodeEndpoint(ctx context.Context, params store.SetNodeEndpointParams) (*store.NodeRecord, error) {
+	if params.NetworkID.IsZero() || params.NodeID.IsZero() {
+		return nil, fmt.Errorf("%w: invalid node endpoint parameters", store.ErrInvalidInput)
+	}
+	var epArg any
+	if params.Endpoint != "" {
+		if len(params.Endpoint) > 64 {
+			return nil, fmt.Errorf("%w: endpoint exceeds 64 bytes", store.ErrInvalidInput)
+		}
+		ap, err := netip.ParseAddrPort(params.Endpoint)
+		if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() {
+			return nil, fmt.Errorf("%w: endpoint must be a valid numeric ip:port", store.ErrInvalidInput)
+		}
+		epArg = ap.String()
+	}
+	if err := params.Audit.Validate(); err != nil {
+		return nil, err
+	}
+
+	var out *store.NodeRecord
+	err := s.withWriteTx(ctx, "set node endpoint", func(tx *sql.Tx) error {
+		rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		if rec.Node.State == store.NodeStateRemoved {
+			return store.ErrInvalidTransition
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE nodes SET endpoint = ?, updated_at = ? WHERE network_id = ? AND node_id = ?`,
+			epArg, params.NowUnix, params.NetworkID[:], params.NodeID[:],
+		); err != nil {
+			return err
+		}
+
+		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.NowUnix)
+		if err != nil {
+			return err
+		}
+		netID := params.NetworkID
+		nodeID := params.NodeID
+		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+			return err
+		}
+		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.endpoint.updated", params.NowUnix); err != nil {
 			return err
 		}
 		updated, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
@@ -589,7 +648,7 @@ func isAllowedP1Transition(from, to store.NodeState, keyExpiresAt, nowUnix int64
 func getNodeRecordTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID) (*store.NodeRecord, error) {
 	return scanNodeRecord(tx.QueryRowContext(
 		ctx,
-		`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.created_at, n.updated_at, n.removed_at,
+		`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
 		        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
 		        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
 		 FROM nodes n
@@ -603,14 +662,18 @@ func getNodeRecordTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID
 func scanNodeRecord(r rowScanner) (*store.NodeRecord, error) {
 	var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B []byte
 	var stateStr string
+	var endpoint sql.NullString
 	var removedAt, supersededAt sql.NullInt64
 	var rec store.NodeRecord
 	if err := r.Scan(
-		&nodeIDB, &netIDB, &machineB, &stateStr, &rec.Node.Name, &rec.Node.CreatedAt, &rec.Node.UpdatedAt, &removedAt,
+		&nodeIDB, &netIDB, &machineB, &stateStr, &rec.Node.Name, &endpoint, &rec.Node.CreatedAt, &rec.Node.UpdatedAt, &removedAt,
 		&keyIDB, &nodePubB, &discoB, &rec.ActiveKey.CreatedAt, &rec.ActiveKey.ExpiresAt, &supersededAt,
 		&allocIDB, &ip4B, &ip6B, &rec.Allocation.AllocatedAt,
 	); err != nil {
 		return nil, err
+	}
+	if endpoint.Valid {
+		rec.Node.Endpoint = endpoint.String
 	}
 	var err error
 	if rec.Node.NodeID, err = bytesToID(nodeIDB); err != nil {

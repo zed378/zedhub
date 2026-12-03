@@ -228,43 +228,113 @@ func TestDecodeNetmapEnvelopeBounds(t *testing.T) {
 		t.Fatalf("50 peers err = %v, want ErrCollectionLimit", err)
 	}
 
-	// Delta > 256 KiB must fail with ErrDeltaTooLarge.
-	delta := &controlv1.NetmapEnvelope{
-		ProtocolMajor:   1,
-		ProtocolMinor:   0,
-		NetworkId:       testNetworkUUID,
-		RecipientNodeId: testNodeUUID,
-		HistoryEpoch:    1,
-		Seq:             2,
-		BaseSeq:         1,
-		PolicyRevision:  2,
-		Payload: &controlv1.NetmapEnvelope_Delta{
-			Delta: &controlv1.NetmapDelta{
-				UpsertPeers: []*controlv1.PeerView{
-					{
-						NodeId:         testPeerUUID,
-						NodePublicKey:  bytes.Repeat([]byte{0x02}, WireGuardPublicKeySize),
-						AllowedIps:     []string{"100.64.0.2/32"},
-						LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
-					},
-				},
-			},
-		},
-	}
-	// Construct a raw delta exceeding 256 KiB via repeated endpoints within a single peer.
-	var rawHugeDelta []byte
-	rawHugeDelta, _ = proto.Marshal(delta)
-	// Pad a valid-length endpoint entry? No, a delta with > 256 KiB serialized length:
-	oversizeDeltaBytes := make([]byte, MaxSerializedDeltaBytes+1)
-	copy(oversizeDeltaBytes, rawHugeDelta)
-	// Even faster: build an envelope with a 262,145-byte delta field directly via protowire.
+	// Oversized delta > 256 KiB must fail with ErrDeltaTooLarge.
 	var wireDelta []byte
 	wireDelta = protowire.AppendTag(wireDelta, 11, protowire.BytesType)
 	wireDelta = protowire.AppendBytes(wireDelta, make([]byte, MaxSerializedDeltaBytes+1))
 	if _, err := DecodeNetmapEnvelope(wireDelta); !errors.Is(err, ErrDeltaTooLarge) {
 		t.Fatalf("oversize delta err = %v, want ErrDeltaTooLarge", err)
 	}
-	_ = oversizeDeltaBytes
+}
+
+func TestADR090_StrictNetmapBoundsAndRepeatedFields(t *testing.T) {
+	// Repeated singular field on wire must be rejected by prescan.
+	var dupSeq []byte
+	dupSeq = protowire.AppendTag(dupSeq, 1, protowire.VarintType)
+	dupSeq = protowire.AppendVarint(dupSeq, 1)
+	dupSeq = protowire.AppendTag(dupSeq, 1, protowire.VarintType)
+	dupSeq = protowire.AppendVarint(dupSeq, 1)
+	if _, err := DecodeNetmapEnvelope(dupSeq); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("repeated singular wire field err = %v, want ErrMalformedMessage", err)
+	}
+
+	// Valid strict P1 snapshot passes ValidateStrictP1NetmapEnvelope.
+	validStrict := &controlv1.NetmapEnvelope{
+		ProtocolMajor:     1,
+		ProtocolMinor:     0,
+		NetworkId:         testNetworkUUID,
+		RecipientNodeId:   testNodeUUID,
+		HistoryEpoch:      1,
+		Seq:               1,
+		BaseSeq:           0,
+		PolicyRevision:    1,
+		LeaseIssuedUnixS:  1770000000,
+		LeaseExpiresUnixS: 1770086400,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{
+			Snapshot: &controlv1.NetmapSnapshot{
+				Self: &controlv1.SelfNode{
+					NodeId:              testNodeUUID,
+					NetworkId:           testNetworkUUID,
+					LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+					NodePublicKey:       bytes.Repeat([]byte{0x01}, WireGuardPublicKeySize),
+					Addresses:           []string{"100.64.0.1/32", "fd12:3456:1::1/128"},
+					NodeKeyExpiresUnixS: 1770090000,
+				},
+				Peers: []*controlv1.PeerView{
+					{
+						NodeId:              testPeerUUID,
+						NodePublicKey:       bytes.Repeat([]byte{0x02}, WireGuardPublicKeySize),
+						AllowedIps:          []string{"100.64.0.2/32", "fd12:3456:1::2/128"},
+						Endpoints:           []string{"198.51.100.2:51820"},
+						LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+						NodeKeyExpiresUnixS: 1770090000,
+						MayInitiateEcho:     true,
+					},
+				},
+				InboundGrants: []*controlv1.InboundEchoGrant{
+					{
+						GrantId:      testGrantUUID,
+						SourceNodeId: testPeerUUID,
+						SourceIps:    []string{"100.64.0.2/32", "fd12:3456:1::2/128"},
+					},
+				},
+			},
+		},
+	}
+	if err := ValidateStrictP1NetmapEnvelope(validStrict); err != nil {
+		t.Fatalf("valid strict P1 envelope rejected: %v", err)
+	}
+
+	// Reject > 1 endpoint, zone ID endpoint, and 0 port endpoint.
+	badEP := proto.Clone(validStrict).(*controlv1.NetmapEnvelope)
+	badEP.GetSnapshot().Peers[0].Endpoints = []string{"198.51.100.2:51820", "198.51.100.3:51820"}
+	if err := ValidateStrictP1NetmapEnvelope(badEP); !errors.Is(err, ErrCollectionLimit) {
+		t.Fatalf("2 endpoints err = %v, want ErrCollectionLimit", err)
+	}
+	for _, ep := range []string{"[fe80::1%eth0]:51820", "198.51.100.2:0", "0.0.0.0:51820", "not-an-endpoint"} {
+		bad := proto.Clone(validStrict).(*controlv1.NetmapEnvelope)
+		bad.GetSnapshot().Peers[0].Endpoints = []string{ep}
+		if err := ValidateStrictP1NetmapEnvelope(bad); err == nil {
+			t.Fatalf("accepted invalid endpoint %q", ep)
+		}
+	}
+
+	// Reject missing IPv6 (non-dual-stack) in strict P1 mode.
+	singleStack := proto.Clone(validStrict).(*controlv1.NetmapEnvelope)
+	singleStack.GetSnapshot().Self.Addresses = []string{"100.64.0.1/32"}
+	if err := ValidateStrictP1NetmapEnvelope(singleStack); err == nil {
+		t.Fatal("accepted single-stack self in strict P1 mode")
+	}
+
+	// Reject duplicate peer or duplicate grant or lease > 24h or lease > not_after - 5m.
+	dupPeer := proto.Clone(validStrict).(*controlv1.NetmapEnvelope)
+	dupPeer.GetSnapshot().Peers = append(dupPeer.GetSnapshot().Peers, proto.Clone(dupPeer.GetSnapshot().Peers[0]).(*controlv1.PeerView))
+	if err := ValidateStrictP1NetmapEnvelope(dupPeer); err == nil {
+		t.Fatal("accepted duplicate peer in strict P1 mode")
+	}
+
+	overLease := proto.Clone(validStrict).(*controlv1.NetmapEnvelope)
+	overLease.LeaseExpiresUnixS = overLease.LeaseIssuedUnixS + 24*60*60 + 1
+	overLease.GetSnapshot().Self.NodeKeyExpiresUnixS = overLease.LeaseExpiresUnixS + 600
+	if err := ValidateStrictP1NetmapEnvelope(overLease); err == nil {
+		t.Fatal("accepted > 24h snapshot lease")
+	}
+
+	overKey := proto.Clone(validStrict).(*controlv1.NetmapEnvelope)
+	overKey.LeaseExpiresUnixS = overKey.GetSnapshot().GetSelf().GetNodeKeyExpiresUnixS() - 299
+	if err := ValidateStrictP1NetmapEnvelope(overKey); err == nil {
+		t.Fatal("accepted snapshot lease within 5m of node key expiry")
+	}
 }
 
 func FuzzDecodeAgentMessage(f *testing.F) {

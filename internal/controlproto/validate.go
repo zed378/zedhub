@@ -488,10 +488,8 @@ func ValidateSelfNode(self *controlv1.SelfNode) error {
 	if len(self.Addresses) > MaxAddressesPerNode {
 		return fmt.Errorf("%w: addresses exceed %d", ErrCollectionLimit, MaxAddressesPerNode)
 	}
-	for _, cidr := range self.Addresses {
-		if err := validateHostPrefix(cidr); err != nil {
-			return err
-		}
+	if err := validateHostAddressSet(self.Addresses, false); err != nil {
+		return err
 	}
 	return nil
 }
@@ -512,20 +510,15 @@ func validatePeerView(peer *controlv1.PeerView) error {
 	if len(peer.AllowedIps) > MaxAddressesPerNode {
 		return fmt.Errorf("%w: allowed_ips exceed %d", ErrCollectionLimit, MaxAddressesPerNode)
 	}
-	for _, cidr := range peer.AllowedIps {
-		if err := validateHostPrefix(cidr); err != nil {
-			return err
-		}
+	if err := validateHostAddressSet(peer.AllowedIps, false); err != nil {
+		return err
 	}
 	if len(peer.Endpoints) > MaxEndpointsPerPeer {
 		return fmt.Errorf("%w: endpoints exceed %d", ErrCollectionLimit, MaxEndpointsPerPeer)
 	}
 	for _, ep := range peer.Endpoints {
-		if err := ValidateOpaqueID(ep, 1, MaxEndpointStringBytes); err != nil {
+		if err := ValidateEndpoint(ep); err != nil {
 			return err
-		}
-		if _, err := netip.ParseAddrPort(ep); err != nil {
-			return fmt.Errorf("%w: invalid endpoint", ErrInvalidField)
 		}
 	}
 	return nil
@@ -544,28 +537,232 @@ func validateInboundEchoGrant(g *controlv1.InboundEchoGrant) error {
 	if len(g.SourceIps) > MaxSourceIPsPerGrant {
 		return fmt.Errorf("%w: source_ips exceed %d", ErrCollectionLimit, MaxSourceIPsPerGrant)
 	}
-	for _, cidr := range g.SourceIps {
-		if err := validateHostPrefix(cidr); err != nil {
+	if err := validateHostAddressSet(g.SourceIps, false); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ValidateEndpoint validates a P1 numeric UDP endpoint string (`ip:port` or `[ipv6]:port`, ADR-090, ADR-091).
+func ValidateEndpoint(ep string) error {
+	if err := ValidateOpaqueID(ep, 1, MaxEndpointStringBytes); err != nil {
+		return err
+	}
+	ap, err := netip.ParseAddrPort(ep)
+	if err != nil || !ap.IsValid() || ap.Port() == 0 {
+		return fmt.Errorf("%w: invalid endpoint", ErrInvalidField)
+	}
+	addr := ap.Addr()
+	if addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() {
+		return fmt.Errorf("%w: invalid endpoint address", ErrInvalidField)
+	}
+	return nil
+}
+
+func validateHostAddressSet(cidrs []string, requireDualStack bool) error {
+	var seenV4, seenV6 bool
+	for _, cidr := range cidrs {
+		if len(cidr) == 0 || len(cidr) > MaxCIDRStringBytes {
+			return fmt.Errorf("%w: invalid prefix length", ErrInvalidField)
+		}
+		pfx, err := netip.ParsePrefix(cidr)
+		if err != nil || !pfx.IsSingleIP() || pfx.Addr().Zone() != "" {
+			return fmt.Errorf("%w: P1 prefix must be a host /32 or /128", ErrInvalidField)
+		}
+		if pfx.Addr().Is4() {
+			if seenV4 {
+				return fmt.Errorf("%w: duplicate IPv4 host address", ErrInvalidField)
+			}
+			seenV4 = true
+		} else {
+			if seenV6 {
+				return fmt.Errorf("%w: duplicate IPv6 host address", ErrInvalidField)
+			}
+			seenV6 = true
+		}
+	}
+	if requireDualStack && (!seenV4 || !seenV6) {
+		return fmt.Errorf("%w: P1 requires one IPv4 /32 and one IPv6 /128", ErrInvalidField)
+	}
+	return nil
+}
+
+// ValidateStrictP1NetmapEnvelope enforces strict ADR-090 / ADR-051 / ADR-045 P1
+// netmap semantics on top of wire-level ValidateNetmapEnvelope: dual-stack
+// addresses, active lifecycle states, unique peer/grant sets, disjoint delta
+// upserts/removals, and valid snapshot lease bounds.
+func ValidateStrictP1NetmapEnvelope(env *controlv1.NetmapEnvelope) error {
+	if err := ValidateNetmapEnvelope(env); err != nil {
+		return err
+	}
+	if env.GetPolicyRevision() == 0 {
+		return fmt.Errorf("%w: policy_revision must be >= 1", ErrInvalidField)
+	}
+	switch p := env.GetPayload().(type) {
+	case *controlv1.NetmapEnvelope_Snapshot:
+		if err := ValidateStrictP1Snapshot(p.Snapshot, env.GetNetworkId(), env.GetRecipientNodeId()); err != nil {
 			return err
+		}
+		issued := env.GetLeaseIssuedUnixS()
+		expires := env.GetLeaseExpiresUnixS()
+		if issued <= 0 || expires <= issued {
+			return fmt.Errorf("%w: invalid snapshot lease window", ErrInvalidField)
+		}
+		if expires-issued > 24*60*60 {
+			return fmt.Errorf("%w: snapshot lease exceeds 24h initial bound", ErrInvalidField)
+		}
+		if expires > p.Snapshot.GetSelf().GetNodeKeyExpiresUnixS()-300 {
+			return fmt.Errorf("%w: snapshot lease exceeds node-key expiry minus 5m", ErrInvalidField)
+		}
+		return nil
+
+	case *controlv1.NetmapEnvelope_Delta:
+		return validateStrictP1Delta(p.Delta, env.GetNetworkId(), env.GetRecipientNodeId())
+
+	default:
+		return fmt.Errorf("%w: missing netmap payload", ErrMalformedMessage)
+	}
+}
+
+// ValidateStrictP1Snapshot validates a complete materialized P1 NetmapSnapshot (ADR-090).
+func ValidateStrictP1Snapshot(snap *controlv1.NetmapSnapshot, networkID, recipientID string) error {
+	if err := validateNetmapSnapshot(snap, networkID, recipientID); err != nil {
+		return err
+	}
+	self := snap.GetSelf()
+	if self.GetLifecycleState() != controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE {
+		return fmt.Errorf("%w: self lifecycle_state must be ACTIVE in P1", ErrInvalidField)
+	}
+	if err := validateHostAddressSet(self.GetAddresses(), true); err != nil {
+		return err
+	}
+	peerSet := make(map[string]*controlv1.PeerView, len(snap.GetPeers()))
+	for _, peer := range snap.GetPeers() {
+		if peer.GetNodeId() == recipientID {
+			return fmt.Errorf("%w: peer list cannot include self", ErrInvalidField)
+		}
+		if _, dup := peerSet[peer.GetNodeId()]; dup {
+			return fmt.Errorf("%w: duplicate peer node_id", ErrInvalidField)
+		}
+		if peer.GetLifecycleState() != controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE {
+			return fmt.Errorf("%w: P1 peer lifecycle_state must be ACTIVE", ErrInvalidField)
+		}
+		if err := validateHostAddressSet(peer.GetAllowedIps(), true); err != nil {
+			return err
+		}
+		peerSet[peer.GetNodeId()] = peer
+	}
+	grantIDs := make(map[string]struct{}, len(snap.GetInboundGrants()))
+	grantSources := make(map[string]struct{}, len(snap.GetInboundGrants()))
+	for _, g := range snap.GetInboundGrants() {
+		if g.GetSourceNodeId() == recipientID {
+			return fmt.Errorf("%w: inbound grant source cannot be self", ErrInvalidField)
+		}
+		if _, dup := grantIDs[g.GetGrantId()]; dup {
+			return fmt.Errorf("%w: duplicate grant_id", ErrInvalidField)
+		}
+		if _, dup := grantSources[g.GetSourceNodeId()]; dup {
+			return fmt.Errorf("%w: duplicate grant source_node_id", ErrInvalidField)
+		}
+		if err := validateHostAddressSet(g.GetSourceIps(), true); err != nil {
+			return err
+		}
+		peer, ok := peerSet[g.GetSourceNodeId()]
+		if !ok {
+			return fmt.Errorf("%w: inbound grant references absent peer", ErrInvalidField)
+		}
+		if !sameStringSet(g.GetSourceIps(), peer.GetAllowedIps()) {
+			return fmt.Errorf("%w: inbound grant source_ips mismatch peer allowed_ips", ErrInvalidField)
+		}
+		grantIDs[g.GetGrantId()] = struct{}{}
+		grantSources[g.GetSourceNodeId()] = struct{}{}
+	}
+	return nil
+}
+
+func validateStrictP1Delta(delta *controlv1.NetmapDelta, _, recipientID string) error {
+	if su := delta.GetSelfUpdate(); su != nil {
+		if su.GetLifecycleState() != controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE {
+			return fmt.Errorf("%w: self_update lifecycle_state must be ACTIVE in P1", ErrInvalidField)
+		}
+		if err := validateHostAddressSet(su.GetAddresses(), true); err != nil {
+			return err
+		}
+	}
+	upserted := make(map[string]struct{}, len(delta.GetUpsertPeers()))
+	for _, peer := range delta.GetUpsertPeers() {
+		if peer.GetNodeId() == recipientID {
+			return fmt.Errorf("%w: upsert_peers cannot include self", ErrInvalidField)
+		}
+		if _, dup := upserted[peer.GetNodeId()]; dup {
+			return fmt.Errorf("%w: duplicate upsert peer node_id", ErrInvalidField)
+		}
+		if peer.GetLifecycleState() != controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE {
+			return fmt.Errorf("%w: P1 peer lifecycle_state must be ACTIVE", ErrInvalidField)
+		}
+		if err := validateHostAddressSet(peer.GetAllowedIps(), true); err != nil {
+			return err
+		}
+		upserted[peer.GetNodeId()] = struct{}{}
+	}
+	removed := make(map[string]struct{}, len(delta.GetRemovePeerIds()))
+	for _, id := range delta.GetRemovePeerIds() {
+		if id == recipientID {
+			return fmt.Errorf("%w: remove_peer_ids cannot include self", ErrInvalidField)
+		}
+		if _, dup := removed[id]; dup {
+			return fmt.Errorf("%w: duplicate remove_peer_id", ErrInvalidField)
+		}
+		if _, conflict := upserted[id]; conflict {
+			return fmt.Errorf("%w: peer appears in both upsert and remove", ErrInvalidField)
+		}
+		removed[id] = struct{}{}
+	}
+	if fu := delta.GetFilterUpdate(); fu != nil {
+		grantIDs := make(map[string]struct{}, len(fu.GetGrants()))
+		grantSources := make(map[string]struct{}, len(fu.GetGrants()))
+		for _, g := range fu.GetGrants() {
+			if g.GetSourceNodeId() == recipientID {
+				return fmt.Errorf("%w: inbound grant source cannot be self", ErrInvalidField)
+			}
+			if _, dup := grantIDs[g.GetGrantId()]; dup {
+				return fmt.Errorf("%w: duplicate grant_id", ErrInvalidField)
+			}
+			if _, dup := grantSources[g.GetSourceNodeId()]; dup {
+				return fmt.Errorf("%w: duplicate grant source_node_id", ErrInvalidField)
+			}
+			if err := validateHostAddressSet(g.GetSourceIps(), true); err != nil {
+				return err
+			}
+			grantIDs[g.GetGrantId()] = struct{}{}
+			grantSources[g.GetSourceNodeId()] = struct{}{}
 		}
 	}
 	return nil
 }
 
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		found := false
+		for _, y := range b {
+			if x == y {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 func validateLifecycleState(st controlv1.NodeLifecycleState) error {
 	if st < controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_PENDING || st > controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_REMOVED {
 		return fmt.Errorf("%w: invalid lifecycle state", ErrInvalidField)
-	}
-	return nil
-}
-
-func validateHostPrefix(s string) error {
-	if len(s) == 0 || len(s) > MaxCIDRStringBytes {
-		return fmt.Errorf("%w: invalid prefix length", ErrInvalidField)
-	}
-	pfx, err := netip.ParsePrefix(s)
-	if err != nil || !pfx.IsSingleIP() {
-		return fmt.Errorf("%w: P1 prefix must be a host /32 or /128", ErrInvalidField)
 	}
 	return nil
 }

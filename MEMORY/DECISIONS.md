@@ -1791,3 +1791,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 
 **Consequences**: Names are not descriptive until renamed. The P1-05 specification defines the behavior on a name collision.
 
+
+## ADR-096 — Node names are unique within a network
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-05, P1-08 (PG-08, amends ADR-095) |
+| Decision maker | Product owner |
+
+**Context**: ADR-095 assigns node names and lets an administrator rename them, but nothing prevented two nodes of one network from carrying the same name.
+
+**Decision**: A node name is unique within its network. A rename to a name already in use is rejected. When an automatically assigned name collides at enrollment, the controller appends `-2`, `-3` and so on, so a collision does not fail enrollment. A new migration enforces the uniqueness.
+
+**Alternatives considered**: Unique names with enrollment failing on collision; allowing duplicates.
+
+**Consequences**: One migration. If an existing database holds duplicate names, the migration fails and the daemon refuses to start; no automatic renaming of stored rows is decided.

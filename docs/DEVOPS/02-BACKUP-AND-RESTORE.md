@@ -2,7 +2,7 @@
 
 **Status:** Specified — needs owner decision
 
-This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite WAL is the proposed default and PostgreSQL is a proposed Phase 5 backend under ADR-004; Q-04 and Q-11 remain open. Under ADR-037, the live database must be on an operator-managed full-volume-encrypted filesystem, and every backup must be encrypted with a separate offline operator-held key.
+This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite in WAL mode is the accepted 1.0 backend under ADR-004; ADR-024 excludes HA and PostgreSQL from 1.0. Under ADR-037, the live database must be on an operator-managed full-volume-encrypted filesystem, and every backup must be encrypted with a separate offline operator-held key. The schema uses embedded Goose migrations applied before serving under a migration lock (ADR-036); P1 schema and SQLite settings follow ADR-061.
 
 ## References
 
@@ -42,8 +42,9 @@ keys. Controller recovery must never ask members to upload private keys.
 
 Every backup is encrypted with a separate offline operator-held key (ADR-037).
 The live database is stored on an operator-managed full-volume-encrypted
-filesystem. Supported volume mechanisms, key custody procedures, key loss and
-recovery behavior, and tested restore evidence remain SG-05; exact tooling,
+filesystem. Supported volume mechanisms, key custody procedures, pepper
+provisioning and backup, pepper rotation and loss response, tested restore evidence,
+and database-key loss and recovery behavior remain open under SG-05; exact tooling,
 schedule, destination, retention, RPO and RTO are PG-21. No recovery-time or
 data-loss number is promised.
 Q-10 covers audit/log retention; it does not by itself choose backup retention.
@@ -93,6 +94,7 @@ See AB-22 and AB-24 in the [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCE
 | Host loss | New isolated host restores authoritative state from retained material |
 | Corrupt snapshot | Integrity failure prevents use; operator identifies an earlier valid snapshot |
 | Missing key | Recovery fails explicitly and follows key-recovery or rotation procedure |
+| Dirty Goose migration | Recover the database from backup, then verify integrity, foreign keys, the expected schema version, and the repository contract before serving (ADR-061) |
 | Old security state | Revoked membership is not silently reinstated at production cutover |
 | Migration mismatch | Incompatible binary/schema combination is rejected or follows reviewed recovery |
 | Controller outage | Established tunnels remain on last netmap subject to local expiry enforcement |

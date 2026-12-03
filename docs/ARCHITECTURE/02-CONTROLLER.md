@@ -81,10 +81,7 @@ The console uses the same REST capabilities as other administrators; there is no
 
 ## Persistence and availability
 
-ADR-004 proposes SQLite WAL for the single-host default and PostgreSQL for Phase 5 HA behind one repository interface.
-Q-04 must confirm that choice; the architecture must preserve the Proposed status.
-Both backends are required to run the same repository test suite if the PostgreSQL option proceeds.
-Migration and constraint details belong in the [data model](../DATABASE/00-DATA-MODEL.md).
+ADR-004 accepts SQLite in WAL mode as the 1.0 backend behind the repository interface. ADR-024 excludes HA from 1.0 and drops the Phase 5 PostgreSQL and HA cards, so PostgreSQL is not part of the 1.0 persistence scope; any later backend must satisfy the repository contract suite. The controller embeds versioned SQL migrations and applies them with Goose before serving, under a migration lock (ADR-036). The P1 schema, pre-auth key verifier, and SQLite connection settings follow ADR-061 and the P1-01 specification. Migration and constraint details belong in the [data model](../DATABASE/00-DATA-MODEL.md).
 
 An established tunnel must survive a controller restart using the last netmap.
 Controller outage prevents fresh coordination; it does not turn the controller into a mandatory data hop.

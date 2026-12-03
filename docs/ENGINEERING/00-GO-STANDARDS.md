@@ -72,7 +72,7 @@ Do not log private keys, pre-auth keys, API tokens, cookies, passwords, or TOTP 
 
 ## Persistence and contracts
 
-Use a repository interface for persistence. SQLite WAL is the proposed default; PostgreSQL support is proposed for Phase 5 under ADR-004 and [Q-04](../../TASKS/BACKLOG.md). Both backends must pass the same repository contract suite when present.
+Use a repository interface for persistence. SQLite in WAL mode is the accepted 1.0 backend under ADR-004. ADR-024 excludes HA from 1.0 and drops the Phase 5 PostgreSQL and HA cards; PostgreSQL is therefore not part of the 1.0 persistence scope. If a PostgreSQL backend is added later, it must pass the same repository contract suite. Apply versioned SQL migrations embedded in the controller with Goose before serving, under a migration lock (ADR-036). For the P1 schema, credential verifier, and SQLite connection settings, follow ADR-061 and the P1-01 specification.
 
 Use parameterized SQL. Every state-changing admin action and its audit event commit in the same transaction. Keep migration and uniqueness behavior consistent with the [data model](../DATABASE/00-DATA-MODEL.md); do not choose database-specific semantics silently.
 

@@ -48,6 +48,7 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrSchemaTooNew,
 		store.ErrMigrationLock,
 		store.ErrPruneDeferred,
+		store.ErrAlreadyBootstrapped,
 		store.ErrBusy,
 		store.ErrReadOnly,
 		store.ErrStorage,

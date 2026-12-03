@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"io/fs"
+
+	moderncsqlite "modernc.org/sqlite"
 )
 
 // FaultStep identifies a test-only fault-injection point inside write transactions.
@@ -31,4 +33,9 @@ func (s *Store) SetFaultHookForTesting(step FaultStep) {
 // OpenWithMigrationsForTesting opens a SQLite store using a caller-supplied migration FS.
 func OpenWithMigrationsForTesting(ctx context.Context, cfg Config, migrationsFS fs.FS) (*Store, error) {
 	return openWithMigrations(ctx, cfg, migrationsFS)
+}
+
+// EnsureWALModeForTesting exposes ensureWALMode for deterministic WAL retry cancellation tests (ADR-074).
+func EnsureWALModeForTesting(ctx context.Context, conn moderncsqlite.ExecQuerierContext) error {
+	return ensureWALMode(ctx, conn)
 }

@@ -57,7 +57,20 @@ func (c *sqliteConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return c.drv.Open(c.dsn)
+	conn, err := c.drv.Open(c.dsn)
+	if err != nil {
+		return nil, err
+	}
+	execConn, ok := conn.(sqlite.ExecQuerierContext)
+	if !ok {
+		_ = conn.Close()
+		return nil, fmt.Errorf("unexpected sqlite connection type: %w", store.ErrStorage)
+	}
+	if err := configureAndVerifyConnection(ctx, execConn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (c *sqliteConnector) Driver() driver.Driver {
@@ -88,7 +101,6 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS) (*S
 	}
 
 	drv := &sqlite.Driver{}
-	drv.RegisterConnectionHook(configureAndVerifyConnection)
 
 	// _txlock=immediate ensures every read-write BeginTx executes BEGIN IMMEDIATE (ADR-061, ADR-066);
 	// ReadOnly BeginTx still uses deferred WAL read snapshots.
@@ -124,9 +136,7 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS) (*S
 
 // configureAndVerifyConnection enforces and verifies all four ADR-061 settings on every
 // newly opened physical pool connection, failing initialization if any cannot be confirmed.
-func configureAndVerifyConnection(conn sqlite.ExecQuerierContext, _ string) error {
-	ctx := context.Background()
-
+func configureAndVerifyConnection(ctx context.Context, conn sqlite.ExecQuerierContext) error {
 	// Set busy_timeout first so subsequent persistent WAL pragma changes respect it.
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", DefaultBusyTimeoutMS), nil); err != nil {
 		return err
@@ -160,11 +170,15 @@ func ensureWALMode(ctx context.Context, conn sqlite.ExecQuerierContext) error {
 		return nil
 	}
 
-	// Switching a brand-new database from DELETE to WAL mode requires an exclusive
-	// lock; when multiple processes/connections race at first open, SQLite can return
-	// SQLITE_BUSY immediately on lock upgrade without sleeping busy_timeout.
+	// ADR-074: Only the switch to WAL mode at connection setup may retry on SQLITE_BUSY
+	// (15 ms steps bounded by busy_timeout), because SQLite can return busy immediately
+	// without waiting for busy_timeout when connections race to upgrade a new database
+	// from DELETE to WAL mode.
 	deadline := time.Now().Add(DefaultBusyTimeoutMS * time.Millisecond)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		_, err := conn.ExecContext(ctx, "PRAGMA journal_mode = WAL", nil)
 		if err == nil {
 			return verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal")
@@ -179,7 +193,13 @@ func ensureWALMode(ctx context.Context, conn sqlite.ExecQuerierContext) error {
 		if time.Now().After(deadline) {
 			return err
 		}
-		time.Sleep(15 * time.Millisecond)
+		timer := time.NewTimer(15 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 }
 

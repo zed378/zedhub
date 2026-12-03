@@ -31,6 +31,7 @@ var requiredApplicationTables = []string{
 	"audit_events",
 	"netmap_outbox",
 	"echo_grants",
+	"installation",
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process mutex plus

@@ -22,6 +22,7 @@ var (
 	ErrSchemaTooNew        = errors.New("database schema version is newer than supported binary")
 	ErrMigrationLock       = errors.New("failed to acquire migration lock")
 	ErrPruneDeferred       = errors.New("outbox prune deferred while sequencer position is active or unknown")
+	ErrAlreadyBootstrapped = errors.New("installation already bootstrapped")
 	ErrBusy                = errors.New("storage busy timeout exceeded")
 	ErrReadOnly            = errors.New("storage is read-only")
 	ErrStorage             = errors.New("storage failure")

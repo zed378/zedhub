@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	moderncsqlite "modernc.org/sqlite"
 
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
@@ -201,7 +204,7 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			t.Fatalf("initial Open: %v", err)
 		}
 		db := s.RawDBForTesting()
-		if _, err := db.ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (2, 0)"); err != nil {
+		if _, err := db.ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (3, 0)"); err != nil {
 			t.Fatalf("inject dirty row: %v", err)
 		}
 		_ = s.Close()
@@ -218,7 +221,7 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 		}
 		defer func() { _ = raw.Close() }()
 		var count int
-		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 2 AND is_applied = 0").Scan(&count); err != nil {
+		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 3 AND is_applied = 0").Scan(&count); err != nil {
 			t.Fatalf("verify dirty row preserved: %v", err)
 		}
 		if count != 1 {
@@ -255,7 +258,10 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			"00001_p1_schema.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nSELECT 1;\n"),
 			},
-			"00002_bad.sql": &fstest.MapFile{
+			"00002_installation.sql": &fstest.MapFile{
+				Data: []byte("-- +goose Up\nSELECT 1;\n"),
+			},
+			"00003_bad.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nCREATE TABLE should_rollback (id INTEGER PRIMARY KEY);\nTHIS IS INVALID SQL;\n"),
 			},
 		}
@@ -694,6 +700,402 @@ func TestSQLite_ImmediateWriteContentionSerializes(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("contended CreateNetwork failed: %v", err)
 	}
+}
+
+func TestSQLite_UpgradeFromV1PreservesData(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_v1.db")
+
+	v1SQL, err := os.ReadFile(filepath.Join("migrations", "00001_p1_schema.sql"))
+	if err != nil {
+		t.Fatalf("read v1 migration: %v", err)
+	}
+	v1FS := fstest.MapFS{
+		"00001_p1_schema.sql": &fstest.MapFile{Data: v1SQL},
+	}
+
+	// Open with v1 only (note: OpenWithMigrationsForTesting runs validatePostMigrationDB;
+	// so seed a v1 DB by applying only migration 1 via a raw Goose up or SQLite open).
+	// Wait: validatePostMigrationDB checks requiredApplicationTables; let's create the v1 DB
+	// directly with v1SQL + goose_db_version(0 and 1) to simulate an authentic v1 database
+	// created before migration 2 existed.
+	_ = v1FS
+	raw, err := sql.Open("sqlite", dbPath+"?_txlock=immediate&_error_rc=1")
+	if err != nil {
+		t.Fatalf("raw sql.Open: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;"); err != nil {
+		_ = raw.Close()
+		t.Fatalf("set v1 pragmas: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `
+		CREATE TABLE goose_db_version (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			version_id INTEGER NOT NULL,
+			is_applied INTEGER NOT NULL,
+			tstamp TIMESTAMP DEFAULT (datetime('now'))
+		);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 1);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (1, 1);
+	`); err != nil {
+		_ = raw.Close()
+		t.Fatalf("create v1 goose_db_version: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, string(v1SQL)); err != nil {
+		_ = raw.Close()
+		t.Fatalf("exec v1 schema: %v", err)
+	}
+
+	// Insert v1 domain data (network, credential, node, audit, outbox).
+	now := int64(1700060000)
+	netID := mustID(t)
+	credID := mustID(t)
+	nodeID := mustID(t)
+	keyID := mustID(t)
+	allocID := mustID(t)
+	eventID := mustID(t)
+	mPub := randBytes32(t)
+	nPub := randBytes32(t)
+	salt := randBytes32(t)
+	tag := randBytes32(t)
+	ver := randBytes32(t)
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO networks (network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at)
+		 VALUES (?, 'v1-net', '100.64.240.0/24', 'fd12:3456:0240::/48', 0, 86400, 1, ?, ?)`,
+		netID[:], now, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 network: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO preauth_credentials (credential_id, network_id, verifier_version, salt, lookup_tag, verifier, reusable, use_count, created_at, expires_at, created_by)
+		 VALUES (?, ?, 1, ?, ?, ?, 1, 1, ?, ?, 'cli:zedhub-controller-admin')`,
+		credID[:], netID[:], salt[:], tag[:], ver[:], now, now+3600,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 credential: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, created_at, updated_at, removed_at)
+		 VALUES (?, ?, ?, 'active', 'v1-node', ?, ?, NULL)`,
+		nodeID[:], netID[:], mPub[:], now, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 node: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
+		 VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
+		keyID[:], netID[:], nodeID[:], nPub[:], now, now+86400,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 key: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO address_allocations (allocation_id, network_id, node_id, ipv4, ipv6, allocated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		allocID[:], netID[:], nodeID[:], []byte{100, 64, 240, 2}, []byte{0xfd, 0x12, 0x34, 0x56, 0x02, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 allocation: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO audit_events (event_id, network_id, actor, action, target_type, target_id, outcome, metadata_json, occurred_at)
+		 VALUES (?, ?, 'cli:zedhub-controller-admin', 'network.create', 'network', ?, 'success', '{}', ?)`,
+		eventID[:], netID[:], netID[:], now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 audit: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO netmap_outbox (network_id, policy_revision, scope_node_id, change_kind, committed_at)
+		 VALUES (?, 1, ?, 'node.enrolled', ?)`,
+		netID[:], nodeID[:], now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v1 outbox: %v", err)
+	}
+	_ = raw.Close()
+
+	// Upgrade by opening normally with embedded migrations (v1 -> v2).
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open upgrade v1->v2: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	schemaVer, err := s.SchemaVersion(ctx)
+	if err != nil {
+		t.Fatalf("SchemaVersion: %v", err)
+	}
+	if schemaVer != 2 {
+		t.Fatalf("SchemaVersion = %d, want 2", schemaVer)
+	}
+
+	// Verify all v1 data survived upgrade intact.
+	netGot, err := s.GetNetwork(ctx, netID)
+	if err != nil {
+		t.Fatalf("GetNetwork after upgrade: %v", err)
+	}
+	if netGot.Name != "v1-net" || netGot.PolicyRevision != 1 {
+		t.Fatalf("upgraded network mismatch: %+v", netGot)
+	}
+	nodeGot, err := s.GetNode(ctx, netID, nodeID)
+	if err != nil {
+		t.Fatalf("GetNode after upgrade: %v", err)
+	}
+	if nodeGot.Node.Name != "v1-node" || nodeGot.Allocation.IPv4 != [4]byte{100, 64, 240, 2} {
+		t.Fatalf("upgraded node mismatch: %+v", nodeGot)
+	}
+	audits, err := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 10})
+	if err != nil || len(audits.Items) != 1 || audits.Items[0].EventID != eventID {
+		t.Fatalf("upgraded audits mismatch: items=%+v err=%v", audits, err)
+	}
+	outbox, err := s.ListOutboxAfter(ctx, netID, 0, 10)
+	if err != nil || len(outbox) != 1 || outbox[0].PolicyRevision != 1 {
+		t.Fatalf("upgraded outbox mismatch: items=%+v err=%v", outbox, err)
+	}
+
+	// Upgraded installation starts unbootstrapped and can be bootstrapped once.
+	if _, err := s.GetInstallation(ctx); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetInstallation after v1->v2 upgrade err = %v, want ErrNotFound", err)
+	}
+	instID := mustID(t)
+	if _, err := s.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: instID,
+		BootstrappedAt: now + 50,
+		Audit:          testAudit(store.AuditActionSystemBootstrap, "installation", &instID, now+50),
+	}); err != nil {
+		t.Fatalf("BootstrapInstallation after upgrade: %v", err)
+	}
+}
+
+func TestSQLite_TwoMigrationsDirtyAndNewerRefused(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("SchemaVersionIsTwo", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "v2.db")
+		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open: %v", err)
+		}
+		defer func() { _ = s.Close() }()
+
+		ver, err := s.SchemaVersion(ctx)
+		if err != nil {
+			t.Fatalf("SchemaVersion: %v", err)
+		}
+		if ver != 2 {
+			t.Fatalf("SchemaVersion = %d, want 2", ver)
+		}
+	})
+
+	t.Run("MissingInstallationTableRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "missing_inst.db")
+		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open: %v", err)
+		}
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "DROP TABLE installation"); err != nil {
+			t.Fatalf("DROP TABLE installation: %v", err)
+		}
+		_ = s.Close()
+
+		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			t.Fatalf("Open without installation table err = %v, want ErrDirtyMigration", openErr)
+		}
+	})
+
+	t.Run("DirtyVersionTwoIsAppliedZeroRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "dirty_v2.db")
+		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open: %v", err)
+		}
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "UPDATE goose_db_version SET is_applied = 0 WHERE version_id = 2"); err != nil {
+			t.Fatalf("mark version 2 dirty: %v", err)
+		}
+		_ = s.Close()
+
+		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			t.Fatalf("Open with dirty v2 err = %v, want ErrDirtyMigration", openErr)
+		}
+	})
+
+	t.Run("NewerVersionThreeRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "newer_v3.db")
+		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open: %v", err)
+		}
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (3, 1)"); err != nil {
+			t.Fatalf("insert v3: %v", err)
+		}
+		_ = s.Close()
+
+		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooNew) {
+			t.Fatalf("Open with v3 schema err = %v, want ErrSchemaTooNew", openErr)
+		}
+	})
+}
+
+func TestSQLite_InstallationTableConstraints(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "inst_constraints.db")
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	db := s.RawDBForTesting()
+	validID := mustID(t).String()
+
+	// Uppercase UUID rejected by canonical lowercase CHECK.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO installation (singleton_key, installation_id, bootstrapped_at) VALUES (1, ?, 1700060000)`,
+		strings.ToUpper(validID),
+	); err == nil {
+		t.Fatal("expected uppercase installation_id to fail CHECK constraint")
+	}
+
+	// Non-36-char UUID rejected.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO installation (singleton_key, installation_id, bootstrapped_at) VALUES (1, 'not-a-uuid', 1700060000)`,
+	); err == nil {
+		t.Fatal("expected malformed installation_id to fail CHECK constraint")
+	}
+
+	// Non-1 singleton_key rejected by CHECK (singleton_key = 1).
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO installation (singleton_key, installation_id, bootstrapped_at) VALUES (2, ?, 1700060000)`,
+		validID,
+	); err == nil {
+		t.Fatal("expected singleton_key=2 to fail CHECK constraint")
+	}
+
+	// Valid row succeeds, and implicit/omitted singleton_key second row is rejected.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO installation (singleton_key, installation_id, bootstrapped_at) VALUES (1, ?, 1700060000)`,
+		validID,
+	); err != nil {
+		t.Fatalf("insert valid installation row: %v", err)
+	}
+	secondID := mustID(t).String()
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO installation (installation_id, bootstrapped_at) VALUES (?, 1700060001)`,
+		secondID,
+	); err == nil {
+		t.Fatal("expected second installation row to be impossible")
+	}
+}
+
+func TestSQLite_BootstrapAuditFailureRollsBack(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "bootstrap_rollback.db")
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	now := int64(1700061000)
+	for _, step := range []sqlite.FaultStep{sqlite.FaultAuditInsert, sqlite.FaultCommit} {
+		instID := mustID(t)
+		s.SetFaultHookForTesting(step)
+		_, bErr := s.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+			InstallationID: instID,
+			BootstrappedAt: now,
+			Audit:          testAudit(store.AuditActionSystemBootstrap, "installation", &instID, now),
+		})
+		s.SetFaultHookForTesting("")
+		if bErr == nil {
+			t.Fatalf("expected fault injection failure at %s", step)
+		}
+
+		if _, err := s.GetInstallation(ctx); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("GetInstallation after %s rollback err = %v, want ErrNotFound", step, err)
+		}
+		var rowCount int
+		if err := s.RawDBForTesting().QueryRowContext(ctx, `SELECT COUNT(*) FROM installation`).Scan(&rowCount); err != nil {
+			t.Fatalf("count installation rows: %v", err)
+		}
+		if rowCount != 0 {
+			t.Fatalf("installation row count after %s rollback = %d, want 0", step, rowCount)
+		}
+		audits, err := s.ListAuditEvents(ctx, nil, store.PageRequest{Limit: 10})
+		if err != nil {
+			t.Fatalf("ListAuditEvents: %v", err)
+		}
+		if len(audits.Items) != 0 {
+			t.Fatalf("audit count after %s rollback = %d, want 0", step, len(audits.Items))
+		}
+	}
+
+	// Subsequent clean bootstrap succeeds.
+	instID := mustID(t)
+	if _, err := s.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: instID,
+		BootstrappedAt: now + 1,
+		Audit:          testAudit(store.AuditActionSystemBootstrap, "installation", &instID, now+1),
+	}); err != nil {
+		t.Fatalf("clean BootstrapInstallation after rollback: %v", err)
+	}
+}
+
+func TestSQLite_WALRetryHonorsContextCancellation(t *testing.T) {
+	// Hold an exclusive transaction on a DELETE-mode connection so PRAGMA journal_mode = WAL
+	// immediately returns SQLITE_BUSY and enters the ADR-074 15ms retry loop.
+	dbPath := filepath.Join(t.TempDir(), "wal_cancel.db")
+	holder, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open holder db: %v", err)
+	}
+	defer func() { _ = holder.Close() }()
+
+	if _, err := holder.ExecContext(context.Background(), "CREATE TABLE seed (x INTEGER); BEGIN EXCLUSIVE;"); err != nil {
+		t.Fatalf("holder BEGIN EXCLUSIVE: %v", err)
+	}
+
+	// Exercise ensureWALMode directly with busy_timeout=0 so every attempt hits the ADR-074 wait path.
+	drv := &moderncsqlite.Driver{}
+	rawConn, err := drv.Open(dbPath)
+	if err != nil {
+		t.Fatalf("drv.Open: %v", err)
+	}
+	defer func() { _ = rawConn.Close() }()
+	execConn, ok := rawConn.(moderncsqlite.ExecQuerierContext)
+	if !ok {
+		t.Fatalf("rawConn does not implement ExecQuerierContext")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	walErr := sqlite.EnsureWALModeForTesting(ctx, execConn)
+	elapsed := time.Since(start)
+	if !errors.Is(walErr, context.DeadlineExceeded) && !errors.Is(walErr, context.Canceled) {
+		t.Fatalf("EnsureWALModeForTesting err = %v, want context cancellation", walErr)
+	}
+	if elapsed > 1000*time.Millisecond {
+		t.Fatalf("WAL retry ignored context cancellation and waited %v", elapsed)
+	}
+
+	// Also verify sqlite.Open itself honors context cancellation when contended on WAL switch.
+	openCtx, openCancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer openCancel()
+	openStart := time.Now()
+	_, openErr := sqlite.Open(openCtx, sqlite.Config{Path: dbPath})
+	openElapsed := time.Since(openStart)
+	if !errors.Is(openErr, context.DeadlineExceeded) && !errors.Is(openErr, context.Canceled) {
+		t.Fatalf("sqlite.Open err = %v, want context cancellation", openErr)
+	}
+	if openElapsed > 1000*time.Millisecond {
+		t.Fatalf("sqlite.Open WAL retry waited %v past context deadline", openElapsed)
+	}
+
+	_, _ = holder.ExecContext(context.Background(), "COMMIT")
 }
 
 func testAudit(action, targetType string, targetID *store.ID, now int64) store.AuditInput {

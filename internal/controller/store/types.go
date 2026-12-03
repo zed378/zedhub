@@ -17,7 +17,22 @@ const (
 	MaxSignedRevision = uint64(math.MaxInt64)
 	// MaxClientOpIDLen is the upper bound on client_op_id length in enrollment_retry_bindings (ADR-061).
 	MaxClientOpIDLen = 128
+	// AuditActionSystemBootstrap is the audit action recorded by one-time controller bootstrap (ADR-071, P1-03).
+	AuditActionSystemBootstrap = "system.bootstrap"
 )
+
+// Installation represents the one-time controller bootstrap state (ADR-071, P1-03).
+type Installation struct {
+	InstallationID ID
+	BootstrappedAt int64
+}
+
+// BootstrapInstallationParams defines inputs for one-time controller bootstrap with an atomic audit event (ADR-071).
+type BootstrapInstallationParams struct {
+	InstallationID ID
+	BootstrappedAt int64
+	Audit          AuditInput
+}
 
 // NodeState represents canonical node lifecycle states persisted in P1 (ADR-032, ADR-061).
 type NodeState string

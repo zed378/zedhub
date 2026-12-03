@@ -52,6 +52,9 @@ func RunConformance(t *testing.T, factory Factory) {
 	t.Run("SecretFreeErrorsAndDiagnostics", func(t *testing.T) {
 		testSecretFreeErrorsAndDiagnostics(t, factory)
 	})
+	t.Run("InstallationBootstrap", func(t *testing.T) {
+		testInstallationBootstrap(t, factory)
+	})
 }
 
 func newAudit(action, targetType string, targetID *store.ID, now int64) store.AuditInput {
@@ -1262,5 +1265,168 @@ func testSecretFreeErrorsAndDiagnostics(t *testing.T, factory Factory) {
 		if strings.Contains(lower, forbidden) {
 			t.Fatalf("repository error leaked SQL/driver detail %q: %v", forbidden, dupErr)
 		}
+	}
+}
+
+func testInstallationBootstrap(t *testing.T, factory Factory) {
+	ctx := context.Background()
+	repo, reopen := factory(t)
+	defer func() { _ = repo.Close() }()
+
+	if _, err := repo.GetInstallation(ctx); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("initial GetInstallation err = %v, want ErrNotFound", err)
+	}
+
+	now := int64(1700009000)
+
+	// Invalid inputs must fail without writing bootstrap or audit state.
+	if _, err := repo.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: store.ID{},
+		BootstrappedAt: now,
+		Audit:          newAudit(store.AuditActionSystemBootstrap, "installation", nil, now),
+	}); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("zero InstallationID err = %v, want ErrInvalidInput", err)
+	}
+
+	instID := mustNewID(t)
+	if _, err := repo.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: instID,
+		BootstrappedAt: now,
+		Audit:          newAudit("network.create", "installation", &instID, now),
+	}); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("wrong audit action err = %v, want ErrInvalidInput", err)
+	}
+
+	badAudit := newAudit(store.AuditActionSystemBootstrap, "installation", &instID, now)
+	badAudit.MetadataJSON = "{invalid"
+	if _, err := repo.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: instID,
+		BootstrappedAt: now,
+		Audit:          badAudit,
+	}); !errors.Is(err, store.ErrInvalidInput) {
+		t.Fatalf("invalid audit JSON err = %v, want ErrInvalidInput", err)
+	}
+
+	if _, err := repo.GetInstallation(ctx); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetInstallation after invalid attempts err = %v, want ErrNotFound", err)
+	}
+
+	// First bootstrap succeeds and writes system.bootstrap audit atomically.
+	got, err := repo.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: instID,
+		BootstrappedAt: now,
+		Audit: store.AuditInput{
+			Actor:        "cli:zedhub-controller-admin",
+			Action:       store.AuditActionSystemBootstrap,
+			TargetType:   "installation",
+			Outcome:      "success",
+			MetadataJSON: `{"source":"conformance"}`,
+			OccurredAt:   now,
+		},
+	})
+	if err != nil {
+		t.Fatalf("BootstrapInstallation: %v", err)
+	}
+	if got.InstallationID != instID || got.BootstrappedAt != now {
+		t.Fatalf("unexpected Installation: got %+v, want id=%s ts=%d", got, instID, now)
+	}
+
+	readBack, err := repo.GetInstallation(ctx)
+	if err != nil {
+		t.Fatalf("GetInstallation: %v", err)
+	}
+	if readBack.InstallationID != instID || readBack.BootstrappedAt != now {
+		t.Fatalf("GetInstallation mismatch: got %+v, want id=%s ts=%d", readBack, instID, now)
+	}
+
+	// Second bootstrap fails with ErrAlreadyBootstrapped without altering state or audit.
+	secondID := mustNewID(t)
+	if _, err := repo.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: secondID,
+		BootstrappedAt: now + 10,
+		Audit:          newAudit(store.AuditActionSystemBootstrap, "installation", &secondID, now+10),
+	}); !errors.Is(err, store.ErrAlreadyBootstrapped) {
+		t.Fatalf("second BootstrapInstallation err = %v, want ErrAlreadyBootstrapped", err)
+	}
+
+	// Survives close/reopen.
+	_ = repo.Close()
+	repo = reopen(t)
+	defer func() { _ = repo.Close() }()
+
+	afterReopen, err := repo.GetInstallation(ctx)
+	if err != nil {
+		t.Fatalf("GetInstallation after reopen: %v", err)
+	}
+	if afterReopen.InstallationID != instID || afterReopen.BootstrappedAt != now {
+		t.Fatalf("Installation changed after reopen: got %+v, want id=%s ts=%d", afterReopen, instID, now)
+	}
+
+	audits, err := repo.ListAuditEvents(ctx, nil, store.PageRequest{Limit: 50})
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	bootstrapAudits := 0
+	for _, a := range audits.Items {
+		if a.Action == store.AuditActionSystemBootstrap {
+			bootstrapAudits++
+			if a.NetworkID != nil {
+				t.Fatalf("system.bootstrap audit must have nil NetworkID, got %v", *a.NetworkID)
+			}
+			if a.TargetType != "installation" {
+				t.Fatalf("system.bootstrap TargetType = %q, want installation", a.TargetType)
+			}
+			if !bytes.Equal(a.TargetID, instID.Bytes()) {
+				t.Fatalf("system.bootstrap TargetID mismatch")
+			}
+		}
+	}
+	if bootstrapAudits != 1 {
+		t.Fatalf("system.bootstrap audit count = %d, want 1", bootstrapAudits)
+	}
+
+	// Concurrent bootstrap attempts against a fresh repository allow exactly one winner.
+	freshRepo, _ := factory(t)
+	defer func() { _ = freshRepo.Close() }()
+
+	const racers = 8
+	var wins atomic.Int32
+	var alreadyErrs atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			id := mustNewID(t)
+			ts := now + int64(idx) + 100
+			<-start
+			_, bErr := freshRepo.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+				InstallationID: id,
+				BootstrappedAt: ts,
+				Audit:          newAudit(store.AuditActionSystemBootstrap, "installation", &id, ts),
+			})
+			switch {
+			case bErr == nil:
+				wins.Add(1)
+			case errors.Is(bErr, store.ErrAlreadyBootstrapped):
+				alreadyErrs.Add(1)
+			default:
+				t.Errorf("unexpected concurrent bootstrap error: %v", bErr)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if wins.Load() != 1 || alreadyErrs.Load() != racers-1 {
+		t.Fatalf("concurrent bootstrap wins=%d alreadyErrs=%d, want 1 and %d", wins.Load(), alreadyErrs.Load(), racers-1)
+	}
+	freshAudits, err := freshRepo.ListAuditEvents(ctx, nil, store.PageRequest{Limit: 50})
+	if err != nil {
+		t.Fatalf("ListAuditEvents fresh: %v", err)
+	}
+	if len(freshAudits.Items) != 1 || freshAudits.Items[0].Action != store.AuditActionSystemBootstrap {
+		t.Fatalf("expected exactly 1 system.bootstrap audit on fresh repo, got %+v", freshAudits.Items)
 	}
 }

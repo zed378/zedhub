@@ -1773,3 +1773,21 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Adding a third-party netlink library; calling the `ip` and `wg` commands.
 
 **Consequences**: The new modules are pinned in `go.mod`, with licence and vulnerability checks.
+
+## ADR-095 — P1 nodes get a controller-assigned name
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-05 (PG-08, ADR-032) |
+| Decision maker | Product owner |
+
+**Context**: `EnrollRequest` has no node name, while the repository requires one.
+
+**Decision**: At enrollment the controller assigns `node-` followed by the first 6 bytes of the machine public key in hex. An administrator can rename the node. The protocol is unchanged and no agent-supplied name is accepted in P1.
+
+**Alternatives considered**: An optional validated `node_name` field; a required field.
+
+**Consequences**: Names are not descriptive until renamed. The P1-05 specification defines the behavior on a name collision.
+

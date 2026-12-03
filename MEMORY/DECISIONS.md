@@ -1212,3 +1212,69 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - 32 lowercase hex characters without hyphens.
 
 **Consequences**: The P1-01 DDL and `docs/DATABASE/00` gain the table. The ADR-054 golden vectors use synthetic short IDs and stay valid as encoding tests. Implementation tests add a vector with canonical 36-character UUIDs.
+
+## ADR-063 — Phase 0 exit gate decisions
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P0-08, P0-09, P0-10 (ADR-025, ADR-027, ADR-028) |
+| Decision maker | Product owner |
+
+**Context**: The P0-10 exit review found three items that only the owner can decide:
+- whether evidence from the shared owner VM counts for the exit;
+- the status of the deferred CI card;
+- whether the release-integrity skeleton can close while the production signer literals and trust-root distribution remain open.
+
+**Decision**:
+- Lab evidence recorded on the shared owner VM is accepted for the Phase 0 exit. That evidence was taken at 8b35bb5, d74a0be and d2e7027. It used only `zhlab-` objects and showed the root namespace unchanged. A dedicated lab VM is not required before P2.
+- P0-08 stays deferred under ADR-025. Phase 0 exits without CI, and every change keeps recorded local `make` evidence.
+- P0-09 may be DONE as the release-integrity skeleton. Two items move to the release work:
+  - SG-09 (signer literals) must be resolved before the first signed release;
+  - PG-06 (trust-root snapshot format, distribution and rollback protection) must be resolved before the updater (P5).
+
+**Alternatives considered**:
+- Repeat all lab evidence on a dedicated VM.
+- Build CI before the exit.
+- Keep P0-09 open until SG-09 is resolved.
+
+**Consequences**: P0-10 can become DONE once the remaining not-met lab items are closed or dispositioned, the shared task and memory files are reconciled, and the Phase 0 summary record is filed.
+
+## ADR-064 — Release signer is a dedicated GitHub account
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P0-09, P5 release work (SG-09, ADR-023, ADR-028) |
+| Decision maker | Product owner |
+
+**Context**: ADR-028 requires one dedicated release OIDC identity, with the issuer and subject pinned exactly. The identity type was open.
+
+**Decision**: Releases are signed with cosign keyless by a dedicated GitHub account used only for releases. The issuer is `https://github.com/login/oauth`. The subject is that account's e-mail address, matched exactly and never by regular expression. The owner supplies the address before the first signed release; until then SG-09 stays open for that value only. When CI is introduced, its workflow identity is added for a bounded migration window under ADR-028, and the account identity is then removed.
+
+**Alternatives considered**:
+- A dedicated Google account.
+- A GitHub Actions workflow identity, which needs CI and so conflicts with ADR-025.
+
+**Consequences**: No identity value is written into the repository until the owner provides it. The verifier tests keep using the public sigstore-go fixtures.
+
+## ADR-065 — Issue tracker is GitHub Issues
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | Q-12 |
+| Decision maker | Product owner |
+
+**Context**: Q-12 left the issue tracker open after choosing GitHub for the repository and no CI for now.
+
+**Decision**: Zedhub uses GitHub Issues on `zed378/zedhub`. Task IDs in `TASKS/` (for example P1-07) remain the authoritative work identifiers. An issue that tracks a card names its task ID in the title.
+
+**Alternatives considered**:
+- The in-house YouTrack.
+- No tracker beyond `TASKS/`.
+
+**Consequences**: Q-12 is fully answered. `TASKS/` stays authoritative for status; issues do not replace the progress file.

@@ -2,7 +2,7 @@
 
 A compact status board for every task card. **Start here** to see what is in scope now. Update it in the same commit as the work it reflects (global Definition of Done in [`00-TASK-CONVENTIONS.md`](00-TASK-CONVENTIONS.md)). Sizes are relative estimates (S, M, L); P3 to P5 cards get sizes when their phase starts.
 
-> State on 2026-12-02: P0-01 to P0-05 DONE (recorded `make` runs on the Linux lab VM, ADR-025); P0-06 and P0-07 in REVIEW (16 calibration assertions and interruption cleanup for all three stages pass; PG-24 decided in ADR-047; DoD check at P0-10); P0-08 BLOCKED (CI deferred, ADR-025); P0-09 IN PROGRESS (sigstore-go offline verification integrated per ADR-052 on Go 1.27.4 per ADR-053; SBOM derived from the shipped binaries, verified at d2e7027; SG-09 signer literals and PG-06 trust-root distribution remain). Latest evidence: commit d74a0be. The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
+> State on 2026-12-03: P0-01 to P0-05 and P0-09 DONE (recorded `make` runs on the Linux lab VM, ADR-025; P0-09 closes as the release-integrity skeleton with SG-09 and PG-06 moved to release work, ADR-063). P0-06 and P0-07 in REVIEW pending the last lab items from the P0-10 review (member-to-member raw UDP, symmetric filtering and two-layer CGNAT assertions, missing-tool negative). P0-08 BLOCKED (CI deferred, ADR-025, ADR-063). P0-10 WIP: owner gate decisions recorded in ADR-063 to ADR-065. Latest evidence: commits d74a0be and d2e7027. The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
 
 > Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-034. P0 exit evidence is recorded local/VM runs, not CI (ADR-025); do not claim CI results.
 
@@ -31,28 +31,28 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P0-05 | Cross-platform build matrix | M | P0-01, P0-02 | — | DONE |
 | P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | PG-24 decided (ADR-047); DoD check at P0-10 | REVIEW |
 | P0-07 | Raw UDP proof and lab evidence | M | P0-06 | PG-24 decided (ADR-047); DoD check at P0-10 | REVIEW |
-| P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Deferred by owner (ADR-025) | BLOCKED |
-| P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 (signer identity), PG-06 (trust-root distribution) | IN PROGRESS |
-| P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | — | TODO |
+| P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Deferred by owner (ADR-025, ADR-063) | BLOCKED |
+| P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 and PG-06 moved to release work (ADR-063) | DONE |
+| P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | A18 lab items (P0-06.2, P0-06.5, P0-07.1), summary record | WIP |
 
 ## P1 — Core overlay
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12 (ADR-036), SG-05 (ADR-037): details in spec | TODO |
-| P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 (ADR-038, Linux): recovery and rotation open | TODO |
-| P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 (ADR-035) | TODO |
-| P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 (IPAM part) | TODO |
-| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-18, SG-15, SG-17 | TODO |
-| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07 (ADR-039), PG-08 (ADR-048), SG-03 (ADR-046), SG-17 (ADR-049) | TODO |
-| P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | SG-02 (ADR-040), SG-17 | TODO |
-| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09 (ADR-051), SG-01 (ADR-045), SG-16 | TODO |
-| P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, SG-14 | TODO |
-| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-14 (ADR-042) | TODO |
-| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06 (ADR-044) | TODO |
-| P1-12 | CLI up, down, status, and ping | M | P1-11 | — | TODO |
-| P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | — | TODO |
-| P1-14 | Core overlay exit review | S | P1-13 | — | TODO |
+| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 | TODO |
+| P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | TODO |
+| P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | TODO |
+| P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 | TODO |
+| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-08, PG-18, SG-15, SG-17 | TODO |
+| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, PG-11, PG-19, SG-03, SG-17 | TODO |
+| P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | PG-08, SG-02, SG-03, SG-17 | TODO |
+| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-03, SG-16 | TODO |
+| P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, PG-09, PG-14, SG-13, SG-14, SG-16 | TODO |
+| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, SG-01, SG-16 | TODO |
+| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06 | TODO |
+| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13 | TODO |
+| P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | open items of P1-01 to P1-12 (see card) | TODO |
+| P1-14 | Core overlay exit review | S | P1-13 | P1-13 evidence | TODO |
 
 ## P2 — NAT traversal and relay
 

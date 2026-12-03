@@ -168,7 +168,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | BLOCKED — deferred by the owner: no CI for now (ADR-025); P0 exit uses recorded local evidence |
+| **Status** | BLOCKED — deferred by the owner: no CI for now (ADR-025, ADR-063); P0 exit uses recorded local evidence |
 | **Size** | M (estimate) |
 | **Depends on** | P0-02, P0-03, P0-04, P0-05, P0-07 |
 | **References** | [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [Backlog](BACKLOG.md) Q-12 |
@@ -187,7 +187,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | IN PROGRESS — sigstore-go offline verification integrated and tested against a real public-good bundle (ADR-052, ADR-053); SBOM derived from shipped binaries (verified at d2e7027); signer literals SG-09 and trusted-root distribution PG-06 open |
+| **Status** | DONE — release-integrity skeleton: sigstore-go offline verification with a real bundle, artifact-derived SBOM, manifests, checksums and reproducible builds verified at d74a0be and d2e7027; SG-09 (before the first signed release) and PG-06 (before the P5 updater) moved to release work (ADR-063, ADR-064) |
 | **Size** | M (estimate) |
 | **Depends on** | P0-03, P0-05 |
 | **References** | [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Backlog](BACKLOG.md) Q-08, Q-13 |
@@ -206,7 +206,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | WIP — owner gate decisions recorded (ADR-063 to ADR-065); waits on the A18 lab items and the Phase 0 summary record |
 | **Size** | S (estimate) |
 | **Depends on** | P0-01 through P0-09 |
 | **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md) |

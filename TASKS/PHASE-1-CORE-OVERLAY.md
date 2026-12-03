@@ -38,7 +38,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO — storage choice accepted in ADR-004/ADR-024; P0 exit and specification readiness still apply |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10 |
-| **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004 and ADR-024, [Backlog](BACKLOG.md) Q-04 and Q-11 |
+| **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-01-repository-and-audit.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, ADR-024, ADR-029, ADR-036, ADR-037, ADR-051, ADR-053, ADR-061, ADR-062, [Backlog](BACKLOG.md) Q-04 and Q-11 |
+| **Waits on** | PG-12, SG-05 |
 | **Specification required** | Yes — schema, migrations, and state changes |
 | **Surface** | db, controller |
 
@@ -57,7 +58,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | M (estimate) |
 | **Depends on** | P0-10 |
-| **References** | [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [ADRs](../MEMORY/DECISIONS.md) ADR-006 |
+| **References** | [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-02-node-keys.md), [ADRs](../MEMORY/DECISIONS.md) ADR-006, ADR-038, ADR-053 |
+| **Waits on** | SG-10 |
 | **Specification required** | Yes — private keys and local privilege boundary |
 | **Surface** | agent |
 
@@ -73,10 +75,11 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO — prerequisite authorization specification must be approved before WIP |
+| **Status** | TODO — PG-01's command authorization, local exposure, and failure behavior must be resolved in the P1-03 specification before WIP |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 |
-| **References** | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md), [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md) |
+| **References** | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md), [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [Specification](../MEMORY/specs/P1-03-bootstrap-admin.md), [ADRs](../MEMORY/DECISIONS.md) ADR-026, ADR-035, ADR-053 |
+| **Waits on** | PG-01 |
 | **Specification required** | Yes — administration, authorization, and audited data mutations |
 | **Surface** | controller, cli, db |
 
@@ -95,7 +98,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | M (estimate) |
 | **Depends on** | P1-01, P1-03 |
-| **References** | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [ADRs](../MEMORY/DECISIONS.md) ADR-009, ADR-010 |
+| **References** | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Specification](../MEMORY/specs/P1-04-ip-allocation.md), [ADRs](../MEMORY/DECISIONS.md) ADR-009, ADR-010, ADR-031, ADR-053, ADR-061 |
+| **Waits on** | PG-16 |
 | **Specification required** | Yes — address ownership and data constraints |
 | **Surface** | controller, db |
 
@@ -114,7 +118,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-03, P1-04 |
-| **References** | [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Management API](../docs/API/01-MANAGEMENT-API.md) |
+| **References** | [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [Specification](../MEMORY/specs/P1-05-enrollment.md), [ADRs](../MEMORY/DECISIONS.md) ADR-032, ADR-034, ADR-048, ADR-049, ADR-053, ADR-054, ADR-061, ADR-062 |
+| **Waits on** | PG-08, SG-17 |
 | **Specification required** | Yes — enrollment credentials and membership lifecycle |
 | **Surface** | controller, agent, db |
 
@@ -133,7 +138,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10, P1-02 |
-| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |
+| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060 |
+| **Waits on** | PG-07, PG-08, PG-11, PG-19, SG-03, SG-17 |
 | **Specification required** | Yes — network protocol and TLS trust |
 | **Surface** | protocol, controller, agent |
 
@@ -141,7 +147,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 **Steps** — implement approved protobuf contracts and version negotiation; enforce TLS verification and explicit message/read bounds; add bounded cancellation, deadlines, and parser fuzz targets.
 
-**Definition of Done** — wrong-host, untrusted, expired-certificate, and older-TLS attempts fail without plaintext fallback. Malformed, oversized, unsupported-version, and truncated inputs are rejected before unbounded allocation or work. Every introduced parser has a fuzz target and a size limit. `buf breaking`, protobuf lint, and generation checks pass. The reference deployment is the controller behind Cloudflare Tunnel and the relay on its own public VPS (ADR-021). SG-17 and PG-08 must be resolved before exposing the affected control and enrollment paths; lab certificate provisioning does not settle them. Fuzzing starts with the parser; P5 broadens campaigns rather than postponing this obligation.
+**Definition of Done** — wrong-host, untrusted, expired-certificate, and older-TLS attempts fail without plaintext fallback. Malformed, oversized, unsupported-version, and truncated inputs are rejected before unbounded allocation or work. Every introduced parser has a fuzz target and a size limit. `buf breaking`, protobuf lint, and generation checks pass. The reference deployment is the controller behind Cloudflare Tunnel and the relay on its own public VPS (ADR-021). Remaining PG-07/PG-08/SG-17 requirements—including gRPC-through-tunnel verification, hello/service and support-window details, logical connection identity, certificate issuance/rotation, and header verification—must be resolved before exposing the affected control and enrollment paths; lab certificate provisioning does not settle them. Fuzzing starts with the parser; P5 broadens campaigns rather than postponing this obligation.
 
 **Abuse cases tested** — AB-04 for malformed and oversized control messages; AB-21 for transport errors. Secure-path failure regressions support AB-10 before its P2 gate.
 
@@ -152,7 +158,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | M (estimate) |
 | **Depends on** | P1-05, P1-06 |
-| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md) |
+| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-07-machine-key-challenge.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-040, ADR-046, ADR-048, ADR-049, ADR-053, ADR-054, ADR-060 |
+| **Waits on** | PG-08, SG-02, SG-03, SG-17 |
 | **Specification required** | Yes — node authentication and replay prevention |
 | **Surface** | protocol, controller, agent |
 
@@ -171,7 +178,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
-| **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) |
+| **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
+| **Waits on** | PG-09, SG-01, SG-03, SG-16 |
 | **Specification required** | Yes — authenticated state distribution and cache validity |
 | **Surface** | controller, agent, protocol |
 
@@ -187,10 +195,11 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO — minimum P1 authorization semantics require an approved feature specification |
+| **Status** | TODO — P0 exit, implementation, and abuse-evidence gates remain |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
-| **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |
+| **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062 |
+| **Waits on** | PG-09, PG-14, SG-13, SG-14, SG-16 |
 | **Specification required** | Yes — packet authorization and privileged tunnel configuration |
 | **Surface** | controller, agent |
 
@@ -209,7 +218,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-06, P1-08, P1-09 |
-| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
+| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058 |
+| **Waits on** | PG-09, PG-14, SG-01, SG-16 |
 | **Specification required** | Yes — agent state, keys, and network changes |
 | **Surface** | agent, lab |
 
@@ -228,7 +238,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | M (estimate) |
 | **Depends on** | P1-10 |
-| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |
+| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-11-local-socket.md), [ADRs](../MEMORY/DECISIONS.md) ADR-044, ADR-053, ADR-059 |
+| **Waits on** | SG-06 |
 | **Specification required** | Yes — privileged local API and parser |
 | **Surface** | agent, cli |
 
@@ -247,7 +258,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | M (estimate) |
 | **Depends on** | P1-11 |
-| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md) |
+| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-043, ADR-053, ADR-059 |
+| **Waits on** | SG-06, SG-13 |
 | **Specification required** | Yes — CLI enrollment and privileged local control contract |
 | **Surface** | cli, agent |
 
@@ -266,7 +278,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 through P1-12 |
-| **References** | [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) |
+| **References** | [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
+| **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16, SG-17 |
 | **Specification required** | No — acceptance of existing feature specifications |
 | **Surface** | controller, agent, cli, protocol, db, lab |
 
@@ -285,7 +298,8 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 | **Status** | TODO |
 | **Size** | S (estimate) |
 | **Depends on** | P1-13 |
-| **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md) |
+| **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md), [P1-13 evidence specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
+| **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16, SG-17 |
 | **Specification required** | No — evidence review |
 | **Surface** | docs, lab |
 

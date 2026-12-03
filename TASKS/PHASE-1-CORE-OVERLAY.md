@@ -175,7 +175,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | WIP — netmap delivery partly implemented; lab VM gates passed on what exists; open items in the 2026-12-03 round 19 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
 | **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
@@ -195,7 +195,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO — P0 exit, implementation, and abuse-evidence gates remain |
+| **Status** | WIP — partly implemented and not wired; rule read-back verification is incomplete; see the 2026-12-03 round 19 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
 | **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062 |

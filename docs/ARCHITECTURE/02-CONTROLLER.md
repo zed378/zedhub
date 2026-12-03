@@ -9,7 +9,7 @@ This document specifies `zedhub-controller` as Zedhub's coordination and adminis
 The controller runs on Linux amd64/arm64 as a static binary or container image.
 The reference deployment places it behind Cloudflare Tunnel, with the relay on its own VPS (ADR-021).
 One controller hostname and HTTPS endpoint serves gRPC on its service routes and REST/console on distinct paths over HTTP/2 (ADR-039).
-Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext. Origin and relay certificates are operator-provisioned (ADR-039). Origin authentication remains SG-17; gRPC streaming through Cloudflare Tunnel still requires verification (PG-07).
+Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate and dedicated cloudflared client certificate, with documented rotation. The controller requires that client certificate; the origin listener is not publicly exposed. `CF-Connecting-IP` is trusted only on that authenticated path and ignored otherwise (ADR-084). Deployment/header verification remains SG-17; the real long-lived tunnel stream test is required at P1-14 exit, not P1-06 (ADR-085).
 
 Member nodes need no public IP, but every node must reach the controller and at least one relay.
 Agents are configured with the controller URL only; relay endpoints are advertised in the netmap (ADR-039).
@@ -62,7 +62,7 @@ The agent initiates the TLS connection and verifies the controller's certificate
 Machine-key authentication follows the volatile bounded challenge attempt contract in [the control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md#challenge-security) (ADR-040).
 Successful machine authentication does not override pending, expired, disabled, or removed membership restrictions.
 
-The controller streams netmap updates on a long-lived server-streaming RPC.
+The sole P1 RPC is the long-lived bidirectional `ControlService.Connect` stream, carrying hello, challenge, proof or enrollment, and then netmap updates. Authority belongs to that individual stream, never the shared TLS/HTTP/2 connection; there is no separate netmap RPC or portable bearer session (ADR-067).
 The agent reconnects with backoff after interruption.
 Stream messages have bounded sizes and parsers are fuzzed; load controls must address reconnect and subscription floods.
 Snapshot/delta sequencing and resynchronization belong in the [netmap specification](../PROTOCOL/01-NETMAP.md).
@@ -86,7 +86,7 @@ ADR-004 accepts SQLite in WAL mode as the 1.0 backend behind the repository inte
 An established tunnel must survive a controller restart using the last netmap.
 Controller outage prevents fresh coordination; it does not turn the controller into a mandatory data hop.
 This availability requirement does not authorize indefinite use of expired keys or stale permissions.
-SG-01 covers the still-unspecified cached-state validity and expiry behavior in the [agent document](03-AGENT.md).
+ADR-045 bounds offline use by the snapshot lease and key expiry. A daemon restart requires a fresh authenticated full snapshot (ADR-057); the HMAC-protected record carries the revision floor, pending candidate and committed installation with digests, and never authorizes reopening from disk (ADR-058, ADR-088, ADR-089). SG-01 revocation-convergence evidence remains outstanding in the [agent document](03-AGENT.md).
 See also [failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) and [backup/restore](../DEVOPS/02-BACKUP-AND-RESTORE.md).
 
 ## Security evidence and trust limit
@@ -107,4 +107,4 @@ Controller compromise response is specified in [incident response](../SECURITY/0
 ## Open architecture contract
 
 PG-07 (partly decided by ADR-039): one controller HTTPS endpoint routes gRPC by service and REST/console by path; the reference public endpoint is TCP 443 (`initial value`) through Cloudflare Tunnel to private HTTPS origin TCP 8443 (`initial value`). Relay TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 are `initial value`, configurable and advertised explicitly. Single-host installs bind controller and relay TCP 443 (`initial value`) to separate addresses. Certificates are operator-provisioned.
-Still open: SG-17 origin authentication; PG-11 proxy and TLS-inspection support; verification of gRPC through Cloudflare Tunnel; deployment firewall and certificate tables. No plaintext backend or unauthenticated path is implied.
+ADR-084 settles origin authentication and guarded header trust above. ADR-050/081/093 settle P1 direct TLS and explicit HTTP CONNECT proxy support, none or Basic authentication, strict JSON configuration and no direct fallback when configured. Still open: SG-17 deployment/header verification, real tunnel stream evidence at P1-14 (ADR-085), deployment firewall/certificate rotation details, and PG-11 P2 relay mechanisms. No plaintext backend or unauthenticated path is implied.

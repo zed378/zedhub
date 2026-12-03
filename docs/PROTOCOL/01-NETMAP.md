@@ -1,6 +1,6 @@
 # 01 — Netmap
 
-**Status:** Specified — ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-057 and ADR-058 contracts accepted; SG-01 revocation-convergence evidence remains open; baseline 2026-12-02.
+**Status:** Specified — ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-057, ADR-058, ADR-067, ADR-068, ADR-070, ADR-088, ADR-090 and ADR-091 contracts accepted; SG-01 revocation-convergence evidence remains open; baseline 2026-12-02.
 
 This document defines the controller's per-node network view and the safety requirements for snapshots, deltas, sequence numbers, and local application. A netmap supplies the public information and inbound policy an agent needs to configure WireGuard and discover permitted peers. ADR-030 selects snapshot-plus-delta synchronization; ADR-051 settles the typed P1 wire contract, policy revision, outbox cutover and lease metadata, with ADR-046 bounds.
 
@@ -105,7 +105,7 @@ The following proposed field table is **to be written to `proto/` in P1-08 and r
 | `InboundEchoGrant` | `1: string grant_id`, `2: string source_node_id`, `3: repeated string source_ips` | Typed P1 inbound grant; confers no reverse-initiation permission. |
 | `InboundFilterUpdate` | `1: bool replace_all`, `2: repeated InboundEchoGrant grants` | `replace_all` must be true in P1; a present update replaces the complete grant set, including replacement with an empty set. |
 
-Under ADR-051, a snapshot has `base_seq = 0` and `seq >= 1`. A delta has the installed history epoch, `base_seq` equal to the installed sequence, and `seq = base_seq + 1`. An exact duplicate `(history_epoch, seq)` with an identical canonical digest is a no-op. A conflicting duplicate, stale sequence, gap, wrong base or epoch mismatch closes the stream and requests a fresh snapshot; never apply it speculatively. Canonical digest encoding remains a validation detail for P1-08 review (PG-09). No private keys or credentials appear in these messages.
+Under ADR-051, a snapshot has `base_seq = 0` and `seq >= 1`. A delta has the installed history epoch, `base_seq` equal to the installed sequence, and `seq = base_seq + 1`. An exact duplicate `(history_epoch, seq)` with an identical canonical envelope digest is a no-op. A conflicting duplicate, stale sequence, gap, wrong base or epoch mismatch closes the stream and requests a fresh snapshot; never apply it speculatively. ADR-088 fixes the canonical binary SHA-256 `EnvelopeDigest` (all fields including endpoints) and `AuthorizationDigest` (identity, keys, addresses, grants, `may_initiate_echo`, and node-key expiry, excluding endpoints and lease timestamps), whose exact byte tables and golden vectors live in `MEMORY/specs/P1-08-netmap-delivery.md`. No private keys or credentials appear in these messages.
 
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
@@ -213,7 +213,9 @@ ADR-046 sets the following Q-02 small-deployment budgets. Every numeric budget i
 | Stream write deadline | 5 s per send | Bound stalled publication. |
 | Client reconnect backoff | 1 s initial, 60 s maximum, full jitter | Bound reconnect behavior. |
 
-SG-03 still leaves CPU budgets for unauthenticated work and P2 candidate, probe and relay budgets open. Unprovided per-field string and collection maxima and identifier/address/endpoint validation details remain explicit P1-08 review items (PG-09 / SG-03); the serialized-size bound does not supply those values.
+Per `ADR-090` (`initial values`), P1 strict content bounds additionally enforce: each node has `1` IPv4 `/32` and `1` IPv6 `/128` (`<= 2` addresses, max `64` bytes/CIDR), at most `1` numeric UDP endpoint per peer (max `64` bytes, port `1..65535`, no zone ID), at most `49` unique peers/upserts/removals and `49` unique inbound grants (`grant_id` `1..64` bytes), canonical `36`-byte lowercase UUIDs (`ADR-062`), and rejection of unknown or repeated fields. Per `ADR-091`, P1 node endpoints are set solely by the host administrator and disclosed only under existing grants.
+
+SG-03 still leaves P2 candidate, probe and relay budgets open.
 Measure fan-out latency against [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 No capacity or latency value here is a measured result.
 

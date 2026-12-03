@@ -1,6 +1,6 @@
 # 09 — Authorized Peer Admission and Narrow WireGuard Configuration
 
-**Status:** Specified — ADR-055/056/057/062 applied (fixed nftables layout, explicit outbound echo permission backed by `echo_grants`, bounded live sets, detach-on-failure and fresh-snapshot-only restart). Remaining decisions/integration and unrun evidence are listed in section 22; no P1 implementation or test success is claimed.
+**Status:** Specified — ADR-055/056/057/062/088/089/092/094 applied (fixed nftables layout, explicit outbound echo permission backed by `echo_grants`, bounded live sets, detach-on-failure, fresh-snapshot-only restart, v2 protected installation record, MTU 1280, and wireguard-go/wgctrl/x/sys netlink). Remaining decisions/integration and unrun evidence are listed in section 22; no lab validation is claimed.
 
 This specification defines the Phase 1 (`P1-09`) contract for authorized peer admission, minimal reciprocal peer visibility, narrow WireGuard configuration (`AllowedIPs`), and receiving-agent packet enforcement on Linux. It connects controller-side early grants (`ADR-029`, `ADR-043`) and netmap `policy_revision` delivery (`ADR-051`) to `zedhubd` WireGuard data-plane configuration and agent-owned `nftables` enforcement (`ADR-042`) without claiming that any code, packet filter, or lab validation is implemented.
 
@@ -228,7 +228,43 @@ If even privileged netlink isolation fails, report `filter_isolation_failed` and
 
 On every daemon restart acquire exclusive agent ownership, close/read back the gate or isolate the owned link as above, clear both live sets, and reconstruct device/filter/routes only from a **newly authenticated full snapshot**. When the controller is unavailable stay closed. Never reopen from disk in P1, including after an orderly restart or with a valid HMAC-protected record. Uninterrupted daemon operation through controller restarts still uses the ADR-045 lease. An interrupted barrier is abandoned rather than resumed at its last step. The persisted record supplies the revision floor and diagnostics; it is not restart authorization (ADR-057/058).
 
-Use the approved P1-08/P1-02 protected-state record, not a parallel cache format. The U51 logical installation metadata comprises `format_version`, `network_id`, `recipient_node_id`, `revision_floor` (`uint64`), optional `pending_policy_revision` (`uint64`), `pending` (bool), and committed installation identity (`history_epoch`, `seq`, effective-policy digest). Integration/encoding of that metadata and the effective-policy digest remains explicitly open under PG-09 where the P1-08 record does not yet define it; no hash encoding is selected here. The ADR-058 protected record and atomic writes belong to P1-08. This dependency must be resolved before the affected installer ships.
+Use the approved ADR-058/ADR-089 versioned protected installation record (`format_version = 2`), not an unauthenticated parallel cache. Under ADR-089, the record version is raised from v1 to hold `revision_floor`, the pending candidate, and the last committed installation with their SHA-256 digests (`ADR-088`) atomically under one HMAC-SHA-256 tag.
+
+#### Protected installation state record byte table (`ADR-089`, `format_version = 2`)
+
+The v2 record is one uncompressed big-endian binary sequence with no padding, terminator, optional fields, or trailing bytes. Signed integers use two's complement; fixed-width digests are 32-byte SHA-256 values (`ADR-088`).
+
+| Byte offset | Size (bytes) | Field | Encoding / invariant |
+|---|---|---|---|
+| `0..8` | 8 | `magic` | Exact ASCII+NUL bytes `5a 48 4e 4d 41 50 00 00` (`ZHNMAP\x00\x00`) |
+| `8..10` | 2 | `format_version` | `uint16`, exact value `2` (ADR-089; v1 and unknown future versions are rejected) |
+| `10..11` | 1 | `pending` | `uint8`: `0` = false, `1` = true; any other value is invalid |
+| `11..12` | 1 | `has_committed` | `uint8`: `0` = false, `1` = true; any other value is invalid |
+| `12..16` | 4 | `record_len` | `uint32`, total bytes including `tag`, must equal file size (`354 + controller_origin_len`) |
+| `16..32` | 16 | `boot_id` | Linux boot UUID (`/proc/sys/kernel/random/boot_id`) as 16 raw bytes |
+| `32..48` | 16 | `network_id` | Enrolled network RFC 9562 UUID as 16 raw bytes |
+| `48..64` | 16 | `recipient_node_id` | Local node RFC 9562 UUID as 16 raw bytes |
+| `64..96` | 32 | `machine_public_key` | Local Ed25519 machine public key |
+| `96..128` | 32 | `node_public_key` | Local Curve25519 WireGuard node public key |
+| `128..136` | 8 | `last_observed_wall_unix_ns` | `int64`, highest retained non-negative wall-clock observation (`>= 0`) |
+| `136..144` | 8 | `revision_floor` | `uint64`, monotonic nondecreasing greatest validated `policy_revision` seen |
+| `144..152` | 8 | `pending_policy_revision` | `uint64`: `0` if `pending == 0`; else `1 <= pending_policy_revision <= revision_floor` |
+| `152..160` | 8 | `pending_history_epoch` | `uint64`: `0` if `pending == 0`; else `>= 1` |
+| `160..168` | 8 | `pending_seq` | `uint64`: `0` if `pending == 0`; else `>= 1` |
+| `168..200` | 32 | `pending_envelope_digest` | SHA-256 `ADR-088` envelope digest; all zeros if `pending == 0` |
+| `200..232` | 32 | `pending_auth_digest` | SHA-256 `ADR-088` authorization/effective-policy digest; all zeros if `pending == 0` |
+| `232..240` | 8 | `committed_policy_revision` | `uint64`: `0` if `has_committed == 0`; else `1 <= committed_policy_revision <= revision_floor` |
+| `240..248` | 8 | `committed_history_epoch` | `uint64`: `0` if `has_committed == 0`; else `>= 1` |
+| `248..256` | 8 | `committed_seq` | `uint64`: `0` if `has_committed == 0`; else `>= 1` |
+| `256..288` | 32 | `committed_envelope_digest` | SHA-256 `ADR-088` envelope digest; all zeros if `has_committed == 0` |
+| `288..320` | 32 | `committed_auth_digest` | SHA-256 `ADR-088` authorization/effective-policy digest; all zeros if `has_committed == 0` |
+| `320..322` | 2 | `controller_origin_len` | `uint16`, UTF-8 byte length `1..2048` (`initial value`) |
+| `322..322+N` | `N` | `controller_origin` | Normalized configured HTTPS origin (`controller_origin_len = N`, no control characters) |
+| `322+N..354+N` | 32 | `tag` | 32-byte HMAC-SHA-256 tag |
+
+- **Total length and bounds:** Fixed bytes including `tag` equal `354`, so `record_len = 354 + controller_origin_len`, with a strict maximum of `2,402` bytes (`initial value`). Check integer overflow, `record_len == len(file)`, and all zero-field invariants after MAC verification.
+- **MAC domain and key custody (`ADR-058`):** Compute `HMAC-SHA-256(key, "zedhub.agent/install-state/v2\x00" || record[0 : record_len-32])` and verify `tag` in constant time before trusting any decoded field. The 32-byte `key` (`install-state.hmac.key`) is generated from OS CSPRNG, stored under root-owned `0700`/`0600` agent state storage, kept distinct from the machine/node/disco keys, and never transmitted or logged (`AB-21`). A missing, wrong-mode, or corrupt key with an existing state file invalidates the record rather than silently generating a replacement key.
+- **Atomic writes:** Write to an exclusive no-follow temporary file `.install-state-<128-bit-hex>.tmp` (mode `0600`) in the verified `0700` state directory, `fsync` the file, atomically rename over `install.state`, and `fsync` the directory. Any persistence failure keeps the packet gate closed.
 
 - With the gate closed, durably raise `revision_floor` to the greatest fully validated candidate revision seen and store `pending=true` with its revision **before modifying grants, peers or routes**. Atomic replacement must synchronize data and the parent directory under the approved protected-state contract. Persistence failure keeps the gate closed.
 - After complete apply and verification, durably store committed installation identity, retain the nondecreasing floor, and clear pending **before** the final gate-open transaction. A crash after durable commit but before gate-open still requires a fresh authenticated snapshot and complete closed reinstall on restart.
@@ -238,7 +274,7 @@ Use the approved P1-08/P1-02 protected-state record, not a parallel cache format
 
 For a crash during a **closed** barrier, closure persists in the kernel until explicit verified reopening. A crash during steady open operation is different: the existing filter persists, its timed singleton cannot outlive the authenticated lease/key cutoff, and the service manager should promptly invoke owned-link isolation on abnormal exit. No instantaneous kill-detection guarantee is claimed. Restart always closes before inspection/reconfiguration. A live controller connection failure alone must not trigger crash cleanup or revoke still-valid offline operation (ADR-057).
 
-MTU and packet-queue sizing remain **OPEN under PG-14**. SG-13/SG-16 behavior is decided by ADR-055/056/057; supported-kernel, fault-injection, capacity and crash evidence remains unrun. SG-01 revocation-convergence evidence remains open.
+Tunnel MTU is `1280` bytes (`initial value`, `ADR-092`) with an underlay MTU of at least `1360` bytes; TUN and UDP queues retain backend defaults (`ADR-092`). WireGuard control uses `wireguard-go` (userspace) and `wgctrl` for both backends, with links, addresses, and host routes managed via `golang.org/x/sys` netlink (`ADR-094`). SG-13/SG-16 behavior is decided by ADR-055/056/057/089; supported-kernel, fault-injection, capacity and crash evidence remains unrun. SG-01 revocation-convergence evidence remains open.
 
 ## 11 — Agent and local host integration
 

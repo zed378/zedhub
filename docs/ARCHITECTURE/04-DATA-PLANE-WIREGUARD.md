@@ -56,6 +56,12 @@ The configurable IPv4 prefix is necessary because existing ISP or VPN use of 100
 
 ## Peer configuration and source binding
 
+ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration on both backends, and netlink through `golang.org/x/sys` for links, addresses and routes. nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
+
+P1 content is limited to one IPv4 and one IPv6 address per node, at most one numeric UDP endpoint per peer, no routes, at most 49 unique inbound grants and 49 peer upserts or removals per view, and rejection of unknown or repeated fields (`initial values`, ADR-090). P1-08 owns exact text-field byte caps under PG-09/SG-03.
+
+In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
+
 The agent derives peer configuration from its authorized netmap.
 AllowedIPs for a peer are exactly that peer's assigned addresses plus admin-approved routes.
 A broad network prefix must never be used merely to simplify peer configuration.
@@ -143,7 +149,7 @@ If even privileged netlink isolation fails, report `filter_isolation_failed` and
 
 On every daemon restart acquire exclusive agent ownership, close/read back the gate or isolate the owned link as above, clear both live sets, and reconstruct device/filter/routes only from a **newly authenticated full snapshot**. When the controller is unavailable stay closed. Never reopen from disk in P1, including after an orderly restart or with a valid HMAC-protected record. Uninterrupted daemon operation through controller restarts still uses the ADR-045 lease. An interrupted barrier is abandoned rather than resumed at its last step. The persisted record supplies the revision floor and diagnostics; it is not restart authorization (ADR-057/058).
 
-Use the approved P1-08/P1-02 protected-state record, not a parallel cache format. The U51 logical installation metadata comprises `format_version`, `network_id`, `recipient_node_id`, `revision_floor` (`uint64`), optional `pending_policy_revision` (`uint64`), `pending` (bool), and committed installation identity (`history_epoch`, `seq`, effective-policy digest). Integration/encoding of that metadata and the effective-policy digest remains explicitly open under PG-09 where the P1-08 record does not yet define it; no hash encoding is selected here. The ADR-058 protected record and atomic writes belong to P1-08. This dependency must be resolved before the affected installer ships.
+Use the single versioned P1-08/P1-02 protected-state record, not a parallel cache or journal. ADR-089 raises the record version and stores the nondecreasing revision floor, pending candidate and last committed installation with their digests in one atomic replacement under one HMAC. Missing or corrupt state never silently resets the floor. ADR-058 key separation and ADR-057 fresh-snapshot-only restart remain mandatory. ADR-088 selects versioned, domain-separated binary canonical forms with sorted, length-prefixed typed fields and SHA-256, backed by golden vectors. The envelope digest covers all fields; the authorization digest covers identity, keys, addresses, grants and expiry, so an endpoint-only change is not an authorization conflict. Exact byte tables and record encoding belong to P1-08 under PG-09; integration and crash-ordering evidence under SG-16 remain required.
 
 - With the gate closed, durably raise `revision_floor` to the greatest fully validated candidate revision seen and store `pending=true` with its revision **before modifying grants, peers or routes**. Atomic replacement must synchronize data and the parent directory under the approved protected-state contract. Persistence failure keeps the gate closed.
 - After complete apply and verification, durably store committed installation identity, retain the nondecreasing floor, and clear pending **before** the final gate-open transaction. A crash after durable commit but before gate-open still requires a fresh authenticated snapshot and complete closed reinstall on restart.
@@ -153,7 +159,7 @@ Use the approved P1-08/P1-02 protected-state record, not a parallel cache format
 
 For a crash during a **closed** barrier, closure persists in the kernel until explicit verified reopening. A crash during steady open operation is different: the existing filter persists, its timed singleton cannot outlive the authenticated lease/key cutoff, and the service manager should promptly invoke owned-link isolation on abnormal exit. No instantaneous kill-detection guarantee is claimed. Restart always closes before inspection/reconfiguration. A live controller connection failure alone must not trigger crash cleanup or revoke still-valid offline operation (ADR-057).
 
-MTU and packet-queue sizing remain **OPEN under PG-14**. SG-13/SG-16 behavior is decided by ADR-055/056/057; supported-kernel, fault-injection, capacity and crash evidence remains unrun. SG-01 revocation-convergence evidence remains open.
+ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`initial values`). TUN and UDP queues retain documented backend defaults; excess packets drop without fallback. Exact defaults for the pinned backend/host and both-backend MTU/drop evidence must be recorded under PG-14 before completion; no queue size is invented here. SG-13/SG-16 behavior is decided by ADR-055/056/057; supported-kernel, fault-injection, capacity and crash evidence remains unrun. SG-01 revocation-convergence evidence remains open.
 
 ## Transport choice and continuity
 
@@ -170,7 +176,7 @@ Optional network lock in ADR-019 would constrain membership trust; it is not bas
 ## Limits and performance evidence
 
 Message parsers must have size limits and fuzzing evidence.
-P1 fragment rejection is specified by ADR-055/056 above. MTU selection, packet-queue sizing, relay framing ceilings, and transport backpressure remain open under PG-14 before affected paths can ship.
+P1 fragment rejection is specified by ADR-055/056 above. ADR-092 settles P1 MTU and backend-default queues above. PG-14 still requires the exact pinned-backend defaults and runtime evidence; P2 relay framing ceilings and transport backpressure remain open.
 This document does not select arbitrary packet sizes or buffer counts.
 Direct setup time, relay overhead, and agent resource use are unmeasured and must be expressed as targets in the [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
@@ -188,8 +194,8 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 |---|---|
 | SG-13 | ADR-043/055/056 settle P1 echo matching, live-set bounds/timeout and pre-defragmentation rejection. Capacity, expiry, insertion-failure and both-backend fragment evidence remains unrun; later non-port protocols and IPv6 control traffic remain open. |
 | SG-14 | The P3 test matrix remains open; ADR-029 settles the P1/P2 grant direction and minimal reciprocal peer view. |
-| SG-16 | ADR-051/055/057 settle revision semantics, five-step barrier and fresh-snapshot-only restart. Protected install-metadata/effective-policy-digest integration remains open under PG-09 where not defined by P1-08; crash-ordering evidence remains unrun. |
-| PG-14 | ADR-055 fixes `inet zedhub_filter`, chains/hooks/sets, outbound permission and detach-on-failure. MTU and packet-queue sizing stay OPEN; supported-kernel pre-defragmentation ordering and AB-10/AB-11/AB-12 evidence remain unrun. |
+| SG-16 | ADR-051/055/057 settle revision semantics, five-step barrier and fresh-snapshot-only restart. ADR-088/089 settle canonical digest direction and the single versioned protected floor/pending/committed record. P1-08 exact encoding integration (PG-09) and crash-ordering evidence (SG-16) remain required. |
+| PG-14 | ADR-055 fixes `inet zedhub_filter`, chains/hooks/sets, outbound permission and detach-on-failure. ADR-092 settles MTU and backend-default queues; exact defaults and MTU/drop evidence remain required under PG-14; supported-kernel pre-defragmentation ordering and AB-10/AB-11/AB-12 evidence remain unrun. |
 
 Remaining gaps and evidence are tracked in the [backlog](../../TASKS/BACKLOG.md); decided behavior above does not establish implementation or lab success.
 The [test strategy](../TESTING/00-TEST-STRATEGY.md) must cover whichever host mechanisms are selected.

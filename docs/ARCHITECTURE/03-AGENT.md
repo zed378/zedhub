@@ -59,6 +59,12 @@ In P1 on Linux, `zedhubd` runs as root and stores state under `/var/lib/zedhub/a
 
 ## Operating flow
 
+P1 uses direct UDP only; relay fallback, traversal and roaming rows below describe P2. In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
+
+ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration on both backends, and netlink through `golang.org/x/sys` for links, addresses and routes. nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
+
+ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`initial values`). TUN and UDP queues retain documented backend defaults; excess packets drop without fallback. Exact defaults for the pinned backend/host and both-backend MTU/drop evidence must be recorded under PG-14 before completion; no queue size is invented here.
+
 | Event | Required behavior | Contract |
 |---|---|---|
 | `zedhub up` | Begin the requested local connection/enrollment workflow through the daemon | [Lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
@@ -124,7 +130,7 @@ The [test strategy](../TESTING/00-TEST-STRATEGY.md) and [NAT lab](../TESTING/01-
 
 | Gap | Required resolution before affected implementation |
 |---|---|
-| SG-01 | Define cached-netmap persistence and validity, restart behavior during controller outage, key-expiry enforcement without coordination, clock-skew handling, and revocation propagation bounds. Keep established-tunnel continuity without granting indefinite stale authorization. |
+| SG-01 | ADR-045 settles lease/key-expiry/clock bounds; ADR-057 requires a fresh authenticated full snapshot after every restart. ADR-058/089 require one HMAC-protected versioned floor/pending/committed record, with ADR-088 canonical SHA-256 digests; missing/corrupt state never resets the floor. P1-08 owns exact encoding under PG-09. Revocation-convergence evidence remains open. |
 | SG-06 | ADR-044 settles path, ownership, modes and peer/group checks; ADR-059 settles the directory-fd, lock, stale-socket and inode-matched cleanup sequence above. Still open: implementation verification of no-follow `fchmodat` and systemd `RuntimeDirectory` cleanup (PG-15), AB-20 evidence, other platform transports, local key-storage integration, and interface/route/DNS restoration on down, crash, or uninstall. |
 
 Both gaps are tracked in the [backlog](../../TASKS/BACKLOG.md).

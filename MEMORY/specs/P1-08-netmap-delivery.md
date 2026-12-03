@@ -1,6 +1,6 @@
 # P1-08 — Netmap Snapshots, Deltas, and Reconnect Control
 
-**Status:** Specified — ADR-051, ADR-055, ADR-057, ADR-058 and ADR-046 settle the typed netmap family, `may_initiate_echo`, policy revision semantics, outbox cutover, snapshot lease fields, persisted-record format/integrity, P1 restart behavior, and initial numeric bounds. Implementation remains blocked on the still-open `PG-08`, `SG-13`, `PG-14`, `PG-12`, and `SG-17` items, plus SG-01 revocation-convergence evidence.
+**Status:** Specified — ADR-051, ADR-055, ADR-057, ADR-058, ADR-046, ADR-067, ADR-068, ADR-070, ADR-088, ADR-090 and ADR-091 settle the typed netmap family, `may_initiate_echo`, policy revision semantics, outbox cutover and 1 s polling, snapshot lease fields, canonical digests, strict P1 content bounds, admin-set numeric UDP endpoints, and P1 restart behavior. Implementation/evidence items (`SG-01` revocation convergence, `SG-17` Cloudflare tunnel test, `PG-05` measured targets) remain tracked.
 
 This feature specification defines the target contract for `P1-08` (netmap snapshots, deltas, and reconnect control) in the Zedhub baseline dated 2026-12-02. It connects the [P1-08 task card](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-08--netmap-snapshots-deltas-and-reconnect-control) to the [netmap specification](../../docs/PROTOCOL/01-NETMAP.md), [control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [controller architecture](../../docs/ARCHITECTURE/02-CONTROLLER.md), [reliability and failure modes](../../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [ADR-029](../DECISIONS.md#adr-029--early-policy-reciprocal-visibility-and-consistent-installation), and [ADR-030](../DECISIONS.md#adr-030--netmap-delivery-snapshots-plus-deltas). This specification describes target behavior only; no runtime netmap streaming code exists in the repository, and no test is claimed to have run or passed.
 
@@ -283,7 +283,80 @@ enum NodeLifecycleState {
 3. **Bounds (`SG-03`, `AB-04`, `AB-05`) — limits from `ADR-046`:**
    - Control message <= 1 MiB; <= 49 peers per recipient view; delta <= 256 KiB (oversize requires snapshot resubscription); per-subscriber queue <= 8 entries or 512 KiB, whichever first (close slow stream on overflow); 1 subscription per authenticated node and 250 controller streams total; unary deadline 10 s, handshake 15 s, stream write 5 s per send; reconnect backoff 1 to 60 s with full jitter. All are `initial value` per `ADR-046`.
    - Every decoder must enforce gRPC/protobuf size and collection limits before allocating slices or maps and have a dedicated `go test -fuzz` target (`C-28`, `AB-04`).
-   - `ADR-046` does not assign per-field string/address/endpoint/grant maxima or unauthenticated CPU budgets; keep those remaining validation details in `SG-03` and do not infer numerical values from the whole-message cap.
+   - `ADR-046` bounds the message, peer, delta, queue, stream, deadline, and backoff parameters (`initial values`). Per-field text caps and P1 strict content bounds are fixed below per `ADR-090`.
+
+### Strict P1 content bounds and text-field caps (ADR-090)
+
+Every P1 `NetmapEnvelope` decoded or accepted by `zedhub-controller` and `zedhubd` enforces the following strict `initial value` bounds before installation; unknown protobuf fields, repeated singular protobuf wire tags, or duplicate logical elements are rejected without normalization:
+
+| Field / collection | P1 strict bound (`initial value`) | Validation rule |
+|---|---|---|
+| `network_id`, `recipient_node_id`, `SelfNode.node_id`, `SelfNode.network_id`, `PeerView.node_id`, `NetmapDelta.remove_peer_ids[]`, `InboundEchoGrant.source_node_id` | Exact `36` bytes | Lowercase hyphenated RFC 9562 UUID (`ADR-062`); reject any other form without normalization. |
+| `InboundEchoGrant.grant_id` | `1..64` bytes | Non-empty valid UTF-8 with zero control characters. |
+| `SelfNode.addresses[]`, `PeerView.allowed_ips[]`, `InboundEchoGrant.source_ips[]` | `1..64` bytes per CIDR string; `1..2` entries (`1` IPv4 `/32` and `1` IPv6 `/128` in strict P1 views; max `2`) | Host prefixes only (`/32` IPv4, `/128` IPv6); at most one IPv4 and one IPv6 per node/grant; zero subnet/default routes (`AB-03`). |
+| `PeerView.endpoints[]` | `1..64` bytes per endpoint; `0..1` entry (`ADR-090`) | Numeric UDP `ip:port` or `[ipv6]:port` (`netip.ParseAddrPort`) with port `1..65535`, no zone ID, non-unspecified, non-multicast. |
+| `NetmapSnapshot.peers`, `NetmapDelta.upsert_peers`, `NetmapDelta.remove_peer_ids` | `0..49` entries (`ADR-046`, `ADR-090`) | Unique `node_id` per list; never includes `recipient_node_id`; in `NetmapDelta`, `upsert_peers` and `remove_peer_ids` are disjoint; `LifecycleState == ACTIVE` on all P1 peers. |
+| `NetmapSnapshot.inbound_grants`, `InboundFilterUpdate.grants` | `0..49` entries (`ADR-046`, `ADR-090`) | Unique `grant_id` and unique `source_node_id`; every `source_node_id` must be an active peer in the resulting view; `replace_all == true` required on `InboundFilterUpdate`. |
+| `SelfNode.node_public_key`, `PeerView.node_public_key` | Exact `32` bytes | Curve25519 WireGuard public key. |
+
+### Canonical netmap digests (ADR-088)
+
+`internal/netmapdigest` computes two deterministic SHA-256 digests using versioned, domain-separated, length-prefixed canonical binary encodings. All integers are big-endian (`int64` uses two's complement); strings and byte slices are prefixed with `uint32` byte lengths; repeated lists are prefixed with `uint32` element counts and canonically sorted before encoding (`strings` sorted lexicographically by UTF-8 bytes; `PeerView` / `upsert_peers` sorted by `node_id`; `InboundEchoGrant` sorted by `(source_node_id, grant_id)`):
+
+1. **Helper sub-encodings:**
+   - `Str(s)` = `uint32(len(s)) || utf8(s)`
+   - `Bytes(b)` = `uint32(len(b)) || b`
+   - `SortedStrList(xs)` = `uint32(len(xs)) || Str(sorted_xs[0]) || ...`
+   - `EncSelf(s)` = `Str(s.node_id) || Str(s.network_id) || uint32(s.lifecycle_state) || Bytes(s.node_public_key) || SortedStrList(s.addresses) || int64(s.node_key_expires_unix_s)`
+   - `EncPeer(p, includeEndpoints)` = `Str(p.node_id) || Bytes(p.node_public_key) || SortedStrList(p.allowed_ips) || [if includeEndpoints: SortedStrList(p.endpoints)] || uint32(p.lifecycle_state) || int64(p.node_key_expires_unix_s) || uint8(p.may_initiate_echo ? 1 : 0)`
+   - `EncGrant(g)` = `Str(g.grant_id) || Str(g.source_node_id) || SortedStrList(g.source_ips)`
+
+2. **Authorization digest (`AuthorizationDigest(NetmapSnapshot) -> [32]byte`):** Covers identity, keys, addresses, grants, `may_initiate_echo`, and node-key expiry, **excluding** `PeerView.endpoints`, `generated_unix_ns`, and snapshot lease timestamps so endpoint-only updates or reconnect snapshots at the same `policy_revision` do not trigger false integrity conflicts (`ADR-088`):
+   - Preimage: `ASCII("zedhub.netmap.v1/authorization-digest/v1")` (40 bytes) `|| EncSelf(snap.self) || uint32(len(sortedPeers)) || EncPeer(p_i, false)... || uint32(len(sortedGrants)) || EncGrant(g_j)...`
+   - Digest: `SHA-256(preimage)`.
+
+3. **Envelope digest (`EnvelopeDigest(NetmapEnvelope) -> [32]byte`):** Covers every field of `NetmapEnvelope` (including `endpoints` and timestamps) for exact-duplicate `(history_epoch, seq)` detection (`ADR-030`, `ADR-088`):
+   - Preimage: `ASCII("zedhub.netmap.v1/envelope-digest/v1")` (35 bytes) `|| uint32(protocol_major) || uint32(protocol_minor) || Str(network_id) || Str(recipient_node_id) || uint64(history_epoch) || uint64(seq) || uint64(base_seq) || uint64(policy_revision) || int64(generated_unix_ns) || int64(lease_issued_unix_s) || int64(lease_expires_unix_s) || uint8(payload_kind)` (`1` = snapshot, `2` = delta)
+   - If `payload_kind == 1` (snapshot): `|| EncSelf(snap.self) || uint32(len(sortedPeers)) || EncPeer(p_i, true)... || uint32(len(sortedGrants)) || EncGrant(g_j)...`
+   - If `payload_kind == 2` (delta): `|| uint8(has_self_update) || [EncSelf(delta.self_update)] || uint32(len(sortedUpsertPeers)) || EncPeer(p_i, true)... || SortedStrList(delta.remove_peer_ids) || uint8(has_filter_update) || [uint8(replace_all) || uint32(len(sortedGrants)) || EncGrant(g_j)...]`
+   - Digest: `SHA-256(preimage)`.
+
+4. **Golden vectors (synthetic public test values):**
+   - Inputs: `network_id = "11111111-1111-4111-8111-111111111111"`, `self.node_id = "22222222-2222-4222-8222-222222222222"`, `self.node_public_key = 32 * 0x01`, `self.addresses = ["fd12:3456:1::1/128", "100.64.0.1/32"]` (unsorted input), `self.node_key_expires_unix_s = 1780000000`, `peer_b = "33333333-3333-4333-8333-333333333333"`, `peer_b.node_public_key = 32 * 0x02`, `peer_b.allowed_ips = ["fd12:3456:1::2/128", "100.64.0.2/32"]`, `peer_b.endpoints = ["198.51.100.2:51820"]`, `peer_b.lifecycle_state = ACTIVE (2)`, `peer_b.node_key_expires_unix_s = 1780000000`, `peer_b.may_initiate_echo = true`, `grant_1 = "44444444-4444-4444-8444-444444444444"` from `peer_b` with `source_ips = ["100.64.0.2/32", "fd12:3456:1::2/128"]`.
+   - **Vector 1 (`AuthorizationDigest`):** preimage `474` bytes; SHA-256 = `0c7537f90a78829ad4fee71f77b0a309a536afbd1f3f3b094322379879c7bdf6` (unchanged if `peer_b.endpoints` changes or is cleared).
+   - **Vector 2 (`EnvelopeDigest` snapshot):** `protocol = 1.0`, `history_epoch = 7`, `seq = 1`, `base_seq = 0`, `policy_revision = 5`, `generated_unix_ns = 1770000000000000000`, `lease_issued_unix_s = 1770000000`, `lease_expires_unix_s = 1770086400`; preimage `640` bytes; SHA-256 = `95b3347fd1bd50131e5cd20d4da5a703ab871425b89b32cbefbf0d9a2a000b0b`.
+   - **Vector 3 (`EnvelopeDigest` delta):** `protocol = 1.0`, `history_epoch = 7`, `seq = 2`, `base_seq = 1`, `policy_revision = 6`, `generated_unix_ns = 1770000010000000000`, `self_update = nil`, `upsert_peers = []`, `remove_peer_ids = [peer_b]`, `filter_update = {replace_all: true, grants: []}`; preimage `235` bytes; SHA-256 = `ecf1e3f7827b8b1d10e47ed492ae843dcfd5409d47099a7eafd368d9354c20b8`.
+
+The golden preimages have the following exact byte layout (offsets are zero-based,
+end-exclusive; all lengths include their prefixes). The domain contains no NUL
+terminator or length prefix. `ACTIVE` is encoded as big-endian `uint32(2)`.
+
+| Vector | Field | Offset | Bytes |
+|---|---|---:|---:|
+| Authorization | Domain | 0 | 40 |
+| Authorization | `EncSelf` | 40 | 171 |
+| Authorization | Peer count | 211 | 4 |
+| Authorization | `EncPeer(false)` | 215 | 132 |
+| Authorization | Grant count | 347 | 4 |
+| Authorization | `EncGrant` | 351 | 123 |
+| Snapshot envelope | Domain | 0 | 35 |
+| Snapshot envelope | Protocol major/minor | 35 | 8 |
+| Snapshot envelope | Network/recipient strings | 43 | 80 |
+| Snapshot envelope | Seven 64-bit fields, epoch through lease expiry | 123 | 56 |
+| Snapshot envelope | Payload kind | 179 | 1 |
+| Snapshot envelope | `EncSelf` | 180 | 171 |
+| Snapshot envelope | Peer count | 351 | 4 |
+| Snapshot envelope | `EncPeer(true)` | 355 | 158 |
+| Snapshot envelope | Grant count | 513 | 4 |
+| Snapshot envelope | `EncGrant` | 517 | 123 |
+| Delta envelope | Header including payload kind | 0 | 180 |
+| Delta envelope | Self-update presence (0) | 180 | 1 |
+| Delta envelope | Upsert count (0) | 181 | 4 |
+| Delta envelope | Removal count (1) | 185 | 4 |
+| Delta envelope | Removed peer ID string | 189 | 40 |
+| Delta envelope | Filter presence (1) | 229 | 1 |
+| Delta envelope | Replace-all (1) | 230 | 1 |
+| Delta envelope | Grant count (0) | 231 | 4 |
 
 ## 10 — Data plane and WireGuard
 
@@ -344,7 +417,7 @@ Within `zedhubd`:
 ## 12 — NAT traversal, roaming and path selection
 
 Not applicable in Phase 1 (`P2` scope): `P1-08` does not distribute STUN reflexive candidates, disco public keys, UPnP/NAT-PMP/PCP hints, or roaming probe schedules (`PG-10`, `PG-13`, `SG-11`).
-- **Boundary proving no effect in P1:** In P1 (`P1-10`), peer endpoints in `PeerView` are limited to statically configured/reported reachable addresses needed for the P1 reachable-peer-to-NATed-peer lab topology (`TASKS/PHASE-1-CORE-OVERLAY.md`), and no disco probing runs.
+- **Boundary proving no effect in P1:** In P1 (`P1-10`, `ADR-091`), peer endpoints in `PeerView` are set only by the host administrator (`zedhub-controller admin node set-endpoint`) as at most one numeric UDP `ip:port` per peer, disclosed only under existing grants, never inferred from control connections, and granting no authorization (`ADR-091`). No disco probing runs.
 - **Forward compatibility (`NFR-21`):** `PeerView` and `NetmapDelta` in `zedhub.control.v1` reserve extensibility for P2 candidate updates without breaking P1 fields (`buf breaking` compatible).
 
 ## 13 — Relay behavior and resource limits
@@ -390,7 +463,7 @@ Per [Data Model](../../docs/DATABASE/00-DATA-MODEL.md), `ADR-030` and `ADR-051`:
 
 ## 17 — REST API, CLI and console
 
-- **REST API (`/api/v1`) and Console (`P4`):** `P1-08` adds no REST endpoint or console UI. Administrative mutations that trigger netmap updates are invoked via `P1-03` (`zedhub-controller admin ...`); any future `/api/v1` endpoints in P3/P4 share the same domain service and transactional outbox (`C-23`, `FR-37`).
+- **REST API (`/api/v1`) and Console (`P4`):** `P1-08` adds no REST endpoint or console UI. Administrative mutations that trigger netmap updates (node enrollment `P1-05`, node lifecycle/endpoint transitions `admin node ...`, and P1 echo grants `admin grant create / list / revoke`) commit with their audit event, `policy_revision++`, and outbox record (`ADR-070`, `ADR-091`); the daemon polls the outbox every `1 second` (`initial value`, `ADR-070`). Any future `/api/v1` endpoints in P3/P4 share the same domain service and transactional outbox (`C-23`, `FR-37`).
 - **CLI (`P1-12`):** `zedhub status` surfaces local netmap synchronization state (stream status, last `history_epoch`/`seq`/`policy_revision`, authorized peer list within `P1-09` visibility) via `P1-11` local socket, without exposing raw netmap dumps or credentials (`01-NETMAP.md`, `AB-21`).
 
 ## 18 — Addressing, routing and DNS

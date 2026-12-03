@@ -50,7 +50,7 @@ Phase denotes introduction of the corresponding feature.
 
 A separate physical table is not required for every row.
 Later-phase associations and historical records need separate schema review.
-Persistence of candidates, liveness, compiled netmaps, and relay tokens is not decided.
+ADR-091 requires a schema migration for the administrator-configured P1 numeric UDP endpoint per node; its change commits with audit, policy revision and outbox. Exact columns, constraints and migration numbering must be specified by the repository owner under PG-12 before implementation; this document does not select them. Dynamic candidate persistence (P2), liveness, compiled netmaps, and relay tokens remain undecided.
 Do not persist them merely because they appear on a control stream.
 
 ## Relationship and integrity constraints
@@ -75,6 +75,8 @@ A valid foreign key does not replace an API permission check.
 See [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
 
 ## Node and credential lifecycle
+
+At P1 enrollment the controller assigns `node-` followed by the first 6 machine-public-key bytes in hex; an administrator may rename the node. No agent-supplied name or protocol field is accepted (ADR-095). Collision behavior remains PG-08 in P1-05; do not infer uniqueness from the truncated key or silently change the naming scheme.
 
 Logical node states are pending, active, expired, disabled, and removed.
 The accepted P1 `nodes.state` CHECK admits only active, disabled, expired and

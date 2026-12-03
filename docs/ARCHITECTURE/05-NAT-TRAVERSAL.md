@@ -19,6 +19,8 @@ No birthday-paradox port spraying is in scope.
 
 ## Candidate catalog
 
+The discovery flow below is P2. In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
+
 | Candidate class | Source | Meaning and limit |
 |---|---|---|
 | Local | Agent's local network interfaces | Potentially reachable on a shared/routed local network; publication does not prove reachability |

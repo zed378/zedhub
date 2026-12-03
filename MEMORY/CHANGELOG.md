@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: Netmap delivery and peer admission, partial (P1-08, P1-09)
+
+- Both cards are WIP; the nftables read-back verification is not complete.
+
+Evidence: [round 19 record](records/2026-12-03-P1-round19-netmap-and-admission-partial.md).
+
 ## 2026-12-03: Enrollment and machine-key authentication (P1-05, P1-07); ADR-088 to ADR-094
 
 - Pre-auth keys, atomic enrollment and challenge authentication; both cards in REVIEW. A transport shutdown race was fixed.

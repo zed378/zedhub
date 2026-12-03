@@ -61,6 +61,8 @@ The reference enrollment path uses Cloudflare Tunnel (ADR-021); Cloudflare is a 
 
 ## State catalog
 
+P1 enrollment accepts no agent-supplied name. The controller assigns `node-` followed by the first 6 bytes of the machine public key in hex; an administrator may rename the node. The protocol is unchanged (ADR-095). Name-collision behavior remains PG-08 pending its definition in P1-05; do not silently invent a suffix or accept an agent name.
+
 | State | Meaning | Authorization consequence |
 |---|---|---|
 | `pending` | Enrollment awaits required admin approval | Must not receive active-member access before approval |
@@ -124,6 +126,6 @@ Device key loss, replacement-device enrollment, machine-key rotation, and stolen
 
 ## Plan gap and decisions
 
-ADR-032 decides the P1 transaction, retry and transition subset and opaque pre-auth key policy above. PG-18 remains open in the [backlog](../../TASKS/BACKLOG.md) for the complete matrix beyond P1, interactive login, re-authentication and key rotation (P3), including recovery, removal retention and revocation distribution details. SG-15 remains open for interactive enrollment binding (P3) and API tokens (P4). PG-08/SG-02 still require exact challenge encoding, handoff, limits and session lifecycle; SG-17 still requires the origin authentication method and tunnel evidence under ADR-034.
+ADR-032 decides the P1 transaction, retry and transition subset and opaque pre-auth key policy above. PG-18 remains open in the [backlog](../../TASKS/BACKLOG.md) for the complete matrix beyond P1, interactive login, re-authentication and key rotation (P3), including recovery, removal retention and revocation distribution details. SG-15 remains open for interactive enrollment binding (P3) and API tokens (P4). PG-08/SG-02 still require exact challenge encoding, handoff, limits and session lifecycle; ADR-084 settles origin mTLS via an operator private CA and trusts `CF-Connecting-IP` only from certificate-authenticated cloudflared on the private origin path. SG-17 deployment/header evidence remains; real tunnel-stream verification is required at P1-14 exit (ADR-085).
 
 ADR-005, ADR-006, ADR-010, ADR-011, ADR-012, and ADR-019 govern these boundaries. See [decisions](../../MEMORY/DECISIONS.md), [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md), and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).

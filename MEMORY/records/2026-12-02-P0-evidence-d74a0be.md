@@ -70,3 +70,18 @@ The earlier 8b35bb5 SBOM result (`components=0`) passed only because the module 
 - Production signer literals (SG-09) and the production trusted-root snapshot and its distribution (PG-06). The production snapshot must include CT logs, because SCTs are only required when the trusted root lists them.
 - CI (P0-08) is deferred by ADR-025.
 - Whether evidence from the shared owner VM is accepted for the P0 exit is the owner's decision at P0-10.
+
+## Addendum: SBOM fix verified at d2e7027 (2026-12-03)
+
+Commit `d2e7027` derives the SBOM from each shipped artifact's embedded build info. It was run on the lab VM with the same method.
+
+| Command | Exit | Key output |
+|---|---|---|
+| `make test` (race) | 0 | 94 `--- PASS` lines |
+| `BUF_BREAKING_AGAINST='.git#ref=HEAD,subdir=proto' make check` | 0 | |
+| `make build-all` | 0 | 18 artifacts |
+| `release-sbom.sh v0.0.0-lab dist/sbom.cdx.json dist/*/zedhub*` | 0 | `verified sbom against 18 artifact(s)`; 18 application components, 0 library components |
+| `release-sbom.sh --verify` with the same artifacts | 0 | `verified sbom against 18 artifact(s)` |
+| `--verify` after appending one byte to `dist/linux-amd64/zedhub-relay` | 1 (expected) | verification fails |
+
+The SBOM defect recorded above is fixed. Unknown licenses still fail closed; with no linked third-party modules, none occur.

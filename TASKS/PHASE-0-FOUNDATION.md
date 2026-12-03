@@ -187,7 +187,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | IN PROGRESS — sigstore-go offline verification integrated and tested against a real public-good bundle (ADR-052, ADR-053); SBOM scope defect being fixed (R10b); signer literals SG-09 and trusted-root distribution PG-06 open |
+| **Status** | IN PROGRESS — sigstore-go offline verification integrated and tested against a real public-good bundle (ADR-052, ADR-053); SBOM derived from shipped binaries (verified at d2e7027); signer literals SG-09 and trusted-root distribution PG-06 open |
 | **Size** | M (estimate) |
 | **Depends on** | P0-03, P0-05 |
 | **References** | [CI and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Backlog](BACKLOG.md) Q-08, Q-13 |

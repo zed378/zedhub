@@ -24,10 +24,10 @@ actual=$(go env GOVERSION)
 [[ $actual == "$pin" ]] || fail "Go version mismatch: require $pin, found $actual. Install/select $pin."
 printf 'Go: %s\n' "$actual"
 # This file is the single source of tool pins; check.sh uses only these binaries.
-names=(golangci-lint staticcheck gosec govulncheck buf gitleaks)
-modules=(github.com/golangci/golangci-lint/v2 honnef.co/go/tools github.com/securego/gosec/v2 golang.org/x/vuln github.com/bufbuild/buf github.com/zricethezav/gitleaks/v8)
-packages=(github.com/golangci/golangci-lint/v2/cmd/golangci-lint honnef.co/go/tools/cmd/staticcheck github.com/securego/gosec/v2/cmd/gosec golang.org/x/vuln/cmd/govulncheck github.com/bufbuild/buf/cmd/buf github.com/zricethezav/gitleaks/v8)
-versions=(v2.15.0 v0.8.2 v2.30.0 v1.8.0 v1.47.2 v8.28.0)
+names=(golangci-lint staticcheck gosec govulncheck buf gitleaks protoc-gen-go protoc-gen-go-grpc)
+modules=(github.com/golangci/golangci-lint/v2 honnef.co/go/tools github.com/securego/gosec/v2 golang.org/x/vuln github.com/bufbuild/buf github.com/zricethezav/gitleaks/v8 google.golang.org/protobuf google.golang.org/grpc/cmd/protoc-gen-go-grpc)
+packages=(github.com/golangci/golangci-lint/v2/cmd/golangci-lint honnef.co/go/tools/cmd/staticcheck github.com/securego/gosec/v2/cmd/gosec golang.org/x/vuln/cmd/govulncheck github.com/bufbuild/buf/cmd/buf github.com/zricethezav/gitleaks/v8 google.golang.org/protobuf/cmd/protoc-gen-go google.golang.org/grpc/cmd/protoc-gen-go-grpc)
+versions=(v2.15.0 v0.8.2 v2.30.0 v1.8.0 v1.47.2 v8.28.0 v1.36.12 v1.6.2)
 tool_dir="$PWD/.tools/bin"
 suffix=
 [[ $(go env GOHOSTOS) != windows ]] || suffix=.exe

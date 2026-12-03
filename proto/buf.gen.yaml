@@ -1,7 +1,12 @@
 version: v2
 
+# ADR-086: local generators pinned by scripts/setup.sh; output is committed.
 plugins:
-  - remote: buf.build/protocolbuffers/go:v1.36.6
+  - local: protoc-gen-go
+    out: gen/go
+    opt:
+      - paths=source_relative
+  - local: protoc-gen-go-grpc
     out: gen/go
     opt:
       - paths=source_relative

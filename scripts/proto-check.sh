@@ -70,13 +70,9 @@ command -v diff >/dev/null || fail 'missing diff utility required for generation
 command -v cp >/dev/null || fail 'missing cp utility required for generation drift snapshots.'
 command -v mktemp >/dev/null || fail 'missing mktemp utility required for generation drift snapshots.'
 
-printf 'protobuf generation branch: '
-if [[ -d proto/gen/go ]]; then
-    printf 'checked-in output compared\n'
-else
-    printf 'temporary generation repeated and compared\n'
-fi
-printf 'generator versions: buf=%s; %s\n' "$(buf --version)" "$(awk '/remote:/ {print $3; exit}' proto/buf.gen.yaml)"
+[[ -d proto/gen/go ]] || fail 'missing committed proto/gen/go (ADR-086).'
+printf 'generator versions: buf=%s; %s; %s
+' "$(buf --version)" "$(protoc-gen-go --version)" "$(protoc-gen-go-grpc --version)"
 
 printf 'Linting protobuf contracts.\n'
 buf lint proto
@@ -89,37 +85,22 @@ case "$snapshot" in
     *) fail 'temporary snapshot path was outside the expected temporary directory.' ;;
 esac
 trap 'rm -rf -- "$snapshot"' EXIT
-mkdir -p "$snapshot/expected" "$snapshot/generated"
-cp -R proto "$snapshot/expected/proto"
+mkdir -p "$snapshot/generated"
 cp -R proto "$snapshot/generated/proto"
+# Generate into an empty directory so a file left behind by a removed or renamed
+# contract also counts as drift (ADR-086).
+rm -rf -- "$snapshot/generated/proto/gen"
 (
     cd "$snapshot/generated/proto"
     buf generate --template buf.gen.yaml
 )
-if [[ -d proto/gen/go ]]; then
-    if diff -ru proto/gen/go "$snapshot/generated/proto/gen/go"; then
-        printf 'Generated protobuf output is up to date.\n'
-    else
-        diff_status=$?
-        [[ $diff_status -eq 1 ]] || fail 'could not compare the generated protobuf snapshots.'
-        fail 'generated protobuf output is stale; regenerate it with buf generate proto --template proto/buf.gen.yaml and review the result.'
-    fi
+if diff -ru proto/gen/go "$snapshot/generated/proto/gen/go"; then
+    printf 'Generated protobuf output is up to date.
+'
 else
-    # Generated files are build output until the project chooses to check them in.
-    # With no local output to compare, run generation twice and compare the results.
-    mkdir -p "$snapshot/repeat"
-    cp -R proto "$snapshot/repeat/proto"
-    (
-        cd "$snapshot/repeat/proto"
-        buf generate --template buf.gen.yaml
-    )
-    if diff -ru "$snapshot/generated/proto" "$snapshot/repeat/proto"; then
-        printf 'Temporary protobuf generation is reproducible; no checked-in output was present.\n'
-    else
-        diff_status=$?
-        [[ $diff_status -eq 1 ]] || fail 'could not compare repeated generated protobuf snapshots.'
-        fail 'repeated protobuf generation produced different output.'
-    fi
+    diff_status=$?
+    [[ $diff_status -eq 1 ]] || fail 'could not compare the generated protobuf snapshots.'
+    fail 'generated protobuf output is stale; run buf generate in proto/ with .tools/bin on PATH and review the result.'
 fi
 
 if ((self_test)); then

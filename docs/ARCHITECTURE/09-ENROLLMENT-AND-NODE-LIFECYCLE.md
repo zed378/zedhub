@@ -30,6 +30,8 @@ Enrollment secrets, passwords, TOTP secrets, session cookies, API tokens, and pr
 
 Under [ADR-032](../../MEMORY/DECISIONS.md#adr-032--enrollment-identity-bound-retry-and-opaque-scoped-pre-auth-keys), only administrators issue or revoke pre-auth keys, within ADR-026 authority. Keys contain at least 256 random bits (`initial value`), are shown once, and only a verifier is stored. Network scope is immutable. Expiry is mandatory, with a proposed maximum validity of 24 hours (`initial value`) for single-use and explicitly selected reusable keys; confirm these numeric parameters in the P1-05 specification. Renewal issues a new key. Revocation prevents future enrollment; disabling or removing an already enrolled node is a separate action. Check committed credential scope, expiry, use count and revocation state at redemption, ordered transactionally against revocation; P1 has no positive authorization cache. Interactive enrollment binding (P3) and API token lifecycle (P4) remain open under SG-15.
 
+The P1-05 pre-auth key string is `zhpa_` followed by unpadded base64url encoding of 32 random bytes, 48 ASCII bytes total (`ADR-072`). `EnrollRequest.preauth_key` carries this ASCII form. Reject inputs over 128 bytes before verifier work; accept only the exact canonical form and do not normalize it. This does not settle other enrollment field validation under `PG-08`.
+
 ## Enrollment flow
 
 ```text

@@ -131,12 +131,13 @@ for a consumed key (ADR-032, ADR-061). Never persist or log the token or pepper.
 Pepper provisioning, backup, rotation and loss response remain SG-05 and must
 be documented before deployment.
 
-## P1 physical schema (ADR-061, ADR-062)
+## P1 physical schema (ADR-061, ADR-062, ADR-071)
 
 The accepted R10/U54 option A contract has eight original application tables,
-extended by the ninth `echo_grants` table under ADR-062, excluding
-Goose metadata. The exact SQL, including every column, CHECK, foreign key,
-unique constraint and index, is in [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062).
+extended by `echo_grants` under ADR-062 and `installation` under ADR-071,
+excluding Goose metadata. The final P1 schema has ten application tables. The
+exact SQL, including every column, CHECK, foreign key, unique constraint and
+index, is in [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062-adr-071).
 Tables use SQLite `STRICT`; random UUID identifiers are 16-byte BLOBs checked
 for length. The retry table instead has its specified composite key, and the
 outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
@@ -144,6 +145,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 
 | SQL table | Physical identity and integrity contract | Additional indexes |
 |---|---|---|
+| `installation` (ADR-071, migration 2) | Single-row installation id and bootstrap time; a uniqueness constraint permits at most one row | None |
 | `networks` | `network_id` primary key; unique `name` and `ipv6_ula_prefix`; positive key lifetime, boolean approval flag, nonnegative durable `policy_revision`; prefixes and creation/update times | Unique constraints provide indexes |
 | `nodes` | `node_id` primary key; network FK with delete restriction; globally unique 32-byte `machine_pubkey`; P1 state CHECK; unique `(network_id,node_id)`; name and lifecycle timestamps | `(network_id,state,node_id)`, `(network_id,created_at,node_id)` |
 | `node_public_keys` | `key_id` primary key; composite `(network_id,node_id)` FK with delete restriction; globally unique 32-byte node public key; nullable 32-byte disco key; key creation/expiry/supersession times; unique `(network_id,node_id,key_id)` | Partial unique `(node_id) WHERE superseded_at IS NULL`; `(network_id,node_id,created_at)` |
@@ -164,11 +166,14 @@ cross-network links. Removal never deletes P1 node/address rows.
 **PG-12 remains open:** Verify immediate-write support, Goose locking/transaction
 and dirty-state behavior with the ADR-066 pinned `modernc.org/sqlite` driver,
 and define the detailed upgrade compatibility matrix. ADR-069 settles pool
-sizing and no-automatic-retry policy; conformance evidence remains required.
-`echo_grants` is the accepted ninth P1 table;
+sizing and no automatic business-transaction retry; ADR-074 allows only bounded
+busy retry for the initial WAL switch. Conformance evidence remains required.
+`installation` is added by migration 2 without changing migration 1; its row
+and the `system.bootstrap` audit event are written in one immediate transaction
+(ADR-071). `echo_grants` is the ninth and `installation` the tenth P1 table;
 `UNIQUE(network_id,lookup_tag)` is the accepted network-scoped uniqueness rule,
 not a global uniqueness requirement (ADR-062). P2+ tables and REST idempotency
-storage are outside these nine tables; a P1 REST store requires a separately
+storage are outside these ten tables; a P1 REST store requires a separately
 approved contract (ADR-061, ADR-062).
 
 ## Transactions and publication
@@ -189,10 +194,12 @@ network, signature or user-wait I/O occurs inside them. ADR-069 sets maximum
 `4` open and `4` idle connections (`initial values`); P1-13 measures contention
 before these values change. Still busy after the ADR-061 timeout returns a
 distinct safe busy error (`store.ErrBusy`), rolling back any active transaction.
-No automatic retry occurs, including initialization: do not reissue a busy
-operation or replay a transaction. The caller decides whether to attempt again.
-SQLite's configured busy wait is separate from application retry. Pinned-driver
-conformance remains PG-12.
+No business transaction is automatically retried; the caller decides whether
+to attempt it again. At connection setup only, switching a new database to WAL
+may retry on `SQLITE_BUSY` in 15 ms steps, bounded by `busy_timeout` (ADR-074).
+No other initialization operation retries. This bounded WAL setup retry is
+distinct from SQLite's configured busy wait and from ADR-032 enrollment retry.
+Pinned-driver conformance remains PG-12.
 
 Publish netmaps only from committed state.
 Rollback cannot leave subscribers with a newly authorized peer or route.
@@ -314,7 +321,7 @@ The table describes verification requirements, not achieved backend parity.
 | Strictly monotonic committed outbox positions under concurrent writers and after pruning/restart; policy-revision overflow fails before mutation (ADR-061) | P1 | AB-21; repository ordering evidence |
 | All four effective pragmas verified per pooled connection; dangling and cross-network FKs fail (ADR-061) | P1 | AB-15 |
 | Dirty/failed migration refuses startup with no listener; backup recovery checks precede serving (ADR-061) | P1 | AB-21; migration recovery evidence |
-| Maximum 4 open/4 idle connections (`initial values`); immediate-write busy exhaustion returns distinct `store.ErrBusy`, one attempt, no automatic retry/background replay or partial audit/outbox effects; initialization busy failure has no retry (ADR-069) | P1 | AB-21; contention/conformance evidence |
+| Maximum 4 open/4 idle connections (`initial values`); immediate-write busy exhaustion returns distinct `store.ErrBusy` with no automatic transaction retry/background replay or partial audit/outbox effects; only the initial WAL switch may retry busy in bounded 15 ms steps (ADR-069/074) | P1 | AB-21; contention/conformance evidence |
 | Non-root CLI refused before state access; dirty/newer schemas refused without mutation; root-only database/directory/WAL/SHM boundary (ADR-070) | P1 | AB-20 host-privilege parallel, AB-21 |
 | Separate root CLI process commits mutation/audit/revision/outbox atomically; daemon observes new `commit_pos` on the controlled 1-second poll (`initial value`), delivers in order without in-memory notification; rollback is never observed (ADR-070/051) | P1 | AB-01, AB-21; cross-process publication evidence |
 | Audit-failure rollback and secret-free output | P1 | AB-21 |

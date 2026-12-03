@@ -8,6 +8,7 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-03 | P1-01, P1-03, P1-05 | [Bootstrap state and pre-auth form](records/2026-12-03-P1-round16-bootstrap-state-and-preauth-form.md) | Migration 2, key wire form, lab VM evidence |
 | 2026-12-03 | P1-02 | [Node keys](records/2026-12-03-P1-02-node-keys.md) | Key storage, AB-20/AB-21, lab VM evidence; card REVIEW |
 | 2026-12-03 | P1-01 | [Repository](records/2026-12-03-P1-01-repository.md) | SQLite repository and atomic audit; card REVIEW |
 | 2026-12-03 | P0-06, P0-07 | [Lab evidence at 868c528](records/2026-12-03-P0-06-P0-07-lab-evidence-868c528.md) | Member-to-member raw UDP through two NATs, 34 calibration assertions, missing-tool negatives; no CI result |

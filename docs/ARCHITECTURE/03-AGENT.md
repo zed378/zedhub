@@ -55,6 +55,7 @@ Node-key default expiry is 180 days (initial value), and expiry forces re-authen
 Private keys never leave the generating node; the controller receives public keys only.
 Exact key-file protection, replacement, and recovery rules belong in [key management](../SECURITY/03-KEY-MANAGEMENT.md).
 The agent must not treat possession of a machine key as permission to ignore lifecycle restrictions.
+In P1 on Linux, `zedhubd` runs as root and stores state under `/var/lib/zedhub/agent` by default (directory mode `0700`, root-owned, with `0600` root-owned key files); the path is configurable by flag (`ADR-073`). This privilege is required for WireGuard and nftables management in P1; reduced-privilege daemon operation is not provided in this phase.
 
 ## Operating flow
 

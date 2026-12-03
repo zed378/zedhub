@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: ADR-071 to ADR-074; bootstrap state and pre-auth key form
+
+- Migration 2 adds the one-time `installation` state; `internal/preauthkey` implements the ADR-072 key form.
+
+Evidence: [round 16 record](records/2026-12-03-P1-round16-bootstrap-state-and-preauth-form.md).
+
 ## 2026-12-03: First Phase 1 code (P1-01, P1-02) and the P1 control contract
 
 - P1-01 SQLite repository with atomic audit; P1-02 node key storage. Both in REVIEW.

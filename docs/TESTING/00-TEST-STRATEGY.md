@@ -38,7 +38,7 @@ database atomicity. Use the real boundary for those claims.
 
 | Phase | Exit evidence | Abuse cases due |
 |---|---|---|
-| P0 | CI green, all-target builds, protobuf checks, lab raw UDP through different NAT types | No product abuse case claimed complete by scaffolding |
+| P0 | Recorded local build and protobuf/lab evidence; CI is not used (ADR-025) | No product abuse case claimed complete by scaffolding |
 | P1 | Linux WireGuard exchange with one NATed and one reachable node; controller restart preserves established tunnels | AB-01..AB-05, AB-20, AB-21 |
 | P2 | All lab NAT combinations connect; specified direct combinations use direct, symmetric-to-symmetric uses relay; roaming measured | AB-06..AB-10 |
 | P3 | Identity, authorization, policy and enrollment cases have passing automated tests | AB-11..AB-15, AB-17, AB-25; rerun AB-01 for approval flows |
@@ -48,6 +48,9 @@ database atomicity. Use the real boundary for those claims.
 Early parser size-limit and malformed-message tests are mandatory from their
 feature phase. The Phase 5 fuzzing campaign adds sustained coverage and review;
 it does not postpone the rule that every protocol parser is fuzzed.
+For P1, each parser fuzz target replays its committed corpus and runs for
+60 seconds (`initial value`) without failure (ADR-082). P5 sets the longer
+duration, coverage gates, and finding-severity criteria; these remain PG-19.
 
 AB-24 must document the pre-network-lock limitation. A passing test that
 demonstrates controller authority is not evidence that compromise is prevented.

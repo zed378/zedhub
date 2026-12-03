@@ -384,6 +384,8 @@ Creating or deleting an `echo_grants` row changes netmap-visible state, so the r
 
 The application uses unsigned `policy_revision` semantics but refuses an increment at `2^63-1` before any mutation, because SQLite INTEGER is signed. `AUTOINCREMENT` prevents reusing committed outbox positions after pruning; gaps are allowed, wraparound and exhaustion are not. Fail closed before outbox exhaustion. P1 inserts nodes as `active` and rejects approval-required enrollment; `pending` is a later logical lifecycle state, not an accepted P1 SQL value (`ADR-061`). Nodes are removed by terminal transition, never hard deletion; no address row is deleted on removal (`ADR-031`, `ADR-061`).
 
+**Migration 3 (ADR-087):** the `audit_events.network_id` foreign key shown above for migration 1 is removed by migration 3, which copies rows and recreates both indexes, so an audit event keeps the id of a deleted network. **Older schemas (ADR-080):** the daemon migrates every earlier version forward; the admin CLI refuses an older, dirty or newer schema.
+
 **Still open (`PG-12`):** Verify immediate-write support, Goose locking/transaction and dirty-state behavior with the ADR-066 pinned `modernc.org/sqlite` driver, including the ADR-074 WAL-initialization busy retry, and define the supported upgrade compatibility matrix. ADR-069/074 settle pool and retry policy; implementation evidence remains required. REST idempotency rows need a separately approved contract and are outside the ten P1 tables. P2+ tables remain excluded; lookup tags are unique per network (`ADR-061`, `ADR-062`).
 
 ### 16.3 SQLite WAL configuration and transaction isolation (`ADR-004`, `ADR-036`, `ADR-061`)

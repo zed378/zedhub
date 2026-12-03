@@ -20,7 +20,7 @@ The control and netmap specifications require protobuf lint, generated code, and
 
 ## 03 — Scope, exclusions and dependencies
 
-Included: Buf module configuration, a pinned remote Go protobuf generator plugin, a source relative generated-code destination, standard lint and file-level breaking checks, and the minimal placeholder envelope. Buf CLI version pinning and local check entry points are delivered through P0-02's pinned tooling. Excluded: control RPCs, message exchange, version negotiation, challenge/authentication, enrollment, netmap serialization, parser/runtime behavior, CI platform selection (Q-12), and generated output files. The placeholder does not authorize P1 work before P0 exit. Product scope remains L3 only, with no mobile clients, third-party VPN compatibility, SaaS dependency, or Kubernetes operator.
+Included: Buf module configuration, pinned local Go protobuf generators, committed generated output under `proto/gen/go`, a source-relative generated-code destination, standard lint and file-level breaking checks, and the minimal placeholder envelope (ADR-086). Buf CLI version pinning and local check entry points are delivered through P0-02's pinned tooling. Excluded: control RPCs, message exchange, version negotiation, challenge/authentication, enrollment, netmap serialization, parser/runtime behavior, and CI platform selection (Q-12). Generated output is never edited by hand. The placeholder does not authorize P1 work before P0 exit. Product scope remains L3 only, with no mobile clients, third-party VPN compatibility, SaaS dependency, or Kubernetes operator.
 
 ## 04 — Actors, ownership and permissions
 

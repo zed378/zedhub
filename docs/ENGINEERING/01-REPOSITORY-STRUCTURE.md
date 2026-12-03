@@ -39,7 +39,7 @@ One Go module covers the Go components (ADR-001). Its pinned toolchain and depen
 | `cmd/zedhub` | Local CLI wiring | Talks to the daemon over the restricted local socket. |
 | `internal/` | Private implementation packages | Keep coordination, packet handling, policy, and persistence responsibilities explicit. |
 | `pkg/` | Deliberately public reusable packages | Add only with an explicit supported public contract. |
-| `proto/` | Versioned control protocol schemas | Contract lint, generation, and breaking checks apply. |
+| `proto/` | Versioned control protocol schemas and committed Go output in `proto/gen/go` | Pinned local generators; lint, drift, and breaking checks apply (ADR-086). Generated files are not edited by hand. |
 | `console/` | Web console source and static build inputs | Embedded SPA stack remains proposed under ADR-018, Q-07. |
 | `deploy/` | Compose definitions and systemd units | No Kubernetes operator in the baseline. |
 | `scripts/` | Repeatable development, build, and release helpers | No real credentials or host-specific secrets. |
@@ -73,14 +73,14 @@ The controller is the coordination authority and persistence owner. The relay is
 
 ## Source and generated artifacts
 
-- Keep generated code identifiable and reproducible from checked contract sources.
+- Keep generated Go code under `proto/gen/go`, committed and reproducible from checked contract sources (ADR-086).
 - Keep hand-written logic outside generated files.
 - Review schema and generated changes together with compatibility results.
-- Record generation tool versions in foundation tooling rather than relying on a developer's global installation.
+- Pin `protoc-gen-go` and `protoc-gen-go-grpc` in local tooling rather than relying on global installations (ADR-086).
 - Keep built binaries, transient lab state, coverage output, and local secrets out of source control.
 - Track dependency licenses and SBOM inputs without copying source from other VPN projects.
 
-The exact generated artifact locations and ignore rules are foundation deliverables. The [release specification](../DEVOPS/01-CI-CD-AND-RELEASE.md) governs distributed artifacts.
+The generator runs offline from pinned local tools; `make check` fails on generated-code drift (ADR-086). The [release specification](../DEVOPS/01-CI-CD-AND-RELEASE.md) governs distributed artifacts.
 
 ## Tests and fixtures
 

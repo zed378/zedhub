@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 are in `MEMORY/specs/`; P1-01 and P1-02 are implemented and in REVIEW.
+**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 are in `MEMORY/specs/`; P1-01 to P1-04 and P1-06 are implemented and in REVIEW.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 
@@ -75,7 +75,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO — PG-01's command authorization, local exposure, and failure behavior must be resolved in the P1-03 specification before WIP |
+| **Status** | REVIEW — implemented; lab VM gates passed (2026-12-03 round 17 record); the daemon poller test waits for P1-08 |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 |
 | **References** | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md), [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [Specification](../MEMORY/specs/P1-03-bootstrap-admin.md), [ADRs](../MEMORY/DECISIONS.md) ADR-026, ADR-035, ADR-053 |
@@ -95,7 +95,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW — implemented; lab VM gates passed (2026-12-03 round 17 record) |
 | **Size** | M (estimate) |
 | **Depends on** | P1-01, P1-03 |
 | **References** | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Specification](../MEMORY/specs/P1-04-ip-allocation.md), [ADRs](../MEMORY/DECISIONS.md) ADR-009, ADR-010, ADR-031, ADR-053, ADR-061 |
@@ -135,7 +135,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW — transport implemented; lab VM gates and 60 s fuzz runs passed (2026-12-03 round 17 record); P1-07/P1-08 handlers and the tunnel test (P1-14, ADR-085) pending |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10, P1-02 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060 |

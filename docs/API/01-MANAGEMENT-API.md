@@ -64,6 +64,8 @@ Validation, authentication, authorization, conflict, and unavailable-service fai
 
 All paths are under `/api/v1`. `{net}` is a network ID. The permission column names the check in the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md); it is evaluated against the resource's real network, never against a caller-supplied one. "Phase" is the phase that first ships the route.
 
+In Phase 1 the controller denies every remote `/api/v1` request until P3 authorization exists ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). A `P1` entry in the phase column names the capability's phase; in P1 the implemented administration path is the host CLI `zedhub-controller admin` (ADR-070, ADR-075), which at present covers bootstrap and networks only.
+
 | Method and path | Purpose | Permission | Phase |
 |---|---|---|---|
 | `POST /auth/login` | Local password login; returns a session cookie, or a TOTP challenge when TOTP is enrolled | none (rate limited) | P3 |

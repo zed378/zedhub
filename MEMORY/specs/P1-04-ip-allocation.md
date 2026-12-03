@@ -1,6 +1,6 @@
 # 04 — Stable IP Allocation per Network
 
-**Status:** Specified — needs owner decision (PG-16 eligible IPv4 prefix lengths, populated-network prefix change behavior, and host-overlap detection; PG-12 physical schema, uniqueness scopes, tombstone retention, and transaction isolation).
+**Status:** Specified — ADR-077/078/079 settle P1 allocation bounds, address reservations, populated-network immutability, and warning-only local-overlap behavior. Exact host-route inspection/reporting and PG-12 physical-schema/concurrency evidence remain open; no implementation or test completion is claimed.
 
 This specification defines the Phase 1 target contract for [P1-04 — Stable IP allocation per network](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network): controller-authoritative IPAM that assigns stable, unique IPv4 and IPv6 addresses per node within a single network, persists them across restarts, and feeds exact peer address ownership into netmaps and WireGuard `AllowedIPs`. It describes target design only; no P1 IPAM implementation or test execution is claimed here, and P1 implementation remains gated on P0 exit acceptance, preceding card dependencies, and resolution of blocking open items.
 
@@ -239,12 +239,12 @@ This section defines the core P1 IPAM contract per [Addressing and routing](../.
    - Must be explicitly provided by the administrator at network creation (`ADR-031`); IPAM must **not** silently invent a default subnet mask or auto-pick a prefix.
    - By default, operators carve per-network prefixes from `100.64.0.0/10` (CGNAT shared space, `ADR-009`), while non-`100.64.0.0/10` private/configured prefixes are supported to avoid ISP or VPN collisions (`R-06`).
    - Invalid inputs (malformed CIDR, non-canonical host bits set if disallowed, link-local/multicast/loopback/unspecified/broadcast-only ranges, or prefixes outside approved bounds) must be rejected before persistence.
-   - **Open (`PG-16`):** Exact eligible IPv4 prefix lengths (minimum/maximum CIDR lengths) and whether specific host addresses in the CIDR (such as network address, broadcast address, or `.1` gateway-style addresses) are reserved/excluded from node allocation.
+   - **P1 bounds (`ADR-077`):** Prefix lengths are `/16` through `/26` inclusive. The network and broadcast addresses are reserved; no gateway address is reserved.
 
 2. **Per-network IPv6 ULA `/48`:**
    - Generated randomly by the controller inside `fd00::/8` with a `/48` prefix length (40 random global ID bits) using a cryptographically secure random source (`crypto/rand`).
    - Checked against existing networks in the controller database so two networks on the same controller do not receive colliding ULA `/48` prefixes.
-   - **Open (`PG-16`):** Exact IPv6 host-ID allocation layout within the `/48` (e.g., subnetting to a `/64` or sequential lowest-free `/128` host identifiers from `::1` / `::2` upward, and whether any IPv6 addresses are reserved).
+   - **P1 layout (`ADR-079`):** Allocate the lowest free `/128` beginning at host offset `0x10000` of the network `/48` (`<prefix>::1:0`). Never allocate `::` or `::1`; do not reuse addresses in P1.
 
 3. **Lowest-free deterministic allocation without reuse (`ADR-031`):**
    - For both IPv4 and IPv6, IPAM deterministically selects the lowest unallocated eligible address in the network's pool inside the membership transaction.
@@ -253,7 +253,7 @@ This section defines the core P1 IPAM contract per [Addressing and routing](../.
 
 4. **Host-overlap risk reporting (`R-06`, `PG-16`):**
    - Because `100.64.0.0/10` is shared with ISPs and other VPNs, creation/read of a network inside `100.64.0.0/10` (and agent startup/route checks) must report the known overlap risk clearly to operators without silently altering host routing tables.
-   - **Open (`PG-16`):** Exact agent/controller host-overlap detection rules (how local interface/route overlaps are detected and whether overlap produces a warning vs blocks tunnel installation).
+   - **Overlap response (`ADR-078`):** A local host-route overlap is reported as a warning that it may shadow overlay addresses; unrelated host routes are not changed. Exact route inspection and diagnostic details remain open under `PG-16`.
 
 5. **Routing and DNS boundaries:**
    - **Phase 4 routing (`PG-16`):** Subnet routes and exit nodes (`0.0.0.0/0`, `::/0`) are out of P1 scope; no peer receives routes wider than its assigned `/32` and `/128`.
@@ -304,7 +304,7 @@ All tests below are **planned**; none have been executed because P1-04 implement
 | **Deployment / release** | No new network ports, TLS certificates, or release-signing changes. Operators configure each network's IPv4 prefix explicitly at creation (`ADR-031`). |
 | **Operation** | Structured operational logs/metrics must record prefix exhaustion and overlap advisories without secrets or high-cardinality IP labels (`PG-27`, `PG-28`, `PG-29`, `Q-10`). Audit events capture network prefix mutations and node removals atomically (`NFR-18`). Backup/restore (`PG-21`, `PG-22`) must preserve both active and retained-removed allocations so restored controllers do not reassign previously used IPs (`ADR-031`). |
 | **Documentation** | This specification creates no implementation claims and makes no incidental edits to `docs/PLAN/` or `docs/SECURITY/`. Any future deviation requires an ADR under [Task Conventions](../../TASKS/00-TASK-CONVENTIONS.md). |
-| **Open decisions (BLOCKING for P1-04 WIP)** | 1. **`PG-16` (P1 IPAM details):** (a) Eligible IPv4 prefix lengths (minimum and maximum CIDR prefix lengths) and whether specific host addresses (e.g., network, broadcast, or reserved gateway slots) are excluded from allocation; (b) IPv6 `/48` host-allocation scheme (e.g., lowest-free `/128` offsets vs per-node sub-prefix) and any reserved addresses; (c) Exact host-overlap detection rules and whether overlap is advisory-only vs blocking on the agent/controller; (d) Behavior of `PATCH /networks/{net}` prefix changes and `DELETE /networks/{net}` when nodes (active or retained `removed` tombstones) exist. <br>2. **`PG-12` (Physical DB schema):** Exact SQLite DDL, primary/foreign key representations, uniqueness indexes covering retained `removed` allocations, tombstone retention vs `DELETE /networks/{net}`, migration numbering/tooling, and SQLite transaction isolation / `BEGIN IMMEDIATE` handling. <br>3. **`PG-01` (from P1-03 dependency):** P1 controller-host admin CLI authorization contract for network creation/administration before P3 accounts. |
+| **Open decisions (BLOCKING for P1-04 WIP)** | 1. **`PG-16` (remaining P1 overlap details and later routing):** ADR-077 fixes IPv4 prefix lengths/reservations, ADR-078 freezes prefix/deletion after any node record and makes local overlap warning-only, and ADR-079 fixes IPv6 host layout. Exact host-route inspection/reporting details remain to be verified; Phase 4 route behavior remains outside this card. <br>2. **`PG-12` (Physical DB schema):** Exact SQLite DDL, primary/foreign key representations, uniqueness indexes covering retained `removed` allocations, migration numbering/tooling, and SQLite transaction isolation / `BEGIN IMMEDIATE` handling. <br>3. **`PG-01` (from P1-03 dependency):** Numeric CLI exit categories and P1-to-P3 bootstrap handoff remain open. |
 | **Open decisions (Cross-cutting / later phases)** | `PG-08`/`PG-09` (enrollment & netmap protobuf wire fields); `SG-01` (offline cached-netmap validity & post-P1 IP reuse window); `SG-03` (numeric bounds); `SG-05` (DB encryption at rest); `PG-14` (agent packet-filter hook); `PG-16` P4 parts (subnet routes, exit nodes, conflict/precedence); `PG-27`/`PG-28`/`PG-29` (metrics, alerts, log rotation); `Q-06` (post-1.0 multi-network membership). |
 | **Completion record** | After P1-04 implementation and verification pass on the Linux host, record evidence in `MEMORY/records/`, update `MEMORY/MEMORY-INDEX.md`, `MEMORY/CHANGELOG.md`, `TASKS/PROGRESS.md`, and `TASKS/PHASE-1-CORE-OVERLAY.md` in the implementation commit. |
 

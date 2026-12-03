@@ -121,15 +121,18 @@ Database theft remains AB-22 even when passwords are hashed.
 Store `lookup_tag = HMAC-SHA-256(pepper, token)` and
 `verifier = SHA-256(salt || token)` as separate 32-byte BLOBs, a random
 32-byte per-credential salt, and `verifier_version = 1`. The 32-byte pepper
-lives in a root-owned controller secret file outside SQLite. Locate one row
+lives in a root-owned file with mode `0600`, outside the database directory, at
+a configured path. Startup fails closed if it is missing, has the wrong size,
+or has unsafe ownership or permissions (ADR-076). Locate one row
 using `(network_id,lookup_tag)`, then compare the salted verifier in constant
 time and enforce network scope, expiry, revocation and consumption policy.
 Single-use consumption is an atomic conditional update in the serialized write
 transaction. An identical committed identity-bound retry returns the existing
 non-secret result without consuming again; a distinct second enrollment fails
 for a consumed key (ADR-032, ADR-061). Never persist or log the token or pepper.
-Pepper provisioning, backup, rotation and loss response remain SG-05 and must
-be documented before deployment.
+Losing the pepper invalidates outstanding pre-auth keys. Volume encryption
+remains an operator duty and the full restore test is P5 (ADR-037, ADR-076,
+SG-05).
 
 ## P1 physical schema (ADR-061, ADR-062, ADR-071)
 
@@ -152,7 +155,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `address_allocations` | `allocation_id` primary key; composite node/network FK with delete restriction; 4-byte IPv4 and 16-byte IPv6; unique `(network_id,ipv4)`, `(network_id,ipv6)` and `(network_id,node_id)`; allocation time | Unique constraints provide indexes |
 | `preauth_credentials` | `credential_id` primary key; network FK with delete restriction; version 1; 32-byte salt, lookup tag and verifier; boolean reusable, nonnegative use count; creation/expiry/consumption/revocation times and creator; unique `(network_id,credential_id)` | Unique `(network_id,lookup_tag)`; `(network_id,expires_at,revoked_at)` |
 | `enrollment_retry_bindings` | Primary key `(client_op_id,machine_pubkey)`; operation ID 1–128 bytes; 32-byte machine/node public keys; credential, network and node IDs; commit time; credential FK with delete restriction plus composite network/node and network/credential FKs | `(network_id,committed_at)` |
-| `audit_events` | `event_id` primary key; nullable network FK with delete restriction; actor/action/target/outcome, valid JSON sanitized metadata and event time | `(network_id,occurred_at,event_id)`, `(occurred_at,event_id)` |
+| `audit_events` | `event_id` primary key; nullable network id without a foreign key since migration 3, so it survives network deletion (ADR-087); actor/action/target/outcome, valid JSON sanitized metadata and event time | `(network_id,occurred_at,event_id)`, `(occurred_at,event_id)` |
 | `netmap_outbox` | Positive `commit_pos INTEGER PRIMARY KEY AUTOINCREMENT`; network FK with delete restriction; nonnegative resulting policy revision, nullable 16-byte scoped node ID, change kind and commit time | `(network_id,commit_pos)` |
 | `echo_grants` (ADR-062) | 16-byte `grant_id` primary key; 16-byte network, source-node and destination-node IDs; creation time and creator; composite source and destination FKs to `(network_id,node_id)`; unique `(network_id,source_node_id,dest_node_id)`; `source_node_id <> dest_node_id` | Unique directed-pair constraint provides lookup index |
 
@@ -217,11 +220,13 @@ required on reconnect/restart; P1 makes no resumable-replay promise (ADR-061).
 with the daemon running or stopped. Only root may invoke it. The database and
 its directory are root-owned and root-only (`0600` files, `0700` directory);
 protect WAL and SHM sidecars under the same boundary (ADR-070). Refuse non-root
-callers before state access and refuse dirty or newer schemas without mutation.
-No admin socket or new network surface is added (ADR-035, ADR-070). Exact OS
-privilege-check mechanics, numeric CLI exit codes, additional audit attribution
-and P1-to-P3 bootstrap handoff remain PG-01. Older-schema CLI compatibility and
-the upgrade matrix remain PG-12; infer no downgrade or repair path.
+callers before state access and refuse dirty, older, or newer schemas without mutation.
+The CLI requires effective UID 0 before state access (ADR-075, ADR-080); its audit
+actor is the host command plus subcommand. Caller-controlled values such as
+`SUDO_USER` are neither recorded nor trusted (ADR-075). No admin socket or new
+network surface is added (ADR-035, ADR-070). Numeric CLI exit categories and
+P1-to-P3 bootstrap handoff remain PG-01; pinned-driver behavior and the supported
+upgrade matrix remain PG-12. Infer no downgrade or repair path.
 
 Each CLI mutation and its audit event share one immediate transaction under
 ADR-069/070. Netmap-visible changes also commit policy revision and outbox row
@@ -254,6 +259,8 @@ without rewriting retained rows. Operational-log retention remains a separate
 
 Versioned, reviewed SQL migrations are embedded in the controller binary and
 applied with the Goose library before the controller serves requests (ADR-036).
+The daemon upgrades older schemas forward in order at startup; the admin CLI
+does not migrate and refuses older, dirty, or newer schemas (ADR-080).
 Migration runs hold a migration lock and record the installed schema version;
 startup does not serve while a required migration is pending or fails.
 SQLite writes use short transactions with serialized read-modify-write
@@ -346,9 +353,9 @@ These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and 
 | PG-09 | Netmap schema, sequences, restart/resume, coherent apply, committed publication | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | PG-10 | Disco cryptography, encoding, hint transport, candidate safety, scheduling, mappings | [Disco](../PROTOCOL/02-DISCO-MESSAGES.md) |
 | PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
-| PG-12 | ADR-061/062 settle P1 schema/settings/verifier/retention/recovery; ADR-066 selects the driver; ADR-069 fixes pool/immediate-write/no-retry/distinct-busy policy. Still verify pinned-driver/Goose behavior and define supported multi-version upgrade matrix, including older-schema CLI compatibility | This document and P1-01 section 16 |
-| PG-01 | ADR-070 settles root-only direct-DB CLI, dirty/newer-schema refusal, no admin socket and daemon polling. Exact OS-check mechanics, numeric exit codes, audit attribution beyond the host command and P1-to-P3 bootstrap handoff remain open | P1-03 sections 11, 16, 17, 22 |
-| SG-05 | Supported encrypted volumes, encrypted backup/restore evidence and key loss/recovery; ADR-061 pepper provisioning, backup, rotation and loss response before deployment | At-rest storage and operations |
+| PG-12 | ADR-061/062 settle P1 schema/settings/verifier/retention/recovery; ADR-066 selects the driver; ADR-069 fixes pool/immediate-write/no-retry/distinct-busy policy; ADR-080 fixes daemon forward migrations and CLI schema refusal. Still verify pinned-driver/Goose behavior and define the supported multi-version upgrade matrix | This document and P1-01 section 16 |
+| PG-01 | ADR-070/075/080 settle root-only direct-DB CLI, effective-UID-0 check, host-command attribution, schema refusal, no admin socket and daemon polling. Numeric exit categories and P1-to-P3 bootstrap handoff remain open | P1-03 sections 11, 16, 17, 22 |
+| SG-05 | Supported encrypted volumes, encrypted backup/restore evidence and key-loss/recovery remain open. ADR-076 fixes the root-only external pepper file; full restore testing (AB-22) is P5 | At-rest storage and operations |
 | SG-01 | Offline expiry, revocation, cached authority, clocks, rotation overlap | Control, netmap, relay, lifecycle |
 | SG-14 | Directed ACL visibility versus reciprocal WireGuard peer configuration | Netmap and policy compilation |
 | SG-03 | Message, queue, connection, probe, timing, rate-limit budgets | All [protocol documents](../PROTOCOL/00-CONTROL-PROTOCOL.md) |

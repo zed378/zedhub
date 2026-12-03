@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: Admin CLI, address allocation and control transport (P1-03, P1-04, P1-06)
+
+- Owner decisions ADR-075 to ADR-087. Generated protocol code is committed and built with pinned local generators.
+- Host admin CLI, IP allocation and the bounded TLS 1.3 control transport; all three cards in REVIEW.
+
+Evidence: [round 17 record](records/2026-12-03-P1-round17-admin-ipam-control-transport.md).
+
 ## 2026-12-03: ADR-071 to ADR-074; bootstrap state and pre-auth key form
 
 - Migration 2 adds the one-time `installation` state; `internal/preauthkey` implements the ADR-072 key form.

@@ -1637,3 +1637,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Generating at build time; committing output of remote plugins.
 
 **Consequences**: Builds work offline from a tag. A generator version change regenerates the code in the same commit.
+
+## ADR-087 — Audit events keep the id of a deleted network (amends ADR-061)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-03, P1-04 (PG-12, PG-16, ADR-078) |
+| Decision maker | Product owner |
+
+**Context**: ADR-061 made `audit_events.network_id` a foreign key to `networks` with delete restriction. Every network has at least its creation audit event, so an empty network could never be deleted.
+
+**Decision**: Migration 3 rebuilds `audit_events` without that foreign key. Columns, checks, rows and indexes are unchanged. An audit event keeps the `network_id` of a network that no longer exists.
+
+**Alternatives considered**: Keeping the foreign key and removing network deletion from P1; soft deletion of networks.
+
+**Consequences**: Readers of the audit log must not assume that the network still exists. ADR-078 still forbids deleting a network with node history.

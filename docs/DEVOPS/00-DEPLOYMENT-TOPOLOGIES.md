@@ -52,6 +52,25 @@ through UPnP-IGD, NAT-PMP or PCP are optional traversal attempts, not enrollment
 prerequisites. A failed secure path must never produce a plaintext fallback.
 TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. ADR-050 specifies direct TLS 1.3 and explicit HTTP CONNECT with end-to-end identity validation and no TLS-inspection trust; proxy configuration format and authentication details remain PG-11. gRPC through Cloudflare Tunnel requires verification under PG-07.
 
+## Origin mTLS certificates (ADR-084)
+
+The operator's private CA issues both the controller origin certificate and
+the dedicated `cloudflared` client certificate. Keep the CA signing key outside
+both service hosts. For certificate rotation, issue replacements from the
+operator CA, install the new CA trust material where needed before switching
+certificates, replace the controller origin certificate and reload the
+controller, then replace the `cloudflared` client certificate and reload
+`cloudflared`. Verify the tunnel's mutual-TLS connection and confirm the origin
+listener remains private; remove superseded certificates and trust material
+after the new connection is verified. No certificate lifetime is prescribed
+here.
+
+The controller uses `CF-Connecting-IP` only on a connection authenticated with
+the dedicated `cloudflared` client certificate. On every other path it ignores
+that header. The origin listener is not publicly exposed (ADR-084). Deployment
+checks must verify the mandatory tunnel path and header overwrite condition
+before enabling per-source admission limits (SG-17).
+
 ## Reference deployment (ADR-021)
 
 The owner's chosen deployment splits the two reachable components:
@@ -120,7 +139,7 @@ Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/1
 | Separation | Controller and relay observe ciphertext only for user traffic |
 | Persistence | Restart and isolated restore checks preserve membership and policy |
 | Recovery | [Runbooks](03-RUNBOOKS.md) exercised against the selected topology |
-| Port allocation | PG-07: listener ports and endpoint plan are specified by ADR-039; ADR-049 settles origin mTLS, listener restriction and the guarded client-address-header rule; ADR-050 settles direct TLS/explicit CONNECT and rejection of TLS inspection. Certificate issuance/rotation, exact header verification, proxy configuration format/authentication, gRPC-through-Tunnel verification, and firewall/certificate tables remain open |
+| Port allocation | PG-07: listener ports and endpoint plan are specified by ADR-039; ADR-084 settles private-CA origin/client certificate issuance, certificate rotation steps, the `CF-Connecting-IP` condition, and the private origin listener; ADR-050/081 settle direct TLS and proxy behavior. Mandatory-tunnel/header verification, proxy configuration-file format, gRPC-through-Tunnel verification (required at P1 exit by ADR-085), and firewall tables remain open |
 | HA design | PG-20: controller ownership and failover semantics remain unspecified |
 
 No Kubernetes operator, hosted offering, L2 bridge or other VPN protocol

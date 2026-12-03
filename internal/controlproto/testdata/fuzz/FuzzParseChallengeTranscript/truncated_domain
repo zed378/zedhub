@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("zedhub.control.v1/machine-challenge/v1")

@@ -3,25 +3,29 @@ package admin
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/zed378/zedhub/internal/cli"
+	"github.com/zed378/zedhub/internal/controller/challenge"
 	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
+	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/diag"
+	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
 const (
@@ -111,7 +115,7 @@ func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -151,6 +155,7 @@ func exitCodeForError(err error) int {
 		return ExitSchema
 	case errors.Is(err, store.ErrAlreadyBootstrapped),
 		errors.Is(err, store.ErrConflict),
+		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
 		errors.Is(err, store.ErrPoolExhausted):
 		return ExitConflict
@@ -159,6 +164,7 @@ func exitCodeForError(err error) int {
 	case errors.Is(err, cli.ErrInvalidFlag),
 		errors.Is(err, store.ErrInvalidInput),
 		errors.Is(err, store.ErrApprovalUnsupported),
+		errors.Is(err, preauthkey.ErrInvalid),
 		errors.Is(err, ipam.ErrInvalidIPv4Prefix),
 		errors.Is(err, ipam.ErrInvalidIPv6Prefix):
 		return ExitUsage
@@ -181,13 +187,17 @@ func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return runAdminBootstrap(ctx, args[1:], stdout, opts)
 	case "network":
 		return runAdminNetwork(ctx, args[1:], stdout, opts)
+	case "preauth-key":
+		return runAdminPreAuthKey(ctx, args[1:], stdout, opts)
+	case "node":
+		return runAdminNode(ctx, args[1:], stdout, opts)
 	default:
 		return fmt.Errorf("%w: unknown admin subcommand", cli.ErrInvalidFlag)
 	}
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -195,6 +205,15 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  network get           Inspect a network (alias: inspect)")
 	_, _ = fmt.Fprintln(w, "  network update        Update network settings")
 	_, _ = fmt.Fprintln(w, "  network delete        Delete an empty network")
+	_, _ = fmt.Fprintln(w, "  preauth-key create    Issue a one-shot or reusable pre-auth key (<= 24h)")
+	_, _ = fmt.Fprintln(w, "  preauth-key list      List pre-auth key metadata")
+	_, _ = fmt.Fprintln(w, "  preauth-key revoke    Revoke an active pre-auth key")
+	_, _ = fmt.Fprintln(w, "  node list             List nodes in a network")
+	_, _ = fmt.Fprintln(w, "  node get              Inspect a node (alias: inspect)")
+	_, _ = fmt.Fprintln(w, "  node rename           Rename a non-removed node")
+	_, _ = fmt.Fprintln(w, "  node disable          Disable a node")
+	_, _ = fmt.Fprintln(w, "  node enable           Enable a disabled node with an unexpired key")
+	_, _ = fmt.Fprintln(w, "  node remove           Permanently tombstone and remove a node")
 }
 
 func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
@@ -653,18 +672,29 @@ func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts
 }
 
 // runServe validates host permissions, pepper custody (ADR-076), applies forward SQLite
-// migrations (ADR-080), and starts the TLS 1.3 HTTP boundary (healthz + denied /api/v1/*).
+// migrations (ADR-080), and starts the TLS 1.3 HTTP/2 controller transport boundary
+// (gRPC challenge handler when configured, fail-closed NetmapStreamer nil seam, /healthz,
+// and denied /api/v1/*).
 func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	if err := opts.HostGuard.CheckAdminPrivilege(); err != nil {
 		return err
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr string
+	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID string
+	var originClientCA, allowedCIDRsCSV, sourceAttrStr string
+	var originMTLS, mandatoryTunnel, cloudflareOverwritesIP bool
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Path to 32-byte root-only pepper file (required)")
 	fs.StringVar(&tlsCertPath, "tls-cert", "", "Path to controller TLS server certificate (required)")
 	fs.StringVar(&tlsKeyPath, "tls-key", "", "Path to controller TLS server private key (required)")
 	fs.StringVar(&listenAddr, "listen", DefaultListenAddr, "HTTPS origin listen address")
+	fs.StringVar(&controllerID, "controller-id", "", "Canonical controller host identifier for ADR-054 challenge transcripts")
+	fs.BoolVar(&originMTLS, "origin-mtls", false, "Require client certificate verification on origin listener (ADR-049)")
+	fs.StringVar(&originClientCA, "origin-client-ca", "", "PEM CA pool for origin mTLS client certificates")
+	fs.StringVar(&allowedCIDRsCSV, "allowed-tunnel-cidr", "", "Comma-separated allowed tunnel client CIDRs (ADR-049)")
+	fs.BoolVar(&mandatoryTunnel, "mandatory-tunnel", false, "Enforce tunnel-only origin deployment posture (ADR-084)")
+	fs.BoolVar(&cloudflareOverwritesIP, "cloudflare-overwrites-ip", false, "Acknowledge Cloudflare Tunnel overwrites source TCP IP (ADR-084)")
+	fs.StringVar(&sourceAttrStr, "source-attribution", "none", "Pre-auth IP attribution mode: none|direct-tcp (ADR-060)")
 	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
 		return err
 	}
@@ -675,10 +705,47 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return fmt.Errorf("%w: tls-cert and tls-key are required (plaintext HTTP fallback is forbidden)", store.ErrInvalidInput)
 	}
 
+	var srcAttr transport.SourceAttributionMode
+	switch strings.ToLower(strings.TrimSpace(sourceAttrStr)) {
+	case "", "none":
+		srcAttr = transport.SourceAttributionNone
+	case "direct-tcp":
+		srcAttr = transport.SourceAttributionDirectTCP
+	default:
+		return fmt.Errorf("%w: invalid --source-attribution mode", store.ErrInvalidInput)
+	}
+
+	var allowedCIDRs []netip.Prefix
+	if strings.TrimSpace(allowedCIDRsCSV) != "" {
+		for _, raw := range strings.Split(allowedCIDRsCSV, ",") {
+			p, err := netip.ParsePrefix(strings.TrimSpace(raw))
+			if err != nil {
+				return fmt.Errorf("%w: invalid --allowed-tunnel-cidr entry", store.ErrInvalidInput)
+			}
+			allowedCIDRs = append(allowedCIDRs, p)
+		}
+	}
+
+	var originCAPool *x509.CertPool
+	if originMTLS {
+		if strings.TrimSpace(originClientCA) == "" {
+			return fmt.Errorf("%w: --origin-client-ca is required with --origin-mtls", store.ErrInvalidInput)
+		}
+		caPEM, err := os.ReadFile(filepath.Clean(originClientCA))
+		if err != nil {
+			return fmt.Errorf("read origin client CA: %w", store.ErrInvalidInput)
+		}
+		originCAPool = x509.NewCertPool()
+		if !originCAPool.AppendCertsFromPEM(caPEM) {
+			return fmt.Errorf("%w: invalid --origin-client-ca PEM", store.ErrInvalidInput)
+		}
+	}
+
 	if err := opts.HostGuard.PrepareDaemonDB(dbPath); err != nil {
 		return err
 	}
-	if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+	pep, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath))
+	if err != nil {
 		return err
 	}
 	cert, err := tls.LoadX509KeyPair(tlsCertPath, tlsKeyPath)
@@ -697,25 +764,49 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return err
 	}
 
-	tlsCfg := &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{cert},
+	var challengeHandler transport.ChallengeHandler
+	if strings.TrimSpace(controllerID) != "" {
+		h, hErr := challenge.NewHandler(challenge.HandlerConfig{
+			ControllerID: strings.TrimSpace(controllerID),
+			Repo:         s,
+			Pepper:       pep,
+			MonoNow:      time.Now,
+			WallNow:      opts.Now,
+			AllocateIPs:  ipam.AllocateLowestFree,
+		})
+		if hErr != nil {
+			return fmt.Errorf("%w: %v", store.ErrInvalidInput, hErr)
+		}
+		challengeHandler = h
 	}
-	ln, err := tls.Listen("tcp", listenAddr, tlsCfg)
+
+	srv, err := transport.NewServer(transport.ServerConfig{
+		Certificates:           []tls.Certificate{cert},
+		OriginMTLS:             originMTLS,
+		OriginClientCAs:        originCAPool,
+		AllowedTunnelCIDRs:     allowedCIDRs,
+		MandatoryTunnelPath:    mandatoryTunnel,
+		CloudflareOverwritesIP: cloudflareOverwritesIP,
+		SourceAttribution:      srcAttr,
+		ChallengeHandler:       challengeHandler,
+		// NetmapStreamer stays nil (P1-08 fail-closed seam).
+		NetmapStreamer: nil,
+		RESTHandler:    httpapi.NewHandler(),
+		HealthCheck:    s.Ping,
+	})
+	if err != nil {
+		return fmt.Errorf("build controller transport: %w", store.ErrInvalidInput)
+	}
+
+	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen TLS: %w", store.ErrStorage)
-	}
-	srv := &http.Server{
-		Handler:           httpapi.NewHandler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		TLSConfig:         tlsCfg,
-		BaseContext:       func(_ net.Listener) context.Context { return ctx },
 	}
 	_, _ = fmt.Fprintf(stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- srv.Serve(ln)
+		errCh <- srv.Serve(ctx, ln)
 	}()
 
 	select {
@@ -723,15 +814,15 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutCtx)
-		if srvErr := <-errCh; srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
+		if srvErr := <-errCh; srvErr != nil {
 			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
 		}
 		return nil
 	case srvErr := <-errCh:
-		if errors.Is(srvErr, http.ErrServerClosed) {
-			return nil
+		if srvErr != nil {
+			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
 		}
-		return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
+		return nil
 	}
 }
 

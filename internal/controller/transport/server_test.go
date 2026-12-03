@@ -358,3 +358,43 @@ func FuzzParseCFConnectingIP(f *testing.F) {
 		}
 	})
 }
+
+// Shutdown may run before, during or after Serve starts. The race detector run
+// covers the unsynchronized lifecycle fields; the timeout covers a Serve that
+// misses an early Shutdown.
+func TestServerShutdownRacingServe(t *testing.T) {
+	_, serverCert, _ := generateTestPKI(t, "controller.test")
+	for i := range 50 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, err := NewServer(ServerConfig{Certificates: []tls.Certificate{serverCert}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		serve := func() { done <- srv.Serve(context.Background(), ln) }
+		shutdown := func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = srv.Shutdown(ctx)
+		}
+		if i%2 == 0 {
+			go serve()
+			shutdown()
+		} else {
+			shutdown()
+			go serve()
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("iteration %d: Serve returned %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("iteration %d: Serve did not return after Shutdown", i)
+		}
+		_ = ln.Close()
+	}
+}

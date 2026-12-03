@@ -226,6 +226,12 @@ func (c *Client) DialAndRunOnce(ctx context.Context) error {
 	if err := stream.Send(&controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: subReq},
 	}); err != nil {
+		if errors.Is(err, io.EOF) {
+			if _, recvErr := stream.Recv(); recvErr != nil && !errors.Is(recvErr, io.EOF) {
+				cancelStream()
+				return recvErr
+			}
+		}
 		cancelStream()
 		return fmt.Errorf("send netmap request: %w", err)
 	}

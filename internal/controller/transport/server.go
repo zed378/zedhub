@@ -51,10 +51,17 @@ type Server struct {
 	grpcServer *grpc.Server
 	httpServer *http.Server
 
-	hsMu        sync.Mutex
-	hsReleases  map[net.Conn]func()
-	serveCancel context.CancelFunc
-	wg          sync.WaitGroup
+	hsMu       sync.Mutex
+	hsReleases map[net.Conn]func()
+
+	// Serve and Shutdown run on different goroutines and may start in either
+	// order: stopCtx exists from construction, and lifeMu orders wg.Add before
+	// the Wait in Shutdown.
+	stopCtx context.Context
+	stop    context.CancelFunc
+	lifeMu  sync.Mutex
+	stopped bool
+	wg      sync.WaitGroup
 }
 
 // NewServer builds a fail-closed TLS 1.3 + HTTP/2 controller transport server.
@@ -122,6 +129,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		grpcServer: grpcSrv,
 		hsReleases: make(map[net.Conn]func()),
 	}
+	s.stopCtx, s.stop = context.WithCancel(context.Background())
 
 	protos := new(http.Protocols)
 	protos.SetHTTP2(true)
@@ -140,7 +148,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 // Serve accepts TLS 1.3 HTTP/2 connections on ln until ctx is canceled or ln closes.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	serveCtx, cancel := context.WithCancel(ctx)
-	s.serveCancel = cancel
+	defer cancel()
+	defer context.AfterFunc(s.stopCtx, cancel)()
 
 	s.httpServer.BaseContext = func(net.Listener) context.Context {
 		return serveCtx
@@ -150,7 +159,13 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		inner:  ln,
 		server: s,
 	}
+	s.lifeMu.Lock()
+	if s.stopped {
+		s.lifeMu.Unlock()
+		return admitLn.Close()
+	}
 	s.wg.Add(1)
+	s.lifeMu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		<-serveCtx.Done()
@@ -169,9 +184,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // Shutdown gracefully stops accepting connections, revokes active streams, and
 // joins server goroutines within ctx.
 func (s *Server) Shutdown(ctx context.Context) error {
-	if s.serveCancel != nil {
-		s.serveCancel()
-	}
+	s.lifeMu.Lock()
+	s.stopped = true
+	s.lifeMu.Unlock()
+	s.stop()
 	s.registry.RevokeAll()
 	err := s.httpServer.Shutdown(ctx)
 	s.grpcServer.Stop()

@@ -146,11 +146,15 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 			return err
 		}
 
+		var discoArg any
+		if params.DiscoPubKey != nil {
+			discoArg = params.DiscoPubKey[:]
+		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
-			 VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
-			keyID[:], params.NetworkID[:], nodeID[:], params.NodePubKey[:], params.NowUnix, keyExpiresAt,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+			keyID[:], params.NetworkID[:], nodeID[:], params.NodePubKey[:], discoArg, params.NowUnix, keyExpiresAt,
 		); err != nil {
 			return err
 		}
@@ -212,12 +216,13 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 					UpdatedAt:     params.NowUnix,
 				},
 				ActiveKey: store.NodePublicKey{
-					KeyID:      keyID,
-					NetworkID:  params.NetworkID,
-					NodeID:     nodeID,
-					NodePubKey: params.NodePubKey,
-					CreatedAt:  params.NowUnix,
-					ExpiresAt:  keyExpiresAt,
+					KeyID:       keyID,
+					NetworkID:   params.NetworkID,
+					NodeID:      nodeID,
+					NodePubKey:  params.NodePubKey,
+					DiscoPubKey: params.DiscoPubKey,
+					CreatedAt:   params.NowUnix,
+					ExpiresAt:   keyExpiresAt,
 				},
 				Allocation: store.AddressAllocation{
 					AllocationID: allocID,
@@ -468,6 +473,44 @@ func (s *Store) ListNodes(ctx context.Context, networkID store.ID, req store.Pag
 		return nil, err
 	}
 	return &store.Page[store.NodeRecord]{Items: items, NextCursor: nextCursor}, nil
+}
+
+func (s *Store) RenameNode(ctx context.Context, params store.RenameNodeParams) (*store.NodeRecord, error) {
+	if params.NetworkID.IsZero() || params.NodeID.IsZero() || params.Name == "" {
+		return nil, fmt.Errorf("%w: invalid node rename parameters", store.ErrInvalidInput)
+	}
+	if err := params.Audit.Validate(); err != nil {
+		return nil, err
+	}
+
+	var out *store.NodeRecord
+	err := s.withWriteTx(ctx, "rename node", func(tx *sql.Tx) error {
+		rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		if rec.Node.State == store.NodeStateRemoved {
+			return store.ErrInvalidTransition
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE nodes SET name = ?, updated_at = ? WHERE network_id = ? AND node_id = ?`,
+			params.Name, params.NowUnix, params.NetworkID[:], params.NodeID[:],
+		); err != nil {
+			return err
+		}
+		netID := params.NetworkID
+		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+			return err
+		}
+		updated, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		out = updated
+		return nil
+	})
+	return out, err
 }
 
 func (s *Store) TransitionNodeState(ctx context.Context, params store.TransitionNodeStateParams) (*store.NodeRecord, error) {

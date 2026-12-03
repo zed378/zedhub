@@ -311,6 +311,7 @@ type EnrollNodeParams struct {
 	ClientOpID     []byte
 	MachinePubKey  [32]byte
 	NodePubKey     [32]byte
+	DiscoPubKey    *[32]byte
 	NodeName       string
 	PresentedToken []byte
 	Pepper         [32]byte
@@ -335,6 +336,15 @@ type TransitionNodeStateParams struct {
 	NetworkID ID
 	NodeID    ID
 	ToState   NodeState
+	NowUnix   int64
+	Audit     AuditInput
+}
+
+// RenameNodeParams defines inputs for an atomic network-scoped node rename with audit.
+type RenameNodeParams struct {
+	NetworkID ID
+	NodeID    ID
+	Name      string
 	NowUnix   int64
 	Audit     AuditInput
 }

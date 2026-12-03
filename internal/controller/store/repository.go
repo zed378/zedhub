@@ -31,6 +31,7 @@ type Repository interface {
 	GetNode(ctx context.Context, networkID, nodeID ID) (*NodeRecord, error)
 	GetNodeByMachinePubKey(ctx context.Context, machinePubKey [32]byte) (*NodeRecord, error)
 	ListNodes(ctx context.Context, networkID ID, req PageRequest) (*Page[NodeRecord], error)
+	RenameNode(ctx context.Context, params RenameNodeParams) (*NodeRecord, error)
 	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
 
 	// Echo grants (ADR-029, ADR-043, ADR-062)

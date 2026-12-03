@@ -2,7 +2,7 @@
 
 A compact status board for every task card. **Start here** to see what is in scope now. Update it in the same commit as the work it reflects (global Definition of Done in [`00-TASK-CONVENTIONS.md`](00-TASK-CONVENTIONS.md)). Sizes are relative estimates (S, M, L); P3 to P5 cards get sizes when their phase starts.
 
-> State on 2026-12-03: P0-01 to P0-05 and P0-09 DONE (recorded `make` runs on the Linux lab VM, ADR-025; P0-09 closes as the release-integrity skeleton with SG-09 and PG-06 moved to release work, ADR-063). P0-06 and P0-07 in REVIEW pending the last lab items from the P0-10 review (member-to-member raw UDP, symmetric filtering and two-layer CGNAT assertions, missing-tool negative). P0-08 BLOCKED (CI deferred, ADR-025, ADR-063). P0-10 WIP: owner gate decisions recorded in ADR-063 to ADR-065. Latest evidence: commits d74a0be and d2e7027. The active phase is **P0 — Foundation**. Later phases may not start until the previous phase's exit review card is DONE.
+> State on 2026-12-03: **Phase 0 exit accepted by the owner** (ADR-063 to ADR-065). P0-01 to P0-07, P0-09 and P0-10 DONE with recorded local and shared-VM evidence (latest lab evidence at 868c528). P0-08 BLOCKED (CI deferred, ADR-025, ADR-063). SG-09 and PG-06 carry to the release work. The active phase is **P1 — Core overlay**: each card starts test-first from its specification in `MEMORY/specs/`.
 
 > Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-034. P0 exit evidence is recorded local/VM runs, not CI (ADR-025); do not claim CI results.
 
@@ -29,11 +29,11 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P0-03 | Secret hygiene and safe diagnostic harness | M | P0-02 | — | DONE |
 | P0-04 | Protobuf generation and compatibility checks | M | P0-02 | — | DONE |
 | P0-05 | Cross-platform build matrix | M | P0-01, P0-02 | — | DONE |
-| P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | PG-24 decided (ADR-047); DoD check at P0-10 | REVIEW |
-| P0-07 | Raw UDP proof and lab evidence | M | P0-06 | PG-24 decided (ADR-047); DoD check at P0-10 | REVIEW |
+| P0-06 | NAT lab topology and lifecycle | L | P0-02, P0-03 | — | DONE |
+| P0-07 | Raw UDP proof and lab evidence | M | P0-06 | — | DONE |
 | P0-08 | CI checks and required lab execution | M | P0-02, P0-03, P0-04, P0-05, P0-07 | Deferred by owner (ADR-025, ADR-063) | BLOCKED |
 | P0-09 | Release signing and reproducibility skeleton | M | P0-03, P0-05 | SG-09 and PG-06 moved to release work (ADR-063) | DONE |
-| P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | A18 lab items (P0-06.2, P0-06.5, P0-07.1), summary record | WIP |
+| P0-10 | Foundation exit review | S | P0-01 to P0-09 (P0-08 deferred, ADR-025) | — | DONE |
 
 ## P1 — Core overlay
 

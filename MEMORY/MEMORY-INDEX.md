@@ -8,6 +8,11 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-03 | P0-06, P0-07 | [Lab evidence at 868c528](records/2026-12-03-P0-06-P0-07-lab-evidence-868c528.md) | Member-to-member raw UDP through two NATs, 34 calibration assertions, missing-tool negatives; no CI result |
+| 2026-12-03 | P0-10 | [P0 phase summary](records/2026-12-03-P0-phase-summary.md) | Phase 0 exit accepted 2026-12-03; P0-01..P0-10 evidence, ADR-063..065, deferred release work |
+| 2026-12-02 | P0 evidence | [P0 evidence at d74a0be](records/2026-12-02-P0-evidence-d74a0be.md) | Go 1.27.4 recorded local checks, lab interruption evidence and d2e7027 SBOM addendum; no CI result |
+| 2026-12-02 | P0 exit evidence | [P0 exit evidence at 8b35bb5](records/2026-12-02-P0-exit-evidence-8b35bb5.md) | Recorded clean-source local and shared-VM checks, including build and earlier NAT-lab evidence; no CI result |
+| 2026-12-02 | P0-02 to P0-07 | [Lab-host evidence](records/2026-12-02-P0-02-to-P0-07-lab-host-evidence.md) | Shared-VM calibration, harness and rename evidence; review-era profile limitations remain recorded |
 | 2026-12-02 | P0-05 | [Cross-platform build matrix](records/2026-12-02-P0-05-build-matrix.md) | ADR-033 applied (`amd64`/`arm64` defaults for Windows/macOS); 28-target PowerShell loop and Linux VM `make build-all` (`zed-research`, `d8a886a`) exited 0; compilation evidence only |
 | 2026-12-02 | DOC (owner answers) | [Owner answers to Q-01 to Q-13](records/2026-12-02-DOC-owner-answers.md) | Answers recorded; ADR-004/018 Accepted; ADR-021 to ADR-026 added; P5-01/02 dropped; SG-17 opened; no code |
 | 2026-12-02 | P0-04 | [Protobuf generation and compatibility checks](records/2026-12-02-P0-04-protobuf-checks.md) | 22-section spec, `buf.yaml`, `buf.gen.yaml`, `control.proto` placeholder, and `proto-check` scripts created; `buf` execution pending `.tools/bin` install |

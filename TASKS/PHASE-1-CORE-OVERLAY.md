@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Specified — baseline dated 2026-12-02; no implementation is complete.
+**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 are in `MEMORY/specs/`; no P1 card is implemented yet.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 

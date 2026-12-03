@@ -1,6 +1,6 @@
 # 00 — Phase 0: Foundation
 
-**Status:** Specified — baseline dated 2026-12-02; no implementation is complete.
+**Status:** Phase 0 exit accepted 2026-12-03. P0-01 to P0-07, P0-09 and P0-10 DONE; P0-08 deferred (ADR-025, ADR-063).
 
 This phase establishes the repository, pinned Go toolchain, local checks, CI, contract tooling, cross-platform build skeletons, release-signing skeleton, and Linux NAT lab. These cards describe future work; they do not report implemented capabilities. The lab must prove raw UDP connectivity before overlay implementation begins.
 
@@ -130,7 +130,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW — lab runs on the shared owner VM (ADR-027 amendment); PG-24 details decided (ADR-047); interruption cleanup passes for all three stages at d74a0be; DoD check at P0-10 |
+| **Status** | DONE — shared owner VM evidence accepted (ADR-063); 34 calibration assertions, missing-tool negatives and interruption cleanup at 868c528 |
 | **Size** | L (estimate) |
 | **Depends on** | P0-02, P0-03 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT traversal](../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md) |
@@ -149,7 +149,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | REVIEW — raw UDP proof and 16 calibration assertions pass on the lab VM (PG-24 decided, ADR-047); DoD check at P0-10 |
+| **Status** | DONE — member-to-member raw UDP through two NAT profiles at 868c528 (ADR-063) |
 | **Size** | M (estimate) |
 | **Depends on** | P0-06 |
 | **References** | [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [Performance method](../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md) |
@@ -206,7 +206,7 @@ P1 must not begin before every P0 card and the exit evidence are accepted. Neith
 
 | | |
 |---|---|
-| **Status** | WIP — owner gate decisions recorded (ADR-063 to ADR-065); waits on the A18 lab items and the Phase 0 summary record |
+| **Status** | DONE — owner accepted the Phase 0 exit on 2026-12-03 (ADR-063 to ADR-065; P0 phase summary record) |
 | **Size** | S (estimate) |
 | **Depends on** | P0-01 through P0-09 |
 | **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md) |

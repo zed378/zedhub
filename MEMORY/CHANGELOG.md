@@ -4,6 +4,17 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: Phase 0 exit accepted; Phase 1 active
+
+- The owner accepted the Phase 0 exit (ADR-063). Evidence from the shared VM counts for the exit. CI stays deferred. P0-09 closes as the release-integrity skeleton; SG-09 and PG-06 move to the release work.
+- ADR-064: releases are signed by a dedicated GitHub account. ADR-065: the issue tracker is GitHub Issues.
+- ADR-054 to ADR-062 settle the P1 contracts: the challenge transcript bytes, the nftables layout and `may_initiate_echo`, the echo state bounds, restart from a fresh snapshot only, the HMAC-protected state, socket creation, the admission budgets, and the SQLite schema with `echo_grants` and canonical UUID text. They are applied to the documents and to the P1 specifications.
+- The SBOM is now derived from the shipped binaries. The NAT lab exchanges raw UDP between members through two different NATs, with 34 calibration assertions.
+
+Evidence:
+- [P0-06/P0-07 lab evidence at 868c528](records/2026-12-03-P0-06-P0-07-lab-evidence-868c528.md)
+- [P0 phase summary](records/2026-12-03-P0-phase-summary.md)
+
 ## 2026-12-02: Go 1.27.4, sigstore-go verification, lab interruption cleanup
 
 - ADR-053: Go 1.27.4. golangci-lint, staticcheck, gosec and govulncheck move to builds that work with Go 1.27; the old govulncheck v1.1.4 panicked.

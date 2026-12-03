@@ -1,0 +1,9 @@
+//go:build !linux
+
+package control
+
+// LoadProxyConfig returns an explicit unsupported-platform error on non-Linux
+// builds until platform-protected proxy configuration custody is defined (PG-15).
+func LoadProxyConfig(string, string) (*ProxyConfig, error) {
+	return nil, ErrUnsupportedProxyConfig
+}

@@ -1,0 +1,699 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+// ErrQueueOverflow indicates a slow subscriber exceeded ADR-046 queue bounds (AB-05).
+var ErrQueueOverflow = errors.New("subscriber outbound queue overflow")
+
+// ProofAdmissionGate is invoked by the P1-07 challenge handler after atomically
+// consuming a pending attempt and before running Ed25519 verification (ADR-060).
+type ProofAdmissionGate func(machinePubKey [controlproto.Ed25519PublicKeySize]byte) (release func(), err error)
+
+// IssueChallengeInput carries validated challenge-request fields and optional
+// ADR-049/ADR-084 trusted source metadata.
+type IssueChallengeInput struct {
+	StreamID        uint64
+	SelectedVersion controlproto.ProtocolVersion
+	Request         *controlv1.IssueMachineChallengeRequest
+	TrustedSource   netip.Addr
+	HasSource       bool
+}
+
+// VerifyProofInput carries a validated AUTHENTICATE proof submission bound to one stream.
+type VerifyProofInput struct {
+	StreamID        uint64
+	SelectedVersion controlproto.ProtocolVersion
+	Proof           *controlv1.ProveMachineChallengeRequest
+}
+
+// VerifyEnrollInput carries a validated ENROLL submission bound to one stream.
+type VerifyEnrollInput struct {
+	StreamID        uint64
+	SelectedVersion controlproto.ProtocolVersion
+	Enroll          *controlv1.EnrollRequest
+}
+
+// AuthenticatedSession identifies a stream-scoped session promoted after P1-07 proof (ADR-048, ADR-067).
+type AuthenticatedSession struct {
+	StreamID        uint64
+	AttemptID       [controlproto.AttemptIDSize]byte
+	MachinePubKey   [controlproto.Ed25519PublicKeySize]byte
+	NetworkID       string
+	NodeID          string
+	SelectedVersion controlproto.ProtocolVersion
+}
+
+// EnrollAuthResult holds the committed public identity returned on ENROLL (ADR-032, ADR-067).
+type EnrollAuthResult struct {
+	Session *AuthenticatedSession
+	Self    *controlv1.SelfNode
+}
+
+// ChallengeHandler is the P1-07 / P1-05 seam. Connect fails closed if nil.
+type ChallengeHandler interface {
+	IssueChallenge(ctx context.Context, in IssueChallengeInput) (*controlv1.MachineChallenge, error)
+	VerifyAndConsumeProof(ctx context.Context, in VerifyProofInput, admit ProofAdmissionGate) (*AuthenticatedSession, error)
+	VerifyAndEnroll(ctx context.Context, in VerifyEnrollInput, admit ProofAdmissionGate) (*EnrollAuthResult, error)
+}
+
+// NetmapStreamer is the P1-08 seam. Connect fails closed if nil.
+type NetmapStreamer interface {
+	StreamNetmap(ctx context.Context, session *AuthenticatedSession, req *controlv1.SubscribeNetmapRequest, sender *SubscriberSender) error
+}
+
+// StreamRegistry bounds total active Connect streams (250) and per-node active
+// netmap streams (1), and supports immediate node stream revocation (ADR-046, ADR-048).
+type StreamRegistry struct {
+	mu         sync.Mutex
+	maxStreams int
+	active     int
+	byNode     map[string]activeNodeStream
+	admission  *AdmissionController
+}
+
+type activeNodeStream struct {
+	streamID uint64
+	cancel   context.CancelFunc
+}
+
+// NewStreamRegistry creates a StreamRegistry bounded by maxStreams (defaults to 250).
+func NewStreamRegistry(maxStreams int, admission *AdmissionController) *StreamRegistry {
+	if maxStreams <= 0 {
+		maxStreams = controlproto.MaxControllerStreams
+	}
+	return &StreamRegistry{
+		maxStreams: maxStreams,
+		byNode:     make(map[string]activeNodeStream),
+		admission:  admission,
+	}
+}
+
+func (r *StreamRegistry) acquireStream() (func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active >= r.maxStreams {
+		if r.admission != nil {
+			r.admission.recordStreamRejected()
+		}
+		return nil, ErrAdmissionExhausted
+	}
+	r.active++
+	if r.admission != nil {
+		r.admission.updateStreamGauge(r.active)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			r.active--
+			active := r.active
+			r.mu.Unlock()
+			if r.admission != nil {
+				r.admission.updateStreamGauge(active)
+			}
+		})
+	}, nil
+}
+
+func (r *StreamRegistry) bindNode(nodeID string, streamID uint64, cancel context.CancelFunc) (func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.byNode[nodeID]; exists {
+		if r.admission != nil {
+			r.admission.recordStreamRejected()
+		}
+		return nil, ErrAdmissionExhausted
+	}
+	r.byNode[nodeID] = activeNodeStream{streamID: streamID, cancel: cancel}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			if cur, ok := r.byNode[nodeID]; ok && cur.streamID == streamID {
+				delete(r.byNode, nodeID)
+			}
+			r.mu.Unlock()
+		})
+	}, nil
+}
+
+// RevokeNodeStream immediately cancels any active Connect stream for nodeID (ADR-048, ADR-067).
+func (r *StreamRegistry) RevokeNodeStream(nodeID string) bool {
+	r.mu.Lock()
+	entry, ok := r.byNode[nodeID]
+	if ok {
+		delete(r.byNode, nodeID)
+	}
+	r.mu.Unlock()
+	if ok && entry.cancel != nil {
+		entry.cancel()
+	}
+	return ok
+}
+
+// RevokeAll cancels all bound node streams (used during shutdown).
+func (r *StreamRegistry) RevokeAll() {
+	r.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(r.byNode))
+	for k, v := range r.byNode {
+		cancels = append(cancels, v.cancel)
+		delete(r.byNode, k)
+	}
+	r.mu.Unlock()
+	for _, cancel := range cancels {
+		if cancel != nil {
+			cancel()
+		}
+	}
+}
+
+type queuedEnvelope struct {
+	msg      *controlv1.ControllerMessage
+	wireSize int
+}
+
+type subscriberQueue struct {
+	mu          sync.Mutex
+	cond        *sync.Cond
+	maxEntries  int
+	maxBytes    int
+	entries     []queuedEnvelope
+	queuedBytes int
+	closed      bool
+}
+
+func newSubscriberQueue(maxEntries, maxBytes int) *subscriberQueue {
+	q := &subscriberQueue{
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+	}
+	q.cond = sync.NewCond(&q.mu)
+	return q
+}
+
+func (q *subscriberQueue) Enqueue(env *controlv1.NetmapEnvelope) error {
+	if err := controlproto.ValidateNetmapEnvelope(env); err != nil {
+		return err
+	}
+	msg := &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_Netmap{Netmap: env},
+	}
+	wireSize := proto.Size(msg)
+	if wireSize > controlproto.MaxControlMessageBytes {
+		return controlproto.ErrMessageTooLarge
+	}
+	if env.GetDelta() != nil && wireSize > controlproto.MaxSerializedDeltaBytes {
+		return controlproto.ErrDeltaTooLarge
+	}
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return context.Canceled
+	}
+	if len(q.entries)+1 > q.maxEntries || q.queuedBytes+wireSize > q.maxBytes {
+		// Release queued references immediately on slow-subscriber overflow (ADR-046, AB-05).
+		q.entries = nil
+		q.queuedBytes = 0
+		q.closed = true
+		q.cond.Broadcast()
+		return ErrQueueOverflow
+	}
+	q.entries = append(q.entries, queuedEnvelope{msg: msg, wireSize: wireSize})
+	q.queuedBytes += wireSize
+	q.cond.Signal()
+	return nil
+}
+
+func (q *subscriberQueue) Dequeue(ctx context.Context) (*controlv1.ControllerMessage, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.entries) == 0 && !q.closed && ctx.Err() == nil {
+		q.cond.Wait()
+	}
+	if len(q.entries) == 0 {
+		return nil, false
+	}
+	item := q.entries[0]
+	q.entries[0] = queuedEnvelope{}
+	q.entries = q.entries[1:]
+	if len(q.entries) == 0 {
+		q.entries = nil
+	}
+	q.queuedBytes -= item.wireSize
+	return item.msg, true
+}
+
+func (q *subscriberQueue) Close() {
+	q.mu.Lock()
+	q.entries = nil
+	q.queuedBytes = 0
+	q.closed = true
+	q.cond.Broadcast()
+	q.mu.Unlock()
+}
+
+// SubscriberSender exposes bounded outbound netmap queueing to P1-08 (ADR-046).
+type SubscriberSender struct {
+	queue     *subscriberQueue
+	admission *AdmissionController
+	cancel    context.CancelFunc
+}
+
+// Send queues one validated NetmapEnvelope. Overflow closes the slow stream
+// immediately and releases queued references.
+func (s *SubscriberSender) Send(env *controlv1.NetmapEnvelope) error {
+	err := s.queue.Enqueue(env)
+	if errors.Is(err, ErrQueueOverflow) {
+		if s.admission != nil {
+			s.admission.recordQueueOverflow()
+		}
+		s.cancel()
+		return status.Error(codes.ResourceExhausted, "subscriber queue overflow")
+	}
+	if err != nil {
+		s.cancel()
+		return err
+	}
+	return nil
+}
+
+type controlService struct {
+	controlv1.UnimplementedControlServiceServer
+	admission         *AdmissionController
+	registry          *StreamRegistry
+	challengeHandler  ChallengeHandler
+	netmapStreamer    NetmapStreamer
+	handshakeDeadline time.Duration
+	writeDeadline     time.Duration
+	nextStreamID      atomic.Uint64
+}
+
+type streamRecvResult struct {
+	msg *controlv1.AgentMessage
+	err error
+}
+
+func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+	releaseStream, err := s.registry.acquireStream()
+	if err != nil {
+		return status.Error(codes.ResourceExhausted, "controller stream capacity reached")
+	}
+	defer releaseStream()
+
+	streamID := s.nextStreamID.Add(1)
+	streamCtx, cancelStream := context.WithCancel(stream.Context())
+	defer cancelStream()
+
+	srcAddr, hasSource := sourceFromContext(streamCtx)
+	recvCh := startStreamReader(stream)
+
+	// Non-resetting authentication handshake deadline measured from stream start (ADR-046, ADR-067).
+	hsTimer := time.NewTimer(s.handshakeDeadline)
+	defer hsTimer.Stop()
+
+	recvPreProof := func() (*controlv1.AgentMessage, error) {
+		select {
+		case <-streamCtx.Done():
+			return nil, status.Error(codes.Canceled, "stream closed")
+		case <-hsTimer.C:
+			s.admission.recordHandshakeTimeout()
+			return nil, status.Error(codes.DeadlineExceeded, "authentication handshake deadline exceeded")
+		case res, ok := <-recvCh:
+			if !ok {
+				return nil, status.Error(codes.Canceled, "stream closed")
+			}
+			if res.err != nil {
+				return nil, res.err
+			}
+			return res.msg, nil
+		}
+	}
+
+	// Step 1: Admit and validate VersionHelloRequest BEFORE parsing or challenge (ADR-060, ADR-083).
+	helloMsg, err := s.recvAdmittedHello(streamCtx, recvPreProof, srcAddr, hasSource)
+	if err != nil {
+		return err
+	}
+	selectedVer, err := controlproto.NegotiateVersion(helloMsg.GetHello())
+	if err != nil {
+		return status.Error(codes.FailedPrecondition, "unsupported protocol version")
+	}
+	if err := s.sendWithDeadline(streamCtx, stream, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_Hello{
+			Hello: &controlv1.VersionHelloResponse{
+				SelectedMajor: selectedVer.Major,
+				SelectedMinor: selectedVer.Minor,
+			},
+		},
+	}); err != nil {
+		return err
+	}
+
+	// Step 2: Admit and validate IssueMachineChallengeRequest (ADR-060, ADR-067).
+	chalReq, err := s.recvAdmittedChallengeRequest(streamCtx, recvPreProof, srcAddr, hasSource)
+	if err != nil {
+		return err
+	}
+	if s.challengeHandler == nil {
+		return status.Error(codes.FailedPrecondition, "authentication handler unavailable")
+	}
+	var machinePub [controlproto.Ed25519PublicKeySize]byte
+	copy(machinePub[:], chalReq.GetMachinePublicKey())
+	if err := s.admission.AdmitChallengeIdentity(machinePub); err != nil {
+		return status.Error(codes.ResourceExhausted, "challenge identity rate exhausted")
+	}
+	challenge, err := s.challengeHandler.IssueChallenge(streamCtx, IssueChallengeInput{
+		StreamID:        streamID,
+		SelectedVersion: selectedVer,
+		Request:         chalReq,
+		TrustedSource:   srcAddr,
+		HasSource:       hasSource,
+	})
+	if err != nil {
+		return err
+	}
+	if err := controlproto.ValidateMachineChallenge(challenge); err != nil {
+		return status.Error(codes.Internal, "invalid challenge generated")
+	}
+	if err := s.sendWithDeadline(streamCtx, stream, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_Challenge{Challenge: challenge},
+	}); err != nil {
+		return err
+	}
+
+	// Step 3: Receive Proof or Enroll matching the stream-bound operation (ADR-067).
+	authMsg, err := recvPreProof()
+	if err != nil {
+		return err
+	}
+	if err := controlproto.ValidateAgentMessage(authMsg); err != nil {
+		return status.Error(codes.InvalidArgument, "malformed proof submission")
+	}
+
+	session, postAuthMsg, err := s.authenticateStream(streamCtx, streamID, selectedVer, chalReq, challenge, authMsg)
+	if err != nil {
+		return err
+	}
+	if err := s.sendWithDeadline(streamCtx, stream, postAuthMsg); err != nil {
+		return err
+	}
+
+	// Handshake deadline met; stop timer without cancelling streamCtx.
+	hsTimer.Stop()
+
+	// Step 4: Require P1-08 NetmapStreamer and bind 1 active stream per node (ADR-046).
+	if s.netmapStreamer == nil {
+		return status.Error(codes.FailedPrecondition, "netmap delivery unavailable")
+	}
+	unbindNode, err := s.registry.bindNode(session.NodeID, streamID, cancelStream)
+	if err != nil {
+		return status.Error(codes.ResourceExhausted, "node already has an active stream")
+	}
+	defer unbindNode()
+
+	// Wait for SubscribeNetmapRequest; any second hello or wrong message closes immediately.
+	var netmapReq *controlv1.SubscribeNetmapRequest
+	select {
+	case <-streamCtx.Done():
+		return status.Error(codes.Canceled, "stream closed")
+	case res, ok := <-recvCh:
+		if !ok {
+			return status.Error(codes.Canceled, "stream closed")
+		}
+		if res.err != nil {
+			return res.err
+		}
+		if err := controlproto.ValidateAgentMessage(res.msg); err != nil {
+			return status.Error(codes.InvalidArgument, "malformed netmap subscription")
+		}
+		req := res.msg.GetNetmapRequest()
+		if req == nil {
+			return status.Error(codes.FailedPrecondition, "expected netmap subscription")
+		}
+		netmapReq = req
+	}
+
+	queue := newSubscriberQueue(controlproto.MaxSubscriberQueueEntries, controlproto.MaxSubscriberQueueBytes)
+	defer queue.Close()
+
+	var wg sync.WaitGroup
+	// Watch incoming stream messages so a post-auth second hello or client EOF ends the stream.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-streamCtx.Done():
+				return
+			case _, ok := <-recvCh:
+				if !ok {
+					cancelStream()
+					queue.Close()
+					return
+				}
+				// P1 allows only one SubscribeNetmapRequest; any further message (including a
+				// second hello) ends the stream immediately (ADR-067).
+				cancelStream()
+				queue.Close()
+				return
+			}
+		}
+	}()
+
+	writerErrCh := make(chan error, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			msg, ok := queue.Dequeue(streamCtx)
+			if !ok {
+				writerErrCh <- nil
+				return
+			}
+			if err := s.sendWithDeadline(streamCtx, stream, msg); err != nil {
+				cancelStream()
+				queue.Close()
+				writerErrCh <- err
+				return
+			}
+		}
+	}()
+
+	sender := &SubscriberSender{
+		queue:     queue,
+		admission: s.admission,
+		cancel:    cancelStream,
+	}
+	streamErr := s.netmapStreamer.StreamNetmap(streamCtx, session, netmapReq, sender)
+	cancelStream()
+	queue.Close()
+	wg.Wait()
+
+	if streamErr != nil {
+		return streamErr
+	}
+	select {
+	case wErr := <-writerErrCh:
+		return wErr
+	default:
+		return nil
+	}
+}
+
+func (s *controlService) recvAdmittedHello(ctx context.Context, recv func() (*controlv1.AgentMessage, error), src netip.Addr, hasSrc bool) (*controlv1.AgentMessage, error) {
+	rel, err := s.admission.AdmitHelloChallenge(src, hasSrc)
+	if err != nil {
+		return nil, status.Error(codes.ResourceExhausted, "hello admission exhausted")
+	}
+	defer rel()
+
+	msg, err := recv()
+	if err != nil {
+		return nil, err
+	}
+	if err := controlproto.ValidateAgentMessage(msg); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "malformed hello")
+	}
+	if msg.GetHello() == nil {
+		return nil, status.Error(codes.FailedPrecondition, "expected hello message")
+	}
+	return msg, nil
+}
+
+func (s *controlService) recvAdmittedChallengeRequest(ctx context.Context, recv func() (*controlv1.AgentMessage, error), src netip.Addr, hasSrc bool) (*controlv1.IssueMachineChallengeRequest, error) {
+	rel, err := s.admission.AdmitHelloChallenge(src, hasSrc)
+	if err != nil {
+		return nil, status.Error(codes.ResourceExhausted, "challenge admission exhausted")
+	}
+	defer rel()
+
+	msg, err := recv()
+	if err != nil {
+		return nil, err
+	}
+	if err := controlproto.ValidateAgentMessage(msg); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "malformed challenge request")
+	}
+	req := msg.GetChallengeRequest()
+	if req == nil {
+		return nil, status.Error(codes.FailedPrecondition, "expected challenge request")
+	}
+	return req, nil
+}
+
+func (s *controlService) authenticateStream(
+	ctx context.Context,
+	streamID uint64,
+	selectedVer controlproto.ProtocolVersion,
+	chalReq *controlv1.IssueMachineChallengeRequest,
+	challenge *controlv1.MachineChallenge,
+	authMsg *controlv1.AgentMessage,
+) (*AuthenticatedSession, *controlv1.ControllerMessage, error) {
+	gate := func(key [controlproto.Ed25519PublicKeySize]byte) (func(), error) {
+		rel, err := s.admission.AcquireProofVerification(key)
+		if err != nil {
+			return nil, status.Error(codes.ResourceExhausted, "proof verification budget exhausted")
+		}
+		return rel, nil
+	}
+
+	switch chalReq.GetOperation() {
+	case controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE:
+		proof := authMsg.GetProof()
+		if proof == nil {
+			return nil, nil, status.Error(codes.FailedPrecondition, "expected proof message")
+		}
+		if !proofMatchesChallenge(proof, chalReq, challenge, selectedVer) {
+			return nil, nil, status.Error(codes.PermissionDenied, "proof context mismatch")
+		}
+		session, err := s.challengeHandler.VerifyAndConsumeProof(ctx, VerifyProofInput{
+			StreamID:        streamID,
+			SelectedVersion: selectedVer,
+			Proof:           proof,
+		}, gate)
+		if err != nil {
+			return nil, nil, err
+		}
+		if session == nil || session.StreamID != streamID {
+			return nil, nil, status.Error(codes.PermissionDenied, "invalid session binding")
+		}
+		return session, &controlv1.ControllerMessage{
+			Payload: &controlv1.ControllerMessage_ProofResult{
+				ProofResult: &controlv1.MachineChallengeProofResponse{},
+			},
+		}, nil
+
+	case controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL:
+		enroll := authMsg.GetEnroll()
+		if enroll == nil || enroll.GetProof() == nil {
+			return nil, nil, status.Error(codes.FailedPrecondition, "expected enroll message")
+		}
+		if !proofMatchesChallenge(enroll.GetProof(), chalReq, challenge, selectedVer) {
+			return nil, nil, status.Error(codes.PermissionDenied, "enroll proof context mismatch")
+		}
+		res, err := s.challengeHandler.VerifyAndEnroll(ctx, VerifyEnrollInput{
+			StreamID:        streamID,
+			SelectedVersion: selectedVer,
+			Enroll:          enroll,
+		}, gate)
+		if err != nil {
+			return nil, nil, err
+		}
+		if res == nil || res.Session == nil || res.Self == nil || res.Session.StreamID != streamID {
+			return nil, nil, status.Error(codes.PermissionDenied, "invalid enroll session binding")
+		}
+		return res.Session, &controlv1.ControllerMessage{
+			Payload: &controlv1.ControllerMessage_EnrollResult{
+				EnrollResult: &controlv1.EnrollResponse{Self: res.Self},
+			},
+		}, nil
+
+	default:
+		return nil, nil, status.Error(codes.InvalidArgument, "unsupported operation")
+	}
+}
+
+func proofMatchesChallenge(
+	proof *controlv1.ProveMachineChallengeRequest,
+	chalReq *controlv1.IssueMachineChallengeRequest,
+	challenge *controlv1.MachineChallenge,
+	ver controlproto.ProtocolVersion,
+) bool {
+	if proof == nil || chalReq == nil || challenge == nil {
+		return false
+	}
+	return equalBytes(proof.GetAttemptId(), challenge.GetAttemptId()) &&
+		equalBytes(proof.GetMachinePublicKey(), chalReq.GetMachinePublicKey()) &&
+		proof.GetOperation() == chalReq.GetOperation() &&
+		proof.GetNetworkId() == chalReq.GetNetworkId() &&
+		proof.GetNodeId() == chalReq.GetNodeId() &&
+		proof.GetSelectedMajor() == ver.Major &&
+		proof.GetSelectedMinor() == ver.Minor
+}
+
+func equalBytes(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage], msg *controlv1.ControllerMessage) error {
+	if err := controlproto.ValidateControllerMessage(msg); err != nil {
+		return status.Error(codes.Internal, "invalid outbound control message")
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- stream.Send(msg)
+	}()
+	timer := time.NewTimer(s.writeDeadline)
+	defer timer.Stop()
+	select {
+	case err := <-errCh:
+		return err
+	case <-timer.C:
+		s.admission.recordWriteTimeout()
+		return status.Error(codes.DeadlineExceeded, "stream write deadline exceeded")
+	case <-ctx.Done():
+		return status.Error(codes.Canceled, "stream context canceled")
+	}
+}
+
+func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) <-chan streamRecvResult {
+	ch := make(chan streamRecvResult, 1)
+	go func() {
+		defer close(ch)
+		for {
+			msg, err := stream.Recv()
+			select {
+			case ch <- streamRecvResult{msg: msg, err: err}:
+				if err != nil {
+					return
+				}
+			case <-stream.Context().Done():
+				return
+			}
+		}
+	}()
+	return ch
+}

@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 are in `MEMORY/specs/`; no P1 card is implemented yet.
+**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 are in `MEMORY/specs/`; P1-01 and P1-02 are implemented and in REVIEW.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 
@@ -35,7 +35,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO — storage choice accepted in ADR-004/ADR-024; P0 exit and specification readiness still apply |
+| **Status** | REVIEW — implemented; `make check/test/test-abuse/build-all` passed on the lab VM (2026-12-03 record); `test-lab` passed 2026-12-03 on a tree that includes it |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-01-repository-and-audit.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, ADR-024, ADR-029, ADR-036, ADR-037, ADR-051, ADR-053, ADR-061, ADR-062, [Backlog](BACKLOG.md) Q-04 and Q-11 |
@@ -55,7 +55,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented and verified with `make check/test/test-abuse/build-all` on the lab VM (2026-12-03 record); ADR-069/070 specification updates in; `test-lab` passed 2026-12-03 |
+| **Status** | REVIEW — implemented; full gates, AB-20/AB-21 as root and as `nobody`, fuzzing and `test-lab` passed on the lab VM (2026-12-03 record) |
 | **Size** | M (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-02-node-keys.md), [ADRs](../MEMORY/DECISIONS.md) ADR-006, ADR-038, ADR-053 |
@@ -95,7 +95,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; full gates, root and non-root AB-20/AB-21, fuzzing and test-lab passed on the lab VM (2026-12-03 record) |
+| **Status** | TODO |
 | **Size** | M (estimate) |
 | **Depends on** | P1-01, P1-03 |
 | **References** | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Specification](../MEMORY/specs/P1-04-ip-allocation.md), [ADRs](../MEMORY/DECISIONS.md) ADR-009, ADR-010, ADR-031, ADR-053, ADR-061 |

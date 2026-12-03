@@ -1365,3 +1365,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: A root-only Unix socket to the daemon.
 
 **Consequences**: Netmap propagation of an admin change may lag by up to the poll interval plus delivery. The CLI refuses to run for a non-root caller and on a dirty or newer schema.
+
+## ADR-071 — One-time bootstrap state is an `installation` table added by migration 2
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-03 (PG-01, ADR-035, ADR-061) |
+| Decision maker | Product owner |
+
+**Context**: Bootstrap is one-time, but the nine-table P1 schema of ADR-061 has no place to record it.
+
+**Decision**: Migration 2 adds a single-row `installation` table (installation id, bootstrap time), constrained to at most one row. `admin bootstrap` writes it and its audit event in one immediate transaction. The first migration is not changed.
+
+**Alternatives considered**: Deriving the state from a bootstrap audit event; deriving it from the existence of a network. Both can reopen bootstrap after pruning or deletion.
+
+**Consequences**: The P1 schema has ten tables. Repository conformance and migration tests cover the upgrade from version 1.
+
+## ADR-072 — Pre-auth key wire form is `zhpa_` plus base64url of 32 random bytes, at most 128 bytes
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-05, P1-06 (PG-08, ADR-061) |
+| Decision maker | Product owner |
+
+**Context**: The encoding and byte cap of the pre-auth key in the ENROLL message were open.
+
+**Decision**: A pre-auth key is the ASCII text `zhpa_` followed by the unpadded base64url encoding of 32 random bytes (48 bytes in total). `EnrollRequest.preauth_key` carries those bytes. A value longer than 128 bytes is rejected before any verifier work; a value that does not match the exact form is rejected without normalization.
+
+**Alternatives considered**: 32 raw bytes on the wire; the same text form with a 256-byte cap.
+
+**Consequences**: Secret scanners can match the prefix. A longer format needs a new decision.
+
+## ADR-073 — Linux agent state lives in `/var/lib/zedhub/agent`, owned by root; `zedhubd` runs as root in P1
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-02, P1-10 (SG-06, ADR-038) |
+| Decision maker | Product owner |
+
+**Context**: The default state directory and the service identity were open.
+
+**Decision**: The default directory is `/var/lib/zedhub/agent`, mode `0700`, owned by root, with `0600` key files. `zedhubd` runs as root in P1 because it manages WireGuard and nftables. The path stays configurable by flag.
+
+**Alternatives considered**: A dedicated `zedhub` user with `CAP_NET_ADMIN`; `/etc/zedhub`.
+
+**Consequences**: Privilege reduction of the daemon is not provided in P1.
+
+## ADR-074 — WAL initialization may retry on a busy database (amends ADR-069)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-01 (PG-12, ADR-069) |
+| Decision maker | Product owner |
+
+**Context**: SQLite returns busy at once, without waiting for `busy_timeout`, when connections race to switch a new database to WAL mode.
+
+**Decision**: Only the switch to WAL mode at connection setup may retry on busy, in 15 ms steps, bounded by the `busy_timeout` value. No business transaction is retried; ADR-069 otherwise stands.
+
+**Alternatives considered**: Removing the retry; running the switch under the migration file lock.
+
+**Consequences**: Concurrent first open succeeds. The retry runs before any application statement.

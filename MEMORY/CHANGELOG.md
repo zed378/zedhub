@@ -12,6 +12,7 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 - The SBOM is now derived from the shipped binaries. The NAT lab exchanges raw UDP between members through two different NATs, with 34 calibration assertions.
 
 Evidence:
+
 - [P0-06/P0-07 lab evidence at 868c528](records/2026-12-03-P0-06-P0-07-lab-evidence-868c528.md)
 - [P0 phase summary](records/2026-12-03-P0-phase-summary.md)
 

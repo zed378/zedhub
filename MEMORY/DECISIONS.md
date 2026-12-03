@@ -1278,3 +1278,22 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - No tracker beyond `TASKS/`.
 
 **Consequences**: Q-12 is fully answered. `TASKS/` stays authoritative for status; issues do not replace the progress file.
+
+## ADR-066 — SQLite driver: modernc.org/sqlite
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-01 (PG-12, ADR-004, ADR-036, ADR-061) |
+| Decision maker | Product owner |
+
+**Context**: PG-12 left the pinned SQLite driver open. Release binaries are built with `CGO_ENABLED=0` and must be static and reproducible: `build-all.sh` rejects a Linux controller binary with `PT_INTERP` or `DT_NEEDED`.
+
+**Decision**: The controller uses `modernc.org/sqlite`, a pure-Go driver with no cgo, pinned in `go.mod`. Before P1-01 is done, implementation tests show that every connection's ADR-061 settings take effect: `foreign_keys`, `busy_timeout`, `journal_mode=WAL` and `synchronous=FULL`. They also show that writes serialize correctly as immediate transactions and that Goose's locking works with this driver.
+
+**Alternatives considered**:
+- `mattn/go-sqlite3`, which needs cgo and so breaks the static build.
+- `ncruces/go-sqlite3`, which runs SQLite compiled to WASM.
+
+**Consequences**: The build stays static for every target. Throughput relative to C SQLite is not measured; no performance claim is made until P1-13 measures it.

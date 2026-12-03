@@ -1,0 +1,159 @@
+package filter
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/admission"
+)
+
+func readFixture(t testing.TB, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestCapturedReadback(t *testing.T) {
+	for _, name := range []string{"closed", "sets", "open", "live"} {
+		t.Run(name, func(t *testing.T) {
+			s, err := ParseAndVerifyTableJSON(readFixture(t, name), "zhlab-smoke", "zhlab-wg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "live" && (s.Live4Count != 1 || s.Live6Count != 1) {
+				t.Fatal("missing live state")
+			}
+			p := fixturePolicy()
+			if name == "closed" {
+				p = admission.FilterPolicy{}
+			}
+			gate := ""
+			if name == "open" || name == "live" {
+				gate = "zhlab-wg"
+				if s.GateTimeout != 30*time.Second {
+					t.Fatal("gate timeout not preserved")
+				}
+			}
+			if err := VerifyStaticSets(s, p, gate); err != nil {
+				t.Fatal(err)
+			}
+			p.Peer4 = []netip.Addr{netip.MustParseAddr("100.64.0.99")}
+			if VerifyStaticSets(s, p, gate) == nil {
+				t.Fatal("divergent policy accepted")
+			}
+		})
+	}
+}
+
+func fixturePolicy() admission.FilterPolicy {
+	a := netip.MustParseAddr
+	return admission.FilterPolicy{
+		Self4: []netip.Addr{a("100.64.0.1")}, Self6: []netip.Addr{a("fd00:db8::1")},
+		Peer4: []netip.Addr{a("100.64.0.2"), a("100.64.0.3")}, Peer6: []netip.Addr{a("fd00:db8::2"), a("fd00:db8::3")},
+		GrantIn4:  []admission.AddressPair4{{Src: a("100.64.0.2"), Dst: a("100.64.0.1")}},
+		GrantIn6:  []admission.AddressPair6{{Src: a("fd00:db8::2"), Dst: a("fd00:db8::1")}},
+		GrantOut4: []admission.AddressPair4{{Src: a("100.64.0.1"), Dst: a("100.64.0.3")}},
+		GrantOut6: []admission.AddressPair6{{Src: a("fd00:db8::1"), Dst: a("fd00:db8::3")}},
+	}
+}
+
+func TestReadbackBoundsAndUnknownFields(t *testing.T) {
+	raw := readFixture(t, "closed")
+	for _, b := range [][]byte{nil, raw[:len(raw)/2], make([]byte, MaxNFTReadbackBytes+1), []byte(`{"nftables":[],"nftables":[]}`), bytes.Replace(raw, []byte(`"flags": ["timeout"]`), []byte(`"flags": ["timeout", "interval"]`), 1), bytes.Replace(raw, []byte(`"type": "filter"`), []byte(`"type": "filter", "device": "unexpected"`), 1)} {
+		if _, err := ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg"); err == nil {
+			t.Fatal("malformed readback accepted")
+		}
+	}
+	if _, err := ParseAndVerifyTableJSON(raw, "zhlab-smoke", "another-wg"); err == nil {
+		t.Fatal("wrong expected interface accepted")
+	}
+	// P1-09: counter values and handles are observational, never policy.
+	changed := bytes.ReplaceAll(raw, []byte(`"packets": 0, "bytes": 0`), []byte(`"packets": 12, "bytes": 960`))
+	changed = bytes.ReplaceAll(changed, []byte(`"handle": 1`), []byte(`"handle": 9`))
+	if _, err := ParseAndVerifyTableJSON(changed, "zhlab-smoke", "zhlab-wg"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AB-10/11: readback must detect a missing deny rule or any widened predicate.
+func TestReadbackRejectsObjectMutations(t *testing.T) {
+	var root map[string][]map[string]any
+	if err := json.Unmarshal(readFixture(t, "closed"), &root); err != nil {
+		t.Fatal(err)
+	}
+	entries := root["nftables"]
+	check := func(name string, es []map[string]any) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			b, err := json.Marshal(map[string]any{"nftables": es})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg"); err == nil {
+				t.Fatal("altered readback accepted")
+			}
+		})
+	}
+	for i, e := range entries {
+		if e["metainfo"] != nil {
+			continue
+		}
+		check(fmt.Sprintf("remove-%d", i), append(append([]map[string]any{}, entries[:i]...), entries[i+1:]...))
+		check(fmt.Sprintf("duplicate-%d", i), append(append([]map[string]any{}, entries...), e))
+		if rule, ok := e["rule"].(map[string]any); ok && i+1 < len(entries) {
+			if next, ok := entries[i+1]["rule"].(map[string]any); ok && next["chain"] == rule["chain"] {
+				es := append([]map[string]any{}, entries...)
+				es[i], es[i+1] = es[i+1], es[i]
+				check(fmt.Sprintf("swap-%d", i), es)
+			}
+		}
+	}
+	check("empty", nil)
+	check("unknown", append(append([]map[string]any{}, entries...), map[string]any{"flowtable": map[string]any{"name": "extra"}}))
+	for _, kind := range []string{"chain", "set"} {
+		for _, e := range entries {
+			if m, ok := e[kind].(map[string]any); ok {
+				extra := map[string]any{}
+				for k, v := range m {
+					extra[k] = v
+				}
+				extra["name"] = "extra"
+				check("extra-"+kind, append(append([]map[string]any{}, entries...), map[string]any{kind: extra}))
+				break
+			}
+		}
+	}
+	raw := readFixture(t, "closed")
+	for _, change := range [][2]string{{`"drop": null`, `"accept": null`}, {`"op": "=="`, `"op": "!="`}, {`"@grant_in4"`, `"@peer4"`}, {`"zhlab-wg"`, `"wrong-wg"`}, {`"prio": -450`, `"prio": -449`}, {`"policy": "accept"`, `"policy": "drop"`}, {`"ipv4_addr"`, `"ipv6_addr"`}, {`"timeout": 5`, `"timeout": 6`}, {`"gc-interval": 1`, `"gc-interval": 2`}, {`"size": 2048`, `"size": 2049`}} {
+		t.Run(change[0], func(t *testing.T) {
+			b := bytes.Replace(raw, []byte(change[0]), []byte(change[1]), 1)
+			if bytes.Equal(raw, b) {
+				t.Fatal("mutation did not apply")
+			}
+			if _, err := ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg"); err == nil {
+				t.Fatal("mutation accepted")
+			}
+		})
+	}
+}
+
+func TestReadbackRejectsMalformedElements(t *testing.T) {
+	raw := readFixture(t, "live")
+	for _, c := range [][2]string{{`"timeout": 30`, `"timeout": 0`}, {`"expires": 29`, `"expires": 31`}, {`"timeout": 30`, `"timeout": 86401`}, {`"expires": 4`, `"expires": 6`}, {`7, 1`, `65536, 1`}, {`7, 1`, `7, -1`}, {`"100.64.0.1", "100.64.0.3", 7, 1`, `"fd00::1", "100.64.0.3", 7, 1`}} {
+		b := bytes.Replace(raw, []byte(c[0]), []byte(c[1]), 1)
+		if bytes.Equal(raw, b) {
+			t.Fatalf("mutation not applied: %s", c[0])
+		}
+		if _, err := ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg"); err == nil {
+			t.Errorf("accepted %s", c[1])
+		}
+	}
+}

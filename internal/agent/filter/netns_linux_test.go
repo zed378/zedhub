@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zed378/zedhub/internal/agent/admission"
 )
 
 // TestLinuxNFTNamespaceSmoke never runs nft in the root namespace (ADR-055).
@@ -36,7 +38,26 @@ func TestLinuxNFTNamespaceSmoke(t *testing.T) {
 		if err = m.EnsureClosedTable(ctx, false); err != nil {
 			t.Fatal(err)
 		}
+		if _, err = m.VerifyStaticSets(ctx, admission.FilterPolicy{}, ""); err != nil {
+			t.Fatal(err)
+		}
+		policy := fixturePolicy()
+		if err = m.ReplaceSets(ctx, policy); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.VerifyStaticSets(ctx, policy, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err = m.OpenGate(ctx, 30*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.VerifyStaticSets(ctx, policy, "zhlab-wg"); err != nil {
+			t.Fatal(err)
+		}
 		if err = m.CloseGate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = m.VerifyStaticSets(ctx, policy, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err = m.DeleteTable(ctx); err != nil {

@@ -45,5 +45,8 @@ func FuzzTableReadback(f *testing.F) {
 	f.Add([]byte(`{"nftables":[]}`))
 	f.Add([]byte(`null`))
 	f.Add([]byte(`{"nftables":[`))
-	f.Fuzz(func(t *testing.T, b []byte) { _, _ = ParseAndVerifyTableJSON(b, "zhlab-unit") })
+	for _, name := range []string{"closed", "sets", "open", "live"} {
+		f.Add(readFixture(f, name))
+	}
+	f.Fuzz(func(t *testing.T, b []byte) { _, _ = ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg") })
 }

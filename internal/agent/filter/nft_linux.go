@@ -215,7 +215,7 @@ func (m *NFTManager) OpenGate(ctx context.Context, ttl time.Duration) error {
 	if rErr != nil {
 		return rErr
 	}
-	if !exists || len(snap.GateOpen) != 1 || snap.GateOpen[0] != m.ifname {
+	if !exists || len(snap.GateOpen) != 1 || snap.GateOpen[0] != m.ifname || snap.GateTimeout > ttl {
 		return fmt.Errorf("%w: gate_open missing %s after open", ErrReadbackMismatch, m.ifname)
 	}
 	return nil
@@ -259,7 +259,7 @@ func (m *NFTManager) readbackLocked(ctx context.Context) (*TableSnapshot, bool, 
 		}
 		return nil, false, err
 	}
-	snap, pErr := ParseAndVerifyTableJSON(out, m.table)
+	snap, pErr := ParseAndVerifyTableJSON(out, m.table, m.ifname)
 	if pErr != nil {
 		return nil, true, pErr
 	}

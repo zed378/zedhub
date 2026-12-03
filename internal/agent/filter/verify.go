@@ -21,6 +21,7 @@ type Diagnostics struct {
 type TableSnapshot struct {
 	TableName   string
 	GateOpen    []string
+	GateTimeout time.Duration
 	Self4       []netip.Addr
 	Self6       []netip.Addr
 	Peer4       []netip.Addr
@@ -108,14 +109,18 @@ var expectedSets = map[string]int{
 }
 
 // ParseAndVerifyTableJSON parses bounded `nft -j list table inet <table>` output
-// and verifies that every expected ADR-055/056 chain, priority, hook, and set
-// constraint matches the agent-owned schema.
-func ParseAndVerifyTableJSON(raw []byte, expectedTable string) (*TableSnapshot, error) {
+// and verifies the complete ADR-055/056 schema and ordered rule expressions
+// for the trusted table/interface. Counter values and handles are observational.
+func ParseAndVerifyTableJSON(raw []byte, expectedTable, expectedInterface string) (*TableSnapshot, error) {
 	if err := ValidateTableName(expectedTable); err != nil {
 		return nil, err
 	}
 	if len(raw) == 0 || len(raw) > MaxNFTReadbackBytes {
 		return nil, fmt.Errorf("%w: nft json size %d out of bounds", ErrReadbackMismatch, len(raw))
+	}
+
+	if err := verifyCanonical(raw, expectedTable, expectedInterface); err != nil {
+		return nil, err
 	}
 
 	var root nftJSONRoot
@@ -208,6 +213,17 @@ func ParseAndVerifyTableJSON(raw []byte, expectedTable string) (*TableSnapshot, 
 	var err error
 	if snap.GateOpen, err = parseStringSetElems(seenSets["gate_open"].Elem); err != nil {
 		return nil, err
+	}
+	if len(snap.GateOpen) == 1 {
+		var element struct {
+			Elem struct {
+				Timeout int `json:"timeout"`
+			} `json:"elem"`
+		}
+		if err := json.Unmarshal(seenSets["gate_open"].Elem[0], &element); err != nil {
+			return nil, ErrReadbackMismatch
+		}
+		snap.GateTimeout = time.Duration(element.Elem.Timeout) * time.Second
 	}
 	if snap.Self4, err = parseAddrSetElems(seenSets["self4"].Elem, true); err != nil {
 		return nil, err

@@ -1,0 +1,145 @@
+table inet zhlab-smoke {
+	set gate_open {
+		type ifname
+		size 1	# count 1
+		flags timeout
+		elements = { "zhlab-wg" timeout 30s expires 29s972ms }
+	}
+
+	set self4 {
+		type ipv4_addr
+		size 1	# count 1
+		elements = { 100.64.0.1 }
+	}
+
+	set self6 {
+		type ipv6_addr
+		size 1	# count 1
+		elements = { fd00:db8::1 }
+	}
+
+	set peer4 {
+		type ipv4_addr
+		size 49	# count 2
+		elements = { 100.64.0.2, 100.64.0.3 }
+	}
+
+	set peer6 {
+		type ipv6_addr
+		size 49	# count 2
+		elements = { fd00:db8::2,
+			     fd00:db8::3 }
+	}
+
+	set grant_in4 {
+		type ipv4_addr . ipv4_addr
+		size 49	# count 1
+		elements = { 100.64.0.2 . 100.64.0.1 }
+	}
+
+	set grant_in6 {
+		type ipv6_addr . ipv6_addr
+		size 49	# count 1
+		elements = { fd00:db8::2 . fd00:db8::1 }
+	}
+
+	set grant_out4 {
+		type ipv4_addr . ipv4_addr
+		size 49	# count 1
+		elements = { 100.64.0.1 . 100.64.0.3 }
+	}
+
+	set grant_out6 {
+		type ipv6_addr . ipv6_addr
+		size 49	# count 1
+		elements = { fd00:db8::1 . fd00:db8::3 }
+	}
+
+	set live4 {
+		typeof ip saddr . ip daddr . icmp id . icmp sequence
+		size 2048	# count 1
+		flags dynamic,timeout
+		timeout 5s
+		gc-interval 1s
+		elements = { 100.64.0.1 . 100.64.0.3 . 7 . 1 expires 4s984ms }
+	}
+
+	set live6 {
+		typeof ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence
+		size 2048	# count 1
+		flags dynamic,timeout
+		timeout 5s
+		gc-interval 1s
+		elements = { fd00:db8::1 . fd00:db8::3 . 7 . 1 expires 4s988ms }
+	}
+
+	chain gate {
+		iifname @gate_open return
+		oifname @gate_open return
+		counter packets 0 bytes 0 drop
+	}
+
+	chain echo_in {
+		ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_in4 counter packets 0 bytes 0 accept
+		ip protocol icmp icmp type echo-reply icmp code 0 ip daddr . ip saddr . icmp id . icmp sequence @live4 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_in6 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 ip6 daddr . ip6 saddr . icmpv6 id . icmpv6 sequence @live6 counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 drop
+	}
+
+	chain echo_out {
+		ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_out4 add @live4 { ip saddr . ip daddr . icmp id . icmp sequence }
+		ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_out4 ip saddr . ip daddr . icmp id . icmp sequence @live4 counter packets 0 bytes 0 accept
+		ip protocol icmp icmp type echo-reply icmp code 0 ip daddr . ip saddr @grant_in4 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_out6 add @live6 { ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence }
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_out6 ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence @live6 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 ip6 daddr . ip6 saddr @grant_in6 counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 drop
+	}
+
+	chain pre_frag {
+		type filter hook prerouting priority -450; policy accept;
+		iifname != "zhlab-wg" accept
+		jump gate
+		ip frag-off & 0x3fff != 0x0 counter packets 0 bytes 0 drop
+		ip6 nexthdr != ipv6-icmp counter packets 0 bytes 0 drop
+		meta nfproto != { ipv4, ipv6 } counter packets 0 bytes 0 drop
+	}
+
+	chain out_frag {
+		type filter hook output priority -450; policy accept;
+		oifname != "zhlab-wg" accept
+		jump gate
+		ip frag-off & 0x3fff != 0x0 counter packets 0 bytes 0 drop
+		ip6 nexthdr != ipv6-icmp counter packets 0 bytes 0 drop
+		meta nfproto != { ipv4, ipv6 } counter packets 0 bytes 0 drop
+	}
+
+	chain in_filter {
+		type filter hook input priority filter - 10; policy accept;
+		iifname != "zhlab-wg" accept
+		jump gate
+		ip frag-off & 0x3fff != 0x0 counter packets 0 bytes 0 drop
+		ip saddr @peer4 ip daddr @self4 jump echo_in
+		ip6 nexthdr != ipv6-icmp counter packets 0 bytes 0 drop
+		ip6 saddr @peer6 ip6 daddr @self6 jump echo_in
+		counter packets 0 bytes 0 drop
+	}
+
+	chain fwd_filter {
+		type filter hook forward priority filter - 10; policy accept;
+		iifname "zhlab-wg" counter packets 0 bytes 0 drop
+		oifname "zhlab-wg" counter packets 0 bytes 0 drop
+	}
+
+	chain out_filter {
+		type filter hook output priority filter - 10; policy accept;
+		oifname != "zhlab-wg" accept
+		jump gate
+		ip frag-off & 0x3fff != 0x0 counter packets 0 bytes 0 drop
+		ip saddr @self4 ip daddr @peer4 jump echo_out
+		ip6 nexthdr != ipv6-icmp counter packets 0 bytes 0 drop
+		ip6 saddr @self6 ip6 daddr @peer6 jump echo_out
+		counter packets 0 bytes 0 drop
+	}
+}

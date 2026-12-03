@@ -32,7 +32,7 @@ func (s *Store) SetFaultHookForTesting(step FaultStep) {
 
 // OpenWithMigrationsForTesting opens a SQLite store using a caller-supplied migration FS.
 func OpenWithMigrationsForTesting(ctx context.Context, cfg Config, migrationsFS fs.FS) (*Store, error) {
-	return openWithMigrations(ctx, cfg, migrationsFS)
+	return openWithMigrations(ctx, cfg, migrationsFS, true)
 }
 
 // EnsureWALModeForTesting exposes ensureWALMode for deterministic WAL retry cancellation tests (ADR-074).

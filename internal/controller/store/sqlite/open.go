@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -85,10 +86,21 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load embedded migrations: %w", store.ErrStorage)
 	}
-	return openWithMigrations(ctx, cfg, migrations)
+	return openWithMigrations(ctx, cfg, migrations, true)
 }
 
-func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS) (*Store, error) {
+// OpenExisting opens an already-initialized SQLite WAL database without running any migrations,
+// failing closed if the database is missing/uninitialized or has an older, dirty, or newer schema
+// (ADR-070, ADR-080). Intended for zedhub-controller admin CLI commands.
+func OpenExisting(ctx context.Context, cfg Config) (*Store, error) {
+	migrations, err := fs.Sub(embeddedMigrationsFS, "migrations")
+	if err != nil {
+		return nil, fmt.Errorf("load embedded migrations: %w", store.ErrStorage)
+	}
+	return openWithMigrations(ctx, cfg, migrations, false)
+}
+
+func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS, migrate bool) (*Store, error) {
 	if strings.TrimSpace(cfg.Path) == "" {
 		return nil, fmt.Errorf("%w: database path is required", store.ErrInvalidInput)
 	}
@@ -98,6 +110,18 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS) (*S
 	}
 	if strings.ContainsRune(absPath, '?') {
 		return nil, fmt.Errorf("%w: invalid database path character", store.ErrInvalidInput)
+	}
+	if !migrate {
+		info, statErr := os.Stat(absPath)
+		if statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return nil, store.ErrSchemaUninitialized
+			}
+			return nil, fmt.Errorf("stat database: %w", store.ErrStorage)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("%w: database path is a directory", store.ErrInvalidInput)
+		}
 	}
 
 	drv := &sqlite.Driver{}
@@ -126,9 +150,15 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS) (*S
 		return nil, mapSQLiteError("open sqlite", err)
 	}
 
-	if err := runMigrationsAndValidate(ctx, db, absPath, migrationsFS, cfg.MigrationLockTimeout); err != nil {
+	var checkErr error
+	if migrate {
+		checkErr = runMigrationsAndValidate(ctx, db, absPath, migrationsFS, cfg.MigrationLockTimeout)
+	} else {
+		checkErr = verifyExistingSchema(ctx, db, absPath, migrationsFS, cfg.MigrationLockTimeout)
+	}
+	if checkErr != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, checkErr
 	}
 
 	return &Store{db: db}, nil

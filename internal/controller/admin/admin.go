@@ -1,0 +1,839 @@
+package admin
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zed378/zedhub/internal/cli"
+	"github.com/zed378/zedhub/internal/controller/httpapi"
+	"github.com/zed378/zedhub/internal/controller/ipam"
+	"github.com/zed378/zedhub/internal/controller/pepper"
+	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controller/store/sqlite"
+	"github.com/zed378/zedhub/internal/diag"
+)
+
+const (
+	// DefaultDBPath is the default Linux controller database location.
+	DefaultDBPath = "/var/lib/zedhub/controller/controller.db"
+	// DefaultListenAddr is the private HTTPS origin listener address behind Cloudflare Tunnel (ADR-039, initial value).
+	DefaultListenAddr = "127.0.0.1:8443"
+	// DefaultNodeKeyLifetime is the default node-key expiry (180 days, initial value, ADR-006).
+	DefaultNodeKeyLifetime = 180 * 24 * time.Hour
+
+	maxNetworkNameLen = 64
+	commandName       = "zedhub-controller"
+)
+
+// Numeric process exit categories for zedhub-controller (P1-03, ADR-069, ADR-070, ADR-075, ADR-080).
+const (
+	ExitOK       = 0
+	ExitError    = 1
+	ExitUsage    = 2
+	ExitDenied   = 3
+	ExitConflict = 4
+	ExitSchema   = 5
+	ExitBusy     = 6
+	ExitNotFound = 7
+)
+
+// Options configures admin execution; production entrypoints pass empty Options
+// so the platform-native root-only HostGuard is always enforced.
+type Options struct {
+	HostGuard     HostGuard
+	Now           func() time.Time
+	LocalPrefixes func() ([]netip.Prefix, error)
+	NewID         func() (store.ID, error)
+}
+
+func (o Options) resolve() Options {
+	if o.HostGuard == nil {
+		o.HostGuard = newDefaultHostGuard()
+	}
+	if o.Now == nil {
+		o.Now = func() time.Time { return time.Now().UTC() }
+	}
+	if o.LocalPrefixes == nil {
+		o.LocalPrefixes = ipam.LocalInterfacePrefixes
+	}
+	if o.NewID == nil {
+		o.NewID = store.NewID
+	}
+	return o
+}
+
+// Run executes zedhub-controller with the production root-only HostGuard.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
+	return RunWithOptions(ctx, args, stdout, stderr, version, Options{})
+}
+
+// RunWithOptions executes zedhub-controller with caller-supplied options (for tests).
+func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer, version string, opts Options) int {
+	opts = opts.resolve()
+	if len(args) == 0 {
+		printRootUsage(stdout)
+		return ExitOK
+	}
+
+	switch args[0] {
+	case "-help", "--help", "help":
+		printRootUsage(stdout)
+		return ExitOK
+	case "-version", "--version":
+		if _, err := fmt.Fprintf(stdout, "%s %s\n", commandName, version); err != nil {
+			return ExitError
+		}
+		return ExitOK
+	case "admin":
+		err := runAdmin(ctx, args[1:], stdout, opts)
+		return handleExitError(err, stderr)
+	case "serve":
+		err := runServe(ctx, args[1:], stdout, opts)
+		return handleExitError(err, stderr)
+	default:
+		if strings.HasPrefix(args[0], "-") {
+			return handleExitError(cli.ErrInvalidFlag, stderr)
+		}
+		return handleExitError(fmt.Errorf("%w: unknown subcommand", cli.ErrInvalidFlag), stderr)
+	}
+}
+
+func printRootUsage(w io.Writer) {
+	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
+	_, _ = fmt.Fprintln(w, "Flags:")
+	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
+	_, _ = fmt.Fprintln(w, "  -version\n    \tPrint version and exit")
+}
+
+func handleExitError(err error, stderr io.Writer) int {
+	if err == nil {
+		return ExitOK
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		return ExitOK
+	}
+	code := exitCodeForError(err)
+	// AB-21: never echo raw untrusted inputs or secrets in CLI stderr.
+	_, _ = fmt.Fprintf(stderr, "error: %s\n", diag.Redact(err.Error()))
+	return code
+}
+
+func exitCodeForError(err error) int {
+	switch {
+	case err == nil:
+		return ExitOK
+	case errors.Is(err, ErrUnsupportedPlatform),
+		errors.Is(err, ErrPermissionDenied),
+		errors.Is(err, ErrUnsafeDBStorage),
+		errors.Is(err, pepper.ErrUnsupportedPlatform),
+		errors.Is(err, pepper.ErrInvalidFile),
+		errors.Is(err, pepper.ErrInvalidConfig):
+		return ExitDenied
+	case errors.Is(err, store.ErrBusy):
+		return ExitBusy
+	case errors.Is(err, store.ErrSchemaUninitialized),
+		errors.Is(err, store.ErrSchemaTooOld),
+		errors.Is(err, store.ErrDirtyMigration),
+		errors.Is(err, store.ErrSchemaTooNew):
+		return ExitSchema
+	case errors.Is(err, store.ErrAlreadyBootstrapped),
+		errors.Is(err, store.ErrConflict),
+		errors.Is(err, store.ErrForeignKey),
+		errors.Is(err, store.ErrPoolExhausted):
+		return ExitConflict
+	case errors.Is(err, store.ErrNotFound):
+		return ExitNotFound
+	case errors.Is(err, cli.ErrInvalidFlag),
+		errors.Is(err, store.ErrInvalidInput),
+		errors.Is(err, store.ErrApprovalUnsupported),
+		errors.Is(err, ipam.ErrInvalidIPv4Prefix),
+		errors.Is(err, ipam.ErrInvalidIPv6Prefix):
+		return ExitUsage
+	default:
+		return ExitError
+	}
+}
+
+func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	// ADR-070, ADR-075: enforce effective UID 0 (and Linux platform) before any DB access.
+	if err := opts.HostGuard.CheckAdminPrivilege(); err != nil {
+		return err
+	}
+	if len(args) == 0 || isHelpArg(args[0]) {
+		printAdminUsage(stdout)
+		return nil
+	}
+	switch args[0] {
+	case "bootstrap":
+		return runAdminBootstrap(ctx, args[1:], stdout, opts)
+	case "network":
+		return runAdminNetwork(ctx, args[1:], stdout, opts)
+	default:
+		return fmt.Errorf("%w: unknown admin subcommand", cli.ErrInvalidFlag)
+	}
+}
+
+func printAdminUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network> ...")
+	_, _ = fmt.Fprintln(w, "\nSubcommands:")
+	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
+	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
+	_, _ = fmt.Fprintln(w, "  network list          List networks")
+	_, _ = fmt.Fprintln(w, "  network get           Inspect a network (alias: inspect)")
+	_, _ = fmt.Fprintln(w, "  network update        Update network settings")
+	_, _ = fmt.Fprintln(w, "  network delete        Delete an empty network")
+}
+
+func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)
+	var dbPath, pepperPath string
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			printAdminUsage(stdout)
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	instID, err := opts.NewID()
+	if err != nil {
+		return fmt.Errorf("generate installation id: %w", store.ErrStorage)
+	}
+	nowUnix := opts.Now().UTC().Unix()
+	inst, err := s.BootstrapInstallation(ctx, store.BootstrapInstallationParams{
+		InstallationID: instID,
+		BootstrappedAt: nowUnix,
+		Audit: store.AuditInput{
+			Actor:        "host command: admin bootstrap",
+			Action:       store.AuditActionSystemBootstrap,
+			TargetType:   "installation",
+			TargetID:     &instID,
+			Outcome:      "success",
+			MetadataJSON: "{}",
+			OccurredAt:   nowUnix,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "installation_id=%s bootstrapped_at=%s\n",
+		inst.InstallationID.String(),
+		time.Unix(inst.BootstrappedAt, 0).UTC().Format(time.RFC3339),
+	)
+	return nil
+}
+
+func runAdminNetwork(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	if len(args) == 0 || isHelpArg(args[0]) {
+		printAdminUsage(stdout)
+		return nil
+	}
+	switch args[0] {
+	case "create":
+		return runNetworkCreate(ctx, args[1:], stdout, opts)
+	case "list":
+		return runNetworkList(ctx, args[1:], stdout, opts)
+	case "get", "inspect":
+		return runNetworkGet(ctx, args[1:], stdout, opts)
+	case "update":
+		return runNetworkUpdate(ctx, args[1:], stdout, opts)
+	case "delete":
+		return runNetworkDelete(ctx, args[1:], stdout, opts)
+	default:
+		return fmt.Errorf("%w: unknown network subcommand", cli.ErrInvalidFlag)
+	}
+}
+
+func runNetworkCreate(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	fs := flag.NewFlagSet("admin network create", flag.ContinueOnError)
+	var dbPath, pepperPath, name, ipv4Prefix, keyExpiryStr string
+	var requireApproval bool
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	fs.StringVar(&name, "name", "", "Unique network name")
+	fs.StringVar(&ipv4Prefix, "ipv4-prefix", "", "Explicit IPv4 CIDR prefix (/16 to /26)")
+	fs.StringVar(&keyExpiryStr, "key-expiry", "180d", "Node key lifetime (e.g. 180d or 4320h)")
+	fs.BoolVar(&requireApproval, "require-approval", false, "Manual node approval (unsupported in P1)")
+	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if requireApproval {
+		return store.ErrApprovalUnsupported
+	}
+	if err := validateNetworkName(name); err != nil {
+		return err
+	}
+	prefixInfo, err := ipam.ValidateIPv4Prefix(ipv4Prefix)
+	if err != nil {
+		return err
+	}
+	lifetime, err := cli.ParseDuration(keyExpiryStr)
+	if err != nil {
+		return fmt.Errorf("%w: invalid key-expiry", store.ErrInvalidInput)
+	}
+	lifetimeS := int64(lifetime / time.Second)
+	if lifetimeS <= 0 {
+		return fmt.Errorf("%w: key-expiry must be positive", store.ErrInvalidInput)
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	existingULAs, err := collectAllULAPrefixes(ctx, s)
+	if err != nil {
+		return err
+	}
+	ulaPrefix, err := ipam.GenerateULA48(existingULAs)
+	if err != nil {
+		return err
+	}
+	netID, err := opts.NewID()
+	if err != nil {
+		return fmt.Errorf("generate network id: %w", store.ErrStorage)
+	}
+	nowUnix := opts.Now().UTC().Unix()
+	metaJSON := marshalAuditMeta(map[string]any{
+		"ipv4Prefix":       prefixInfo.Canonical,
+		"ipv6UlaPrefix":    ulaPrefix,
+		"nodeKeyLifetimeS": lifetimeS,
+	})
+
+	created, err := s.CreateNetwork(ctx, store.CreateNetworkParams{
+		NetworkID:        netID,
+		Name:             name,
+		IPv4Prefix:       prefixInfo.Canonical,
+		IPv6ULAPrefix:    ulaPrefix,
+		RequireApproval:  false,
+		NodeKeyLifetimeS: lifetimeS,
+		NowUnix:          nowUnix,
+		Audit: store.AuditInput{
+			Actor:        "host command: admin network create",
+			Action:       store.AuditActionNetworkCreate,
+			TargetType:   "network",
+			TargetID:     &netID,
+			Outcome:      "success",
+			MetadataJSON: metaJSON,
+			OccurredAt:   nowUnix,
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s key_expiry_s=%d policy_revision=%d\n",
+		created.NetworkID.String(), created.Name, created.IPv4Prefix, created.IPv6ULAPrefix, created.NodeKeyLifetimeS, created.PolicyRevision)
+	if prefixInfo.Advisory != "" {
+		_, _ = fmt.Fprintln(stdout, prefixInfo.Advisory)
+	}
+	if locals, lErr := opts.LocalPrefixes(); lErr == nil {
+		for _, w := range ipam.DetectHostRouteOverlaps(created.IPv4Prefix, created.IPv6ULAPrefix, locals) {
+			_, _ = fmt.Fprintln(stdout, w)
+		}
+	}
+	return nil
+}
+
+func runNetworkList(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	fs := flag.NewFlagSet("admin network list", flag.ContinueOnError)
+	var dbPath, pepperPath, cursor string
+	var limit int
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum networks per page (1..200)")
+	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
+	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if limit < 1 || limit > store.MaxPageLimit {
+		return fmt.Errorf("%w: limit must be between 1 and %d", store.ErrInvalidInput, store.MaxPageLimit)
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	page, err := s.ListNetworks(ctx, store.PageRequest{Limit: limit, Cursor: cursor})
+	if err != nil {
+		return err
+	}
+	for _, n := range page.Items {
+		counts, cErr := s.CountNetworkNodes(ctx, n.NetworkID)
+		if cErr != nil {
+			return cErr
+		}
+		_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s nodes=%d policy_revision=%d\n",
+			n.NetworkID.String(), n.Name, n.IPv4Prefix, n.IPv6ULAPrefix, counts.Total, n.PolicyRevision)
+	}
+	if page.NextCursor != "" {
+		_, _ = fmt.Fprintf(stdout, "next_cursor=%s\n", page.NextCursor)
+	}
+	return nil
+}
+
+func runNetworkGet(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	target, remaining := extractLeadingTarget(args)
+	fs := flag.NewFlagSet("admin network get", flag.ContinueOnError)
+	var dbPath, pepperPath string
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+		return err
+	}
+	if target == "" {
+		if fs.NArg() != 1 {
+			return fmt.Errorf("%w: network id or name is required", cli.ErrInvalidFlag)
+		}
+		target = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	n, err := resolveNetwork(ctx, s, target)
+	if err != nil {
+		return err
+	}
+	counts, err := s.CountNetworkNodes(ctx, n.NetworkID)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s require_approval=%t key_expiry_s=%d policy_revision=%d created_at=%s updated_at=%s nodes_total=%d nodes_active=%d nodes_disabled=%d nodes_expired=%d nodes_removed=%d\n",
+		n.NetworkID.String(), n.Name, n.IPv4Prefix, n.IPv6ULAPrefix, n.RequireApproval, n.NodeKeyLifetimeS, n.PolicyRevision,
+		time.Unix(n.CreatedAt, 0).UTC().Format(time.RFC3339),
+		time.Unix(n.UpdatedAt, 0).UTC().Format(time.RFC3339),
+		counts.Total, counts.Active, counts.Disabled, counts.Expired, counts.Removed,
+	)
+	if info, vErr := ipam.ValidateIPv4Prefix(n.IPv4Prefix); vErr == nil && info.Advisory != "" {
+		_, _ = fmt.Fprintln(stdout, info.Advisory)
+	}
+	if locals, lErr := opts.LocalPrefixes(); lErr == nil {
+		for _, w := range ipam.DetectHostRouteOverlaps(n.IPv4Prefix, n.IPv6ULAPrefix, locals) {
+			_, _ = fmt.Fprintln(stdout, w)
+		}
+	}
+	return nil
+}
+
+func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	target, remaining := extractLeadingTarget(args)
+	fs := flag.NewFlagSet("admin network update", flag.ContinueOnError)
+	var dbPath, pepperPath, newName, newIPv4, newExpiryStr string
+	var requireApproval bool
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	fs.StringVar(&newName, "name", "", "Updated network name")
+	fs.StringVar(&newIPv4, "ipv4-prefix", "", "Updated IPv4 CIDR prefix (only when network has no node history)")
+	fs.StringVar(&newExpiryStr, "key-expiry", "", "Updated node key lifetime")
+	fs.BoolVar(&requireApproval, "require-approval", false, "Manual node approval (unsupported in P1)")
+	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+		return err
+	}
+	if target == "" {
+		if fs.NArg() != 1 {
+			return fmt.Errorf("%w: network id or name is required", cli.ErrInvalidFlag)
+		}
+		target = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if requireApproval {
+		return store.ErrApprovalUnsupported
+	}
+	if newName == "" && newIPv4 == "" && newExpiryStr == "" {
+		return fmt.Errorf("%w: at least one update flag is required", store.ErrInvalidInput)
+	}
+	if newName != "" {
+		if err := validateNetworkName(newName); err != nil {
+			return err
+		}
+	}
+	var newPrefixInfo ipam.IPv4PrefixInfo
+	if newIPv4 != "" {
+		var err error
+		newPrefixInfo, err = ipam.ValidateIPv4Prefix(newIPv4)
+		if err != nil {
+			return err
+		}
+	}
+	var newLifetimeS int64
+	if newExpiryStr != "" {
+		d, err := cli.ParseDuration(newExpiryStr)
+		if err != nil {
+			return fmt.Errorf("%w: invalid key-expiry", store.ErrInvalidInput)
+		}
+		newLifetimeS = int64(d / time.Second)
+		if newLifetimeS <= 0 {
+			return fmt.Errorf("%w: key-expiry must be positive", store.ErrInvalidInput)
+		}
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	existing, err := resolveNetwork(ctx, s, target)
+	if err != nil {
+		return err
+	}
+	nameToUse := existing.Name
+	if newName != "" {
+		nameToUse = newName
+	}
+	prefixToUse := existing.IPv4Prefix
+	if newIPv4 != "" {
+		prefixToUse = newPrefixInfo.Canonical
+	}
+	lifetimeToUse := existing.NodeKeyLifetimeS
+	if newLifetimeS > 0 {
+		lifetimeToUse = newLifetimeS
+	}
+	nowUnix := opts.Now().UTC().Unix()
+	expectedUpdated := existing.UpdatedAt
+	netID := existing.NetworkID
+	metaJSON := marshalAuditMeta(map[string]any{
+		"ipv4Prefix":       prefixToUse,
+		"nodeKeyLifetimeS": lifetimeToUse,
+	})
+
+	updated, err := s.UpdateNetwork(ctx, store.UpdateNetworkParams{
+		NetworkID:         netID,
+		Name:              nameToUse,
+		IPv4Prefix:        prefixToUse,
+		RequireApproval:   false,
+		NodeKeyLifetimeS:  lifetimeToUse,
+		ExpectedUpdatedAt: &expectedUpdated,
+		NowUnix:           nowUnix,
+		Audit: store.AuditInput{
+			Actor:        "host command: admin network update",
+			Action:       store.AuditActionNetworkUpdate,
+			TargetType:   "network",
+			TargetID:     &netID,
+			Outcome:      "success",
+			MetadataJSON: metaJSON,
+			OccurredAt:   nowUnix,
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s key_expiry_s=%d updated_at=%s\n",
+		updated.NetworkID.String(), updated.Name, updated.IPv4Prefix, updated.IPv6ULAPrefix, updated.NodeKeyLifetimeS,
+		time.Unix(updated.UpdatedAt, 0).UTC().Format(time.RFC3339),
+	)
+	if info, vErr := ipam.ValidateIPv4Prefix(updated.IPv4Prefix); vErr == nil && info.Advisory != "" {
+		_, _ = fmt.Fprintln(stdout, info.Advisory)
+	}
+	if locals, lErr := opts.LocalPrefixes(); lErr == nil {
+		for _, w := range ipam.DetectHostRouteOverlaps(updated.IPv4Prefix, updated.IPv6ULAPrefix, locals) {
+			_, _ = fmt.Fprintln(stdout, w)
+		}
+	}
+	return nil
+}
+
+func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	target, remaining := extractLeadingTarget(args)
+	fs := flag.NewFlagSet("admin network delete", flag.ContinueOnError)
+	var dbPath, pepperPath string
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
+	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+		return err
+	}
+	if target == "" {
+		if fs.NArg() != 1 {
+			return fmt.Errorf("%w: network id or name is required", cli.ErrInvalidFlag)
+		}
+		target = fs.Arg(0)
+	} else if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if pepperPath != "" {
+		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+			return err
+		}
+	}
+
+	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	existing, err := resolveNetwork(ctx, s, target)
+	if err != nil {
+		return err
+	}
+	nowUnix := opts.Now().UTC().Unix()
+	netID := existing.NetworkID
+	if err := s.DeleteNetwork(ctx, store.DeleteNetworkParams{
+		NetworkID: netID,
+		Audit: store.AuditInput{
+			Actor:        "host command: admin network delete",
+			Action:       store.AuditActionNetworkDelete,
+			TargetType:   "network",
+			TargetID:     &netID,
+			Outcome:      "success",
+			MetadataJSON: "{}",
+			OccurredAt:   nowUnix,
+		},
+	}); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(stdout, "deleted network %s\n", netID.String())
+	return nil
+}
+
+// runServe validates host permissions, pepper custody (ADR-076), applies forward SQLite
+// migrations (ADR-080), and starts the TLS 1.3 HTTP boundary (healthz + denied /api/v1/*).
+func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+	if err := opts.HostGuard.CheckAdminPrivilege(); err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr string
+	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
+	fs.StringVar(&pepperPath, "pepper-file", "", "Path to 32-byte root-only pepper file (required)")
+	fs.StringVar(&tlsCertPath, "tls-cert", "", "Path to controller TLS server certificate (required)")
+	fs.StringVar(&tlsKeyPath, "tls-key", "", "Path to controller TLS server private key (required)")
+	fs.StringVar(&listenAddr, "listen", DefaultListenAddr, "HTTPS origin listen address")
+	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
+	}
+	if strings.TrimSpace(tlsCertPath) == "" || strings.TrimSpace(tlsKeyPath) == "" {
+		return fmt.Errorf("%w: tls-cert and tls-key are required (plaintext HTTP fallback is forbidden)", store.ErrInvalidInput)
+	}
+
+	if err := opts.HostGuard.PrepareDaemonDB(dbPath); err != nil {
+		return err
+	}
+	if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
+		return err
+	}
+	cert, err := tls.LoadX509KeyPair(tlsCertPath, tlsKeyPath)
+	if err != nil {
+		return fmt.Errorf("load TLS keypair: %w", store.ErrInvalidInput)
+	}
+
+	setRestrictiveUmask()
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+
+	if err := opts.HostGuard.EnsureDaemonSidecars(dbPath); err != nil {
+		return err
+	}
+
+	tlsCfg := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert},
+	}
+	ln, err := tls.Listen("tcp", listenAddr, tlsCfg)
+	if err != nil {
+		return fmt.Errorf("listen TLS: %w", store.ErrStorage)
+	}
+	srv := &http.Server{
+		Handler:           httpapi.NewHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         tlsCfg,
+		BaseContext:       func(_ net.Listener) context.Context { return ctx },
+	}
+	_, _ = fmt.Fprintf(stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Serve(ln)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+		if srvErr := <-errCh; srvErr != nil && !errors.Is(srvErr, http.ErrServerClosed) {
+			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
+		}
+		return nil
+	case srvErr := <-errCh:
+		if errors.Is(srvErr, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
+	}
+}
+
+func openExistingAdminStore(ctx context.Context, dbPath string, guard HostGuard) (*sqlite.Store, error) {
+	if err := guard.VerifyExistingDB(dbPath); err != nil {
+		return nil, err
+	}
+	return sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
+}
+
+func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string, error) {
+	var out []string
+	var cursor string
+	for {
+		page, err := repo.ListNetworks(ctx, store.PageRequest{Limit: store.MaxPageLimit, Cursor: cursor})
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range page.Items {
+			out = append(out, n.IPv6ULAPrefix)
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	return out, nil
+}
+
+func resolveNetwork(ctx context.Context, repo store.Repository, target string) (*store.Network, error) {
+	if target == "" {
+		return nil, fmt.Errorf("%w: network identifier is required", store.ErrInvalidInput)
+	}
+	if id, err := store.ParseID(target); err == nil {
+		return repo.GetNetwork(ctx, id)
+	}
+	if looksLikeNonCanonicalUUID(target) {
+		return nil, fmt.Errorf("%w: identifier must be canonical lowercase UUID", store.ErrInvalidInput)
+	}
+	if err := validateNetworkName(target); err != nil {
+		return nil, err
+	}
+	return repo.GetNetworkByName(ctx, target)
+}
+
+func validateNetworkName(name string) error {
+	if name == "" || len(name) > maxNetworkNameLen || name != strings.TrimSpace(name) {
+		return fmt.Errorf("%w: invalid network name", store.ErrInvalidInput)
+	}
+	if looksLikeNonCanonicalUUID(name) {
+		return fmt.Errorf("%w: network name cannot use UUID format", store.ErrInvalidInput)
+	}
+	if _, err := store.ParseID(name); err == nil {
+		return fmt.Errorf("%w: network name cannot use UUID format", store.ErrInvalidInput)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlphaNum {
+			return fmt.Errorf("%w: invalid network name", store.ErrInvalidInput)
+		}
+		if !isAlphaNum && c != '-' && c != '_' && c != '.' {
+			return fmt.Errorf("%w: invalid network name", store.ErrInvalidInput)
+		}
+	}
+	return nil
+}
+
+func looksLikeNonCanonicalUUID(s string) bool {
+	if len(s) != store.CanonicalIDLength {
+		return false
+	}
+	if s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func extractLeadingTarget(args []string) (string, []string) {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return args[0], args[1:]
+	}
+	return "", args
+}
+
+func isHelpArg(s string) bool {
+	return s == "-h" || s == "-help" || s == "--help" || s == "help"
+}
+
+func marshalAuditMeta(fields map[string]any) string {
+	b, err := json.Marshal(fields)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}

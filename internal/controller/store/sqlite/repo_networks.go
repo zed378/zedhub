@@ -77,6 +77,19 @@ func (s *Store) UpdateNetwork(ctx context.Context, params store.UpdateNetworkPar
 		if params.ExpectedUpdatedAt != nil && existing.UpdatedAt != *params.ExpectedUpdatedAt {
 			return store.ErrConflict
 		}
+		if params.IPv4Prefix != existing.IPv4Prefix {
+			var hasNodes int
+			if err := tx.QueryRowContext(
+				ctx,
+				`SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ?)`,
+				params.NetworkID[:],
+			).Scan(&hasNodes); err != nil {
+				return err
+			}
+			if hasNodes != 0 {
+				return fmt.Errorf("%w: network prefix is frozen once node history exists", store.ErrConflict)
+			}
+		}
 
 		if _, err := tx.ExecContext(
 			ctx,
@@ -113,6 +126,18 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 		return err
 	}
 	return s.withWriteTx(ctx, "delete network", func(tx *sql.Tx) error {
+		var hasNodes int
+		if err := tx.QueryRowContext(
+			ctx,
+			`SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ?)`,
+			params.NetworkID[:],
+		).Scan(&hasNodes); err != nil {
+			return err
+		}
+		if hasNodes != 0 {
+			return fmt.Errorf("%w: network has node history and cannot be deleted", store.ErrForeignKey)
+		}
+
 		res, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE network_id = ?`, params.NetworkID[:])
 		if err != nil {
 			return err
@@ -124,8 +149,54 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 		if n == 0 {
 			return store.ErrNotFound
 		}
-		return s.insertAuditEvent(ctx, tx, nil, params.Audit)
+		netID := params.NetworkID
+		return s.insertAuditEvent(ctx, tx, &netID, params.Audit)
 	})
+}
+
+func (s *Store) CountNetworkNodes(ctx context.Context, networkID store.ID) (store.NetworkNodeCounts, error) {
+	if networkID.IsZero() {
+		return store.NetworkNodeCounts{}, fmt.Errorf("%w: network_id is required", store.ErrInvalidInput)
+	}
+	var out store.NetworkNodeCounts
+	err := s.withReadTx(ctx, "count network nodes", func(tx *sql.Tx) error {
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM networks WHERE network_id = ?)`, networkID[:]).Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			return store.ErrNotFound
+		}
+		rows, err := tx.QueryContext(
+			ctx,
+			`SELECT state, COUNT(*) FROM nodes WHERE network_id = ? GROUP BY state`,
+			networkID[:],
+		)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var state string
+			var cnt int64
+			if err := rows.Scan(&state, &cnt); err != nil {
+				return err
+			}
+			out.Total += cnt
+			switch store.NodeState(state) {
+			case store.NodeStateActive:
+				out.Active += cnt
+			case store.NodeStateDisabled:
+				out.Disabled += cnt
+			case store.NodeStateExpired:
+				out.Expired += cnt
+			case store.NodeStateRemoved:
+				out.Removed += cnt
+			}
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 func (s *Store) GetNetwork(ctx context.Context, networkID store.ID) (*store.Network, error) {

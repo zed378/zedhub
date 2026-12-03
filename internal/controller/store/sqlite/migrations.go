@@ -152,7 +152,7 @@ func runMigrationsAndValidate(ctx context.Context, db *sql.DB, dbPath string, mi
 	if err := locker.Lock(ctx, db); err != nil {
 		return err
 	}
-	preErr := inspectGooseState(ctx, db, knownVersions, maxEmbedded)
+	_, _, preErr := inspectGooseState(ctx, db, knownVersions, maxEmbedded)
 	if unlockErr := locker.Unlock(ctx, db); unlockErr != nil && preErr == nil {
 		preErr = unlockErr
 	}
@@ -171,7 +171,7 @@ func runMigrationsAndValidate(ctx context.Context, db *sql.DB, dbPath string, mi
 		_ = locker.Unlock(ctx, db)
 	}()
 
-	if err := inspectGooseState(ctx, db, knownVersions, maxEmbedded); err != nil {
+	if _, _, err := inspectGooseState(ctx, db, knownVersions, maxEmbedded); err != nil {
 		return err
 	}
 	if err := validatePostMigrationDB(ctx, db); err != nil {
@@ -180,58 +180,111 @@ func runMigrationsAndValidate(ctx context.Context, db *sql.DB, dbPath string, mi
 	return nil
 }
 
+// verifyExistingSchema verifies that the database is already migrated to the exact embedded
+// schema version without running any migrations or altering schema state (ADR-070, ADR-080).
+func verifyExistingSchema(ctx context.Context, db *sql.DB, dbPath string, migrationsFS fs.FS, lockTimeout time.Duration) error {
+	locker := newFileMigrationLocker(dbPath, lockTimeout)
+
+	provider, err := goose.NewProvider(
+		goose.DialectSQLite3,
+		db,
+		migrationsFS,
+		goose.WithLocker(locker),
+		goose.WithDisableGlobalRegistry(true),
+	)
+	if err != nil {
+		return mapSQLiteError("init migration provider", err)
+	}
+
+	sources := provider.ListSources()
+	if len(sources) == 0 {
+		return fmt.Errorf("no embedded migrations: %w", store.ErrStorage)
+	}
+	knownVersions := make(map[int64]struct{}, len(sources))
+	var maxEmbedded int64
+	for _, src := range sources {
+		knownVersions[src.Version] = struct{}{}
+		if src.Version > maxEmbedded {
+			maxEmbedded = src.Version
+		}
+	}
+
+	if err := locker.Lock(ctx, db); err != nil {
+		return err
+	}
+	defer func() {
+		_ = locker.Unlock(ctx, db)
+	}()
+
+	tableExists, maxApplied, err := inspectGooseState(ctx, db, knownVersions, maxEmbedded)
+	if err != nil {
+		return err
+	}
+	if !tableExists {
+		return store.ErrSchemaUninitialized
+	}
+	if maxApplied < maxEmbedded {
+		return store.ErrSchemaTooOld
+	}
+	return validatePostMigrationDB(ctx, db)
+}
+
 // inspectGooseState enforces ADR-061's strict dirty-migration and newer-schema rules
 // before serving. Goose itself ignores is_applied=0 and newer DB versions in UpVersions,
 // so we check goose_db_version directly and fail closed without altering it.
-func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]struct{}, maxEmbedded int64) error {
+func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]struct{}, maxEmbedded int64) (bool, int64, error) {
 	var tableExists int
 	if err := db.QueryRowContext(
 		ctx,
 		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
 		goose.DefaultTablename,
 	).Scan(&tableExists); err != nil {
-		return mapSQLiteError("check migration table", err)
+		return false, 0, mapSQLiteError("check migration table", err)
 	}
 	if tableExists == 0 {
-		return nil
+		return false, 0, nil
 	}
 
 	rows, err := db.QueryContext(ctx, `SELECT version_id, is_applied FROM goose_db_version ORDER BY id ASC`)
 	if err != nil {
-		return mapSQLiteError("read migration state", err)
+		return true, 0, mapSQLiteError("read migration state", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	rowCount := 0
 	hasZero := false
+	var maxApplied int64
 	for rows.Next() {
 		var versionID int64
 		var isApplied int
 		if err := rows.Scan(&versionID, &isApplied); err != nil {
-			return mapSQLiteError("scan migration state", err)
+			return true, 0, mapSQLiteError("scan migration state", err)
 		}
 		rowCount++
 		if isApplied != 1 {
-			return store.ErrDirtyMigration
+			return true, 0, store.ErrDirtyMigration
 		}
 		if versionID == 0 {
 			hasZero = true
 			continue
 		}
 		if versionID > maxEmbedded {
-			return store.ErrSchemaTooNew
+			return true, 0, store.ErrSchemaTooNew
 		}
 		if _, ok := knownVersions[versionID]; !ok {
-			return store.ErrDirtyMigration
+			return true, 0, store.ErrDirtyMigration
+		}
+		if versionID > maxApplied {
+			maxApplied = versionID
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return mapSQLiteError("iterate migration state", err)
+		return true, 0, mapSQLiteError("iterate migration state", err)
 	}
 	if rowCount == 0 || !hasZero {
-		return store.ErrDirtyMigration
+		return true, 0, store.ErrDirtyMigration
 	}
-	return nil
+	return true, maxApplied, nil
 }
 
 func validatePostMigrationDB(ctx context.Context, db *sql.DB) error {

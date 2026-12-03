@@ -32,7 +32,7 @@ func TestRunHelpFlag(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run() exit code = %d, want 0; stderr: %q", code, stderr.String())
 	}
-	for _, want := range []string{"Usage: zedhub-controller [flags]", "-help", "-version"} {
+	for _, want := range []string{"Usage: zedhub-controller [flags]", "-help", "-version", "admin", "serve"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("help output %q does not contain %q", stdout.String(), want)
 		}

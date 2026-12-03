@@ -261,7 +261,10 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			"00002_installation.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nSELECT 1;\n"),
 			},
-			"00003_bad.sql": &fstest.MapFile{
+			"00003_audit_events_retain_deleted_network.sql": &fstest.MapFile{
+				Data: []byte("-- +goose Up\nSELECT 1;\n"),
+			},
+			"00004_bad.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nCREATE TABLE should_rollback (id INTEGER PRIMARY KEY);\nTHIS IS INVALID SQL;\n"),
 			},
 		}
@@ -817,10 +820,10 @@ func TestSQLite_UpgradeFromV1PreservesData(t *testing.T) {
 	}
 	_ = raw.Close()
 
-	// Upgrade by opening normally with embedded migrations (v1 -> v2).
+	// Upgrade by opening normally with embedded migrations (v1 -> v3).
 	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 	if err != nil {
-		t.Fatalf("sqlite.Open upgrade v1->v2: %v", err)
+		t.Fatalf("sqlite.Open upgrade v1->v3: %v", err)
 	}
 	defer func() { _ = s.Close() }()
 
@@ -828,8 +831,8 @@ func TestSQLite_UpgradeFromV1PreservesData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if schemaVer != 2 {
-		t.Fatalf("SchemaVersion = %d, want 2", schemaVer)
+	if schemaVer != 3 {
+		t.Fatalf("SchemaVersion = %d, want 3", schemaVer)
 	}
 
 	// Verify all v1 data survived upgrade intact.
@@ -870,11 +873,119 @@ func TestSQLite_UpgradeFromV1PreservesData(t *testing.T) {
 	}
 }
 
-func TestSQLite_TwoMigrationsDirtyAndNewerRefused(t *testing.T) {
+func TestSQLite_UpgradeFromV2PreservesData(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_v2.db")
+
+	v1SQL, err := os.ReadFile(filepath.Join("migrations", "00001_p1_schema.sql"))
+	if err != nil {
+		t.Fatalf("read v1 migration: %v", err)
+	}
+	v2SQL, err := os.ReadFile(filepath.Join("migrations", "00002_installation.sql"))
+	if err != nil {
+		t.Fatalf("read v2 migration: %v", err)
+	}
+
+	raw, err := sql.Open("sqlite", dbPath+"?_txlock=immediate&_error_rc=1")
+	if err != nil {
+		t.Fatalf("raw sql.Open: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;"); err != nil {
+		_ = raw.Close()
+		t.Fatalf("set v2 pragmas: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `
+		CREATE TABLE goose_db_version (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			version_id INTEGER NOT NULL,
+			is_applied INTEGER NOT NULL,
+			tstamp TIMESTAMP DEFAULT (datetime('now'))
+		);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 1);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (1, 1);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (2, 1);
+	`); err != nil {
+		_ = raw.Close()
+		t.Fatalf("create v2 goose_db_version: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, string(v1SQL)); err != nil {
+		_ = raw.Close()
+		t.Fatalf("exec v1 schema: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, string(v2SQL)); err != nil {
+		_ = raw.Close()
+		t.Fatalf("exec v2 schema: %v", err)
+	}
+
+	now := int64(1700060500)
+	instID := mustID(t)
+	netID := mustID(t)
+	eventID := mustID(t)
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO installation (singleton_key, installation_id, bootstrapped_at) VALUES (1, ?, ?)`,
+		instID.String(), now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v2 installation: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO networks (network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at)
+		 VALUES (?, 'v2-empty-net', '100.64.241.0/24', 'fd12:3456:0241::/48', 0, 86400, 0, ?, ?)`,
+		netID[:], now, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v2 network: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO audit_events (event_id, network_id, actor, action, target_type, target_id, outcome, metadata_json, occurred_at)
+		 VALUES (?, ?, 'host command: admin network create', 'network.create', 'network', ?, 'success', '{}', ?)`,
+		eventID[:], netID[:], netID[:], now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatalf("insert v2 audit: %v", err)
+	}
+	_ = raw.Close()
+
+	// Before daemon migration, OpenExisting refuses the older v2 schema without migrating (ADR-080).
+	if _, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooOld) {
+		t.Fatalf("OpenExisting on v2 schema err = %v, want ErrSchemaTooOld", openErr)
+	}
+
+	// Daemon Open migrates v2 -> v3 forward cleanly.
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open upgrade v2->v3: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	ver, err := s.SchemaVersion(ctx)
+	if err != nil || ver != 3 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 3", ver, err)
+	}
+
+	inst, err := s.GetInstallation(ctx)
+	if err != nil || inst.InstallationID != instID {
+		t.Fatalf("upgraded installation mismatch: inst=%+v err=%v", inst, err)
+	}
+
+	// After v3 migration, deleting the empty network succeeds and retains its historical audit event.
+	if err := s.DeleteNetwork(ctx, store.DeleteNetworkParams{
+		NetworkID: netID,
+		Audit:     testAudit(store.AuditActionNetworkDelete, "network", &netID, now+10),
+	}); err != nil {
+		t.Fatalf("DeleteNetwork after v2->v3 upgrade: %v", err)
+	}
+	audits, err := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 10})
+	if err != nil || len(audits.Items) != 2 {
+		t.Fatalf("retained audit count after empty network delete = %d (err=%v), want 2", len(audits.Items), err)
+	}
+}
+
+func TestSQLite_ThreeMigrationsDirtyOlderAndNewerRefused(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("SchemaVersionIsTwo", func(t *testing.T) {
-		dbPath := filepath.Join(t.TempDir(), "v2.db")
+	t.Run("SchemaVersionIsThree", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "v3.db")
 		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 		if err != nil {
 			t.Fatalf("sqlite.Open: %v", err)
@@ -885,8 +996,18 @@ func TestSQLite_TwoMigrationsDirtyAndNewerRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SchemaVersion: %v", err)
 		}
-		if ver != 2 {
-			t.Fatalf("SchemaVersion = %d, want 2", ver)
+		if ver != 3 {
+			t.Fatalf("SchemaVersion = %d, want 3", ver)
+		}
+	})
+
+	t.Run("OpenExistingRefusesMissingDBWithoutCreating", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "missing.db")
+		if _, err := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(err, store.ErrSchemaUninitialized) {
+			t.Fatalf("OpenExisting missing db err = %v, want ErrSchemaUninitialized", err)
+		}
+		if _, statErr := os.Stat(dbPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("OpenExisting created missing database file")
 		}
 	})
 
@@ -904,37 +1025,46 @@ func TestSQLite_TwoMigrationsDirtyAndNewerRefused(t *testing.T) {
 		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
 			t.Fatalf("Open without installation table err = %v, want ErrDirtyMigration", openErr)
 		}
+		if _, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			t.Fatalf("OpenExisting without installation table err = %v, want ErrDirtyMigration", openErr)
+		}
 	})
 
-	t.Run("DirtyVersionTwoIsAppliedZeroRefused", func(t *testing.T) {
-		dbPath := filepath.Join(t.TempDir(), "dirty_v2.db")
+	t.Run("DirtyVersionThreeIsAppliedZeroRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "dirty_v3.db")
 		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 		if err != nil {
 			t.Fatalf("sqlite.Open: %v", err)
 		}
-		if _, err := s.RawDBForTesting().ExecContext(ctx, "UPDATE goose_db_version SET is_applied = 0 WHERE version_id = 2"); err != nil {
-			t.Fatalf("mark version 2 dirty: %v", err)
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "UPDATE goose_db_version SET is_applied = 0 WHERE version_id = 3"); err != nil {
+			t.Fatalf("mark version 3 dirty: %v", err)
 		}
 		_ = s.Close()
 
 		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
-			t.Fatalf("Open with dirty v2 err = %v, want ErrDirtyMigration", openErr)
+			t.Fatalf("Open with dirty v3 err = %v, want ErrDirtyMigration", openErr)
+		}
+		if _, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			t.Fatalf("OpenExisting with dirty v3 err = %v, want ErrDirtyMigration", openErr)
 		}
 	})
 
-	t.Run("NewerVersionThreeRefused", func(t *testing.T) {
-		dbPath := filepath.Join(t.TempDir(), "newer_v3.db")
+	t.Run("NewerVersionFourRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "newer_v4.db")
 		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 		if err != nil {
 			t.Fatalf("sqlite.Open: %v", err)
 		}
-		if _, err := s.RawDBForTesting().ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (3, 1)"); err != nil {
-			t.Fatalf("insert v3: %v", err)
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (4, 1)"); err != nil {
+			t.Fatalf("insert v4: %v", err)
 		}
 		_ = s.Close()
 
 		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooNew) {
-			t.Fatalf("Open with v3 schema err = %v, want ErrSchemaTooNew", openErr)
+			t.Fatalf("Open with v4 schema err = %v, want ErrSchemaTooNew", openErr)
+		}
+		if _, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooNew) {
+			t.Fatalf("OpenExisting with v4 schema err = %v, want ErrSchemaTooNew", openErr)
 		}
 	})
 }

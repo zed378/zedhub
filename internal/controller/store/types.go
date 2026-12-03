@@ -19,7 +19,22 @@ const (
 	MaxClientOpIDLen = 128
 	// AuditActionSystemBootstrap is the audit action recorded by one-time controller bootstrap (ADR-071, P1-03).
 	AuditActionSystemBootstrap = "system.bootstrap"
+	// AuditActionNetworkCreate is the audit action recorded when creating a network (P1-03).
+	AuditActionNetworkCreate = "network.create"
+	// AuditActionNetworkUpdate is the audit action recorded when updating a network (P1-03).
+	AuditActionNetworkUpdate = "network.update"
+	// AuditActionNetworkDelete is the audit action recorded when deleting an empty network (P1-03).
+	AuditActionNetworkDelete = "network.delete"
 )
+
+// NetworkNodeCounts summarizes node counts by lifecycle state for a network (P1-03).
+type NetworkNodeCounts struct {
+	Total    int64
+	Active   int64
+	Disabled int64
+	Expired  int64
+	Removed  int64
+}
 
 // Installation represents the one-time controller bootstrap state (ADR-071, P1-03).
 type Installation struct {

@@ -18,6 +18,7 @@ type Repository interface {
 	GetNetwork(ctx context.Context, networkID ID) (*Network, error)
 	GetNetworkByName(ctx context.Context, name string) (*Network, error)
 	ListNetworks(ctx context.Context, req PageRequest) (*Page[Network], error)
+	CountNetworkNodes(ctx context.Context, networkID ID) (NetworkNodeCounts, error)
 
 	// Pre-auth credentials (ADR-032, ADR-061, ADR-062)
 	CreatePreAuthCredential(ctx context.Context, params CreatePreAuthCredentialParams) (*PreAuthCredential, error)

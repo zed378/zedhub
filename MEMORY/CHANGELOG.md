@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: Exact filter read-back and unique node names (ADR-096)
+
+- The nftables read-back check now rejects any ruleset that differs from the plan. Node names are unique per network. P1-08 and P1-09 stay WIP.
+
+Evidence: [round 20 record](records/2026-12-03-P1-round20-readback-and-node-names.md).
+
 ## 2026-12-03: Netmap delivery and peer admission, partial (P1-08, P1-09)
 
 - Both cards are WIP; the nftables read-back verification is not complete.

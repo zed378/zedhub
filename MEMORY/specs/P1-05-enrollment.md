@@ -53,11 +53,11 @@ Authorization follows [Admin RBAC](../../docs/AUTHORIZATION/01-ADMIN-RBAC.md) (a
 
 ## 05 — User flows and state transitions
 
-### Controller-assigned P1 name (ADR-095)
+### Controller-assigned P1 name (ADR-095, ADR-096)
 
-For new enrollment, the controller assigns `node-` followed by the first 6 bytes of the proven machine public key in hex. No agent-supplied name is accepted, no name field is added to the protocol, and an administrator may rename the node. Apply this assignment inside the ADR-032 enrollment transaction; an identity-bound retry returns the existing node rather than assigning a new name or overwriting an administrator's rename.
+For new enrollment, the controller assigns `node-` followed by the first 6 bytes of the proven machine public key in hex. No agent-supplied name is accepted, no name field is added to the protocol, and an administrator may rename the node. Apply this assignment inside the ADR-032 enrollment transaction; an identity-bound retry returns the existing node rather than assigning a new name or overwriting an administrator's rename. Names are unique within a network, including removed-node tombstones. If the generated base is occupied, try `-2`, `-3`, and subsequent decimal suffixes in that same write transaction. The attempt bound is derived from the transaction's existing network-node row count: after the base collision, test at most one more suffix candidate than there are rows, which guarantees a free name in a finite relation. Fail closed if the bound is exhausted. A rename to another node's name in the same network returns a conflict and changes no state.
 
-**PG-08 remains open for name collisions:** ADR-095 delegates collision behavior to this specification, but neither it nor the current P1-05 contract defines whether duplicate generated names are accepted or rejected. Do not invent a suffix, add a uniqueness rule or choose a failure category. Stop the affected implementation until the owner settles this item. Required tests after that decision: exact first-six-byte derivation, no agent-name override, preserved name on retry after administrator rename, and two distinct machine keys sharing their first six bytes.
+Migration 5 creates a unique `(network_id, name)` index. It does not rename stored rows; if an existing database contains duplicate names, migration fails and the daemon refuses to serve. Required tests: rename conflict leaves the existing name unchanged; automatic collisions receive suffixes; concurrent enrollments receive distinct names; and migration failure preserves all legacy names.
 
 ### Primary, denied, interrupted, and retry flows
 

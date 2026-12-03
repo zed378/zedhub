@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -35,6 +36,7 @@ import (
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/preauthkey"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	_ "modernc.org/sqlite"
 )
 
 func writeTestPepperFile(t *testing.T, dir string) string {
@@ -432,6 +434,61 @@ func TestAdminCLI_NodeLifecycle(t *testing.T) {
 				t.Fatalf("output=%q want %q", stdout.String(), tc.want)
 			}
 		})
+	}
+
+	// A failing endpoint audit must roll back the endpoint, network revision and outbox row.
+	faultDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = faultDB.Close() }()
+	if _, err := faultDB.ExecContext(ctx, `CREATE TRIGGER fail_endpoint_audit BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'node.endpoint.set' BEGIN SELECT RAISE(ABORT, 'injected endpoint audit fault'); END`); err != nil {
+		t.Fatalf("create endpoint audit fault trigger: %v", err)
+	}
+	nodeID, err := store.ParseID(nodeIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beforeRevision, beforeEndpointAudits, beforeOutbox int64
+	if err := faultDB.QueryRowContext(ctx, `SELECT policy_revision FROM networks WHERE network_id = ?`, netRec.NetworkID[:]).Scan(&beforeRevision); err != nil {
+		t.Fatal(err)
+	}
+	if err := faultDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE network_id = ? AND action = 'node.endpoint.set'`, netRec.NetworkID[:]).Scan(&beforeEndpointAudits); err != nil {
+		t.Fatal(err)
+	}
+	if err := faultDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM netmap_outbox WHERE network_id = ?`, netRec.NetworkID[:]).Scan(&beforeOutbox); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := admin.RunWithOptions(ctx, []string{
+		"admin", "node", "set-endpoint", nodeIDs[0], "--db", dbPath, "--network", "corp", "--endpoint", "198.51.100.22:51820",
+	}, &stdout, &stderr, "dev", opts); code == admin.ExitOK {
+		t.Fatal("endpoint command succeeded despite audit failure")
+	}
+	var afterRevision, afterEndpointAudits, afterOutbox int64
+	if err := faultDB.QueryRowContext(ctx, `SELECT policy_revision FROM networks WHERE network_id = ?`, netRec.NetworkID[:]).Scan(&afterRevision); err != nil {
+		t.Fatal(err)
+	}
+	if err := faultDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events WHERE network_id = ? AND action = 'node.endpoint.set'`, netRec.NetworkID[:]).Scan(&afterEndpointAudits); err != nil {
+		t.Fatal(err)
+	}
+	if err := faultDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM netmap_outbox WHERE network_id = ?`, netRec.NetworkID[:]).Scan(&afterOutbox); err != nil {
+		t.Fatal(err)
+	}
+	checkStore, err := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchangedNode, err := checkStore.GetNode(ctx, netRec.NetworkID, nodeID)
+	_ = checkStore.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchangedNode.Node.Endpoint != "" || afterRevision != beforeRevision || afterEndpointAudits != beforeEndpointAudits || afterOutbox != beforeOutbox {
+		t.Fatalf("failed endpoint command changed state: endpoint=%q revision %d->%d endpoint audits %d->%d outbox %d->%d",
+			unchangedNode.Node.Endpoint, beforeRevision, afterRevision, beforeEndpointAudits, afterEndpointAudits, beforeOutbox, afterOutbox)
 	}
 
 	// node rename.

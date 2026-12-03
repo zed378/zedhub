@@ -76,7 +76,7 @@ See [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
 
 ## Node and credential lifecycle
 
-At P1 enrollment the controller assigns `node-` followed by the first 6 machine-public-key bytes in hex; an administrator may rename the node. No agent-supplied name or protocol field is accepted (ADR-095). Collision behavior remains PG-08 in P1-05; do not infer uniqueness from the truncated key or silently change the naming scheme.
+At P1 enrollment the controller assigns `node-` followed by the first 6 machine-public-key bytes in hex; an administrator may rename the node. No agent-supplied name or protocol field is accepted (ADR-095). Node names are unique within a network, including tombstones, enforced by the migration-5 unique index on `(network_id,name)` (ADR-096). A colliding generated base receives `-2`, `-3`, and subsequent decimal suffixes in the enrollment transaction; candidate checks are bounded by the existing node-row count plus one. A rename to an in-use name is rejected. Migration 5 does not rewrite legacy rows; duplicate names make startup migration fail closed.
 
 Logical node states are pending, active, expired, disabled, and removed.
 The accepted P1 `nodes.state` CHECK admits only active, disabled, expired and
@@ -152,7 +152,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 |---|---|---|
 | `installation` (ADR-071, migration 2) | Single-row installation id and bootstrap time; a uniqueness constraint permits at most one row | None |
 | `networks` | `network_id` primary key; unique `name` and `ipv6_ula_prefix`; positive key lifetime, boolean approval flag, nonnegative durable `policy_revision`; prefixes and creation/update times | Unique constraints provide indexes |
-| `nodes` | `node_id` primary key; network FK with delete restriction; globally unique 32-byte `machine_pubkey`; P1 state CHECK; unique `(network_id,node_id)`; name and lifecycle timestamps | `(network_id,state,node_id)`, `(network_id,created_at,node_id)` |
+| `nodes` | `node_id` primary key; network FK with delete restriction; globally unique 32-byte `machine_pubkey`; P1 state CHECK; unique `(network_id,node_id)` and `(network_id,name)`; name and lifecycle timestamps | `(network_id,state,node_id)`, `(network_id,created_at,node_id)` |
 | `node_public_keys` | `key_id` primary key; composite `(network_id,node_id)` FK with delete restriction; globally unique 32-byte node public key; nullable 32-byte disco key; key creation/expiry/supersession times; unique `(network_id,node_id,key_id)` | Partial unique `(node_id) WHERE superseded_at IS NULL`; `(network_id,node_id,created_at)` |
 | `address_allocations` | `allocation_id` primary key; composite node/network FK with delete restriction; 4-byte IPv4 and 16-byte IPv6; unique `(network_id,ipv4)`, `(network_id,ipv6)` and `(network_id,node_id)`; allocation time | Unique constraints provide indexes |
 | `preauth_credentials` | `credential_id` primary key; network FK with delete restriction; version 1; 32-byte salt, lookup tag and verifier; boolean reusable, nonnegative use count; creation/expiry/consumption/revocation times and creator; unique `(network_id,credential_id)` | Unique `(network_id,lookup_tag)`; `(network_id,expires_at,revoked_at)` |

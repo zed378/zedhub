@@ -124,6 +124,13 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 			return store.ErrCredentialConsumed
 		}
 
+		// Names are read only after the credential is verified, so an unauthenticated
+		// request cannot make the controller scan a network's nodes (AB-04).
+		nodeName, err := uniqueEnrollmentNodeName(ctx, tx, params.NetworkID, params.NodeName)
+		if err != nil {
+			return err
+		}
+
 		nodeID, err := store.NewID()
 		if err != nil {
 			return err
@@ -142,7 +149,7 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 			ctx,
 			`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, created_at, updated_at, removed_at)
 			 VALUES (?, ?, ?, 'active', ?, ?, ?, NULL)`,
-			nodeID[:], params.NetworkID[:], params.MachinePubKey[:], params.NodeName, params.NowUnix, params.NowUnix,
+			nodeID[:], params.NetworkID[:], params.MachinePubKey[:], nodeName, params.NowUnix, params.NowUnix,
 		); err != nil {
 			return err
 		}
@@ -212,7 +219,7 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 					NetworkID:     params.NetworkID,
 					MachinePubKey: params.MachinePubKey,
 					State:         store.NodeStateActive,
-					Name:          params.NodeName,
+					Name:          nodeName,
 					CreatedAt:     params.NowUnix,
 					UpdatedAt:     params.NowUnix,
 				},
@@ -241,6 +248,41 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 		return nil
 	})
 	return result, err
+}
+
+// uniqueEnrollmentNodeName keeps name allocation inside the serialized enrollment transaction.
+// Trying one more suffix than there are existing network nodes guarantees a free candidate (ADR-096).
+func uniqueEnrollmentNodeName(ctx context.Context, tx *sql.Tx, networkID store.ID, base string) (string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM nodes WHERE network_id = ?`, networkID[:])
+	if err != nil {
+		return "", err
+	}
+	occupied := make(map[string]struct{})
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			_ = rows.Close()
+			return "", err
+		}
+		occupied[name] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return "", err
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	if _, exists := occupied[base]; !exists {
+		return base, nil
+	}
+	for suffix := 2; suffix <= len(occupied)+2; suffix++ {
+		candidate := fmt.Sprintf("%s-%d", base, suffix)
+		if _, exists := occupied[candidate]; !exists {
+			return candidate, nil
+		}
+	}
+	return "", store.ErrConflict
 }
 
 func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store.EnrollNodeParams, retention int64) (*store.EnrollResult, error) {
@@ -492,6 +534,16 @@ func (s *Store) RenameNode(ctx context.Context, params store.RenameNodeParams) (
 		}
 		if rec.Node.State == store.NodeStateRemoved {
 			return store.ErrInvalidTransition
+		}
+		var nameInUse int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM nodes WHERE network_id = ? AND name = ? AND node_id <> ?)`,
+			params.NetworkID[:], params.Name, params.NodeID[:],
+		).Scan(&nameInUse); err != nil {
+			return err
+		}
+		if nameInUse != 0 {
+			return store.ErrConflict
 		}
 		if _, err := tx.ExecContext(
 			ctx,

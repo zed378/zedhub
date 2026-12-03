@@ -191,7 +191,7 @@ func TestAdminCLI_OlderDirtyAndNewerSchemasRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sql.Open: %v", err)
 		}
-		if _, err := raw.ExecContext(ctx, "DELETE FROM goose_db_version WHERE version_id IN (3, 4)"); err != nil {
+		if _, err := raw.ExecContext(ctx, "DELETE FROM goose_db_version WHERE version_id IN (3, 4, 5)"); err != nil {
 			_ = raw.Close()
 			t.Fatalf("downgrade goose version to 2: %v", err)
 		}

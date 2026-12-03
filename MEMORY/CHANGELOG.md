@@ -4,6 +4,16 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: First Phase 1 code (P1-01, P1-02) and the P1 control contract
+
+- P1-01 SQLite repository with atomic audit; P1-02 node key storage. Both in REVIEW.
+- The control protocol is one bidirectional `Connect` stream (ADR-067); lifecycle numbers (ADR-068); pool and admin CLI model (ADR-069, ADR-070).
+
+Evidence:
+
+- [P1-01 record](records/2026-12-03-P1-01-repository.md)
+- [P1-02 record](records/2026-12-03-P1-02-node-keys.md)
+
 ## 2026-12-03: Phase 0 exit accepted; Phase 1 active
 
 - The owner accepted the Phase 0 exit (ADR-063). Evidence from the shared VM counts for the exit. CI stays deferred. P0-09 closes as the release-integrity skeleton; SG-09 and PG-06 move to the release work.

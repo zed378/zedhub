@@ -287,7 +287,7 @@ No runtime test below has been executed by authoring this specification (only th
 | **NAT lab (`make test-lab`, Linux VM)** | Required by `AGENTS.md` once `P1-02` integrates with `P1-05`/`P1-07`/`P1-10` (`P1-13` gate): verify enrolled Linux agents reuse protected keys across daemon restart without exposing private keys in lab artifacts. | `AC-05`, `AC-08`, `NFR-08` |
 | **Performance** | No P1 performance target claimed (`PG-05` open). | N/A (`PG-05`) |
 
-**Evidence to retain in `MEMORY/records/`:** Git commit hash, Linux host OS/kernel, Go toolchain version (`go1.26.9` pinned in `go.mod`), full outputs of `make check`, `make test` (`-race`), `make test-abuse` (`AB-20`, `AB-21`), and sanitized test output confirming zero synthetic sentinels or private keys leaked.
+**Evidence to retain in `MEMORY/records/`:** Git commit hash, Linux host OS/kernel, Go toolchain version (`go1.27.4` pinned in `go.mod`), full outputs of `make check`, `make test` (`-race`), `make test-abuse` (`AB-20`, `AB-21`), and sanitized test output confirming zero synthetic sentinels or private keys leaked.
 
 ## 22 — Delivery, operations, documentation and open decisions
 

@@ -8,6 +8,8 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-03 | P1-02 | [Node keys](records/2026-12-03-P1-02-node-keys.md) | Key storage, AB-20/AB-21, lab VM evidence; card REVIEW |
+| 2026-12-03 | P1-01 | [Repository](records/2026-12-03-P1-01-repository.md) | SQLite repository and atomic audit; card REVIEW |
 | 2026-12-03 | P0-06, P0-07 | [Lab evidence at 868c528](records/2026-12-03-P0-06-P0-07-lab-evidence-868c528.md) | Member-to-member raw UDP through two NATs, 34 calibration assertions, missing-tool negatives; no CI result |
 | 2026-12-03 | P0-10 | [P0 phase summary](records/2026-12-03-P0-phase-summary.md) | Phase 0 exit accepted 2026-12-03; P0-01..P0-10 evidence, ADR-063..065, deferred release work |
 | 2026-12-02 | P0 evidence | [P0 evidence at d74a0be](records/2026-12-02-P0-evidence-d74a0be.md) | Go 1.27.4 recorded local checks, lab interruption evidence and d2e7027 SBOM addendum; no CI result |

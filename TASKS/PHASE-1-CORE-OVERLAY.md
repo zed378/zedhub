@@ -55,7 +55,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented and verified with `make check/test/test-abuse/build-all` on the lab VM (2026-12-03 record); `test-lab` and specification updates for ADR-069/070 pending |
+| **Status** | REVIEW — implemented and verified with `make check/test/test-abuse/build-all` on the lab VM (2026-12-03 record); ADR-069/070 specification updates in; `test-lab` passed 2026-12-03 |
 | **Size** | M (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-02-node-keys.md), [ADRs](../MEMORY/DECISIONS.md) ADR-006, ADR-038, ADR-053 |
@@ -95,7 +95,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | REVIEW — implemented; full gates, root and non-root AB-20/AB-21, fuzzing and test-lab passed on the lab VM (2026-12-03 record) |
 | **Size** | M (estimate) |
 | **Depends on** | P1-01, P1-03 |
 | **References** | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Specification](../MEMORY/specs/P1-04-ip-allocation.md), [ADRs](../MEMORY/DECISIONS.md) ADR-009, ADR-010, ADR-031, ADR-053, ADR-061 |

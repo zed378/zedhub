@@ -1433,3 +1433,207 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Removing the retry; running the switch under the migration file lock.
 
 **Consequences**: Concurrent first open succeeds. The retry runs before any application statement.
+
+## ADR-075 — Admin CLI requires effective UID 0 and records only the host command
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-03 (PG-01) |
+| Decision maker | Product owner |
+
+**Context**: OS check mechanics and audit attribution of the interim admin CLI were open.
+
+**Decision**: `zedhub-controller admin` requires effective UID 0. The audit actor is `host command` with the subcommand; no caller-controlled value such as `SUDO_USER` is recorded or trusted. The first owner account is created entirely by the P3 flow.
+
+**Alternatives considered**: Adding the kernel login UID; recording `SUDO_USER` as unverified.
+
+**Consequences**: P1 audit does not name the person who ran the command. Numeric exit categories are set in the P1-03 specification.
+
+## ADR-076 — The pre-auth verifier pepper is a root-only file
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-01, P1-03 (SG-05, ADR-061) |
+| Decision maker | Product owner |
+
+**Context**: Where the controller gets the pepper was open.
+
+**Decision**: The pepper is a 32-byte file, owned by root with mode `0600`, outside the database directory, with its path set by configuration. The controller refuses to start when it is missing, has the wrong size or has unsafe ownership or permissions. Volume encryption stays an operator duty (ADR-037); the full restore test (AB-22) is P5.
+
+**Alternatives considered**: A service environment variable; systemd credentials.
+
+**Consequences**: Backups of the database do not contain the pepper. Losing it invalidates outstanding pre-auth keys.
+
+## ADR-077 — P1 IPv4 prefixes are `/16` to `/26`, with network and broadcast reserved
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-04 (PG-16, ADR-031) |
+| Decision maker | Product owner |
+
+**Context**: Eligible prefix lengths and reserved addresses were open.
+
+**Decision**: A network prefix length is `/16` to `/26` inclusive. The network and broadcast addresses are never allocated. No gateway address is reserved.
+
+**Alternatives considered**: `/10` to `/28`; `/16` to `/24` with a reserved gateway.
+
+**Consequences**: A `/26` network holds 62 nodes over its lifetime in P1, because addresses are not reused.
+
+## ADR-078 — A network with node history is frozen; local route overlap is a warning
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-03, P1-04 (PG-16) |
+| Decision maker | Product owner |
+
+**Context**: Prefix change, network deletion and host overlap behavior were open.
+
+**Decision**: The prefix cannot change and the network cannot be deleted once any node record exists, including removed nodes. An overlap between the overlay prefix and a local host route is reported as a warning; unrelated host routes are not changed.
+
+**Alternatives considered**: The same rules with an agent that fails closed on overlap; allowing change when only removed nodes remain.
+
+**Consequences**: Address history is preserved. An overlapping LAN may shadow overlay addresses; the warning must say so.
+
+## ADR-079 — IPv6 node addresses are the lowest free `/128` from host offset `0x10000` of the ULA `/48`
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-04 (PG-16, ADR-031) |
+| Decision maker | Product owner |
+
+**Context**: The host layout inside the ULA `/48` was open.
+
+**Decision**: Each node gets the lowest free `/128` starting at host offset `0x10000` of the network `/48` (`<prefix>::1:0`). `::` and `::1` are never allocated. Addresses are not reused in P1.
+
+**Alternatives considered**: An IPv6 suffix derived from the IPv4 host offset; a `/64` per node.
+
+**Consequences**: `AllowedIPs` stays a single `/128` per node.
+
+## ADR-080 — The daemon migrates older schemas; the admin CLI refuses them
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-01, P1-03 (PG-12, ADR-070) |
+| Decision maker | Product owner |
+
+**Context**: Support for older schema versions was open.
+
+**Decision**: The controller daemon migrates every earlier schema version forward in order at start, with a test for each step. The admin CLI never migrates: it refuses an older, dirty or newer schema with a distinct message.
+
+**Alternatives considered**: Letting the CLI migrate; supporting only the previous version.
+
+**Consequences**: The daemon must have started once after an upgrade, including the first install, before admin commands work.
+
+## ADR-081 — P1 proxy support is HTTP CONNECT from a root-owned configuration, none or Basic
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-06, P1-10 (PG-11, ADR-050) |
+| Decision maker | Product owner |
+
+**Context**: Proxy configuration and authentication were open.
+
+**Decision**: The proxy URL is set in a root-owned agent configuration file. Basic credentials, if used, are read from a separate root-owned `0600` file and never logged. Other schemes are rejected. There is no fallback to a direct connection when a proxy is configured.
+
+**Alternatives considered**: Unauthenticated proxies only; proxy environment variables.
+
+**Consequences**: Other authentication schemes need a new decision.
+
+## ADR-082 — P1 fuzz bar is corpus replay plus 60 seconds per target
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-06, P1-13 (PG-19) |
+| Decision maker | Product owner |
+
+**Context**: The P1 fuzz acceptance bar was open.
+
+**Decision**: Each parser fuzz target replays its committed corpus and runs 60 seconds (`initial value`) without a failure. Longer duration and coverage gates are set for P5.
+
+**Alternatives considered**: 10 minutes per target; corpus replay only.
+
+**Consequences**: Evidence is recorded local runs (ADR-025). Severity classification for release stays under PG-19.
+
+## ADR-083 — The P1 controller supports protocol version 1.0 only
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-06, P1-07 (PG-08, ADR-048) |
+| Decision maker | Product owner |
+
+**Context**: The supported version window and hello validation were open.
+
+**Decision**: The agent sends its minimum and maximum major and minor versions. The P1 controller supports exactly 1.0. An empty, zero-major or inverted range, or a range without 1.0, is rejected before any challenge is issued. Golden vectors cover the selection.
+
+**Alternatives considered**: Any minor within major 1; a configurable window.
+
+**Consequences**: A later minor version needs an explicit widening of the window.
+
+## ADR-084 — Origin mTLS uses an operator private CA; `CF-Connecting-IP` is trusted only from cloudflared
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-06 (SG-17, ADR-034, ADR-049) |
+| Decision maker | Product owner |
+
+**Context**: Origin certificate issuance and the client-address header were open.
+
+**Decision**: The operator runs a private CA that issues the controller origin certificate and the cloudflared client certificate, with a documented rotation procedure. `CF-Connecting-IP` is used only on a connection authenticated with that client certificate; the origin listener is not publicly exposed. On any other path the header is ignored.
+
+**Alternatives considered**: Cloudflare-issued origin certificates; no source header in P1.
+
+**Consequences**: Certificate lifetimes and rotation steps are written in the deployment documents.
+
+## ADR-085 — The real Cloudflare Tunnel stream test is a P1 exit requirement, not a P1-06 requirement
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-06, P1-14 (PG-07) |
+| Decision maker | Product owner |
+
+**Context**: Long-lived gRPC through a real tunnel needs a tunnel that does not exist yet.
+
+**Decision**: P1-06 is implemented and tested over direct TLS. The long-lived stream test through a real Cloudflare Tunnel is required before the P1 exit (P1-14), on a test tunnel that the owner provides then. No tunnel token enters the repository.
+
+**Alternatives considered**: Providing a tunnel now; verifying direct TLS only in P1.
+
+**Consequences**: Until that test passes, no document claims that the tunnel deployment works.
+
+## ADR-086 — Generated protobuf and gRPC Go code is committed and built with pinned local generators
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-03 |
+| Status | Accepted |
+| Task | P1-06 (PG-08) |
+| Decision maker | Product owner |
+
+**Context**: Runtime code needs generated messages and gRPC stubs; generation used a remote plugin and nothing was committed.
+
+**Decision**: Generated code is committed under `proto/gen/go`, produced with `protoc-gen-go` and `protoc-gen-go-grpc` at versions pinned in `.tools`. `make check` fails on drift. It is never edited by hand.
+
+**Alternatives considered**: Generating at build time; committing output of remote plugins.
+
+**Consequences**: Builds work offline from a tag. A generator version change regenerates the code in the same commit.

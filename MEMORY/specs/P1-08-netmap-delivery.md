@@ -21,7 +21,7 @@ Enrolled `zedhubd` agents need an up-to-date, node-specific view of their networ
 Current repository state: `proto/zedhub/control/v1/control.proto` defines only a placeholder `ControlEnvelope` (`protocol_major`, `protocol_minor`); no netmap RPCs, outbox tables, fan-out hub, sequence tracker, or agent netmap applier exist in `cmd/` or `internal/`.
 
 Intended P1-08 outcome:
-1. After TLS 1.3 connection and `P1-07` Ed25519 machine-key authentication, the controller streams an initial authorized `NetmapSnapshot` followed by strictly ordered `NetmapDelta` messages over a long-lived gRPC server-streaming RPC.
+1. After TLS 1.3 connection and `P1-07` Ed25519 machine-key authentication, the controller streams an initial authorized `NetmapSnapshot` followed by strictly ordered `NetmapDelta` messages over a long-lived gRPC bidirectional-streaming RPC.
 2. Each netmap view is compiled per authenticated recipient under `P1-09` and ADR-029 rules so no peer is disclosed before authorization.
 3. State mutations and their outbox publication records commit atomically with required admin audit events (`ADR-030`), preventing uncommitted or rolled-back changes from reaching subscribers.
 4. Agents validate recipient binding, versions, epochs, sequence continuity, and bounds before atomically installing views behind the ADR-029 deny barrier (`SG-16`), and reconnect with bounded backoff and jitter (`SG-03`) on stream loss or sequence divergence.
@@ -80,7 +80,7 @@ This work belongs in Phase 1 because overlay connectivity (`P1-10`) and authoriz
 |---|---|---|---|
 | `FR-01`, `FR-06` | Bind every netmap envelope and compiled view to the node's single network and controller-allocated stable IPv4/IPv6 addresses. | Envelope contains `network_id` and `recipient_node_id`; cross-network peer injection or address mismatch fails validation. | `P1-08` unit & integration view-isolation tests (`AB-03`, `AB-12`). |
 | `FR-05`, `FR-09` | Respect `active`, `expired`, `disabled`, and `removed` lifecycle states on subscribe and delta updates; keep established tunnels operating across controller restart within `SG-01` validity. | Non-active nodes cannot open ordinary streams; controller restart preserves established ping traffic in lab without dropping valid tunnels, then reconciles on reconnect. | `P1-08` / `P1-10` Linux lab restart test (`AC-07`, `AB-13` boundary). |
-| `FR-07`, `FR-08` | Deliver authorized netmap updates over outbound TLS 1.3 gRPC server-streaming after `P1-07` authentication; reconnect with bounded jittered backoff. | Initial `NetmapSnapshot` precedes any `NetmapDelta`; disconnects trigger bounded backoff reconnect without competing concurrent streams per node. | `P1-08` stream lifecycle & backoff tests (`AC-05`, `AB-05`). |
+| `FR-07`, `FR-08` | Deliver authorized netmap updates over outbound TLS 1.3 gRPC bidirectional-streaming after `P1-07` authentication; reconnect with bounded jittered backoff. | Initial `NetmapSnapshot` precedes any `NetmapDelta`; disconnects trigger bounded backoff reconnect without competing concurrent streams per node. | `P1-08` stream lifecycle & backoff tests (`AC-05`, `AB-05`). |
 | `FR-10`, `FR-12` | Never include machine, node, or disco private keys, pre-auth keys, passwords, sessions, or API tokens in netmaps, outbox payloads, or diagnostics. | Protobuf schema has public keys only; secret-redaction tests pass with synthetic canaries across success and failure paths. | `P1-08` schema check & `AB-21` canary suite. |
 | `FR-13`, `FR-31`, `FR-32` (`ADR-029`) | Distribute only `P1-09`-authorized peers (minimal reciprocal view for audited A->B ICMP/ICMPv6 echo grants) with exact `AllowedIPs`; apply atomically behind the deny barrier (`SG-16`). | Unauthorized peers are absent from snapshots and deltas; failed filter/peer install keeps overlay packet gate closed; no old-view replay rollback. | `P1-08`/`P1-09` visibility & deny-barrier tests (`AB-03`, `AB-12`, `SG-16`). |
 | `FR-22` | Fail closed on TLS, authentication, envelope validation, sequence divergence, or filter installation errors; never open an unfiltered or plaintext path. | Rejected deltas trigger resync without partial application; failed install keeps packet gate closed. | `P1-08` negative validation & failure-injection tests (`AB-04`, `AB-10`). |
@@ -137,19 +137,51 @@ When measured in P1-13 / P5 under [00-TARGETS-AND-METHOD.md](../../docs/PERFORMA
 
 ## 09 — Control protocol contract
 
+
+**Lifecycle wire numbers (ADR-068):** `UNSPECIFIED=0` (always rejected), `PENDING=1`, `ACTIVE=2`, `EXPIRED=3`, `DISABLED=4`, `REMOVED=5`. Never renumber/reuse these values; P1 netmaps carry only active peers, with other states for P3.
+
+### Single-stream ordering and authority (ADR-067)
+
+ADR-067 supersedes earlier connection-scoped/session-handoff wording. ADR-068 fixes lifecycle enum numbers; neither changes the ADR-054 signed transcript bytes.
+
+The sole P1 control RPC is `ControlService.Connect(stream AgentMessage) returns (stream ControllerMessage)`. The session is this individual RPC stream, not its underlying TLS or HTTP/2 connection: concurrent streams on a shared cloudflared origin connection share no authentication authority. No unary hello, challenge, proof, enrollment or separate netmap RPC exists in P1. No session identifier in metadata, a request body or another call is accepted as authority; `attempt_id` identifies only a pending proof on its issuing stream. No bearer session token is returned.
+
+| Stream state | Accepted agent message | Controller action / next state |
+|---|---|---|
+| New | Exactly one `AgentMessage.hello` (`VersionHelloRequest`) | Send `ControllerMessage.hello`; bind selected version to this stream. |
+| Hello accepted | Exactly one `AgentMessage.challenge_request` (`IssueMachineChallengeRequest`) | Admit under ADR-040/060, bind immutable attempt and operation to this stream, send `ControllerMessage.challenge`. |
+| Challenge issued, AUTHENTICATE | Exactly one `AgentMessage.proof` (`ProveMachineChallengeRequest`) | Consume and verify the stream's attempt, selected version and identity; check active membership and key expiry; send empty `ControllerMessage.proof_result` only on success. |
+| Challenge issued, ENROLL | Exactly one `AgentMessage.enroll` (`EnrollRequest` containing the ENROLL proof) | Verify and consume proof first; then perform ADR-032/061 atomic credential redemption or identical retry. Send `ControllerMessage.enroll_result` and grant stream authority only after commit. |
+| Authorized | `AgentMessage.netmap_request` (`SubscribeNetmapRequest`, retained as an in-stream payload only) | Check current recipient/network authority; deliver `ControllerMessage.netmap` with a full snapshot, then consecutive deltas on this same stream. Last-seen counters are diagnostic, never a replay/session credential. |
+
+Before accepted proof (and committed ENROLL redemption), only the next message in this sequence is allowed. An early netmap request, a second hello, a repeated challenge request, a proof/ENROLL operation mismatch, an empty or unknown-only wrapper, or any other out-of-order message closes the stream without netmap disclosure or enrollment mutation. A proof for an attempt issued on another stream is rejected even on the same HTTP/2 connection, with identical identity and valid signature; neither stream gains authority from that submission. Apply ADR-040's atomic consumption rules to an eligible same-stream well-formed proof; no failure restores a consumed attempt.
+
+Measure the ADR-046 **15 s authentication deadline (`initial value`) from stream start to accepted proof**; hello, challenge, proof verification and any required enrollment commit must complete within that budget. Receiving another message never resets it. The separate `< 60 s` attempt TTL does not extend the handshake. The `10 s` unary limit remains an ADR-046 bound for any separately specified unary surface; it is not a per-message timer or a deadline for the long-lived `Connect` RPC. Apply the `1 MiB` serialized limit to the complete outer wrapper; netmap delta and queue accounting include wrapper overhead conservatively. Retain the `5 s` send deadline, stream/queue caps and `1?60 s` full-jitter reconnect backoff (all `initial values`).
+
+Transport failure, cancellation, client stream closure, handshake deadline, malformed/out-of-order/failed proof, failed enrollment, membership disable/remove, queue overflow or send timeout closes the affected stream and ends its authority. A normal authenticated stream remains open for netmap delivery. Snapshot resynchronization/rotation closes the old stream and opens a new `Connect` with fresh hello, challenge and proof; it never transfers a session or authenticates a sibling stream. Established overlay traffic remains subject to the independent snapshot lease rules.
+
+Errors terminate `Connect` with gRPC status codes under the existing failure/admission semantics (including resource-exhausted for exhausted admission); there is no typed rejection message because the documents do not fix a complete rejection payload/code table. Never put credentials, proofs or raw netmaps in status details. Exact hello range validation, multi-major selection and support windows remain PG-08; tunnel stability and deployment evidence remain SG-17/PG-07. This contract is specified behavior, not runtime evidence.
+
+### Defined ENROLL payload and remaining bounds (ADR-032, ADR-054, ADR-061, ADR-067)
+
+`EnrollRequest.proof` reuses `ProveMachineChallengeRequest` (operation ENROLL, requested network and empty node ID); `preauth_key` carries the opaque credential bytes outside the signature transcript; `node_public_key` is the 32-byte WireGuard public key; `disco_public_key` is the optional 32-byte P2 slot; `client_op_id` carries the stable opaque retry bytes (1?128 bytes in the ADR-061 P1-01 DDL). No tag, approval, rotation, private-key or session-token field is added. Tags remain forbidden in P1, not silently accepted by ignoring unrecognized fields. `EnrollResponse.self` reuses `SelfNode` for the committed node ID, network, assigned addresses, public key, active state and key validity; it returns no secret or session handle. The subsequent authenticated snapshot supplies netmap lease metadata separately.
+
+Credential presentation/encoding and its exact byte cap, optional disco handling in P1, treatment of attempted tag extensions and other unknown fields, and remaining enrollment field validation stay PG-08/SG-03; the draft fields do not settle these gaps or authorize shipping an incomplete parser. Identical ADR-032 retry on a new stream still needs a fresh ENROLL challenge and returns the same committed non-secret identity/result only after tuple and current membership checks. ENROLL request/response field numbers are draft contract additions for review, not additional RPCs.
+
+
 Per [Control Protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../../docs/PROTOCOL/01-NETMAP.md):
 - **Transport:** Outbound `zedhubd` gRPC over TLS 1.3 on TCP port 443; server identity and certificate verified; no plaintext, anonymous, or TLS < 1.3 fallback (`FR-07`, `FR-22`).
-- **Authentication binding (`ADR-048`):** Netmap subscription requires `P1-07` proof and membership checks. The attempt identifier becomes a session identifier bound server-side to the TLS/gRPC connection, machine, node, network and negotiated version; no portable bearer session exists. Connection loss ends authority and reconnect requires a fresh challenge. Disable/remove immediately ends the node's streams. Exact transcript byte table/golden vectors and operation enum values remain `PG-08` work.
+- **Authentication binding (`ADR-048`):** Netmap subscription requires `P1-07` proof and membership checks. The attempt identifier becomes a session identifier bound server-side to the Connect stream, machine, node, network and negotiated version; no portable bearer session exists. Stream loss ends authority (ADR-067) and reconnect requires a fresh challenge. Disable/remove immediately ends the node's streams. ADR-054 fixes transcript bytes/vectors and operation values; ADR-067 fixes the single-stream binding. Remaining PG-08 work is hello validation, multi-major selection, support windows, enrollment field validation and P3 rotation.
 - **Version compatibility (`NFR-21`, `C-34`):** Current committed `proto/zedhub/control/v1/control.proto` defines `ControlEnvelope` (`protocol_major = 1`, `protocol_minor = 2`). All new messages belong in `zedhub.control.v1` and must pass `buf lint` and `buf breaking` (`FILE` mode in `proto/buf.yaml`) against committed `main`. Removed field numbers and names must never be reused; incompatible major versions fail explicitly (`PG-08`).
 
 **Proposed protobuf field table — contract decided by `ADR-051`; to be written to `proto/` in P1-08 and reviewed with `buf breaking`.**
 
 ```protobuf
-// ADR-051 proposed field table; write to proto in P1-08 and review with buf breaking.
+// ADR-051 payloads, ADR-067 stream; wrappers are defined in control.proto.
 service ControlService {
-  // Server-streaming RPC opened only after P1-07 machine-key session auth.
-  // ADR-048: connection-scoped session, bound to authenticated machine/node/network/version.
-  rpc SubscribeNetmap(SubscribeNetmapRequest) returns (stream NetmapEnvelope);
+  // ADR-067: hello, challenge, proof/ENROLL and netmaps use one stream.
+  // ADR-067: wrappers and ordered pre-proof state machine are defined below.
+  rpc Connect(stream AgentMessage) returns (stream ControllerMessage);
 }
 
 message SubscribeNetmapRequest {
@@ -226,6 +258,7 @@ message InboundFilterUpdate {
   repeated InboundEchoGrant grants = 2;
 }
 
+// ADR-068: permanent wire numbers; unspecified is always rejected.
 enum NodeLifecycleState {
   NODE_LIFECYCLE_STATE_UNSPECIFIED = 0;
   NODE_LIFECYCLE_STATE_PENDING = 1;
@@ -271,7 +304,7 @@ Netmap delivery (`P1-08`) supplies the authenticated inputs consumed by `P1-09` 
 ## 11 — Agent and local host integration
 
 Within `zedhubd`:
-- **Stream lifecycle ownership:** One controller-stream coordinator goroutine (owned by the `zedhubd` daemon lifecycle `context.Context`) manages TLS dial, `P1-07` authentication, `SubscribeNetmap` read loop, heartbeat/keepalive timeouts, and backoff timer (`00-GO-STANDARDS.md`). `zedhub down` or daemon shutdown cancels the context, closes the stream cleanly, and joins all goroutines before interface teardown (`P1-10`).
+- **Stream lifecycle ownership:** One controller-stream coordinator goroutine (owned by the `zedhubd` daemon lifecycle `context.Context`) manages TLS dial, `P1-07` authentication, `Connect` receive loop, heartbeat/keepalive timeouts, and backoff timer (`00-GO-STANDARDS.md`). `zedhub down` or daemon shutdown cancels the context, closes the stream cleanly, and joins all goroutines before interface teardown (`P1-10`).
 - **Separation from WireGuard data plane (`FR-09`):** Cancelling or disconnecting the control stream **must not** tear down the WireGuard interface or drop established peer tunnels when a valid cached/installed netmap remains within `SG-01` validity rules.
 - **Local control socket (`P1-11`, `SG-06`, `AB-20`):** `zedhub status` reads a sanitized summary of control-stream state (connected/reconnecting/offline, `history_epoch`, `seq`, `policy_revision`, authorized peer summaries) over the privileged local socket (root + explicitly configured operator group only). Raw netmap envelopes, peer inventories outside `P1-09` visibility, private keys, and credentials are never exposed.
   - **Agent-restart netmap persistence (ADR-057/058):** Persist a versioned record under root-owned `0700`/`0600` storage (ADR-038). It contains the exact authenticated source snapshot, complete materialized effective view, controller origin, local machine public key, lease/clock data, `history_epoch`, `seq`, and `policy_revision`. Protect it with HMAC-SHA-256 under a separate random 32-byte node-local key drawn from the OS CSPRNG; the key is neither the machine key nor the WireGuard key, is never sent to the controller or logged, and is directory-synced before any cache that uses it. Do not overwrite an existing key during initial key creation. On **every** daemon restart, take exclusive ownership, close and verify the gate, clear both live request sets, then require a fresh authenticated full snapshot before reopening traffic; the record supplies only the revision floor and diagnostics. A corrupt, tampered, foreign-node/network, wrong-identity, or future-version record is rejected, and the agent waits for a fresh snapshot. No older record is used as fallback authority.
@@ -322,7 +355,7 @@ Not applicable in Phase 1 (`P2` scope): `P1-08` does not populate `relay_map`, d
 ## 14 — Keys, enrollment and lifecycle
 
 - **Key separation (`ADR-006`, `03-KEY-MANAGEMENT.md`):**
-  - Ed25519 **machine key** authenticates the control connection (`P1-07`) before `SubscribeNetmap` is permitted.
+  - Ed25519 **machine key** authenticates the control connection (`P1-07`) before netmap delivery on `Connect` is permitted.
   - Curve25519 **node key** public key is distributed in `SelfNode` and `PeerView` for WireGuard peer configuration. Private keys remain strictly on the generating node (`C-08`).
 - **Lifecycle state enforcement (`09-ENROLLMENT-AND-NODE-LIFECYCLE.md`):**
   - Only `active` nodes may hold an ordinary active netmap subscription.
@@ -335,7 +368,7 @@ Not applicable in Phase 1 (`P2` scope): `P1-08` does not populate `relay_map`, d
 
 ## 15 — Identity, admin authorization and network ACL
 
-- **Subscription authorization:** Controller verifies the `P1-07` authenticated `(network_id, node_id)` and checks current `active` lifecycle state before starting the stream and before each delivered update. Request parameters in `SubscribeNetmapRequest` cannot select another node or network (`00-CONTROL-PROTOCOL.md`).
+- **Subscription authorization:** Controller verifies the `P1-07` authenticated `(network_id, node_id)` and checks current `active` lifecycle state before starting netmap delivery on the already-open Connect stream and before each delivered update (ADR-067). Request parameters in `SubscribeNetmapRequest` cannot select another node or network (`00-CONTROL-PROTOCOL.md`).
 - **Peer visibility and ACL compilation (`P1-09`, `ADR-029`):**
   - Controller filters every snapshot and delta through `P1-09` peer-grant compilation before serialization.
   - For an A->B grant, A receives `PeerView(B)` and B receives `PeerView(A)` (minimal reciprocal view), while only B receives `InboundEchoGrant(A -> B)` for receiving-agent enforcement (`SG-14`). Node C receives neither A nor B.
@@ -381,6 +414,19 @@ Per [Data Model](../../docs/DATABASE/00-DATA-MODEL.md), `ADR-030` and `ADR-051`:
 
 ## 20 — Threats, abuse cases, controls and detection
 
+### Single-stream abuse acceptance cases (ADR-067)
+
+These are required runtime tests to implement with the P1-06/07/08 handlers; no executable runtime test or passing evidence is asserted here.
+
+- `TestAB10_ControlStream_PreProofOrdering`: on fresh streams inject a netmap request, enrollment/proof before challenge, challenge before hello, empty/unknown-only wrapper and repeated challenge; assert stream closure, no snapshot, no authority, no enrollment transaction.
+- `TestAB10_ControlStream_SecondHello`: send hello twice before proof and again after authentication; each second hello closes its stream and cannot renegotiate version or reset its deadline.
+- `TestAB02_ControlStream_ForeignAttempt`: open two streams on one HTTP/2 connection and two on different connections; submit a correctly signed A-attempt proof on B (including ENROLL); reject B without granting authority, leaking a netmap or redeeming a key. Also replay a consumed attempt after reconnect; require a fresh challenge.
+- `TestAB10_ControlStream_HandshakeDeadline`: advance a controlled clock across 15 s from stream start while delaying hello/challenge/proof/ENROLL commit; assert closure at the boundary, no deadline reset and no late authority, even with an unexpired 60 s attempt TTL (initial values).
+- `TestAB01_ControlStream_EnrollCommitGate`: invalid ENROLL proof never redeems a credential; transaction rollback yields no enroll result, authority or snapshot; an ambiguous committed response retries only with fresh stream/hello/challenge and the identical ADR-032 tuple.
+- `TestAB13_ControlStream_AuthorityEnds`: close/cancel the stream, disable/remove its node or restart the controller; reject copied attempt/session metadata on siblings/new streams, and require fresh authentication and a full snapshot before new authority.
+- `TestAB04_ControlStream_WrapperBounds`: fuzz both outer oneof wrappers and nested messages; bound the complete serialized wrapper at 1 MiB and enforce ADR-046 send/queue limits (initial values), rejecting oversized, truncated and unknown-only inputs without unbounded allocation or disclosure.
+
+
 | AB reference | Asset / actor / scenario | Preventive control | Detection reference | Negative test and phase |
 |---|---|---|---|---|
 | `AB-03` | Tunnel source-IP spoofing via wide `AllowedIPs` in netmap | Controller emits exact `P1-04` host addresses only; agent rejects wider prefixes before WireGuard config (`SC-05`, `SC-06`). | `DET-03`: source-validation/filter drops and rejected netmap config (no payload logging). | Inject netmap with `/24` or `0.0.0.0/0` `allowed_ips` in P1; agent rejects update and closes/keeps gate closed (`P1-08`/`P1-09`). |
@@ -399,7 +445,7 @@ These are planned acceptance tests, not implemented or executed evidence:
 1. **`TestAB10_Netmap_DeltaCannotExtendLease`** — Submit otherwise consecutive deltas that supply later snapshot-only lease metadata or increase key expiry. Reject lease renewal from a delta and prove the gate still closes at the original snapshot deadline; only a new authenticated full snapshot grants a new lease (`AB-13`, `ADR-051`).
 2. **`TestAB10_Netmap_PolicyRevisionIntegrity`** — Reject a consecutive delta below installed `policy_revision`, a snapshot that rolls revision back across an epoch change, and different effective policy under the same revision. Keep the gate closed on the integrity error and resynchronize; identical duplicates remain no-ops. Restart the controller and verify the durable network counter never decreases/reuses revisions (`ADR-051`).
 3. **`TestAB05_Netmap_InitialBounds`** — Test the `1 MiB` control message, `256 KiB` delta, `49` resulting peers, `8` queued entries or `512 KiB` queue bytes, `1` subscription per node and `250` controller-stream boundaries (`initial values`, `ADR-046`). Oversize delta requires snapshot resubscription; queue overflow closes only the slow stream. Exercise `5 s` per-send deadline, `15 s` total handshake, `10 s` unary deadline and `1–60 s` full-jitter reconnect backoff; verify bounded rejection/allocation (`AB-04`).
-4. **`TestAB10_Netmap_HelloAndConnectionBinding`** — Reject hello with no common major before authentication; reject changed negotiated version or a valid session identifier copied to another connection/node/network. Reconnect requires fresh hello/challenge and a snapshot; disable/remove immediately ends active streams (`ADR-048`, `AB-12`, `AB-13`).
+4. **`TestAB10_Netmap_HelloAndStreamBinding`** — Reject hello with no common major before authentication; reject changed negotiated version or a valid session identifier copied to another connection/node/network. Reconnect requires fresh hello/challenge and a snapshot; disable/remove immediately ends active streams (`ADR-048`, `AB-12`, `AB-13`).
 5. **`TestAB13_Netmap_LeaseAndRestartClock`** — Enforce both snapshot lease timestamps, the `24 h` maximum and authoritative key `not_after - 5 min` (`initial values`). Expiry closes the gate. With a synthetic protected-cache fixture, verify all section 11 fields are retained for revision-floor/diagnostic use, but every restart closes the gate, clears live request state, and requires a fresh authenticated full snapshot (`ADR-045`, `ADR-057`).
 6. **`TestAB13_Netmap_PersistedRecordIntegrity`** — Verify the exact v1 encoding and length equation, constant-time HMAC-SHA-256 verification, atomic temp-write/rename/directory-sync behavior, and rejection of truncated/oversized, tampered-MAC, foreign-node/network, wrong-controller, and unknown-future-version records. A rejected record never opens traffic or falls back to an older record (`ADR-058`).
 7. **`TestAB13_Netmap_RestartDuringOutage`** — Start with a valid installed view, stop the agent while the controller is unreachable, restart it, and prove the packet gate remains closed and both live request sets are empty until a fresh authenticated full snapshot is installed (`ADR-057`).
@@ -427,6 +473,6 @@ Acceptance additionally requires every mandatory decision-derived case in sectio
 | Phase work | `P1-08` is Phase 1 work depending on `P0-10` exit and `P1-04`, `P1-07`, `P1-09`. Do not begin `P1-08` implementation until `P0-10` passes and all blocking open decisions below are resolved. Do not start Phase 2 work (`disco`, `relay`) before `P1-14` exit review passes (`C-32`). |
 | Deployment / release | Controller runs as a static Linux binary/container (`ADR-017`) behind Cloudflare Tunnel (`ADR-021`) or on its own public IP (`ADR-034`). Long-lived gRPC streaming through Cloudflare Tunnel requires explicit verification under `SG-17` (`make` / lab / tunnel tests). No new inbound ports on agents (`C-05`). |
 | Operation | Emit bounded, secret-free structured logs and metrics (`DET-02`, `DET-06`, `DET-08`) covering active streams, outbox lag, queue evictions, reconnect rates, and deny-barrier failures. Exact metric names/buckets (`PG-27`), alert thresholds (`PG-28`), and log retention/rotation (`PG-29`, `Q-10`) remain open. |
-| Documentation | This file specifies `P1-08` only. Do not modify `docs/PLAN/` or `docs/SECURITY/` as a side effect (`C-33`). Write the decided typed field table (including `PeerView.may_initiate_echo`) to `proto/` in P1-08 and review with `buf breaking`; the remaining `PG-08` byte table and enum items stay open. |
-| Open decisions | **Remaining P1 dependencies:** `PG-08` (exact transcript byte table/golden vectors and operation enum values); SG-01 revocation-convergence evidence; `SG-03` (unprovided per-field collection/string maxima and unauthenticated CPU budgets); `PG-12` (physical SQLite outbox schema and isolation); remaining `PG-14`/`SG-13` implementation/evidence and `SG-17` deployment/tunnel evidence. `ADR-051`/`ADR-055` settle typed messages, `may_initiate_echo`, durable network revision/integrity, sequencer cutover and lease metadata; writing the field table to `proto/` and reviewing it with `buf breaking` are implementation/verification work, not undecided design. `ADR-057` settles diagnostic-only persisted state and fresh-snapshot restart recovery; `ADR-058` settles the HMAC record and atomic write. `ADR-048` settles enrollment/session/version behavior, and `ADR-046` settles P1 message/peer/delta/queue/stream/deadline/backoff bounds. **Later/non-blocking scope:** `SG-03` P2 candidate/probe/relay budgets; `PG-05` fan-out numerical target; `PG-27`/`PG-28`/`PG-29` observability catalog/thresholds/retention. |
+| Documentation | This file specifies `P1-08` only. Do not modify `docs/PLAN/` or `docs/SECURITY/` as a side effect (`C-33`). Write the decided typed field table (including `PeerView.may_initiate_echo`) to `proto/` in P1-08 and review with `buf breaking`; remaining `PG-08` hello validation, multi-major selection, support windows, enrollment field validation and P3 rotation stay open (ADR-054/067 settle transcript/enum/stream). |
+| Open decisions | **Remaining P1 dependencies:** `PG-08` (hello validation, multi-major selection, support windows, enrollment field validation and P3 rotation; ADR-054/067 settle transcript/enum/stream); SG-01 revocation-convergence evidence; `SG-03` (unprovided per-field collection/string maxima and unauthenticated CPU budgets); `PG-12` (physical SQLite outbox schema and isolation); remaining `PG-14`/`SG-13` implementation/evidence and `SG-17` deployment/tunnel evidence. `ADR-051`/`ADR-055` settle typed messages, `may_initiate_echo`, durable network revision/integrity, sequencer cutover and lease metadata; writing the field table to `proto/` and reviewing it with `buf breaking` are implementation/verification work, not undecided design. `ADR-057` settles diagnostic-only persisted state and fresh-snapshot restart recovery; `ADR-058` settles the HMAC record and atomic write. `ADR-048` settles enrollment/session/version behavior, and `ADR-046` settles P1 message/peer/delta/queue/stream/deadline/backoff bounds. **Later/non-blocking scope:** `SG-03` P2 candidate/probe/relay budgets; `PG-05` fan-out numerical target; `PG-27`/`PG-28`/`PG-29` observability catalog/thresholds/retention. |
 | Completion record | Upon `P1-08` implementation and verification, record observed commands, host/toolchain (`go1.26.9`, Linux lab kernel), commit hash, and AB-nn evidence in `MEMORY/records/` and update `TASKS/PROGRESS.md` and `TASKS/PHASE-1-CORE-OVERLAY.md` per [task conventions](../../TASKS/00-TASK-CONVENTIONS.md) (no CI claims per `ADR-025`). |

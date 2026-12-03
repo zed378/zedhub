@@ -2,7 +2,7 @@
 
 **Status:** Specified — P1 physical storage contract accepted by ADR-061 and extended with `echo_grants` by ADR-062; baseline 2026-12-02. Implementation and pinned-driver/Goose verification remain outstanding.
 
-This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery; ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. Remaining PG-12 implementation checks stay explicit. No tables or migrations are implemented. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
+This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery; ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
 
 ## Authority and storage direction
 
@@ -161,10 +161,11 @@ are strictly increasing across committed events, not necessarily consecutive;
 never wrap (ADR-061). Composite network-scoped relationships reject
 cross-network links. Removal never deletes P1 node/address rows.
 
-**PG-12 remains open:** Pinned SQLite driver selection and verification of
-immediate-write support, Goose locking/transaction and dirty-state behavior,
-pool sizing/retry policy, and the detailed upgrade compatibility matrix require
-implementation verification. `echo_grants` is the accepted ninth P1 table;
+**PG-12 remains open:** Verify immediate-write support, Goose locking/transaction
+and dirty-state behavior with the ADR-066 pinned `modernc.org/sqlite` driver,
+and define the detailed upgrade compatibility matrix. ADR-069 settles pool
+sizing and no-automatic-retry policy; conformance evidence remains required.
+`echo_grants` is the accepted ninth P1 table;
 `UNIQUE(network_id,lookup_tag)` is the accepted network-scoped uniqueness rule,
 not a global uniqueness requirement (ADR-062). P2+ tables and REST idempotency
 storage are outside these nine tables; a P1 REST store requires a separately
@@ -184,9 +185,14 @@ initialization if any effective setting cannot be confirmed. This per-connection
 requirement follows ADR-061 even where R10/U54 mentions database-open scope.
 Every write begins with `BEGIN IMMEDIATE` or the pinned driver's verified
 equivalent before read-modify-write decisions. Keep transactions short; no
-network, signature or user-wait I/O occurs inside them. Busy-timeout expiry
-rolls back the entire transaction and returns a safe retryable storage error.
-Driver support, pool sizing and any retry policy remain PG-12 checks.
+network, signature or user-wait I/O occurs inside them. ADR-069 sets maximum
+`4` open and `4` idle connections (`initial values`); P1-13 measures contention
+before these values change. Still busy after the ADR-061 timeout returns a
+distinct safe busy error (`store.ErrBusy`), rolling back any active transaction.
+No automatic retry occurs, including initialization: do not reissue a busy
+operation or replay a transaction. The caller decides whether to attempt again.
+SQLite's configured busy wait is separate from application retry. Pinned-driver
+conformance remains PG-12.
 
 Publish netmaps only from committed state.
 Rollback cannot leave subscribers with a newly authorized peer or route.
@@ -197,6 +203,27 @@ returns view inputs, network revision and the matching outbox high-water commit
 position for the per-view sequencer cutover. Notify subscribers only after
 successful commit; dispatchers re-read committed state. Fresh snapshots are
 required on reconnect/restart; P1 makes no resumable-replay promise (ADR-061).
+
+### Direct-database admin CLI and outbox polling (ADR-070)
+
+`zedhub-controller admin ...` opens the database directly through the repository,
+with the daemon running or stopped. Only root may invoke it. The database and
+its directory are root-owned and root-only (`0600` files, `0700` directory);
+protect WAL and SHM sidecars under the same boundary (ADR-070). Refuse non-root
+callers before state access and refuse dirty or newer schemas without mutation.
+No admin socket or new network surface is added (ADR-035, ADR-070). Exact OS
+privilege-check mechanics, numeric CLI exit codes, additional audit attribution
+and P1-to-P3 bootstrap handoff remain PG-01. Older-schema CLI compatibility and
+the upgrade matrix remain PG-12; infer no downgrade or repair path.
+
+Each CLI mutation and its audit event share one immediate transaction under
+ADR-069/070. Netmap-visible changes also commit policy revision and outbox row
+atomically (ADR-051). The daemon polls committed outbox rows with new
+`commit_pos` values every `1 second` (`initial value`, ADR-070), preserving
+ADR-051 snapshot/high-water cutover and ordering. A separate CLI process cannot
+rely on in-memory notifications; rolled-back changes are invisible. Propagation
+may lag by the poll interval plus delivery; this is not a measured latency
+guarantee. Retention preserves rows needed by live sequencers.
 
 ## Retention (ADR-061)
 
@@ -287,6 +314,9 @@ The table describes verification requirements, not achieved backend parity.
 | Strictly monotonic committed outbox positions under concurrent writers and after pruning/restart; policy-revision overflow fails before mutation (ADR-061) | P1 | AB-21; repository ordering evidence |
 | All four effective pragmas verified per pooled connection; dangling and cross-network FKs fail (ADR-061) | P1 | AB-15 |
 | Dirty/failed migration refuses startup with no listener; backup recovery checks precede serving (ADR-061) | P1 | AB-21; migration recovery evidence |
+| Maximum 4 open/4 idle connections (`initial values`); immediate-write busy exhaustion returns distinct `store.ErrBusy`, one attempt, no automatic retry/background replay or partial audit/outbox effects; initialization busy failure has no retry (ADR-069) | P1 | AB-21; contention/conformance evidence |
+| Non-root CLI refused before state access; dirty/newer schemas refused without mutation; root-only database/directory/WAL/SHM boundary (ADR-070) | P1 | AB-20 host-privilege parallel, AB-21 |
+| Separate root CLI process commits mutation/audit/revision/outbox atomically; daemon observes new `commit_pos` on the controlled 1-second poll (`initial value`), delivers in order without in-memory notification; rollback is never observed (ADR-070/051) | P1 | AB-01, AB-21; cross-process publication evidence |
 | Audit-failure rollback and secret-free output | P1 | AB-21 |
 | Scoped policy, membership, and lifecycle invariants | P3 | AB-11, AB-12, AB-13 |
 | Cross-network identifiers and role assignments rejected | P3 | AB-15 |
@@ -309,7 +339,8 @@ These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and 
 | PG-09 | Netmap schema, sequences, restart/resume, coherent apply, committed publication | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | PG-10 | Disco cryptography, encoding, hint transport, candidate safety, scheduling, mappings | [Disco](../PROTOCOL/02-DISCO-MESSAGES.md) |
 | PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
-| PG-12 | ADR-061/062 settle the nine-table P1 DDL, settings, verifier, retention, recovery, echo-grant representation and network-scoped lookup-tag uniqueness; still verify pinned driver/Goose behavior and define detailed upgrade matrix/pool/retry policy | This document and P1-01 section 16 |
+| PG-12 | ADR-061/062 settle P1 schema/settings/verifier/retention/recovery; ADR-066 selects the driver; ADR-069 fixes pool/immediate-write/no-retry/distinct-busy policy. Still verify pinned-driver/Goose behavior and define supported multi-version upgrade matrix, including older-schema CLI compatibility | This document and P1-01 section 16 |
+| PG-01 | ADR-070 settles root-only direct-DB CLI, dirty/newer-schema refusal, no admin socket and daemon polling. Exact OS-check mechanics, numeric exit codes, audit attribution beyond the host command and P1-to-P3 bootstrap handoff remain open | P1-03 sections 11, 16, 17, 22 |
 | SG-05 | Supported encrypted volumes, encrypted backup/restore evidence and key loss/recovery; ADR-061 pepper provisioning, backup, rotation and loss response before deployment | At-rest storage and operations |
 | SG-01 | Offline expiry, revocation, cached authority, clocks, rotation overlap | Control, netmap, relay, lifecycle |
 | SG-14 | Directed ACL visibility versus reciprocal WireGuard peer configuration | Netmap and policy compilation |

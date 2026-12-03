@@ -26,7 +26,7 @@ The reference deployment places the controller behind Cloudflare Tunnel on HTTPS
 | Server authentication | Validate the configured controller identity and its certificate |
 | Device authentication | Ed25519 signature of a controller challenge using the machine private key |
 | Private material | Never transmitted, returned in errors, or logged |
-| Subscription | Long-lived server-streaming RPC; reconnect with backoff |
+| Subscription | Long-lived bidirectional-streaming RPC; reconnect with backoff |
 | Failure | No plaintext, anonymous, or weaker-protocol fallback |
 
 TLS server authentication and machine-key authentication serve separate purposes.
@@ -35,21 +35,37 @@ Using port 443 does not guarantee that every proxy permits gRPC. The agent suppo
 
 Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), Cloudflare is an accepted trusted control-plane edge and trusted web origin for the ADR-021 deployment. It terminates TLS and can read and alter control messages, public keys, netmaps, enrollment pre-auth keys, console passwords, TOTP submissions, session cookies and SPA delivery. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel. Under ADR-049, cloudflared validates the origin certificate, the controller requires a dedicated cloudflared client certificate, and the origin listener accepts only the tunnel host or network. The controller trusts Cloudflare's client-address header for per-source admission limits only when the tunnel path is mandatory and Cloudflare overwrites caller-supplied copies; otherwise machine-identity and global limits apply. HttpOnly cookies, TOTP, CSRF tokens and redaction do not protect against the TLS terminator. Machine signatures still prove possession but do not make a malicious edge harmless. Operators who cannot accept this boundary must run the controller on its own public address. Enrollment, replay, redaction and long-lived gRPC streams through the tunnel still require evidence under SG-17.
 
-## Logical RPC catalog
+### Single-stream ordering and authority (ADR-067)
 
-These are responsibilities, not accepted protobuf service or method names.
-Exact names, messages and field numbers remain PG-08; the session lifecycle and authentication operations below follow ADR-048.
+ADR-067 supersedes earlier connection-scoped/session-handoff wording. ADR-068 fixes lifecycle enum numbers; neither changes the ADR-054 signed transcript bytes.
 
-| Logical operation | Caller state | Contract |
+The sole P1 control RPC is `ControlService.Connect(stream AgentMessage) returns (stream ControllerMessage)`. The session is this individual RPC stream, not its underlying TLS or HTTP/2 connection: concurrent streams on a shared cloudflared origin connection share no authentication authority. No unary hello, challenge, proof, enrollment or separate netmap RPC exists in P1. No session identifier in metadata, a request body or another call is accepted as authority; `attempt_id` identifies only a pending proof on its issuing stream. No bearer session token is returned.
+
+| Stream state | Accepted agent message | Controller action / next state |
 |---|---|---|
-| Version hello | New connection | Exchange supported major/minor ranges and select the highest common minor within a common major; fail explicitly when no major overlaps |
-| Obtain challenge | New or reconnecting agent | Return a fresh challenge with bounded validity, selected version and request context |
-| Prove machine identity | Agent holding the machine private key | Verify the signature and consume the challenge without accepting replay |
-| Enroll node (`ENROLL`) | Unknown agent proving machine identity | Bind the requested network and operation into the challenge; after valid proof redeem the pre-auth key with ADR-032's atomic identity-bound transaction; do not disclose whether the machine is known in the challenge response |
-| Publish node state | Authenticated node | Accept only that node's authorized public-key and endpoint updates |
-| Subscribe to netmap | Authenticated node | Stream only the requesting node's network view and policy |
-| Publish candidates | Authenticated node | Accept bounded candidate updates for NAT traversal |
-| Re-authenticate or rotate node key | Authenticated node plus required enrollment authorization | Apply lifecycle rules and invalidate superseded authority as specified |
+| New | Exactly one `AgentMessage.hello` (`VersionHelloRequest`) | Send `ControllerMessage.hello`; bind selected version to this stream. |
+| Hello accepted | Exactly one `AgentMessage.challenge_request` (`IssueMachineChallengeRequest`) | Admit under ADR-040/060, bind immutable attempt and operation to this stream, send `ControllerMessage.challenge`. |
+| Challenge issued, AUTHENTICATE | Exactly one `AgentMessage.proof` (`ProveMachineChallengeRequest`) | Consume and verify the stream's attempt, selected version and identity; check active membership and key expiry; send empty `ControllerMessage.proof_result` only on success. |
+| Challenge issued, ENROLL | Exactly one `AgentMessage.enroll` (`EnrollRequest` containing the ENROLL proof) | Verify and consume proof first; then perform ADR-032/061 atomic credential redemption or identical retry. Send `ControllerMessage.enroll_result` and grant stream authority only after commit. |
+| Authorized | `AgentMessage.netmap_request` (`SubscribeNetmapRequest`, retained as an in-stream payload only) | Check current recipient/network authority; deliver `ControllerMessage.netmap` with a full snapshot, then consecutive deltas on this same stream. Last-seen counters are diagnostic, never a replay/session credential. |
+
+Before accepted proof (and committed ENROLL redemption), only the next message in this sequence is allowed. An early netmap request, a second hello, a repeated challenge request, a proof/ENROLL operation mismatch, an empty or unknown-only wrapper, or any other out-of-order message closes the stream without netmap disclosure or enrollment mutation. A proof for an attempt issued on another stream is rejected even on the same HTTP/2 connection, with identical identity and valid signature; neither stream gains authority from that submission. Apply ADR-040's atomic consumption rules to an eligible same-stream well-formed proof; no failure restores a consumed attempt.
+
+Measure the ADR-046 **15 s authentication deadline (`initial value`) from stream start to accepted proof**; hello, challenge, proof verification and any required enrollment commit must complete within that budget. Receiving another message never resets it. The separate `< 60 s` attempt TTL does not extend the handshake. The `10 s` unary limit remains an ADR-046 bound for any separately specified unary surface; it is not a per-message timer or a deadline for the long-lived `Connect` RPC. Apply the `1 MiB` serialized limit to the complete outer wrapper; netmap delta and queue accounting include wrapper overhead conservatively. Retain the `5 s` send deadline, stream/queue caps and `1?60 s` full-jitter reconnect backoff (all `initial values`).
+
+Transport failure, cancellation, client stream closure, handshake deadline, malformed/out-of-order/failed proof, failed enrollment, membership disable/remove, queue overflow or send timeout closes the affected stream and ends its authority. A normal authenticated stream remains open for netmap delivery. Snapshot resynchronization/rotation closes the old stream and opens a new `Connect` with fresh hello, challenge and proof; it never transfers a session or authenticates a sibling stream. Established overlay traffic remains subject to the independent snapshot lease rules.
+
+Errors terminate `Connect` with gRPC status codes under the existing failure/admission semantics (including resource-exhausted for exhausted admission); there is no typed rejection message because the documents do not fix a complete rejection payload/code table. Never put credentials, proofs or raw netmaps in status details. Exact hello range validation, multi-major selection and support windows remain PG-08; tunnel stability and deployment evidence remain SG-17/PG-07. This contract is specified behavior, not runtime evidence.
+
+### Defined ENROLL payload and remaining bounds (ADR-032, ADR-054, ADR-061, ADR-067)
+
+`EnrollRequest.proof` reuses `ProveMachineChallengeRequest` (operation ENROLL, requested network and empty node ID); `preauth_key` carries the opaque credential bytes outside the signature transcript; `node_public_key` is the 32-byte WireGuard public key; `disco_public_key` is the optional 32-byte P2 slot; `client_op_id` carries the stable opaque retry bytes (1?128 bytes in the ADR-061 P1-01 DDL). No tag, approval, rotation, private-key or session-token field is added. Tags remain forbidden in P1, not silently accepted by ignoring unrecognized fields. `EnrollResponse.self` reuses `SelfNode` for the committed node ID, network, assigned addresses, public key, active state and key validity; it returns no secret or session handle. The subsequent authenticated snapshot supplies netmap lease metadata separately.
+
+Credential presentation/encoding and its exact byte cap, optional disco handling in P1, treatment of attempted tag extensions and other unknown fields, and remaining enrollment field validation stay PG-08/SG-03; the draft fields do not settle these gaps or authorize shipping an incomplete parser. Identical ADR-032 retry on a new stream still needs a fresh ENROLL challenge and returns the same committed non-secret identity/result only after tuple and current membership checks. ENROLL request/response field numbers are draft contract additions for review, not additional RPCs.
+
+## In-stream operation catalog (ADR-067)
+
+The P1 service and wrapper fields are in `proto/zedhub/control/v1/control.proto`. The ordering table above is normative. Existing `VersionHelloRequest`, `IssueMachineChallengeRequest`, `ProveMachineChallengeRequest` and `NetmapEnvelope` messages are payloads, not separate RPCs. `SubscribeNetmapRequest` survives only as a post-proof diagnostic request within `AgentMessage`; the `SubscribeNetmap` RPC is removed. Publish-state/candidate, key rotation and recovery operations need their own later reviewed contracts; they are not extra pre-proof alternatives on Connect.
 
 Pending, expired, disabled, and removed nodes are not ordinary active subscribers.
 Their permitted recovery operations follow [node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
@@ -58,39 +74,32 @@ Having a known machine public key does not by itself reactivate membership.
 ## Handshake and subscription
 
 ~~~text
-+----------+                              +------------+
-| zedhubd |                              | controller |
-+----+-----+                              +------+-----+
-     | outbound TLS 1.3; validate server         |
-     | version hello; select compatible version  |
-     |----------------------------------------->|
-     | request machine-key challenge            |
-     |----------------------------------------->|
-     | fresh challenge and authentication context
-     |<-----------------------------------------|
-     | machine-key signature                    |
-     |----------------------------------------->|
-     | identity result; membership checks       |
-     |<-----------------------------------------|
-     | subscribe to authorized netmap           |
-     |----------------------------------------->|
-     | snapshot, then ordered updates           |
-     |<=========================================|
+zedhubd                              controller
+   | outbound TLS 1.3, open Connect       |
+   | hello ------------------------------>|
+   |<---------------------- selected hello|
+   | challenge_request ------------------>|
+   |<--------------------------- challenge|
+   | proof OR ENROLL -------------------->|
+   |<-------- proof_result OR enroll_result|
+   | netmap_request --------------------->|
+   |<================ snapshot then deltas|
+   |       SAME Connect stream throughout |
 ~~~
 
-This diagram does not prescribe separate RPCs for every arrow.
+All arrows after transport establishment are messages on this one bidirectional RPC (ADR-067).
 Enrollment is required before an unknown machine becomes a network member.
 For an existing node, identity proof is followed by current membership checks.
 Reconnects must not reuse a consumed authentication challenge.
 
-Under ADR-040, the single controller admits challenge attempts into a volatile bounded ledger, and the first well-formed proof submission atomically consumes its attempt before signature verification, including when verification fails. Only a valid proof followed by current membership checks may lead to authorized operations. For `ENROLL`, the enrollment RPC redeems the pre-auth key before an authenticated node session is issued. A controller restart discards pending attempts, so agents retry with a fresh challenge (ADR-040).
+Under ADR-040, the single controller admits challenge attempts into a volatile bounded ledger, and the first well-formed proof submission atomically consumes its attempt before signature verification, including when verification fails. Only a valid proof followed by current membership checks may lead to authorized operations. For `ENROLL`, the in-stream ENROLL submission redeems the pre-auth key before an authenticated node session is issued. A controller restart discards pending attempts, so agents retry with a fresh challenge (ADR-040).
 
 ## Challenge security
 
 Reject reused, expired, malformed, or incorrectly signed challenges.
 Concurrent verification must not allow the same challenge to succeed twice.
 An authentication proof must not authorize a different device or controller context.
-Under ADR-034, sign a canonical, domain-separated application transcript bound to a controller-created authentication-attempt/session identifier, rather than TLS channel binding. Client-to-Cloudflare TLS and the controller's origin connection are separate; an outer TLS exporter cannot supply this binding. Proof must be associated server-side with the authorized session and subsequent RPCs. Machine proof does not grant membership or protect against an actively malicious trusted edge.
+Under ADR-034, sign a canonical, domain-separated application transcript bound to a controller-created authentication-attempt/session identifier, rather than TLS channel binding. Client-to-Cloudflare TLS and the controller's origin connection are separate; an outer TLS exporter cannot supply this binding. Proof must be associated server-side with the authorized session and subsequent messages on the same Connect stream. Machine proof does not grant membership or protect against an actively malicious trusted edge.
 
 Under [ADR-040](../../MEMORY/DECISIONS.md#adr-040--volatile-machine-key-challenge-attempt-ledger), the single controller (ADR-024) keeps challenge attempts in a volatile bounded in-memory ledger; no database write is required per challenge. Each attempt has a 32-byte CSPRNG nonce (`initial value`) and an independent 128-bit random attempt identifier (`initial value`). Acceptance requires an age of less than 60 seconds (`initial value`), measured by the controller's monotonic clock.
 
@@ -130,9 +139,9 @@ Identity and validation rules:
 - `controller_id` is the configured controller identity referenced by P1-07 section 09, encoded by the same UTF-8/control-character rule. Both sides must compare it byte-for-byte to their configured value; an arbitrary challenge-provided replacement must not be accepted. No new installation UUID, certificate hash, URL rewriting or inferred hostname normalization is introduced. Certificate/server-identity validation remains separately mandatory. Exact configuration provisioning remains outside U50; deployments must agree on these bytes before signing.
 - For AUTHENTICATE, the agent supplies its already-known network and node IDs. The ledger binds the request bytes; after proof, repository lookup must match `(machine_pubkey, network_id, node_id)` and current active membership and unexpired node key. Claimed IDs convey no authority.
 - For ENROLL, `network_id` is the explicitly requested network and `node_id` is **always empty**, even on identity-bound retry. Never resolve and insert a known node ID into the challenge response. This keeps the response shape independent of machine existence (ADR-048). The new or recovered node ID is bound server-side only after ADR-032 redemption/retry commits. An unknown enrollment cannot sign a controller-assigned node ID that does not yet exist.
-- The context has no pre-auth secret, credential verifier, password, WireGuard private key, endpoint, timestamp, node public key or `client_op_id`. P1-05 already keeps the pre-auth credential outside the transcript. Node public key and `client_op_id` remain enrollment-RPC inputs validated in the atomic ADR-032 identity/retry transaction; this challenge is not presented as a detached signature of the entire enrollment RPC. The accepted trusted-edge boundary remains in force.
+- The context has no pre-auth secret, credential verifier, password, WireGuard private key, endpoint, timestamp, node public key or `client_op_id`. P1-05 already keeps the pre-auth credential outside the transcript. Node public key and `client_op_id` remain in-stream ENROLL inputs validated in the atomic ADR-032 identity/retry transaction; this challenge is not presented as a detached signature of the entire in-stream ENROLL submission. The accepted trusted-edge boundary remains in force.
 - Explicit hello occurs before challenge issuance. Sign its **selected major/minor pair**, not raw protobuf hello bytes or offered ranges. Both agent and controller check the result against their offers and the ledger; the agent refuses a selection inconsistent with the highest common minor in the exchanged supported ranges. This does not independently protect negotiation against an actively malicious trusted edge. Exact hello message fields, range validation and selection between multiple common majors remain separate PG-08 work; P1 offers only major 1.
-- **TLS binding contributes zero bytes.** No exporter, TLS session ID, certificate fingerprint, Cloudflare request ID or source IP enters this layout. Bind issuance, proof and subsequent RPC authority server-side to the ADR-048 connection and the immutable attempt context. After valid proof and authorization/commit, the exact 16-byte attempt ID becomes the connection-scoped session ID. It is never a portable bearer token. Restart rotates `boot_epoch` and discards pending attempts/sessions. A changed context consumes a structurally valid pending submission and fails closed; it never restores that attempt to pending (ADR-040).
+- **TLS binding contributes zero bytes.** No exporter, TLS session ID, certificate fingerprint, Cloudflare request ID or source IP enters this layout. Bind issuance, proof and subsequent message authority server-side to its issuing Connect stream (ADR-067) and the immutable attempt context. After valid proof and authorization/commit, the exact 16-byte attempt ID becomes the stream-scoped session ID. It is never a portable bearer token. Restart rotates `boot_epoch` and discards pending attempts/sessions. A changed context consumes a structurally valid pending submission and fails closed; it never restores that attempt to pending (ADR-040).
 - Reconstruct the bytes from the immutable attempt ledger and validated request context; do not verify an arbitrary caller-supplied opaque transcript as authority. Agent and controller reject unknown operations, invalid fixed lengths, inconsistent nested lengths, missing hello, disallowed empty fields and trailing bytes. Decoder fuzzing begins with implementation. Cryptographic validation does not replace membership checks.
 
 
@@ -157,7 +166,7 @@ The first well-formed submission atomically consumes the attempt even when its s
 
 Outstanding-attempt limits are 4 per machine identity (`initial value`), 32 per trustworthy source address (`initial value`) and 4096 globally (`initial value`); issuance at capacity is rejected without evicting live records (ADR-040). Source address is an admission heuristic only, never an authenticated identity. Behind Cloudflare, trustworthy source metadata depends on SG-17; without it, only machine and global caps apply (ADR-040). Arbitrary forwarded headers and cloudflared's socket address must not be assumed to identify the agent.
 
-After proof and membership checks, the attempt identifier becomes the session identifier and is bound server-side to the TLS/gRPC connection, machine identity, node and network. It is valid only while that connection lives; reconnect requires a fresh challenge. Disabling or removing a node ends its streams immediately, and a controller restart invalidates connection sessions (ADR-048). ADR-060 admission/worker bounds apply independently of attempt-count caps; SG-03 measurement/evidence stays open. AB-02 evidence remains outstanding under SG-02 (ADR-040).
+After proof and membership checks, the attempt identifier becomes the session identifier and is bound server-side to the Connect stream, machine identity, node and network. It is valid only while that Connect stream lives (ADR-067); reconnect requires a fresh challenge. Disabling or removing a node ends its streams immediately, and a controller restart invalidates stream sessions (ADR-067) (ADR-048). ADR-060 admission/worker bounds apply independently of attempt-count caps; SG-03 measurement/evidence stays open. AB-02 evidence remains outstanding under SG-02 (ADR-040).
 
 Authentication failures must avoid disclosing credential material.
 Pre-auth keys are enrollment credentials, not machine keys.
@@ -222,6 +231,18 @@ Malformed inputs must not mutate membership or expose secrets.
 ADR-046/ADR-060 fix initial control/admission budgets. Remaining field bounds and SG-03 measurement/evidence are required before the affected parser ships.
 No numeric performance measurement is asserted here.
 
+### Single-stream abuse acceptance cases (ADR-067)
+
+These are required runtime tests to implement with the P1-06/07/08 handlers; no executable runtime test or passing evidence is asserted here.
+
+- `TestAB10_ControlStream_PreProofOrdering`: on fresh streams inject a netmap request, enrollment/proof before challenge, challenge before hello, empty/unknown-only wrapper and repeated challenge; assert stream closure, no snapshot, no authority, no enrollment transaction.
+- `TestAB10_ControlStream_SecondHello`: send hello twice before proof and again after authentication; each second hello closes its stream and cannot renegotiate version or reset its deadline.
+- `TestAB02_ControlStream_ForeignAttempt`: open two streams on one HTTP/2 connection and two on different connections; submit a correctly signed A-attempt proof on B (including ENROLL); reject B without granting authority, leaking a netmap or redeeming a key. Also replay a consumed attempt after reconnect; require a fresh challenge.
+- `TestAB10_ControlStream_HandshakeDeadline`: advance a controlled clock across 15 s from stream start while delaying hello/challenge/proof/ENROLL commit; assert closure at the boundary, no deadline reset and no late authority, even with an unexpired 60 s attempt TTL (initial values).
+- `TestAB01_ControlStream_EnrollCommitGate`: invalid ENROLL proof never redeems a credential; transaction rollback yields no enroll result, authority or snapshot; an ambiguous committed response retries only with fresh stream/hello/challenge and the identical ADR-032 tuple.
+- `TestAB13_ControlStream_AuthorityEnds`: close/cancel the stream, disable/remove its node or restart the controller; reject copied attempt/session metadata on siblings/new streams, and require fresh authentication and a full snapshot before new authority.
+- `TestAB04_ControlStream_WrapperBounds`: fuzz both outer oneof wrappers and nested messages; bound the complete serialized wrapper at 1 MiB and enforce ADR-046 send/queue limits (initial values), rejecting oversized, truncated and unknown-only inputs without unbounded allocation or disclosure.
+
 ## Verification evidence
 
 | Evidence | Required phase | Abuse cases |
@@ -241,9 +262,9 @@ Fuzzing is required when a parser is introduced, even though Phase 5 also consol
 
 | Reference | Required resolution |
 |---|---|
-| PG-08 | ADR-054 fixes transcript bytes, operation values, direct Ed25519 input and golden vectors. Exact protobuf services/hello fields, support windows and P3 key-rotation messages remain open; ADR-048 fixes connection-scoped sessions and explicit version selection |
+| PG-08 | ADR-054 fixes transcript bytes, operation values, direct Ed25519 input and golden vectors. ADR-067 fixes Connect and draft wrapper fields; exact hello validation, multi-major selection, support windows, enrollment field validation and P3 key-rotation messages remain open |
 | SG-02 | ADR-040 fixes ledger/expiry/consumption/capacity/restart rules, ADR-054 exact bytes and ADR-060 initial admission budgets. AB-02 evidence, SG-03 measurements and SG-17 trusted source/logical connection evidence remain open |
-| SG-17 | ADR-034 trust direction and ADR-049 origin mTLS/listener/header condition decided. Concrete per-agent connection identity through Cloudflare (a shared origin HTTP/2 socket is insufficient), certificate issuance/rotation, header verification, deployment checks and tunnel enrollment/replay/redaction/stream evidence remain open |
+| SG-17 | ADR-034 trust direction and ADR-049 origin mTLS/listener/header condition decided. ADR-067 settles logical stream identity (a shared origin HTTP/2 socket conveys no authority); remaining work is certificate issuance/rotation, header verification, deployment checks and tunnel enrollment/replay/redaction/stream evidence remain open |
 | PG-09 | Snapshot/delta delivery and durable commit-to-stream ordering |
 | SG-01 | Cached authorization, key expiry, revocation, and clock skew during outages |
 | SG-03 | ADR-046 and ADR-060 initial control/admission budgets decided; P1-13 measurements, AB-04/AB-05 evidence, remaining field limits and P2 budgets stay open |

@@ -4,13 +4,209 @@ package zedhub.control.v1;
 
 option go_package = "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1;controlv1";
 
-// ControlEnvelope is a versioned foundation placeholder. It intentionally
-// carries no RPC, authentication, session, or netmap semantics; those wire
-// contracts remain subject to PG-08 and PG-09.
+// ControlEnvelope preserves the original protocol version field numbers.
 message ControlEnvelope {
-  // Protocol major version for future compatibility checks.
   uint32 protocol_major = 1;
-
-  // Protocol minor version for future compatible additions.
   uint32 protocol_minor = 2;
+}
+
+// VersionHelloRequest advertises the agent's supported version interval.
+// P1 offers major 1, minor 0; multi-major range selection remains unspecified.
+message VersionHelloRequest {
+  uint32 minimum_major = 1;
+  uint32 maximum_major = 2;
+  uint32 minimum_minor = 3;
+  uint32 maximum_minor = 4;
+}
+
+// VersionHelloResponse selects the negotiated protocol version.
+message VersionHelloResponse {
+  uint32 selected_major = 1;
+  uint32 selected_minor = 2;
+}
+
+// MachineChallengeOperation identifies the purpose bound into a challenge.
+enum MachineChallengeOperation {
+  MACHINE_CHALLENGE_OPERATION_UNSPECIFIED = 0;
+  MACHINE_CHALLENGE_OPERATION_AUTHENTICATE = 1;
+  MACHINE_CHALLENGE_OPERATION_ENROLL = 2;
+}
+
+// IssueMachineChallengeRequest asks for a fresh challenge for a machine.
+message IssueMachineChallengeRequest {
+  // Raw Ed25519 machine public key; private key material is never sent.
+  bytes machine_public_key = 1;
+  MachineChallengeOperation operation = 2;
+  string network_id = 3;
+  // Empty for ENROLL; required for AUTHENTICATE.
+  string node_id = 4;
+}
+
+// MachineChallenge contains the one-time challenge context. Fixed-width byte
+// lengths are validated by the protocol implementation, not by protobuf.
+message MachineChallenge {
+  bytes nonce = 1;
+  bytes attempt_id = 2;
+  bytes controller_boot_epoch = 3;
+  string controller_id = 4;
+  uint32 selected_major = 5;
+  uint32 selected_minor = 6;
+}
+
+// ProveMachineChallengeRequest submits an Ed25519 proof for a pending attempt.
+message ProveMachineChallengeRequest {
+  bytes attempt_id = 1;
+  // Raw Ed25519 machine public key.
+  bytes machine_public_key = 2;
+  // Raw Ed25519 signature over the canonical binary challenge transcript.
+  bytes signature = 3;
+  MachineChallengeOperation operation = 4;
+  string network_id = 5;
+  // Empty for ENROLL; required for AUTHENTICATE.
+  string node_id = 6;
+  uint32 selected_major = 7;
+  uint32 selected_minor = 8;
+}
+
+// MachineChallengeProofResponse carries no bearer session token. Successful
+// proof grants authority only on the issuing Connect stream (ADR-067).
+message MachineChallengeProofResponse {}
+
+// ADR-068 fixes these lifecycle numbers permanently; zero is always rejected.
+// P1 netmaps contain only active peers; other states serve P3.
+enum NodeLifecycleState {
+  NODE_LIFECYCLE_STATE_UNSPECIFIED = 0;
+  NODE_LIFECYCLE_STATE_PENDING = 1;
+  NODE_LIFECYCLE_STATE_ACTIVE = 2;
+  NODE_LIFECYCLE_STATE_EXPIRED = 3;
+  NODE_LIFECYCLE_STATE_DISABLED = 4;
+  NODE_LIFECYCLE_STATE_REMOVED = 5;
+}
+
+// ADR-067: an in-stream request accepted only after proof/ENROLL commit.
+// SubscribeNetmapRequest reports last-seen state for diagnostics only; P1
+// always starts with a full snapshot and does not replay deltas across streams.
+message SubscribeNetmapRequest {
+  uint32 protocol_major = 1;
+  uint32 protocol_minor = 2;
+  uint64 last_history_epoch = 3;
+  uint64 last_seq = 4;
+}
+
+// NetmapEnvelope is bound to the authenticated recipient and one network.
+message NetmapEnvelope {
+  uint32 protocol_major = 1;
+  uint32 protocol_minor = 2;
+  string network_id = 3;
+  string recipient_node_id = 4;
+  uint64 history_epoch = 5;
+  uint64 seq = 6;
+  uint64 base_seq = 7;
+  uint64 policy_revision = 8;
+  int64 generated_unix_ns = 9;
+  oneof payload {
+    NetmapSnapshot snapshot = 10;
+    NetmapDelta delta = 11;
+  }
+  int64 lease_issued_unix_s = 12;
+  int64 lease_expires_unix_s = 13;
+}
+
+// NetmapSnapshot completely replaces a recipient's authorized view.
+message NetmapSnapshot {
+  SelfNode self = 1;
+  repeated PeerView peers = 2;
+  repeated InboundEchoGrant inbound_grants = 3;
+}
+
+// NetmapDelta updates a view relative to the prior sequence.
+message NetmapDelta {
+  SelfNode self_update = 1;
+  repeated PeerView upsert_peers = 2;
+  repeated string remove_peer_ids = 3;
+  InboundFilterUpdate filter_update = 4;
+}
+
+// SelfNode is the authenticated node's identity and assigned addresses.
+message SelfNode {
+  string node_id = 1;
+  string network_id = 2;
+  NodeLifecycleState lifecycle_state = 3;
+  bytes node_public_key = 4;
+  repeated string addresses = 5;
+  int64 node_key_expires_unix_s = 6;
+}
+
+// PeerView contains only an authorized peer's public state.
+message PeerView {
+  string node_id = 1;
+  bytes node_public_key = 2;
+  repeated string allowed_ips = 3;
+  repeated string endpoints = 4;
+  NodeLifecycleState lifecycle_state = 5;
+  int64 node_key_expires_unix_s = 6;
+  bool may_initiate_echo = 7;
+}
+
+// InboundEchoGrant describes one explicit source grant for echo traffic.
+message InboundEchoGrant {
+  string grant_id = 1;
+  string source_node_id = 2;
+  repeated string source_ips = 3;
+}
+
+// InboundFilterUpdate replaces the complete P1 inbound grant set.
+message InboundFilterUpdate {
+  bool replace_all = 1;
+  repeated InboundEchoGrant grants = 2;
+}
+
+// ADR-032/054/061/067: enrollment proof and fixed redemption inputs share
+// Connect; no authority is granted until the atomic enrollment commit.
+message EnrollRequest {
+  ProveMachineChallengeRequest proof = 1;
+  // Opaque pre-auth credential; never copied into the signed transcript.
+  bytes preauth_key = 2;
+  bytes node_public_key = 3;
+  // Optional public-key slot from P1-05; P1 handling remains PG-08.
+  bytes disco_public_key = 4;
+  // Stable opaque retry bytes, 1-128 bytes in ADR-061 P1-01 DDL.
+  bytes client_op_id = 5;
+}
+
+// ADR-032/067: returns committed public identity only, never a session token.
+message EnrollResponse {
+  SelfNode self = 1;
+}
+
+// ADR-067: only hello, then challenge request, then proof or ENROLL may
+// precede authorization. Empty/unknown-only and out-of-order payloads close it.
+message AgentMessage {
+  oneof payload {
+    VersionHelloRequest hello = 1;
+    IssueMachineChallengeRequest challenge_request = 2;
+    ProveMachineChallengeRequest proof = 3;
+    EnrollRequest enroll = 4;
+    SubscribeNetmapRequest netmap_request = 5;
+  }
+}
+
+// ADR-067: responses and netmaps stay on their issuing Connect stream.
+// Failures use gRPC status; rejection payload semantics remain PG-08.
+message ControllerMessage {
+  oneof payload {
+    VersionHelloResponse hello = 1;
+    MachineChallenge challenge = 2;
+    MachineChallengeProofResponse proof_result = 3;
+    EnrollResponse enroll_result = 4;
+    NetmapEnvelope netmap = 5;
+  }
+}
+
+// ADR-067: one stream is the session, independent of the HTTP/2 connection.
+service ControlService {
+  // ADR-067 names the shared stream wrappers rather than ConnectRequest/Response.
+  // buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc Connect(stream AgentMessage) returns (stream ControllerMessage);
 }

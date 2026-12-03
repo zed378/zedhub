@@ -8,6 +8,7 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-03 | P1-05, P1-07 | [Enrollment and challenge](records/2026-12-03-P1-round18-enrollment-and-challenge.md) | Lab VM gates; transport race fix; cards REVIEW |
 | 2026-12-03 | P1-03, P1-04, P1-06 | [Admin, IPAM, control transport](records/2026-12-03-P1-round17-admin-ipam-control-transport.md) | Lab VM gates and fuzz runs; cards REVIEW |
 | 2026-12-03 | P1-01, P1-03, P1-05 | [Bootstrap state and pre-auth form](records/2026-12-03-P1-round16-bootstrap-state-and-preauth-form.md) | Migration 2, key wire form, lab VM evidence |
 | 2026-12-03 | P1-02 | [Node keys](records/2026-12-03-P1-02-node-keys.md) | Key storage, AB-20/AB-21, lab VM evidence; card REVIEW |

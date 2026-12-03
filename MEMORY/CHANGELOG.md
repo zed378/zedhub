@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: Enrollment and machine-key authentication (P1-05, P1-07); ADR-088 to ADR-094
+
+- Pre-auth keys, atomic enrollment and challenge authentication; both cards in REVIEW. A transport shutdown race was fixed.
+
+Evidence: [round 18 record](records/2026-12-03-P1-round18-enrollment-and-challenge.md).
+
 ## 2026-12-03: Admin CLI, address allocation and control transport (P1-03, P1-04, P1-06)
 
 - Owner decisions ADR-075 to ADR-087. Generated protocol code is committed and built with pinned local generators.

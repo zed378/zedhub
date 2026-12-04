@@ -112,6 +112,12 @@ type Client struct {
 
 // NewClient constructs a fail-closed TLS 1.3 control client.
 func NewClient(cfg ClientConfig) (*Client, error) {
+	return newClient(cfg, true)
+}
+
+// Enrollment ends at the committed result and never installs a netmap handler
+// or transfers stream authority to the subsequent runtime connection (ADR-067).
+func newClient(cfg ClientConfig, requireNetmap bool) (*Client, error) {
 	ep, err := ParseControllerURL(cfg.ControllerURL)
 	if err != nil {
 		return nil, err
@@ -119,7 +125,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.Authenticator == nil {
 		return nil, errors.New("agent control: authenticator required")
 	}
-	if cfg.NetmapHandler == nil {
+	if requireNetmap && cfg.NetmapHandler == nil {
 		return nil, errors.New("agent control: netmap handler required")
 	}
 	if cfg.HandshakeDeadline <= 0 {

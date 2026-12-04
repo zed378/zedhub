@@ -322,43 +322,41 @@ func TestEndToEnd_AgentClientEnrollAndAuthenticateOverTLS13(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollAuth, err := NewEnrollAuthenticator(EnrollAuthenticatorConfig{
-		Identity:     id,
-		PreAuthKey:   pak,
-		ControllerID: "controller.test",
-		NetworkID:    netID.String(),
+	var self *controlv1.SelfNode
+	t.Run("TestAB01_AB02_EnrollmentOnlyRetry", func(t *testing.T) {
+		// ADR-032: a separate call must preserve the exact redemption tuple,
+		// yet obtain a fresh challenge; no netmap streamer is configured.
+		// Four total exchanges, including final AUTHENTICATE below, stay
+		// within the real controller's ADR-040 per-machine admission bound.
+		cfg := EnrollmentConfig{
+			ControllerURL: "https://" + lnIP.Addr().String(),
+			RootCAs:       ipPool, Identity: id, PreAuthKey: pak,
+			ControllerID: "controller.test", NetworkID: netID.String(),
+			ClientOpID: []byte("enrollment-only-operation"),
+		}
+		initial, enrollErr := Enroll(ctx, cfg)
+		if enrollErr != nil {
+			t.Fatalf("fresh enrollment-only call failed: %v", enrollErr)
+		}
+		if initial.GetNodeId() == "" || len(initial.GetAddresses()) != 2 {
+			t.Fatal("missing complete enrollment result")
+		}
+		addresses := append([]string(nil), initial.GetAddresses()...)
+		initial.Addresses[0] = "mutated"
+		self, enrollErr = Enroll(ctx, cfg)
+		if enrollErr != nil {
+			t.Fatalf("enrollment-only retry failed: %v", enrollErr)
+		}
+		if self.GetNodeId() != initial.GetNodeId() || !bytes.Equal(self.GetNodePublicKey(), initial.GetNodePublicKey()) ||
+			strings.Join(self.GetAddresses(), ",") != strings.Join(addresses, ",") ||
+			self.GetNodeKeyExpiresUnixS() != initial.GetNodeKeyExpiresUnixS() {
+			t.Fatal("retry changed the committed result or shared returned data")
+		}
+		cfg.ClientOpID = []byte("different-operation")
+		if result, err := Enroll(ctx, cfg); err == nil || result != nil {
+			t.Fatal("consumed key accepted with a different client operation")
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	clientEnroll, err := NewClient(ClientConfig{
-		ControllerURL: "https://" + lnIP.Addr().String(),
-		RootCAs:       ipPool,
-		Authenticator: enrollAuth,
-		NetmapHandler: testFailClosedNetmap{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Enrollment completes OnAuthenticated (SelfNode received), then stops at fail-closed P1-08 seam.
-	dialErr := clientEnroll.DialAndRunOnce(ctx)
-	if status.Code(dialErr) != codes.FailedPrecondition {
-		t.Fatalf("DialAndRunOnce enroll err = %v, want FailedPrecondition (P1-08 seam)", dialErr)
-	}
-	self := enrollAuth.EnrolledSelf()
-	if self == nil || self.GetNodeId() == "" || len(self.GetAddresses()) != 2 {
-		t.Fatalf("missing EnrolledSelf after enroll: %+v", self)
-	}
-
-	// Retry enrollment with same EnrollAuthenticator (fresh challenge, same client_op_id) returns identical NodeId.
-	dialErrRetry := clientEnroll.DialAndRunOnce(ctx)
-	if status.Code(dialErrRetry) != codes.FailedPrecondition {
-		t.Fatalf("DialAndRunOnce retry err = %v, want FailedPrecondition", dialErrRetry)
-	}
-	if enrollAuth.EnrolledSelf().GetNodeId() != self.GetNodeId() {
-		t.Fatalf("retry returned different NodeId")
-	}
 
 	// Now authenticate as the enrolled node using MachineAuthenticator.
 	machAuth, err := NewMachineAuthenticator(MachineAuthenticatorConfig{

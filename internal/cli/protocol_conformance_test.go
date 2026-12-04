@@ -64,15 +64,30 @@ func TestAB04_CLI_LocalProtocolRequestConformance(t *testing.T) {
 		args                       []string
 		payload                    any
 	}{
-		{"up-empty", "up", "", `{"state":"connected"}`, []string{"up"}, localapi.UpRequest{}},
-		{"up-controller", "up", "", `{"state":"connected"}`, []string{"up", "--controller", "https://example.invalid/control"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control"}},
-		{"up-key", "up", key + "\n", `{"state":"connected"}`, []string{"up", "--preauth-key-stdin"}, localapi.UpRequest{PreauthKey: key}},
-		{"up-controller-key", "up", key + "\n", `{"state":"connected"}`, []string{"up", "--controller", "https://example.invalid/control", "--preauth-key-stdin"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control", PreauthKey: key}},
+		{"up-empty", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up"}, localapi.UpRequest{}},
+		{"up-controller", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/control"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control"}},
+		{"up-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--preauth-key-stdin"}, localapi.UpRequest{PreauthKey: key}},
+		{"up-controller-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/control", "--preauth-key-stdin"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control", PreauthKey: key}},
 		{"down", "down", "", `{"state":"down"}`, []string{"down"}, localapi.DownRequest{}},
-		{"status", "status", "", `{"state":"down"}`, []string{"status"}, localapi.StatusRequest{}},
-		{"ping-defaults", "ping", "", `{"transmitted":1,"received":1,"probes":[{"seq":1,"peer_ip":"100.64.0.3","rtt_ns":1,"transport":"direct","status":"ok"}]}`, []string{"ping", "node-B"}, localapi.PingRequest{Target: "node-B", Count: 4, TimeoutMS: 2000}},
-		{"ping-minimum", "ping", "", `{"transmitted":1,"received":1,"probes":[{"seq":1,"peer_ip":"fd00::3","rtt_ns":1,"transport":"direct","status":"ok"}]}`, []string{"ping", "fd00::3", "--count", "1", "--probe-timeout", "100ms"}, localapi.PingRequest{Target: "fd00::3", Count: 1, TimeoutMS: 100}},
-		{"ping-maximum", "ping", "", `{"transmitted":1,"received":1,"probes":[{"seq":1,"peer_ip":"100.64.0.3","rtt_ns":1,"transport":"direct","status":"ok"}]}`, []string{"ping", "100.64.0.3", "--count", "20", "--probe-timeout", "10s"}, localapi.PingRequest{Target: "100.64.0.3", Count: 20, TimeoutMS: 10000}},
+		{"status", "status", "", `{"state":"down","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`, []string{"status"}, localapi.StatusRequest{}},
+		{"ping-defaults", "ping", "", `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`, []string{"ping", "node-B"}, struct {
+			Target    string `json:"target"`
+			Count     int    `json:"count"`
+			TimeoutMS int64  `json:"timeout_ms"`
+			Family    string `json:"family"`
+		}{"node-B", 4, 2000, "ipv4"}},
+		{"ping-minimum", "ping", "", `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`, []string{"ping", "fd00::3", "--count", "1", "--probe-timeout", "100ms", "--ipv6"}, struct {
+			Target    string `json:"target"`
+			Count     int    `json:"count"`
+			TimeoutMS int64  `json:"timeout_ms"`
+			Family    string `json:"family"`
+		}{"fd00::3", 1, 100, "ipv6"}},
+		{"ping-maximum", "ping", "", `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`, []string{"ping", "100.64.0.3", "--count", "20", "--probe-timeout", "10s"}, struct {
+			Target    string `json:"target"`
+			Count     int    `json:"count"`
+			TimeoutMS int64  `json:"timeout_ms"`
+			Family    string `json:"family"`
+		}{"100.64.0.3", 20, 10000, "ipv4"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := &protocolConn{reply: bytes.NewReader(serverFrame(t, localapi.Response{OK: true, Payload: json.RawMessage(tc.reply)}))}
@@ -139,9 +154,8 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 }
 
 func TestAB04_CLI_LocalProtocolResponseConformance(t *testing.T) {
-	// Payload shapes remain provisional under PG-33; only the defined envelope
-	// and framing are authoritative. Check exact payload preservation here.
-	for _, payload := range []string{`{}`, `{"state":"down"}`, `{"state":"connected","node_id":"node-A","addresses":["100.64.0.2/32","fd00::2/128"]}`, `{"transmitted":1,"received":0,"probes":[]}`} {
+	// ADR-099 fixes the response field names and the socket envelope bounds the payload.
+	for _, payload := range []string{`{}`, `{"state":"down","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`, `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32","fd00::2/128"],"controllerConnected":true,"gateOpen":true,"leaseExpires":1796428800,"peers":[]}`, `{"transmitted":1,"received":0,"rttMinMs":0,"rttAvgMs":0,"rttMaxMs":0}`} {
 		b := serverFrame(t, localapi.Response{OK: true, Payload: json.RawMessage(payload)})
 		got, err := localclient.ReadResponse(bytes.NewReader(b))
 		if err != nil {

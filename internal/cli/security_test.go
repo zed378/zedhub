@@ -15,7 +15,7 @@ func TestOpaquePreauthKeyNeverAppearsInOutput(t *testing.T) {
 	for _, machine := range []bool{false, true} {
 		var out, errout bytes.Buffer
 		r := Runner{Stdin: strings.NewReader(key + "\n"), Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
-			return json.RawMessage(`{"state":"connected","node_id":"` + key + `"}`), nil
+			return json.RawMessage(`{"state":"connected","controllerConnected":true,"nodeID":"` + key + `","networkID":"net-A","addresses":["100.64.0.2/32"],"gateOpen":true,"leaseExpires":1796428800,"peers":[]}`), nil
 		})}
 		args := []string{"up", "--preauth-key-stdin"}
 		if machine {
@@ -83,7 +83,7 @@ func TestContradictoryDaemonResultFails(t *testing.T) {
 	}{
 		{[]string{"down"}, `{"state":"connected"}`},
 		{[]string{"up"}, `{"state":"down"}`},
-		{[]string{"ping", "B"}, `{"transmitted":1,"received":1,"probes":[{"seq":1,"peer_ip":"100.64.0.3","rtt_ns":0,"transport":"direct","status":"timeout"}]}`},
+		{[]string{"ping", "B"}, `{"transmitted":1,"received":2,"rttMinMs":0,"rttAvgMs":0,"rttMaxMs":0}`},
 	} {
 		var out, errout bytes.Buffer
 		r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {

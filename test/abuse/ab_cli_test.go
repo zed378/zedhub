@@ -69,6 +69,26 @@ func TestAB21_CLI_OutputAndErrorsRedactSecrets(t *testing.T) {
 	}
 }
 
+func TestAB21_CLI_ADR099StatusStillRedactsSecrets(t *testing.T) {
+	secret := "zhpa_" + strings.Repeat("A", 43)
+	for _, machine := range []bool{false, true} {
+		var out, errout bytes.Buffer
+		r := cli.Runner{Stdout: &out, Stderr: &errout, Caller: cliCaller(func(context.Context, string, string, any) (json.RawMessage, error) {
+			return json.RawMessage(`{"state":"connected","controllerConnected":true,"nodeID":"` + secret + `","networkID":"net-A","addresses":["100.64.0.2/32"],"gateOpen":true,"leaseExpires":1796428800,"peers":[]}`), nil
+		})}
+		args := []string{"status"}
+		if machine {
+			args = append(args, "--json")
+		}
+		if r.Run(context.Background(), args) != 0 {
+			t.Fatal("valid status result was rejected")
+		}
+		if strings.Contains(out.String(), secret) || diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+			t.Fatal("status output leaked a pre-auth key")
+		}
+	}
+}
+
 func TestAB01_CLI_EnrollmentFailuresSurfacedSafely(t *testing.T) {
 	// CLI classification only; controller rejection/state invariants require integrated P1-13 evidence.
 	for _, reason := range []string{"expired", "revoked", "consumed", "wrong-network", "approval-required"} {

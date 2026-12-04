@@ -65,7 +65,12 @@ func TestUnixSocketLifecycleCommands(t *testing.T) {
 				if method == "down" {
 					state = "down"
 				}
-				response := []byte(`{"version":1,"ok":true,"payload":{"state":"` + state + `"}}`)
+				payload := `{"state":"` + state + `"}`
+				if method == "status" {
+					// ADR-099: status is rejected unless every field is present.
+					payload = `{"state":"` + state + `","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`
+				}
+				response := []byte(`{"version":1,"ok":true,"payload":` + payload + `}`)
 				binary.BigEndian.PutUint32(h[:], uint32(len(response)))
 				_, err := io.Copy(conn, io.MultiReader(bytes.NewReader(h[:]), bytes.NewReader(response)))
 				return err

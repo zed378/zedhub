@@ -30,15 +30,23 @@ type Runner struct {
 
 type command struct {
 	method, socket, controller, keyFile, target string
+	family                                      string
 	timeout, probeTimeout                       time.Duration
 	json, keyStdin, ipv4, ipv6                  bool
 	count                                       int
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --controller https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+type pingPayload struct {
+	Target    string `json:"target"`
+	Count     int    `json:"count"`
+	TimeoutMS int64  `json:"timeout_ms"`
+	Family    string `json:"family"`
+}
+
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --controller https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
-	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second}
+	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
 	var remaining []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -143,7 +151,12 @@ func parseCommand(args []string) (command, error) {
 		}
 		c.target = positionals[1]
 		if c.ipv4 || c.ipv6 {
-			return c, errors.New("address-family selection needs a defined P1-11 wire field; use the peer tunnel IP")
+			if c.ipv4 && c.ipv6 {
+				return c, ErrInvalidFlag
+			}
+			if c.ipv6 {
+				c.family = "ipv6"
+			}
 		}
 	} else if len(positionals) != 1 {
 		return c, ErrInvalidFlag
@@ -201,11 +214,7 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 		payload = p
 	}
 	if c.method == "ping" {
-		payload = struct {
-			Target    string `json:"target"`
-			Count     int    `json:"count"`
-			TimeoutMS int64  `json:"timeout_ms"`
-		}{c.target, c.count, int64(c.probeTimeout / time.Millisecond)}
+		payload = pingPayload{Target: c.target, Count: c.count, TimeoutMS: int64(c.probeTimeout / time.Millisecond), Family: c.family}
 	}
 	caller := r.Caller
 	if caller == nil {

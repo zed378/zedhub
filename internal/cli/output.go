@@ -3,7 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"regexp"
 	"strings"
 	"unicode"
@@ -24,57 +23,72 @@ func safeText(s string) string {
 	}, s)
 }
 
-// These independent client types use only fields named in P1-11/P1-12 (U96).
-// Full status/ping response field optionality needs coordinator confirmation (P1-12).
-type summary struct {
+type operationResult struct {
 	State     string   `json:"state"`
-	NodeID    string   `json:"node_id,omitempty"`
-	NetworkID string   `json:"network_id,omitempty"`
+	NodeID    string   `json:"nodeID,omitempty"`
+	NetworkID string   `json:"networkID,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
-	Message   string   `json:"message,omitempty"`
+	// Lifecycle replies may carry the complete ADR-099 status projection.
+	ControllerConnected *bool        `json:"controllerConnected,omitempty"`
+	GateOpen            *bool        `json:"gateOpen,omitempty"`
+	LeaseExpires        *int64       `json:"leaseExpires,omitempty"`
+	Peers               []peerResult `json:"peers,omitempty"`
 }
-type probe struct {
-	Seq       uint32 `json:"seq"`
-	PeerIP    string `json:"peer_ip"`
-	RTTNS     int64  `json:"rtt_ns"`
-	Transport string `json:"transport"`
-	Status    string `json:"status"`
+
+type peerResult struct {
+	NodeID        string   `json:"nodeID"`
+	Addresses     []string `json:"addresses"`
+	LastHandshake int64    `json:"lastHandshake"`
 }
+
+type statusResult struct {
+	State               string       `json:"state"`
+	ControllerConnected bool         `json:"controllerConnected"`
+	NodeID              string       `json:"nodeID"`
+	NetworkID           string       `json:"networkID"`
+	Addresses           []string     `json:"addresses"`
+	GateOpen            bool         `json:"gateOpen"`
+	LeaseExpires        int64        `json:"leaseExpires"`
+	Peers               []peerResult `json:"peers"`
+}
+
+type statusWire struct {
+	State               *string       `json:"state"`
+	ControllerConnected *bool         `json:"controllerConnected"`
+	NodeID              *string       `json:"nodeID"`
+	NetworkID           *string       `json:"networkID"`
+	Addresses           *[]string     `json:"addresses"`
+	GateOpen            *bool         `json:"gateOpen"`
+	LeaseExpires        *int64        `json:"leaseExpires"`
+	Peers               *[]peerResult `json:"peers"`
+}
+
 type pingResult struct {
 	Transmitted uint32  `json:"transmitted"`
 	Received    uint32  `json:"received"`
-	Probes      []probe `json:"probes"`
+	RTTMinMs    float64 `json:"rttMinMs"`
+	RTTAvgMs    float64 `json:"rttAvgMs"`
+	RTTMaxMs    float64 `json:"rttMaxMs"`
+}
+
+type pingWire struct {
+	Transmitted *uint32  `json:"transmitted"`
+	Received    *uint32  `json:"received"`
+	RTTMinMs    *float64 `json:"rttMinMs"`
+	RTTAvgMs    *float64 `json:"rttAvgMs"`
+	RTTMaxMs    *float64 `json:"rttMaxMs"`
 }
 
 func (r Runner) render(c command, b json.RawMessage) int {
 	if c.method == "ping" {
-		var p pingResult
-		if localclient.Decode(b, &p) != nil || p.Transmitted < 1 || int64(p.Transmitted) > int64(c.count) || p.Received > p.Transmitted || len(p.Probes) > c.count {
+		var wire pingWire
+		if localclient.Decode(b, &wire) != nil || wire.Transmitted == nil || wire.Received == nil || wire.RTTMinMs == nil || wire.RTTAvgMs == nil || wire.RTTMaxMs == nil {
 			return r.failure(c.method, 1, "invalid daemon ping response")
 		}
-		var text strings.Builder
-		seen := make(map[uint32]bool)
-		var matched uint32
-		for _, v := range p.Probes {
-			if _, err := netip.ParseAddr(v.PeerIP); err != nil {
-				return r.failure(c.method, 1, "invalid daemon ping address")
-			}
-			if seen[v.Seq] {
-				return r.failure(c.method, 1, "duplicate daemon ping sequence")
-			}
-			seen[v.Seq] = true
-			if v.Status == "ok" {
-				matched++
-			}
-			if v.Seq < 1 || v.Seq > p.Transmitted || v.RTTNS < 0 || v.Transport != "direct" || (v.Status != "ok" && v.Status != "timeout" && v.Status != "error") {
-				return r.failure(c.method, 1, "invalid daemon ping response")
-			}
-			fmt.Fprintf(&text, "  seq=%d from %s: time=%.2fms (%s, direct WireGuard)\n", v.Seq, v.PeerIP, float64(v.RTTNS)/1e6, v.Status)
+		p := pingResult{Transmitted: *wire.Transmitted, Received: *wire.Received, RTTMinMs: *wire.RTTMinMs, RTTAvgMs: *wire.RTTAvgMs, RTTMaxMs: *wire.RTTMaxMs}
+		if p.Transmitted < 1 || int64(p.Transmitted) > int64(c.count) || p.Received > p.Transmitted || p.RTTMinMs < 0 || p.RTTAvgMs < p.RTTMinMs || p.RTTMaxMs < p.RTTAvgMs || (p.Received == 0 && (p.RTTMinMs != 0 || p.RTTAvgMs != 0 || p.RTTMaxMs != 0)) {
+			return r.failure(c.method, 1, "invalid daemon ping response")
 		}
-		if matched != p.Received || (len(p.Probes) > 0 && len(p.Probes) != int(p.Transmitted)) {
-			return r.failure(c.method, 1, "inconsistent daemon ping summary")
-		}
-		fmt.Fprintf(&text, "%d probes transmitted, %d replies matched, %.0f%% loss\n", p.Transmitted, p.Received, 100*float64(p.Transmitted-p.Received)/float64(p.Transmitted))
 		code := 0
 		if p.Received == 0 {
 			code = 6
@@ -82,22 +96,40 @@ func (r Runner) render(c command, b json.RawMessage) int {
 		if c.json {
 			return r.jsonOutput(p, code)
 		}
+		var text strings.Builder
+		fmt.Fprintf(&text, "PING %s via direct WireGuard:\n%d probes transmitted, %d replies matched\nRTT min/avg/max = %.3f/%.3f/%.3f ms\n", safeText(c.target), p.Transmitted, p.Received, p.RTTMinMs, p.RTTAvgMs, p.RTTMaxMs)
 		if r.output(diag.Redact(text.String())) != 0 {
 			return 1
 		}
 		return code
 	}
-	var s summary
-	if localclient.Decode(b, &s) != nil || s.State == "" {
-		return r.failure(c.method, 1, "invalid daemon response; complete status schema requires P1-11 contract confirmation")
+
+	if c.method == "status" {
+		s, ok := decodeStatus(b)
+		if !ok || !validState(s.State) {
+			return r.failure(c.method, 1, "invalid daemon status response")
+		}
+		s = redactStatus(s)
+		code := 0
+		if s.State == "disabled" || s.State == "expired" || s.State == "removed" {
+			code = 5
+		}
+		if c.json {
+			return r.jsonOutput(s, code)
+		}
+		if r.output(statusText(s)) != 0 {
+			return 1
+		}
+		return code
+	}
+
+	var s operationResult
+	if localclient.Decode(b, &s) != nil || !validState(s.State) {
+		return r.failure(c.method, 1, "invalid daemon response")
 	}
 	code := 0
-	switch s.State {
-	case "disabled", "expired", "removed":
+	if s.State == "disabled" || s.State == "expired" || s.State == "removed" {
 		code = 5
-	case "down", "connecting", "connected", "offline-lease", "gate-closed":
-	default:
-		return r.failure(c.method, 1, "unknown daemon participation state")
 	}
 	if c.method == "down" && s.State != "down" {
 		return r.failure(c.method, 1, "daemon did not confirm overlay down")
@@ -107,7 +139,6 @@ func (r Runner) render(c command, b json.RawMessage) int {
 	}
 	s.NodeID = safeText(s.NodeID)
 	s.NetworkID = safeText(s.NetworkID)
-	s.Message = safeText(s.Message)
 	for i := range s.Addresses {
 		s.Addresses[i] = safeText(s.Addresses[i])
 	}
@@ -115,20 +146,67 @@ func (r Runner) render(c command, b json.RawMessage) int {
 		return r.jsonOutput(s, code)
 	}
 	if c.method == "down" {
-		if s.State != "down" {
-			return r.failure(c.method, 1, "invalid daemon down response")
-		}
 		return r.output("Overlay is down (membership preserved)\n")
 	}
 	var text strings.Builder
-	if c.method == "up" && code == 0 {
+	if code == 0 {
 		text.WriteString("Overlay is up\n")
 	}
-	fmt.Fprintf(&text, "State: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\n", s.State, s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "))
-	if r.output(diag.Redact(text.String())) != 0 {
-		return 1
+	fmt.Fprintf(&text, "State: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\n", safeText(s.State), s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "))
+	return r.output(diag.Redact(text.String()))
+}
+
+func decodeStatus(b json.RawMessage) (statusResult, bool) {
+	var wire statusWire
+	if localclient.Decode(b, &wire) != nil || wire.State == nil || wire.ControllerConnected == nil || wire.NodeID == nil || wire.NetworkID == nil || wire.Addresses == nil || wire.GateOpen == nil || wire.LeaseExpires == nil || wire.Peers == nil || *wire.State == "" {
+		return statusResult{}, false
 	}
-	return code
+	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: append([]string{}, (*wire.Addresses)...), GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: append([]peerResult{}, (*wire.Peers)...)}
+	for i := range s.Peers {
+		s.Peers[i].Addresses = append([]string{}, s.Peers[i].Addresses...)
+	}
+	return s, true
+}
+
+func validState(state string) bool {
+	switch state {
+	case "disabled", "expired", "removed", "down", "connecting", "connected", "offline-lease", "gate-closed":
+		return true
+	default:
+		return false
+	}
+}
+
+func redactStatus(s statusResult) statusResult {
+	s.State = safeText(s.State)
+	s.NodeID = safeText(s.NodeID)
+	s.NetworkID = safeText(s.NetworkID)
+	for i := range s.Addresses {
+		s.Addresses[i] = safeText(s.Addresses[i])
+	}
+	for i := range s.Peers {
+		s.Peers[i].NodeID = safeText(s.Peers[i].NodeID)
+		for j := range s.Peers[i].Addresses {
+			s.Peers[i].Addresses[j] = safeText(s.Peers[i].Addresses[j])
+		}
+	}
+	return s
+}
+
+func statusText(s statusResult) string {
+	controller, gate := "disconnected", "closed"
+	if s.ControllerConnected {
+		controller = "connected"
+	}
+	if s.GateOpen {
+		gate = "open"
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "State: %s\nController: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\nPacket gate: %s\nLease expires (Unix seconds): %d\nPeers (%d visible):\n", s.State, controller, s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "), gate, s.LeaseExpires, len(s.Peers))
+	for _, peer := range s.Peers {
+		fmt.Fprintf(&text, "  %s: %s (last handshake: %d)\n", peer.NodeID, strings.Join(peer.Addresses, ", "), peer.LastHandshake)
+	}
+	return diag.Redact(text.String())
 }
 
 func (r Runner) jsonOutput(value any, code int) int {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -31,6 +32,7 @@ func TestAgentCommandsAndFlags(t *testing.T) {
 		{[]string{"ping", "node-B", "--count", "1", "--probe-timeout", "100ms"}, 0, "ping"},
 		{[]string{"ping"}, 2, ""}, {[]string{"ping", "B", "--count", "21"}, 2, ""},
 		{[]string{"ping", "B", "--probe-timeout", "99ms"}, 2, ""},
+		{[]string{"ping", "B", "--ipv4", "--ipv6"}, 2, ""},
 		{[]string{"status", "--count", "1"}, 2, ""}, {[]string{"down", "extra"}, 2, ""},
 		{[]string{"status", "--timeout", "61s"}, 2, ""}, {[]string{"netcheck"}, 2, ""},
 		{[]string{"up", "--controller", "http://example.invalid"}, 2, ""},
@@ -45,9 +47,12 @@ func TestAgentCommandsAndFlags(t *testing.T) {
 					return json.RawMessage(`{"state":"down"}`), nil
 				}
 				if m == "ping" {
-					return json.RawMessage(`{"transmitted":1,"received":1,"probes":[{"seq":1,"peer_ip":"100.64.0.3","rtt_ns":1000000,"transport":"direct","status":"ok"}]}`), nil
+					return json.RawMessage(`{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`), nil
 				}
-				return json.RawMessage(`{"state":"connected","node_id":"node-A","network_id":"net-A","addresses":["100.64.0.2/32"]}`), nil
+				if m == "status" {
+					return json.RawMessage(`{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"],"gateOpen":true,"leaseExpires":1796428800,"peers":[]}`), nil
+				}
+				return json.RawMessage(`{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`), nil
 			})}
 			if got := r.Run(context.Background(), tc.args); got != tc.code {
 				t.Fatalf("code=%d want=%d stderr=%s", got, tc.code, &errout)
@@ -93,7 +98,7 @@ func TestAgentOutputRedactionAndLifecycle(t *testing.T) {
 	for _, mode := range []string{"", "--json"} {
 		var out, errout bytes.Buffer
 		r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
-			return json.RawMessage(`{"state":"disabled","node_id":"SYNTHETIC_SECRET_node"}`), nil
+			return json.RawMessage(`{"state":"disabled","controllerConnected":false,"nodeID":"SYNTHETIC_SECRET_node","networkID":"net-A","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`), nil
 		})}
 		args := []string{"status"}
 		if mode != "" {
@@ -111,7 +116,7 @@ func TestAgentOutputRedactionAndLifecycle(t *testing.T) {
 func TestPingNoRepliesAndCancelled(t *testing.T) {
 	var out, errout bytes.Buffer
 	r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
-		return json.RawMessage(`{"transmitted":4,"received":0,"probes":[]}`), nil
+		return json.RawMessage(`{"transmitted":4,"received":0,"rttMinMs":0,"rttAvgMs":0,"rttMaxMs":0}`), nil
 	})}
 	if got := r.Run(context.Background(), []string{"ping", "B"}); got != 6 {
 		t.Fatalf("no replies=%d", got)
@@ -122,4 +127,71 @@ func TestPingNoRepliesAndCancelled(t *testing.T) {
 	if got := r.Run(ctx, []string{"status"}); got != 7 {
 		t.Fatalf("cancelled=%d", got)
 	}
+}
+
+func TestPingFamilyDefaultsToIPv4AndAllowsIPv6(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", []string{"ping", "node-B"}, "ipv4"},
+		{"ipv4", []string{"ping", "node-B", "--ipv4"}, "ipv4"},
+		{"ipv6", []string{"ping", "node-B", "--ipv6"}, "ipv6"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errout bytes.Buffer
+			called := false
+			r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(_ context.Context, _ string, method string, payload any) (json.RawMessage, error) {
+				called = true
+				if method != "ping" {
+					t.Fatalf("method=%q", method)
+				}
+				encoded, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal("could not encode ping request")
+				}
+				var request map[string]any
+				if json.Unmarshal(encoded, &request) != nil || request["family"] != tc.want {
+					t.Fatalf("ping family missing or incorrect: %s", encoded)
+				}
+				return json.RawMessage(`{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`), nil
+			})}
+			if code := r.Run(context.Background(), tc.args); code != 0 || !called {
+				t.Fatalf("code=%d called=%v stderr=%s", code, called, errout.String())
+			}
+		})
+	}
+}
+
+func TestADR099_CLIStatusAndPingJSONFields(t *testing.T) {
+	t.Run("status", func(t *testing.T) {
+		var out, errout bytes.Buffer
+		r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
+			return json.RawMessage(`{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"],"gateOpen":true,"leaseExpires":1796428800,"peers":[{"nodeID":"node-B","addresses":["100.64.0.3/32"],"lastHandshake":1796428700}]}`), nil
+		})}
+		if code := r.Run(context.Background(), []string{"status", "--json"}); code != 0 {
+			t.Fatalf("status=%d stderr=%s", code, errout.String())
+		}
+		want := `{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"],"gateOpen":true,"leaseExpires":1796428800,"peers":[{"nodeID":"node-B","addresses":["100.64.0.3/32"],"lastHandshake":1796428700}]}` + "\n"
+		var gotJSON, wantJSON any
+		if json.Unmarshal(out.Bytes(), &gotJSON) != nil || json.Unmarshal([]byte(want), &wantJSON) != nil || !reflect.DeepEqual(gotJSON, wantJSON) {
+			t.Fatalf("status JSON=%s", out.String())
+		}
+	})
+
+	t.Run("ping", func(t *testing.T) {
+		var out, errout bytes.Buffer
+		r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
+			return json.RawMessage(`{"transmitted":4,"received":3,"rttMinMs":1.25,"rttAvgMs":2.5,"rttMaxMs":4.75}`), nil
+		})}
+		if code := r.Run(context.Background(), []string{"ping", "node-B", "--json"}); code != 0 {
+			t.Fatalf("ping=%d stderr=%s", code, errout.String())
+		}
+		want := `{"transmitted":4,"received":3,"rttMinMs":1.25,"rttAvgMs":2.5,"rttMaxMs":4.75}` + "\n"
+		var gotJSON, wantJSON any
+		if json.Unmarshal(out.Bytes(), &gotJSON) != nil || json.Unmarshal([]byte(want), &wantJSON) != nil || !reflect.DeepEqual(gotJSON, wantJSON) {
+			t.Fatalf("ping JSON=%s", out.String())
+		}
+	})
 }

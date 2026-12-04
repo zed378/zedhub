@@ -113,6 +113,16 @@ func New(cfg Config) (*Runtime, error) {
 // recovery; no cached record can reopen the gate. The netmap receiver continues
 // lease checks during controller outages while the session retries.
 func (r *Runtime) Run(ctx context.Context) error {
+	return r.run(ctx, nil)
+}
+
+// run acknowledges startup only after closed recovery succeeds (ADR-057).
+func (r *Runtime) run(ctx context.Context, ready chan<- error) (result error) {
+	defer func() {
+		if ready != nil {
+			ready <- result
+		}
+	}()
 	if r == nil || ctx == nil || r.cfg.Keys == nil || r.cfg.Installer == nil ||
 		r.cfg.Control == nil || r.cfg.Netmaps == nil ||
 		r.cfg.LeaseCheckInterval <= 0 || r.cfg.ShutdownTimeout <= 0 {
@@ -176,8 +186,11 @@ func (r *Runtime) Run(ctx context.Context) error {
 	go func() {
 		sessionDone <- r.cfg.Control.Run(runCtx)
 	}()
+	if ready != nil {
+		ready <- nil
+		ready = nil
+	}
 
-	var result error
 	sessionExited := false
 	for result == nil && !sessionExited && ctx.Err() == nil {
 		select {

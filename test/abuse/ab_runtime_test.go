@@ -314,6 +314,83 @@ func TestAB13_Runtime_OutageValidLeaseThenExpiryClosesGate(t *testing.T) {
 	}
 }
 
+// ADR-057: an orderly local down/up during an outage cannot reuse the old lease.
+func TestAB13_Runtime_ManagedRestartDuringOutageRequiresFreshSnapshot(t *testing.T) {
+	f := &abRuntimeFilter{}
+	clk := newABRuntimeClock(1000)
+	inst := newABRuntimeInstaller(t, f, &abRuntimeDataplane{}, &abRuntimeStore{}, clk)
+	recv := newABRuntimeReceiver(t, inst, clk)
+	deliver := make(chan *controlv1.NetmapEnvelope)
+	applied := make(chan error, 1)
+	started := make(chan struct{}, 1)
+	rt, err := agentruntime.New(agentruntime.Config{
+		Keys:      abRuntimeKeyFunc(func(context.Context) ([32]byte, error) { return abRuntimeMachinePub(), nil }),
+		Installer: inst, Netmaps: recv, Clock: clk,
+		LeaseCheckInterval: time.Second, ShutdownTimeout: time.Second,
+		Control: abRuntimeSessionFunc(func(ctx context.Context) error {
+			started <- struct{}{}
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case env := <-deliver:
+					applied <- recv.HandleNetmap(ctx, env)
+				}
+			}
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	managed, err := agentruntime.NewManaged(parent, rt, abRuntimePrepareFunc(func(context.Context, string, []byte) error { return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+		defer stop()
+		if err := managed.Down(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := managed.Up(parent, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	deliver <- abRuntimeSnapshot(1, 1, 1, 1000, 87400, 173800)
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	if !f.isOpen() {
+		t.Fatal("initial authenticated snapshot did not open gate")
+	}
+	if err := managed.Down(parent); err != nil {
+		t.Fatal(err)
+	}
+	if err := managed.Up(parent, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if f.isOpen() || inst.Status().GateOpen {
+		t.Fatal("restart reused offline authorization")
+	}
+	deliver <- abRuntimeSnapshot(2, 1, 2, 1000, 87400, 173800)
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	if !f.isOpen() {
+		t.Fatal("fresh authenticated snapshot did not restore gate")
+	}
+}
+
+type abRuntimePrepareFunc func(context.Context, string, []byte) error
+
+func (f abRuntimePrepareFunc) PrepareUp(ctx context.Context, url string, key []byte) error {
+	return f(ctx, url, key)
+}
+
 func TestAB13_Runtime_WallClockJumpPastKeyCutoffClosesGate(t *testing.T) {
 	f := &abRuntimeFilter{}
 	d := &abRuntimeDataplane{}

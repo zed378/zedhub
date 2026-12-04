@@ -1,11 +1,41 @@
 package abuse
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/agent/config"
 )
+
+func TestAB10_AB21_AgentConfigRejectsMetadataOnlyCA(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("requires Linux root for configuration ownership")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	caPath := filepath.Join(dir, "SYNTHETIC_SECRET_CA_PATH")
+	if err := os.WriteFile(caPath, []byte("SYNTHETIC_SECRET_CA_CONTENT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(config.Config{ControllerURL: "https://controller.example", ControllerID: "controller.example", CAFile: caPath, StateDir: dir, ListenPort: 51820})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if cfg != nil || err != config.ErrInvalidConfig {
+		t.Fatal("metadata-only CA accepted or unsafe diagnostics returned")
+	}
+}
 
 func TestAB21_AgentConfigErrorsDoNotExposeInput(t *testing.T) {
 	secret := "SYNTHETIC_SECRET_AGENT_CONFIG"

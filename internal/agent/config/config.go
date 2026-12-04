@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +32,7 @@ type Config struct {
 	StateDir      string `json:"stateDir,omitempty"`
 	OperatorGroup string `json:"operatorGroup,omitempty"`
 	ListenPort    uint16 `json:"listenPort"`
+	rootCAs       *x509.CertPool
 }
 
 // Parse decodes a bounded strict JSON configuration. Values are never included
@@ -146,8 +148,19 @@ func Parse(data []byte) (*Config, error) {
 	return &cfg, nil
 }
 
-// Load reads and validates a root-owned configuration file.
+// Load reads and validates a root-owned configuration file and its ADR-102 CA
+// bundle. Parse alone does not establish trust (AB-10).
 func Load(path string) (*Config, error) { return loadFile(path) }
+
+// RootCAs returns a copy of the trust bundle validated by Load, so callers
+// cannot change another consumer's trust (ADR-102). Unloaded configurations
+// fail explicitly instead of supplying nil roots and implicit system trust.
+func (c *Config) RootCAs() (*x509.CertPool, error) {
+	if c == nil || c.rootCAs == nil {
+		return nil, ErrInvalidConfig
+	}
+	return c.rootCAs.Clone(), nil
+}
 
 func requiredString(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {

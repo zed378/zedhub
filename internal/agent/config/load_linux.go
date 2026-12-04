@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/zed378/zedhub/internal/agent/cafile"
 )
 
 func loadFile(path string) (*Config, error) {
@@ -20,6 +22,12 @@ func loadFile(path string) (*Config, error) {
 		return nil, ErrInvalidConfig
 	}
 	if err := verifyReferencedFiles(cfg); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	// ADR-102 requires complete content validation, not just safe metadata.
+	// Retain this exact bundle for bootstrap rather than reopening its path.
+	cfg.rootCAs, err = cafile.Load(cfg.CAFile)
+	if err != nil {
 		return nil, ErrInvalidConfig
 	}
 	return cfg, nil
@@ -47,9 +55,6 @@ func readRootConfig(path string) ([]byte, error) {
 }
 
 func verifyReferencedFiles(cfg *Config) error {
-	if err := verifyRootFile(cfg.CAFile, 1<<20, false); err != nil {
-		return err
-	}
 	if cfg.ProxyFile != "" {
 		if err := verifyRootFile(cfg.ProxyFile, 4<<10, false); err != nil {
 			return err

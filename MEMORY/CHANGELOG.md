@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-04: Bootstrap seams (P1-02 to P1-12)
+
+- Added the echo header check in the packet filter, agent enrollment and pending enrollment state (ADR-105), accessors for peers, barrier state and handshakes, a managed up and down seam and a ping adapter. `zedhubd` still cannot start an overlay. ADR-104 to ADR-110 recorded; new gaps PG-38 and PG-39.
+
+Evidence: [round 25 record](records/2026-12-04-P1-round25-bootstrap-seams.md).
+
 ## 2026-12-04: Daemon bootstrap parts (P1-05 to P1-13)
 
 - Added node key handoff, the identity state file (ADR-101), the CA bundle loader (ADR-102), a lifecycle handler, ADR-099 status and ping payloads, the nftables version gate (ADR-100) and netmap poll recovery (ADR-103). Fixed agent reconnect, controller serve and daemon composition defects. `zedhubd` still cannot start an overlay. New gap PG-37.

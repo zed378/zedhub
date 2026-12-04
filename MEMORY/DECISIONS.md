@@ -1978,3 +1978,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Relying on the gate timeout, and bringing the owned WireGuard interface down instead.
 
 **Consequences**: Failure of the close command is reported and the agent stays not ready.
+
+## ADR-107 — The network ID is given to `up` at first enrollment
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-05, P1-11, P1-12 (PG-32) |
+| Decision maker | Product owner |
+
+**Context**: ENROLL signs the requested network ID before the pre-auth key is sent, but the ADR-097 configuration has no network ID and the key is opaque.
+
+**Decision**: The first enrollment takes the network ID from `zedhub up --network <uuid>`, carried in the local socket `up` request. After enrollment the identity state is the source, and a different `--network` is refused.
+
+**Alternatives considered**: A configuration field, and a pre-auth key format that carries the network ID.
+
+**Consequences**: The local socket `up` request and the CLI gain one field. The key format of ADR-072 is unchanged.
+
+## ADR-108 — The protected installation record is created at enrollment
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-09, P1-10 (ADR-089, ADR-105) |
+| Decision maker | Product owner |
+
+**Context**: The daemon refuses to start without the protected installation record, and nothing created it for a first installation.
+
+**Decision**: After a successful ENROLL the agent writes the initial protected record, then `identity.json`, then removes the pending file. Once `identity.json` exists, a missing or corrupt record is always an error.
+
+**Alternatives considered**: A separate operator initialization command.
+
+**Consequences**: A crash before `identity.json` is saved is recovered through the pending enrollment, which may recreate the initial record. The revision floor is never reset for an enrolled node.
+
+## ADR-109 — `down` keeps the daemon running and an enrolled daemon connects at start
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-10, P1-11 |
+| Decision maker | Product owner |
+
+**Context**: The documents did not say whether local `down` ends the daemon or whether an enrolled daemon connects on its own.
+
+**Decision**: `down` removes only the overlay; the process and the local socket stay. An enrolled daemon connects at start. The `down` state is not persisted.
+
+**Alternatives considered**: Persisting the `down` state, and waiting for `up` after every start.
+
+**Consequences**: After a restart an enrolled node reconnects even if it was `down` before.
+
+## ADR-110 — `up` succeeds when the gate is open
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-11, P1-12 |
+| Decision maker | Product owner |
+
+**Context**: The acknowledgement point of `up` was open.
+
+**Decision**: `up` reports success only after the first netmap is installed and the gate is open, bounded by the 60 s operation deadline (initial value). After the deadline it returns a not-connected error and the agent keeps trying.
+
+**Alternatives considered**: Returning success as soon as connecting starts.
+
+**Consequences**: The runtime needs a readiness signal and typed local errors.

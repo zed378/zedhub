@@ -175,7 +175,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — netmap delivery and outbox poll recovery (ADR-103, unit tests only); coverage incomplete and not run through a daemon; see the 2026-12-04 round 24 record |
+| **Status** | WIP — netmap delivery and outbox poll recovery (ADR-103) with a real store and transport test; not run through a daemon; see the 2026-12-04 round 25 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
 | **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
@@ -195,7 +195,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — filter, nftables version gate and both WireGuard backends pass namespace packet tests; inbound Echo Request header length is not checked; not composed into a running daemon; see the 2026-12-04 round 24 record |
+| **Status** | WIP — filter (including the echo header check) and both WireGuard backends pass namespace packet tests; ADR-106 not implemented; not composed into a running daemon; see the 2026-12-04 round 25 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
 | **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062 |
@@ -215,7 +215,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — daemon parts exist (key handoff, identity file, CA loader, lifecycle handler); `zedhubd` has no process bootstrap and cannot start an overlay; see the 2026-12-04 round 24 record |
+| **Status** | WIP — daemon parts and accessors exist; `zedhubd` has no process bootstrap and cannot start an overlay (ADR-104, ADR-107 to ADR-110 not implemented, PG-38); see the 2026-12-04 round 25 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-06, P1-08, P1-09 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058 |
@@ -235,7 +235,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — local socket abuse tests pass as root, denial log added; no daemon serves it yet; see the 2026-12-04 round 24 record |
+| **Status** | WIP — local socket, handler and CLI tested together with fake runtime seams; a failed enrollment leaves the credential in the request payload; no daemon serves the socket; see the 2026-12-04 round 25 record |
 | **Size** | M (estimate) |
 | **Depends on** | P1-10 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-11-local-socket.md), [ADRs](../MEMORY/DECISIONS.md) ADR-044, ADR-053, ADR-059 |
@@ -255,7 +255,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — CLI status and ping follow ADR-099; not tested against a running daemon; hidden pre-auth key prompt open (PG-33); see the 2026-12-04 round 24 record |
+| **Status** | WIP — CLI follows ADR-099; `up --network` (ADR-107) not implemented; not tested against a running daemon; see the 2026-12-04 round 25 record |
 | **Size** | M (estimate) |
 | **Depends on** | P1-11 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-043, ADR-053, ADR-059 |

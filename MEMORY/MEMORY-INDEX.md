@@ -8,6 +8,7 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-04 | P1-02 to P1-12 | [Bootstrap seams](records/2026-12-04-P1-round25-bootstrap-seams.md) | Lab VM gates, packet tests, 6 fuzz targets; no card closed |
 | 2026-12-04 | P1-05 to P1-13 | [Daemon bootstrap parts](records/2026-12-04-P1-round24-bootstrap-parts.md) | Lab VM gates, packet tests, 27 fuzz targets; no card closed |
 | 2026-12-04 | P1-01 to P1-13 | [Wiring and review round](records/2026-12-04-P1-round23-wiring-review.md) | Lab VM gates, WireGuard and nft packet tests, fuzzing; no card closed |
 | 2026-12-03 | P1-08 to P1-12 | [Agent runtime, socket and CLI, partial](records/2026-12-03-P1-rounds21-22-agent-socket-cli.md) | Lab VM gates, nft packet tests and 14 fuzz targets; cards WIP |

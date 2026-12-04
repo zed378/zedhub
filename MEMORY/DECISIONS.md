@@ -1876,3 +1876,54 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Also supporting 1.0.x now.
 
 **Consequences**: Older distributions cannot run the agent in Phase 1.
+
+## ADR-101 — Enrollment identity state is strict JSON
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-10 (PG-32, completes ADR-097) |
+| Decision maker | Product owner |
+
+**Context**: The format of the enrollment identity state was open.
+
+**Decision**: The state directory holds `identity.json`: versioned strict JSON of at most 4 KiB with the controller ID, network ID, node ID and enrollment client operation ID. Unknown and repeated fields are rejected. The file is root-only with mode 0600, written atomically, and a different identity never overwrites it silently.
+
+**Alternatives considered**: Adding the fields to the HMAC-protected record of ADR-089.
+
+**Consequences**: The file has no integrity protection beyond ownership and permissions.
+
+## ADR-102 — The agent CA file is a PEM bundle
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-10 (PG-32) |
+| Decision maker | Product owner |
+
+**Context**: The form of `caFile` was open.
+
+**Decision**: `caFile` is a bundle of one or more PEM CA certificates of at most 64 KiB, owned by root and not writable by group or others. Any other content is rejected.
+
+**Alternatives considered**: Exactly one certificate of at most 16 KiB.
+
+**Consequences**: A CA rotation can publish both certificates in one file.
+
+## ADR-103 — A failed netmap outbox poll closes streams and retries
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-08 |
+| Decision maker | Product owner |
+
+**Context**: The behavior after a failed outbox poll was open.
+
+**Decision**: The controller closes all netmap streams, refuses new subscriptions until a poll succeeds, and retries with a backoff from 1 s to 30 s (initial values). Agents keep the last netmap until its lease expires.
+
+**Alternatives considered**: Exiting the controller process and relying on a service restart.
+
+**Consequences**: The API and enrollment stay available during an outbox failure.

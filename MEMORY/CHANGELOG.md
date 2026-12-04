@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-04: Daemon bootstrap parts (P1-05 to P1-13)
+
+- Added node key handoff, the identity state file (ADR-101), the CA bundle loader (ADR-102), a lifecycle handler, ADR-099 status and ping payloads, the nftables version gate (ADR-100) and netmap poll recovery (ADR-103). Fixed agent reconnect, controller serve and daemon composition defects. `zedhubd` still cannot start an overlay. New gap PG-37.
+
+Evidence: [round 24 record](records/2026-12-04-P1-round24-bootstrap-parts.md).
+
 ## 2026-12-04: Wiring and review round (P1-01 to P1-13)
 
 - Fixed: expired-key enrollment replay, authentication deadline coverage, ADR-093 proxy format, nftables script injection through an IPv6 zone, and WireGuard route verification that could never pass on a real kernel.

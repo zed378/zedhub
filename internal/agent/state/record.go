@@ -58,6 +58,8 @@ var (
 	ErrMissingStateRecord = errors.New("missing installation state record for enrolled identity")
 	// ErrKeyCorruptOrMissing reports a missing or invalid HMAC key while a state record exists.
 	ErrKeyCorruptOrMissing = errors.New("missing or invalid installation state HMAC key")
+	// ErrRevisionRollback reports an attempt to replace a record with a lower floor.
+	ErrRevisionRollback = errors.New("installation state revision floor rollback")
 )
 
 // HMACKey holds the 32-byte node-local ADR-058 HMAC key behind two pointer

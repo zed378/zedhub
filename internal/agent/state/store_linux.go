@@ -187,6 +187,24 @@ func (s *FileStore) Save(rec Record) (resultErr error) {
 		}
 	}
 
+	// Never replace an authenticated record with a lower floor. Reading and
+	// verifying the previous record while holding the directory lock makes this
+	// check part of the same serialized operation as the replacement (ADR-089,
+	// SG-16).
+	previousData, previousExists, previousErr := readProtectedFileAt(dirFD, installStateFile, MaxRecordBytes)
+	if previousErr != nil {
+		return ErrCorruptRecord
+	}
+	if previousExists {
+		previous, verifyErr := DecodeAndVerifyRecord(s.hmacKey, previousData, nil)
+		if verifyErr != nil {
+			return verifyErr
+		}
+		if rec.RevisionFloor < previous.RevisionFloor {
+			return ErrRevisionRollback
+		}
+	}
+
 	encoded, err := EncodeRecord(s.hmacKey, rec)
 	if err != nil {
 		return err

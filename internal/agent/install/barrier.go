@@ -204,6 +204,12 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	if i.isolationFailed {
 		return ErrFilterIsolationFailed
 	}
+	// A canceled apply must still drive the deny/isolating path.  Do this
+	// before validation so a caller cannot leave an existing gate open by
+	// canceling while a candidate is being prepared (ADR-055).
+	if err := ctx.Err(); err != nil {
+		return i.detachLocked(ctx, err)
+	}
 
 	validated, err := admission.ValidateView(view, i.local)
 	if err != nil {
@@ -254,12 +260,24 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	}
 
 	// --- Five-step deny barrier (ADR-055 / ADR-057 / ADR-089) ---
+	abortIfCanceled := func() error {
+		if err := ctx.Err(); err != nil {
+			return i.detachLocked(ctx, err)
+		}
+		return nil
+	}
 
 	// Step 1: Close gate, verify empty, raise durable revision_floor & pending=true.
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 	if err := i.filter.CloseGate(ctx); err != nil {
 		return i.detachLocked(ctx, err)
 	}
 	i.gateOpen = false
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 
 	newFloor := i.revisionFloor
 	if validated.View.PolicyRevision > newFloor {
@@ -279,6 +297,9 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	if err := i.store.Save(pendingRec); err != nil {
 		return i.detachLocked(ctx, err)
 	}
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 	i.revisionFloor = newFloor
 	i.lastRecord = &pendingRec
 	i.enrolled = true
@@ -287,10 +308,16 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	if err := i.filter.ReplaceSets(ctx, validated.Filter); err != nil {
 		return i.detachLocked(ctx, err)
 	}
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 
 	// Step 3: Install narrow WireGuard peers, local addresses, link up, and host routes.
 	if err := i.dataplane.Apply(ctx, spec); err != nil {
 		return i.detachLocked(ctx, err)
+	}
+	if err := abortIfCanceled(); err != nil {
+		return err
 	}
 
 	// Step 4: Read back and verify filter sets (gate still empty) and WireGuard/netlink state,
@@ -298,8 +325,14 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	if _, err := i.filter.VerifyStaticSets(ctx, validated.Filter, ""); err != nil {
 		return i.detachLocked(ctx, err)
 	}
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 	if err := i.dataplane.Verify(ctx, spec); err != nil {
 		return i.detachLocked(ctx, err)
+	}
+	if err := abortIfCanceled(); err != nil {
+		return err
 	}
 
 	committedRec := i.buildCommittedRecord(machinePubKey, newFloor, state.CandidateMeta{
@@ -313,6 +346,9 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		return i.detachLocked(ctx, err)
 	}
 	i.lastRecord = &committedRec
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 
 	// Step 5: Open timed gate_open singleton only after verification & durable commit.
 	finalNowMono := i.clock.NowMono()
@@ -323,6 +359,9 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	}
 	if err := i.filter.OpenGate(ctx, ttl); err != nil {
 		return i.detachLocked(ctx, err)
+	}
+	if err := abortIfCanceled(); err != nil {
+		return err
 	}
 
 	i.gateOpen = true

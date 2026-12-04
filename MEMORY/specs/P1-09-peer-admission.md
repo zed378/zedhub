@@ -411,6 +411,45 @@ All lab namespaces, links and tables must start with `zhlab-`, including the nam
 
 ## 21 — Test plan, acceptance and evidence
 
+**R22 manager lifecycle component coverage:** `manager_test.go` exercises the
+shared subprocess implementation with a synthetic child executable, without
+executing nftables or changing any host networking. The Linux public constructor
+uses this implementation; other platforms still return the explicit unsupported
+error. Coverage includes refusing mutation/deletion before protected ownership is
+established by `EnsureClosedTable`, rechecking the complete schema before writes,
+restart gate/live-set clearing, bounded stdout and stderr, cancellation, failed
+transactions, and closing an acknowledged gate when its timeout readback exceeds
+the requested lifetime. A timed-out process is killed and reaped before returning
+an unknown outcome; that manager refuses subsequent subprocess work. Its caller
+must isolate the owned link before constructing a replacement manager and
+reconciling against protected state. Failed schema verification cannot safely
+authorize further table mutations and requires caller isolation. `DeleteTable`
+requires a verified closed owned table; the caller separately proves the owned
+link and routes absent. These tests provide process/manager component evidence
+only; they do not establish packet containment, Linux kernel behavior, backend
+parity, race freedom, or full lab acceptance. Observed command results belong in
+the R22 U90 report; the coordinator records Linux execution separately.
+
+**R21 packet-test implementation (execution pending):**
+`internal/agent/filter/netns_packet_linux_test.go` adds
+`TestAB03_AB10_AB11_AB12_NFTPackets`, enabled only by
+`ZEDHUB_TEST_NFT_PACKETS=1` on Linux as root. Two exclusively created `zhlab-`
+namespaces contain a veth pair created entirely inside the first namespace;
+the peer end is then moved into the second. The agent child verifies its
+namespace identity before constructing the manager; counter reads verify it
+again before executing nft. All sysctl, neighbor and link configuration is
+namespace-local, and cleanup is registered after each successful namespace
+creation. IPv4/IPv6 cases exercise granted requests and matched replies,
+unsolicited replies, ungranted source/destination, reverse initiation,
+TCP/UDP, first/trailing fragments (plus IPv6 atomic fragments), grant removal
+and live-state flushing, closed gate, CloseGate and timed gate expiry.
+Negative cases require an actual nft drop-verdict counter increment, while
+successful pings and an injected accepted echo provide positive controls.
+These are filter component tests on a veth, not WireGuard backend-parity,
+encryption, full fragment-matrix, crash or end-to-end revocation evidence.
+They have not been executed on Linux at authoring time. Run:
+`sudo env GOTOOLCHAIN=local ZEDHUB_TEST_NFT_PACKETS=1 go test -count=1 -v -timeout=60s ./internal/agent/filter -run '^TestAB03_AB10_AB11_AB12_NFTPackets$'`.
+
 **Additional evidence (ADR-055/056/057):** Unit/property tests cover exact bounds, non-refreshing timeout semantics and revision-floor crash ordering; Linux component/lab tests execute every case in section 20 on both backends. P1-13 records occupancy, slab memory, CPU, delayed-reply loss and barrier duration. All are planned, not run; the full local suite and `make test-lab` remain completion gates.
 
 

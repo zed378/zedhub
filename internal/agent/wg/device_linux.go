@@ -32,6 +32,7 @@ type Manager struct {
 	ifname  string
 	backend Backend
 	port    int
+	owned   bool
 
 	nl       *netlinkClient
 	wgClient *wgctrl.Client
@@ -126,11 +127,13 @@ func (m *Manager) EnsureDevice(ctx context.Context, allowExistingOwned bool) err
 			if info.Kind != "wireguard" || !allowExistingOwned {
 				return fmt.Errorf("%w: link %s already exists (kind=%q)", ErrOwnershipCollision, m.ifname, info.Kind)
 			}
+			m.owned = true
 			return nil
 		}
 		if err := m.nl.createWireGuardLink(m.ifname, TunnelMTU); err != nil {
 			return fmt.Errorf("create kernel wireguard link %s: %w", m.ifname, err)
 		}
+		m.owned = true
 		return nil
 	}
 
@@ -140,6 +143,7 @@ func (m *Manager) EnsureDevice(ctx context.Context, allowExistingOwned bool) err
 		if !exists {
 			return fmt.Errorf("%w: userspace interface %s vanished", ErrVerificationMismatch, m.ifname)
 		}
+		m.owned = true
 		return nil
 	}
 	if exists {
@@ -159,7 +163,18 @@ func (m *Manager) EnsureDevice(ctx context.Context, allowExistingOwned bool) err
 		}
 	}
 
-	return m.startUserspaceDeviceLocked()
+	if err := m.startUserspaceDeviceLocked(); err != nil {
+		return err
+	}
+	m.owned = true
+	return nil
+}
+
+func (m *Manager) requireOwnership() error {
+	if !m.owned {
+		return fmt.Errorf("%w: manager has not established interface ownership", ErrOwnershipCollision)
+	}
+	return nil
 }
 
 func (m *Manager) startUserspaceDeviceLocked() error {
@@ -241,6 +256,9 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := m.requireOwnership(); err != nil {
+		return err
+	}
 	if err := ValidateDeviceSpec(spec); err != nil {
 		return err
 	}
@@ -314,6 +332,9 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := m.requireOwnership(); err != nil {
+		return err
+	}
 	if err := ValidateDeviceSpec(spec); err != nil {
 		return err
 	}
@@ -366,6 +387,9 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 func (m *Manager) Isolate(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.requireOwnership(); err != nil {
+		return err
+	}
 
 	if err := m.ensureClientsLocked(); err != nil {
 		return fmt.Errorf("%w: %w", ErrIsolationFailed, err)
@@ -389,6 +413,9 @@ func (m *Manager) Isolate(ctx context.Context) error {
 func (m *Manager) Teardown(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.requireOwnership(); err != nil {
+		return err
+	}
 
 	if err := m.ensureClientsLocked(); err != nil {
 		return err
@@ -416,7 +443,11 @@ func (m *Manager) Teardown(ctx context.Context) error {
 			return fmt.Errorf("delete kernel link %s: %w", m.ifname, dErr)
 		}
 	}
-	return m.waitLinkAbsentLocked(ctx)
+	if err := m.waitLinkAbsentLocked(ctx); err != nil {
+		return err
+	}
+	m.owned = false
+	return nil
 }
 
 func (m *Manager) isolateLinkLocked(info linkInfo) error {

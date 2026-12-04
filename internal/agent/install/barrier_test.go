@@ -268,6 +268,19 @@ func TestAB10DownDisarmsInstaller(t *testing.T) {
 	}
 }
 
+func TestAB10CanceledBarrierLeavesGateClosed(t *testing.T) {
+	h := &harness{}
+	i, v := setup(t, h)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := i.Apply(ctx, v, [32]byte{2}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled apply error: %v", err)
+	}
+	if h.open || i.Status().GateOpen {
+		t.Fatal("canceled barrier left gate open")
+	}
+}
+
 func TestExactDeltaDuplicateIsNoOp(t *testing.T) {
 	h := &harness{}
 	i, v := setup(t, h)

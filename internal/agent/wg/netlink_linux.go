@@ -41,8 +41,14 @@ func openNetlinkClient() (*netlinkClient, error) {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
 	tv := unix.NsecToTimeval(netlinkIOTimeout.Nanoseconds())
-	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
-	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &tv)
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("netlink receive timeout: %w", err)
+	}
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &tv); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("netlink send timeout: %w", err)
+	}
 
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		_ = unix.Close(fd)
@@ -147,12 +153,21 @@ func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, e
 			return nil, false, errors.New("netlink: truncated message header")
 		}
 		payload := raw[offset+unix.SizeofNlMsghdr : offset+int(hdr.Len)]
-		offset += nlAlign(int(hdr.Len))
+		alignedLen := nlAlign(int(hdr.Len))
+		if alignedLen > len(raw)-offset {
+			return nil, false, errors.New("netlink: truncated message alignment")
+		}
+		offset += alignedLen
 
 		if hdr.Seq != expectedSeq {
 			continue
 		}
 		if hdr.Type == unix.NLMSG_DONE {
+			// Nothing may follow the terminating message; a suffix would be
+			// dropped without ever being parsed (AB-04).
+			if offset != len(raw) {
+				return nil, false, errors.New("netlink: bytes after final message")
+			}
 			return out, true, nil
 		}
 		if hdr.Type == unix.NLMSG_ERROR {
@@ -161,6 +176,9 @@ func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, e
 			}
 			errCode := int32(binary.NativeEndian.Uint32(payload[0:4])) // #nosec G115 -- Linux netlink errno is signed int32
 			if errCode == 0 {
+				if offset != len(raw) {
+					return nil, false, errors.New("netlink: bytes after final message")
+				}
 				return out, true, nil
 			}
 			if errCode > 0 {
@@ -171,6 +189,9 @@ func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, e
 		cp := make([]byte, len(payload))
 		copy(cp, payload)
 		out = append(out, parsedNLMsg{hdr: hdr, data: cp})
+	}
+	if offset != len(raw) {
+		return nil, false, errors.New("netlink: truncated trailing message")
 	}
 	return out, false, nil
 }
@@ -193,7 +214,14 @@ func parseAttrs(raw []byte) ([]parsedAttr, error) {
 			typ: attrType &^ unix.NLA_F_NESTED,
 			val: raw[offset+4 : offset+attrLen],
 		})
-		offset += nlAlign(attrLen)
+		alignedLen := nlAlign(attrLen)
+		if alignedLen > len(raw)-offset {
+			return nil, errors.New("netlink: truncated attribute alignment")
+		}
+		offset += alignedLen
+	}
+	if offset != len(raw) {
+		return nil, errors.New("netlink: truncated trailing attribute")
 	}
 	return attrs, nil
 }

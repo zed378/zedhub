@@ -39,6 +39,42 @@ func TestFileStoreRecoveryAndMissingRecord(t *testing.T) {
 	}
 }
 
+func TestFileStoreRejectsRevisionFloorRollback(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	store, err := OpenFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, high := fixture(t)
+	if err := store.Save(high); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = OpenFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	low := high
+	low.RevisionFloor--
+	low.Pending = false
+	low.PendingCandidate = CandidateMeta{}
+	low.HasCommitted = false
+	low.CommittedInstall = CandidateMeta{}
+	if err := store.Save(low); err == nil {
+		t.Fatal("lower revision floor replaced authenticated state")
+	}
+
+	store, err = OpenFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := ExpectedBinding{NetworkID: high.NetworkID, RecipientNodeID: high.RecipientNodeID, MachinePublicKey: high.MachinePublicKey, NodePublicKey: high.NodePublicKey, ControllerOrigin: high.ControllerOrigin}
+	got, exists, err := store.Load(expected, true)
+	if err != nil || !exists || got.RevisionFloor != high.RevisionFloor {
+		t.Fatalf("rollback changed persisted floor: exists=%v record=%v err=%v", exists, got, err)
+	}
+}
+
 func TestFileStoreRejectsKeyReplacementAndSymlinks(t *testing.T) {
 	for _, mode := range []string{"missing", "wrong-mode", "symlink"} {
 		t.Run(mode, func(t *testing.T) {

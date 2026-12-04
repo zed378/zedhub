@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
 	"slices"
@@ -35,6 +36,9 @@ const (
 	DefaultKeyExpiryMargin = 5 * time.Minute
 
 	outboxPollBatchLimit = 200
+	// ADR-103: retry bounds are initial values until measured.
+	outboxRetryMin = time.Second
+	outboxRetryMax = 30 * time.Second
 )
 
 // HubConfig configures the controller netmap compiler and outbox poller.
@@ -61,6 +65,8 @@ type Hub struct {
 
 	subsMu sync.Mutex
 	subs   map[store.ID]*subscriberState
+	// subsMu serializes admission with failure cancellation (ADR-103).
+	pollUnavailable bool
 
 	pollMu        sync.Mutex
 	lastPolledPos int64
@@ -127,29 +133,50 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 	return h, nil
 }
 
-// Run polls the netmap outbox at PollInterval until ctx is canceled (ADR-070).
+// Run owns the polling schedule, including bounded ADR-103 recovery, until canceled.
 func (h *Hub) Run(ctx context.Context) error {
-	if err := h.ensureInitialCommitPos(ctx); err != nil && ctx.Err() == nil {
-		return err
-	}
-	tickCh, stop := h.newTicker(h.pollInterval)
-	defer stop()
-
+	defer h.setPollUnavailable(true)
+	delay, retry := h.pollInterval, outboxRetryMin
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		tickCh, stop := h.newTicker(delay)
 		select {
 		case <-ctx.Done():
+			stop()
 			return ctx.Err()
 		case <-tickCh:
-			_ = h.PollOnce(ctx)
+			stop()
+		}
+		if err := h.PollOnce(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			delay = retry
+			retry = min(retry*2, outboxRetryMax)
+		} else {
+			delay, retry = h.pollInterval, outboxRetryMin
 		}
 	}
 }
 
 // PollOnce reads newly committed outbox events and dispatches compiled deltas to
 // matching active subscribers in commit order.
-func (h *Hub) PollOnce(ctx context.Context) error {
+func (h *Hub) PollOnce(ctx context.Context) (pollErr error) {
 	h.pollMu.Lock()
 	defer h.pollMu.Unlock()
+	defer func() {
+		h.setPollUnavailable(pollErr != nil)
+		if pollErr != nil {
+			if ctx.Err() != nil {
+				pollErr = ctx.Err()
+			} else {
+				// AB-21: repository diagnostics may contain credentials or raw data.
+				pollErr = fmt.Errorf("controller netmap outbox poll: %w", store.ErrStorage)
+			}
+		}
+	}()
 
 	if err := h.ensureInitialCommitPosLocked(ctx); err != nil {
 		return err
@@ -177,6 +204,21 @@ func (h *Hub) PollOnce(ctx context.Context) error {
 		}
 		if len(events) < outboxPollBatchLimit {
 			return nil
+		}
+	}
+}
+
+func (h *Hub) setPollUnavailable(unavailable bool) {
+	h.subsMu.Lock()
+	defer h.subsMu.Unlock()
+	h.pollUnavailable = unavailable
+	if unavailable {
+		for id, sub := range h.subs {
+			if sub.cancel != nil {
+				sub.cancel()
+			}
+			// ADR-103: recovery requires a fresh subscription, never a stale view.
+			delete(h.subs, id)
 		}
 	}
 }
@@ -239,6 +281,11 @@ func (h *Hub) StreamNetmap(
 	// delta delivery so no outbox commit after HighWaterCommitPos is lost or reordered (ADR-051).
 	sub.mu.Lock()
 	h.subsMu.Lock()
+	if h.pollUnavailable {
+		h.subsMu.Unlock()
+		sub.mu.Unlock()
+		return status.Error(codes.Unavailable, "netmap outbox unavailable")
+	}
 	prev := h.subs[nodeID]
 	h.subs[nodeID] = sub
 	h.subsMu.Unlock()

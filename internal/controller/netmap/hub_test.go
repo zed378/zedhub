@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,9 +19,15 @@ import (
 
 type pollRepository struct {
 	store.Repository
-	positions []int64
-	fail      bool
-	observed  chan struct{}
+	positions   []int64
+	fail        bool
+	readErr     error
+	observed    chan struct{}
+	snapshotErr error
+}
+
+func (r *pollRepository) ReadNetworkSnapshotForNode(context.Context, store.ID, store.ID) (*store.NetmapSnapshotInput, error) {
+	return nil, r.snapshotErr
 }
 
 func (r *pollRepository) LatestOutboxCommitPos(context.Context) (int64, error) { return 10, nil }
@@ -30,12 +37,65 @@ func (r *pollRepository) ListOutboxEventsAfter(_ context.Context, pos int64, lim
 		r.observed <- struct{}{}
 	}
 	if r.fail {
+		if r.readErr != nil {
+			return nil, r.readErr
+		}
 		return nil, errors.New("synthetic read failure")
 	}
 	if pos == 10 {
 		return []store.OutboxEvent{{CommitPos: 11}, {CommitPos: 12}}, nil
 	}
 	return nil, nil
+}
+
+func TestAB11_AB21_RunRetriesPollFailure(t *testing.T) {
+	pollErr := errors.New("synthetic read failure")
+	r := &pollRepository{fail: true, readErr: pollErr}
+	ticks := make(chan time.Time, 1)
+	intervals := make(chan time.Duration, 1)
+	stops := make(chan struct{}, 20)
+	h, err := NewHub(HubConfig{Repo: r, HistoryEpoch: 7, NewTicker: func(d time.Duration) (<-chan time.Time, func()) {
+		intervals <- d
+		return ticks, func() { stops <- struct{}{} }
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("Run cancellation = %v", err)
+		}
+		if len(stops) == 0 {
+			t.Error("poll ticker was not stopped")
+		}
+	})
+	for i, seconds := range []int{1, 1, 2, 4, 8, 16, 30, 30, 1, 1} {
+		select {
+		case d := <-intervals:
+			if d != time.Duration(seconds)*time.Second {
+				t.Fatalf("interval %d = %v, want %ds", i, d, seconds)
+			}
+		case err := <-done:
+			done <- err
+			t.Fatalf("poll failure terminated publisher: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("poller did not schedule retry")
+		}
+		if i == 7 {
+			r.fail = false
+		}
+		if i == 8 {
+			r.fail = true
+		}
+		if i == 9 {
+			break
+		}
+		ticks <- time.Time{}
+	}
 }
 
 func TestPollOnceAdvancesOnlyAfterSuccessfulRead(t *testing.T) {
@@ -66,11 +126,12 @@ func TestRunPollsOnOneSecondTickerAndStops(t *testing.T) {
 	r := &pollRepository{observed: make(chan struct{}, 1)}
 	ticks := make(chan time.Time, 1)
 	stopped := make(chan struct{})
+	var stopOnce sync.Once
 	h, err := NewHub(HubConfig{Repo: r, HistoryEpoch: 7, NewTicker: func(d time.Duration) (<-chan time.Time, func()) {
 		if d != time.Second {
 			t.Errorf("interval=%v, want ADR-070 1s", d)
 		}
-		return ticks, func() { close(stopped) }
+		return ticks, func() { stopOnce.Do(func() { close(stopped) }) }
 	}})
 	if err != nil {
 		t.Fatal(err)

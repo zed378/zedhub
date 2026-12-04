@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zed378/zedhub/internal/cli"
@@ -23,6 +22,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/netmap"
 	"github.com/zed378/zedhub/internal/controller/pepper"
+	"github.com/zed378/zedhub/internal/controller/serve"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 	"github.com/zed378/zedhub/internal/controller/transport"
@@ -713,6 +713,9 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 	if strings.TrimSpace(tlsCertPath) == "" || strings.TrimSpace(tlsKeyPath) == "" {
 		return fmt.Errorf("%w: tls-cert and tls-key are required (plaintext HTTP fallback is forbidden)", store.ErrInvalidInput)
 	}
+	if err := serve.ValidateControllerIdentity(controllerID); err != nil {
+		return fmt.Errorf("%w: invalid controller identity", store.ErrInvalidInput)
+	}
 
 	var srcAttr transport.SourceAttributionMode
 	switch strings.ToLower(strings.TrimSpace(sourceAttrStr)) {
@@ -773,20 +776,16 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return err
 	}
 
-	var challengeHandler transport.ChallengeHandler
-	if strings.TrimSpace(controllerID) != "" {
-		h, hErr := challenge.NewHandler(challenge.HandlerConfig{
-			ControllerID: strings.TrimSpace(controllerID),
-			Repo:         s,
-			Pepper:       pep,
-			MonoNow:      time.Now,
-			WallNow:      opts.Now,
-			AllocateIPs:  ipam.AllocateLowestFree,
-		})
-		if hErr != nil {
-			return fmt.Errorf("%w: %v", store.ErrInvalidInput, hErr)
-		}
-		challengeHandler = h
+	challengeHandler, hErr := challenge.NewHandler(challenge.HandlerConfig{
+		ControllerID: controllerID,
+		Repo:         s,
+		Pepper:       pep,
+		MonoNow:      time.Now,
+		WallNow:      opts.Now,
+		AllocateIPs:  ipam.AllocateLowestFree,
+	})
+	if hErr != nil {
+		return fmt.Errorf("%w: build controller challenge handler", store.ErrInvalidInput)
 	}
 
 	adm := transport.NewAdmissionController(nil)
@@ -821,45 +820,11 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		return fmt.Errorf("listen TLS: %w", store.ErrStorage)
+		return errors.Join(fmt.Errorf("listen TLS: %w", store.ErrStorage), shutdownController(srv))
 	}
+	defer func() { _ = ln.Close() }()
 	_, _ = fmt.Fprintf(stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
-
-	runCtx, cancelRun := context.WithCancel(ctx)
-	defer cancelRun()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = hub.Run(runCtx)
-	}()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- srv.Serve(runCtx, ln)
-	}()
-
-	select {
-	case <-ctx.Done():
-		cancelRun()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutCtx)
-		srvErr := <-errCh
-		wg.Wait()
-		if srvErr != nil {
-			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
-		}
-		return nil
-	case srvErr := <-errCh:
-		cancelRun()
-		wg.Wait()
-		if srvErr != nil {
-			return fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage)
-		}
-		return nil
-	}
+	return runController(ctx, srv, hub, ln)
 }
 
 func openExistingAdminStore(ctx context.Context, dbPath string, guard HostGuard) (*sqlite.Store, error) {

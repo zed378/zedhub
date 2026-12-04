@@ -331,7 +331,7 @@ func TestServe_RequiresPepperAndTLS(t *testing.T) {
 
 	// Missing pepper fails closed.
 	stderr.Reset()
-	code = admin.RunWithOptions(ctx, []string{"serve", "--db", dbPath, "--tls-cert", certPath, "--tls-key", keyPath}, &stdout, &stderr, "dev", opts)
+	code = admin.RunWithOptions(ctx, []string{"serve", "--controller-id=controller.test", "--db", dbPath, "--tls-cert", certPath, "--tls-key", keyPath}, &stdout, &stderr, "dev", opts)
 	if code != admin.ExitDenied {
 		t.Fatalf("serve without pepper exit = %d, want %d (stderr=%q)", code, admin.ExitDenied, stderr.String())
 	}
@@ -343,6 +343,7 @@ func TestServe_RequiresPepperAndTLS(t *testing.T) {
 	stderr.Reset()
 	code = admin.RunWithOptions(serveCtx, []string{
 		"serve",
+		"--controller-id=controller.test",
 		"--db", dbPath,
 		"--pepper-file", pepperPath,
 		"--tls-cert", certPath,

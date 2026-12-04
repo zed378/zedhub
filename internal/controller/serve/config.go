@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/zed378/zedhub/internal/controlproto"
 )
 
 // ErrConfiguration never includes operator-provided paths or credentials (AB-21).
@@ -49,10 +51,8 @@ func ValidateArgs(args []string) error {
 			return ErrConfiguration
 		}
 	}
-	// ADR-054 requires exact configured bytes. The legacy composition trims
-	// identity, so refuse inputs it would silently change before reaching it.
-	if !utf8.ValidString(identity) || strings.TrimSpace(identity) != identity || strings.ContainsFunc(identity, unicode.IsControl) {
-		return ErrConfiguration
+	if err := ValidateControllerIdentity(identity); err != nil {
+		return err
 	}
 	if source != "none" && source != "direct-tcp" {
 		return ErrConfiguration
@@ -80,6 +80,16 @@ func ValidateArgs(args []string) error {
 	// Source headers remain ignored: selecting the dedicated client identity
 	// from a multi-purpose private CA is not defined by ADR-084 (SG-17).
 	if overwrite {
+		return ErrConfiguration
+	}
+	return nil
+}
+
+// ValidateControllerIdentity preserves exact ADR-054 transcript bytes at both
+// command and direct admin entrypoints; invalid identities are never normalized.
+func ValidateControllerIdentity(identity string) error {
+	if identity == "" || len(identity) > controlproto.MaxControllerIDBytes || !utf8.ValidString(identity) ||
+		strings.TrimSpace(identity) != identity || strings.ContainsFunc(identity, unicode.IsControl) {
 		return ErrConfiguration
 	}
 	return nil

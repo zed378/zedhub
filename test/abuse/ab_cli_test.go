@@ -15,6 +15,46 @@ import (
 
 type cliCaller func(context.Context, string, string, any) (json.RawMessage, error)
 
+func TestAB21_CLI_NetworkAndNotConnectedPreserveCredentialBoundary(t *testing.T) {
+	const network = "11111111-2222-4333-8444-555555555555"
+	var retained []byte
+	var out, errout bytes.Buffer
+	r := cli.Runner{Stdin: strings.NewReader("zhpa_" + strings.Repeat("A", 43) + "\n"), Stdout: &out, Stderr: &errout,
+		Caller: cliCaller(func(_ context.Context, _, method string, payload any) (json.RawMessage, error) {
+			p, ok := payload.(*cli.UpPayload)
+			if !ok || method != "up" || len(p.PreauthKey) != 48 {
+				t.Fatal("invalid enrollment handoff")
+			}
+			retained = p.PreauthKey
+			b, err := json.Marshal(p)
+			if err != nil {
+				t.Fatal("encode enrollment request")
+			}
+			defer clear(b)
+			var wire struct {
+				Network string `json:"network"`
+			}
+			if json.Unmarshal(b, &wire) != nil || wire.Network != network {
+				t.Fatal("network binding lost in request")
+			}
+			return nil, &localclient.RemoteError{Code: "NOT_CONNECTED"}
+		})}
+	if code := r.Run(context.Background(), []string{"up", "--network", network, "--preauth-key-stdin", "--json"}); code == 0 || out.Len() != 0 || !strings.Contains(errout.String(), "keeps trying") {
+		t.Fatal("not-connected operation reported success or lost retry explanation")
+	}
+	if len(retained) == 0 {
+		t.Fatal("credential never handed off")
+	}
+	for _, b := range retained {
+		if b != 0 {
+			t.Fatal("CLI retained credential after not-connected result")
+		}
+	}
+	if diag.ScanForSecretPatterns(&errout) != nil {
+		t.Fatal("credential leaked to diagnostic output")
+	}
+}
+
 func (f cliCaller) Call(ctx context.Context, s, m string, p any) (json.RawMessage, error) {
 	return f(ctx, s, m, p)
 }

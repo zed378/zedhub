@@ -307,10 +307,14 @@ func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(s.cfg.ReadDeadline))
 	frame, err := ReadFrame(conn, MaxRequestBytes)
+	defer clear(frame)
 	if err != nil {
 		return
 	}
 	req, err := DecodeRequest(frame)
+	// AB-21: dispatch needs only the decoded payload, never the original frame.
+	clear(frame)
+	defer clear(req.Payload)
 	if err != nil {
 		resp := ErrorResponse("INVALID_ARGUMENT", "invalid request")
 		if errors.Is(err, ErrUnsupported) {
@@ -324,6 +328,7 @@ func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
 	ctx, cancel := context.WithTimeout(parent, s.cfg.OperationDeadline)
 	defer cancel()
 	resp, err := s.handler.Handle(ctx, req)
+	clear(req.Payload)
 	if err != nil {
 		resp = ErrorResponse("INTERNAL", "local operation failed")
 	}

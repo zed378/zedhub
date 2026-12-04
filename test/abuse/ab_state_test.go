@@ -33,6 +33,36 @@ func abuseStateFixture(t testing.TB) (state.HMACKey, state.Record) {
 	return key, rec
 }
 
+// ADR-108/AB-13: retrying first enrollment must not reset an installed floor.
+func TestAB13_EnrollmentInitialRecordPreservesFloor(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	store, err := state.OpenFileStore(dir)
+	if runtime.GOOS != "linux" {
+		if !errors.Is(err, state.ErrUnsupportedPlatform) {
+			t.Fatalf("non-Linux store: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rec := abuseStateFixture(t)
+	binding := state.ExpectedBinding{NetworkID: rec.NetworkID, RecipientNodeID: rec.RecipientNodeID, MachinePublicKey: rec.MachinePublicKey, NodePublicKey: rec.NodePublicKey, ControllerOrigin: rec.ControllerOrigin}
+	if err := store.Initialize(binding, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Initialize(binding, false); err != nil {
+		t.Fatal(err)
+	}
+	got, exists, err := store.Load(binding, true)
+	if err != nil || !exists || got == nil || *got != rec {
+		t.Fatalf("enrollment retry changed floor: exists=%v err=%v", exists, err)
+	}
+}
+
 // AB-04: tampered and truncated protected records must never decode.
 func TestAB04_StateRecordTamperAndTruncation(t *testing.T) {
 	key, rec := abuseStateFixture(t)

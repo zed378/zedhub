@@ -28,6 +28,10 @@ func (a *receiverRecordingApplier) OnIntegrityError(_ context.Context, err error
 }
 
 func newABNetmapReceiver(t *testing.T, applier *receiverRecordingApplier, now time.Time) *agentnetmap.Receiver {
+	return newABNetmapReceiverWithFloor(t, applier, now, 1)
+}
+
+func newABNetmapReceiverWithFloor(t *testing.T, applier *receiverRecordingApplier, now time.Time, floor uint64) *agentnetmap.Receiver {
 	t.Helper()
 	env := netmapBoundFixture()
 	var selfKey [controlproto.WireGuardPublicKeySize]byte
@@ -36,13 +40,62 @@ func newABNetmapReceiver(t *testing.T, applier *receiverRecordingApplier, now ti
 	}
 	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{
 		NetworkID: env.GetNetworkId(), NodeID: env.GetRecipientNodeId(), SelfNodePubKey: selfKey,
-		InitialRevisionFloor: 1, Applier: applier, MonoNow: func() time.Time { return now },
+		InitialRevisionFloor: floor, Applier: applier, MonoNow: func() time.Time { return now },
 		WallNow: func() time.Time { return now.UTC() },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return receiver
+}
+
+func TestAB10_NetmapReceiver_SeedsAndRetainsProtectedRevisionFloor(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1500, 0)
+	applier := &receiverRecordingApplier{}
+	receiver := newABNetmapReceiverWithFloor(t, applier, now, 4)
+	if err := receiver.SeedRevisionFloor(6); err != nil {
+		t.Fatalf("seed protected revision floor: %v", err)
+	}
+	if got := receiver.Status().RevisionFloor; got != 6 {
+		t.Fatalf("seeded floor = %d, want 6", got)
+	}
+	if err := receiver.SeedRevisionFloor(5); err == nil {
+		t.Fatal("lower protected floor was accepted")
+	}
+
+	stale := netmapBoundFixture()
+	stale.PolicyRevision = 5
+	if err := receiver.HandleNetmap(ctx, stale); !errors.Is(err, agentnetmap.ErrPolicyRevisionConflict) {
+		t.Fatalf("snapshot below seeded floor error = %v, want ErrPolicyRevisionConflict", err)
+	}
+
+	current := netmapBoundFixture()
+	current.PolicyRevision = 6
+	if err := receiver.HandleNetmap(ctx, current); err != nil {
+		t.Fatalf("snapshot at seeded floor: %v", err)
+	}
+	receiver.Detach()
+	if got := receiver.Status().RevisionFloor; got != 6 {
+		t.Fatalf("floor after detach = %d, want 6", got)
+	}
+
+	staleAfterDown := netmapBoundFixture()
+	staleAfterDown.HistoryEpoch = 2
+	staleAfterDown.PolicyRevision = 5
+	if err := receiver.HandleNetmap(ctx, staleAfterDown); !errors.Is(err, agentnetmap.ErrPolicyRevisionConflict) {
+		t.Fatalf("post-down snapshot below floor error = %v, want ErrPolicyRevisionConflict", err)
+	}
+
+	fresh := netmapBoundFixture()
+	fresh.HistoryEpoch = 2
+	fresh.PolicyRevision = 7
+	if err := receiver.HandleNetmap(ctx, fresh); err != nil {
+		t.Fatalf("higher post-down snapshot: %v", err)
+	}
+	if got := receiver.Status().RevisionFloor; got != 7 {
+		t.Fatalf("advanced floor = %d, want 7", got)
+	}
 }
 
 func TestAB10_NetmapReceiver_RejectsOlderSnapshotWithinEpoch(t *testing.T) {

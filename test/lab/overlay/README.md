@@ -3,13 +3,26 @@
 **Status:** Partial overlay harness — preflight, `zhlab-` topology, NAT setup,
 controller TLS 1.3 startup (`zedhub-controller serve`), `/healthz` and denied
 `/api/v1/*` surface probes, TLS 1.2 rejection probe, host-admin bootstrap,
-network creation, pre-auth key issuance, ADR-097 agent config files, absent-daemon
-`zedhub up` failure check, and cleanup/interruption checks run against the current
-command interfaces. The remaining `S1`–`S8` daemon/overlay steps are scripted in
-`run.sh`, while execution **stops and exits non-zero at S1** because `zedhubd`
-(`P1-10`/`P1-11`) cannot start the overlay yet. Running `test/lab/overlay/run.sh`
-(without `ZHLAB_PREFLIGHT_ONLY=1`) always exits non-zero after tearing down owned
-processes and namespaces.
+network creation, pre-auth key issuance, P1 boundary checks (repeat bootstrap,
+`--require-approval`, `--tags`, raw `--preauth-key`, `netcheck`), ADR-097 agent
+config files extended with ADR-104 `interfaceName`, ADR-107 `up --network`
+requests, absent-daemon `zedhub up` failure check, and cleanup/interruption
+checks are implemented against the current command interfaces. The current `zedhubd --help`
+lists only `--version`, `--help`, and no runtime flags; the daemon exits 1 with
+an explicit startup-unavailable diagnostic. The harness verifies that exact
+blocker at S1 and exits non-zero after scoped cleanup. Its later S2–S8 code is
+scaffold: S6 precedes S7 and S5 so S7 sees the active `A -> B` pair, and a run
+that reaches teardown still exits non-zero while the full acceptance matrix
+remains pending. S4 currently checks CLI denial only; packet spoofing, fragment
+and non-echo injection are not implemented by this runner. S6 checks offline
+and reconnected pings, not continuous traffic across restart. S7's controlled
+lease/clock assertions remain pending. Run-owned generated pepper, TLS key, certificate, and
+pre-auth key files are removed during cleanup. Running
+`test/lab/overlay/run.sh` (without
+`ZHLAB_PREFLIGHT_ONLY=1`) therefore cannot report the P1-13 suite as passing.
+This describes implemented checks, not observed Linux execution in round 26.
+The canonical network UUID is read from `admin network create` output; the
+admin-only name alias `net1` is never sent as the enrollment network ID.
 
 ## Topology (`zhlab-` scoped)
 
@@ -32,6 +45,9 @@ Matches [P1-13 Section 08](../../../MEMORY/specs/P1-13-integration-and-abuse-sui
 2. Root network namespace is strictly read-only (no routes, links, sysctls, or
    nftables mutations).
 3. All `nft` and `sysctl` calls execute inside `ip netns exec zhlab-...`.
+   The sole exception is read-only root `nft --stateless list ruleset` for
+   before/after evidence. Agent configs select `zhlab-wga`, `zhlab-wgb` and
+   `zhlab-wgc` tunnel interfaces in their respective namespaces.
 4. `EXIT`/`INT`/`TERM` traps stop run-owned PIDs, delete only run-owned
    namespaces, and compare before/after root IPv4/IPv6 routes, links, and
    stateless `nftables` SHA-256.
@@ -49,8 +65,15 @@ sudo ZHLAB_PREFLIGHT_ONLY=1 bash test/lab/overlay/run.sh
 sudo bash test/lab/overlay/run.sh
 
 # Helper unit tests (unprivileged):
-GOTOOLCHAIN=local GOPROXY=off go test -v ./test/lab/overlay/cmd/labtls
+GOTOOLCHAIN=local GOPROXY=off go test -count=1 -timeout=60s -v ./test/lab/overlay/cmd/labtls
 
 # Interruption cleanup checks at all three checkpoints:
 sudo env PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off bash test/lab/overlay/interrupt-test.sh
 ```
+
+The TLS downgrade helper must observe a remote protocol-version alert;
+cancellation, certificate failure or inability to connect is a probe error.
+The helper tests distinguish those outcomes from a server accepting TLS 1.2.
+The fixture variable names need no secret-scanner exemption. Run
+`.tools/bin/gitleaks dir . --redact` from the repository root to check the
+whole working tree (use `gitleaks.exe` on Windows).

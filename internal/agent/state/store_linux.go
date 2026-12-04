@@ -108,7 +108,11 @@ func (s *FileStore) Load(expected ExpectedBinding, enrolled bool) (rec *Record, 
 	if err := syscall.Flock(dirFD, syscall.LOCK_EX); err != nil {
 		return nil, false, errors.New("state storage: lock failed")
 	}
+	return s.loadAt(dirFD, expected, enrolled)
+}
 
+// loadAt runs under both the store mutex and the directory flock (ADR-108).
+func (s *FileStore) loadAt(dirFD int, expected ExpectedBinding, enrolled bool) (*Record, bool, error) {
 	keyData, keyExists, err := readProtectedFileAt(dirFD, hmacKeyFile, HMACKeySize)
 	if err != nil {
 		return nil, false, ErrKeyCorruptOrMissing
@@ -120,6 +124,9 @@ func (s *FileStore) Load(expected ExpectedBinding, enrolled bool) (rec *Record, 
 
 	if stateExists && !keyExists {
 		return nil, false, ErrKeyCorruptOrMissing
+	}
+	if !stateExists && enrolled {
+		return nil, false, ErrMissingStateRecord
 	}
 
 	if keyExists {

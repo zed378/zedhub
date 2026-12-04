@@ -19,6 +19,9 @@ const (
 	DefaultStateDir = "/var/lib/zedhub/agent"
 	// DefaultListenPort is the ADR-097 UDP bind port when omitted.
 	DefaultListenPort = 51820
+	// DefaultInterfaceName is the managed Linux tunnel name (ADR-104).
+	DefaultInterfaceName  = "zedhub0"
+	maxInterfaceNameBytes = 15
 )
 
 var ErrInvalidConfig = errors.New("invalid agent configuration")
@@ -32,6 +35,7 @@ type Config struct {
 	StateDir      string `json:"stateDir,omitempty"`
 	OperatorGroup string `json:"operatorGroup,omitempty"`
 	ListenPort    uint16 `json:"listenPort"`
+	InterfaceName string `json:"interfaceName,omitempty"`
 	rootCAs       *x509.CertPool
 }
 
@@ -57,6 +61,7 @@ func Parse(data []byte) (*Config, error) {
 		StateDir      json.RawMessage
 		OperatorGroup json.RawMessage
 		ListenPort    json.RawMessage
+		InterfaceName json.RawMessage
 	}
 	seen := make(map[string]struct{}, 7)
 	for d.More() {
@@ -91,6 +96,8 @@ func Parse(data []byte) (*Config, error) {
 			raw.OperatorGroup = value
 		case "listenPort":
 			raw.ListenPort = value
+		case "interfaceName":
+			raw.InterfaceName = value
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -121,6 +128,12 @@ func Parse(data []byte) (*Config, error) {
 			return nil, ErrInvalidConfig
 		}
 		cfg.ListenPort = port
+	}
+	cfg.InterfaceName = DefaultInterfaceName
+	if len(raw.InterfaceName) != 0 {
+		if cfg.InterfaceName, err = requiredString(raw.InterfaceName); err != nil || !validInterfaceName(cfg.InterfaceName) {
+			return nil, ErrInvalidConfig
+		}
 	}
 	if cfg.CAFile, err = requiredString(raw.CAFile); err != nil {
 		return nil, ErrInvalidConfig
@@ -187,6 +200,22 @@ func validAbsolutePath(s string) bool {
 func validGroup(s string) bool {
 	if s == "" || len(s) > 255 || strings.ContainsAny(s, "/\\\r\n\t ") {
 		return s == ""
+	}
+	return true
+}
+
+// validInterfaceName applies the stable ASCII subset accepted by the Linux
+// filter and WireGuard adapters. Keeping validation here prevents an unsafe
+// or incompatible name reaching either consumer (ADR-104).
+func validInterfaceName(s string) bool {
+	if len(s) == 0 || len(s) > maxInterfaceNameBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
 	}
 	return true
 }

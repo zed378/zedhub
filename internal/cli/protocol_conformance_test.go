@@ -65,6 +65,7 @@ func TestAB04_CLI_LocalProtocolRequestConformance(t *testing.T) {
 		payload                    any
 	}{
 		{"up-empty", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up"}, localapi.UpRequest{}},
+		{"up-network", "up", "", `{"state":"connected"}`, []string{"up", "--network", "11111111-2222-4333-8444-555555555555"}, map[string]string{"network": "11111111-2222-4333-8444-555555555555"}},
 		{"up-controller", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/control"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control"}},
 		{"up-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--preauth-key-stdin"}, localapi.UpRequest{PreauthKey: key}},
 		{"up-controller-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/control", "--preauth-key-stdin"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control", PreauthKey: key}},
@@ -131,6 +132,7 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 		{"ENROLLMENT_FAILED", 5}, {"CONTROLLER_UNREACHABLE", 4}, {"PEER_NOT_FOUND", 6},
 		{"POLICY_DENIED", 6}, {"GATE_CLOSED", 1}, {"TIMEOUT", 7}, {"UNIMPLEMENTED", 2},
 		{"BUSY", 1}, {"INTERNAL", 1}, {"SYNTHETIC_SECRET_FUTURE_CODE", 1},
+		{"NOT_CONNECTED", 4},
 	} {
 		for _, machine := range []bool{false, true} {
 			t.Run(tc.code+map[bool]string{false: "/human", true: "/json"}[machine], func(t *testing.T) {

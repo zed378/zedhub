@@ -1,0 +1,227 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
+)
+
+var (
+	ErrSupervisorConfig   = errors.New("agent daemon: invalid supervisor configuration")
+	ErrSupervisorStopped  = errors.New("agent daemon: supervisor unavailable")
+	ErrSupervisorStartup  = errors.New("agent daemon: enrolled startup failed")
+	ErrSupervisorShutdown = errors.New("agent daemon: shutdown incomplete")
+)
+
+// Overlay is the process-owned managed runtime. Up's request deadline bounds
+// readiness only; Down must cancel and join the overlay within ctx (ADR-109/110).
+// Implementations must serialize session replacement, including after timeout.
+type Overlay interface {
+	Up(context.Context, string, string, string) error
+	Down(context.Context) error
+}
+
+type SupervisorConfig struct {
+	Runtime         Overlay
+	Socket          Socket
+	Enrolled        bool
+	ShutdownTimeout time.Duration
+	StartupTimeout  time.Duration
+}
+
+// Supervisor keeps the local service alive across overlay sessions (ADR-109).
+// It does not implement the unresolved process-lifetime lock (PG-38). Callers
+// must construct Runtime with a process lifetime, never a local request context.
+type Supervisor struct {
+	cfg      SupervisorConfig
+	mu       sync.Mutex
+	used     bool
+	serving  bool
+	stopping bool
+	lifetime context.Context
+	active   int
+	drained  chan struct{}
+}
+
+func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
+	if cfg.Runtime == nil || cfg.Socket == nil || cfg.ShutdownTimeout < 0 || cfg.StartupTimeout < 0 {
+		return nil, ErrSupervisorConfig
+	}
+	// ADR-098/110 initial values, not measured shutdown/readiness guarantees.
+	if cfg.ShutdownTimeout == 0 {
+		cfg.ShutdownTimeout = 10 * time.Second
+	}
+	if cfg.StartupTimeout == 0 {
+		cfg.StartupTimeout = 60 * time.Second
+	}
+	return &Supervisor{cfg: cfg, drained: make(chan struct{})}, nil
+}
+
+// Run owns the socket and enrolled startup workers. It is single-use: a failed
+// join must never permit replacement workers over lingering ones (AB-05/10).
+func (s *Supervisor) Run(ctx context.Context) error {
+	if s == nil || ctx == nil {
+		return ErrSupervisorConfig
+	}
+	s.mu.Lock()
+	if s.used {
+		s.mu.Unlock()
+		return ErrSupervisorStopped
+	}
+	s.used = true
+	s.mu.Unlock()
+	if err := s.cfg.Socket.Listen(); err != nil {
+		s.mu.Lock()
+		s.stopping = true
+		close(s.drained)
+		s.mu.Unlock()
+		if s.cfg.Socket.Close() != nil {
+			return errors.Join(ErrSocket, ErrSupervisorShutdown)
+		}
+		return ErrSocket
+	}
+	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	s.mu.Lock()
+	s.lifetime = lifetime
+	s.serving = true
+	s.mu.Unlock()
+	socketDone := make(chan struct{})
+	go func() {
+		// AB-21: dependency diagnostics never cross the process error boundary.
+		_ = s.cfg.Socket.Serve(lifetime)
+		close(socketDone)
+	}()
+	startupDone := make(chan error, 1)
+	if s.cfg.Enrolled {
+		go func() {
+			startupCtx, stop := context.WithTimeout(lifetime, s.cfg.StartupTimeout)
+			defer stop()
+			startupDone <- s.Up(startupCtx, "", "", "")
+		}()
+	} else {
+		startupDone <- nil
+	}
+	var result error
+	socketJoined, startupJoined := false, false
+	waiting := true
+	for waiting {
+		select {
+		case <-ctx.Done():
+			waiting = false
+		case <-socketDone:
+			socketJoined = true
+			result = ErrSocket
+			waiting = false
+		case err := <-startupDone:
+			startupJoined = true
+			startupDone = nil
+			// A local Up may already own startup, or Down may cancel it while
+			// this readiness wait runs; neither ends the daemon (ADR-109).
+			if err != nil && !errors.Is(err, agentruntime.ErrNotConnected) &&
+				!errors.Is(err, agentruntime.ErrAlreadyRunning) && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				result = ErrSupervisorStartup
+				waiting = false
+			}
+		}
+	}
+	// One shared deadline covers cancellation, teardown, drains and joins. Do not
+	// release this supervisor for reuse even if a dependency ignores it (ADR-098).
+	shutdownCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.ShutdownTimeout)
+	defer stop()
+	s.mu.Lock()
+	s.stopping = true
+	s.serving = false
+	if s.active == 0 {
+		close(s.drained)
+	}
+	s.mu.Unlock()
+	cancel()
+	teardownOK := s.cfg.Runtime.Down(shutdownCtx) == nil
+	if !teardownOK {
+		result = errors.Join(result, ErrSupervisorShutdown)
+	}
+	if !socketJoined {
+		select {
+		case <-socketDone:
+		case <-shutdownCtx.Done():
+			return errors.Join(result, ErrSupervisorShutdown)
+		}
+	}
+	if !startupJoined {
+		select {
+		case <-startupDone:
+		case <-shutdownCtx.Done():
+			return errors.Join(result, ErrSupervisorShutdown)
+		}
+	}
+	select {
+	case <-s.drained:
+	case <-shutdownCtx.Done():
+		return errors.Join(result, ErrSupervisorShutdown)
+	}
+	// A failed managed join may leave a control writer alive. Keep resources
+	// quarantined rather than imply safe ownership release (AB-05, PG-38).
+	if !teardownOK {
+		return result
+	}
+	if s.cfg.Socket.Close() != nil {
+		result = errors.Join(result, ErrSocket)
+	}
+	return result
+}
+
+// begin prevents new local mutations during teardown and cancels admitted
+// requests when the process stops, without retaining credentials (AB-21).
+func (s *Supervisor) begin(ctx context.Context) (context.Context, func(), error) {
+	if s == nil || ctx == nil {
+		return nil, nil, ErrSupervisorConfig
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	s.mu.Lock()
+	if !s.serving || s.stopping {
+		s.mu.Unlock()
+		return nil, nil, ErrSupervisorStopped
+	}
+	s.active++
+	lifetime := s.lifetime
+	s.mu.Unlock()
+	opCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(lifetime, cancel)
+	return opCtx, func() {
+		stop()
+		cancel()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.active--
+		if s.stopping && s.active == 0 {
+			close(s.drained)
+		}
+	}, nil
+}
+
+// Up forwards readiness to the managed runtime; it never infers an open gate
+// from the presence of a process or socket (ADR-110).
+func (s *Supervisor) Up(ctx context.Context, controllerURL, networkID, preAuthKey string) error {
+	opCtx, finish, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	return s.cfg.Runtime.Up(opCtx, controllerURL, networkID, preAuthKey)
+}
+
+// Down removes the overlay while the local socket continues serving (ADR-109).
+func (s *Supervisor) Down(ctx context.Context) error {
+	opCtx, finish, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	return s.cfg.Runtime.Down(opCtx)
+}

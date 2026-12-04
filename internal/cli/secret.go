@@ -37,6 +37,7 @@ func readStdin(ctx context.Context, r io.Reader) (key []byte, err error) {
 // UpPayload owns a transient key buffer; the client clears it after writing (AB-21).
 type UpPayload struct {
 	ControllerURL string
+	NetworkID     string
 	PreauthKey    []byte
 }
 
@@ -52,6 +53,17 @@ func (p *UpPayload) MarshalJSON() ([]byte, error) {
 		}
 		b = append(b, `"controller_url":`...)
 		b = append(b, u...)
+	}
+	if p.NetworkID != "" {
+		network, err := json.Marshal(p.NetworkID)
+		if err != nil {
+			return nil, err
+		}
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		b = append(b, `"network":`...)
+		b = append(b, network...)
 	}
 	if len(p.PreauthKey) > 0 {
 		if !validPreauth(p.PreauthKey) {

@@ -16,6 +16,22 @@ func TestAB04_LocalSocket_OversizedMalformedAndFuzzedRequests(t *testing.T) {
 	}
 }
 
+func TestAB04_LocalSocket_NetworkSelectionIsCanonicalAndBounded(t *testing.T) {
+	for _, network := range []string{"invalid", "11111111_2222-4333-8444-555555555555", "ABCDEFAB-2222-4333-8444-555555555555", strings.Repeat("x", localapi.MaxRequestBytes)} {
+		b, err := json.Marshal(map[string]any{"version": 1, "method": "up", "payload": map[string]string{"network": network}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := localapi.DecodeRequest(b); err == nil {
+			t.Fatal("noncanonical or oversized network accepted")
+		}
+	}
+	b := []byte(`{"version":1,"method":"up","payload":{"network":"11111111-2222-4333-8444-555555555555"}}`)
+	if _, err := localapi.DecodeRequest(b); err != nil {
+		t.Fatal("canonical network refused")
+	}
+}
+
 func TestAB21_LocalSocket_SecretsRedactedInResponsesErrorsAndLogs(t *testing.T) {
 	const secret = "SYNTHETIC_SECRET_preauth"
 	resp := localapi.ErrorResponse("INTERNAL", secret)

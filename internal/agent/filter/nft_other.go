@@ -38,6 +38,9 @@ func (*NFTManager) EnsureClosedTable(context.Context, bool) error { return ErrUn
 // CloseGate returns ErrUnsupportedPlatform.
 func (*NFTManager) CloseGate(context.Context) error { return ErrUnsupportedPlatform }
 
+// CloseGateOnVersionRefusal returns ErrUnsupportedPlatform (ADR-106).
+func (*NFTManager) CloseGateOnVersionRefusal(context.Context) error { return ErrUnsupportedPlatform }
+
 // FlushLiveSets returns ErrUnsupportedPlatform.
 func (*NFTManager) FlushLiveSets(context.Context) error { return ErrUnsupportedPlatform }
 

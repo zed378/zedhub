@@ -1,0 +1,138 @@
+// Package adapters projects installed overlay authority into local diagnostics
+// and echo authorization without exposing transport or private key material.
+package adapters
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/install"
+	"github.com/zed378/zedhub/internal/agent/netmap"
+	"github.com/zed378/zedhub/internal/controlproto"
+)
+
+var ErrInvalidView = errors.New("adapters: invalid installed view")
+
+// InstalledView is one coherent, successfully installed generation (ADR-055).
+// Deadline must be the effective monotonic cutoff, including self/peer key
+// expiry minus the ADR-045 margin and the unextended snapshot lease. It must
+// not be reconstructed from the diagnostic LeaseExpiresUnixS timestamp.
+type InstalledView struct {
+	Installation install.Status
+	Netmap       netmap.StatusSnapshot
+	Peers        []netmap.AuthorizedPeer
+	Deadline     time.Time
+}
+
+// InstalledSource atomically returns a copied generation and its lifetime.
+// Its owner cancels the lifetime BEFORE replacement, rejection, gate closure,
+// down, detach or isolation, and never solely on controller disconnection.
+// The context deadline is no later than InstalledView.Deadline (AB-12/13).
+type InstalledSource interface {
+	Installed() (InstalledView, context.Context)
+}
+
+// Views owns volatile generation lifetimes. The serialized installation owner
+// must Detach before starting a deny barrier and Publish only after successful
+// installation and gate opening. Diagnostic polling cannot replace these hooks.
+type Views struct {
+	mu       sync.Mutex
+	parent   context.Context
+	view     InstalledView
+	lifetime context.Context
+	cancel   context.CancelFunc
+}
+
+func NewViews(parent context.Context) (*Views, error) {
+	if parent == nil {
+		return nil, ErrInvalidView
+	}
+	return &Views{parent: parent}, nil
+}
+
+// Publish invalidates old authority even if the new generation is rejected.
+// Publication grants no packet permission and never performs host mutation.
+func (v *Views) Publish(view InstalledView) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.detachLocked()
+	if v.parent.Err() != nil || !validView(view) {
+		return ErrInvalidView
+	}
+	v.view = cloneView(view)
+	v.lifetime, v.cancel = context.WithDeadline(v.parent, view.Deadline)
+	return nil
+}
+
+func (v *Views) Installed() (InstalledView, context.Context) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.lifetime == nil || v.lifetime.Err() != nil {
+		return InstalledView{}, nil
+	}
+	return cloneView(v.view), v.lifetime
+}
+
+// CancelProbes is the runtime hook used before down/teardown (ADR-109).
+func (v *Views) CancelProbes() { v.Detach() }
+
+// Detach drops volatile authority while leaving durable revision state alone.
+func (v *Views) Detach() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.detachLocked()
+}
+
+func (v *Views) detachLocked() {
+	if v.cancel != nil {
+		v.cancel()
+	}
+	v.view, v.lifetime, v.cancel = InstalledView{}, nil, nil
+}
+
+func cloneView(v InstalledView) InstalledView {
+	v.Installation.OwnAddresses = slices.Clone(v.Installation.OwnAddresses)
+	v.Peers = slices.Clone(v.Peers)
+	for i := range v.Peers {
+		v.Peers[i].Addresses = slices.Clone(v.Peers[i].Addresses)
+	}
+	return v
+}
+
+func validView(v InstalledView) bool {
+	i, n := v.Installation, v.Netmap
+	if !i.Started || !i.GateOpen || i.IsolationFailed || !i.HasActiveSessionSnapshot || !n.HasInstalled || n.LeaseExpired || v.Deadline.IsZero() || !time.Now().Before(v.Deadline) ||
+		i.ActiveEpoch == 0 || i.ActiveSeq == 0 || i.ActivePolicyRevision == 0 || i.ActiveEpoch != n.HistoryEpoch || i.ActiveSeq != n.Seq || i.ActivePolicyRevision != n.PolicyRevision ||
+		i.LeaseExpiresUnixS <= 0 || i.LeaseExpiresUnixS != n.LeaseExpiresUnixS || len(v.Peers) > controlproto.MaxPeersPerView || len(i.OwnAddresses) > 2 {
+		return false
+	}
+	for _, p := range i.OwnAddresses {
+		if !p.IsValid() || !validAddress(p.Addr()) || p.Bits() != p.Addr().BitLen() {
+			return false
+		}
+	}
+	ids := make(map[string]bool, len(v.Peers))
+	keys := make(map[[32]byte]bool, len(v.Peers))
+	addresses := make(map[netip.Addr]bool, len(v.Peers)*2)
+	for _, p := range v.Peers {
+		if controlproto.ValidateCanonicalUUID(p.NodeID) != nil || ids[p.NodeID] || keys[p.NodePublicKey] || p.NodePublicKey == ([32]byte{}) || len(p.Addresses) == 0 || len(p.Addresses) > 2 || p.LeaseExpiresUnixS != i.LeaseExpiresUnixS {
+			return false
+		}
+		ids[p.NodeID], keys[p.NodePublicKey] = true, true
+		for _, addr := range p.Addresses {
+			if !validAddress(addr) || addresses[addr] {
+				return false
+			}
+			addresses[addr] = true
+		}
+	}
+	return true
+}
+
+func validAddress(a netip.Addr) bool {
+	return a.IsValid() && a.IsGlobalUnicast() && !a.Is4In6() && a.Zone() == ""
+}

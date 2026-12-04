@@ -16,14 +16,19 @@ import (
 type fakeRuntime struct {
 	upCalls   int
 	url       string
+	network   string
 	key       string
 	downCalls int
 	err       error
+	cancel    context.CancelFunc
 }
 
-func (f *fakeRuntime) Up(_ context.Context, url, key string) error {
+func (f *fakeRuntime) Up(_ context.Context, url, network, key string) error {
 	f.upCalls++
-	f.url, f.key = url, key
+	f.url, f.network, f.key = url, network, key
+	if f.cancel != nil {
+		f.cancel()
+	}
 	return f.err
 }
 func (f *fakeRuntime) Down(context.Context) error { f.downCalls++; return f.err }

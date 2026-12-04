@@ -17,14 +17,17 @@ import (
 
 // nftManager executes atomic nft -f transactions and nft -j readback checks.
 type nftManager struct {
-	mu             sync.Mutex
-	table          string
-	ifname         string
-	timeout        time.Duration
-	nftBin         string
-	versionChecked bool
-	owned          bool
-	unknown        bool
+	mu                    sync.Mutex
+	table                 string
+	ifname                string
+	timeout               time.Duration
+	nftBin                string
+	versionChecked        bool
+	versionRefused        bool
+	refusalCloseAttempted bool
+	refusalCloseErr       error
+	owned                 bool
+	unknown               bool
 }
 
 var _ Manager = (*nftManager)(nil)
@@ -141,6 +144,32 @@ func (m *nftManager) CloseGate(ctx context.Context) error {
 		return err
 	}
 	return m.closeGateLocked(ctx)
+}
+
+// CloseGateOnVersionRefusal permits only the ADR-106 gate flush. The caller must
+// establish protected ownership of the configured table before calling; schema
+// adoption is intentionally unavailable on a refused version (ADR-055/057).
+// Success acknowledges the flush, not readiness or support for this nft version.
+func (m *nftManager) CloseGateOnVersionRefusal(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.refusalCloseAttempted {
+		return m.refusalCloseErr
+	}
+	if err := m.checkNFTVersionLocked(ctx); !errors.Is(err, ErrUnsupportedNFTVersion) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: close-only operation requires a refused version", ErrTransactionFailed)
+	}
+	script, err := RenderFlushGate(m.table)
+	if err != nil {
+		return err
+	}
+	// ADR-106: no readback, live-set flush, creation, adoption or retry is allowed.
+	m.refusalCloseAttempted = true
+	_, _, m.refusalCloseErr = m.runNFT(ctx, strings.NewReader(script), "-f", "-")
+	return m.refusalCloseErr
 }
 
 func (m *nftManager) closeGateLocked(ctx context.Context) error {
@@ -321,6 +350,9 @@ func (m *nftManager) applyLocked(ctx context.Context, script string) error {
 }
 
 func (m *nftManager) checkNFTVersionLocked(ctx context.Context) error {
+	if m.versionRefused {
+		return ErrUnsupportedNFTVersion
+	}
 	if m.versionChecked {
 		return nil
 	}
@@ -332,6 +364,7 @@ func (m *nftManager) checkNFTVersionLocked(ctx context.Context) error {
 		return ErrNFTVersionProbeFailed
 	}
 	if err := parseNFTVersion(output); err != nil {
+		m.versionRefused = true
 		return err
 	}
 	m.versionChecked = true
@@ -339,6 +372,9 @@ func (m *nftManager) checkNFTVersionLocked(ctx context.Context) error {
 }
 
 func (m *nftManager) readbackLocked(ctx context.Context) (*TableSnapshot, bool, error) {
+	if err := m.checkNFTVersionLocked(ctx); err != nil {
+		return nil, false, err
+	}
 	out, stderr, err := m.runNFT(ctx, nil, "-j", "list", "table", "inet", m.table)
 	if err != nil {
 		if errors.Is(err, ErrTransactionUnknownOutcome) {

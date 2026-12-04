@@ -5,6 +5,11 @@ package state
 // FileStore is unavailable outside Linux in P1.
 type FileStore struct{}
 
+// Initialize returns ErrUnsupportedPlatform outside Linux in P1 (ADR-108).
+func (*FileStore) Initialize(ExpectedBinding, bool) error {
+	return ErrUnsupportedPlatform
+}
+
 // OpenFileStore returns ErrUnsupportedPlatform on non-Linux operating systems.
 func OpenFileStore(string) (*FileStore, error) {
 	return nil, ErrUnsupportedPlatform

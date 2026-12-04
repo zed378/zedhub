@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/cli/localclient"
+	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
 )
 
@@ -31,6 +32,7 @@ type Runner struct {
 type command struct {
 	method, socket, controller, keyFile, target string
 	family                                      string
+	network                                     string
 	timeout, probeTimeout                       time.Duration
 	json, keyStdin, ipv4, ipv6                  bool
 	count                                       int
@@ -43,7 +45,7 @@ type pingPayload struct {
 	Family    string `json:"family"`
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --controller https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --network uuid (first enrollment) --controller https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -63,7 +65,7 @@ func parseCommand(args []string) (command, error) {
 			if !has {
 				value = "true"
 			}
-		case "socket", "timeout", "controller", "preauth-key-file", "count", "probe-timeout":
+		case "socket", "timeout", "controller", "network", "preauth-key-file", "count", "probe-timeout":
 			if !has {
 				if i+1 >= len(args) {
 					return c, ErrInvalidFlag
@@ -103,6 +105,7 @@ func parseCommand(args []string) (command, error) {
 	fs.BoolVar(&c.json, "json", false, "")
 	if c.method == "up" {
 		fs.StringVar(&c.controller, "controller", "", "")
+		fs.StringVar(&c.network, "network", "", "")
 		fs.StringVar(&c.keyFile, "preauth-key-file", "", "")
 		fs.BoolVar(&c.keyStdin, "preauth-key-stdin", false, "")
 	}
@@ -114,6 +117,16 @@ func parseCommand(args []string) (command, error) {
 	}
 	if err := ParseFlagsQuietly(fs, options); err != nil {
 		return c, err
+	}
+	// ADR-107: omission uses enrolled identity; an explicit value must be canonical.
+	invalidNetwork := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "network" && controlproto.ValidateCanonicalUUID(c.network) != nil {
+			invalidNetwork = true
+		}
+	})
+	if invalidNetwork {
+		return c, ErrInvalidFlag
 	}
 	if c.socket == "" || len(c.socket) > 4096 || c.keyFile != "" && c.keyStdin {
 		return c, ErrInvalidFlag
@@ -130,7 +143,7 @@ func parseCommand(args []string) (command, error) {
 		}
 		c.timeout = 10 * time.Second
 		if c.method == "up" {
-			c.timeout = 30 * time.Second
+			c.timeout = 60 * time.Second // ADR-110 operation deadline, initial value.
 		}
 		if c.method == "ping" {
 			c.timeout = 60 * time.Second
@@ -198,7 +211,7 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	defer cancel()
 	var payload any = struct{}{}
 	if c.method == "up" {
-		p := &UpPayload{ControllerURL: c.controller}
+		p := &UpPayload{ControllerURL: c.controller, NetworkID: c.network}
 		defer p.Wipe()
 		if c.keyFile != "" {
 			p.PreauthKey, err = readSecretFile(c.keyFile)
@@ -258,6 +271,8 @@ func classify(err error) (int, string) {
 			return 5, "enrollment rejected by controller (invalid, expired, revoked, or already consumed pre-auth key)"
 		case "CONTROLLER_UNREACHABLE":
 			return 4, "controller is unreachable; check the daemon controller configuration"
+		case "NOT_CONNECTED":
+			return 4, "overlay is not connected; the agent keeps trying; inspect daemon status"
 		case "PEER_NOT_FOUND", "POLICY_DENIED":
 			return 6, "peer is not in your authorized peer list or has no active echo grant"
 		case "TIMEOUT":

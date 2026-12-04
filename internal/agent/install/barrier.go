@@ -94,6 +94,7 @@ type Installer struct {
 	started         bool
 	isolationFailed bool
 	gateOpen        bool
+	versionRefused  error
 
 	revisionFloor uint64
 	lastWallNs    int64
@@ -157,6 +158,9 @@ func (i *Installer) Start(ctx context.Context, machinePubKey [32]byte) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
+	if i.versionRefused != nil {
+		return i.versionRefused
+	}
 	if i.isolationFailed {
 		return ErrFilterIsolationFailed
 	}
@@ -425,6 +429,9 @@ func (i *Installer) CheckLease(ctx context.Context) (bool, error) {
 func (i *Installer) Down(ctx context.Context) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	if i.versionRefused != nil {
+		return i.versionRefused
+	}
 
 	// ADR-057: teardown ends this installation session, even on partial failure.
 	i.started = false
@@ -552,6 +559,9 @@ func (i *Installer) buildCommittedRecord(machinePubKey [32]byte, floor uint64, c
 }
 
 func (i *Installer) closeGateKeepClosedLocked(ctx context.Context) error {
+	if i.versionRefused != nil {
+		return i.versionRefused
+	}
 	i.gateOpen = false
 	if err := i.filter.CloseGate(ctx); err != nil {
 		return i.detachLocked(ctx, err)
@@ -565,11 +575,39 @@ func (i *Installer) closeGateKeepClosedLocked(ctx context.Context) error {
 func (i *Installer) detachLocked(ctx context.Context, cause error) error {
 	i.gateOpen = false
 	i.hasActiveSnapshot = false
-	_ = i.filter.CloseGate(ctx)
-	_ = i.filter.FlushLiveSets(ctx)
+	if i.versionRefused != nil {
+		return i.versionRefused
+	}
+	if errors.Is(cause, filter.ErrUnsupportedNFTVersion) {
+		return i.refuseVersionLocked(ctx, cause)
+	}
+	if err := i.filter.CloseGate(ctx); errors.Is(err, filter.ErrUnsupportedNFTVersion) {
+		return i.refuseVersionLocked(ctx, errors.Join(cause, err))
+	}
+	if err := i.filter.FlushLiveSets(ctx); errors.Is(err, filter.ErrUnsupportedNFTVersion) {
+		return i.refuseVersionLocked(ctx, errors.Join(cause, err))
+	}
 	if isoErr := i.dataplane.Isolate(ctx); isoErr != nil {
 		i.isolationFailed = true
 		return fmt.Errorf("%w: %w (cause: %w)", ErrFilterIsolationFailed, isoErr, cause)
 	}
 	return fmt.Errorf("%w: %w", ErrFilterUnavailable, cause)
+}
+
+// unsupportedVersionCloser is deliberately separate from ordinary filter
+// ownership APIs: ADR-106 authorizes only the close-only refusal command.
+type unsupportedVersionCloser interface {
+	CloseGateOnUnsupportedVersion(context.Context) error
+}
+
+func (i *Installer) refuseVersionLocked(ctx context.Context, cause error) error {
+	i.started = false
+	closeErr := errors.New("install: close-only filter operation unavailable")
+	if closer, ok := i.filter.(unsupportedVersionCloser); ok {
+		closeErr = closer.CloseGateOnUnsupportedVersion(ctx)
+	}
+	// ADR-106: retain the refusal through cleanup so Down cannot flush sets,
+	// delete objects, retry the close command, or claim readiness afterward.
+	i.versionRefused = errors.Join(ErrFilterUnavailable, cause, closeErr)
+	return i.versionRefused
 }

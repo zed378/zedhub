@@ -12,10 +12,10 @@ import (
 	"github.com/zed378/zedhub/internal/agent/control"
 )
 
-type prepareFunc func(context.Context, string, []byte) error
+type prepareFunc func(context.Context, string, string, []byte) error
 
-func (f prepareFunc) PrepareUp(ctx context.Context, url string, key []byte) error {
-	return f(ctx, url, key)
+func (f prepareFunc) PrepareUp(ctx context.Context, url, network string, key []byte) error {
+	return f(ctx, url, network, key)
 }
 
 type statusSession struct {
@@ -60,7 +60,7 @@ func TestAB21_ManagedUpDownTransientCredentialAndConnectivity(t *testing.T) {
 	defer cancel()
 	var borrowed []byte
 	session := &statusSession{}
-	m := managedForTest(t, parent, prepareFunc(func(_ context.Context, url string, key []byte) error {
+	m := managedForTest(t, parent, prepareFunc(func(_ context.Context, url, _ string, key []byte) error {
 		if url != "https://controller.invalid" || string(key) != "synthetic-enrollment-canary" {
 			t.Error("incorrect preparation inputs")
 		}
@@ -68,7 +68,7 @@ func TestAB21_ManagedUpDownTransientCredentialAndConnectivity(t *testing.T) {
 		return nil
 	}), &fakeInstaller{}, session)
 	req, reqCancel := context.WithCancel(context.Background())
-	if err := m.Up(req, "https://controller.invalid", "synthetic-enrollment-canary"); err != nil {
+	if err := m.Up(req, "https://controller.invalid", "", "synthetic-enrollment-canary"); err != nil {
 		t.Fatal(err)
 	}
 	reqCancel()
@@ -90,7 +90,7 @@ func TestAB21_ManagedUpDownTransientCredentialAndConnectivity(t *testing.T) {
 		wg.Go(func() {
 			for range 20 {
 				_ = m.Snapshot()
-				if err := m.Up(context.Background(), "", ""); err != nil {
+				if err := m.Up(context.Background(), "", "", ""); err != nil {
 					t.Error(err)
 				}
 			}
@@ -110,11 +110,11 @@ func TestAB21_ManagedUpDownTransientCredentialAndConnectivity(t *testing.T) {
 
 func TestAB21_ManagedPreparationFailureSanitizedAndCleared(t *testing.T) {
 	var borrowed []byte
-	m := managedForTest(t, context.Background(), prepareFunc(func(_ context.Context, _ string, key []byte) error {
+	m := managedForTest(t, context.Background(), prepareFunc(func(_ context.Context, _, _ string, key []byte) error {
 		borrowed = key
 		return errors.New("synthetic-enrollment-canary")
 	}), &fakeInstaller{}, &statusSession{})
-	err := m.Up(context.Background(), "", "synthetic-enrollment-canary")
+	err := m.Up(context.Background(), "", "", "synthetic-enrollment-canary")
 	if !errors.Is(err, ErrPrepareUp) || strings.Contains(err.Error(), "synthetic-enrollment-canary") {
 		t.Fatal("unsafe preparation result")
 	}
@@ -130,9 +130,9 @@ func TestAB21_ManagedPreparationFailureSanitizedAndCleared(t *testing.T) {
 
 func TestAB05_ManagedDownCancelsConcurrentPreparation(t *testing.T) {
 	entered := make(chan struct{})
-	m := managedForTest(t, context.Background(), prepareFunc(func(ctx context.Context, _ string, _ []byte) error { close(entered); <-ctx.Done(); return ctx.Err() }), &fakeInstaller{}, &statusSession{})
+	m := managedForTest(t, context.Background(), prepareFunc(func(ctx context.Context, _, _ string, _ []byte) error { close(entered); <-ctx.Done(); return ctx.Err() }), &fakeInstaller{}, &statusSession{})
 	upDone := make(chan error, 1)
-	go func() { upDone <- m.Up(context.Background(), "", "") }()
+	go func() { upDone <- m.Up(context.Background(), "", "", "") }()
 	<-entered
 	if !m.Snapshot().Starting {
 		t.Fatal("missing starting state")
@@ -148,8 +148,8 @@ func TestAB05_ManagedDownCancelsConcurrentPreparation(t *testing.T) {
 }
 
 func TestAB10_ManagedUpWaitsForInstallerAndReportsStartupFailure(t *testing.T) {
-	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, []byte) error { return nil }), &fakeInstaller{startErr: errors.New("synthetic-private-canary")}, &statusSession{})
-	if err := m.Up(context.Background(), "", ""); !errors.Is(err, ErrInstallerStart) {
+	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, string, []byte) error { return nil }), &fakeInstaller{startErr: errors.New("synthetic-private-canary")}, &statusSession{})
+	if err := m.Up(context.Background(), "", "", ""); !errors.Is(err, ErrInstallerStart) {
 		t.Fatalf("up: %v", err)
 	}
 	if m.Snapshot().Running {
@@ -159,8 +159,8 @@ func TestAB10_ManagedUpWaitsForInstallerAndReportsStartupFailure(t *testing.T) {
 
 func TestAB05_ManagedProcessCancellationJoinsAndAllowsRepeatedDown(t *testing.T) {
 	parent, cancel := context.WithCancel(context.Background())
-	m := managedForTest(t, parent, prepareFunc(func(context.Context, string, []byte) error { return nil }), &fakeInstaller{}, &statusSession{})
-	if err := m.Up(context.Background(), "", ""); err != nil {
+	m := managedForTest(t, parent, prepareFunc(func(context.Context, string, string, []byte) error { return nil }), &fakeInstaller{}, &statusSession{})
+	if err := m.Up(context.Background(), "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -170,7 +170,7 @@ func TestAB05_ManagedProcessCancellationJoinsAndAllowsRepeatedDown(t *testing.T)
 	if err := m.Down(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Up(context.Background(), "", ""); !errors.Is(err, context.Canceled) {
+	if err := m.Up(context.Background(), "", "", ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("up after process cancellation: %v", err)
 	}
 }
@@ -180,14 +180,14 @@ func TestAB21_ManagedInvalidContextsAndBounds(t *testing.T) {
 	if _, err := NewManaged(noContext, nil, nil); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatal("nil dependencies accepted")
 	}
-	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, []byte) error { return nil }), &fakeInstaller{}, &statusSession{})
-	if err := m.Up(noContext, "", ""); !errors.Is(err, ErrInvalidConfig) {
+	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, string, []byte) error { return nil }), &fakeInstaller{}, &statusSession{})
+	if err := m.Up(noContext, "", "", ""); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatal("nil up context accepted")
 	}
 	if err := m.Down(noContext); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatal("nil down context accepted")
 	}
-	if err := m.Up(context.Background(), "", strings.Repeat("x", 129)); !errors.Is(err, ErrInvalidConfig) {
+	if err := m.Up(context.Background(), "", "", strings.Repeat("x", 129)); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatal("oversized credential accepted")
 	}
 }
@@ -198,13 +198,13 @@ func TestAB05_ManagedDownDeadlineRetainsWorkerOwnership(t *testing.T) {
 	exited := make(chan struct{})
 	var releaseOnce sync.Once
 	defer releaseOnce.Do(func() { close(release) })
-	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, []byte) error { return nil }), &fakeInstaller{}, controlSessionFunc(func(context.Context) error {
+	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, string, []byte) error { return nil }), &fakeInstaller{}, controlSessionFunc(func(context.Context) error {
 		close(entered)
 		defer close(exited)
 		<-release
 		return nil
 	}))
-	if err := m.Up(context.Background(), "", ""); err != nil {
+	if err := m.Up(context.Background(), "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	<-entered
@@ -213,7 +213,7 @@ func TestAB05_ManagedDownDeadlineRetainsWorkerOwnership(t *testing.T) {
 	if err := m.Down(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("down: %v", err)
 	}
-	if err := m.Up(context.Background(), "", ""); !errors.Is(err, ErrAlreadyRunning) {
+	if err := m.Up(context.Background(), "", "", ""); !errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("overlapping up: %v", err)
 	}
 	releaseOnce.Do(func() { close(release) })

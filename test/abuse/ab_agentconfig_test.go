@@ -68,3 +68,31 @@ func TestAB04_AB21_AgentConfigADR097RejectsUnsafeInput(t *testing.T) {
 		}
 	}
 }
+
+func TestAB04_AB21_AgentConfigADR104InterfaceName(t *testing.T) {
+	base := `{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca"`
+	for _, name := range []string{"zedhub0", "zhlab-agent0", "123456789012345"} {
+		data, err := json.Marshal(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Parse([]byte(base + `,"interfaceName":` + string(data) + `}`))
+		if err != nil || cfg.InterfaceName != name {
+			t.Fatal("valid ADR-104 interface name rejected")
+		}
+	}
+	cfg, err := config.Parse([]byte(base + `}`))
+	if err != nil || cfg.InterfaceName != "zedhub0" {
+		t.Fatal("omitted ADR-104 interface name did not use its default")
+	}
+	for _, field := range []string{
+		`"interfaceName":""`, `"interfaceName":null`, `"interfaceName":true`,
+		`"interfaceName":"1234567890123456"`, `"interfaceName":"bad/name"`,
+		`"interfaceName":"bad name"`, `"interfaceName":"bad\u0000name"`,
+		`"interfaceName":"wg.test"`, `"interfaceName":"zhlab-a","interfaceName":"zhlab-b"`,
+	} {
+		if cfg, err := config.Parse([]byte(base + `,` + field + `}`)); cfg != nil || err != config.ErrInvalidConfig {
+			t.Fatal("invalid ADR-104 interface name accepted")
+		}
+	}
+}

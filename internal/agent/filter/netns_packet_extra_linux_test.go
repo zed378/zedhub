@@ -247,6 +247,8 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 		}{
 			{"DestUnreach_Host_GrantedPeer", 2, 3, 1, 0, quoted},
 			{"DestUnreach_FragNeeded_LiveFlow", 3, 3, 4, 1280, quoted},
+			{"SourceQuench_LiveFlow", 3, 4, 0, 0, quoted},
+			{"Redirect_LiveFlow", 3, 5, 1, 0, quoted},
 			{"TimeExceeded_LiveFlow", 3, 11, 0, 0, quoted},
 			{"ParamProblem_LiveFlow", 2, 12, 0, 0, quoted},
 			{"EchoRequest_NonZeroCode", 2, 8, 1, 0, nil},
@@ -263,6 +265,12 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 				}
 				extraPacketTransmit(t, peer, buildEthernetV4(tc.src, 1, 0, 1, icmp))
 				waitForDropDelta(t, ctx, m, policy, "echo_in", snap.Diagnostics.ChainDrops["echo_in"]+1)
+				if tc.quotePkt != nil {
+					// AB-11: every error class must also fail on local output.
+					snap = mustReadSnapshot(t, ctx, m, policy)
+					sendEgressV4(t, v4Sock, 3, buildIPv4Packet(1, 3, 0, 1, icmp), true)
+					waitForDropDelta(t, ctx, m, policy, "echo_out", snap.Diagnostics.ChainDrops["echo_out"]+1)
+				}
 			})
 		}
 
@@ -309,6 +317,13 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 				}
 				extraPacketTransmit(t, peer, buildEthernetV6(tc.src, 1, 58, icmp))
 				waitForDropDelta(t, ctx, m, policy, "echo_in", snap.Diagnostics.ChainDrops["echo_in"]+1)
+				if tc.quotePkt != nil {
+					// AB-11: recompute the checksum for the outbound pseudo-header.
+					snap = mustReadSnapshot(t, ctx, m, policy)
+					out := buildICMPv6Error(1, 3, tc.errType, tc.errCode, tc.extra32, tc.quotePkt)
+					sendEgressV6(t, v6Sock, 3, buildIPv6Packet(1, 3, 58, out), true)
+					waitForDropDelta(t, ctx, m, policy, "echo_out", snap.Diagnostics.ChainDrops["echo_out"]+1)
+				}
 			})
 		}
 

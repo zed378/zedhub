@@ -10,15 +10,18 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/lifecycle"
 	"github.com/zed378/zedhub/internal/agent/localapi"
 	"github.com/zed378/zedhub/internal/agent/ping"
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"github.com/zed378/zedhub/internal/cli"
 )
 
@@ -40,12 +43,12 @@ type localControlFailure string
 func (e localControlFailure) Error() string          { return "SYNTHETIC_CREDENTIAL" }
 func (e localControlFailure) LocalErrorCode() string { return string(e) }
 
-func (r *localControlRuntime) Up(_ context.Context, url, key string) error {
+func (r *localControlRuntime) Up(_ context.Context, url, network, key string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.upCalls++
 	// AB-21: retain only whether synthetic input reached the seam, never the key.
-	r.credentialOK = url == "https://controller.example" && key == "zhpa_"+strings.Repeat("A", 43)
+	r.credentialOK = url == "https://controller.example" && network == "11111111-1111-4111-8111-111111111111" && key == "zhpa_"+strings.Repeat("A", 43)
 	if r.upErr != nil {
 		return r.upErr
 	}
@@ -100,9 +103,6 @@ func (r *localControlRuntime) Probe(_ context.Context, addr netip.Addr, family p
 
 func localControlSocket(t *testing.T, runtime *localControlRuntime) (string, func()) {
 	t.Helper()
-	if os.Geteuid() != 0 {
-		t.Skip("requires Linux root for the real local socket")
-	}
 	handler, err := lifecycle.New(lifecycle.Dependencies{Runtime: runtime, Status: runtime, Peers: runtime, Pinger: runtime})
 	if err != nil {
 		t.Fatal(err)
@@ -178,10 +178,13 @@ func localControlCLI(t *testing.T, socket string, want int, args ...string) stri
 }
 
 func TestAB20_AB21_LocalControlLifecycleCLI(t *testing.T) {
+	if localControlUnprivileged(t) {
+		return
+	}
 	runtime := &localControlRuntime{state: "down", grant: true}
 	socket, stop := localControlSocket(t, runtime)
 	for range 2 {
-		localControlCLI(t, socket, 0, "up", "--controller", "https://controller.example", "--preauth-key-stdin")
+		localControlCLI(t, socket, 0, "up", "--controller", "https://controller.example", "--network", "11111111-1111-4111-8111-111111111111", "--preauth-key-stdin")
 	}
 	statusJSON := localControlCLI(t, socket, 0, "status", "--json")
 	var status localapi.StatusResult
@@ -237,6 +240,9 @@ func TestAB20_AB21_LocalControlLifecycleCLI(t *testing.T) {
 }
 
 func TestAB21_LocalControlDependencyErrorsStaySecretFree(t *testing.T) {
+	if localControlUnprivileged(t) {
+		return
+	}
 	for _, operation := range []string{"up", "down", "status", "peer", "probe"} {
 		t.Run(operation, func(t *testing.T) {
 			runtime := &localControlRuntime{state: "connected", grant: true}
@@ -264,6 +270,9 @@ func TestAB21_LocalControlDependencyErrorsStaySecretFree(t *testing.T) {
 }
 
 func TestAB21_LocalControlEnrollmentAndTimeoutExitCodes(t *testing.T) {
+	if localControlUnprivileged(t) {
+		return
+	}
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -272,6 +281,7 @@ func TestAB21_LocalControlEnrollmentAndTimeoutExitCodes(t *testing.T) {
 		{"not-enrolled", localControlFailure("NOT_ENROLLED"), 5},
 		{"enrollment-rejected", localControlFailure("ENROLLMENT_FAILED"), 5},
 		{"controller-unreachable", localControlFailure("CONTROLLER_UNREACHABLE"), 4},
+		{"not-connected", agentruntime.ErrNotConnected, 4},
 		{"deadline", context.DeadlineExceeded, 7},
 		{"canceled", context.Canceled, 7},
 		{"unknown-code", localControlFailure("SYNTHETIC_CREDENTIAL"), 1},
@@ -289,5 +299,49 @@ func TestAB21_LocalControlEnrollmentAndTimeoutExitCodes(t *testing.T) {
 				t.Fatal("failed up activated overlay")
 			}
 		})
+	}
+}
+
+// AB-20: ordinary users exercise refusal instead of skipping the abuse gate.
+func localControlUnprivileged(t *testing.T) bool {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		return false
+	}
+	h, err := lifecycle.New(lifecycle.Dependencies{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := localapi.NewServer(localapi.Config{Path: filepath.Join(t.TempDir(), "zedhub", "agent.sock")}, h)
+	if err == nil {
+		defer func() { _ = s.Close() }()
+		if err := s.Listen(); err == nil {
+			t.Fatal("unprivileged process opened the privileged socket")
+		}
+	}
+	return true
+}
+
+func TestAB20_AB21_LocalControlUnprivilegedChild(t *testing.T) {
+	if os.Geteuid() != 0 {
+		return
+	}
+	dir := traversableTempDir(t)
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(dir, "local-control.test")
+	if err := os.WriteFile(child, binary, 0o755); err != nil { // #nosec G306 -- AB-20 child must execute the test binary.
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, child, "-test.run=^(TestAB21_BootstrapFailedEnrollmentErasesCredentialBuffer|TestAB20_AB21_LocalControlLifecycleCLI|TestAB21_LocalControlDependencyErrorsStaySecretFree|TestAB21_LocalControlEnrollmentAndTimeoutExitCodes)$", "-test.v") // #nosec G204 -- AB-20 executes only this test binary.
+	command.Dir = dir
+	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	output, err := command.CombinedOutput()
+	if err != nil || strings.Contains(string(output), "--- SKIP:") || !strings.Contains(string(output), "--- PASS: TestAB21_BootstrapFailedEnrollmentErasesCredentialBuffer") {
+		t.Fatal("unprivileged lifecycle and erasure checks did not pass")
 	}
 }

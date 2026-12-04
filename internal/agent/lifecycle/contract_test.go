@@ -3,9 +3,11 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/agent/localapi"
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 )
 
 type codedRuntimeFailure string
@@ -20,6 +22,9 @@ func TestAB21_UpErrorsUseSafeCLIContract(t *testing.T) {
 	}{
 		{context.Canceled, "TIMEOUT"},
 		{context.DeadlineExceeded, "TIMEOUT"},
+		{agentruntime.ErrNotConnected, "NOT_CONNECTED"},
+		{fmt.Errorf("SYNTHETIC_CREDENTIAL: %w", agentruntime.ErrNotConnected), "NOT_CONNECTED"},
+		{codedRuntimeFailure("NOT_CONNECTED"), "NOT_CONNECTED"},
 		{codedRuntimeFailure("NOT_ENROLLED"), "NOT_ENROLLED"},
 		{codedRuntimeFailure("ENROLLMENT_FAILED"), "ENROLLMENT_FAILED"},
 		{codedRuntimeFailure("CONTROLLER_UNREACHABLE"), "CONTROLLER_UNREACHABLE"},

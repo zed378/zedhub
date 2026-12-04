@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/zed378/zedhub/internal/controlproto"
 )
 
 const (
@@ -49,6 +51,7 @@ type Response struct {
 
 type UpRequest struct {
 	ControllerURL string `json:"controller_url,omitempty"`
+	NetworkID     string `json:"network,omitempty"`
 	PreauthKey    string `json:"preauth_key,omitempty"`
 }
 
@@ -106,6 +109,7 @@ func ReadFrame(r io.Reader, max uint32) ([]byte, error) {
 	}
 	b := make([]byte, n)
 	if _, err := io.ReadFull(r, b); err != nil {
+		clear(b) // AB-21: a truncated or canceled read can already hold a credential.
 		return nil, ErrInvalidFrame
 	}
 	return b, nil
@@ -137,6 +141,13 @@ func DecodeRequest(data []byte) (Request, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var req Request
+	decoded := false
+	defer func() {
+		// AB-21: rejected requests can already contain a decoded credential.
+		if !decoded {
+			clear(req.Payload)
+		}
+	}()
 	if err := dec.Decode(&req); err != nil {
 		return Request{}, ErrInvalidRequest
 	}
@@ -147,6 +158,7 @@ func DecodeRequest(data []byte) (Request, error) {
 	if err := ValidateRequest(req); err != nil {
 		return Request{}, err
 	}
+	decoded = true
 	return req, nil
 }
 
@@ -188,6 +200,9 @@ func ValidateRequest(req Request) error {
 		}
 		if len(p.ControllerURL) > MaxControllerURLBytes || len(p.PreauthKey) > MaxPreauthKeyBytes {
 			return ErrFrameTooLarge
+		}
+		if p.NetworkID != "" && controlproto.ValidateCanonicalUUID(p.NetworkID) != nil {
+			return ErrInvalidRequest
 		}
 	case "down", "status":
 		var p struct{}

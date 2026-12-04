@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/localapi"
@@ -11,13 +12,17 @@ import (
 
 var ErrPrepareUp = errors.New("agent runtime: enrollment preparation failed")
 
+// ErrNotConnected means that the operation ended before verified gate readiness.
+// The process-owned connection attempt continues (ADR-110).
+var ErrNotConnected = errors.New("agent runtime: not connected")
+
 // UpPreparer loads or enrolls the identity and binds the already-constructed
 // control session before Run. It must honor cancellation and must not retain
 // the borrowed credential bytes, their derivatives, or the controller argument
 // in diagnostic output (ADR-032, ADR-101, AB-21). Empty inputs mean use existing
 // configuration/identity; the implementation validates any requested override.
 type UpPreparer interface {
-	PrepareUp(context.Context, string, []byte) error
+	PrepareUp(context.Context, string, string, []byte) error
 }
 
 // RuntimeStatus reports supervision facts, not packet authorization. Compose
@@ -44,6 +49,7 @@ type Managed struct {
 type managedRun struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
+	started  chan struct{}
 	starting bool
 	stopping bool
 	err      error
@@ -57,10 +63,10 @@ func NewManaged(parent context.Context, runtime *Runtime, prepare UpPreparer) (*
 }
 
 // Up is idempotent after startup; concurrent startup is refused rather than
-// queueing enrollment secrets (AB-05, AB-21). Success acknowledges closed
-// installer recovery and worker startup, not authentication or an open gate.
-func (m *Managed) Up(ctx context.Context, controllerURL, preauthKey string) error {
-	if m == nil || ctx == nil || len(controllerURL) > localapi.MaxControllerURLBytes || len(preauthKey) > localapi.MaxPreauthKeyBytes {
+// queueing enrollment secrets (AB-05, AB-21). ADR-110 success requires an open
+// gate; a request deadline does not stop a prepared connection attempt.
+func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey string) error {
+	if m == nil || ctx == nil || len(controllerURL) > localapi.MaxControllerURLBytes || len(networkID) > 36 || len(preauthKey) > localapi.MaxPreauthKeyBytes {
 		return ErrInvalidConfig
 	}
 	if err := ctx.Err(); err != nil {
@@ -79,11 +85,11 @@ func (m *Managed) Up(ctx context.Context, controllerURL, preauthKey string) erro
 			if busy {
 				return ErrAlreadyRunning
 			}
-			return nil
+			return m.waitConnected(ctx, old)
 		}
 	}
 	runCtx, cancel := context.WithCancel(m.parent)
-	op := &managedRun{cancel: cancel, done: make(chan struct{}), starting: true}
+	op := &managedRun{cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), starting: true}
 	m.current = op
 	m.mu.Unlock()
 
@@ -92,8 +98,11 @@ func (m *Managed) Up(ctx context.Context, controllerURL, preauthKey string) erro
 	stopRequestCancel := context.AfterFunc(ctx, cancel)
 	defer stopRequestCancel()
 	key := []byte(preauthKey)
-	err := m.prepare.PrepareUp(runCtx, controllerURL, key)
+	err := m.prepare.PrepareUp(runCtx, controllerURL, networkID, key)
 	clear(key)
+	// ADR-110: only preparation borrows the request lifetime. Once prepared,
+	// the process owns reconnecting even if the readiness wait times out.
+	stopRequestCancel()
 	if err != nil || runCtx.Err() != nil {
 		result := ErrPrepareUp
 		if runCtx.Err() != nil {
@@ -103,33 +112,70 @@ func (m *Managed) Up(ctx context.Context, controllerURL, preauthKey string) erro
 		m.finish(op, result)
 		return result
 	}
-	ready := make(chan error, 1)
 	go func() {
-		err := m.runtime.run(runCtx, ready)
+		err := m.runtime.run(runCtx, func() {
+			m.mu.Lock()
+			op.starting = false
+			close(op.started)
+			m.mu.Unlock()
+		})
 		cancel()
 		m.finish(op, err)
 	}()
+	return m.waitConnected(ctx, op)
+}
+
+func (m *Managed) waitConnected(ctx context.Context, op *managedRun) error {
 	select {
-	case err := <-ready:
-		if err != nil {
-			<-op.done
-			return err
+	case <-op.started:
+	case <-op.done:
+		return m.completedUp(op)
+	case <-ctx.Done():
+		return ErrNotConnected
+	}
+	// ADR-098/110: poll the existing gate/lease authority at the configured
+	// lease cadence. A controller-connected status is never authorization.
+	ticker := time.NewTicker(m.runtime.cfg.LeaseCheckInterval)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return ErrNotConnected
 		}
 		m.mu.Lock()
-		op.starting = false
+		stopping := op.stopping
 		m.mu.Unlock()
-		if ctx.Err() != nil {
-			cancel()
-			return ctx.Err()
+		if stopping {
+			return ErrNotConnected
 		}
-		if runCtx.Err() != nil {
-			return context.Canceled
+		select {
+		case <-op.done:
+			return m.completedUp(op)
+		default:
 		}
-		return nil
-	case <-ctx.Done():
-		cancel()
-		return ctx.Err()
+		open, err := m.runtime.cfg.Installer.CheckLease(ctx)
+		if err != nil || ctx.Err() != nil {
+			return ErrNotConnected
+		}
+		if open {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ErrNotConnected
+		case <-op.done:
+			return m.completedUp(op)
+		case <-ticker.C:
+		}
 	}
+}
+
+func (m *Managed) completedUp(op *managedRun) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if op.err != nil {
+		return op.err
+	}
+	return ErrNotConnected
 }
 
 func (m *Managed) finish(op *managedRun, err error) {

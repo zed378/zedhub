@@ -12,12 +12,13 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/localapi"
 	"github.com/zed378/zedhub/internal/agent/ping"
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 )
 
 // Runtime is the local control seam. Implementations own start/stop concurrency
 // and must keep enrollment credentials transient (ADR-032, AB-21).
 type Runtime interface {
-	Up(context.Context, string, string) error
+	Up(ctx context.Context, controllerURL, networkID, preAuthKey string) error
 	Down(context.Context) error
 }
 
@@ -111,6 +112,11 @@ type pingResult struct {
 }
 
 func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Response, error) {
+	// AB-21/P1-11: erase the borrowed decoded payload even when validation or
+	// cancellation prevents dispatch. The socket owner erases its frame copy.
+	if req.Method == "up" {
+		defer clear(req.Payload)
+	}
 	if h == nil || ctx == nil || len(req.Payload) > localapi.MaxRequestBytes {
 		return failure("INVALID_ARGUMENT"), nil
 	}
@@ -151,6 +157,11 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 }
 
 func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {
+	// ADR-107/AB-20: preserve the codec's canonical network and duplicate-field
+	// checks when a handler is called directly rather than through the socket.
+	if err := localapi.ValidateRequest(localapi.Request{Version: localapi.ProtocolVersion, Method: "up", Payload: raw}); err != nil {
+		return failure("INVALID_ARGUMENT"), nil
+	}
 	var request localapi.UpRequest
 	if err := decodePayload(raw, &request); err != nil || len(request.ControllerURL) > localapi.MaxControllerURLBytes || len(request.PreauthKey) > localapi.MaxPreauthKeyBytes {
 		return failure("INVALID_ARGUMENT"), nil
@@ -158,7 +169,7 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 	if h.deps.Runtime == nil {
 		return failure("INTERNAL"), nil
 	}
-	if err := h.deps.Runtime.Up(ctx, request.ControllerURL, request.PreauthKey); err != nil || ctx.Err() != nil {
+	if err := h.deps.Runtime.Up(ctx, request.ControllerURL, request.NetworkID, request.PreauthKey); err != nil || ctx.Err() != nil {
 		return operationFailure(ctx, err), nil
 	}
 	// ADR-099/P1-12: report the observed runtime state, not an invented "up"
@@ -300,10 +311,15 @@ func success(value any) (localapi.Response, error) {
 }
 
 func operationFailure(ctx context.Context, err error) localapi.Response {
+	// ADR-110: a readiness deadline leaves the process trying to connect. Keep
+	// that outcome distinct from cancellation of other local operations.
+	var coded LocalError
+	if errors.Is(err, agentruntime.ErrNotConnected) || errors.As(err, &coded) && coded.LocalErrorCode() == "NOT_CONNECTED" {
+		return failure("NOT_CONNECTED")
+	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return failure("TIMEOUT")
 	}
-	var coded LocalError
 	if errors.As(err, &coded) {
 		// P1-11 section 9: only approved machine codes cross the socket boundary.
 		switch code := coded.LocalErrorCode(); code {

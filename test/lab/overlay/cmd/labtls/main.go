@@ -243,6 +243,13 @@ func probeTLS12Rejected(ctx context.Context, caPath, targetURL, serverName strin
 		_ = resp.Body.Close()
 		return fmt.Errorf("TLS 1.2 downgrade unexpectedly succeeded with status %d", resp.StatusCode)
 	}
+	// AB-10: only the peer's protocol-version alert proves downgrade rejection;
+	// cancellation, bad trust and transport failures must not create passing evidence.
+	var remoteErr *net.OpError
+	if !errors.As(err, &remoteErr) || remoteErr.Op != "remote error" ||
+		remoteErr.Err == nil || remoteErr.Err.Error() != "tls: protocol version not supported" {
+		return fmt.Errorf("TLS 1.2 probe did not receive a protocol-version alert: %w", err)
+	}
 	_, err = fmt.Fprintln(out, "tls12_rejected=true")
 	return err
 }

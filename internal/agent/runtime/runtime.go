@@ -83,6 +83,9 @@ type Config struct {
 	Clock              Clock
 	LeaseCheckInterval time.Duration
 	ShutdownTimeout    time.Duration
+	// CancelProbes ends outstanding overlay probe scopes before joining the
+	// writer and detaching the receiver (ADR-109, AB-12/13). It must not block.
+	CancelProbes func()
 }
 
 // Runtime supervises one daemon lifecycle. It starts the protected installer
@@ -117,12 +120,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 }
 
 // run acknowledges startup only after closed recovery succeeds (ADR-057).
-func (r *Runtime) run(ctx context.Context, ready chan<- error) (result error) {
-	defer func() {
-		if ready != nil {
-			ready <- result
-		}
-	}()
+func (r *Runtime) run(ctx context.Context, started func()) (result error) {
 	if r == nil || ctx == nil || r.cfg.Keys == nil || r.cfg.Installer == nil ||
 		r.cfg.Control == nil || r.cfg.Netmaps == nil ||
 		r.cfg.LeaseCheckInterval <= 0 || r.cfg.ShutdownTimeout <= 0 {
@@ -186,9 +184,8 @@ func (r *Runtime) run(ctx context.Context, ready chan<- error) (result error) {
 	go func() {
 		sessionDone <- r.cfg.Control.Run(runCtx)
 	}()
-	if ready != nil {
-		ready <- nil
-		ready = nil
+	if started != nil {
+		started()
 	}
 
 	sessionExited := false
@@ -217,22 +214,24 @@ func (r *Runtime) run(ctx context.Context, ready chan<- error) (result error) {
 		}
 	}
 	cancel()
+	// ADR-098: joining the writer and tearing down share one budget.
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
+	defer shutdownCancel()
+	r.cancelProbes()
 
 	shutdownFailed := false
 	if !sessionExited {
-		timer := time.NewTimer(r.cfg.ShutdownTimeout)
 		select {
 		case sessionErr := <-sessionDone:
 			_ = sessionErr
-			timer.Stop()
-		case <-timer.C:
+		case <-shutdownCtx.Done():
 			r.mu.Lock()
 			r.lingeringSession = sessionDone
 			r.mu.Unlock()
 			shutdownFailed = true
 		}
 	}
-	if err := r.downAfterFailure(ctx); err != nil {
+	if err := r.detachAndDown(shutdownCtx); err != nil {
 		shutdownFailed = true
 	}
 	if shutdownFailed {
@@ -245,6 +244,22 @@ func (r *Runtime) downAfterFailure(parent context.Context) error {
 	base := context.WithoutCancel(parent)
 	ctx, cancel := context.WithTimeout(base, r.cfg.ShutdownTimeout)
 	defer cancel()
+	r.cancelProbes()
+	return r.detachAndDown(ctx)
+}
+
+func (r *Runtime) cancelProbes() {
+	if r.cfg.CancelProbes != nil {
+		r.cfg.CancelProbes()
+	}
+}
+
+func (r *Runtime) detachAndDown(ctx context.Context) error {
+	// U138/ADR-109: invoke only after the control writer is stopped (or its
+	// deadline expires), never synchronously inside a receiver apply callback.
+	if source, ok := r.cfg.Netmaps.(interface{ Detach() }); ok {
+		source.Detach()
+	}
 	if err := r.cfg.Installer.Down(ctx); err != nil {
 		return ErrShutdown
 	}

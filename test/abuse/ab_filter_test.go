@@ -13,6 +13,19 @@ import (
 	"github.com/zed378/zedhub/internal/agent/filter"
 )
 
+// ADR-106/AB-10: the refusal exception can only empty the designated gate.
+func TestAB10_FilterRefusalScriptOnlyClosesGate(t *testing.T) {
+	for _, table := range []string{filter.DefaultTableName, "zhlab-refusal"} {
+		script, err := filter.RenderFlushGate(table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "flush set inet " + table + " gate_open\n"; script != want {
+			t.Fatalf("close-only script = %q, want %q", script, want)
+		}
+	}
+}
+
 func filterFixtureBytes(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile("../../internal/agent/filter/testdata/" + name + ".json")

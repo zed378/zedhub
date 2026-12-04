@@ -117,6 +117,8 @@ func TestADR099PingRequestFamilyDefaultsAndValidates(t *testing.T) {
 }
 
 func FuzzLocalSocketDecode(f *testing.F) {
+	f.Add([]byte(`{"version":1,"method":"up","payload":{"network":"11111111-2222-4333-8444-555555555555"}}`))
+	f.Add([]byte(`{"version":1,"method":"up","payload":{"network":"INVALID","preauth_key":"SYNTHETIC_SECRET_test"}}`))
 	f.Add([]byte(`{"version":1,"method":"status","payload":{}}`))
 	f.Add([]byte{0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -130,4 +132,64 @@ func FuzzLocalSocketDecode(f *testing.F) {
 			_, _ = ReadFrame(&framed, MaxRequestBytes)
 		}
 	})
+}
+
+func TestAB04_UpNetworkCanonicalValidation(t *testing.T) {
+	for _, tc := range []struct {
+		network string
+		valid   bool
+	}{
+		{"", true}, {"11111111-2222-4333-8444-555555555555", true},
+		{"abcdefab-2222-4333-8444-555555555555", true},
+		{"ABCDEFAB-2222-4333-8444-555555555555", false},
+		{"00000000-0000-0000-0000-000000000000", true},
+		{"11111111222243338444555555555555", false},
+		{"{11111111-2222-4333-8444-555555555555}", false},
+		{"11111111-2222-4333-8444-55555555555g", false},
+		{" 11111111-2222-4333-8444-555555555555", false},
+	} {
+		body, err := json.Marshal(map[string]any{"version": 1, "method": "up", "payload": map[string]string{"network": tc.network}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := DecodeRequest(body)
+		if (err == nil) != tc.valid {
+			t.Errorf("network valid=%v: %v", tc.valid, err)
+		}
+		if err == nil {
+			var fields map[string]string
+			if json.Unmarshal(req.Payload, &fields) != nil || fields["network"] != tc.network {
+				t.Fatal("network binding changed")
+			}
+		}
+	}
+	if _, err := DecodeRequest([]byte(`{"version":1,"method":"up","payload":{"network":"11111111-2222-4333-8444-555555555555","network":"11111111-2222-4333-8444-555555555555"}}`)); err == nil {
+		t.Fatal("duplicate network accepted")
+	}
+}
+
+type retainedReadBuffer struct {
+	r     *bytes.Reader
+	body  []byte
+	calls int
+}
+
+func (r *retainedReadBuffer) Read(b []byte) (int, error) {
+	r.calls++
+	if r.calls == 2 {
+		r.body = b
+	}
+	return r.r.Read(b)
+}
+
+func TestAB21_PartialFrameBufferErased(t *testing.T) {
+	r := &retainedReadBuffer{r: bytes.NewReader([]byte{0, 0, 0, 8, 's', 'e', 'c'})}
+	if _, err := ReadFrame(r, MaxRequestBytes); err == nil {
+		t.Fatal("partial frame accepted")
+	}
+	for _, b := range r.body {
+		if b != 0 {
+			t.Fatal("partial request buffer retained after read failure")
+		}
+	}
 }

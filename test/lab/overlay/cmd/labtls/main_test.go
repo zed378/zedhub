@@ -100,3 +100,65 @@ func TestCLIInvalidArgs(t *testing.T) {
 		}
 	}
 }
+
+// AB-10: an interrupted probe is not evidence that a server refused TLS 1.2.
+func TestAB10_TLS12ProbeCancellationIsNotRejection(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	if err := writeTLS(certPath, filepath.Join(dir, "key.pem"), "127.0.0.1", "controller.zhlab.test"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var out bytes.Buffer
+	if err := probeTLS12Rejected(ctx, certPath, "https://127.0.0.1:1/healthz", "controller.zhlab.test", time.Second, &out); err == nil {
+		t.Fatal("canceled probe incorrectly reported TLS 1.2 rejection")
+	}
+	if out.Len() != 0 {
+		t.Fatal("canceled probe emitted success evidence")
+	}
+}
+
+// AB-10: a server that accepts TLS 1.2 must fail the downgrade check.
+func TestAB10_TLS12ProbeAcceptedVersionFails(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if err := writeTLS(certPath, keyPath, "127.0.0.1", "controller.zhlab.test"); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.TLS = &tls.Config{
+		// #nosec G402 -- intentional insecure server fixture (AB-10).
+		MinVersion:   tls.VersionTLS12,
+		MaxVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{cert},
+	}
+	srv.StartTLS()
+	defer srv.Close()
+	var out bytes.Buffer
+	if err := probeTLS12Rejected(context.Background(), certPath, srv.URL, "controller.zhlab.test", 3*time.Second, &out); err == nil {
+		t.Fatal("TLS 1.2 acceptance incorrectly reported as rejection")
+	}
+	if out.Len() != 0 {
+		t.Fatal("TLS 1.2 acceptance emitted rejection evidence")
+	}
+
+	// AB-10: certificate rejection against a TLS-1.2-capable server proves no version refusal.
+	untrustedPath := filepath.Join(dir, "untrusted.pem")
+	if err := writeTLS(untrustedPath, filepath.Join(dir, "untrusted.key"), "127.0.0.1", "controller.zhlab.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeTLS12Rejected(context.Background(), untrustedPath, srv.URL, "controller.zhlab.test", 3*time.Second, &out); err == nil {
+		t.Fatal("certificate failure incorrectly reported TLS 1.2 rejection")
+	}
+	if out.Len() != 0 {
+		t.Fatal("certificate failure emitted rejection evidence")
+	}
+}

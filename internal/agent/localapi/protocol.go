@@ -102,6 +102,9 @@ func DecodeRequest(data []byte) (Request, error) {
 	if len(data) == 0 || len(data) > MaxRequestBytes {
 		return Request{}, ErrFrameTooLarge
 	}
+	if err := rejectDuplicateJSONFields(data); err != nil {
+		return Request{}, ErrInvalidRequest
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	var req Request
@@ -175,6 +178,9 @@ func ValidateRequest(req Request) error {
 }
 
 func decodePayload(data []byte, dst any) error {
+	if err := rejectDuplicateJSONFields(data); err != nil {
+		return ErrInvalidRequest
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
@@ -185,6 +191,56 @@ func decodePayload(data []byte, dst any) error {
 		return ErrInvalidRequest
 	}
 	return nil
+}
+
+// rejectDuplicateJSONFields rejects repeated object keys, including nested
+// payloads. encoding/json otherwise accepts the last value silently.
+func rejectDuplicateJSONFields(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := consumeJSONValue(dec); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("trailing JSON")
+	}
+	return nil
+}
+
+func consumeJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := tok.(json.Delim); ok {
+		switch d {
+		case '{':
+			seen := make(map[string]struct{})
+			for dec.More() {
+				token, err := dec.Token()
+				key, ok := token.(string)
+				if err != nil || !ok {
+					return errors.New("invalid object key")
+				}
+				if _, exists := seen[key]; exists {
+					return errors.New("duplicate object key")
+				}
+				seen[key] = struct{}{}
+				if err := consumeJSONValue(dec); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+		case '[':
+			for dec.More() {
+				if err := consumeJSONValue(dec); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+		}
+	}
+	return err
 }
 
 func ErrorResponse(code string, message string) Response {

@@ -17,6 +17,14 @@ func TestFrameBoundsAndStrictJSON(t *testing.T) {
 	if _, err := DecodeRequest([]byte(`{"version":1,"method":"status"}{}`)); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("trailing JSON error = %v", err)
 	}
+	for _, input := range []string{
+		`{"version":1,"version":1,"method":"status"}`,
+		`{"version":1,"method":"ping","payload":{"target":"a","target":"b"}}`,
+	} {
+		if _, err := DecodeRequest([]byte(input)); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("duplicate JSON field accepted: %s: %v", input, err)
+		}
+	}
 	if _, err := DecodeRequest([]byte(`{"version":1,"method":"netcheck"}`)); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("netcheck error = %v", err)
 	}

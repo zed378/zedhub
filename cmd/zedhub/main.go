@@ -1,38 +1,27 @@
 package main
 
 import (
-	"errors"
-	"flag"
-	"fmt"
+	"context"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/zed378/zedhub/internal/cli"
 )
 
 const version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout))
+	os.Exit(runMain())
+}
+
+func runMain() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return (cli.Runner{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Version: version}).Run(ctx, os.Args[1:])
 }
 
 func run(args []string, output io.Writer) int {
-	flags := flag.NewFlagSet("zedhub", flag.ContinueOnError)
-	flags.SetOutput(output)
-	showVersion := flags.Bool("version", false, "print version and exit")
-	flags.Usage = func() {
-		_, _ = fmt.Fprintln(output, "Usage of zedhub:")
-		flags.PrintDefaults()
-	}
-
-	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
-	}
-	if *showVersion {
-		_, _ = fmt.Fprintf(output, "zedhub %s\n", version)
-		return 0
-	}
-	flags.Usage()
-	return 0
+	return (cli.Runner{Stdout: output, Stderr: output, Version: version}).Run(context.Background(), args)
 }

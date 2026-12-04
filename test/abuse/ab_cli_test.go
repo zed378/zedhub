@@ -1,0 +1,95 @@
+package abuse
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/zed378/zedhub/internal/cli"
+	"github.com/zed378/zedhub/internal/cli/localclient"
+	"github.com/zed378/zedhub/internal/diag"
+)
+
+type cliCaller func(context.Context, string, string, any) (json.RawMessage, error)
+
+func (f cliCaller) Call(ctx context.Context, s, m string, p any) (json.RawMessage, error) {
+	return f(ctx, s, m, p)
+}
+
+func TestAB20_CLI_PermissionErrorsDoNotBypassSocket(t *testing.T) {
+	for _, cmd := range [][]string{{"up"}, {"down"}, {"status"}, {"ping", "node-B"}} {
+		var out, errout bytes.Buffer
+		r := cli.Runner{Stdout: &out, Stderr: &errout, Caller: cliCaller(func(context.Context, string, string, any) (json.RawMessage, error) { return nil, syscall.EACCES })}
+		if code := r.Run(context.Background(), cmd); code != 3 || out.Len() != 0 || !strings.Contains(errout.String(), "permission denied") {
+			t.Fatalf("incorrect permission boundary result code=%d", code)
+		}
+	}
+}
+
+func TestAB21_CLI_RejectsRawSecretFlags(t *testing.T) {
+	for _, cmd := range [][]string{{"up", "--preauth-key", "SYNTHETIC_SECRET_RAW"}, {"up", "--preauth-key=" + "SYNTHETIC_SECRET_RAW"}, {"--SYNTHETIC_SECRET_FLAG"}, {"ping", "node-B", "--count", "SYNTHETIC_SECRET_VALUE"}} {
+		var out, errout bytes.Buffer
+		r := cli.Runner{Stdout: &out, Stderr: &errout, Caller: cliCaller(func(context.Context, string, string, any) (json.RawMessage, error) {
+			t.Fatal("invalid flags reached socket")
+			return nil, nil
+		})}
+		if code := r.Run(context.Background(), cmd); code != 2 {
+			t.Fatalf("code=%d", code)
+		}
+		if diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+			t.Fatal("secret leaked")
+		}
+	}
+}
+
+func TestAB21_CLI_OutputAndErrorsRedactSecrets(t *testing.T) {
+	for _, machine := range []bool{false, true} {
+		for _, method := range []string{"up", "status", "down", "ping"} {
+			var out, errout bytes.Buffer
+			r := cli.Runner{Stdout: &out, Stderr: &errout, Caller: cliCaller(func(context.Context, string, string, any) (json.RawMessage, error) {
+				return nil, &localclient.RemoteError{Code: "SYNTHETIC_SECRET_error"}
+			})}
+			args := []string{method}
+			if method == "ping" {
+				args = append(args, "node-B")
+			}
+			if machine {
+				args = append(args, "--json")
+			}
+			if r.Run(context.Background(), args) != 1 {
+				t.Fatal("unexpected remote failure status")
+			}
+			if diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+				t.Fatal("secret leaked")
+			}
+		}
+	}
+}
+
+func TestAB01_CLI_EnrollmentFailuresSurfacedSafely(t *testing.T) {
+	// CLI classification only; controller rejection/state invariants require integrated P1-13 evidence.
+	for _, reason := range []string{"expired", "revoked", "consumed", "wrong-network", "approval-required"} {
+		t.Run(reason, func(t *testing.T) {
+			var out, errout bytes.Buffer
+			r := cli.Runner{Stdin: strings.NewReader("zhpa_" + strings.Repeat("A", 43) + "\n"), Stdout: &out, Stderr: &errout, Caller: cliCaller(func(_ context.Context, _ string, m string, p any) (json.RawMessage, error) {
+				up, ok := p.(*cli.UpPayload)
+				if m != "up" || !ok || len(up.PreauthKey) != 48 {
+					t.Fatal("enrollment request lost key")
+				}
+				return nil, &localclient.RemoteError{Code: "ENROLLMENT_FAILED"}
+			})}
+			if r.Run(context.Background(), []string{"up", "--preauth-key-stdin"}) != 5 || out.Len() != 0 {
+				t.Fatal("enrollment failure was not surfaced")
+			}
+			if !strings.Contains(errout.String(), "enrollment rejected") {
+				t.Fatal("no actionable error")
+			}
+			if diag.ScanForSecretPatterns(&errout) != nil {
+				t.Fatal("secret leaked")
+			}
+		})
+	}
+}

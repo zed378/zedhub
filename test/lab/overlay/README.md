@@ -1,12 +1,15 @@
 # Phase 1 Overlay Lab Harness (Scaffold)
 
-**Status:** Incomplete scaffold — preflight, `zhlab-` topology, NAT setup, and
-cleanup/interruption checks are implemented; **daemon scenarios (`S1`–`S8`)
-are not implemented** because `zedhubd` (`P1-10`/`P1-11`) and
-`zedhub-controller serve` (`P1-06`/`P1-08`) wiring are incomplete. Running
-`test/lab/overlay/run.sh` (without `ZHLAB_PREFLIGHT_ONLY=1`) always exits
-non-zero with `daemon scenario not implemented` after tearing down owned
-resources.
+**Status:** Partial overlay harness — preflight, `zhlab-` topology, NAT setup,
+controller TLS 1.3 startup (`zedhub-controller serve`), `/healthz` and denied
+`/api/v1/*` surface probes, TLS 1.2 rejection probe, host-admin bootstrap,
+network creation, pre-auth key issuance, ADR-097 agent config files, absent-daemon
+`zedhub up` failure check, and cleanup/interruption checks run against the current
+command interfaces. The remaining `S1`–`S8` daemon/overlay steps are scripted in
+`run.sh`, while execution **stops and exits non-zero at S1** because `zedhubd`
+(`P1-10`/`P1-11`) cannot start the overlay yet. Running `test/lab/overlay/run.sh`
+(without `ZHLAB_PREFLIGHT_ONLY=1`) always exits non-zero after tearing down owned
+processes and namespaces.
 
 ## Topology (`zhlab-` scoped)
 
@@ -42,8 +45,11 @@ bash test/lab/overlay/negative-test.sh
 # Preflight only (as root on Linux VM):
 sudo ZHLAB_PREFLIGHT_ONLY=1 bash test/lab/overlay/run.sh
 
-# Topology + explicit failure at unwired daemon step:
+# Topology + controller/admin/CLI checks + explicit non-zero exit at S1 daemon gate:
 sudo bash test/lab/overlay/run.sh
+
+# Helper unit tests (unprivileged):
+GOTOOLCHAIN=local GOPROXY=off go test -v ./test/lab/overlay/cmd/labtls
 
 # Interruption cleanup checks at all three checkpoints:
 sudo env PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off bash test/lab/overlay/interrupt-test.sh

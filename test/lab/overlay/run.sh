@@ -86,6 +86,7 @@ else
   mkdir -p -- "$OUTPUT_DIR"
 fi
 chmod 700 "$OUTPUT_DIR"
+OUTPUT_DIR=$(cd -P -- "$OUTPUT_DIR" && pwd)
 
 ip -4 route show table all > "$OUTPUT_DIR/root-ip4-route.before.txt"
 ip -6 route show table all > "$OUTPUT_DIR/root-ip6-route.before.txt"
@@ -279,7 +280,291 @@ No real keys, pre-auth secrets, or user payloads are present.
 EOF
 interrupt_at after-topology
 
-# P1-13 scenarios S1-S8 require wired zedhub-controller serve, zedhubd, and zedhub binaries.
-echo "overlay_status=daemon scenario not implemented" > "$OUTPUT_DIR/result.txt"
-echo "test-lab-overlay: daemon scenario not implemented" >&2
-exit 1
+# Build current binaries and execute P1-13 scenarios S1-S8 as far as current
+# command interfaces allow. Where zedhubd cannot start the overlay yet, fail
+# explicitly after scoped cleanup.
+BIN_DIR="$OUTPUT_DIR/bin"
+SECRETS_DIR="$OUTPUT_DIR/secrets"
+CTRL_DB_DIR="$OUTPUT_DIR/controller-db"
+AGENT_A_DIR="$OUTPUT_DIR/agent-a"
+AGENT_B_DIR="$OUTPUT_DIR/agent-b"
+AGENT_C_DIR="$OUTPUT_DIR/agent-c"
+mkdir -m 700 -p -- "$BIN_DIR" "$SECRETS_DIR" "$CTRL_DB_DIR" "$AGENT_A_DIR" "$AGENT_B_DIR" "$AGENT_C_DIR"
+
+go build -trimpath -o "$BIN_DIR/zedhub-controller" ./cmd/zedhub-controller
+go build -trimpath -o "$BIN_DIR/zedhubd" ./cmd/zedhubd
+go build -trimpath -o "$BIN_DIR/zedhub" ./cmd/zedhub
+go build -trimpath -o "$BIN_DIR/labtls" ./test/lab/overlay/cmd/labtls
+
+"$BIN_DIR/zedhub-controller" --version > "$OUTPUT_DIR/versions.txt"
+"$BIN_DIR/zedhubd" --version >> "$OUTPUT_DIR/versions.txt"
+"$BIN_DIR/zedhub" --version >> "$OUTPUT_DIR/versions.txt"
+
+CTRL_DB_PATH="$CTRL_DB_DIR/controller.db"
+PEPPER_FILE="$SECRETS_DIR/pepper.key"
+CERT_FILE="$SECRETS_DIR/controller.crt"
+KEY_FILE="$SECRETS_DIR/controller.key"
+CTRL_IP="198.18.10.1"
+CTRL_PORT="443"
+CTRL_ADDR="$CTRL_IP:$CTRL_PORT"
+CTRL_URL="https://$CTRL_ADDR"
+CTRL_ID="controller.zhlab.test"
+
+"$BIN_DIR/labtls" -mode=pepper -out="$PEPPER_FILE"
+"$BIN_DIR/labtls" -mode=tls -cert="$CERT_FILE" -key="$KEY_FILE" -ip="$CTRL_IP" -dns="$CTRL_ID"
+
+CTRL_PID=
+start_controller() {
+  lab_ns_spawn "$SVC_NS" "$BIN_DIR/zedhub-controller" serve \
+    --controller-id "$CTRL_ID" \
+    --db "$CTRL_DB_PATH" \
+    --pepper-file "$PEPPER_FILE" \
+    --tls-cert "$CERT_FILE" \
+    --tls-key "$KEY_FILE" \
+    --listen "$CTRL_ADDR" \
+    --source-attribution direct-tcp \
+    >> "$OUTPUT_DIR/controller-serve.log" 2>&1 &
+  CTRL_PID=$!
+  OWNED_PIDS+=("$CTRL_PID")
+  local attempt
+  for ((attempt=0; attempt<100; attempt++)); do
+    if grep -q 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" 2>/dev/null; then
+      return 0
+    fi
+    kill -0 "$CTRL_PID" 2>/dev/null || lab_die "zedhub-controller serve exited before readiness (see $OUTPUT_DIR/controller-serve.log)"
+    sleep 0.05
+  done
+  lab_die "zedhub-controller serve readiness timed out"
+}
+
+stop_controller() {
+  if [[ -n "$CTRL_PID" ]]; then
+    kill -TERM "$CTRL_PID" 2>/dev/null || true
+    wait "$CTRL_PID" 2>/dev/null || true
+    CTRL_PID=
+  fi
+}
+
+probe_controller_surfaces() {
+  local ns=$1 label=$2
+  lab_ns_exec "$ns" "$BIN_DIR/labtls" -mode=probe -ca="$CERT_FILE" \
+    -url="$CTRL_URL/healthz" -server-name="$CTRL_ID" -expect-status=200 \
+    > "$OUTPUT_DIR/probe-healthz-$label.log" 2>&1 || \
+    lab_die "$label: /healthz TLS 1.3 probe failed"
+  lab_ns_exec "$ns" "$BIN_DIR/labtls" -mode=probe -ca="$CERT_FILE" \
+    -url="$CTRL_URL/api/v1/networks" -server-name="$CTRL_ID" -expect-status=0 \
+    > "$OUTPUT_DIR/probe-apiv1-$label.log" 2>&1 || \
+    lab_die "$label: /api/v1/networks did not fail closed (ADR-035)"
+}
+
+issue_preauth_key() {
+  local network=$1 out_key_file=$2 label=$3 line cred_id net_id exp_at raw_key old_umask
+  old_umask=$(umask)
+  umask 0077
+  if ! line=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin preauth-key create \
+      --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" --network "$network"); then
+    umask "$old_umask"
+    lab_die "preauth-key create failed for $label"
+  fi
+  cred_id=${line#*credential_id=}; cred_id=${cred_id%% *}
+  net_id=${line#*network_id=}; net_id=${net_id%% *}
+  exp_at=${line#*expires_at=}; exp_at=${exp_at%% *}
+  raw_key=${line#*key=}; raw_key=${raw_key%% *}
+  if [[ "$raw_key" != zhpa_* ]]; then
+    umask "$old_umask"
+    lab_die "unexpected preauth-key format for $label"
+  fi
+  printf '%s\n' "$raw_key" > "$out_key_file"
+  chmod 0600 "$out_key_file"
+  umask "$old_umask"
+  printf 'label=%s credential_id=%s network_id=%s expires_at=%s\n' \
+    "$label" "$cred_id" "$net_id" "$exp_at" >> "$OUTPUT_DIR/preauth-metadata.log"
+}
+
+write_agent_config() {
+  local cfg_path=$1 state_dir=$2 listen_port=$3
+  mkdir -m 0700 -p -- "$state_dir"
+  cat > "$cfg_path" <<EOF
+{"controllerURL":"$CTRL_URL","controllerID":"$CTRL_ID","caFile":"$CERT_FILE","stateDir":"$state_dir","listenPort":$listen_port}
+EOF
+  chmod 0600 "$cfg_path"
+}
+
+SOCK_A="$AGENT_A_DIR/agent.sock"
+SOCK_B="$AGENT_B_DIR/agent.sock"
+SOCK_C="$AGENT_C_DIR/agent.sock"
+CFG_A="$AGENT_A_DIR/agent.json"
+CFG_B="$AGENT_B_DIR/agent.json"
+CFG_C="$AGENT_C_DIR/agent.json"
+KEY_A_FILE="$SECRETS_DIR/k_a.key"
+KEY_B_FILE="$SECRETS_DIR/k_b.key"
+KEY_C_FILE="$SECRETS_DIR/k_c.key"
+
+NODE_A_ID=
+NODE_B_ID=
+NODE_C_ID=
+
+run_s1_enroll() {
+  local old_umask up_out up_status daemon_status
+  old_umask=$(umask)
+  umask 0077
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin bootstrap \
+    --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" > "$OUTPUT_DIR/admin-bootstrap.log"
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network create \
+    --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" \
+    --name net1 --ipv4-prefix 100.64.10.0/24 > "$OUTPUT_DIR/admin-net1.log"
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network create \
+    --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" \
+    --name net2 --ipv4-prefix 100.64.20.0/24 > "$OUTPUT_DIR/admin-net2.log"
+
+  issue_preauth_key net1 "$KEY_A_FILE" "node-a"
+  issue_preauth_key net1 "$KEY_B_FILE" "node-b"
+  issue_preauth_key net1 "$KEY_C_FILE" "node-c"
+
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin preauth-key list \
+    --db "$CTRL_DB_PATH" --network net1 > "$OUTPUT_DIR/admin-preauth-list.log"
+  umask "$old_umask"
+  ! grep -q 'zhpa_' "$OUTPUT_DIR/admin-preauth-list.log" || lab_die "preauth-key list exposed raw key"
+
+  write_agent_config "$CFG_A" "$AGENT_A_DIR/state" 51820
+  write_agent_config "$CFG_B" "$AGENT_B_DIR/state" 51820
+  write_agent_config "$CFG_C" "$AGENT_C_DIR/state" 51820
+  echo "overlay_s1_admin_setup=passed" >> "$OUTPUT_DIR/result.txt"
+
+  # Verify CLI fails closed without leaking the pre-auth key while zedhubd is absent (AB-21).
+  set +e
+  up_out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
+    --socket "$SOCK_A" --controller "$CTRL_URL" --preauth-key-file "$KEY_A_FILE" 2>&1)
+  up_status=$?
+  set -e
+  printf '%s\n' "$up_out" > "$OUTPUT_DIR/cli-absent-daemon.log"
+  [[ $up_status -eq 4 ]] || lab_die "expected exit 4 from zedhub up without zedhubd, got $up_status"
+  ! grep -q 'zhpa_' "$OUTPUT_DIR/cli-absent-daemon.log" || lab_die "zedhub up leaked preauth key"
+  echo "overlay_s1_cli_absent_daemon=passed" >> "$OUTPUT_DIR/result.txt"
+
+  # Probe zedhubd daemon startup in member-a without blocking if a future build
+  # enters a long-lived serve loop; current cmd/zedhubd exits 1 immediately.
+  lab_ns_spawn "$MEMBER_A_NS" "$BIN_DIR/zedhubd" --config "$CFG_A" --socket "$SOCK_A" \
+    > "$OUTPUT_DIR/zedhubd-probe.log" 2>&1 &
+  local daemon_pid=$!
+  OWNED_PIDS+=("$daemon_pid")
+  sleep 0.2
+  if ! kill -0 "$daemon_pid" 2>/dev/null; then
+    set +e
+    wait "$daemon_pid"
+    daemon_status=$?
+    set -e
+    echo "overlay_s1_daemon=blocked (exit=$daemon_status)" >> "$OUTPUT_DIR/result.txt"
+    return 1
+  fi
+
+  # Planned S1 completion once zedhubd supports overlay startup:
+  # - Start zedhubd in $MEMBER_A_NS, $REACHABLE_B_NS, $MEMBER_C_NS and enroll with $KEY_*_FILE
+  # - Resolve NODE_A_ID, NODE_B_ID, NODE_C_ID via `zedhub-controller admin node list --db "$CTRL_DB_PATH" --network net1`
+  # - Set Node B's reachable UDP endpoint (ADR-091):
+  #   zedhub-controller admin node set-endpoint "$NODE_B_ID" --db "$CTRL_DB_PATH" --network net1 --endpoint 198.18.11.2:51820
+  return 0
+}
+
+run_s2_netmap_visibility() {
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
+    --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s2-grant-create.log"
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant list \
+    --db "$CTRL_DB_PATH" --network net1 > "$OUTPUT_DIR/s2-grant-list.log"
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_A" --json > "$OUTPUT_DIR/s2-status-a.json"
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_B" --json > "$OUTPUT_DIR/s2-status-b.json"
+  lab_ns_exec "$MEMBER_C_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_C" --json > "$OUTPUT_DIR/s2-status-c.json"
+}
+
+run_s3_ping_allowed() {
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 4 "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s3-ping-a-to-b-v4.log"
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv6 --count 4 "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s3-ping-a-to-b-v6.log"
+}
+
+run_s4_ping_denied_and_spoof() {
+  local rc
+  set +e
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_B" --ipv4 --count 2 "$NODE_A_ID" \
+    > "$OUTPUT_DIR/s4-reverse-b-to-a.log" 2>&1
+  rc=$?
+  set -e
+  [[ $rc -eq 6 ]] || lab_die "S4 reverse ping B->A expected exit 6, got $rc"
+
+  set +e
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 2 "$NODE_C_ID" \
+    > "$OUTPUT_DIR/s4-ungranted-a-to-c.log" 2>&1
+  rc=$?
+  set -e
+  [[ $rc -eq 6 ]] || lab_die "S4 ungranted ping A->C expected exit 6, got $rc"
+}
+
+run_s5_revocation() {
+  local rc
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant revoke \
+    --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s5-grant-revoke.log"
+  set +e
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 2 "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s5-ping-after-revoke.log" 2>&1
+  rc=$?
+  set -e
+  [[ $rc -eq 6 ]] || lab_die "S5 ping after grant revoke expected exit 6, got $rc"
+
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
+    --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s5-regrant.log"
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node disable "$NODE_B_ID" \
+    --db "$CTRL_DB_PATH" --network net1 > "$OUTPUT_DIR/s5-node-disable.log"
+  lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node remove "$NODE_B_ID" \
+    --db "$CTRL_DB_PATH" --network net1 > "$OUTPUT_DIR/s5-node-remove.log"
+}
+
+run_s6_controller_restart() {
+  stop_controller
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_A" --json > "$OUTPUT_DIR/s6-status-offline.json"
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 2 "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s6-ping-offline-lease.log"
+  start_controller
+  probe_controller_surfaces "$MEMBER_A_NS" "s6-restart"
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_A" --json > "$OUTPUT_DIR/s6-status-reconnected.json"
+}
+
+run_s7_lease_expiry_and_skew() {
+  # Boundary requires controlled monotonic/wall clock hooks across 24h offline lease and not_after - 5m (ADR-045).
+  echo "overlay_s7_requires_daemon_clock_harness=pending" >> "$OUTPUT_DIR/result.txt"
+}
+
+run_s8_teardown() {
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_A" > "$OUTPUT_DIR/s8-down-a.log"
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_B" > "$OUTPUT_DIR/s8-down-b.log"
+  lab_ns_exec "$MEMBER_C_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_C" > "$OUTPUT_DIR/s8-down-c.log"
+  stop_controller
+}
+
+: > "$OUTPUT_DIR/result.txt"
+start_controller
+probe_controller_surfaces "$MEMBER_A_NS" "member-a"
+probe_controller_surfaces "$REACHABLE_B_NS" "reachable-b"
+probe_controller_surfaces "$MEMBER_C_NS" "member-c"
+lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/labtls" -mode=probe-tls12-fail -ca="$CERT_FILE" \
+  -url="$CTRL_URL/healthz" -server-name="$CTRL_ID" > "$OUTPUT_DIR/probe-tls12-fail.log" 2>&1 || \
+  lab_die "TLS 1.2 downgrade was not rejected (AB-10)"
+echo "overlay_controller_serve=passed" >> "$OUTPUT_DIR/result.txt"
+
+if ! run_s1_enroll; then
+  stop_controller
+  echo "overlay_status=daemon scenario blocked at S1: zedhubd cannot start overlay yet" >> "$OUTPUT_DIR/result.txt"
+  echo "test-lab-overlay: daemon scenario blocked at S1 (zedhubd cannot start overlay yet)" >&2
+  exit 1
+fi
+
+run_s2_netmap_visibility
+run_s3_ping_allowed
+run_s4_ping_denied_and_spoof
+run_s5_revocation
+run_s6_controller_restart
+run_s7_lease_expiry_and_skew
+run_s8_teardown

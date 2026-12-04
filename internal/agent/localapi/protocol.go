@@ -1,0 +1,199 @@
+// Package localapi implements the restricted host-local control protocol for zedhubd.
+package localapi
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+const (
+	ProtocolVersion       uint32 = 1
+	MaxRequestBytes              = 64 << 10
+	MaxResponseBytes             = 1 << 20
+	MaxPeerSelectorBytes         = 256
+	MaxControllerURLBytes        = 2048
+	MaxPreauthKeyBytes           = 128
+)
+
+var (
+	ErrFrameTooLarge  = errors.New("local request or response exceeds size limit")
+	ErrInvalidFrame   = errors.New("invalid local request frame")
+	ErrInvalidRequest = errors.New("invalid local request")
+	ErrUnsupported    = errors.New("unsupported local operation")
+)
+
+// Request is the versioned local RPC envelope. Payload is method-specific JSON.
+type Request struct {
+	Version uint32          `json:"version"`
+	Method  string          `json:"method"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type RPCError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Response is intentionally limited to sanitized operational data supplied by the backend.
+type Response struct {
+	Version uint32          `json:"version"`
+	OK      bool            `json:"ok"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+	Error   *RPCError       `json:"error,omitempty"`
+}
+
+type UpRequest struct {
+	ControllerURL string `json:"controller_url,omitempty"`
+	PreauthKey    string `json:"preauth_key,omitempty"`
+}
+
+type DownRequest struct{}
+type StatusRequest struct{}
+
+type PingRequest struct {
+	Target    string `json:"target"`
+	Count     uint32 `json:"count,omitempty"`
+	TimeoutMS uint32 `json:"timeout_ms,omitempty"`
+}
+
+var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true}
+
+func ReadFrame(r io.Reader, max uint32) ([]byte, error) {
+	if max == 0 {
+		max = MaxRequestBytes
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return nil, ErrInvalidFrame
+	}
+	n := binary.BigEndian.Uint32(header[:])
+	if n == 0 || n > max {
+		return nil, ErrFrameTooLarge
+	}
+	b := make([]byte, n)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return nil, ErrInvalidFrame
+	}
+	return b, nil
+}
+
+func WriteFrame(w io.Writer, payload []byte, max uint32) error {
+	if max == 0 {
+		max = MaxResponseBytes
+	}
+	if len(payload) == 0 || uint64(len(payload)) > uint64(max) {
+		return ErrFrameTooLarge
+	}
+	var header [4]byte
+	binary.BigEndian.PutUint32(header[:], uint32(len(payload))) // #nosec G115 -- len(payload) is bounded above by max, a uint32 (AB-04)
+	if _, err := w.Write(header[:]); err != nil {
+		return err
+	}
+	_, err := w.Write(payload)
+	return err
+}
+
+func DecodeRequest(data []byte) (Request, error) {
+	if len(data) == 0 || len(data) > MaxRequestBytes {
+		return Request{}, ErrFrameTooLarge
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var req Request
+	if err := dec.Decode(&req); err != nil {
+		return Request{}, ErrInvalidRequest
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return Request{}, ErrInvalidRequest
+	}
+	if err := ValidateRequest(req); err != nil {
+		return Request{}, err
+	}
+	return req, nil
+}
+
+func EncodeResponse(resp Response) ([]byte, error) {
+	if resp.Version == 0 {
+		resp.Version = ProtocolVersion
+	}
+	if resp.Version != ProtocolVersion {
+		return nil, ErrInvalidRequest
+	}
+	if resp.OK && resp.Error != nil || !resp.OK && resp.Error == nil {
+		return nil, ErrInvalidRequest
+	}
+	b, err := json.Marshal(resp)
+	if err != nil || len(b) > MaxResponseBytes {
+		return nil, ErrFrameTooLarge
+	}
+	return b, err
+}
+
+func ValidateRequest(req Request) error {
+	if req.Version != ProtocolVersion {
+		return fmt.Errorf("%w: protocol version", ErrInvalidRequest)
+	}
+	if !allowedMethods[req.Method] {
+		if req.Method == "netcheck" {
+			return ErrUnsupported
+		}
+		return fmt.Errorf("%w: method", ErrInvalidRequest)
+	}
+	if len(req.Payload) == 0 {
+		req.Payload = []byte(`{}`)
+	}
+	switch req.Method {
+	case "up":
+		var p UpRequest
+		if err := decodePayload(req.Payload, &p); err != nil {
+			return err
+		}
+		if len(p.ControllerURL) > MaxControllerURLBytes || len(p.PreauthKey) > MaxPreauthKeyBytes {
+			return ErrFrameTooLarge
+		}
+	case "down", "status":
+		var p struct{}
+		if err := decodePayload(req.Payload, &p); err != nil {
+			return err
+		}
+	case "ping":
+		var p PingRequest
+		if err := decodePayload(req.Payload, &p); err != nil {
+			return err
+		}
+		if len(p.Target) == 0 || len(p.Target) > MaxPeerSelectorBytes || p.Count > 20 || (p.Count != 0 && p.Count < 1) || p.TimeoutMS > 10000 || (p.TimeoutMS != 0 && p.TimeoutMS < 100) {
+			return ErrInvalidRequest
+		}
+	}
+	return nil
+}
+
+func decodePayload(data []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return ErrInvalidRequest
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return ErrInvalidRequest
+	}
+	return nil
+}
+
+func ErrorResponse(code string, message string) Response {
+	// Messages are supplied by callers as already sanitized text. Keep this helper
+	// deliberately terse so raw request payloads and secrets are never echoed.
+	message = strings.TrimSpace(message)
+	upper := strings.ToUpper(message)
+	if message == "" || len(message) > 512 || strings.Contains(upper, "SECRET") || strings.Contains(upper, "PRIVATE KEY") || strings.Contains(upper, "PREAUTH") || strings.Contains(upper, "TOKEN") {
+		message = "local operation failed"
+	}
+	return Response{Version: ProtocolVersion, Error: &RPCError{Code: code, Message: message}}
+}

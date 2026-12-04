@@ -203,7 +203,7 @@ func uintJSON(v any, max uint64) (uint64, bool) {
 }
 
 func verifyCanonical(raw []byte, table, ifname string) error {
-	if ValidateInterfaceName(ifname) != nil {
+	if ValidateTableName(table) != nil || ValidateInterfaceName(ifname) != nil {
 		return ErrReadbackMismatch
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -238,13 +238,20 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 				return ErrReadbackMismatch
 			}
 			if kind == "metainfo" {
-				if hasMeta || len(obj) != 3 || obj["version"] == nil || obj["release_name"] == nil || !canonicalEqual(obj["json_schema_version"], 1) {
+				ver, okV := obj["version"].(string)
+				rel, okR := obj["release_name"].(string)
+				if hasMeta || len(obj) != 3 || !okV || ver == "" || !okR || rel == "" || !canonicalEqual(obj["json_schema_version"], 1) {
 					return ErrReadbackMismatch
 				}
 				hasMeta = true
 				continue
 			}
-			delete(obj, "handle")
+			if h, exists := obj["handle"]; exists {
+				if _, ok := uintJSON(h, ^uint64(0)); !ok {
+					return ErrReadbackMismatch
+				}
+				delete(obj, "handle")
+			}
 			switch kind {
 			case "table", "chain", "set":
 				name, ok := obj["name"].(string)
@@ -339,6 +346,7 @@ func verifyElements(name string, elems []any, ifname string) error {
 	seen := map[string]bool{}
 	for _, elem := range elems {
 		val := elem
+		var key string
 		if name == "gate_open" || strings.HasPrefix(name, "live") {
 			wrapper, ok := elem.(jsonObject)
 			if !ok || len(wrapper) != 1 {
@@ -365,8 +373,8 @@ func verifyElements(name string, elems []any, ifname string) error {
 			if _, ok := uintJSON(details["expires"], timeout); !ok {
 				return ErrReadbackMismatch
 			}
-			for key := range details {
-				if key != "val" && key != "timeout" && key != "expires" {
+			for k := range details {
+				if k != "val" && k != "timeout" && k != "expires" {
 					return ErrReadbackMismatch
 				}
 			}
@@ -375,6 +383,7 @@ func verifyElements(name string, elems []any, ifname string) error {
 				if val != ifname {
 					return ErrReadbackMismatch
 				}
+				key = ifname
 			} else {
 				c, ok := val.(jsonObject)
 				if !ok || len(c) != 1 {
@@ -384,21 +393,24 @@ func verifyElements(name string, elems []any, ifname string) error {
 				if !ok || len(a) != 4 {
 					return ErrReadbackMismatch
 				}
+				wantV4 := strings.HasSuffix(name, "4")
+				addrs := make([]netip.Addr, 2)
 				for _, i := range []int{0, 1} {
-					s, ok := a[i].(string)
+					addr, ok := parseElementAddress(a[i], wantV4)
 					if !ok {
 						return ErrReadbackMismatch
 					}
-					addr, err := netip.ParseAddr(s)
-					if err != nil || addr.Is4In6() || addr.Is4() != strings.HasSuffix(name, "4") || addr.Zone() != "" {
-						return ErrReadbackMismatch
-					}
+					addrs[i] = addr
 				}
+				fields := make([]uint64, 2)
 				for _, i := range []int{2, 3} {
-					if _, ok := uintJSON(a[i], 65535); !ok {
+					u, ok := uintJSON(a[i], 65535)
+					if !ok {
 						return ErrReadbackMismatch
 					}
+					fields[i-2] = u
 				}
+				key = fmt.Sprintf("%s|%s|%d|%d", addrs[0], addrs[1], fields[0], fields[1])
 			}
 		} else if strings.HasPrefix(name, "grant") {
 			c, ok := val.(jsonObject)
@@ -409,19 +421,20 @@ func verifyElements(name string, elems []any, ifname string) error {
 			if !ok || len(a) != 2 {
 				return ErrReadbackMismatch
 			}
-			for _, v := range a {
-				if !validElementAddress(v, strings.HasSuffix(name, "4")) {
-					return ErrReadbackMismatch
-				}
+			wantV4 := strings.HasSuffix(name, "4")
+			a0, ok0 := parseElementAddress(a[0], wantV4)
+			a1, ok1 := parseElementAddress(a[1], wantV4)
+			if !ok0 || !ok1 || a0 == a1 {
+				return ErrReadbackMismatch
 			}
-		} else if !validElementAddress(val, strings.HasSuffix(name, "4")) {
-			return ErrReadbackMismatch
+			key = a0.String() + "|" + a1.String()
+		} else {
+			addr, ok := parseElementAddress(val, strings.HasSuffix(name, "4"))
+			if !ok {
+				return ErrReadbackMismatch
+			}
+			key = addr.String()
 		}
-		b, err := json.Marshal(val)
-		if err != nil {
-			return ErrReadbackMismatch
-		}
-		key := string(b)
 		if seen[key] {
 			return ErrReadbackMismatch
 		}
@@ -430,11 +443,14 @@ func verifyElements(name string, elems []any, ifname string) error {
 	return nil
 }
 
-func validElementAddress(v any, v4 bool) bool {
+func parseElementAddress(v any, v4 bool) (netip.Addr, bool) {
 	s, ok := v.(string)
 	if !ok {
-		return false
+		return netip.Addr{}, false
 	}
 	a, err := netip.ParseAddr(s)
-	return err == nil && a.Is4() == v4 && !a.Is4In6() && a.Zone() == ""
+	if err != nil || !validFilterAddr(a, v4) {
+		return netip.Addr{}, false
+	}
+	return a, true
 }

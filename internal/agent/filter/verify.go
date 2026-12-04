@@ -115,6 +115,9 @@ func ParseAndVerifyTableJSON(raw []byte, expectedTable, expectedInterface string
 	if err := ValidateTableName(expectedTable); err != nil {
 		return nil, err
 	}
+	if err := ValidateInterfaceName(expectedInterface); err != nil {
+		return nil, err
+	}
 	if len(raw) == 0 || len(raw) > MaxNFTReadbackBytes {
 		return nil, fmt.Errorf("%w: nft json size %d out of bounds", ErrReadbackMismatch, len(raw))
 	}
@@ -351,7 +354,7 @@ func parseAddrSetElems(elems []json.RawMessage, wantV4 bool) ([]netip.Addr, erro
 			return nil, fmt.Errorf("%w: invalid address element", ErrReadbackMismatch)
 		}
 		addr, err := netip.ParseAddr(s)
-		if err != nil || addr.Is4In6() || addr.Is4() != wantV4 {
+		if err != nil || !validFilterAddr(addr, wantV4) {
 			return nil, fmt.Errorf("%w: invalid address %q", ErrReadbackMismatch, s)
 		}
 		out = append(out, addr)
@@ -380,7 +383,7 @@ func parsePair4SetElems(elems []json.RawMessage) ([]admission.AddressPair4, erro
 		}
 		a1, err1 := netip.ParseAddr(s1)
 		a2, err2 := netip.ParseAddr(s2)
-		if err1 != nil || err2 != nil || !a1.Is4() || !a2.Is4() {
+		if err1 != nil || err2 != nil || !validFilterAddr(a1, true) || !validFilterAddr(a2, true) || a1 == a2 {
 			return nil, fmt.Errorf("%w: invalid ipv4 pair", ErrReadbackMismatch)
 		}
 		out = append(out, admission.AddressPair4{Src: a1, Dst: a2})
@@ -403,7 +406,7 @@ func parsePair6SetElems(elems []json.RawMessage) ([]admission.AddressPair6, erro
 		}
 		a1, err1 := netip.ParseAddr(s1)
 		a2, err2 := netip.ParseAddr(s2)
-		if err1 != nil || err2 != nil || !a1.Is6() || a1.Is4In6() || !a2.Is6() || a2.Is4In6() {
+		if err1 != nil || err2 != nil || !validFilterAddr(a1, false) || !validFilterAddr(a2, false) || a1 == a2 {
 			return nil, fmt.Errorf("%w: invalid ipv6 pair", ErrReadbackMismatch)
 		}
 		out = append(out, admission.AddressPair6{Src: a1, Dst: a2})

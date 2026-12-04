@@ -32,6 +32,28 @@ func TestPlanSafety(t *testing.T) {
 	if _, err := RenderOpenGate("zhlab-unit", "zhlab-wg", time.Microsecond); err == nil {
 		t.Fatal("submillisecond lease accepted")
 	}
+	if _, err := RenderOpenGate("zhlab-unit", "zhlab-wg", MaxGateTimeout+time.Second); err == nil {
+		t.Fatal("gate timeout above 24h ceiling accepted")
+	}
+	if _, err := RenderOpenGate("zhlab-unit", "zhlab-wg", MaxGateTimeout); err != nil {
+		t.Fatalf("24h gate timeout rejected: %v", err)
+	}
+	// AB-10: IPv6 zone IDs (which netip.ParseAddr allows with arbitrary text),
+	// unspecified/multicast, self-pairs, and duplicate elements must fail closed.
+	zoned := netip.MustParseAddr("fe80::1%eth0; flush ruleset")
+	for _, badPolicy := range []admission.FilterPolicy{
+		{Self6: []netip.Addr{zoned}},
+		{Peer6: []netip.Addr{zoned}},
+		{Peer4: []netip.Addr{netip.MustParseAddr("0.0.0.0")}},
+		{Peer6: []netip.Addr{netip.MustParseAddr("ff02::1")}},
+		{Peer4: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.64.0.2")}},
+		{GrantIn4: []admission.AddressPair4{{Src: netip.MustParseAddr("100.64.0.1"), Dst: netip.MustParseAddr("100.64.0.1")}}},
+		{GrantOut6: []admission.AddressPair6{{Src: zoned, Dst: netip.MustParseAddr("fd00:db8::2")}}},
+	} {
+		if _, err := RenderReplaceSets("zhlab-unit", badPolicy); err == nil {
+			t.Fatalf("unsafe filter policy accepted: %+v", badPolicy)
+		}
+	}
 	p := admission.FilterPolicy{Peer4: make([]netip.Addr, 50)}
 	if _, err := RenderReplaceSets("zhlab-unit", p); err == nil {
 		t.Fatal("oversized policy accepted")
@@ -48,5 +70,18 @@ func FuzzTableReadback(f *testing.F) {
 	for _, name := range []string{"closed", "sets", "open", "live"} {
 		f.Add(readFixture(f, name))
 	}
-	f.Fuzz(func(t *testing.T, b []byte) { _, _ = ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg") })
+	f.Fuzz(func(t *testing.T, b []byte) {
+		snap, err := ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg")
+		if err != nil {
+			return
+		}
+		if snap == nil || snap.TableName != "zhlab-smoke" || len(snap.GateOpen) > 1 ||
+			len(snap.Self4) > 1 || len(snap.Self6) > 1 ||
+			len(snap.Peer4) > 49 || len(snap.Peer6) > 49 ||
+			len(snap.GrantIn4) > 49 || len(snap.GrantIn6) > 49 ||
+			len(snap.GrantOut4) > 49 || len(snap.GrantOut6) > 49 ||
+			snap.Live4Count > LiveSetMaxEntriesPerFamily || snap.Live6Count > LiveSetMaxEntriesPerFamily {
+			t.Fatalf("verified readback violated bounds: %+v", snap)
+		}
+	})
 }

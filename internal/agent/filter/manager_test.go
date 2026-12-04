@@ -153,8 +153,17 @@ func testNFTManager(t *testing.T, fixture string) (*nftManager, string) {
 
 func helperMode(t *testing.T, dir, mode string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, "mode"), []byte(mode), 0600); err != nil {
-		t.Fatal(err)
+	// Windows keeps the file of a just-killed helper mapped for a moment, so retry.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := os.WriteFile(filepath.Join(dir, "mode"), []byte(mode), 0600)
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -385,5 +394,20 @@ func TestAB10_ManagerRestartMissingTableFailsClosed(t *testing.T) {
 	helperMode(t, dir, "vanish-after-live")
 	if err := m.EnsureClosedTable(context.Background(), true); !errors.Is(err, ErrReadbackMismatch) {
 		t.Fatalf("missing restart table: %v", err)
+	}
+}
+
+// AB-10: OpenGate refuses a TTL exceeding the ADR-045 24h ceiling before invoking nft.
+func TestAB10_ManagerRejectsOverlongOpenTTL(t *testing.T) {
+	m, dir := testNFTManager(t, "closed")
+	if err := m.EnsureClosedTable(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	before := helperCalls(t, dir)
+	if err := m.OpenGate(context.Background(), MaxGateTimeout+time.Second); !errors.Is(err, ErrTransactionFailed) {
+		t.Fatalf("overlong open ttl: %v", err)
+	}
+	if helperCalls(t, dir) != before {
+		t.Fatal("overlong open ttl invoked nft")
 	}
 }

@@ -22,6 +22,8 @@ type Config struct {
 // NFTManager is unavailable outside Linux in P1.
 type NFTManager struct{}
 
+var _ Manager = (*NFTManager)(nil)
+
 // NewManager returns ErrUnsupportedPlatform on non-Linux operating systems.
 func NewManager(Config) (*NFTManager, error) {
 	return nil, ErrUnsupportedPlatform

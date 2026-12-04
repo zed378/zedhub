@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,39 @@ func TestReadbackRejectsMalformedElements(t *testing.T) {
 		if _, err := ParseAndVerifyTableJSON(b, "zhlab-smoke", "zhlab-wg"); err == nil {
 			t.Errorf("accepted %s", c[1])
 		}
+	}
+}
+
+func TestReadbackRejectsHardenedParserBranches(t *testing.T) {
+	closed := readFixture(t, "closed")
+	live := readFixture(t, "live")
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{"invalid-ifname-wildcard", closed},
+		{"trailing-json", append(append([]byte(nil), closed...), []byte(` {"extra":1}`)...)},
+		{"deep-nesting", []byte(strings.Repeat("[", 66) + strings.Repeat("]", 66))},
+		{"non-integer-handle", bytes.Replace(closed, []byte(`"handle": 1`), []byte(`"handle": "1"`), 1)},
+		{"metainfo-empty-version", bytes.Replace(closed, []byte(`"version": "1.1.6"`), []byte(`"version": ""`), 1)},
+		{"metainfo-bad-schema", bytes.Replace(closed, []byte(`"json_schema_version": 1`), []byte(`"json_schema_version": 2`), 1)},
+		{"duplicate-key-in-elem", bytes.Replace(live, []byte(`"expires": 29`), []byte(`"expires": 29, "expires": 10`), 1)},
+		{"duplicate-canonical-v6-peer", bytes.Replace(live, []byte(`"fd00:db8::2", "fd00:db8::3"`), []byte(`"fd00:db8::2", "fd00:0db8::2"`), 1)},
+		{"zoned-v6-in-live", bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 1`), []byte(`"fe80::1%eth0", "fd00:db8::3", 7, 1`), 1)},
+		{"unspecified-v4-in-peer", bytes.Replace(live, []byte(`"100.64.0.2", "100.64.0.3"`), []byte(`"0.0.0.0", "100.64.0.3"`), 1)},
+		{"multicast-v6-in-peer", bytes.Replace(live, []byte(`"fd00:db8::2", "fd00:db8::3"`), []byte(`"ff02::1", "fd00:db8::3"`), 1)},
+		{"echo-out-update-instead-of-add", bytes.Replace(closed, []byte(`"op": "add"`), []byte(`"op": "update"`), 1)},
+		{"regular-chain-with-hook", bytes.Replace(closed, []byte(`"name": "gate"`), []byte(`"name": "gate", "hook": "input"`), 1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ifname := "zhlab-wg"
+			if tc.name == "invalid-ifname-wildcard" {
+				ifname = "zhlab-*"
+			}
+			if _, err := ParseAndVerifyTableJSON(tc.raw, "zhlab-smoke", ifname); err == nil {
+				t.Fatalf("%s unexpectedly accepted", tc.name)
+			}
+		})
 	}
 }

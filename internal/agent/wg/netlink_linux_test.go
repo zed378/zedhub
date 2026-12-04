@@ -3,12 +3,59 @@
 package wg
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
+	"net/netip"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+func TestAB04_NetlinkDumpTotalBounds(t *testing.T) {
+	packet := buildNetlinkMsg(unix.RTM_NEWLINK, unix.NLM_F_MULTI, 7, make([]byte, 1024))
+	reads := 0
+	msgs, err := readNetlinkDump(context.Background(), 7, true, func(buf []byte) (int, error) {
+		reads++
+		return copy(buf, packet), nil
+	})
+	if err == nil || msgs != nil || reads > 65 {
+		t.Fatalf("unbounded/partial dump: reads=%d messages=%d err=%v", reads, len(msgs), err)
+	}
+}
+
+func TestAB04_NetlinkDumpCountsUnrelatedMessages(t *testing.T) {
+	packet := buildNetlinkMsg(unix.RTM_NEWLINK, unix.NLM_F_MULTI, 8, nil)
+	reads := 0
+	_, err := readNetlinkDump(context.Background(), 7, true, func(buf []byte) (int, error) {
+		reads++
+		return copy(buf, packet), nil
+	})
+	if err == nil || reads > 4097 {
+		t.Fatalf("unrelated packets bypassed dump bound: reads=%d err=%v", reads, err)
+	}
+}
+
+func TestAB10_NetlinkCanceledDump(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := readNetlinkDump(ctx, 7, true, func([]byte) (int, error) {
+		t.Fatal("canceled dump read from socket")
+		return 0, nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled dump: %v", err)
+	}
+}
+
+func TestAB04_NetlinkParserOversize(t *testing.T) {
+	if _, _, err := parseNetlinkPackets(make([]byte, (64<<10)+1), 7); err == nil {
+		t.Fatal("oversized packet accepted")
+	}
+	if _, err := parseAttrs(make([]byte, (64<<10)+1)); err == nil {
+		t.Fatal("oversized attributes accepted")
+	}
+}
 
 func TestParseAttrsRejectsTruncatedAlignment(t *testing.T) {
 	// The attribute header and value are complete, but the required alignment
@@ -63,4 +110,26 @@ func FuzzParseAttrs(f *testing.F) {
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		_, _ = parseAttrs(raw)
 	})
+}
+
+// AB-03: only kernel-derived address routes are ignored; every other route is verified.
+func TestAB03_KernelAddressRoutesIgnoredNarrowly(t *testing.T) {
+	host6 := netip.MustParsePrefix("fd00:db8::1/128")
+	for _, c := range []struct {
+		protocol uint8
+		dst      netip.Prefix
+		ignored  bool
+	}{
+		{unix.RTPROT_KERNEL, host6, true},
+		{unix.RTPROT_KERNEL, netip.MustParsePrefix("fe80::/64"), true},
+		{zedhubRouteProtocol, host6, false},
+		{unix.RTPROT_STATIC, host6, false},
+		{unix.RTPROT_KERNEL, netip.MustParsePrefix("fd00:db8::/64"), false},
+		{unix.RTPROT_KERNEL, netip.MustParsePrefix("100.64.0.1/32"), false},
+		{unix.RTPROT_KERNEL, netip.MustParsePrefix("::/0"), false},
+	} {
+		if got := isKernelAddressRoute(c.protocol, c.dst); got != c.ignored {
+			t.Fatalf("isKernelAddressRoute(%d, %v) = %v, want %v", c.protocol, c.dst, got, c.ignored)
+		}
+	}
 }

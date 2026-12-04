@@ -4,6 +4,7 @@ package wg
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -20,6 +21,10 @@ const (
 	zedhubRouteProtocol uint8 = 99
 
 	netlinkIOTimeout = 5 * time.Second
+	// P1-09 caps the whole response at the existing datagram buffer ceiling,
+	// rather than permitting one allocation of that size per multipart read.
+	netlinkMaxBytes    = 64 << 10
+	netlinkMaxMessages = netlinkMaxBytes / unix.SizeofNlMsghdr
 )
 
 type linkInfo struct {
@@ -31,12 +36,14 @@ type linkInfo struct {
 }
 
 type netlinkClient struct {
-	fd  int
-	seq atomic.Uint32
+	fd        int
+	seq       atomic.Uint32
+	ctx       context.Context
+	uncertain bool
 }
 
 func openNetlinkClient() (*netlinkClient, error) {
-	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
+	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.NETLINK_ROUTE)
 	if err != nil {
 		return nil, fmt.Errorf("netlink socket: %w", err)
 	}
@@ -108,24 +115,113 @@ type parsedNLMsg struct {
 	data []byte
 }
 
-func (c *netlinkClient) roundTrip(msgType, flags uint16, body []byte) ([]parsedNLMsg, error) {
+func (c *netlinkClient) roundTrip(msgType, flags uint16, body []byte) (result []parsedNLMsg, resultErr error) {
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, netlinkIOTimeout)
+	defer cancel()
 	seq := c.seq.Add(1)
 	req := buildNetlinkMsg(msgType, flags, seq, body)
-	if err := unix.Sendto(c.fd, req, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
-		return nil, fmt.Errorf("netlink send: %w", err)
-	}
-
-	var out []parsedNLMsg
-	buf := make([]byte, 64<<10)
-	isDump := flags&unix.NLM_F_DUMP != 0
-
 	for {
-		n, _, err := unix.Recvfrom(c.fd, buf, 0)
+		if err := waitNetlink(ctx, c.fd, unix.POLLOUT); err != nil {
+			return nil, err
+		}
+		err := unix.Sendto(c.fd, req, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK})
+		if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("netlink send: %w", err)
+		}
+		break
+	}
+	defer func() {
+		var errno unix.Errno
+		if resultErr != nil && !errors.As(resultErr, &errno) && msgType != unix.RTM_GETLINK && msgType != unix.RTM_GETADDR && msgType != unix.RTM_GETROUTE {
+			// P1-09: after sending, a failed receive cannot establish the
+			// mutation outcome. Require isolation before another apply.
+			c.uncertain = true
+			resultErr = errors.Join(ErrOutcomeUnknown, resultErr)
+		}
+	}()
+	return readNetlinkDump(ctx, seq, flags&unix.NLM_F_DUMP != 0, func(buf []byte) (int, error) {
+		for {
+			if err := waitNetlink(ctx, c.fd, unix.POLLIN); err != nil {
+				return 0, err
+			}
+			n, _, flags, from, err := unix.Recvmsg(c.fd, buf, nil, 0)
+			if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
+				continue
+			}
+			if err != nil {
+				return 0, fmt.Errorf("netlink recv: %w", err)
+			}
+			sender, ok := from.(*unix.SockaddrNetlink)
+			if !ok || sender.Pid != 0 || flags&unix.MSG_TRUNC != 0 {
+				return 0, errors.New("netlink: invalid or truncated datagram")
+			}
+			return n, nil
+		}
+	})
+}
+
+func waitNetlink(ctx context.Context, fd int, events int16) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// P1-09 uses the existing link-wait polling granularity to observe
+		// cancellation without a detached syscall goroutine or fd-close race.
+		fds := []unix.PollFd{{Fd: int32(fd), Events: events}} // #nosec G115 -- fd comes from unix.Socket
+		_, err := unix.Poll(fds, 20)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if fds[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+			return errors.New("netlink: socket unavailable")
+		}
+		if fds[0].Revents&events != 0 {
+			return ctx.Err()
+		}
+	}
+}
+
+func readNetlinkDump(ctx context.Context, seq uint32, isDump bool, receive func([]byte) (int, error)) ([]parsedNLMsg, error) {
+	var out []parsedNLMsg
+	buf := make([]byte, netlinkMaxBytes)
+	bytesRead, messages := 0, 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		n, err := receive(buf)
 		if err != nil {
 			if errors.Is(err, unix.EINTR) {
 				continue
 			}
 			return nil, fmt.Errorf("netlink recv: %w", err)
+		}
+		if n <= 0 || n > len(buf) || n > netlinkMaxBytes-bytesRead {
+			return nil, errors.New("netlink: response byte limit exceeded")
+		}
+		bytesRead += n
+		// Count all headers, including unrelated sequences and terminators,
+		// so they cannot bypass resource accounting (P1-09, AB-04).
+		for offset := 0; offset+unix.SizeofNlMsghdr <= n; {
+			messages++
+			if messages > netlinkMaxMessages {
+				return nil, errors.New("netlink: response message limit exceeded")
+			}
+			size := int(binary.NativeEndian.Uint32(buf[offset : offset+4]))
+			if size < unix.SizeofNlMsghdr || size > n-offset {
+				break
+			}
+			offset += nlAlign(size)
 		}
 		msgs, done, err := parseNetlinkPackets(buf[:n], seq)
 		if err != nil {
@@ -139,6 +235,9 @@ func (c *netlinkClient) roundTrip(msgType, flags uint16, body []byte) ([]parsedN
 }
 
 func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, error) {
+	if len(raw) > netlinkMaxBytes {
+		return nil, false, errors.New("netlink: datagram byte limit exceeded")
+	}
 	var out []parsedNLMsg
 	offset := 0
 	for offset+unix.SizeofNlMsghdr <= len(raw) {
@@ -202,6 +301,9 @@ type parsedAttr struct {
 }
 
 func parseAttrs(raw []byte) ([]parsedAttr, error) {
+	if len(raw) > netlinkMaxBytes {
+		return nil, errors.New("netlink: attribute byte limit exceeded")
+	}
 	var attrs []parsedAttr
 	offset := 0
 	for offset+4 <= len(raw) {
@@ -528,13 +630,24 @@ func (c *netlinkClient) listRoutes(ifindex int32) ([]netip.Prefix, error) {
 		if !dstAddr.IsValid() {
 			continue
 		}
-		// Ignore kernel-installed IPv6 link-local fe80::/64 route.
-		if rtm.Protocol == unix.RTPROT_KERNEL && dstAddr.IsLinkLocalUnicast() {
+		dst := netip.PrefixFrom(dstAddr, int(rtm.Dst_len))
+		if isKernelAddressRoute(rtm.Protocol, dst) {
 			continue
 		}
-		out = append(out, netip.PrefixFrom(dstAddr, int(rtm.Dst_len)))
+		out = append(out, dst)
 	}
 	return out, nil
+}
+
+// isKernelAddressRoute reports routes the kernel derives from interface addresses:
+// IPv6 link-local, and the host route of an assigned IPv6 address. Addresses are
+// verified exactly on their own, so these are not peer routes (ADR-094, hard rule 6).
+func isKernelAddressRoute(protocol uint8, dst netip.Prefix) bool {
+	if protocol != unix.RTPROT_KERNEL {
+		return false
+	}
+	addr := dst.Addr()
+	return addr.IsLinkLocalUnicast() || (addr.Is6() && dst.Bits() == 128)
 }
 
 func (c *netlinkClient) addRoute(ifindex int32, dst netip.Prefix) error {

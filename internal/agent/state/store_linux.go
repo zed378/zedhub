@@ -31,6 +31,36 @@ type FileStore struct {
 	bootPath string
 	hmacKey  HMACKey
 	hasKey   bool
+	ops      *fileOperations
+}
+
+// fileOperations permits per-store persistence fault injection without global
+// syscall replacement or changes to the exported ADR-089 storage API.
+type fileOperations struct {
+	write     func(*os.File, []byte) (int, error)
+	syncFile  func(*os.File) error
+	closeFile func(*os.File) error
+	rename    func(int, string, string, uint) error
+	syncDir   func(int) error
+}
+
+func defaultFileOperations() fileOperations {
+	return fileOperations{
+		write:     (*os.File).Write,
+		syncFile:  (*os.File).Sync,
+		closeFile: (*os.File).Close,
+		rename: func(fd int, from, to string, flags uint) error {
+			return unix.Renameat2(fd, from, fd, to, flags)
+		},
+		syncDir: syscall.Fsync,
+	}
+}
+
+func (s *FileStore) fileOperations() fileOperations {
+	if s.ops != nil {
+		return *s.ops
+	}
+	return defaultFileOperations()
 }
 
 // OpenFileStore validates or creates the owner-only 0700 state directory and
@@ -109,7 +139,7 @@ func (s *FileStore) Load(expected ExpectedBinding, enrolled bool) (rec *Record, 
 		if !ok {
 			return nil, false, ErrKeyCorruptOrMissing
 		}
-		wErr := writeAtomicAt(dirFD, hmacKeyFile, rawKey[:], true)
+		wErr := s.writeAtomicAt(dirFD, hmacKeyFile, rawKey[:], true)
 		clear(rawKey[:])
 		if wErr != nil {
 			return nil, false, wErr
@@ -177,7 +207,7 @@ func (s *FileStore) Save(rec Record) (resultErr error) {
 			if !ok {
 				return ErrKeyCorruptOrMissing
 			}
-			wErr := writeAtomicAt(dirFD, hmacKeyFile, rawKey[:], true)
+			wErr := s.writeAtomicAt(dirFD, hmacKeyFile, rawKey[:], true)
 			clear(rawKey[:])
 			if wErr != nil {
 				return wErr
@@ -209,7 +239,7 @@ func (s *FileStore) Save(rec Record) (resultErr error) {
 	if err != nil {
 		return err
 	}
-	return writeAtomicAt(dirFD, installStateFile, encoded, false)
+	return s.writeAtomicAt(dirFD, installStateFile, encoded, false)
 }
 
 // Invalidate removes any persisted state record and rotates the local HMAC key
@@ -234,7 +264,7 @@ func (s *FileStore) Invalidate() (resultErr error) {
 	if err := unlinkIfOwnedRegular(dirFD, installStateFile); err != nil {
 		return err
 	}
-	if err := syscall.Fsync(dirFD); err != nil {
+	if err := s.fileOperations().syncDir(dirFD); err != nil {
 		return errors.New("state storage: directory sync failed")
 	}
 
@@ -247,7 +277,7 @@ func (s *FileStore) Invalidate() (resultErr error) {
 	if !ok {
 		return ErrKeyCorruptOrMissing
 	}
-	wErr := writeAtomicAt(dirFD, hmacKeyFile, rawKey[:], false)
+	wErr := s.writeAtomicAt(dirFD, hmacKeyFile, rawKey[:], false)
 	clear(rawKey[:])
 	if wErr != nil {
 		return wErr
@@ -358,7 +388,8 @@ func unlinkIfOwnedRegular(dirFD int, name string) error {
 	return nil
 }
 
-func writeAtomicAt(dirFD int, target string, data []byte, noReplace bool) error {
+func (s *FileStore) writeAtomicAt(dirFD int, target string, data []byte, noReplace bool) error {
+	ops := s.fileOperations()
 	if len(data) == 0 || len(data) > MaxRecordBytes {
 		return errors.New("state storage: invalid record size")
 	}
@@ -398,15 +429,15 @@ func writeAtomicAt(dirFD int, target string, data []byte, noReplace bool) error 
 		return errors.New("state storage: temp file metadata invalid")
 	}
 	file := os.NewFile(uintptr(fd), "")
-	if n, err := file.Write(data); err != nil || n != len(data) {
+	if n, err := ops.write(file, data); err != nil || n != len(data) {
 		_ = file.Close()
 		return errors.New("state storage: write failed")
 	}
-	if err := file.Sync(); err != nil {
+	if err := ops.syncFile(file); err != nil {
 		_ = file.Close()
 		return errors.New("state storage: file sync failed")
 	}
-	if err := file.Close(); err != nil {
+	if err := ops.closeFile(file); err != nil {
 		return errors.New("state storage: close failed")
 	}
 
@@ -414,12 +445,12 @@ func writeAtomicAt(dirFD int, target string, data []byte, noReplace bool) error 
 	if noReplace {
 		flags = unix.RENAME_NOREPLACE
 	}
-	if err := unix.Renameat2(dirFD, tempName, dirFD, target, flags); err != nil {
+	if err := ops.rename(dirFD, tempName, target, flags); err != nil {
 		return errors.New("state storage: atomic rename failed")
 	}
 	removeTemp = false
 
-	if err := syscall.Fsync(dirFD); err != nil {
+	if err := ops.syncDir(dirFD); err != nil {
 		return errors.New("state storage: directory sync failed")
 	}
 	stored, exists, err := readProtectedFileAt(dirFD, target, MaxRecordBytes)

@@ -79,6 +79,37 @@ func TestKeyDeadlineDoesNotOverflow(t *testing.T) {
 	}
 }
 
+func TestAB13_SnapshotKeyCutoffUsesControllerIssueTime(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		expiry int64
+		want   time.Duration
+	}{
+		{name: "peer-near-expiry", expiry: 1400, want: 100 * time.Second},
+		{name: "peer-already-at-cutoff", expiry: 1300, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, local := candidate()
+			v.Peers[0].NodeKeyExpiresUnixS = tc.expiry
+			validated, err := ValidateView(v, local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Unix(500, 0)
+			deadline, ok := ComputeSnapshotDeadline(validated, now, 500)
+			if tc.want == 0 {
+				if ok {
+					t.Fatal("slow wall clock revived key at controller cutoff")
+				}
+				return
+			}
+			if !ok || deadline.Sub(now) != tc.want {
+				t.Fatalf("remaining authority = %v (valid=%v), want %v", deadline.Sub(now), ok, tc.want)
+			}
+		})
+	}
+}
+
 func FuzzAdmissionPrefixes(f *testing.F) {
 	for _, s := range []string{"100.64.0.2/32", "fd00::2/128", "0.0.0.0/0", "", "::ffff:192.0.2.1/128"} {
 		f.Add(s)

@@ -497,8 +497,14 @@ func ComputeSnapshotDeadline(v *ValidatedView, receivedAtMono time.Time, wallNow
 	leaseWindow := boundedRemaining(v.View.LeaseExpiresUnixS, v.View.LeaseIssuedUnixS)
 	wallLeaseRem := boundedRemaining(v.View.LeaseExpiresUnixS, wallNowUnix)
 	wallKeyRem := keyRemaining(v.EarliestKeyExpiryUnixS, wallNowUnix)
+	// ADR-045 / AB-13: a slow local clock must not grant more authority than
+	// remained at the controller's authenticated snapshot issue time.
+	issuedKeyRem := keyRemaining(v.EarliestKeyExpiryUnixS, v.View.LeaseIssuedUnixS)
 
 	ttl := leaseWindow
+	if issuedKeyRem < ttl {
+		ttl = issuedKeyRem
+	}
 	if wallLeaseRem < ttl {
 		ttl = wallLeaseRem
 	}

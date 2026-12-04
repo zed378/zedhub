@@ -28,21 +28,118 @@ import (
 // Manager manages a Linux kernel or userspace wireguard-go device, plus its
 // netlink addresses and narrow host routes.
 type Manager struct {
-	mu      sync.Mutex
+	mu      operationMutex
 	ifname  string
 	backend Backend
 	port    int
 	owned   bool
 
 	nl       *netlinkClient
-	wgClient *wgctrl.Client
+	wgClient wgControl
+	ctx      context.Context
+	op       operation
 
 	// Userspace wireguard-go ownership (nil for BackendKernel).
-	tunDev   tun.Device
-	wgDev    *device.Device
-	uapiLn   net.Listener
-	uapiDone chan struct{}
-	uapiWG   sync.WaitGroup
+	tunDev     tun.Device
+	wgDev      *device.Device
+	uapiLn     net.Listener
+	uapiDone   chan struct{}
+	uapiWG     sync.WaitGroup
+	uapiConnMu sync.Mutex
+	uapiConns  map[net.Conn]struct{}
+}
+
+type wgControl interface {
+	Device(string) (*wgtypes.Device, error)
+	ConfigureDevice(string, wgtypes.Config) error
+	Close() error
+}
+
+func (m *Manager) beginLocked(ctx context.Context, recovery bool) error {
+	m.ctx = ctx
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !recovery && (m.op.uncertain || (m.nl != nil && m.nl.uncertain)) {
+		return ErrOutcomeUnknown
+	}
+	return nil
+}
+
+func (m *Manager) wgDeviceLocked() (*wgtypes.Device, error) {
+	ctx, cancel := context.WithTimeout(m.ctx, netlinkIOTimeout)
+	defer cancel()
+	wc, name := m.wgClient, m.ifname
+	var dev *wgtypes.Device
+	err := m.op.run(ctx, func() error {
+		var err error
+		dev, err = wc.Device(name)
+		if dev != nil {
+			// P1-09 readback never needs private material (AB-21).
+			clear(dev.PrivateKey[:])
+		}
+		return safeWGError(err)
+	})
+	if err != nil {
+		if errors.Is(err, ErrOutcomeUnknown) {
+			m.interruptWGLocked()
+		}
+		return nil, err
+	}
+	return dev, nil
+}
+
+func (m *Manager) wgConfigureLocked(cfg wgtypes.Config) error {
+	ctx, cancel := context.WithTimeout(m.ctx, netlinkIOTimeout)
+	defer cancel()
+	if !m.op.settled() {
+		return ErrOutcomeUnknown
+	}
+	// The worker may outlive cancellation. It owns its key copy so the
+	// caller can wipe its stack without racing wgctrl (P1-09, AB-21).
+	var key wgtypes.Key
+	if cfg.PrivateKey != nil {
+		key = *cfg.PrivateKey
+		cfg.PrivateKey = &key
+	}
+	wc, name := m.wgClient, m.ifname
+	err := m.op.run(ctx, func() error {
+		defer clear(key[:])
+		return safeWGError(wc.ConfigureDevice(name, cfg))
+	})
+	if errors.Is(err, ErrOutcomeUnknown) {
+		m.interruptWGLocked()
+	} else {
+		clear(key[:])
+	}
+	return err
+}
+
+func safeWGError(err error) error {
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var errno unix.Errno
+	if errors.As(err, &errno) {
+		return errno
+	}
+	// wgctrl's userspace parser may quote UAPI input, including key material.
+	// P1-09/AB-21 exposes only classified failures from this boundary.
+	return errors.New("wgctrl operation failed")
+}
+
+func (m *Manager) interruptWGLocked() {
+	// P1-09: close kernel netlink I/O, or the owned userspace connections.
+	// Keep the pending worker registered until it actually exits; neither
+	// closure nor a timeout proves that a mutation was rolled back.
+	if m.backend == BackendKernel && m.wgClient != nil {
+		_ = m.wgClient.Close()
+	}
+	m.uapiConnMu.Lock()
+	defer m.uapiConnMu.Unlock()
+	for c := range m.uapiConns {
+		_ = c.Close()
+	}
 }
 
 var _ Dataplane = (*Manager)(nil)
@@ -66,10 +163,15 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 }
 
 // Close releases internal netlink and wgctrl handles without deleting kernel
-// state unless Teardown was called.
+// state unless Teardown was called. A still-pending call is interrupted and
+// returns ErrOutcomeUnknown; retry Close after the worker exits (P1-09).
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.op.settled() {
+		m.interruptWGLocked()
+		return ErrOutcomeUnknown
+	}
 	var errs []error
 	if m.wgClient != nil {
 		if err := m.wgClient.Close(); err != nil {
@@ -94,6 +196,11 @@ func (m *Manager) ensureClientsLocked() error {
 		}
 		m.nl = nl
 	}
+	m.nl.ctx = m.ctx
+	if m.op.uncertain && m.op.settled() && m.wgClient != nil {
+		_ = m.wgClient.Close()
+		m.wgClient = nil
+	}
 	if m.wgClient == nil {
 		wc, err := wgctrl.New()
 		if err != nil {
@@ -106,8 +213,13 @@ func (m *Manager) ensureClientsLocked() error {
 
 // EnsureDevice verifies or creates the owned WireGuard interface before link-up.
 func (m *Manager) EnsureDevice(ctx context.Context, allowExistingOwned bool) error {
-	m.mu.Lock()
+	if err := m.mu.lock(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
+	if err := m.beginLocked(ctx, false); err != nil {
+		return err
+	}
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -205,6 +317,9 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 	m.wgDev = wgDev
 	m.uapiLn = uapiLn
 	m.uapiDone = done
+	m.uapiConnMu.Lock()
+	m.uapiConns = make(map[net.Conn]struct{})
+	m.uapiConnMu.Unlock()
 	cleanupTUN = false
 
 	m.uapiWG.Add(1)
@@ -215,15 +330,30 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 			if aErr != nil {
 				return
 			}
+			m.uapiConnMu.Lock()
+			m.uapiConns[c] = struct{}{}
+			m.uapiConnMu.Unlock()
 			m.uapiWG.Add(1)
 			go func(uc net.Conn) {
 				defer m.uapiWG.Done()
+				defer func() {
+					_ = uc.Close()
+					m.uapiConnMu.Lock()
+					delete(m.uapiConns, uc)
+					m.uapiConnMu.Unlock()
+				}()
+				// P1-09 bounds the server side too: wgctrl userspace Close
+				// cannot interrupt a client read, so every accepted exchange
+				// must terminate, including during manager shutdown.
+				if err := uc.SetDeadline(time.Now().Add(netlinkIOTimeout)); err != nil {
+					return
+				}
 				wgDev.IpcHandle(uc)
 			}(c)
 		}
 	}()
 
-	if _, err := m.wgClient.Device(m.ifname); err != nil {
+	if _, err := m.wgDeviceLocked(); err != nil {
 		m.stopUserspaceDeviceLocked()
 		return fmt.Errorf("verify userspace wgctrl access for %s: %w", m.ifname, err)
 	}
@@ -235,6 +365,7 @@ func (m *Manager) stopUserspaceDeviceLocked() {
 		_ = m.uapiLn.Close()
 		m.uapiLn = nil
 	}
+	m.interruptWGLocked()
 	if m.wgDev != nil {
 		m.wgDev.Close()
 		m.wgDev = nil
@@ -250,8 +381,13 @@ func (m *Manager) stopUserspaceDeviceLocked() {
 // Apply installs exact WireGuard keys/peers/AllowedIPs via wgctrl and exact
 // interface addresses and peer host routes via netlink (ADR-094).
 func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
-	m.mu.Lock()
+	if err := m.mu.lock(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
+	if err := m.beginLocked(ctx, false); err != nil {
+		return err
+	}
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -302,7 +438,7 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	}
 
 	listenPort := spec.ListenPort
-	if err := m.wgClient.ConfigureDevice(m.ifname, wgtypes.Config{
+	if err := m.wgConfigureLocked(wgtypes.Config{
 		PrivateKey:   &privKey,
 		ListenPort:   &listenPort,
 		ReplacePeers: true,
@@ -326,8 +462,13 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 // Verify reads back kernel/wgctrl device state, addresses, MTU, link flags,
 // and routes, rejecting any divergence from spec.
 func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
-	m.mu.Lock()
+	if err := m.mu.lock(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
+	if err := m.beginLocked(ctx, false); err != nil {
+		return err
+	}
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -350,7 +491,7 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 		return fmt.Errorf("%w: link %s flags/mtu mismatch (flags=%#x mtu=%d)", ErrVerificationMismatch, m.ifname, info.Flags, info.MTU)
 	}
 
-	dev, err := m.wgClient.Device(m.ifname)
+	dev, err := m.wgDeviceLocked()
 	if err != nil {
 		return fmt.Errorf("%w: wgctrl readback %s: %w", ErrVerificationMismatch, m.ifname, err)
 	}
@@ -385,8 +526,13 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 // Isolate brings the owned link down, clears WireGuard peers, and removes
 // owned routes and addresses (ADR-055 detach on filter failure).
 func (m *Manager) Isolate(ctx context.Context) error {
-	m.mu.Lock()
+	if err := m.mu.lock(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
+	if err := m.beginLocked(ctx, true); err != nil {
+		return err
+	}
 	if err := m.requireOwnership(); err != nil {
 		return err
 	}
@@ -396,6 +542,11 @@ func (m *Manager) Isolate(ctx context.Context) error {
 	}
 	info, err := m.nl.getLinkByName(m.ifname)
 	if errors.Is(err, os.ErrNotExist) {
+		if !m.op.settled() {
+			return ErrOutcomeUnknown
+		}
+		m.op.uncertain = false
+		m.nl.uncertain = false
 		return nil
 	}
 	if err != nil {
@@ -404,15 +555,21 @@ func (m *Manager) Isolate(ctx context.Context) error {
 	if err := m.isolateLinkLocked(info); err != nil {
 		return err
 	}
-	_ = ctx
+	m.op.uncertain = false
+	m.nl.uncertain = false
 	return nil
 }
 
 // Teardown isolates the owned interface and deletes the owned link, proving
 // the link and routes are absent before returning (ADR-055/057).
 func (m *Manager) Teardown(ctx context.Context) error {
-	m.mu.Lock()
+	if err := m.mu.lock(ctx); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
+	if err := m.beginLocked(ctx, true); err != nil {
+		return err
+	}
 	if err := m.requireOwnership(); err != nil {
 		return err
 	}
@@ -447,6 +604,8 @@ func (m *Manager) Teardown(ctx context.Context) error {
 		return err
 	}
 	m.owned = false
+	m.op.uncertain = false
+	m.nl.uncertain = false
 	return nil
 }
 
@@ -456,7 +615,7 @@ func (m *Manager) isolateLinkLocked(info linkInfo) error {
 		errs = append(errs, fmt.Errorf("link down: %w", err))
 	}
 	if m.wgClient != nil {
-		if err := m.wgClient.ConfigureDevice(m.ifname, wgtypes.Config{ReplacePeers: true}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := m.wgConfigureLocked(wgtypes.Config{ReplacePeers: true}); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("clear peers: %w", err))
 		}
 	}
@@ -490,7 +649,9 @@ func (m *Manager) isolateLinkLocked(info linkInfo) error {
 		if routes, rErr := m.nl.listRoutes(checkInfo.Index); rErr != nil || len(routes) != 0 {
 			errs = append(errs, errors.New("owned routes remained after isolation"))
 		}
-		if dev, wErr := m.wgClient.Device(m.ifname); wErr == nil && len(dev.Peers) != 0 {
+		if dev, wErr := m.wgDeviceLocked(); wErr != nil && !errors.Is(wErr, os.ErrNotExist) {
+			errs = append(errs, errors.New("wireguard isolation readback failed"))
+		} else if wErr == nil && len(dev.Peers) != 0 {
 			errs = append(errs, errors.New("wireguard peers remained after isolation"))
 		}
 	}

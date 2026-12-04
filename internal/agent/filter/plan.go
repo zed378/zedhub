@@ -19,6 +19,9 @@ const (
 	// DefaultTransactionTimeout is the initial nft subprocess deadline (ADR-055).
 	DefaultTransactionTimeout = 5 * time.Second
 
+	// MaxGateTimeout is the ADR-045 24-hour offline lease ceiling for gate_open.
+	MaxGateTimeout = 24 * time.Hour
+
 	// LiveSetMaxEntriesPerFamily is the ADR-056 live4/live6 ceiling (initial value).
 	LiveSetMaxEntriesPerFamily = 2048
 
@@ -300,6 +303,9 @@ func RenderOpenGate(tableName, ifname string, ttl time.Duration) (string, error)
 	if ttl < time.Millisecond {
 		return "", fmt.Errorf("%w: non-positive gate timeout", ErrTransactionFailed)
 	}
+	if ttl > MaxGateTimeout {
+		return "", fmt.Errorf("%w: gate timeout exceeds 24h ceiling", ErrTransactionFailed)
+	}
 	var timeoutLiteral string
 	if ttl >= time.Second && ttl%time.Second == 0 {
 		timeoutLiteral = fmt.Sprintf("%ds", int64(ttl/time.Second))
@@ -320,15 +326,24 @@ func RenderDeleteTable(tableName string) (string, error) {
 	return fmt.Sprintf("delete table inet %s\n", tableName), nil
 }
 
+func validFilterAddr(a netip.Addr, wantV4 bool) bool {
+	return a.IsValid() && !a.Is4In6() && a.Zone() == "" && !a.IsUnspecified() && !a.IsMulticast() && a.Is4() == wantV4
+}
+
 func writeAddrElements(b *strings.Builder, tableName, setName string, addrs []netip.Addr, wantV4 bool) error {
 	if len(addrs) == 0 {
 		return nil
 	}
+	seen := make(map[netip.Addr]struct{}, len(addrs))
 	fmt.Fprintf(b, "add element inet %s %s { ", tableName, setName)
 	for i, a := range addrs {
-		if !a.IsValid() || a.Is4In6() || a.Is4() != wantV4 {
+		if !validFilterAddr(a, wantV4) {
 			return fmt.Errorf("%w: invalid address in %s", ErrTransactionFailed, setName)
 		}
+		if _, dup := seen[a]; dup {
+			return fmt.Errorf("%w: duplicate address in %s", ErrTransactionFailed, setName)
+		}
+		seen[a] = struct{}{}
 		if i > 0 {
 			b.WriteString(", ")
 		}
@@ -342,11 +357,16 @@ func writePair4Elements(b *strings.Builder, tableName, setName string, pairs []a
 	if len(pairs) == 0 {
 		return nil
 	}
+	seen := make(map[admission.AddressPair4]struct{}, len(pairs))
 	fmt.Fprintf(b, "add element inet %s %s { ", tableName, setName)
 	for i, p := range pairs {
-		if !p.Src.IsValid() || !p.Src.Is4() || !p.Dst.IsValid() || !p.Dst.Is4() {
+		if !validFilterAddr(p.Src, true) || !validFilterAddr(p.Dst, true) || p.Src == p.Dst {
 			return fmt.Errorf("%w: invalid IPv4 pair in %s", ErrTransactionFailed, setName)
 		}
+		if _, dup := seen[p]; dup {
+			return fmt.Errorf("%w: duplicate IPv4 pair in %s", ErrTransactionFailed, setName)
+		}
+		seen[p] = struct{}{}
 		if i > 0 {
 			b.WriteString(", ")
 		}
@@ -360,11 +380,16 @@ func writePair6Elements(b *strings.Builder, tableName, setName string, pairs []a
 	if len(pairs) == 0 {
 		return nil
 	}
+	seen := make(map[admission.AddressPair6]struct{}, len(pairs))
 	fmt.Fprintf(b, "add element inet %s %s { ", tableName, setName)
 	for i, p := range pairs {
-		if !p.Src.IsValid() || !p.Src.Is6() || p.Src.Is4In6() || !p.Dst.IsValid() || !p.Dst.Is6() || p.Dst.Is4In6() {
+		if !validFilterAddr(p.Src, false) || !validFilterAddr(p.Dst, false) || p.Src == p.Dst {
 			return fmt.Errorf("%w: invalid IPv6 pair in %s", ErrTransactionFailed, setName)
 		}
+		if _, dup := seen[p]; dup {
+			return fmt.Errorf("%w: duplicate IPv6 pair in %s", ErrTransactionFailed, setName)
+		}
+		seen[p] = struct{}{}
 		if i > 0 {
 			b.WriteString(", ")
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -212,11 +213,12 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
-		return err
-	}
+	// Reject an invalid lifetime before any nft process runs (ADR-045, AB-10).
 	script, err := RenderOpenGate(m.table, m.ifname, ttl)
 	if err != nil {
+		return err
+	}
+	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
 		return err
 	}
 	if err := m.applyLocked(ctx, script); err != nil {
@@ -346,6 +348,8 @@ func (m *nftManager) runNFT(parentCtx context.Context, stdin io.Reader, args ...
 
 	// #nosec G204 -- binary defaults to "nft" and args are fixed flags + validated identifier.
 	cmd := exec.CommandContext(ctx, m.nftBin, args...)
+	// Force C locale so table-not-found stderr detection is independent of host locale.
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 	// ADR-055: inherited output pipes must not keep reaping blocked indefinitely.
 	cmd.WaitDelay = m.timeout
 	cmd.Stdin = stdin

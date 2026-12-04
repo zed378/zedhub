@@ -79,6 +79,25 @@ func TestParseNetlinkPacketsRejectsTrailingBytes(t *testing.T) {
 	}
 }
 
+func TestParseNetlinkPacketsRejectsUnsignedLengthOverflow(t *testing.T) {
+	packet := make([]byte, unix.SizeofNlMsghdr)
+	binary.NativeEndian.PutUint32(packet[:4], ^uint32(0))
+	if _, _, err := parseNetlinkPackets(packet, 9); err == nil {
+		t.Fatal("parseNetlinkPackets accepted a message length larger than its datagram")
+	}
+}
+
+func TestNetlinkMessageLengthChecksBeforeIntConversion(t *testing.T) {
+	for _, length := range []uint32{0x80000000, ^uint32(0)} {
+		if got, ok := checkedNetlinkLength(length, netlinkMaxBytes); ok {
+			t.Errorf("checkedNetlinkLength(%d) = %d, true; want rejected", length, got)
+		}
+	}
+	if got, ok := checkedNetlinkLength(unix.SizeofNlMsghdr, netlinkMaxBytes); !ok || got != unix.SizeofNlMsghdr {
+		t.Errorf("checkedNetlinkLength(header size) = %d, %t; want %d, true", got, ok, unix.SizeofNlMsghdr)
+	}
+}
+
 func TestManagerRefusesUnownedOperations(t *testing.T) {
 	m := &Manager{}
 	if err := m.requireOwnership(); !errors.Is(err, ErrOwnershipCollision) {

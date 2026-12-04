@@ -54,6 +54,10 @@ var (
 	ErrTransactionUnknownOutcome = errors.New("filter: nftables transaction outcome unknown")
 	// ErrReadbackMismatch reports kernel nftables state diverging from the verified plan.
 	ErrReadbackMismatch = errors.New("filter: nftables readback verification mismatch")
+	// ErrUnsupportedNFTVersion reports that only nftables 1.1.6 is supported in Phase 1 (ADR-100).
+	ErrUnsupportedNFTVersion = errors.New("filter: unsupported nftables version; require 1.1.6")
+	// ErrNFTVersionProbeFailed reports a sanitized failure to read the nftables version.
+	ErrNFTVersionProbeFailed = errors.New("filter: nftables version probe failed")
 )
 
 // ValidateTableName ensures the table name is a safe nftables identifier.

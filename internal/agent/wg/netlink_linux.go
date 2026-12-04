@@ -77,6 +77,13 @@ func nlAlign(n int) int {
 	return (n + 3) &^ 3
 }
 
+func checkedNetlinkLength(length uint32, remaining int) (int, bool) {
+	if remaining < 0 || length < uint32(unix.SizeofNlMsghdr) || uint64(length) > uint64(remaining) {
+		return 0, false
+	}
+	return int(length), true // #nosec G115 -- length is bounded by non-negative int remaining
+}
+
 func appendAttr(buf []byte, typ uint16, val []byte) []byte {
 	rawLen := 4 + len(val)
 	aligned := nlAlign(rawLen)
@@ -217,8 +224,8 @@ func readNetlinkDump(ctx context.Context, seq uint32, isDump bool, receive func(
 			if messages > netlinkMaxMessages {
 				return nil, errors.New("netlink: response message limit exceeded")
 			}
-			size := int(binary.NativeEndian.Uint32(buf[offset : offset+4]))
-			if size < unix.SizeofNlMsghdr || size > n-offset {
+			size, ok := checkedNetlinkLength(binary.NativeEndian.Uint32(buf[offset:offset+4]), n-offset)
+			if !ok {
 				break
 			}
 			offset += nlAlign(size)
@@ -248,11 +255,12 @@ func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, e
 			Seq:   binary.NativeEndian.Uint32(raw[offset+8 : offset+12]),
 			Pid:   binary.NativeEndian.Uint32(raw[offset+12 : offset+16]),
 		}
-		if hdr.Len < unix.SizeofNlMsghdr || int(hdr.Len) > len(raw)-offset {
+		messageLen, ok := checkedNetlinkLength(hdr.Len, len(raw)-offset)
+		if !ok {
 			return nil, false, errors.New("netlink: truncated message header")
 		}
-		payload := raw[offset+unix.SizeofNlMsghdr : offset+int(hdr.Len)]
-		alignedLen := nlAlign(int(hdr.Len))
+		payload := raw[offset+unix.SizeofNlMsghdr : offset+messageLen]
+		alignedLen := nlAlign(messageLen)
 		if alignedLen > len(raw)-offset {
 			return nil, false, errors.New("netlink: truncated message alignment")
 		}

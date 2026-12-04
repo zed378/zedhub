@@ -34,6 +34,16 @@ func nftHelper(dir string) int {
 	if _, err = fmt.Fprintln(log, strings.Join(os.Args[1:], " ")); err != nil {
 		return 2
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		version, readErr := os.ReadFile(filepath.Join(dir, "version"))
+		if errors.Is(readErr, os.ErrNotExist) {
+			version = []byte("nftables v1.1.6 (test)\n")
+		} else if readErr != nil {
+			return 2
+		}
+		_, _ = os.Stdout.Write(version)
+		return 0
+	}
 	switch string(mode) {
 	case "sleep":
 		time.Sleep(time.Minute)
@@ -124,6 +134,32 @@ func nftHelper(dir string) int {
 		return 2
 	}
 	return 0
+}
+
+func TestAB10_ManagerRejectsUnsupportedNFTVersionBeforeMutation(t *testing.T) {
+	m, dir := testNFTManager(t, "")
+	const reportedVersion = "nftables v1.2.0 private-diagnostic-canary\n"
+	if err := os.WriteFile(filepath.Join(dir, "version"), []byte(reportedVersion), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := m.EnsureClosedTable(context.Background(), false)
+	if err == nil || !strings.Contains(err.Error(), "unsupported nftables version") {
+		t.Fatalf("unsupported version error = %v", err)
+	}
+	if strings.Contains(err.Error(), "private-diagnostic-canary") {
+		t.Fatal("version diagnostic included raw command output")
+	}
+	calls := helperCalls(t, dir)
+	if !strings.Contains(calls, "--version") {
+		t.Fatalf("version was not checked: %q", calls)
+	}
+	if strings.Contains(calls, "-f -") {
+		t.Fatalf("ruleset write attempted after version refusal: %q", calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state created after version refusal: %v", err)
+	}
 }
 
 func testNFTManager(t *testing.T, fixture string) (*nftManager, string) {

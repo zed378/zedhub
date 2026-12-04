@@ -17,13 +17,14 @@ import (
 
 // nftManager executes atomic nft -f transactions and nft -j readback checks.
 type nftManager struct {
-	mu      sync.Mutex
-	table   string
-	ifname  string
-	timeout time.Duration
-	nftBin  string
-	owned   bool
-	unknown bool
+	mu             sync.Mutex
+	table          string
+	ifname         string
+	timeout        time.Duration
+	nftBin         string
+	versionChecked bool
+	owned          bool
+	unknown        bool
 }
 
 var _ Manager = (*nftManager)(nil)
@@ -69,6 +70,9 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 
 	if m.unknown {
 		return ErrTransactionUnknownOutcome
+	}
+	if err := m.checkNFTVersionLocked(ctx); err != nil {
+		return err
 	}
 	_, exists, err := m.readbackLocked(ctx)
 	if err != nil {
@@ -309,8 +313,29 @@ func (m *nftManager) requireOwnedLocked(ctx context.Context, closed bool) (*Tabl
 }
 
 func (m *nftManager) applyLocked(ctx context.Context, script string) error {
+	if err := m.checkNFTVersionLocked(ctx); err != nil {
+		return err
+	}
 	_, _, err := m.runNFT(ctx, strings.NewReader(script), "-f", "-")
 	return err
+}
+
+func (m *nftManager) checkNFTVersionLocked(ctx context.Context) error {
+	if m.versionChecked {
+		return nil
+	}
+	output, _, err := m.runNFT(ctx, nil, "--version")
+	if err != nil {
+		if errors.Is(err, ErrTransactionUnknownOutcome) {
+			return fmt.Errorf("%w: %w", ErrNFTVersionProbeFailed, ErrTransactionUnknownOutcome)
+		}
+		return ErrNFTVersionProbeFailed
+	}
+	if err := parseNFTVersion(output); err != nil {
+		return err
+	}
+	m.versionChecked = true
+	return nil
 }
 
 func (m *nftManager) readbackLocked(ctx context.Context) (*TableSnapshot, bool, error) {

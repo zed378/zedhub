@@ -251,6 +251,12 @@ func (r *Receiver) handleSnapshotLocked(
 	envDigest [32]byte,
 	expectedNodeID string,
 ) error {
+	// A fresh snapshot may reset sequencing only when the controller starts a
+	// new history epoch; within one epoch, accepting an older sequence rolls the
+	// installed view back (ADR-030, AB-10).
+	if r.hasInstalled && env.GetHistoryEpoch() == r.installedEpoch && env.GetSeq() < r.installedSeq {
+		return fmt.Errorf("%w: snapshot sequence regressed", ErrSequenceDivergence)
+	}
 	if !bytes.Equal(snap.GetSelf().GetNodePublicKey(), r.selfNodePubKey[:]) {
 		return ErrIdentityMismatch
 	}

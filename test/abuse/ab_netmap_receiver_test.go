@@ -1,0 +1,200 @@
+package abuse
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+type receiverRecordingApplier struct {
+	views  []agentnetmap.CandidateView
+	errors []error
+}
+
+func (a *receiverRecordingApplier) ApplyView(_ context.Context, view agentnetmap.CandidateView) error {
+	a.views = append(a.views, view)
+	return nil
+}
+
+func (a *receiverRecordingApplier) OnIntegrityError(_ context.Context, err error) {
+	a.errors = append(a.errors, err)
+}
+
+func newABNetmapReceiver(t *testing.T, applier *receiverRecordingApplier, now time.Time) *agentnetmap.Receiver {
+	t.Helper()
+	env := netmapBoundFixture()
+	var selfKey [controlproto.WireGuardPublicKeySize]byte
+	for i := range selfKey {
+		selfKey[i] = 1
+	}
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{
+		NetworkID: env.GetNetworkId(), NodeID: env.GetRecipientNodeId(), SelfNodePubKey: selfKey,
+		InitialRevisionFloor: 1, Applier: applier, MonoNow: func() time.Time { return now },
+		WallNow: func() time.Time { return now.UTC() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receiver
+}
+
+func TestAB10_NetmapReceiver_RejectsOlderSnapshotWithinEpoch(t *testing.T) {
+	ctx := context.Background()
+	applier := &receiverRecordingApplier{}
+	receiver := newABNetmapReceiver(t, applier, time.Unix(1500, 0))
+	current := netmapBoundFixture()
+	current.HistoryEpoch, current.Seq, current.PolicyRevision = 8, 3, 2
+	if err := receiver.HandleNetmap(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := proto.Clone(current).(*controlv1.NetmapEnvelope)
+	stale.Seq = 2
+	stale.PolicyRevision = 3
+	if err := receiver.HandleNetmap(ctx, stale); !errors.Is(err, agentnetmap.ErrSequenceDivergence) {
+		t.Fatalf("stale snapshot error = %v, want ErrSequenceDivergence", err)
+	}
+	if len(applier.views) != 1 || receiver.Status().Seq != 3 {
+		t.Fatalf("stale snapshot changed installed state: views=%d status=%+v", len(applier.views), receiver.Status())
+	}
+}
+
+func TestAB12_NetmapReceiver_AppliesDeltaAndRejectsReplayAndGap(t *testing.T) {
+	ctx := context.Background()
+	applier := &receiverRecordingApplier{}
+	now := time.Unix(1500, 0)
+	receiver := newABNetmapReceiver(t, applier, now)
+	snapshot := netmapBoundFixture()
+	if err := receiver.HandleNetmap(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	peerID := snapshot.GetSnapshot().GetPeers()[0].GetNodeId()
+	delta := &controlv1.NetmapEnvelope{
+		ProtocolMajor: 1, NetworkId: snapshot.GetNetworkId(), RecipientNodeId: snapshot.GetRecipientNodeId(),
+		HistoryEpoch: 1, Seq: 2, BaseSeq: 1, PolicyRevision: 2,
+		Payload: &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{
+			RemovePeerIds: []string{peerID},
+			FilterUpdate:  &controlv1.InboundFilterUpdate{ReplaceAll: true},
+		}},
+	}
+	if err := receiver.HandleNetmap(ctx, delta); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(applier.views[1].EffectiveView.GetPeers()); got != 0 {
+		t.Fatalf("peer count after removal = %d, want 0", got)
+	}
+	if err := receiver.HandleNetmap(ctx, delta); err != nil {
+		t.Fatalf("exact replay should be a no-op: %v", err)
+	}
+	gap := proto.Clone(delta).(*controlv1.NetmapEnvelope)
+	gap.Seq, gap.BaseSeq = 4, 3
+	if err := receiver.HandleNetmap(ctx, gap); !errors.Is(err, agentnetmap.ErrSequenceDivergence) {
+		t.Fatalf("gap error = %v, want ErrSequenceDivergence", err)
+	}
+	if len(applier.views) != 2 {
+		t.Fatalf("ApplyView calls = %d, want 2", len(applier.views))
+	}
+}
+
+func TestAB13_NetmapReceiver_LeaseExpiryAndClockSkewFailClosed(t *testing.T) {
+	ctx := context.Background()
+	applier := &receiverRecordingApplier{}
+	now := time.Unix(1500, 0)
+	receiver := newABNetmapReceiver(t, applier, now)
+	expired := netmapBoundFixture()
+	expired.LeaseExpiresUnixS = 1400
+	if err := receiver.HandleNetmap(ctx, expired); !errors.Is(err, agentnetmap.ErrLeaseExpired) {
+		t.Fatalf("expired lease error = %v, want ErrLeaseExpired", err)
+	}
+	if len(applier.views) != 0 {
+		t.Fatalf("expired snapshot applied %d views", len(applier.views))
+	}
+
+	fastClock := time.Unix(1950, 0)
+	fastApplier := &receiverRecordingApplier{}
+	fastReceiver := newABNetmapReceiver(t, fastApplier, fastClock)
+	valid := netmapBoundFixture()
+	if err := fastReceiver.HandleNetmap(ctx, valid); err != nil {
+		t.Fatal(err)
+	}
+	if got := fastApplier.views[0].LeaseDuration; got != 50*time.Second {
+		t.Fatalf("fast-clock lease duration = %s, want 50s", got)
+	}
+}
+
+func TestAB10_AB12_NetmapReceiver_RevisionFloorAndDigestConflict(t *testing.T) {
+	ctx := context.Background()
+	applier := &receiverRecordingApplier{}
+	receiver := newABNetmapReceiver(t, applier, time.Unix(1500, 0))
+	snapshot := netmapBoundFixture()
+	snapshot.PolicyRevision = 2
+	if err := receiver.HandleNetmap(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+
+	downgrade := proto.Clone(snapshot).(*controlv1.NetmapEnvelope)
+	downgrade.Seq, downgrade.PolicyRevision = 2, 1
+	if err := receiver.HandleNetmap(ctx, downgrade); !errors.Is(err, agentnetmap.ErrPolicyRevisionConflict) {
+		t.Fatalf("revision downgrade error = %v, want ErrPolicyRevisionConflict", err)
+	}
+
+	conflict := proto.Clone(snapshot).(*controlv1.NetmapEnvelope)
+	conflict.Seq = 2
+	conflict.GetSnapshot().GetPeers()[0].MayInitiateEcho = true
+	if err := receiver.HandleNetmap(ctx, conflict); !errors.Is(err, agentnetmap.ErrPolicyRevisionConflict) {
+		t.Fatalf("same-revision digest conflict = %v, want ErrPolicyRevisionConflict", err)
+	}
+	if len(applier.views) != 1 || receiver.Status().Seq != 1 {
+		t.Fatalf("rejected revisions changed installed state: views=%d status=%+v", len(applier.views), receiver.Status())
+	}
+}
+
+func TestAB04_AB21_NetmapReceiver_RejectsUnknownContentWithoutEchoingInput(t *testing.T) {
+	applier := &receiverRecordingApplier{}
+	receiver := newABNetmapReceiver(t, applier, time.Unix(1500, 0))
+	unknown := netmapBoundFixture()
+	unknown.GetSnapshot().ProtoReflect().SetUnknown([]byte{0xa0, 0x06, 0x01})
+	if err := receiver.HandleNetmap(context.Background(), unknown); err == nil {
+		t.Fatal("accepted snapshot with unknown fields")
+	}
+	canary := "SECRET_CANARY_DO_NOT_ECHO"
+	malformed := netmapBoundFixture()
+	malformed.RecipientNodeId = canary
+	err := receiver.HandleNetmap(context.Background(), malformed)
+	if err == nil || strings.Contains(err.Error(), canary) {
+		t.Fatalf("malformed input error leaked input or was nil: %v", err)
+	}
+	oversized := netmapBoundFixture()
+	oversized.ProtoReflect().SetUnknown(make([]byte, controlproto.MaxControlMessageBytes+1))
+	if err := receiver.HandleNetmap(context.Background(), oversized); !errors.Is(err, controlproto.ErrMessageTooLarge) {
+		t.Fatalf("oversized envelope error = %v, want ErrMessageTooLarge", err)
+	}
+}
+
+func FuzzNetmapReceiverInput(f *testing.F) {
+	seed, err := proto.Marshal(netmapBoundFixture())
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(seed)
+	f.Add([]byte{0x5a, 0x00})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > controlproto.MaxControlMessageBytes {
+			t.Skip()
+		}
+		env, err := controlproto.DecodeNetmapEnvelope(raw)
+		if err != nil {
+			return
+		}
+		applier := &receiverRecordingApplier{}
+		receiver := newABNetmapReceiver(t, applier, time.Unix(1500, 0))
+		_ = receiver.HandleNetmap(context.Background(), env)
+	})
+}

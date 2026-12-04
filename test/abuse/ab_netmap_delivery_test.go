@@ -182,3 +182,133 @@ func TestAB10_Netmap_ConcurrentWALCommitCrossesSnapshotCutover(t *testing.T) {
 		t.Fatalf("cutover delta = %+v", env)
 	}
 }
+
+func TestAB05_Netmap_PollerDeliversLiveDeltaAndIsolatesUnrelatedView(t *testing.T) {
+	repo, networkID, h := openNetmapTestStore(t)
+	a := enrollNetmapTestNode(t, repo, h, networkID, "live-a", 2)
+	b := enrollNetmapTestNode(t, repo, h, networkID, "live-b", 3)
+	c := enrollNetmapTestNode(t, repo, h, networkID, "live-c", 4)
+	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 72})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _ := newNetmapIntegrationServer(t, h, hub)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	streamA := startNetmapStream(t, client, networkID, a, ctx)
+	streamC := startNetmapStream(t, client, networkID, c, ctx)
+	for _, stream := range []controlv1.ControlService_ConnectClient{streamA, streamC} {
+		snapshot, err := stream.Recv()
+		if err != nil || snapshot.GetNetmap().GetSeq() != 1 || len(snapshot.GetNetmap().GetSnapshot().GetPeers()) != 0 {
+			t.Fatalf("initial snapshot = %v, err=%v", snapshot, err)
+		}
+	}
+
+	createNetmapTestGrant(t, repo, networkID, a, b, h.clock.Now().Unix()+2)
+	if err := hub.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	delta, err := streamA.Recv()
+	if err != nil {
+		t.Fatalf("live delta receive: %v", err)
+	}
+	env := delta.GetNetmap()
+	if env.GetSeq() != 2 || env.GetBaseSeq() != 1 || len(env.GetDelta().GetUpsertPeers()) != 1 || env.GetDelta().GetUpsertPeers()[0].GetNodeId() != b.String() {
+		t.Fatalf("live delta = %+v", env)
+	}
+
+	// A grant unrelated to C must not create peer or revision traffic on C's stream.
+	noMessage := make(chan error, 1)
+	go func() {
+		_, recvErr := streamC.Recv()
+		noMessage <- recvErr
+	}()
+	select {
+	case recvErr := <-noMessage:
+		if recvErr == nil {
+			t.Fatal("unrelated grant produced netmap traffic for C")
+		}
+		t.Fatalf("unrelated grant ended C's stream: %v", recvErr)
+	case <-time.After(100 * time.Millisecond):
+		cancel()
+		t.Logf("stream ended after cancel: %v", <-noMessage)
+	}
+}
+
+func TestAB12_Netmap_GrantRevocationRemovesPeerOnLiveStream(t *testing.T) {
+	repo, networkID, h := openNetmapTestStore(t)
+	a := enrollNetmapTestNode(t, repo, h, networkID, "revoke-a", 2)
+	b := enrollNetmapTestNode(t, repo, h, networkID, "revoke-b", 3)
+	now := h.clock.Now().Unix()
+	createNetmapTestGrant(t, repo, networkID, a, b, now)
+	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 73})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _ := newNetmapIntegrationServer(t, h, hub)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream := startNetmapStream(t, client, networkID, a, ctx)
+	snapshot, err := stream.Recv()
+	if err != nil || len(snapshot.GetNetmap().GetSnapshot().GetPeers()) != 1 {
+		t.Fatalf("initial snapshot = %v, err=%v", snapshot, err)
+	}
+	if err := repo.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
+		NetworkID: networkID, SourceNodeID: a, DestNodeID: b, NowUnix: now + 1,
+		Audit: store.AuditInput{Actor: "test", Action: "grant.delete", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	update, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("revocation delta receive: %v", err)
+	}
+	if env := update.GetNetmap(); env.GetSeq() != 2 || env.GetBaseSeq() != 1 || len(env.GetDelta().GetRemovePeerIds()) != 1 || env.GetDelta().GetRemovePeerIds()[0] != b.String() {
+		t.Fatalf("revocation delta = %+v", update.GetNetmap())
+	}
+}
+
+func TestAB13_Netmap_DisabledNodeIsRemovedAndItsStreamEnds(t *testing.T) {
+	repo, networkID, h := openNetmapTestStore(t)
+	a := enrollNetmapTestNode(t, repo, h, networkID, "disable-a", 2)
+	b := enrollNetmapTestNode(t, repo, h, networkID, "disable-b", 3)
+	now := h.clock.Now().Unix()
+	createNetmapTestGrant(t, repo, networkID, a, b, now)
+	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 74})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _ := newNetmapIntegrationServer(t, h, hub)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	streamA := startNetmapStream(t, client, networkID, a, ctx)
+	streamB := startNetmapStream(t, client, networkID, b, ctx)
+	for _, stream := range []controlv1.ControlService_ConnectClient{streamA, streamB} {
+		snapshot, err := stream.Recv()
+		if err != nil || len(snapshot.GetNetmap().GetSnapshot().GetPeers()) != 1 {
+			t.Fatalf("initial snapshot = %v, err=%v", snapshot, err)
+		}
+	}
+	if _, err := repo.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+		NetworkID: networkID, NodeID: b, ToState: store.NodeStateDisabled, NowUnix: now + 1,
+		Audit: store.AuditInput{Actor: "test", Action: "node.disable", TargetType: "node", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	update, err := streamA.Recv()
+	if err != nil {
+		t.Fatalf("disabled peer delta receive: %v", err)
+	}
+	if env := update.GetNetmap(); env.GetSeq() != 2 || len(env.GetDelta().GetRemovePeerIds()) != 1 || env.GetDelta().GetRemovePeerIds()[0] != b.String() {
+		t.Fatalf("disabled peer delta = %+v", update.GetNetmap())
+	}
+	if _, err := streamB.Recv(); err == nil {
+		t.Fatal("disabled node stream remained open")
+	}
+}

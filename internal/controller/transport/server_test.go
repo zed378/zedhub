@@ -227,6 +227,50 @@ func TestSubscriberQueueBounds(t *testing.T) {
 	}
 }
 
+func TestAB05_SubscriberQueueOverflowIsolatedFromHealthyStream(t *testing.T) {
+	env := &controlv1.NetmapEnvelope{
+		ProtocolMajor:   1,
+		ProtocolMinor:   0,
+		NetworkId:       "11111111-1111-4111-8111-111111111111",
+		RecipientNodeId: "22222222-2222-4222-8222-222222222222",
+		HistoryEpoch:    1,
+		Seq:             1,
+		BaseSeq:         0,
+		PolicyRevision:  1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{
+			Self: &controlv1.SelfNode{
+				NodeId: "22222222-2222-4222-8222-222222222222", NetworkId: "11111111-1111-4111-8111-111111111111",
+				LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+				NodePublicKey:  make([]byte, 32), Addresses: []string{"100.64.0.1/32"},
+			},
+		}},
+	}
+
+	slowCtx, cancelSlow := context.WithCancel(context.Background())
+	defer cancelSlow()
+	slowQueue := newSubscriberQueue(1, controlproto.MaxSubscriberQueueBytes)
+	healthyQueue := newSubscriberQueue(1, controlproto.MaxSubscriberQueueBytes)
+	slow := &SubscriberSender{queue: slowQueue, cancel: cancelSlow}
+	healthy := &SubscriberSender{queue: healthyQueue, cancel: func() {}}
+	if err := slow.Send(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := slow.Send(env); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("slow sender overflow error = %v, want ResourceExhausted", err)
+	}
+	select {
+	case <-slowCtx.Done():
+	default:
+		t.Fatal("overflow did not close slow stream")
+	}
+	if err := healthy.Send(env); err != nil {
+		t.Fatalf("healthy sender blocked by slow queue: %v", err)
+	}
+	if _, ok := healthyQueue.Dequeue(t.Context()); !ok {
+		t.Fatal("healthy queue lost its update")
+	}
+}
+
 func TestServerFailClosedWithoutSeamsAndDispatchIsolation(t *testing.T) {
 	caPool, serverCert, _ := generateTestPKI(t, "controller.test")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

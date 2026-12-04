@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/netip"
 	"time"
@@ -18,6 +19,14 @@ import (
 type Runtime interface {
 	Up(context.Context, string, string) error
 	Down(context.Context) error
+}
+
+// LocalError lets runtime adapters preserve documented P1-11/P1-12 error
+// categories without exposing dependency messages or parsing them (AB-21).
+// Unknown codes fail closed as INTERNAL.
+type LocalError interface {
+	error
+	LocalErrorCode() string
 }
 
 // StatusProvider returns an already-sanitized, current status view.
@@ -106,7 +115,7 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		return failure("INVALID_ARGUMENT"), nil
 	}
 	if err := ctx.Err(); err != nil {
-		return failure("CANCELED"), nil
+		return failure("TIMEOUT"), nil
 	}
 	switch req.Method {
 	case "up":
@@ -116,10 +125,10 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 			return failure("INVALID_ARGUMENT"), nil
 		}
 		if h.deps.Runtime == nil {
-			return failure("UNAVAILABLE"), nil
+			return failure("INTERNAL"), nil
 		}
-		if err := h.deps.Runtime.Down(ctx); err != nil {
-			return failure("FAILED_PRECONDITION"), nil
+		if err := h.deps.Runtime.Down(ctx); err != nil || ctx.Err() != nil {
+			return operationFailure(ctx, err), nil
 		}
 		return success(downResult{State: "down"})
 	case "status":
@@ -127,11 +136,11 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 			return failure("INVALID_ARGUMENT"), nil
 		}
 		if h.deps.Status == nil {
-			return failure("UNAVAILABLE"), nil
+			return failure("INTERNAL"), nil
 		}
 		status, err := h.deps.Status.Status(ctx)
 		if err != nil || ctx.Err() != nil {
-			return failure("UNAVAILABLE"), nil
+			return operationFailure(ctx, err), nil
 		}
 		return success(status)
 	case "ping":
@@ -147,17 +156,20 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 		return failure("INVALID_ARGUMENT"), nil
 	}
 	if h.deps.Runtime == nil {
-		return failure("UNAVAILABLE"), nil
+		return failure("INTERNAL"), nil
 	}
 	if err := h.deps.Runtime.Up(ctx, request.ControllerURL, request.PreauthKey); err != nil || ctx.Err() != nil {
-		return failure("FAILED_PRECONDITION"), nil
+		return operationFailure(ctx, err), nil
 	}
-	result := upResult{State: "up"}
+	// ADR-099/P1-12: report the observed runtime state, not an invented "up"
+	// state that the CLI cannot interpret as successful activation.
+	result := upResult{State: "connecting"}
 	if h.deps.Status != nil {
 		status, err := h.deps.Status.Status(ctx)
 		if err != nil || ctx.Err() != nil {
-			return failure("UNAVAILABLE"), nil
+			return operationFailure(ctx, err), nil
 		}
+		result.State = status.State
 		result.NodeID, result.NetworkID, result.Addresses = status.NodeID, status.NetworkID, append([]string(nil), status.Addresses...)
 	}
 	return success(result)
@@ -191,21 +203,24 @@ func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Respo
 		return failure("INVALID_ARGUMENT"), nil
 	}
 	if h.deps.Status == nil || h.deps.Peers == nil || h.deps.Pinger == nil {
-		return failure("UNAVAILABLE"), nil
+		return failure("INTERNAL"), nil
 	}
 	status, err := h.deps.Status.Status(ctx)
 	if err != nil || ctx.Err() != nil {
-		return failure("UNAVAILABLE"), nil
+		return operationFailure(ctx, err), nil
 	}
 	if !status.GateOpen {
-		return failure("FAILED_PRECONDITION"), nil
+		return failure("GATE_CLOSED"), nil
 	}
 	peer, found, err := h.deps.Peers.ResolvePeer(ctx, request.Target)
 	if err != nil || ctx.Err() != nil {
-		return failure("UNAVAILABLE"), nil
+		return operationFailure(ctx, err), nil
 	}
-	if !found || !peer.Active || !peer.MayInitiateEcho {
-		return failure("NOT_AUTHORIZED"), nil
+	if !found || !peer.Active {
+		return failure("PEER_NOT_FOUND"), nil
+	}
+	if !peer.MayInitiateEcho {
+		return failure("POLICY_DENIED"), nil
 	}
 	var target netip.Addr
 	for _, candidate := range peer.Addresses {
@@ -216,11 +231,11 @@ func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Respo
 		break
 	}
 	if !target.IsValid() {
-		return failure("NOT_AUTHORIZED"), nil
+		return failure("PEER_NOT_FOUND"), nil
 	}
 	results, err := h.deps.Pinger.Probe(ctx, target, family, request.Count, timeout)
 	if err != nil || ctx.Err() != nil || len(results) != int(request.Count) {
-		return failure("FAILED_PRECONDITION"), nil
+		return operationFailure(ctx, err), nil
 	}
 	return success(summarize(results))
 }
@@ -284,22 +299,31 @@ func success(value any) (localapi.Response, error) {
 	return localapi.Response{Version: localapi.ProtocolVersion, OK: true, Payload: data}, nil
 }
 
+func operationFailure(ctx context.Context, err error) localapi.Response {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return failure("TIMEOUT")
+	}
+	var coded LocalError
+	if errors.As(err, &coded) {
+		// P1-11 section 9: only approved machine codes cross the socket boundary.
+		switch code := coded.LocalErrorCode(); code {
+		case "NOT_ENROLLED", "ENROLLMENT_FAILED", "CONTROLLER_UNREACHABLE", "PERMISSION_DENIED", "INVALID_ARGUMENT", "UNIMPLEMENTED", "PEER_NOT_FOUND", "POLICY_DENIED", "GATE_CLOSED", "TIMEOUT", "BUSY", "INTERNAL":
+			return failure(code)
+		}
+	}
+	return failure("INTERNAL")
+}
+
 func failure(code string) localapi.Response {
 	message := "local operation failed"
-	if code == "NOT_AUTHORIZED" {
+	if code == "PEER_NOT_FOUND" || code == "POLICY_DENIED" {
 		message = "peer is not authorized"
 	}
 	if code == "INVALID_ARGUMENT" {
 		message = "invalid local request"
 	}
-	if code == "UNAVAILABLE" {
-		message = "local status unavailable"
-	}
-	if code == "CANCELED" {
+	if code == "TIMEOUT" {
 		message = "local operation canceled"
-	}
-	if code == "FAILED_PRECONDITION" {
-		message = "local operation failed"
 	}
 	return localapi.ErrorResponse(code, message)
 }

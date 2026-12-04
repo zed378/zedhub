@@ -13,13 +13,144 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/localapi"
+	"github.com/zed378/zedhub/internal/cli"
+	"golang.org/x/sys/unix"
 )
+
+func TestAB20_LocalSocket_NoNetworkListener(t *testing.T) {
+	requireRootLocalSocketTest(t)
+	before := localSocketDescriptors(t)
+	_, path, _ := startLocalSocketServer(t, localapi.Config{}, localapi.HandlerFunc(func(context.Context, localapi.Request) (localapi.Response, error) {
+		return localapi.Response{Version: localapi.ProtocolVersion, OK: true, Payload: []byte(`{"state":"down","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`)}, nil
+	}))
+	// AB-20: a usable local endpoint must not hide an additional network listener.
+	var out, errout bytes.Buffer
+	if code := (cli.Runner{Stdout: &out, Stderr: &errout}).Run(context.Background(), []string{"status", "--socket", path}); code != 0 {
+		t.Fatalf("root status exit=%d stderr=%s", code, &errout)
+	}
+	listeners := 0
+	for inode, socket := range localSocketDescriptors(t) {
+		if _, existed := before[inode]; existed {
+			continue
+		}
+		if socket.domain == unix.AF_INET || socket.domain == unix.AF_INET6 {
+			t.Fatalf("local server opened an internet socket: domain=%d listening=%d", socket.domain, socket.listening)
+		}
+		if socket.domain == unix.AF_UNIX && socket.listening == 1 {
+			listeners++
+		}
+	}
+	if listeners != 1 {
+		t.Fatalf("new Unix listeners=%d, want exactly one", listeners)
+	}
+}
+
+type localSocketDescriptor struct {
+	domain, listening int
+}
+
+func localSocketDescriptors(t *testing.T) map[string]localSocketDescriptor {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockets := make(map[string]localSocketDescriptor)
+	for _, entry := range entries {
+		name, err := os.Readlink(filepath.Join("/proc/self/fd", entry.Name()))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(name, "socket:[") {
+			continue
+		}
+		fd, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		domain, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_DOMAIN)
+		if errors.Is(err, unix.EBADF) {
+			continue // AB-20: a completed client handler can close between snapshots.
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		listening, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN)
+		if errors.Is(err, unix.EBADF) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		sockets[name] = localSocketDescriptor{domain: domain, listening: listening}
+	}
+	return sockets
+}
+
+func TestAB20_CLI_UnauthorizedCallerDenied(t *testing.T) {
+	requireRootLocalSocketTest(t)
+	// AB-20: execute the actual command binary, not an injected Caller or dialer.
+	dir := traversableTempDir(t)
+	binary := filepath.Join(dir, "zedhub")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", binary, "../../cmd/zedhub")
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+	if err := os.Chmod(binary, 0o755); err != nil { // #nosec G302 -- executable for the unprivileged AB-20 client
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	_, path, _ := startLocalSocketServer(t, localapi.Config{}, localapi.HandlerFunc(func(context.Context, localapi.Request) (localapi.Response, error) {
+		calls.Add(1)
+		return localapi.Response{Version: localapi.ProtocolVersion, OK: true, Payload: []byte(`{"state":"down"}`)}, nil
+	}))
+	// AB-20: distinguish denied socket traversal from denied socket access.
+	for _, boundary := range []string{"directory", "socket"} {
+		t.Run(boundary, func(t *testing.T) {
+			if boundary == "socket" {
+				if err := os.Chmod(filepath.Dir(path), 0o755); err != nil { // #nosec G302 -- retain socket mode 0600 to isolate its DAC gate
+					t.Fatal(err)
+				}
+			}
+			for _, args := range [][]string{{"up"}, {"down"}, {"status"}, {"ping", "peer-test"}} {
+				t.Run(args[0], func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					command := exec.CommandContext(ctx, binary, append(args, "--socket", path)...)
+					command.Dir = dir
+					command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534, Groups: []uint32{65534}}}
+					var out, errout bytes.Buffer
+					command.Stdout, command.Stderr = &out, &errout
+					err := command.Run()
+					var exit *exec.ExitError
+					if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+						t.Fatalf("CLI permission denial: err=%v stderr=%s", err, &errout)
+					}
+					if out.Len() != 0 || !strings.Contains(errout.String(), "permission denied") {
+						t.Fatalf("unexpected denied CLI output: stdout=%s stderr=%s", &out, &errout)
+					}
+				})
+			}
+		})
+	}
+	if calls.Load() != 0 {
+		t.Fatal("unprivileged CLI reached the daemon handler")
+	}
+}
 
 // TestAB20_LocalSocket_FilesystemBoundary covers the ADR-059 creation order on
 // a real filesystem. It uses only a temporary directory.

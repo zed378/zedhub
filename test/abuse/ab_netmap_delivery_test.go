@@ -188,7 +188,7 @@ func TestAB05_Netmap_PollerDeliversLiveDeltaAndIsolatesUnrelatedView(t *testing.
 	a := enrollNetmapTestNode(t, repo, h, networkID, "live-a", 2)
 	b := enrollNetmapTestNode(t, repo, h, networkID, "live-b", 3)
 	c := enrollNetmapTestNode(t, repo, h, networkID, "live-c", 4)
-	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 72})
+	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 72, Now: h.clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestAB12_Netmap_GrantRevocationRemovesPeerOnLiveStream(t *testing.T) {
 	b := enrollNetmapTestNode(t, repo, h, networkID, "revoke-b", 3)
 	now := h.clock.Now().Unix()
 	createNetmapTestGrant(t, repo, networkID, a, b, now)
-	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 73})
+	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 73, Now: h.clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestAB13_Netmap_DisabledNodeIsRemovedAndItsStreamEnds(t *testing.T) {
 	b := enrollNetmapTestNode(t, repo, h, networkID, "disable-b", 3)
 	now := h.clock.Now().Unix()
 	createNetmapTestGrant(t, repo, networkID, a, b, now)
-	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 74})
+	hub, err := controllernetmap.NewHub(controllernetmap.HubConfig{Repo: repo, HistoryEpoch: 74, Now: h.clock.Now})
 	if err != nil {
 		t.Fatal(err)
 	}

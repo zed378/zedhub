@@ -2,6 +2,7 @@ package controlproto
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"unicode"
 	"unicode/utf8"
@@ -383,7 +384,7 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 		if size > MaxSerializedDeltaBytes {
 			return ErrDeltaTooLarge
 		}
-		if env.BaseSeq == 0 || env.Seq != env.BaseSeq+1 {
+		if env.BaseSeq == 0 || env.BaseSeq == math.MaxUint64 || env.Seq != env.BaseSeq+1 {
 			return fmt.Errorf("%w: invalid delta sequence", ErrInvalidField)
 		}
 		if env.LeaseIssuedUnixS != 0 || env.LeaseExpiresUnixS != 0 {
@@ -553,21 +554,25 @@ func ValidateEndpoint(ep string) error {
 		return fmt.Errorf("%w: invalid endpoint", ErrInvalidField)
 	}
 	addr := ap.Addr()
-	if addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() {
+	if addr.Zone() != "" || addr.IsUnspecified() || addr.IsMulticast() || addr.Is4In6() {
 		return fmt.Errorf("%w: invalid endpoint address", ErrInvalidField)
 	}
 	return nil
 }
 
 func validateHostAddressSet(cidrs []string, requireDualStack bool) error {
+	if len(cidrs) == 0 || len(cidrs) > MaxAddressesPerNode {
+		return fmt.Errorf("%w: P1 requires 1 to %d host addresses", ErrInvalidField, MaxAddressesPerNode)
+	}
 	var seenV4, seenV6 bool
 	for _, cidr := range cidrs {
 		if len(cidr) == 0 || len(cidr) > MaxCIDRStringBytes {
 			return fmt.Errorf("%w: invalid prefix length", ErrInvalidField)
 		}
 		pfx, err := netip.ParsePrefix(cidr)
-		if err != nil || !pfx.IsSingleIP() || pfx.Addr().Zone() != "" {
-			return fmt.Errorf("%w: P1 prefix must be a host /32 or /128", ErrInvalidField)
+		if err != nil || !pfx.IsValid() || !pfx.IsSingleIP() || pfx.Addr().Zone() != "" ||
+			pfx.Addr().Is4In6() || pfx.Addr().IsUnspecified() || pfx.Addr().IsMulticast() {
+			return fmt.Errorf("%w: P1 prefix must be a valid unicast host /32 or /128", ErrInvalidField)
 		}
 		if pfx.Addr().Is4() {
 			if seenV4 {
@@ -611,7 +616,9 @@ func ValidateStrictP1NetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 		if expires-issued > 24*60*60 {
 			return fmt.Errorf("%w: snapshot lease exceeds 24h initial bound", ErrInvalidField)
 		}
-		if expires > p.Snapshot.GetSelf().GetNodeKeyExpiresUnixS()-300 {
+		// Guard against int64 underflow on extreme negative node-key expiry values (AB-04, AB-13).
+		keyExpires := p.Snapshot.GetSelf().GetNodeKeyExpiresUnixS()
+		if keyExpires <= 300 || expires > keyExpires-300 {
 			return fmt.Errorf("%w: snapshot lease exceeds node-key expiry minus 5m", ErrInvalidField)
 		}
 		return nil

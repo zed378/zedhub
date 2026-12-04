@@ -3,11 +3,13 @@ package controlproto
 import (
 	"bytes"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/preauthkey"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc/mem"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
@@ -423,4 +425,245 @@ func FuzzValidateCanonicalUUID(f *testing.F) {
 			t.Fatalf("accepted UUID with wrong length %d", len(s))
 		}
 	})
+}
+
+func TestValidateHostAddressSetAndEndpointBoundaries(t *testing.T) {
+	if err := validateHostAddressSet(nil, false); err == nil {
+		t.Fatal("accepted empty address slice")
+	}
+	for _, bad := range [][]string{
+		{"0.0.0.0/32"},
+		{"::/128"},
+		{"224.0.0.1/32"},
+		{"ff02::1/128"},
+		{"::ffff:100.64.0.1/128"},
+		{"100.64.0.0/24"},
+		{"0.0.0.0/0"},
+		{"::/0"},
+		{"fd12::/64"},
+		{"fe80::1%eth0/128"},
+		{"100.64.0.1/32", "100.64.0.2/32"},
+		{"fd12::1/128", "fd12::2/128"},
+		{""},
+		{strings.Repeat("1", MaxCIDRStringBytes+1)},
+	} {
+		if err := validateHostAddressSet(bad, false); err == nil {
+			t.Fatalf("validateHostAddressSet(%v) unexpectedly succeeded", bad)
+		}
+	}
+	if err := validateHostAddressSet([]string{"100.64.0.1/32", "fd12::1/128"}, true); err != nil {
+		t.Fatalf("valid dual-stack host set rejected: %v", err)
+	}
+
+	for _, badEP := range []string{
+		"",
+		"198.51.100.2:0",
+		"0.0.0.0:51820",
+		"[::]:51820",
+		"224.0.0.1:51820",
+		"[ff02::1]:51820",
+		"[::ffff:198.51.100.2]:51820",
+		"[fe80::1%eth0]:51820",
+		"example.com:51820",
+	} {
+		if err := ValidateEndpoint(badEP); err == nil {
+			t.Fatalf("ValidateEndpoint(%q) unexpectedly succeeded", badEP)
+		}
+	}
+	for _, goodEP := range []string{"198.51.100.2:51820", "[2001:db8::1]:51820"} {
+		if err := ValidateEndpoint(goodEP); err != nil {
+			t.Fatalf("ValidateEndpoint(%q) failed: %v", goodEP, err)
+		}
+	}
+}
+
+func TestValidateStrictP1NetmapEnvelopeBoundaries(t *testing.T) {
+	base := func() *controlv1.NetmapEnvelope {
+		return &controlv1.NetmapEnvelope{
+			ProtocolMajor:     1,
+			ProtocolMinor:     0,
+			NetworkId:         testNetworkUUID,
+			RecipientNodeId:   testNodeUUID,
+			HistoryEpoch:      1,
+			Seq:               1,
+			BaseSeq:           0,
+			PolicyRevision:    1,
+			LeaseIssuedUnixS:  1000,
+			LeaseExpiresUnixS: 2000,
+			Payload: &controlv1.NetmapEnvelope_Snapshot{
+				Snapshot: &controlv1.NetmapSnapshot{
+					Self: &controlv1.SelfNode{
+						NodeId:              testNodeUUID,
+						NetworkId:           testNetworkUUID,
+						LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+						NodePublicKey:       bytes.Repeat([]byte{0x01}, WireGuardPublicKeySize),
+						Addresses:           []string{"100.64.0.1/32", "fd12::1/128"},
+						NodeKeyExpiresUnixS: 5000,
+					},
+					Peers: []*controlv1.PeerView{
+						{
+							NodeId:              testPeerUUID,
+							NodePublicKey:       bytes.Repeat([]byte{0x02}, WireGuardPublicKeySize),
+							AllowedIps:          []string{"100.64.0.2/32", "fd12::2/128"},
+							LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+							NodeKeyExpiresUnixS: 5000,
+						},
+					},
+					InboundGrants: []*controlv1.InboundEchoGrant{
+						{
+							GrantId:      testGrantUUID,
+							SourceNodeId: testPeerUUID,
+							SourceIps:    []string{"100.64.0.2/32", "fd12::2/128"},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	// Int64 underflow guard on NodeKeyExpiresUnixS (AB-04, AB-13).
+	for _, exp := range []int64{math.MinInt64, -1, 0, 300} {
+		env := base()
+		env.GetSnapshot().GetSelf().NodeKeyExpiresUnixS = exp
+		if err := ValidateStrictP1NetmapEnvelope(env); err == nil {
+			t.Fatalf("accepted NodeKeyExpiresUnixS=%d", exp)
+		}
+	}
+
+	// Snapshot with PolicyRevision=0, self in peers, non-active peer, absent grant peer, or mismatched grant IPs.
+	zeroRev := base()
+	zeroRev.PolicyRevision = 0
+	if err := ValidateStrictP1NetmapEnvelope(zeroRev); err == nil {
+		t.Fatal("accepted PolicyRevision=0")
+	}
+
+	selfInPeers := base()
+	selfInPeers.GetSnapshot().Peers[0].NodeId = testNodeUUID
+	if err := ValidateStrictP1NetmapEnvelope(selfInPeers); err == nil {
+		t.Fatal("accepted self inside peers")
+	}
+
+	inactivePeer := base()
+	inactivePeer.GetSnapshot().Peers[0].LifecycleState = controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_DISABLED
+	if err := ValidateStrictP1NetmapEnvelope(inactivePeer); err == nil {
+		t.Fatal("accepted non-ACTIVE peer in P1")
+	}
+
+	absentGrantPeer := base()
+	absentGrantPeer.GetSnapshot().InboundGrants[0].SourceNodeId = "55555555-5555-4555-8555-555555555555"
+	if err := ValidateStrictP1NetmapEnvelope(absentGrantPeer); err == nil {
+		t.Fatal("accepted grant referencing absent peer")
+	}
+
+	mismatchGrantIP := base()
+	mismatchGrantIP.GetSnapshot().InboundGrants[0].SourceIps = []string{"100.64.0.99/32", "fd12::2/128"}
+	if err := ValidateStrictP1NetmapEnvelope(mismatchGrantIP); err == nil {
+		t.Fatal("accepted grant with source_ips mismatching peer allowed_ips")
+	}
+
+	// Delta validation boundaries.
+	deltaBase := func() *controlv1.NetmapEnvelope {
+		return &controlv1.NetmapEnvelope{
+			ProtocolMajor:   1,
+			ProtocolMinor:   0,
+			NetworkId:       testNetworkUUID,
+			RecipientNodeId: testNodeUUID,
+			HistoryEpoch:    1,
+			Seq:             2,
+			BaseSeq:         1,
+			PolicyRevision:  2,
+			Payload: &controlv1.NetmapEnvelope_Delta{
+				Delta: &controlv1.NetmapDelta{
+					RemovePeerIds: []string{testPeerUUID},
+					FilterUpdate:  &controlv1.InboundFilterUpdate{ReplaceAll: true},
+				},
+			},
+		}
+	}
+	if err := ValidateStrictP1NetmapEnvelope(deltaBase()); err != nil {
+		t.Fatalf("valid strict delta rejected: %v", err)
+	}
+
+	maxBaseSeq := deltaBase()
+	maxBaseSeq.BaseSeq = math.MaxUint64
+	maxBaseSeq.Seq = 1
+	if err := ValidateStrictP1NetmapEnvelope(maxBaseSeq); err == nil {
+		t.Fatal("accepted BaseSeq=MaxUint64")
+	}
+
+	deltaLease := deltaBase()
+	deltaLease.LeaseIssuedUnixS = 1000
+	if err := ValidateStrictP1NetmapEnvelope(deltaLease); err == nil {
+		t.Fatal("accepted delta with lease timestamp")
+	}
+
+	noReplaceAll := deltaBase()
+	noReplaceAll.GetDelta().GetFilterUpdate().ReplaceAll = false
+	if err := ValidateStrictP1NetmapEnvelope(noReplaceAll); err == nil {
+		t.Fatal("accepted delta with replace_all=false")
+	}
+
+	overlapUpsertRemove := deltaBase()
+	overlapUpsertRemove.GetDelta().UpsertPeers = []*controlv1.PeerView{
+		{
+			NodeId:         testPeerUUID,
+			NodePublicKey:  bytes.Repeat([]byte{0x02}, WireGuardPublicKeySize),
+			AllowedIps:     []string{"100.64.0.2/32", "fd12::2/128"},
+			LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+		},
+	}
+	if err := ValidateStrictP1NetmapEnvelope(overlapUpsertRemove); err == nil {
+		t.Fatal("accepted delta with peer in both upsert and remove")
+	}
+}
+
+func TestBoundedCodecMarshalUnmarshalAndBounds(t *testing.T) {
+	codec := BoundedCodec{}
+	env := &controlv1.NetmapEnvelope{
+		ProtocolMajor:     1,
+		ProtocolMinor:     0,
+		NetworkId:         testNetworkUUID,
+		RecipientNodeId:   testNodeUUID,
+		HistoryEpoch:      1,
+		Seq:               1,
+		BaseSeq:           0,
+		PolicyRevision:    1,
+		LeaseIssuedUnixS:  1000,
+		LeaseExpiresUnixS: 2000,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{
+			Snapshot: &controlv1.NetmapSnapshot{
+				Self: &controlv1.SelfNode{
+					NodeId:              testNodeUUID,
+					NetworkId:           testNetworkUUID,
+					LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+					NodePublicKey:       bytes.Repeat([]byte{0x01}, WireGuardPublicKeySize),
+					Addresses:           []string{"100.64.0.1/32", "fd12::1/128"},
+					NodeKeyExpiresUnixS: 5000,
+				},
+			},
+		},
+	}
+	msg := &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_Netmap{Netmap: env},
+	}
+	bufs, err := codec.Marshal(msg)
+	if err != nil {
+		t.Fatalf("Marshal valid netmap: %v", err)
+	}
+	var out controlv1.ControllerMessage
+	if err := codec.Unmarshal(bufs, &out); err != nil {
+		t.Fatalf("Unmarshal valid netmap: %v", err)
+	}
+
+	// Reject >256 KiB NetmapDelta inside ControllerMessage.
+	var overDelta []byte
+	overDelta = protowire.AppendTag(overDelta, 11, protowire.BytesType)
+	overDelta = protowire.AppendBytes(overDelta, make([]byte, MaxSerializedDeltaBytes+1))
+	var wrapped []byte
+	wrapped = protowire.AppendTag(wrapped, 5, protowire.BytesType)
+	wrapped = protowire.AppendBytes(wrapped, overDelta)
+	var outOver controlv1.ControllerMessage
+	if err := codec.Unmarshal(mem.BufferSlice{mem.SliceBuffer(wrapped)}, &outOver); !errors.Is(err, ErrDeltaTooLarge) {
+		t.Fatalf("Unmarshal oversized wrapped delta err = %v, want ErrDeltaTooLarge", err)
+	}
 }

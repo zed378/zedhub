@@ -377,7 +377,7 @@ func (r *Receiver) handleDeltaLocked(
 	// ADR-045 / ADR-051: a delta can never extend the snapshot lease or key expiry deadline.
 	candidateDeadline := r.monoDeadline
 	wallNow := r.wallNow().UTC().Unix()
-	keyRem := time.Duration(candidate.GetSelf().GetNodeKeyExpiresUnixS()-int64(NodeKeyExpiryMargin/time.Second)-wallNow) * time.Second
+	keyRem := remainingKeyLease(candidate.GetSelf().GetNodeKeyExpiresUnixS(), wallNow)
 	if keyRem <= 0 {
 		r.leaseExpired = true
 		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
@@ -492,32 +492,33 @@ func computeMonotonicLease(
 	if issuedUnix <= 0 || expiresUnix <= issuedUnix {
 		return 0, time.Time{}, ErrLeaseExpired
 	}
-	maxDur := MaxSnapshotLease
-	declaredDur := time.Duration(expiresUnix-issuedUnix) * time.Second
-	if declaredDur < maxDur {
-		maxDur = declaredDur
-	}
-	keyCutoff := keyExpiresUnix - int64(NodeKeyExpiryMargin/time.Second)
-	if keyCutoff <= issuedUnix {
-		return 0, time.Time{}, ErrLeaseExpired
-	}
-	if keyDur := time.Duration(keyCutoff-issuedUnix) * time.Second; keyDur < maxDur {
-		maxDur = keyDur
-	}
-	// A fast local wall clock may expire authority early, never extend it (ADR-045).
-	if wallNowUnix > issuedUnix {
-		wallRem := time.Duration(expiresUnix-wallNowUnix) * time.Second
-		if wallRem < maxDur {
-			maxDur = wallRem
-		}
-		if wallKeyRem := time.Duration(keyCutoff-wallNowUnix) * time.Second; wallKeyRem < maxDur {
-			maxDur = wallKeyRem
-		}
-	}
+	// Bound seconds before duration conversion: extreme clocks/key expiries
+	// must not wrap into renewed authority (ADR-045, AB-13).
+	maxDur := min(remainingLease(expiresUnix, issuedUnix), remainingLease(expiresUnix, wallNowUnix),
+		remainingKeyLease(keyExpiresUnix, issuedUnix), remainingKeyLease(keyExpiresUnix, wallNowUnix))
 	if maxDur <= 0 {
 		return 0, time.Time{}, ErrLeaseExpired
 	}
 	return maxDur, monoNow.Add(maxDur), nil
+}
+
+func remainingKeyLease(expiry, now int64) time.Duration {
+	margin := int64(NodeKeyExpiryMargin / time.Second)
+	if expiry <= margin {
+		return 0
+	}
+	return remainingLease(expiry-margin, now)
+}
+
+func remainingLease(cutoff, now int64) time.Duration {
+	if cutoff <= now {
+		return 0
+	}
+	const capSeconds = int64(MaxSnapshotLease / time.Second)
+	if now <= (1<<63-1)-capSeconds && cutoff > now+capSeconds {
+		return MaxSnapshotLease
+	}
+	return time.Duration(cutoff-now) * time.Second
 }
 
 func materializeDelta(

@@ -19,6 +19,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/netmapdigest"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -166,6 +167,9 @@ func (h *Hub) PollOnce(ctx context.Context) error {
 			return nil
 		}
 		for _, ev := range events {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			h.dispatchEvent(ctx, ev)
 			if ev.CommitPos > h.lastPolledPos {
 				h.lastPolledPos = ev.CommitPos
@@ -235,8 +239,12 @@ func (h *Hub) StreamNetmap(
 	// delta delivery so no outbox commit after HighWaterCommitPos is lost or reordered (ADR-051).
 	sub.mu.Lock()
 	h.subsMu.Lock()
+	prev := h.subs[nodeID]
 	h.subs[nodeID] = sub
 	h.subsMu.Unlock()
+	if prev != nil && prev.cancel != nil {
+		prev.cancel()
+	}
 
 	defer func() {
 		h.subsMu.Lock()
@@ -383,7 +391,8 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 
 	now := h.now().UTC()
 	nowUnix := now.Unix()
-	if snapInput.Recipient.Node.State != store.NodeStateActive || snapInput.Recipient.ActiveKey.ExpiresAt <= nowUnix {
+	if snapInput.Recipient.Node.State != store.NodeStateActive ||
+		snapInput.Recipient.ActiveKey.ExpiresAt <= nowUnix+int64(DefaultKeyExpiryMargin/time.Second) {
 		sub.highWaterCommitPos = ev.CommitPos
 		if h.registry != nil {
 			h.registry.RevokeNodeStream(sub.nodeID.String())
@@ -412,6 +421,14 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	rev := snapInput.PolicyRevision
 	if rev < sub.policyRevision {
 		return status.Error(codes.Internal, "policy revision regression")
+	}
+	if rev == sub.policyRevision {
+		prevAuth, errPrev := netmapdigest.AuthorizationDigest(sub.lastView)
+		nextAuth, errNext := netmapdigest.AuthorizationDigest(nextSnap)
+		if errPrev != nil || errNext != nil || prevAuth != nextAuth {
+			// ADR-051: never emit a delta that alters effective authorization under the same revision.
+			return status.Error(codes.Aborted, "policy changed without revision increment")
+		}
 	}
 
 	env := &controlv1.NetmapEnvelope{
@@ -459,6 +476,9 @@ func (h *Hub) rotateEpoch(oldEpoch uint64) {
 }
 
 func compileSnapshotView(in *store.NetmapSnapshotInput, nowUnix int64) (*controlv1.NetmapSnapshot, error) {
+	if in == nil {
+		return nil, status.Error(codes.Internal, "missing snapshot input")
+	}
 	v4 := netip.AddrFrom4(in.Recipient.Allocation.IPv4).String() + "/32"
 	v6 := netip.AddrFrom16(in.Recipient.Allocation.IPv6).String() + "/128"
 	self := &controlv1.SelfNode{
@@ -473,7 +493,17 @@ func compileSnapshotView(in *store.NetmapSnapshotInput, nowUnix int64) (*control
 	peers := make([]*controlv1.PeerView, 0, len(in.Peers))
 	grants := make([]*controlv1.InboundEchoGrant, 0, len(in.Peers))
 	for _, p := range in.Peers {
+		if p.Node.NetworkID != in.Recipient.Node.NetworkID {
+			return nil, status.Error(codes.Internal, "cross-network peer in snapshot input")
+		}
+		if p.Node.NodeID == in.Recipient.Node.NodeID {
+			return nil, status.Error(codes.Internal, "self node in snapshot peers")
+		}
 		if p.Node.State != store.NodeStateActive || p.ActiveKey.ExpiresAt <= nowUnix {
+			continue
+		}
+		// ADR-029: minimal reciprocal view includes only peers connected by an echo grant.
+		if !p.MayInitiateEcho && p.InboundGrantID == nil {
 			continue
 		}
 		p4 := netip.AddrFrom4(p.Allocation.IPv4).String() + "/32"
@@ -528,8 +558,12 @@ func computeSnapshotLease(issuedUnix, nodeKeyExpiresUnix int64) (int64, int64, e
 	if issuedUnix <= 0 {
 		issuedUnix = 1
 	}
+	margin := int64(DefaultKeyExpiryMargin / time.Second)
+	if nodeKeyExpiresUnix <= margin {
+		return 0, 0, status.Error(codes.PermissionDenied, "node key within 5m expiry margin")
+	}
 	maxLease := issuedUnix + int64(DefaultLeaseDuration/time.Second)
-	keyCutoff := nodeKeyExpiresUnix - int64(DefaultKeyExpiryMargin/time.Second)
+	keyCutoff := nodeKeyExpiresUnix - margin
 	expires := min(maxLease, keyCutoff)
 	if expires <= issuedUnix {
 		return 0, 0, status.Error(codes.PermissionDenied, "node key within 5m expiry margin")

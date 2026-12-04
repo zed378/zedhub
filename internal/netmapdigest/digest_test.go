@@ -2,11 +2,16 @@ package netmapdigest
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -240,4 +245,278 @@ func TestEnvelopeDigestRejectsTypedNilPayload(t *testing.T) {
 			t.Fatalf("typed nil payload err=%v, want ErrInvalidInput", err)
 		}
 	}
+}
+
+func TestGoldenByteOffsets_ADR088(t *testing.T) {
+	env := buildGoldenSnapshot()
+	authPre, err := authorizationPreimage(env.GetSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(authPre[0:40]) != AuthorizationDigestDomain {
+		t.Fatalf("auth domain = %q", authPre[0:40])
+	}
+	if binary.BigEndian.Uint32(authPre[211:215]) != 1 || binary.BigEndian.Uint32(authPre[347:351]) != 1 {
+		t.Fatalf("auth counts mismatch")
+	}
+
+	snapPre, err := envelopePreimage(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(snapPre[0:35]) != EnvelopeDigestDomain {
+		t.Fatalf("envelope domain = %q", snapPre[0:35])
+	}
+	if binary.BigEndian.Uint32(snapPre[35:39]) != 1 || binary.BigEndian.Uint32(snapPre[39:43]) != 0 {
+		t.Fatalf("envelope protocol version mismatch")
+	}
+	if snapPre[179] != 1 {
+		t.Fatalf("snapshot payload kind = %d, want 1", snapPre[179])
+	}
+	if binary.BigEndian.Uint32(snapPre[351:355]) != 1 || binary.BigEndian.Uint32(snapPre[513:517]) != 1 {
+		t.Fatalf("snapshot counts mismatch")
+	}
+
+	deltaEnv := &controlv1.NetmapEnvelope{
+		ProtocolMajor:   1,
+		ProtocolMinor:   0,
+		NetworkId:       vecNetworkID,
+		RecipientNodeId: vecSelfID,
+		HistoryEpoch:    7,
+		Seq:             2,
+		BaseSeq:         1,
+		PolicyRevision:  6,
+		GeneratedUnixNs: 1770000010000000000,
+		Payload: &controlv1.NetmapEnvelope_Delta{
+			Delta: &controlv1.NetmapDelta{
+				RemovePeerIds: []string{vecPeerBID},
+				FilterUpdate:  &controlv1.InboundFilterUpdate{ReplaceAll: true},
+			},
+		},
+	}
+	deltaPre, err := envelopePreimage(deltaEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deltaPre[179] != 2 || deltaPre[180] != 0 {
+		t.Fatalf("delta kind/self flags mismatch: %v %v", deltaPre[179], deltaPre[180])
+	}
+	if binary.BigEndian.Uint32(deltaPre[181:185]) != 0 || binary.BigEndian.Uint32(deltaPre[185:189]) != 1 {
+		t.Fatalf("delta upsert/removal counts mismatch")
+	}
+	if binary.BigEndian.Uint32(deltaPre[189:193]) != 36 || string(deltaPre[193:229]) != vecPeerBID {
+		t.Fatalf("delta removed peer ID mismatch")
+	}
+	if deltaPre[229] != 1 || deltaPre[230] != 1 || binary.BigEndian.Uint32(deltaPre[231:235]) != 0 {
+		t.Fatalf("delta filter tail mismatch")
+	}
+}
+
+func TestDigestFullFieldSensitivityAndDeltaSorting(t *testing.T) {
+	base := buildGoldenSnapshot()
+	baseAuth, err := AuthorizationDigest(base.GetSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseEnv, err := EnvelopeDigest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// AuthorizationDigest must be sensitive to every authorization field.
+	authMutations := []struct {
+		name   string
+		mutate func(*controlv1.NetmapSnapshot)
+	}{
+		{"self_node_id", func(s *controlv1.NetmapSnapshot) { s.Self.NodeId = vecPeerCID }},
+		{"self_network_id", func(s *controlv1.NetmapSnapshot) { s.Self.NetworkId = vecPeerCID }},
+		{"self_lifecycle", func(s *controlv1.NetmapSnapshot) {
+			s.Self.LifecycleState = controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_DISABLED
+		}},
+		{"self_pubkey", func(s *controlv1.NetmapSnapshot) { s.Self.NodePublicKey[0] ^= 0xff }},
+		{"self_addresses", func(s *controlv1.NetmapSnapshot) { s.Self.Addresses = []string{"100.64.0.9/32", "fd12:3456:1::1/128"} }},
+		{"self_expiry", func(s *controlv1.NetmapSnapshot) { s.Self.NodeKeyExpiresUnixS++ }},
+		{"peer_id", func(s *controlv1.NetmapSnapshot) { s.Peers[0].NodeId = vecPeerCID }},
+		{"peer_pubkey", func(s *controlv1.NetmapSnapshot) { s.Peers[0].NodePublicKey[0] ^= 0xff }},
+		{"peer_allowed_ips", func(s *controlv1.NetmapSnapshot) {
+			s.Peers[0].AllowedIps = []string{"100.64.0.9/32", "fd12:3456:1::2/128"}
+		}},
+		{"peer_lifecycle", func(s *controlv1.NetmapSnapshot) {
+			s.Peers[0].LifecycleState = controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_DISABLED
+		}},
+		{"peer_expiry", func(s *controlv1.NetmapSnapshot) { s.Peers[0].NodeKeyExpiresUnixS++ }},
+		{"grant_id", func(s *controlv1.NetmapSnapshot) { s.InboundGrants[0].GrantId = vecGrant2ID }},
+		{"grant_source_node", func(s *controlv1.NetmapSnapshot) { s.InboundGrants[0].SourceNodeId = vecPeerCID }},
+		{"grant_source_ips", func(s *controlv1.NetmapSnapshot) {
+			s.InboundGrants[0].SourceIps = []string{"100.64.0.9/32", "fd12:3456:1::2/128"}
+		}},
+	}
+	for _, tc := range authMutations {
+		snap := proto.Clone(base.GetSnapshot()).(*controlv1.NetmapSnapshot)
+		tc.mutate(snap)
+		got, err := AuthorizationDigest(snap)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got == baseAuth {
+			t.Fatalf("%s mutation did not alter AuthorizationDigest", tc.name)
+		}
+	}
+
+	// EnvelopeDigest must be sensitive to envelope headers and negative/two's-complement timestamps.
+	envMutations := []struct {
+		name   string
+		mutate func(*controlv1.NetmapEnvelope)
+	}{
+		{"protocol_major", func(e *controlv1.NetmapEnvelope) { e.ProtocolMajor = 2 }},
+		{"protocol_minor", func(e *controlv1.NetmapEnvelope) { e.ProtocolMinor = 1 }},
+		{"network_id", func(e *controlv1.NetmapEnvelope) { e.NetworkId = vecPeerCID }},
+		{"recipient_node_id", func(e *controlv1.NetmapEnvelope) { e.RecipientNodeId = vecPeerCID }},
+		{"history_epoch", func(e *controlv1.NetmapEnvelope) { e.HistoryEpoch++ }},
+		{"seq", func(e *controlv1.NetmapEnvelope) { e.Seq++ }},
+		{"base_seq", func(e *controlv1.NetmapEnvelope) { e.BaseSeq++ }},
+		{"policy_revision", func(e *controlv1.NetmapEnvelope) { e.PolicyRevision++ }},
+		{"generated_unix_ns", func(e *controlv1.NetmapEnvelope) { e.GeneratedUnixNs = -1 }},
+		{"lease_issued", func(e *controlv1.NetmapEnvelope) { e.LeaseIssuedUnixS++ }},
+		{"lease_expires", func(e *controlv1.NetmapEnvelope) { e.LeaseExpiresUnixS++ }},
+	}
+	for _, tc := range envMutations {
+		env := proto.Clone(base).(*controlv1.NetmapEnvelope)
+		tc.mutate(env)
+		got, err := EnvelopeDigest(env)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got == baseEnv {
+			t.Fatalf("%s mutation did not alter EnvelopeDigest", tc.name)
+		}
+	}
+
+	// Delta slice sorting invariance and field sensitivity.
+	deltaA := &controlv1.NetmapEnvelope{
+		ProtocolMajor: 1, NetworkId: vecNetworkID, RecipientNodeId: vecSelfID,
+		HistoryEpoch: 7, Seq: 2, BaseSeq: 1, PolicyRevision: 6,
+		Payload: &controlv1.NetmapEnvelope_Delta{
+			Delta: &controlv1.NetmapDelta{
+				SelfUpdate: buildGoldenSnapshot().GetSnapshot().GetSelf(),
+				UpsertPeers: []*controlv1.PeerView{
+					{
+						NodeId: vecPeerCID, NodePublicKey: bytes.Repeat([]byte{0x03}, 32),
+						AllowedIps: []string{"fd12:3456:1::3/128", "100.64.0.3/32"},
+						Endpoints:  []string{"198.51.100.3:51820"}, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+					},
+					{
+						NodeId: vecPeerBID, NodePublicKey: bytes.Repeat([]byte{0x02}, 32),
+						AllowedIps: []string{"100.64.0.2/32", "fd12:3456:1::2/128"},
+						Endpoints:  []string{"198.51.100.2:51820"}, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+					},
+				},
+				RemovePeerIds: []string{"88888888-8888-4888-8888-888888888888", "77777777-7777-4777-8777-777777777777"},
+				FilterUpdate: &controlv1.InboundFilterUpdate{
+					ReplaceAll: true,
+					Grants: []*controlv1.InboundEchoGrant{
+						{GrantId: vecGrant2ID, SourceNodeId: vecPeerCID, SourceIps: []string{"fd12:3456:1::3/128", "100.64.0.3/32"}},
+						{GrantId: vecGrantID, SourceNodeId: vecPeerBID, SourceIps: []string{"100.64.0.2/32", "fd12:3456:1::2/128"}},
+					},
+				},
+			},
+		},
+	}
+	deltaB := proto.Clone(deltaA).(*controlv1.NetmapEnvelope)
+	d := deltaB.GetDelta()
+	d.UpsertPeers[0], d.UpsertPeers[1] = d.UpsertPeers[1], d.UpsertPeers[0]
+	d.RemovePeerIds[0], d.RemovePeerIds[1] = d.RemovePeerIds[1], d.RemovePeerIds[0]
+	d.FilterUpdate.Grants[0], d.FilterUpdate.Grants[1] = d.FilterUpdate.Grants[1], d.FilterUpdate.Grants[0]
+
+	da, err := EnvelopeDigest(deltaA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := EnvelopeDigest(deltaB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if da != db {
+		t.Fatal("unsorted delta slices produced different EnvelopeDigest")
+	}
+
+	deltaNoReplace := proto.Clone(deltaA).(*controlv1.NetmapEnvelope)
+	deltaNoReplace.GetDelta().GetFilterUpdate().ReplaceAll = false
+	dc, err := EnvelopeDigest(deltaNoReplace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dc == da {
+		t.Fatal("replace_all change did not alter EnvelopeDigest")
+	}
+}
+
+func TestDigestRejectsInvalidAndOverBoundInputs(t *testing.T) {
+	base := buildGoldenSnapshot()
+
+	// >49 peers and >49 grants rejected.
+	overPeers := proto.Clone(base.GetSnapshot()).(*controlv1.NetmapSnapshot)
+	for i := 0; i < controlproto.MaxPeersPerView; i++ {
+		overPeers.Peers = append(overPeers.Peers, &controlv1.PeerView{
+			NodeId:         fmt.Sprintf("aaaaaaaa-aaaa-4aaa-8aaa-%012x", i+1),
+			NodePublicKey:  bytes.Repeat([]byte{0x02}, 32),
+			AllowedIps:     []string{"100.64.0.2/32", "fd12:3456:1::2/128"},
+			LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+		})
+	}
+	if _, err := AuthorizationDigest(overPeers); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("over-49 peers err = %v, want ErrInvalidInput", err)
+	}
+
+	overGrants := proto.Clone(base.GetSnapshot()).(*controlv1.NetmapSnapshot)
+	for i := 0; i < controlproto.MaxInboundGrantsPerView; i++ {
+		overGrants.InboundGrants = append(overGrants.InboundGrants, &controlv1.InboundEchoGrant{
+			GrantId:      fmt.Sprintf("g-%d", i),
+			SourceNodeId: vecPeerBID,
+			SourceIps:    []string{"100.64.0.2/32"},
+		})
+	}
+	if _, err := AuthorizationDigest(overGrants); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("over-49 grants err = %v, want ErrInvalidInput", err)
+	}
+
+	// Nil peer, invalid key length, invalid grant_id, and oversized string rejected.
+	nilPeer := proto.Clone(base.GetSnapshot()).(*controlv1.NetmapSnapshot)
+	nilPeer.Peers = []*controlv1.PeerView{nil}
+	if _, err := AuthorizationDigest(nilPeer); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("nil peer err = %v, want ErrInvalidInput", err)
+	}
+
+	badGrantID := proto.Clone(base.GetSnapshot()).(*controlv1.NetmapSnapshot)
+	badGrantID.InboundGrants[0].GrantId = strings.Repeat("x", controlproto.MaxGrantIDBytes+1)
+	if _, err := AuthorizationDigest(badGrantID); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("oversized grant_id err = %v, want ErrInvalidInput", err)
+	}
+}
+
+func FuzzNetmapDigests(f *testing.F) {
+	rawSnap, _ := proto.Marshal(buildGoldenSnapshot())
+	f.Add(rawSnap)
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > controlproto.MaxControlMessageBytes {
+			return
+		}
+		env, err := controlproto.DecodeNetmapEnvelope(data)
+		if err != nil {
+			return
+		}
+		d1, err1 := EnvelopeDigest(env)
+		d2, err2 := EnvelopeDigest(env)
+		if (err1 == nil) != (err2 == nil) || d1 != d2 {
+			t.Fatalf("nondeterministic EnvelopeDigest: err1=%v err2=%v", err1, err2)
+		}
+		if snap := env.GetSnapshot(); snap != nil {
+			a1, ea1 := AuthorizationDigest(snap)
+			a2, ea2 := AuthorizationDigest(snap)
+			if (ea1 == nil) != (ea2 == nil) || a1 != a2 {
+				t.Fatalf("nondeterministic AuthorizationDigest: ea1=%v ea2=%v", ea1, ea2)
+			}
+		}
+	})
 }

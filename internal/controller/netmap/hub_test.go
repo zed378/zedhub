@@ -3,11 +3,17 @@ package netmap
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/netmapdigest"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type pollRepository struct {
@@ -165,10 +171,300 @@ func TestSnapshotLeaseBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		expiry, want int64
 		reject       bool
-	}{{200000, 87400, false}, {1400, 1100, false}, {1300, 0, true}, {1299, 0, true}} {
+	}{{200000, 87400, false}, {1400, 1100, false}, {1300, 0, true}, {1299, 0, true}, {300, 0, true}, {0, 0, true}, {math.MinInt64, 0, true}} {
 		_, expires, err := computeSnapshotLease(1000, tc.expiry)
 		if (err != nil) != tc.reject || expires != tc.want {
 			t.Fatalf("expiry=%d result=%d err=%v", tc.expiry, expires, err)
 		}
+	}
+}
+
+func makeHubTestRecord(network, id store.ID, octet byte, state store.NodeState, expiresAt int64, endpoint string) store.NodeRecord {
+	v6 := [16]byte{0xfd, 0x12}
+	v6[15] = octet
+	return store.NodeRecord{
+		Node: store.Node{
+			NodeID:    id,
+			NetworkID: network,
+			State:     state,
+			Endpoint:  endpoint,
+		},
+		ActiveKey: store.NodePublicKey{
+			NodePubKey: [32]byte{octet},
+			ExpiresAt:  expiresAt,
+		},
+		Allocation: store.AddressAllocation{
+			IPv4: [4]byte{100, 64, 0, octet},
+			IPv6: v6,
+		},
+	}
+}
+
+func TestCompileSnapshotView_ReciprocalVisibilityAndBounds(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	netOther := fixtureID(t, "99999999-9999-4999-8999-999999999999")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	idB := fixtureID(t, "33333333-3333-4333-8333-333333333333")
+	idC := fixtureID(t, "44444444-4444-4444-8444-444444444444")
+	grantAB := fixtureID(t, "55555555-5555-4555-8555-555555555555")
+
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+	recB := makeHubTestRecord(netA, idB, 2, store.NodeStateActive, 200000, "198.51.100.2:51820")
+	recC := makeHubTestRecord(netA, idC, 3, store.NodeStateActive, 200000, "")
+
+	// Ungranted peer C must be stripped even if supplied in input (AB-12 defense-in-depth).
+	snapA, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers: []store.PeerSnapshot{
+			{Node: recB.Node, ActiveKey: recB.ActiveKey, Allocation: recB.Allocation, MayInitiateEcho: true},
+			{Node: recC.Node, ActiveKey: recC.ActiveKey, Allocation: recC.Allocation, MayInitiateEcho: false, InboundGrantID: nil},
+		},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapA.Peers) != 1 || snapA.Peers[0].GetNodeId() != idB.String() {
+		t.Fatalf("snapA peers = %+v, want only B", snapA.Peers)
+	}
+	if !slices.Equal(snapA.Peers[0].GetAllowedIps(), []string{"100.64.0.2/32", "fd12::2/128"}) {
+		t.Fatalf("AllowedIps = %v, want exact host prefixes", snapA.Peers[0].GetAllowedIps())
+	}
+	if len(snapA.InboundGrants) != 0 {
+		t.Fatalf("snapA inbound grants = %d, want 0", len(snapA.InboundGrants))
+	}
+
+	// Receiver B sees A with may_initiate_echo=false and inbound grant with exact source_ips.
+	snapB, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recB,
+		Peers: []store.PeerSnapshot{
+			{Node: recA.Node, ActiveKey: recA.ActiveKey, Allocation: recA.Allocation, MayInitiateEcho: false, InboundGrantID: &grantAB},
+		},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapB.Peers) != 1 || snapB.Peers[0].GetMayInitiateEcho() {
+		t.Fatalf("snapB peers = %+v, want A with may_initiate_echo=false", snapB.Peers)
+	}
+	if len(snapB.InboundGrants) != 1 || snapB.InboundGrants[0].GetSourceNodeId() != idA.String() {
+		t.Fatalf("snapB inbound grants = %+v, want A->B", snapB.InboundGrants)
+	}
+	if !slices.Equal(snapB.InboundGrants[0].GetSourceIps(), []string{"100.64.0.1/32", "fd12::1/128"}) {
+		t.Fatalf("grant SourceIps = %v", snapB.InboundGrants[0].GetSourceIps())
+	}
+
+	// Inactive or expired peers are omitted.
+	recDisabled := makeHubTestRecord(netA, idB, 2, store.NodeStateDisabled, 200000, "")
+	recExpired := makeHubTestRecord(netA, idC, 3, store.NodeStateActive, 1000, "")
+	snapFiltered, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers: []store.PeerSnapshot{
+			{Node: recDisabled.Node, ActiveKey: recDisabled.ActiveKey, Allocation: recDisabled.Allocation, MayInitiateEcho: true},
+			{Node: recExpired.Node, ActiveKey: recExpired.ActiveKey, Allocation: recExpired.Allocation, MayInitiateEcho: true},
+		},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapFiltered.Peers) != 0 {
+		t.Fatalf("inactive/expired peers survived: %+v", snapFiltered.Peers)
+	}
+
+	// Cross-network peer and self-in-peers must fail closed.
+	foreign := makeHubTestRecord(netOther, idB, 2, store.NodeStateActive, 200000, "")
+	if _, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers:     []store.PeerSnapshot{{Node: foreign.Node, ActiveKey: foreign.ActiveKey, Allocation: foreign.Allocation, MayInitiateEcho: true}},
+	}, 1000); status.Code(err) != codes.Internal {
+		t.Fatalf("cross-network peer err = %v, want codes.Internal", err)
+	}
+	if _, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers:     []store.PeerSnapshot{{Node: recA.Node, ActiveKey: recA.ActiveKey, Allocation: recA.Allocation, MayInitiateEcho: true}},
+	}, 1000); status.Code(err) != codes.Internal {
+		t.Fatalf("self-in-peers err = %v, want codes.Internal", err)
+	}
+
+	// 49 peers succeed, 50 peers fail closed (ADR-046).
+	peers50 := make([]store.PeerSnapshot, 0, controlproto.MaxPeersPerView+1)
+	for i := 1; i <= controlproto.MaxPeersPerView+1; i++ {
+		pid := fixtureID(t, fmt.Sprintf("aaaaaaaa-aaaa-4aaa-8aaa-%012x", i))
+		pr := makeHubTestRecord(netA, pid, byte(i+1), store.NodeStateActive, 200000, "")
+		peers50 = append(peers50, store.PeerSnapshot{Node: pr.Node, ActiveKey: pr.ActiveKey, Allocation: pr.Allocation, MayInitiateEcho: true})
+	}
+	if _, err := compileSnapshotView(&store.NetmapSnapshotInput{Recipient: recA, Peers: peers50[:controlproto.MaxPeersPerView]}, 1000); err != nil {
+		t.Fatalf("49 peers failed: %v", err)
+	}
+	if _, err := compileSnapshotView(&store.NetmapSnapshotInput{Recipient: recA, Peers: peers50}, 1000); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("50 peers err = %v, want FailedPrecondition", err)
+	}
+}
+
+func TestCompileSnapshotViewAndDelta_Determinism(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	idB := fixtureID(t, "33333333-3333-4333-8333-333333333333")
+	idC := fixtureID(t, "44444444-4444-4444-8444-444444444444")
+	gB := fixtureID(t, "55555555-5555-4555-8555-555555555555")
+	gC := fixtureID(t, "66666666-6666-4666-8666-666666666666")
+
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+	recB := makeHubTestRecord(netA, idB, 2, store.NodeStateActive, 200000, "198.51.100.2:51820")
+	recC := makeHubTestRecord(netA, idC, 3, store.NodeStateActive, 200000, "198.51.100.3:51820")
+
+	snap1, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers: []store.PeerSnapshot{
+			{Node: recC.Node, ActiveKey: recC.ActiveKey, Allocation: recC.Allocation, MayInitiateEcho: true, InboundGrantID: &gC},
+			{Node: recB.Node, ActiveKey: recB.ActiveKey, Allocation: recB.Allocation, MayInitiateEcho: false, InboundGrantID: &gB},
+		},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap2, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers: []store.PeerSnapshot{
+			{Node: recB.Node, ActiveKey: recB.ActiveKey, Allocation: recB.Allocation, MayInitiateEcho: false, InboundGrantID: &gB},
+			{Node: recC.Node, ActiveKey: recC.ActiveKey, Allocation: recC.Allocation, MayInitiateEcho: true, InboundGrantID: &gC},
+		},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap1.Peers[0].GetNodeId() != idB.String() || snap1.Peers[1].GetNodeId() != idC.String() {
+		t.Fatalf("peers not deterministically sorted by node_id: %+v", snap1.Peers)
+	}
+	if compileDelta(snap1, snap2) != nil {
+		t.Fatal("reordered identical inputs produced non-nil delta")
+	}
+
+	// Endpoint-only change emits UpsertPeers without FilterUpdate or SelfUpdate, preserving AuthorizationDigest.
+	recBNewEP := makeHubTestRecord(netA, idB, 2, store.NodeStateActive, 200000, "203.0.113.99:51820")
+	snap3, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers: []store.PeerSnapshot{
+			{Node: recBNewEP.Node, ActiveKey: recBNewEP.ActiveKey, Allocation: recBNewEP.Allocation, MayInitiateEcho: false, InboundGrantID: &gB},
+			{Node: recC.Node, ActiveKey: recC.ActiveKey, Allocation: recC.Allocation, MayInitiateEcho: true, InboundGrantID: &gC},
+		},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epDelta := compileDelta(snap1, snap3)
+	if epDelta == nil || epDelta.GetSelfUpdate() != nil || epDelta.GetFilterUpdate() != nil ||
+		len(epDelta.GetRemovePeerIds()) != 0 || len(epDelta.GetUpsertPeers()) != 1 ||
+		epDelta.GetUpsertPeers()[0].GetNodeId() != idB.String() {
+		t.Fatalf("unexpected endpoint-only delta: %+v", epDelta)
+	}
+	auth1, err := netmapdigest.AuthorizationDigest(snap1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth3, err := netmapdigest.AuthorizationDigest(snap3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth1 != auth3 {
+		t.Fatal("endpoint-only change altered AuthorizationDigest")
+	}
+}
+
+type staticSnapshotRepo struct {
+	store.Repository
+	snap *store.NetmapSnapshotInput
+}
+
+func (r *staticSnapshotRepo) LatestOutboxCommitPos(context.Context) (int64, error) { return 0, nil }
+func (r *staticSnapshotRepo) ReadNetworkSnapshotForNode(context.Context, store.ID, store.ID) (*store.NetmapSnapshotInput, error) {
+	return r.snap, nil
+}
+
+func TestApplyEvent_EpochRolloverRevisionAndExpiryGuards(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	idB := fixtureID(t, "33333333-3333-4333-8333-333333333333")
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+	recB := makeHubTestRecord(netA, idB, 2, store.NodeStateActive, 200000, "")
+
+	nowUnix := int64(1000)
+	repo := &staticSnapshotRepo{}
+	h, err := NewHub(HubConfig{
+		Repo:         repo,
+		HistoryEpoch: 10,
+		Now:          func() time.Time { return time.Unix(nowUnix, 0).UTC() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prevSnap, err := compileSnapshotView(&store.NetmapSnapshotInput{Recipient: recA}, nowUnix)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Sequence rollover at math.MaxUint64 rotates history_epoch and aborts stream (ADR-030).
+	repo.snap = &store.NetmapSnapshotInput{
+		Recipient:          recA,
+		Peers:              []store.PeerSnapshot{{Node: recB.Node, ActiveKey: recB.ActiveKey, Allocation: recB.Allocation, MayInitiateEcho: true}},
+		PolicyRevision:     2,
+		HighWaterCommitPos: 2,
+	}
+	sub := &subscriberState{
+		networkID: netA, nodeID: idA, historyEpoch: 10, seq: math.MaxUint64,
+		highWaterCommitPos: 1, policyRevision: 1, lastView: prevSnap, initialized: true,
+	}
+	if err := h.applyEventToSubscriberLocked(t.Context(), sub, store.OutboxEvent{CommitPos: 2, NetworkID: netA}); status.Code(err) != codes.Aborted {
+		t.Fatalf("MaxUint64 rollover err = %v, want codes.Aborted", err)
+	}
+	if h.currentEpoch() != 11 {
+		t.Fatalf("epoch after rollover = %d, want 11", h.currentEpoch())
+	}
+
+	// 2. Policy revision regression returns codes.Internal.
+	repo.snap.PolicyRevision = 1
+	sub2 := &subscriberState{
+		networkID: netA, nodeID: idA, historyEpoch: 11, seq: 1,
+		highWaterCommitPos: 1, policyRevision: 3, lastView: prevSnap, initialized: true,
+	}
+	if err := h.applyEventToSubscriberLocked(t.Context(), sub2, store.OutboxEvent{CommitPos: 2, NetworkID: netA}); status.Code(err) != codes.Internal {
+		t.Fatalf("revision regression err = %v, want codes.Internal", err)
+	}
+
+	// 3. Same policy_revision with altered authorization fails closed with codes.Aborted (ADR-051).
+	repo.snap.PolicyRevision = 3
+	sub3 := &subscriberState{
+		networkID: netA, nodeID: idA, historyEpoch: 11, seq: 1,
+		highWaterCommitPos: 1, policyRevision: 3, lastView: prevSnap, initialized: true,
+	}
+	if err := h.applyEventToSubscriberLocked(t.Context(), sub3, store.OutboxEvent{CommitPos: 2, NetworkID: netA}); status.Code(err) != codes.Aborted {
+		t.Fatalf("same-revision auth mutation err = %v, want codes.Aborted", err)
+	}
+
+	// 4. Recipient key within 5-minute expiry margin terminates stream with PermissionDenied.
+	recExpiring := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, nowUnix+300, "")
+	repo.snap = &store.NetmapSnapshotInput{Recipient: recExpiring, PolicyRevision: 4, HighWaterCommitPos: 3}
+	sub4 := &subscriberState{
+		networkID: netA, nodeID: idA, historyEpoch: 11, seq: 1,
+		highWaterCommitPos: 1, policyRevision: 3, lastView: prevSnap, initialized: true,
+	}
+	if err := h.applyEventToSubscriberLocked(t.Context(), sub4, store.OutboxEvent{CommitPos: 3, NetworkID: netA}); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("expiring recipient err = %v, want PermissionDenied", err)
+	}
+}
+
+func TestPollOnce_CancellationDoesNotAdvanceCursor(t *testing.T) {
+	r := &pollRepository{}
+	h, err := NewHub(HubConfig{Repo: r, HistoryEpoch: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := h.PollOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PollOnce(canceled) = %v, want context.Canceled", err)
+	}
+	if h.lastPolledPos != 10 {
+		t.Fatalf("canceled PollOnce advanced cursor to %d", h.lastPolledPos)
 	}
 }

@@ -28,5 +28,8 @@ func run(args []string, out io.Writer) int {
 		}
 	}
 
-	return 0
+	if _, err := fmt.Fprintln(out, "zedhubd: daemon startup unavailable: identity configuration and node-key handoff are incomplete"); err != nil {
+		return 1
+	}
+	return 1
 }

@@ -91,8 +91,9 @@ type Config struct {
 type Runtime struct {
 	cfg Config
 
-	mu      sync.Mutex
-	running bool
+	mu               sync.Mutex
+	running          bool
+	lingeringSession <-chan error
 }
 
 // New validates all dependencies and timing bounds before the daemon starts.
@@ -112,10 +113,27 @@ func New(cfg Config) (*Runtime, error) {
 // recovery; no cached record can reopen the gate. The netmap receiver continues
 // lease checks during controller outages while the session retries.
 func (r *Runtime) Run(ctx context.Context) error {
+	if r == nil || ctx == nil || r.cfg.Keys == nil || r.cfg.Installer == nil ||
+		r.cfg.Control == nil || r.cfg.Netmaps == nil ||
+		r.cfg.LeaseCheckInterval <= 0 || r.cfg.ShutdownTimeout <= 0 {
+		return ErrInvalidConfig
+	}
+
 	r.mu.Lock()
 	if r.running {
 		r.mu.Unlock()
 		return ErrAlreadyRunning
+	}
+	if r.lingeringSession != nil {
+		// AB-05: refuse a new control stream while a timed-out previous
+		// ControlSession.Run goroutine has not exited yet.
+		select {
+		case <-r.lingeringSession: //nolint:errcheck // Only the exit of the old session matters.
+			r.lingeringSession = nil
+		default:
+			r.mu.Unlock()
+			return ErrAlreadyRunning
+		}
 	}
 	r.running = true
 	r.mu.Unlock()
@@ -125,21 +143,39 @@ func (r *Runtime) Run(ctx context.Context) error {
 		r.mu.Unlock()
 	}()
 
+	if ctx.Err() != nil {
+		return r.downAfterFailure(ctx)
+	}
+
 	machinePublicKey, err := r.cfg.Keys.LoadMachinePublicKey(ctx)
 	if err != nil || machinePublicKey == ([32]byte{}) {
 		return errors.Join(ErrKeyLoad, r.downAfterFailure(ctx))
 	}
+	if ctx.Err() != nil {
+		return r.downAfterFailure(ctx)
+	}
 	if err := r.cfg.Installer.Start(ctx, machinePublicKey); err != nil {
 		return errors.Join(ErrInstallerStart, r.downAfterFailure(ctx))
 	}
+	if ctx.Err() != nil {
+		return r.downAfterFailure(ctx)
+	}
+
+	clock := r.cfg.Clock
+	if clock == nil {
+		clock = realClock{}
+	}
+	ticker := clock.NewTicker(r.cfg.LeaseCheckInterval)
+	if ticker == nil {
+		return errors.Join(ErrInvalidConfig, r.downAfterFailure(ctx))
+	}
+	defer ticker.Stop()
 
 	runCtx, cancel := context.WithCancel(ctx)
 	sessionDone := make(chan error, 1)
 	go func() {
 		sessionDone <- r.cfg.Control.Run(runCtx)
 	}()
-	ticker := r.cfg.Clock.NewTicker(r.cfg.LeaseCheckInterval)
-	defer ticker.Stop()
 
 	var result error
 	sessionExited := false
@@ -155,6 +191,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 				result = ErrControlSessionStopped
 			}
 		case <-ticker.C():
+			if ctx.Err() != nil {
+				continue
+			}
 			// Receiver expiry callbacks close the timed gate. A false result is a
 			// closed offline state, not a reason to stop bounded reconnection.
 			if _, err := r.cfg.Installer.CheckLease(runCtx); err != nil {
@@ -165,11 +204,25 @@ func (r *Runtime) Run(ctx context.Context) error {
 		}
 	}
 	cancel()
+
+	shutdownFailed := false
 	if !sessionExited {
-		sessionErr := <-sessionDone
-		_ = sessionErr
+		timer := time.NewTimer(r.cfg.ShutdownTimeout)
+		select {
+		case sessionErr := <-sessionDone:
+			_ = sessionErr
+			timer.Stop()
+		case <-timer.C:
+			r.mu.Lock()
+			r.lingeringSession = sessionDone
+			r.mu.Unlock()
+			shutdownFailed = true
+		}
 	}
 	if err := r.downAfterFailure(ctx); err != nil {
+		shutdownFailed = true
+	}
+	if shutdownFailed {
 		result = errors.Join(result, ErrShutdown)
 	}
 	return result

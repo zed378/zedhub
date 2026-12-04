@@ -157,6 +157,440 @@ func TestRuntimeKeepsControlRunningAfterLeaseCloses(t *testing.T) {
 	}
 }
 
+func TestRuntimeNewValidation(t *testing.T) {
+	valid := Config{
+		Keys:               keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer:          &fakeInstaller{},
+		Control:            controlSessionFunc(func(context.Context) error { return nil }),
+		Netmaps:            netmapsForTest(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	}
+	if r, err := New(valid); err != nil || r == nil {
+		t.Fatalf("New(valid without Clock) = (%v, %v), want non-nil nil", r, err)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{"nil keys", func(c *Config) { c.Keys = nil }},
+		{"nil installer", func(c *Config) { c.Installer = nil }},
+		{"nil control", func(c *Config) { c.Control = nil }},
+		{"nil netmaps", func(c *Config) { c.Netmaps = nil }},
+		{"zero lease interval", func(c *Config) { c.LeaseCheckInterval = 0 }},
+		{"negative lease interval", func(c *Config) { c.LeaseCheckInterval = -time.Millisecond }},
+		{"zero shutdown timeout", func(c *Config) { c.ShutdownTimeout = 0 }},
+		{"negative shutdown timeout", func(c *Config) { c.ShutdownTimeout = -time.Millisecond }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := valid
+			tc.mutate(&cfg)
+			if _, err := New(cfg); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("New error = %v, want ErrInvalidConfig", err)
+			}
+		})
+	}
+}
+
+func TestRuntimeRunRejectsNilContext(t *testing.T) {
+	r, err := New(Config{
+		Keys:               keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer:          &fakeInstaller{},
+		Control:            controlSessionFunc(func(context.Context) error { return nil }),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nilCtx context.Context
+	if err := r.Run(nilCtx); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("Run(nil) = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestRuntimeConcurrentRunRejected(t *testing.T) {
+	started := make(chan struct{})
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: &fakeInstaller{},
+		Control: controlSessionFunc(func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	<-started
+
+	if err := r.Run(context.Background()); !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("concurrent Run = %v, want ErrAlreadyRunning", err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("first Run returned %v", err)
+	}
+}
+
+func TestRuntimeRepeatedUpDown(t *testing.T) {
+	clock := newFakeClock()
+	installer := &fakeInstaller{}
+	netmaps := netmapsForTest()
+	var sessionsMu sync.Mutex
+	sessions := 0
+
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(ctx context.Context) error {
+			sessionsMu.Lock()
+			sessions++
+			sessionsMu.Unlock()
+			<-ctx.Done()
+			return ctx.Err()
+		}),
+		Netmaps:            netmaps,
+		Clock:              clock,
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for cycle := 1; cycle <= 3; cycle++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		deadline := time.After(time.Second)
+		for {
+			sessionsMu.Lock()
+			cur := sessions
+			sessionsMu.Unlock()
+			if cur == cycle {
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("cycle %d session did not start", cycle)
+			default:
+				time.Sleep(time.Millisecond)
+			}
+		}
+		clock.tick()
+		select {
+		case <-netmaps.checked:
+		case <-time.After(time.Second):
+			t.Fatalf("cycle %d lease check did not run", cycle)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("cycle %d Run error = %v", cycle, err)
+		}
+	}
+
+	installer.mu.Lock()
+	starts, downs := installer.starts, installer.downs
+	installer.mu.Unlock()
+	if starts != 3 || downs != 3 {
+		t.Fatalf("installer starts=%d downs=%d, want 3/3", starts, downs)
+	}
+}
+
+func TestRuntimePreCanceledContextSkipsStartupAndTearsDown(t *testing.T) {
+	installer := &fakeInstaller{}
+	r, err := New(Config{
+		Keys: keyStoreFunc(func(context.Context) ([32]byte, error) {
+			t.Fatal("keys loaded on canceled context")
+			return [32]byte{}, nil
+		}),
+		Installer: installer,
+		Control: controlSessionFunc(func(context.Context) error {
+			t.Fatal("control started on canceled context")
+			return nil
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.Run(ctx); err != nil {
+		t.Fatalf("Run(canceled) = %v, want nil", err)
+	}
+	if installer.starts != 0 || installer.downs != 1 {
+		t.Fatalf("installer starts=%d downs=%d, want 0/1", installer.starts, installer.downs)
+	}
+}
+
+func TestRuntimeCancelWithBufferedTickDoesNotFailLeaseCheck(t *testing.T) {
+	clock := newFakeClock()
+	installer := &fakeInstaller{
+		checkLeaseFn: func(ctx context.Context) (bool, error) {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return true, nil
+		},
+	}
+	started := make(chan struct{}, 20)
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(ctx context.Context) error {
+			started <- struct{}{}
+			<-ctx.Done()
+			return ctx.Err()
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              clock,
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- r.Run(ctx) }()
+		<-started
+		cancel()
+		select {
+		case clock.ticks <- time.Now():
+		default:
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("iteration %d: Run returned %v on cancel with concurrent tick", i, err)
+		}
+	}
+}
+
+func TestRuntimeStuckControlSessionTimesOutAndStillTearsDown(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	var mu sync.Mutex
+	stuck := true
+	installer := &fakeInstaller{}
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(runCtx context.Context) error {
+			started <- struct{}{}
+			mu.Lock()
+			isStuck := stuck
+			mu.Unlock()
+			if isStuck {
+				<-release
+				return nil
+			}
+			<-runCtx.Done()
+			return runCtx.Err()
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    25 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	<-started
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrShutdown) {
+			t.Fatalf("Run error = %v, want ErrShutdown", err)
+		}
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("Run hung when control session ignored cancellation")
+	}
+
+	if installer.downs != 1 {
+		t.Fatalf("installer downs = %d, want 1 even when control hung", installer.downs)
+	}
+	// AB-05: refuse a second control stream while the lingering one is still active.
+	if err := r.Run(context.Background()); !errors.Is(err, ErrAlreadyRunning) {
+		close(release)
+		t.Fatalf("Run while lingering session active = %v, want ErrAlreadyRunning", err)
+	}
+
+	mu.Lock()
+	stuck = false
+	mu.Unlock()
+	close(release)
+	// Allow the lingering goroutine to push to sessionDone, then verify recovery.
+	deadline := time.Now().Add(time.Second)
+	for {
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		cancel2()
+		err := r.Run(ctx2)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrAlreadyRunning) || time.Now().After(deadline) {
+			t.Fatalf("recovery Run error = %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRuntimeLeaseCheckErrorFailsClosedAndStopsControl(t *testing.T) {
+	clock := newFakeClock()
+	secret := "SYNTHETIC_SECRET_lease_err"
+	installer := &fakeInstaller{
+		checkLeaseFn: func(context.Context) (bool, error) {
+			return false, errors.New(secret)
+		},
+	}
+	started := make(chan struct{})
+	controlExited := make(chan struct{})
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			close(controlExited)
+			return ctx.Err()
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              clock,
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- r.Run(context.Background()) }()
+	<-started
+	clock.tick()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrLeaseCheck) {
+			t.Fatalf("Run error = %v, want ErrLeaseCheck", err)
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatal("lease check error leaked dependency secret")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("runtime did not stop on lease check failure")
+	}
+	select {
+	case <-controlExited:
+	default:
+		t.Fatal("control session was not joined")
+	}
+	if installer.downs != 1 {
+		t.Fatalf("installer downs = %d, want 1", installer.downs)
+	}
+}
+
+func TestRuntimeInstallerStartFailureSkipsControlAndSanitizesError(t *testing.T) {
+	secret := "SYNTHETIC_SECRET_installer_start"
+	installer := &fakeInstaller{startErr: errors.New(secret)}
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(context.Context) error {
+			t.Fatal("control started after installer start failure")
+			return nil
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runErr := r.Run(context.Background())
+	if !errors.Is(runErr, ErrInstallerStart) {
+		t.Fatalf("Run error = %v, want ErrInstallerStart", runErr)
+	}
+	if strings.Contains(runErr.Error(), secret) {
+		t.Fatal("installer start error leaked dependency secret")
+	}
+	if installer.downs != 1 {
+		t.Fatalf("installer downs = %d, want 1", installer.downs)
+	}
+}
+
+func TestRuntimeShutdownErrorSanitizedAndJoined(t *testing.T) {
+	secret := "SYNTHETIC_SECRET_shutdown_err"
+	installer := &fakeInstaller{downErr: errors.New(secret)}
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(context.Context) error {
+			return errors.New("SYNTHETIC_SECRET_control_err")
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runErr := r.Run(context.Background())
+	if !errors.Is(runErr, ErrControlSessionStopped) || !errors.Is(runErr, ErrShutdown) {
+		t.Fatalf("Run error = %v, want ErrControlSessionStopped and ErrShutdown", runErr)
+	}
+	if strings.Contains(runErr.Error(), "SYNTHETIC_SECRET_") {
+		t.Fatal("joined error leaked dependency secret")
+	}
+}
+
+func TestRuntimeZeroMachineKeyRejected(t *testing.T) {
+	installer := &fakeInstaller{}
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{}, nil }),
+		Installer: installer,
+		Control: controlSessionFunc(func(context.Context) error {
+			t.Fatal("control started with zero machine key")
+			return nil
+		}),
+		Netmaps:            netmapsForTest(),
+		Clock:              newFakeClock(),
+		LeaseCheckInterval: time.Second,
+		ShutdownTimeout:    time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Run(context.Background()); !errors.Is(err, ErrKeyLoad) {
+		t.Fatalf("Run error = %v, want ErrKeyLoad", err)
+	}
+	if installer.starts != 0 || installer.downs != 1 {
+		t.Fatalf("installer starts=%d downs=%d, want 0/1", installer.starts, installer.downs)
+	}
+}
+
 type keyStoreFunc func(context.Context) ([32]byte, error)
 
 func (f keyStoreFunc) LoadMachinePublicKey(ctx context.Context) ([32]byte, error) { return f(ctx) }
@@ -166,30 +600,40 @@ type controlSessionFunc func(context.Context) error
 func (f controlSessionFunc) Run(ctx context.Context) error { return f(ctx) }
 
 type fakeInstaller struct {
-	mu     sync.Mutex
-	starts int
-	downs  int
-	events func(string)
+	mu           sync.Mutex
+	starts       int
+	downs        int
+	events       func(string)
+	startErr     error
+	downErr      error
+	checkLeaseFn func(context.Context) (bool, error)
 }
 
 func (f *fakeInstaller) Start(context.Context, [32]byte) error {
 	f.mu.Lock()
 	f.starts++
+	startErr := f.startErr
 	f.mu.Unlock()
 	if f.events != nil {
 		f.events("installer-start")
 	}
-	return nil
+	return startErr
 }
-func (f *fakeInstaller) CheckLease(context.Context) (bool, error) { return true, nil }
+func (f *fakeInstaller) CheckLease(ctx context.Context) (bool, error) {
+	if f.checkLeaseFn != nil {
+		return f.checkLeaseFn(ctx)
+	}
+	return true, nil
+}
 func (f *fakeInstaller) Down(context.Context) error {
 	f.mu.Lock()
 	f.downs++
+	downErr := f.downErr
 	f.mu.Unlock()
 	if f.events != nil {
 		f.events("installer-down")
 	}
-	return nil
+	return downErr
 }
 func (f *fakeInstaller) isStarted() bool {
 	f.mu.Lock()

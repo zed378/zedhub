@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 )
 
@@ -34,10 +35,11 @@ const (
 )
 
 var (
-	ErrInvalidTarget  = errors.New("invalid echo target")
-	ErrInvalidOptions = errors.New("invalid echo probe options")
-	ErrProbeFailed    = errors.New("echo probe failed")
-	ErrUnsupported    = errors.New("echo probe is unsupported on this platform")
+	ErrInvalidTarget     = errors.New("invalid echo target")
+	ErrInvalidOptions    = errors.New("invalid echo probe options")
+	ErrProbeFailed       = errors.New("echo probe failed")
+	ErrUnsupported       = errors.New("echo probe is unsupported on this platform")
+	ErrInterfaceRequired = errors.New("echo probe requires a managed interface")
 )
 
 type Family uint8
@@ -86,25 +88,55 @@ func ValidateOptions(count uint32, timeout time.Duration) error {
 	return nil
 }
 
-// Probe sends Echo Requests to target through the host route selected for the
-// authorized overlay address. The caller must resolve target from its current
-// authenticated visible-peer view and check the active outbound echo grant.
+// Probe retains the legacy signature but refuses unbound host routing (P1-10).
+// Use ProbeOnInterface with the verified owned overlay interface instead.
 func Probe(ctx context.Context, target netip.Addr, count uint32, timeout time.Duration) ([]Result, error) {
+	return nil, ErrInterfaceRequired
+}
+
+// ProbeOnInterface sends only through the verified owned overlay interface.
+// The caller must resolve target from its current authenticated peer view,
+// check its outbound grant and lease, and cancel on down/revocation (ADR-055).
+func ProbeOnInterface(ctx context.Context, ifname string, target netip.Addr, count uint32, timeout time.Duration) ([]Result, error) {
 	if err := ValidateOptions(count, timeout); err != nil {
 		return nil, err
 	}
 	if !validTarget(target) {
 		return nil, ErrInvalidTarget
 	}
+	if !validInterface(ifname) {
+		return nil, ErrInterfaceRequired
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, MaxRunDuration)
 	defer cancel()
 
-	conn, err := openPacketConn(target)
+	conn, err := openPacketConn(ctx, ifname, target)
 	if err != nil {
+		if errors.Is(err, ErrUnsupported) {
+			return nil, ErrUnsupported
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, ErrProbeFailed
 	}
 	defer func() { _ = conn.Close() }()
 	return probeWithConn(ctx, target, count, timeout, conn)
+}
+
+func validInterface(name string) bool {
+	if len(name) == 0 || len(name) > 15 || name == "." || name == ".." {
+		return false
+	}
+	for _, c := range name {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 func validTarget(target netip.Addr) bool {
@@ -118,9 +150,21 @@ func probeWithConn(ctx context.Context, target netip.Addr, count uint32, timeout
 	if !validTarget(target) {
 		return nil, ErrInvalidTarget
 	}
-	stopCancel := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
-	defer stopCancel()
-	defer func() { _ = conn.SetDeadline(time.Time{}) }()
+	// Serialize cancellation with deadline installation so it cannot move a
+	// canceled socket's deadline back into the future (AB-05).
+	var deadlineMu sync.Mutex
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		defer close(cancelDone)
+		deadlineMu.Lock()
+		defer deadlineMu.Unlock()
+		_ = conn.SetDeadline(time.Now())
+	})
+	defer func() {
+		if !stopCancel() {
+			<-cancelDone
+		}
+	}()
 
 	var idBytes [2]byte
 	if _, err := rand.Read(idBytes[:]); err != nil {
@@ -142,11 +186,20 @@ func probeWithConn(ctx context.Context, target netip.Addr, count uint32, timeout
 		if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 			deadline = ctxDeadline
 		}
-		if err := conn.SetDeadline(deadline); err != nil {
+		deadlineMu.Lock()
+		err := ctx.Err()
+		if err == nil {
+			err = conn.SetDeadline(deadline)
+		}
+		deadlineMu.Unlock()
+		if ctx.Err() != nil {
+			return results, ctx.Err()
+		}
+		if err != nil {
 			return results, ErrProbeFailed
 		}
 		start := time.Now()
-		if _, err := conn.WriteTo(request, addr); err != nil {
+		if n, err := conn.WriteTo(request, addr); err != nil || n != len(request) {
 			if ctx.Err() != nil {
 				return results, ctx.Err()
 			}
@@ -155,6 +208,12 @@ func probeWithConn(ctx context.Context, target netip.Addr, count uint32, timeout
 		result := Result{Sequence: uint16(seq), PeerIP: target, Status: StatusTimeout}
 		buffer := make([]byte, maxReplyPacketBytes+1)
 		for {
+			if err := ctx.Err(); err != nil {
+				return results, err
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
 			n, from, err := conn.ReadFrom(buffer)
 			if err != nil {
 				if ctx.Err() != nil {

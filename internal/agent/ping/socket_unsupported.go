@@ -2,8 +2,11 @@
 
 package ping
 
-import "net/netip"
+import (
+	"context"
+	"net/netip"
+)
 
-func openPacketConn(netip.Addr) (packetConn, error) {
+func openPacketConn(context.Context, string, netip.Addr) (packetConn, error) {
 	return nil, ErrUnsupported
 }

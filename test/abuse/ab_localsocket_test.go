@@ -2,6 +2,7 @@ package abuse
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -26,6 +27,39 @@ func TestAB21_LocalSocket_SecretsRedactedInResponsesErrorsAndLogs(t *testing.T) 
 	b, err := localapi.EncodeResponse(resp)
 	if err != nil || string(b) == "" {
 		t.Fatalf("encode response: %v", err)
+	}
+}
+
+func TestAB21_LocalSocket_ADR099PayloadsExposeOnlyOperationalFields(t *testing.T) {
+	status, err := json.Marshal(localapi.StatusResult{State: "running", Peers: []localapi.PeerStatus{{NodeID: "peer-test"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statusFields map[string]json.RawMessage
+	if err := json.Unmarshal(status, &statusFields); err != nil {
+		t.Fatal(err)
+	}
+	if len(statusFields) != 8 {
+		t.Fatalf("status payload has unexpected fields: %s", status)
+	}
+	var peers []map[string]json.RawMessage
+	if err := json.Unmarshal(statusFields["peers"], &peers); err != nil || len(peers) != 1 {
+		t.Fatalf("peer status payload = %s (%v)", statusFields["peers"], err)
+	}
+	if len(peers[0]) != 3 {
+		t.Fatalf("peer status exposes unexpected fields: %s", statusFields["peers"])
+	}
+
+	ping, err := json.Marshal(localapi.PingResult{Transmitted: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pingFields map[string]json.RawMessage
+	if err := json.Unmarshal(ping, &pingFields); err != nil {
+		t.Fatal(err)
+	}
+	if len(pingFields) != 5 {
+		t.Fatalf("ping payload has unexpected fields: %s", ping)
 	}
 }
 

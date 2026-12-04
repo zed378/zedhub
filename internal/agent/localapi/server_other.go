@@ -37,4 +37,7 @@ func (*Server) Listen() error {
 func (*Server) Serve(context.Context) error {
 	return errors.New("localapi: Unix peer authorization unsupported on this operating system")
 }
+func (*Server) Shutdown(context.Context) error {
+	return errors.New("localapi: Unix peer authorization unsupported on this operating system")
+}
 func (*Server) Close() error { return nil }

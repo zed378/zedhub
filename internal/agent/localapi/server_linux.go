@@ -36,17 +36,23 @@ type Config struct {
 }
 
 type Server struct {
-	cfg       Config
-	handler   Handler
-	groupGID  uint32
-	listener  *net.UnixListener
-	dirFD     int
-	lockFD    int
-	bound     unix.Stat_t
-	sem       chan struct{}
-	conns     sync.WaitGroup
-	closeOnce sync.Once
-	closed    chan struct{}
+	cfg          Config
+	handler      Handler
+	groupGID     uint32
+	listener     *net.UnixListener
+	dirFD        int
+	lockFD       int
+	bound        unix.Stat_t
+	sem          chan struct{}
+	conns        sync.WaitGroup
+	connMu       sync.Mutex
+	active       map[*net.UnixConn]struct{}
+	stopping     bool
+	serveCancel  context.CancelFunc
+	serveStarted bool
+	acceptDone   chan struct{}
+	closeOnce    sync.Once
+	closed       chan struct{}
 }
 
 func NewServer(cfg Config, handler Handler) (*Server, error) {
@@ -71,6 +77,9 @@ func NewServer(cfg Config, handler Handler) (*Server, error) {
 	if cfg.ReadDeadline <= 0 || cfg.OperationDeadline <= 0 {
 		return nil, errors.New("localapi: invalid deadline")
 	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
 	var gid uint32
 	if cfg.OperatorGroup != "" {
 		g, err := user.LookupGroup(cfg.OperatorGroup)
@@ -83,13 +92,23 @@ func NewServer(cfg Config, handler Handler) (*Server, error) {
 		}
 		gid = uint32(parsed)
 	}
-	return &Server{cfg: cfg, handler: handler, groupGID: gid, sem: make(chan struct{}, cfg.MaxConnections), closed: make(chan struct{})}, nil
+	return &Server{
+		cfg: cfg, handler: handler, groupGID: gid,
+		sem: make(chan struct{}, cfg.MaxConnections), active: make(map[*net.UnixConn]struct{}),
+		acceptDone: make(chan struct{}), closed: make(chan struct{}),
+	}, nil
 }
 
 // Listen creates the protected Unix socket in the ADR-059 order: verified
 // directory descriptors, a lifetime lock, removal of only a root-owned stale
 // socket, bind, no-follow ownership and mode changes, then a recheck.
 func (s *Server) Listen() (err error) {
+	s.connMu.Lock()
+	stopping := s.stopping
+	s.connMu.Unlock()
+	if stopping {
+		return errors.New("localapi: server is stopping")
+	}
 	dir, name := filepath.Dir(s.cfg.Path), filepath.Base(s.cfg.Path)
 	dirFD, err := openSocketDirectory(dir, s.groupGID)
 	if err != nil {
@@ -219,10 +238,20 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
+	s.connMu.Lock()
+	if s.serveStarted {
+		s.connMu.Unlock()
+		cancel()
+		return errors.New("localapi: server already serving")
+	}
+	s.serveStarted = true
+	s.serveCancel = cancel
+	s.connMu.Unlock()
 	stop := context.AfterFunc(ctx, func() { _ = s.Close() })
 	defer func() {
 		stop()
 		cancel()
+		close(s.acceptDone)
 		s.conns.Wait()
 	}()
 	for {
@@ -245,7 +274,16 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 		select {
 		case s.sem <- struct{}{}:
+			s.connMu.Lock()
+			if s.stopping {
+				s.connMu.Unlock()
+				<-s.sem
+				_ = conn.Close()
+				continue
+			}
+			s.active[conn] = struct{}{}
 			s.conns.Add(1)
+			s.connMu.Unlock()
 			go func() {
 				defer s.conns.Done()
 				s.handle(ctx, conn)
@@ -257,7 +295,13 @@ func (s *Server) Serve(ctx context.Context) error {
 }
 
 func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
-	defer func() { <-s.sem; _ = conn.Close() }()
+	defer func() {
+		_ = conn.Close()
+		s.connMu.Lock()
+		delete(s.active, conn)
+		s.connMu.Unlock()
+		<-s.sem
+	}()
 	if !s.authorized(conn) {
 		return
 	}
@@ -294,18 +338,26 @@ func (s *Server) authorized(conn *net.UnixConn) bool {
 	var cred *unix.Ucred
 	raw, err := conn.SyscallConn()
 	if err != nil {
+		s.logDenial(-1, -1)
 		return false
 	}
+	var credentialErr error
 	err = raw.Control(func(fd uintptr) {
-		cred, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		cred, credentialErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	})
-	if err != nil || cred == nil || cred.Pid <= 0 {
+	if err != nil || credentialErr != nil || cred == nil || cred.Pid <= 0 {
+		if cred == nil {
+			s.logDenial(-1, -1)
+		} else {
+			s.logDenial(int64(cred.Uid), int64(cred.Gid))
+		}
 		return false
 	}
 	if cred.Uid == 0 {
 		return true
 	}
 	if s.groupGID == 0 {
+		s.logDenial(int64(cred.Uid), int64(cred.Gid))
 		return false
 	}
 	if cred.Gid == s.groupGID {
@@ -313,10 +365,12 @@ func (s *Server) authorized(conn *net.UnixConn) bool {
 	}
 	u, err := user.LookupId(strconv.FormatUint(uint64(cred.Uid), 10))
 	if err != nil {
+		s.logDenial(int64(cred.Uid), int64(cred.Gid))
 		return false
 	}
 	groups, err := u.GroupIds()
 	if err != nil {
+		s.logDenial(int64(cred.Uid), int64(cred.Gid))
 		return false
 	}
 	for _, g := range groups {
@@ -324,12 +378,81 @@ func (s *Server) authorized(conn *net.UnixConn) bool {
 			return true
 		}
 	}
+	s.logDenial(int64(cred.Uid), int64(cred.Gid))
 	return false
+}
+
+func (s *Server) logDenial(uid, gid int64) {
+	s.cfg.Logger.Warn("local socket access denied", "event", "DET-09", "uid", uid, "gid", gid)
+}
+
+// Shutdown closes the listener and drains handlers until ctx expires. The
+// caller must provide a deadline so a stuck local client cannot hold shutdown.
+func (s *Server) Shutdown(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("localapi: shutdown context is required")
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("localapi: shutdown deadline is required")
+	}
+	s.connMu.Lock()
+	s.stopping = true
+	cancel := s.serveCancel
+	started := s.serveStarted
+	s.connMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	closeErr := s.closeListener()
+	if !started {
+		return closeErr
+	}
+	select {
+	case <-s.acceptDone:
+	case <-ctx.Done():
+		s.closeActiveConnections()
+		return ctx.Err()
+	}
+	drained := make(chan struct{})
+	go func() {
+		s.conns.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+		return closeErr
+	case <-ctx.Done():
+		s.closeActiveConnections()
+		return ctx.Err()
+	}
+}
+
+func (s *Server) closeActiveConnections() {
+	s.connMu.Lock()
+	connections := make([]*net.UnixConn, 0, len(s.active))
+	for conn := range s.active {
+		connections = append(connections, conn)
+	}
+	s.connMu.Unlock()
+	for _, conn := range connections {
+		_ = conn.Close()
+	}
 }
 
 // Close stops the listener and unlinks only the inode this server bound. The
 // lock file stays, so a later daemon locks the same inode (ADR-059).
 func (s *Server) Close() error {
+	s.connMu.Lock()
+	s.stopping = true
+	cancel := s.serveCancel
+	s.connMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return s.closeListener()
+}
+
+func (s *Server) closeListener() error {
 	var err error
 	s.closeOnce.Do(func() {
 		close(s.closed)

@@ -55,10 +55,39 @@ type UpRequest struct {
 type DownRequest struct{}
 type StatusRequest struct{}
 
+// StatusResult is the secret-free operational status payload defined by ADR-099.
+type StatusResult struct {
+	State               string       `json:"state"`
+	ControllerConnected bool         `json:"controllerConnected"`
+	NodeID              string       `json:"nodeID"`
+	NetworkID           string       `json:"networkID"`
+	Addresses           []string     `json:"addresses"`
+	GateOpen            bool         `json:"gateOpen"`
+	LeaseExpires        int64        `json:"leaseExpires"`
+	Peers               []PeerStatus `json:"peers"`
+}
+
+// PeerStatus contains only peers already present in the authorized netmap.
+type PeerStatus struct {
+	NodeID        string   `json:"nodeID"`
+	Addresses     []string `json:"addresses"`
+	LastHandshake int64    `json:"lastHandshake"`
+}
+
 type PingRequest struct {
 	Target    string `json:"target"`
+	Family    string `json:"family,omitempty"`
 	Count     uint32 `json:"count,omitempty"`
 	TimeoutMS uint32 `json:"timeout_ms,omitempty"`
+}
+
+// PingResult contains the transmission counts and round-trip timings in ms.
+type PingResult struct {
+	Transmitted uint32  `json:"transmitted"`
+	Received    uint32  `json:"received"`
+	RTTMinMS    float64 `json:"rttMinMs"`
+	RTTAvgMS    float64 `json:"rttAvgMs"`
+	RTTMaxMS    float64 `json:"rttMaxMs"`
 }
 
 var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true}
@@ -166,15 +195,32 @@ func ValidateRequest(req Request) error {
 			return err
 		}
 	case "ping":
-		var p PingRequest
-		if err := decodePayload(req.Payload, &p); err != nil {
-			return err
-		}
-		if len(p.Target) == 0 || len(p.Target) > MaxPeerSelectorBytes || p.Count > 20 || (p.Count != 0 && p.Count < 1) || p.TimeoutMS > 10000 || (p.TimeoutMS != 0 && p.TimeoutMS < 100) {
-			return ErrInvalidRequest
-		}
+		_, err := DecodePingRequest(req.Payload)
+		return err
 	}
 	return nil
+}
+
+// DecodePingRequest strictly decodes a ping payload and applies the ADR-099
+// IPv4 default before callers select an address family.
+func DecodePingRequest(data []byte) (PingRequest, error) {
+	if len(data) == 0 || len(data) > MaxRequestBytes {
+		return PingRequest{}, ErrFrameTooLarge
+	}
+	var p PingRequest
+	if err := decodePayload(data, &p); err != nil {
+		return PingRequest{}, err
+	}
+	if p.Family == "" {
+		p.Family = "ipv4"
+	}
+	if p.Family != "ipv4" && p.Family != "ipv6" {
+		return PingRequest{}, ErrInvalidRequest
+	}
+	if len(p.Target) == 0 || len(p.Target) > MaxPeerSelectorBytes || p.Count > 20 || p.TimeoutMS > 10000 || (p.TimeoutMS != 0 && p.TimeoutMS < 100) {
+		return PingRequest{}, ErrInvalidRequest
+	}
+	return p, nil
 }
 
 func decodePayload(data []byte, dst any) error {

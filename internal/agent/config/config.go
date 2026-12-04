@@ -1,0 +1,164 @@
+// Package config loads the root-owned configuration used by zedhubd.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+
+	"github.com/zed378/zedhub/internal/agent/control"
+)
+
+const (
+	// maxConfigBytes bounds configuration parsing before any allocation based on input.
+	// The value is an initial implementation bound; the schema does not currently
+	// specify a larger limit (AB-04).
+	maxConfigBytes  = 4 << 10
+	DefaultStateDir = "/var/lib/zedhub/agent"
+)
+
+var ErrInvalidConfig = errors.New("invalid agent configuration")
+
+// Config is the non-secret root-owned zedhubd configuration.
+type Config struct {
+	ControllerURL string `json:"controllerURL"`
+	CAFile        string `json:"caFile"`
+	ProxyFile     string `json:"proxyFile,omitempty"`
+	StateDir      string `json:"stateDir,omitempty"`
+	OperatorGroup string `json:"operatorGroup,omitempty"`
+}
+
+// Parse decodes a bounded strict JSON configuration. Values are never included
+// in errors because paths can point at credential-bearing files (AB-21).
+func Parse(data []byte) (*Config, error) {
+	if len(data) == 0 || len(data) > maxConfigBytes {
+		return nil, ErrInvalidConfig
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	tok, err := d.Token()
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, ErrInvalidConfig
+	}
+	var raw struct {
+		ControllerURL json.RawMessage
+		CAFile        json.RawMessage
+		ProxyFile     json.RawMessage
+		StateDir      json.RawMessage
+		OperatorGroup json.RawMessage
+	}
+	seen := make(map[string]struct{}, 5)
+	for d.More() {
+		keyToken, err := d.Token()
+		if err != nil {
+			return nil, ErrInvalidConfig
+		}
+		key, ok := keyToken.(string)
+		if !ok {
+			return nil, ErrInvalidConfig
+		}
+		if _, ok := seen[key]; ok {
+			return nil, ErrInvalidConfig
+		}
+		seen[key] = struct{}{}
+		var value json.RawMessage
+		if err := d.Decode(&value); err != nil {
+			return nil, ErrInvalidConfig
+		}
+		switch key {
+		case "controllerURL":
+			raw.ControllerURL = value
+		case "caFile":
+			raw.CAFile = value
+		case "proxyFile":
+			raw.ProxyFile = value
+		case "stateDir":
+			raw.StateDir = value
+		case "operatorGroup":
+			raw.OperatorGroup = value
+		default:
+			return nil, ErrInvalidConfig
+		}
+	}
+	end, err := d.Token()
+	if err != nil || end != json.Delim('}') {
+		return nil, ErrInvalidConfig
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		return nil, ErrInvalidConfig
+	}
+	var cfg Config
+	if cfg.ControllerURL, err = requiredString(raw.ControllerURL); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.CAFile, err = requiredString(raw.CAFile); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.ProxyFile, err = optionalString(raw.ProxyFile); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	cfg.StateDir, err = optionalString(raw.StateDir)
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.StateDir == "" {
+		cfg.StateDir = DefaultStateDir
+	}
+	cfg.OperatorGroup, err = optionalString(raw.OperatorGroup)
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if _, err := control.ParseControllerURL(cfg.ControllerURL); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if !validAbsolutePath(cfg.CAFile) || !validAbsolutePath(cfg.StateDir) || (cfg.ProxyFile != "" && !validAbsolutePath(cfg.ProxyFile)) || !validGroup(cfg.OperatorGroup) {
+		return nil, ErrInvalidConfig
+	}
+	return &cfg, nil
+}
+
+// Load reads and validates a root-owned configuration file.
+func Load(path string) (*Config, error) { return loadFile(path) }
+
+func requiredString(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", ErrInvalidConfig
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil || s == "" || strings.IndexByte(s, 0) >= 0 {
+		return "", ErrInvalidConfig
+	}
+	return s, nil
+}
+
+func optionalString(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	return requiredString(raw)
+}
+
+func validAbsolutePath(s string) bool {
+	return strings.HasPrefix(s, "/") && !strings.ContainsAny(s, "\r\n\t")
+}
+
+func validGroup(s string) bool {
+	if s == "" || len(s) > 255 || strings.ContainsAny(s, "/\\\r\n\t ") {
+		return s == ""
+	}
+	return true
+}
+
+// LoadProxy parses the explicitly configured proxy using the control package's
+// bounded parser. No direct fallback is introduced here (ADR-081).
+func (c *Config) LoadProxy() (*control.ProxyConfig, error) {
+	if c == nil || c.ProxyFile == "" {
+		return nil, nil
+	}
+	return control.LoadProxyConfig(c.ProxyFile, "")
+}

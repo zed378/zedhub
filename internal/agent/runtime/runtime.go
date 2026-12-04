@@ -1,0 +1,186 @@
+// Package runtime coordinates the P1 Linux agent process lifecycle. Concrete
+// transport and platform components are supplied through consumer-side seams
+// so startup, reconnect ownership, lease checks, and teardown can be tested.
+package runtime
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/control"
+)
+
+var (
+	ErrInvalidConfig         = errors.New("agent runtime: invalid configuration")
+	ErrKeyLoad               = errors.New("agent runtime: failed to load machine identity")
+	ErrInstallerStart        = errors.New("agent runtime: failed to initialize closed installation")
+	ErrControlSessionStopped = errors.New("agent runtime: control session stopped unexpectedly")
+	ErrLeaseCheck            = errors.New("agent runtime: failed to enforce installation lease")
+	ErrShutdown              = errors.New("agent runtime: shutdown failed")
+	ErrAlreadyRunning        = errors.New("agent runtime: already running")
+)
+
+// KeyStore returns the machine public key used to bind protected installation
+// state. Private material remains inside the key package and authenticator.
+type KeyStore interface {
+	LoadMachinePublicKey(ctx context.Context) ([32]byte, error)
+}
+
+// Installer owns protected state, the nftables gate, and the WireGuard device.
+// Start performs restart recovery closed and loads the durable revision floor;
+// Down removes only owned state. Those platform steps stay inside the existing
+// deny-barrier implementation rather than being duplicated here.
+type Installer interface {
+	Start(ctx context.Context, machinePublicKey [32]byte) error
+	CheckLease(ctx context.Context) (bool, error)
+	Down(ctx context.Context) error
+}
+
+// NetmapSource validates snapshots/deltas and sends every accepted view to the
+// installer behind its deny barrier. CheckLease closes the gate on expiry while
+// allowing the control session to reconnect for fresh authenticated state.
+type NetmapSource interface {
+	control.NetmapHandler
+	CheckLease(ctx context.Context) bool
+}
+
+// ControlSession owns the outbound authenticated reconnect loop, already
+// configured with Netmaps as its stream handler. Temporary controller failures
+// must be retried internally; Run returns only on cancellation or a fatal error.
+type ControlSession interface {
+	Run(ctx context.Context) error
+}
+
+// Ticker exposes clock ticks without binding lifecycle tests to wall time.
+type Ticker interface {
+	C() <-chan time.Time
+	Stop()
+}
+
+// Clock supplies the periodic lease-check ticker.
+type Clock interface {
+	NewTicker(interval time.Duration) Ticker
+}
+
+type realClock struct{}
+type realTicker struct{ ticker *time.Ticker }
+
+func (realClock) NewTicker(interval time.Duration) Ticker {
+	return realTicker{ticker: time.NewTicker(interval)}
+}
+func (t realTicker) C() <-chan time.Time { return t.ticker.C }
+func (t realTicker) Stop()               { t.ticker.Stop() }
+
+// Config contains already-constructed P1 subsystem adapters. The control
+// session must already be configured to use Netmaps as its stream handler.
+type Config struct {
+	Keys               KeyStore
+	Installer          Installer
+	Control            ControlSession
+	Netmaps            NetmapSource
+	Clock              Clock
+	LeaseCheckInterval time.Duration
+	ShutdownTimeout    time.Duration
+}
+
+// Runtime supervises one daemon lifecycle. It starts the protected installer
+// before network activity, checks netmap validity while the control client
+// reconnects, and joins the session before tearing down owned data-plane state.
+type Runtime struct {
+	cfg Config
+
+	mu      sync.Mutex
+	running bool
+}
+
+// New validates all dependencies and timing bounds before the daemon starts.
+func New(cfg Config) (*Runtime, error) {
+	if cfg.Keys == nil || cfg.Installer == nil || cfg.Control == nil || cfg.Netmaps == nil ||
+		cfg.LeaseCheckInterval <= 0 || cfg.ShutdownTimeout <= 0 {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.Clock == nil {
+		cfg.Clock = realClock{}
+	}
+	return &Runtime{cfg: cfg}, nil
+}
+
+// Run starts a single agent lifecycle and blocks until shutdown or a fatal
+// control-worker exit. Installer.Start implements ADR-057 fresh-snapshot-only
+// recovery; no cached record can reopen the gate. The netmap receiver continues
+// lease checks during controller outages while the session retries.
+func (r *Runtime) Run(ctx context.Context) error {
+	r.mu.Lock()
+	if r.running {
+		r.mu.Unlock()
+		return ErrAlreadyRunning
+	}
+	r.running = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.running = false
+		r.mu.Unlock()
+	}()
+
+	machinePublicKey, err := r.cfg.Keys.LoadMachinePublicKey(ctx)
+	if err != nil || machinePublicKey == ([32]byte{}) {
+		return errors.Join(ErrKeyLoad, r.downAfterFailure(ctx))
+	}
+	if err := r.cfg.Installer.Start(ctx, machinePublicKey); err != nil {
+		return errors.Join(ErrInstallerStart, r.downAfterFailure(ctx))
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	sessionDone := make(chan error, 1)
+	go func() {
+		sessionDone <- r.cfg.Control.Run(runCtx)
+	}()
+	ticker := r.cfg.Clock.NewTicker(r.cfg.LeaseCheckInterval)
+	defer ticker.Stop()
+
+	var result error
+	sessionExited := false
+	for result == nil && !sessionExited && ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+		case sessionErr := <-sessionDone:
+			sessionExited = true
+			_ = sessionErr
+			if ctx.Err() == nil {
+				// Do not propagate dependency errors: control implementations may
+				// wrap credentials or transport details that must not reach callers.
+				result = ErrControlSessionStopped
+			}
+		case <-ticker.C():
+			// Receiver expiry callbacks close the timed gate. A false result is a
+			// closed offline state, not a reason to stop bounded reconnection.
+			if _, err := r.cfg.Installer.CheckLease(runCtx); err != nil {
+				result = ErrLeaseCheck
+				continue
+			}
+			_ = r.cfg.Netmaps.CheckLease(runCtx)
+		}
+	}
+	cancel()
+	if !sessionExited {
+		sessionErr := <-sessionDone
+		_ = sessionErr
+	}
+	if err := r.downAfterFailure(ctx); err != nil {
+		result = errors.Join(result, ErrShutdown)
+	}
+	return result
+}
+
+func (r *Runtime) downAfterFailure(parent context.Context) error {
+	base := context.WithoutCancel(parent)
+	ctx, cancel := context.WithTimeout(base, r.cfg.ShutdownTimeout)
+	defer cancel()
+	if err := r.cfg.Installer.Down(ctx); err != nil {
+		return ErrShutdown
+	}
+	return nil
+}

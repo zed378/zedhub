@@ -10,14 +10,13 @@ import (
 	"github.com/zed378/zedhub/internal/agent/keys"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
-	"github.com/zed378/zedhub/internal/agent/wg"
 )
 
 var ErrBinding = errors.New("agent daemon: missing or invalid identity binding")
 
-// Inputs are explicit until configuration and durable enrollment-state sources
-// are specified under PG-32. Installation owns the filter, WG and state store;
-// callers must supply the persisted node key, never a replacement (ADR-038).
+// Inputs are explicit until the process-level bootstrap loads validated
+// configuration and durable enrollment identity (ADR-097). Installation owns
+// the filter, WG manager and protected state store.
 type Inputs struct {
 	Identity           *keys.Identity
 	ControllerID       string
@@ -36,19 +35,28 @@ type Wiring struct {
 	Control   *control.Client
 }
 
-// Compose constructs an already-enrolled session. Enrollment bootstrap is left
-// blocked until durable identity/op-id recovery and key handoff exist (P1-10).
+// Compose constructs an already-enrolled session. Key handoff is taken only
+// from the persisted node identity; caller-supplied installation key bytes are
+// ignored (ADR-038, AB-21).
 func Compose(in Inputs) (*Wiring, error) {
-	if in.Identity == nil || !in.Installation.Enrolled || in.LeaseCheckInterval <= 0 || in.ShutdownTimeout <= 0 {
+	if in.Identity == nil || !in.Installation.Enrolled || in.LeaseCheckInterval < 0 || in.ShutdownTimeout < 0 {
 		return nil, ErrBinding
+	}
+	if in.LeaseCheckInterval == 0 {
+		in.LeaseCheckInterval = time.Second
+	}
+	if in.ShutdownTimeout == 0 {
+		in.ShutdownTimeout = 10 * time.Second
 	}
 	pub := in.Identity.PublicKeys()
 	if pub.Machine == ([32]byte{}) || in.Installation.Local.NodePublicKey != pub.Node {
 		return nil, ErrBinding
 	}
-	if err := wg.ValidateDeviceSpec(wg.DeviceSpec{PrivateKey: in.Installation.NodePrivateKey, PublicKey: pub.Node, MTU: wg.TunnelMTU, ListenPort: in.Installation.ListenPort}); err != nil {
+	privateKey, err := in.Identity.WireGuardPrivateKey()
+	if err != nil {
 		return nil, ErrBinding
 	}
+	in.Installation.NodePrivateKey = privateKey
 	installer, err := install.NewInstaller(in.Installation)
 	if err != nil {
 		return nil, ErrBinding

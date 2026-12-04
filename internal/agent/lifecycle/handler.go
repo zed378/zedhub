@@ -1,0 +1,305 @@
+// Package lifecycle implements sanitized local lifecycle and diagnostic handlers.
+package lifecycle
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/netip"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/localapi"
+	"github.com/zed378/zedhub/internal/agent/ping"
+)
+
+// Runtime is the local control seam. Implementations own start/stop concurrency
+// and must keep enrollment credentials transient (ADR-032, AB-21).
+type Runtime interface {
+	Up(context.Context, string, string) error
+	Down(context.Context) error
+}
+
+// StatusProvider returns an already-sanitized, current status view.
+type StatusProvider interface {
+	Status(context.Context) (Status, error)
+}
+
+// PeerDirectory resolves only the current minimal authenticated peer view.
+// Implementations must never resolve a name or address outside that view.
+type PeerDirectory interface {
+	ResolvePeer(context.Context, string) (Peer, bool, error)
+}
+
+// Pinger probes only via the owned tunnel and must cancel on down or revocation.
+type Pinger interface {
+	Probe(context.Context, netip.Addr, ping.Family, uint32, time.Duration) ([]ping.Result, error)
+}
+
+type Dependencies struct {
+	Runtime Runtime
+	Status  StatusProvider
+	Peers   PeerDirectory
+	Pinger  Pinger
+}
+
+// Handler dispatches the four P1 local operations with no raw dependency error
+// or credential returned to the socket client (AB-20, AB-21, ADR-099).
+type Handler struct{ deps Dependencies }
+
+func New(deps Dependencies) (*Handler, error) {
+	return &Handler{deps: deps}, nil
+}
+
+type Status struct {
+	State               string       `json:"state"`
+	ControllerConnected bool         `json:"controllerConnected"`
+	NodeID              string       `json:"nodeID"`
+	NetworkID           string       `json:"networkID"`
+	Addresses           []string     `json:"addresses"`
+	GateOpen            bool         `json:"gateOpen"`
+	LeaseExpires        int64        `json:"leaseExpires"`
+	Peers               []StatusPeer `json:"peers"`
+}
+
+type StatusPeer struct {
+	NodeID        string   `json:"nodeID"`
+	Addresses     []string `json:"addresses"`
+	LastHandshake int64    `json:"lastHandshake"`
+}
+
+type Peer struct {
+	NodeID          string
+	Addresses       []netip.Addr
+	Active          bool
+	MayInitiateEcho bool
+}
+
+type pingRequest struct {
+	Target    string `json:"target"`
+	Family    string `json:"family,omitempty"`
+	Count     uint32 `json:"count,omitempty"`
+	TimeoutMS uint32 `json:"timeout_ms,omitempty"`
+}
+
+type upResult struct {
+	State     string   `json:"state"`
+	NodeID    string   `json:"nodeID,omitempty"`
+	NetworkID string   `json:"networkID,omitempty"`
+	Addresses []string `json:"addresses,omitempty"`
+}
+
+type downResult struct {
+	State string `json:"state"`
+}
+
+type pingResult struct {
+	Transmitted uint32  `json:"transmitted"`
+	Received    uint32  `json:"received"`
+	RTTMinMS    float64 `json:"rttMinMs"`
+	RTTAvgMS    float64 `json:"rttAvgMs"`
+	RTTMaxMS    float64 `json:"rttMaxMs"`
+}
+
+func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Response, error) {
+	if h == nil || ctx == nil || len(req.Payload) > localapi.MaxRequestBytes {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if err := ctx.Err(); err != nil {
+		return failure("CANCELED"), nil
+	}
+	switch req.Method {
+	case "up":
+		return h.up(ctx, req.Payload)
+	case "down":
+		if err := decodePayload(req.Payload, &struct{}{}); err != nil {
+			return failure("INVALID_ARGUMENT"), nil
+		}
+		if h.deps.Runtime == nil {
+			return failure("UNAVAILABLE"), nil
+		}
+		if err := h.deps.Runtime.Down(ctx); err != nil {
+			return failure("FAILED_PRECONDITION"), nil
+		}
+		return success(downResult{State: "down"})
+	case "status":
+		if err := decodePayload(req.Payload, &struct{}{}); err != nil {
+			return failure("INVALID_ARGUMENT"), nil
+		}
+		if h.deps.Status == nil {
+			return failure("UNAVAILABLE"), nil
+		}
+		status, err := h.deps.Status.Status(ctx)
+		if err != nil || ctx.Err() != nil {
+			return failure("UNAVAILABLE"), nil
+		}
+		return success(status)
+	case "ping":
+		return h.ping(ctx, req.Payload)
+	default:
+		return failure("INVALID_ARGUMENT"), nil
+	}
+}
+
+func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {
+	var request localapi.UpRequest
+	if err := decodePayload(raw, &request); err != nil || len(request.ControllerURL) > localapi.MaxControllerURLBytes || len(request.PreauthKey) > localapi.MaxPreauthKeyBytes {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if h.deps.Runtime == nil {
+		return failure("UNAVAILABLE"), nil
+	}
+	if err := h.deps.Runtime.Up(ctx, request.ControllerURL, request.PreauthKey); err != nil || ctx.Err() != nil {
+		return failure("FAILED_PRECONDITION"), nil
+	}
+	result := upResult{State: "up"}
+	if h.deps.Status != nil {
+		status, err := h.deps.Status.Status(ctx)
+		if err != nil || ctx.Err() != nil {
+			return failure("UNAVAILABLE"), nil
+		}
+		result.NodeID, result.NetworkID, result.Addresses = status.NodeID, status.NetworkID, append([]string(nil), status.Addresses...)
+	}
+	return success(result)
+}
+
+func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {
+	var request pingRequest
+	if err := decodePayload(raw, &request); err != nil {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if request.Target == "" || len(request.Target) > localapi.MaxPeerSelectorBytes {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	family := ping.IPv4
+	switch request.Family {
+	case "", "ipv4":
+		request.Family = "ipv4"
+	case "ipv6":
+		family = ping.IPv6
+	default:
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if request.Count == 0 {
+		request.Count = ping.DefaultCount
+	}
+	if request.TimeoutMS == 0 {
+		request.TimeoutMS = uint32(ping.DefaultTimeout / time.Millisecond)
+	}
+	timeout := time.Duration(request.TimeoutMS) * time.Millisecond
+	if err := ping.ValidateOptions(request.Count, timeout); err != nil {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if h.deps.Status == nil || h.deps.Peers == nil || h.deps.Pinger == nil {
+		return failure("UNAVAILABLE"), nil
+	}
+	status, err := h.deps.Status.Status(ctx)
+	if err != nil || ctx.Err() != nil {
+		return failure("UNAVAILABLE"), nil
+	}
+	if !status.GateOpen {
+		return failure("FAILED_PRECONDITION"), nil
+	}
+	peer, found, err := h.deps.Peers.ResolvePeer(ctx, request.Target)
+	if err != nil || ctx.Err() != nil {
+		return failure("UNAVAILABLE"), nil
+	}
+	if !found || !peer.Active || !peer.MayInitiateEcho {
+		return failure("NOT_AUTHORIZED"), nil
+	}
+	var target netip.Addr
+	for _, candidate := range peer.Addresses {
+		if !validTarget(candidate) || candidate.Is4() != (family == ping.IPv4) {
+			continue
+		}
+		target = candidate
+		break
+	}
+	if !target.IsValid() {
+		return failure("NOT_AUTHORIZED"), nil
+	}
+	results, err := h.deps.Pinger.Probe(ctx, target, family, request.Count, timeout)
+	if err != nil || ctx.Err() != nil || len(results) != int(request.Count) {
+		return failure("FAILED_PRECONDITION"), nil
+	}
+	return success(summarize(results))
+}
+
+func summarize(results []ping.Result) pingResult {
+	result := pingResult{Transmitted: uint32(len(results))} // #nosec G115 -- the caller requires len(results) == the validated count.
+	var total time.Duration
+	var minRTT, maxRTT time.Duration
+	for _, probe := range results {
+		if probe.Status != ping.StatusOK {
+			continue
+		}
+		if probe.RTT < 0 {
+			continue
+		}
+		if result.Received == 0 || probe.RTT < minRTT {
+			minRTT = probe.RTT
+		}
+		if result.Received == 0 || probe.RTT > maxRTT {
+			maxRTT = probe.RTT
+		}
+		result.Received++
+		total += probe.RTT
+	}
+	if result.Received > 0 {
+		result.RTTMinMS = float64(minRTT) / float64(time.Millisecond)
+		result.RTTAvgMS = float64(total) / float64(result.Received) / float64(time.Millisecond)
+		result.RTTMaxMS = float64(maxRTT) / float64(time.Millisecond)
+	}
+	return result
+}
+
+func validTarget(addr netip.Addr) bool {
+	return addr.IsValid() && !addr.Is4In6() && addr.Zone() == "" && addr.IsGlobalUnicast()
+}
+
+func decodePayload(raw json.RawMessage, dst any) error {
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	if len(raw) > localapi.MaxRequestBytes {
+		return localapi.ErrFrameTooLarge
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return localapi.ErrInvalidRequest
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return localapi.ErrInvalidRequest
+	}
+	return nil
+}
+
+func success(value any) (localapi.Response, error) {
+	data, err := json.Marshal(value)
+	if err != nil || len(data) > localapi.MaxResponseBytes {
+		return failure("INTERNAL"), nil
+	}
+	return localapi.Response{Version: localapi.ProtocolVersion, OK: true, Payload: data}, nil
+}
+
+func failure(code string) localapi.Response {
+	message := "local operation failed"
+	if code == "NOT_AUTHORIZED" {
+		message = "peer is not authorized"
+	}
+	if code == "INVALID_ARGUMENT" {
+		message = "invalid local request"
+	}
+	if code == "UNAVAILABLE" {
+		message = "local status unavailable"
+	}
+	if code == "CANCELED" {
+		message = "local operation canceled"
+	}
+	if code == "FAILED_PRECONDITION" {
+		message = "local operation failed"
+	}
+	return localapi.ErrorResponse(code, message)
+}

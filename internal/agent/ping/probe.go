@@ -205,7 +205,10 @@ func probeWithConn(ctx context.Context, target netip.Addr, count uint32, timeout
 			}
 			return results, ErrProbeFailed
 		}
-		result := Result{Sequence: uint16(seq), PeerIP: target, Status: StatusTimeout}
+		// Count a successful send even if cancellation interrupts its reply wait
+		// (ADR-099, AB-05). Failed or short writes never count as transmitted.
+		results = append(results, Result{Sequence: uint16(seq), PeerIP: target, Status: StatusTimeout})
+		result := &results[len(results)-1]
 		buffer := make([]byte, maxReplyPacketBytes+1)
 		for {
 			if err := ctx.Err(); err != nil {
@@ -239,7 +242,6 @@ func probeWithConn(ctx context.Context, target netip.Addr, count uint32, timeout
 			result.RTT = time.Since(start)
 			break
 		}
-		results = append(results, result)
 	}
 	return results, nil
 }

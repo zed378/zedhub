@@ -1,0 +1,22 @@
+//go:build !linux
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestAB10_IdentityUnsupportedFailsClosed(t *testing.T) {
+	if _, err := OpenFileStore("unused"); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatal("unsupported open accepted")
+	}
+	s := &FileStore{}
+	if _, err := s.Load(context.Background(), "unused"); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatal("unsupported load accepted")
+	}
+	if err := s.Save(context.Background(), Record{}); !errors.Is(err, ErrUnsupportedPlatform) {
+		t.Fatal("unsupported save accepted")
+	}
+}

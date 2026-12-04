@@ -9,14 +9,15 @@ import (
 	"strings"
 
 	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/controlproto"
 )
 
 const (
-	// maxConfigBytes bounds configuration parsing before any allocation based on input.
-	// The value is an initial implementation bound; the schema does not currently
-	// specify a larger limit (AB-04).
+	// ADR-097 bounds configuration parsing to 4 KiB (AB-04).
 	maxConfigBytes  = 4 << 10
 	DefaultStateDir = "/var/lib/zedhub/agent"
+	// DefaultListenPort is the ADR-097 UDP bind port when omitted.
+	DefaultListenPort = 51820
 )
 
 var ErrInvalidConfig = errors.New("invalid agent configuration")
@@ -24,10 +25,12 @@ var ErrInvalidConfig = errors.New("invalid agent configuration")
 // Config is the non-secret root-owned zedhubd configuration.
 type Config struct {
 	ControllerURL string `json:"controllerURL"`
+	ControllerID  string `json:"controllerID"`
 	CAFile        string `json:"caFile"`
 	ProxyFile     string `json:"proxyFile,omitempty"`
 	StateDir      string `json:"stateDir,omitempty"`
 	OperatorGroup string `json:"operatorGroup,omitempty"`
+	ListenPort    uint16 `json:"listenPort"`
 }
 
 // Parse decodes a bounded strict JSON configuration. Values are never included
@@ -46,12 +49,14 @@ func Parse(data []byte) (*Config, error) {
 	}
 	var raw struct {
 		ControllerURL json.RawMessage
+		ControllerID  json.RawMessage
 		CAFile        json.RawMessage
 		ProxyFile     json.RawMessage
 		StateDir      json.RawMessage
 		OperatorGroup json.RawMessage
+		ListenPort    json.RawMessage
 	}
-	seen := make(map[string]struct{}, 5)
+	seen := make(map[string]struct{}, 7)
 	for d.More() {
 		keyToken, err := d.Token()
 		if err != nil {
@@ -72,6 +77,8 @@ func Parse(data []byte) (*Config, error) {
 		switch key {
 		case "controllerURL":
 			raw.ControllerURL = value
+		case "controllerID":
+			raw.ControllerID = value
 		case "caFile":
 			raw.CAFile = value
 		case "proxyFile":
@@ -80,6 +87,8 @@ func Parse(data []byte) (*Config, error) {
 			raw.StateDir = value
 		case "operatorGroup":
 			raw.OperatorGroup = value
+		case "listenPort":
+			raw.ListenPort = value
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -95,6 +104,21 @@ func Parse(data []byte) (*Config, error) {
 	var cfg Config
 	if cfg.ControllerURL, err = requiredString(raw.ControllerURL); err != nil {
 		return nil, ErrInvalidConfig
+	}
+	if cfg.ControllerID, err = requiredString(raw.ControllerID); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	// ADR-054 binds the exact configured opaque identity bytes; do not normalize.
+	if err := controlproto.ValidateOpaqueID(cfg.ControllerID, 1, controlproto.MaxControllerIDBytes); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	cfg.ListenPort = DefaultListenPort
+	if len(raw.ListenPort) != 0 {
+		var port uint16
+		if err := json.Unmarshal(raw.ListenPort, &port); err != nil || port == 0 {
+			return nil, ErrInvalidConfig
+		}
+		cfg.ListenPort = port
 	}
 	if cfg.CAFile, err = requiredString(raw.CAFile); err != nil {
 		return nil, ErrInvalidConfig

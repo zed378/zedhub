@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,8 +22,8 @@ import (
 )
 
 const (
-	maxProxyConfigBytes   = 16 << 10
-	maxProxyCredsBytes    = 4 << 10
+	maxProxyConfigBytes   = 4 << 10
+	maxProxyCredsBytes    = 1 << 10
 	maxProxyResponseBytes = 16 << 10
 )
 
@@ -139,107 +140,92 @@ func (c ProxyConfig) LogValue() slog.Value {
 	)
 }
 
-// ParseProxyCredentials parses a bounded key=value credentials payload (ADR-081).
+// ParseProxyCredentials accepts one bounded user:password line (ADR-093).
 func ParseProxyCredentials(data []byte) (*ProxyCredentials, error) {
 	if len(data) == 0 || len(data) > maxProxyCredsBytes {
-		return nil, fmt.Errorf("%w: credentials size out of bounds", ErrInvalidProxyConfig)
+		return nil, ErrInvalidProxyConfig
 	}
-	var username, password string
-	var sawUser, sawPass bool
-	for _, rawLine := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("%w: malformed credentials line", ErrInvalidProxyConfig)
-		}
-		key := strings.TrimSpace(k)
-		switch key {
-		case "username":
-			if sawUser {
-				return nil, fmt.Errorf("%w: duplicate username", ErrInvalidProxyConfig)
-			}
-			username = strings.TrimSpace(v)
-			sawUser = true
-		case "password":
-			if sawPass {
-				return nil, fmt.Errorf("%w: duplicate password", ErrInvalidProxyConfig)
-			}
-			password = v
-			sawPass = true
-		default:
-			return nil, fmt.Errorf("%w: unknown credentials key", ErrInvalidProxyConfig)
-		}
+	line := strings.TrimSuffix(string(data), "\n")
+	if len(data) > 0 && data[len(data)-1] == '\n' {
+		line = strings.TrimSuffix(line, "\r")
 	}
-	if !sawUser || !sawPass {
-		return nil, fmt.Errorf("%w: missing username or password", ErrInvalidProxyConfig)
+	username, password, ok := strings.Cut(line, ":")
+	if !ok {
+		return nil, ErrInvalidProxyConfig
 	}
 	return NewBasicProxyCredentials(username, password)
 }
 
-// ParseProxyConfig parses a bounded root-owned proxy config file (ADR-081).
-func ParseProxyConfig(data []byte, creds *ProxyCredentials) (*ProxyConfig, error) {
+type proxyFileConfig struct {
+	url             string
+	credentialsFile string
+}
+
+// parseProxyFile checks decoded key names explicitly: encoding/json otherwise
+// accepts duplicate and case-insensitive struct fields (ADR-093, AB-04).
+func parseProxyFile(data []byte) (proxyFileConfig, error) {
+	var cfg proxyFileConfig
 	if len(data) == 0 || len(data) > maxProxyConfigBytes {
-		return nil, fmt.Errorf("%w: proxy config size out of bounds", ErrInvalidProxyConfig)
+		return cfg, ErrInvalidProxyConfig
 	}
-	var proxyURL string
-	var authStr string
-	var sawURL, sawAuth bool
+	d := json.NewDecoder(bytes.NewReader(data))
+	tok, err := d.Token()
+	if err != nil || tok != json.Delim('{') {
+		return cfg, ErrInvalidProxyConfig
+	}
+	seen := make(map[string]bool, 2)
+	for d.More() {
+		tok, err := d.Token()
+		if err != nil {
+			return cfg, ErrInvalidProxyConfig
+		}
+		key, ok := tok.(string)
+		if !ok || seen[key] || (key != "url" && key != "credentialsFile") {
+			return cfg, ErrInvalidProxyConfig
+		}
+		seen[key] = true
+		var raw json.RawMessage
+		if err := d.Decode(&raw); err != nil || len(raw) == 0 || raw[0] != '"' {
+			return cfg, ErrInvalidProxyConfig
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil || value == "" || hasControlOrCRLF(value) {
+			return cfg, ErrInvalidProxyConfig
+		}
+		if key == "url" {
+			cfg.url = value
+		} else {
+			cfg.credentialsFile = value
+		}
+	}
+	tok, err = d.Token()
+	if err != nil || tok != json.Delim('}') {
+		return cfg, ErrInvalidProxyConfig
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF || !seen["url"] {
+		return cfg, ErrInvalidProxyConfig
+	}
+	return cfg, nil
+}
 
-	for _, rawLine := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			return nil, fmt.Errorf("%w: malformed config line", ErrInvalidProxyConfig)
-		}
-		key := strings.TrimSpace(k)
-		val := strings.TrimSpace(v)
-		switch key {
-		case "proxy_url":
-			if sawURL {
-				return nil, fmt.Errorf("%w: duplicate proxy_url", ErrInvalidProxyConfig)
-			}
-			proxyURL = val
-			sawURL = true
-		case "auth_scheme":
-			if sawAuth {
-				return nil, fmt.Errorf("%w: duplicate auth_scheme", ErrInvalidProxyConfig)
-			}
-			authStr = strings.ToLower(val)
-			sawAuth = true
-		default:
-			return nil, fmt.Errorf("%w: unknown proxy config key", ErrInvalidProxyConfig)
-		}
+// ParseProxyConfig decodes strict JSON and binds supplied credentials to the
+// separate credentialsFile reference; no legacy fallback is allowed (ADR-093).
+func ParseProxyConfig(data []byte, creds *ProxyCredentials) (*ProxyConfig, error) {
+	cfg, err := parseProxyFile(data)
+	if err != nil {
+		return nil, err
 	}
-	if !sawURL {
-		return nil, fmt.Errorf("%w: missing proxy_url", ErrInvalidProxyConfig)
-	}
-	if !sawAuth {
-		authStr = "none"
-	}
-
-	var scheme ProxyAuthScheme
-	switch authStr {
-	case "none":
-		if creds != nil {
-			return nil, fmt.Errorf("%w: unexpected credentials for auth_scheme=none", ErrInvalidProxyConfig)
-		}
-		scheme = ProxyAuthNone
-	case "basic":
+	scheme := ProxyAuthNone
+	if cfg.credentialsFile != "" {
 		if creds == nil || creds.authHeader() == "" {
-			return nil, fmt.Errorf("%w: basic auth requires credentials", ErrInvalidProxyConfig)
+			return nil, ErrInvalidProxyConfig
 		}
 		scheme = ProxyAuthBasic
-	default:
-		return nil, fmt.Errorf("%w: unsupported proxy auth scheme", ErrInvalidProxyConfig)
+	} else if creds != nil {
+		return nil, ErrInvalidProxyConfig
 	}
-
-	return buildProxyConfig(proxyURL, scheme, creds)
+	return buildProxyConfig(cfg.url, scheme, creds)
 }
 
 func buildProxyConfig(rawURL string, auth ProxyAuthScheme, creds *ProxyCredentials) (*ProxyConfig, error) {

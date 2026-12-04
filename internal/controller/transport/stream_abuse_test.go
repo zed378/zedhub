@@ -1,0 +1,198 @@
+package transport
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// AB-05: reconnect churn must release slots exactly once and never evict a live node.
+func TestAB05_Netmap_ReconnectStormRegistry(t *testing.T) {
+	adm := NewAdmissionController(nil)
+	r := NewStreamRegistry(4, adm)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	unbind, err := r.bindNode("healthy", 1, cancel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unbind()
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Go(func() {
+			for j := 0; j < 32; j++ {
+				release, err := r.acquireStream()
+				if err != nil {
+					if !errors.Is(err, ErrAdmissionExhausted) {
+						t.Error("unexpected admission error")
+					}
+					continue
+				}
+				if undo, err := r.bindNode("healthy", 2, func() {}); err == nil {
+					undo()
+					t.Error("duplicate subscription admitted")
+				}
+				release()
+				release()
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		t.Fatal("storm canceled healthy node")
+	}
+	metrics := adm.Snapshot()
+	if metrics.ActiveStreams != 0 || metrics.PeakStreams > 4 || metrics.StreamCapRejected == 0 {
+		t.Fatalf("unexpected stream accounting: %+v", metrics)
+	}
+	unbind()
+	undo, err := r.bindNode("healthy", 3, func() {})
+	if err != nil {
+		t.Fatal("node cannot reconnect after release")
+	}
+	defer undo()
+	// An old stream cleanup cannot remove the replacement binding (ADR-048).
+	unbind()
+	if stale, err := r.bindNode("healthy", 4, func() {}); err == nil {
+		stale()
+		t.Fatal("stale cleanup removed replacement")
+	}
+}
+
+type stalledWriteStream struct {
+	grpc.ServerStream
+	done   <-chan struct{}
+	exited chan struct{}
+	err    error
+}
+
+func (s *stalledWriteStream) Send(*controlv1.ControllerMessage) error {
+	if s.done != nil {
+		<-s.done
+	}
+	close(s.exited)
+	return s.err
+}
+func (*stalledWriteStream) Recv() (*controlv1.AgentMessage, error) { return nil, errors.New("unused") }
+
+func helloResponse() *controlv1.ControllerMessage {
+	return &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Hello{Hello: &controlv1.VersionHelloResponse{SelectedMajor: 1}}}
+}
+
+// AB-05: a stalled transport write is abandoned at the bound; RPC teardown owns its release.
+func TestAB05_Netmap_SlowWriteDeadlineAndRecovery(t *testing.T) {
+	adm := NewAdmissionController(nil)
+	svc := &controlService{admission: adm, writeDeadline: 10 * time.Millisecond}
+	done := make(chan struct{})
+	stream := &stalledWriteStream{done: done, exited: make(chan struct{})}
+	err := svc.sendWithDeadline(t.Context(), stream, helloResponse())
+	close(done)
+	select {
+	case <-stream.exited:
+	case <-time.After(time.Second):
+		t.Fatal("write worker failed to stop after transport close")
+	}
+	if status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("write code=%v", status.Code(err))
+	}
+	healthy := &stalledWriteStream{exited: make(chan struct{})}
+	svc.writeDeadline = controlproto.StreamWriteDeadline
+	if err := svc.sendWithDeadline(t.Context(), healthy, helloResponse()); err != nil {
+		t.Fatal(err)
+	}
+	if adm.Snapshot().WriteDeadlineClosed != 1 {
+		t.Fatal("missing deadline metric")
+	}
+}
+
+func TestAB21_Netmap_WriteErrorRedacted(t *testing.T) {
+	const canary = "SYNTHETIC_SECRET_write_internal"
+	svc := &controlService{admission: NewAdmissionController(nil), writeDeadline: controlproto.StreamWriteDeadline}
+	stream := &stalledWriteStream{exited: make(chan struct{}), err: status.Error(codes.Unavailable, canary)}
+	err := svc.sendWithDeadline(t.Context(), stream, helloResponse())
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("write code=%v", status.Code(err))
+	}
+	if strings.Contains(err.Error(), canary) {
+		t.Fatal("write diagnostic leaked")
+	}
+}
+
+type deadlineProbeHandler struct {
+	ChallengeHandler
+	canceled chan bool
+}
+
+func (h deadlineProbeHandler) IssueChallenge(ctx context.Context, _ IssueChallengeInput) (*controlv1.MachineChallenge, error) {
+	select {
+	case <-ctx.Done():
+		h.canceled <- true
+		return nil, ctx.Err()
+	case <-time.After(2 * time.Second):
+		h.canceled <- false
+		return nil, status.Error(codes.Internal, "handler outlived the deadline")
+	}
+}
+
+type scriptedStream struct {
+	grpc.ServerStream
+	ctx  context.Context
+	msgs chan *controlv1.AgentMessage
+}
+
+func (s *scriptedStream) Context() context.Context              { return s.ctx }
+func (*scriptedStream) Send(*controlv1.ControllerMessage) error { return nil }
+func (s *scriptedStream) Recv() (*controlv1.AgentMessage, error) {
+	select {
+	case m := <-s.msgs:
+		return m, nil
+	case <-s.ctx.Done():
+		return nil, s.ctx.Err()
+	}
+}
+
+// AB-05: the authentication deadline also bounds handler and database work (ADR-046).
+func TestAB05_HandshakeDeadlineCoversHandlerWork(t *testing.T) {
+	adm := NewAdmissionController(nil)
+	h := deadlineProbeHandler{canceled: make(chan bool, 1)}
+	svc := &controlService{
+		admission:         adm,
+		registry:          NewStreamRegistry(4, adm),
+		challengeHandler:  h,
+		handshakeDeadline: 100 * time.Millisecond,
+		writeDeadline:     time.Second,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := &scriptedStream{ctx: ctx, msgs: make(chan *controlv1.AgentMessage, 2)}
+	stream.msgs <- &controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
+		Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
+	}}
+	stream.msgs <- &controlv1.AgentMessage{Payload: &controlv1.AgentMessage_ChallengeRequest{
+		ChallengeRequest: &controlv1.IssueMachineChallengeRequest{
+			MachinePublicKey: make([]byte, 32),
+			Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
+			NetworkId:        "11111111-1111-4111-8111-111111111111",
+			NodeId:           "22222222-2222-4222-8222-222222222222",
+		},
+	}}
+	err := svc.Connect(stream)
+	if !<-h.canceled {
+		t.Fatal("handler context carried no authentication deadline")
+	}
+	if status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("Connect err = %v, want DeadlineExceeded", err)
+	}
+	if adm.Snapshot().HandshakeDeadlineExpired != 1 {
+		t.Fatal("handshake expiry not counted")
+	}
+}

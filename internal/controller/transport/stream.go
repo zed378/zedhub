@@ -323,16 +323,32 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	recvCh := startStreamReader(stream)
 
 	// Non-resetting authentication handshake deadline measured from stream start (ADR-046, ADR-067).
-	hsTimer := time.NewTimer(s.handshakeDeadline)
-	defer hsTimer.Stop()
+	// authCtx puts handler, database and send work under the same deadline (ADR-046).
+	authCtx, cancelAuth := context.WithTimeout(streamCtx, s.handshakeDeadline)
+	defer cancelAuth()
+	authExpired := func() bool {
+		return errors.Is(authCtx.Err(), context.DeadlineExceeded) && streamCtx.Err() == nil
+	}
+	deadlineErr := func() error {
+		s.admission.recordHandshakeTimeout()
+		return status.Error(codes.DeadlineExceeded, "authentication handshake deadline exceeded")
+	}
+	authFailure := func(err error) error {
+		if authExpired() {
+			return deadlineErr()
+		}
+		return err
+	}
 
 	recvPreProof := func() (*controlv1.AgentMessage, error) {
 		select {
 		case <-streamCtx.Done():
 			return nil, status.Error(codes.Canceled, "stream closed")
-		case <-hsTimer.C:
-			s.admission.recordHandshakeTimeout()
-			return nil, status.Error(codes.DeadlineExceeded, "authentication handshake deadline exceeded")
+		case <-authCtx.Done():
+			if authExpired() {
+				return nil, deadlineErr()
+			}
+			return nil, status.Error(codes.Canceled, "stream closed")
 		case res, ok := <-recvCh:
 			if !ok {
 				return nil, status.Error(codes.Canceled, "stream closed")
@@ -353,7 +369,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "unsupported protocol version")
 	}
-	if err := s.sendWithDeadline(streamCtx, stream, &controlv1.ControllerMessage{
+	if err := s.sendWithDeadline(authCtx, stream, &controlv1.ControllerMessage{
 		Payload: &controlv1.ControllerMessage_Hello{
 			Hello: &controlv1.VersionHelloResponse{
 				SelectedMajor: selectedVer.Major,
@@ -361,7 +377,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 			},
 		},
 	}); err != nil {
-		return err
+		return authFailure(err)
 	}
 
 	// Step 2: Admit and validate IssueMachineChallengeRequest (ADR-060, ADR-067).
@@ -377,7 +393,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	if err := s.admission.AdmitChallengeIdentity(machinePub); err != nil {
 		return status.Error(codes.ResourceExhausted, "challenge identity rate exhausted")
 	}
-	challenge, err := s.challengeHandler.IssueChallenge(streamCtx, IssueChallengeInput{
+	challenge, err := s.challengeHandler.IssueChallenge(authCtx, IssueChallengeInput{
 		StreamID:        streamID,
 		SelectedVersion: selectedVer,
 		Request:         chalReq,
@@ -385,15 +401,15 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		HasSource:       hasSource,
 	})
 	if err != nil {
-		return err
+		return authFailure(err)
 	}
 	if err := controlproto.ValidateMachineChallenge(challenge); err != nil {
 		return status.Error(codes.Internal, "invalid challenge generated")
 	}
-	if err := s.sendWithDeadline(streamCtx, stream, &controlv1.ControllerMessage{
+	if err := s.sendWithDeadline(authCtx, stream, &controlv1.ControllerMessage{
 		Payload: &controlv1.ControllerMessage_Challenge{Challenge: challenge},
 	}); err != nil {
-		return err
+		return authFailure(err)
 	}
 
 	// Step 3: Receive Proof or Enroll matching the stream-bound operation (ADR-067).
@@ -405,16 +421,18 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		return status.Error(codes.InvalidArgument, "malformed proof submission")
 	}
 
-	session, postAuthMsg, err := s.authenticateStream(streamCtx, streamID, selectedVer, chalReq, challenge, authMsg)
+	session, postAuthMsg, err := s.authenticateStream(authCtx, streamID, selectedVer, chalReq, challenge, authMsg)
 	if err != nil {
-		return err
+		return authFailure(err)
 	}
-	if err := s.sendWithDeadline(streamCtx, stream, postAuthMsg); err != nil {
-		return err
+	// A handler that returns late is refused; a committed enrollment is recovered by retry (ADR-032).
+	if authExpired() {
+		return deadlineErr()
 	}
-
-	// Handshake deadline met; stop timer without cancelling streamCtx.
-	hsTimer.Stop()
+	if err := s.sendWithDeadline(authCtx, stream, postAuthMsg); err != nil {
+		return authFailure(err)
+	}
+	cancelAuth()
 
 	// Step 4: Require P1-08 NetmapStreamer and bind 1 active stream per node (ADR-046).
 	if s.netmapStreamer == nil {
@@ -505,7 +523,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	wg.Wait()
 
 	if streamErr != nil {
-		return streamErr
+		return publicStreamError(streamErr)
 	}
 	select {
 	case wErr := <-writerErrCh:
@@ -670,13 +688,31 @@ func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiS
 	defer timer.Stop()
 	select {
 	case err := <-errCh:
-		return err
+		return publicStreamError(err)
 	case <-timer.C:
 		s.admission.recordWriteTimeout()
 		return status.Error(codes.DeadlineExceeded, "stream write deadline exceeded")
 	case <-ctx.Done():
 		return status.Error(codes.Canceled, "stream context canceled")
 	}
+}
+
+// publicStreamError preserves failure classes without exposing dependency errors,
+// status details, or raw netmaps to the remote peer (P1-08, AB-21).
+func publicStreamError(err error) error {
+	if err == nil {
+		return nil
+	}
+	code := status.Code(err)
+	switch {
+	case errors.Is(err, context.Canceled):
+		code = codes.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		code = codes.DeadlineExceeded
+	case code == codes.Unknown:
+		code = codes.Internal
+	}
+	return status.Error(code, "control stream failed")
 }
 
 func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) <-chan streamRecvResult {

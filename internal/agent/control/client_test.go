@@ -56,7 +56,7 @@ func TestProxyCredentialsRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewBasicProxyCredentials failed: %v", err)
 	}
-	cfg, err := ParseProxyConfig([]byte("proxy_url=http://127.0.0.1:8080\nauth_scheme=basic\n"), creds)
+	cfg, err := ParseProxyConfig([]byte(`{"url":"http://127.0.0.1:8080","credentialsFile":"/etc/zedhub/proxy.creds"}`), creds)
 	if err != nil {
 		t.Fatalf("ParseProxyConfig failed: %v", err)
 	}
@@ -93,10 +93,10 @@ func TestParseProxyConfigADR081(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ParseProxyConfig([]byte("proxy_url=http://proxy.internal:3128\nauth_scheme=none\n"), nil); err != nil {
+	if _, err := ParseProxyConfig([]byte(`{"url":"http://proxy.internal:3128"}`), nil); err != nil {
 		t.Fatalf("valid none proxy config rejected: %v", err)
 	}
-	if _, err := ParseProxyConfig([]byte("proxy_url=http://proxy.internal:3128\nauth_scheme=basic\n"), creds); err != nil {
+	if _, err := ParseProxyConfig([]byte(`{"url":"http://proxy.internal:3128","credentialsFile":"/etc/zedhub/proxy.creds"}`), creds); err != nil {
 		t.Fatalf("valid basic proxy config rejected: %v", err)
 	}
 
@@ -104,13 +104,13 @@ func TestParseProxyConfigADR081(t *testing.T) {
 		cfg   string
 		creds *ProxyCredentials
 	}{
-		{"proxy_url=socks5://proxy.internal:1080\nauth_scheme=none\n", nil},
-		{"proxy_url=http://user:pass@proxy.internal:3128\nauth_scheme=none\n", nil},
-		{"proxy_url=http://proxy.internal:3128\nauth_scheme=digest\n", creds},
-		{"proxy_url=http://proxy.internal:3128\nauth_scheme=ntlm\n", creds},
-		{"proxy_url=http://proxy.internal:3128\nauth_scheme=basic\n", nil},
-		{"proxy_url=http://proxy.internal:3128\nauth_scheme=none\n", creds},
-		{"unknown_key=1\n", nil},
+		{`{"url":"socks5://proxy.internal:1080"}`, nil},
+		{`{"url":"http://user:pass@proxy.internal:3128"}`, nil},
+		{`{"url":"http://proxy.internal:3128","auth_scheme":"digest"}`, creds},
+		{`{"url":"http://proxy.internal:3128/path"}`, nil},
+		{`{"url":"http://proxy.internal:3128","credentialsFile":"/etc/zedhub/proxy.creds"}`, nil},
+		{`{"url":"http://proxy.internal:3128"}`, creds},
+		{`{"unknown_key":"1"}`, nil},
 	}
 	for _, tc := range bad {
 		if _, err := ParseProxyConfig([]byte(tc.cfg), tc.creds); err == nil {
@@ -209,8 +209,8 @@ func FuzzParseControllerURL(f *testing.F) {
 }
 
 func FuzzParseProxyConfig(f *testing.F) {
-	f.Add([]byte("proxy_url=http://127.0.0.1:8080\nauth_scheme=none\n"))
-	f.Add([]byte("proxy_url=socks5://127.0.0.1:1080\nauth_scheme=none\n"))
+	f.Add([]byte(`{"url":"http://127.0.0.1:8080"}`))
+	f.Add([]byte(`{"url":"socks5://127.0.0.1:1080"}`))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		_, _ = ParseProxyConfig(data, nil)

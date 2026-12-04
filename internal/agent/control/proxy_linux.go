@@ -23,6 +23,15 @@ func loadProxyConfigForUID(configPath, credsPath string, expectedUID uint32) (*P
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidProxyConfig, err)
 	}
+	parsed, err := parseProxyFile(cfgBytes)
+	if err != nil {
+		return nil, ErrInvalidProxyConfig
+	}
+	// Keep the existing argument callable, but never let it override JSON (ADR-093).
+	if credsPath != "" && credsPath != parsed.credentialsFile {
+		return nil, ErrInvalidProxyConfig
+	}
+	credsPath = parsed.credentialsFile
 	var creds *ProxyCredentials
 	if credsPath != "" {
 		credBytes, err := readVerifiedFile(credsPath, expectedUID, maxProxyCredsBytes, true)
@@ -44,7 +53,7 @@ func readVerifiedFile(path string, expectedUID uint32, maxBytes int64, exact0600
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("invalid proxy file path")
 	}
 	abs = filepath.Clean(abs)
 	dir := filepath.Dir(abs)

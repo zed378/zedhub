@@ -1,2 +1,2 @@
 go test fuzz v1
-[]byte("proxy_url=socks5://127.0.0.1:1080\nauth_scheme=none\n")
+[]byte(`{"url":"socks5://127.0.0.1:1080"}`)

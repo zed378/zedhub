@@ -34,7 +34,7 @@ func TestAB21_ControlTransport_NoSecretsInTransportDiagnostics(t *testing.T) {
 	deadAddr := deadLn.Addr().String()
 	_ = deadLn.Close()
 
-	proxyCfg, err := agentctl.ParseProxyConfig([]byte("proxy_url=http://"+deadAddr+"\nauth_scheme=basic\n"), creds)
+	proxyCfg, err := agentctl.ParseProxyConfig([]byte(`{"url":"http://`+deadAddr+`","credentialsFile":"/etc/zedhub/proxy.creds"}`), creds)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,7 +51,7 @@ func verifyReferencedFiles(cfg *Config) error {
 		return err
 	}
 	if cfg.ProxyFile != "" {
-		if err := verifyRootFile(cfg.ProxyFile, 16<<10, false); err != nil {
+		if err := verifyRootFile(cfg.ProxyFile, 4<<10, false); err != nil {
 			return err
 		}
 	}

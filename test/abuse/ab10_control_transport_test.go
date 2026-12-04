@@ -233,7 +233,7 @@ func TestAB10_ControlTransport_HTTPConnectRejectsTLSInspectionAndFallback(t *tes
 	}()
 
 	auth := newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID)
-	inspectProxyCfg, err := agentctl.ParseProxyConfig([]byte("proxy_url=http://"+inspectLn.Addr().String()+"\nauth_scheme=none\n"), nil)
+	inspectProxyCfg, err := agentctl.ParseProxyConfig([]byte(`{"url":"http://`+inspectLn.Addr().String()+`"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestAB10_ControlTransport_HTTPConnectRejectsTLSInspectionAndFallback(t *tes
 			}(c)
 		}
 	}()
-	refuseProxyCfg, _ := agentctl.ParseProxyConfig([]byte("proxy_url=http://"+refuseLn.Addr().String()+"\nauth_scheme=none\n"), nil)
+	refuseProxyCfg, _ := agentctl.ParseProxyConfig([]byte(`{"url":"http://`+refuseLn.Addr().String()+`"}`), nil)
 	cliRefuse, err := agentctl.NewClient(agentctl.ClientConfig{
 		ControllerURL: "https://127.0.0.1:" + portOf(t, ctrlLn.Addr().String()),
 		RootCAs:       pki.caPool,
@@ -356,7 +356,7 @@ func TestAB10_ControlTransport_HTTPConnectRejectsTLSInspectionAndFallback(t *tes
 		}
 	}()
 
-	validProxyCfg, err := agentctl.ParseProxyConfig([]byte("proxy_url=http://"+tunnelLn.Addr().String()+"\nauth_scheme=basic\n"), creds)
+	validProxyCfg, err := agentctl.ParseProxyConfig([]byte(`{"url":"http://`+tunnelLn.Addr().String()+`","credentialsFile":"/etc/zedhub/proxy.creds"}`), creds)
 	if err != nil {
 		t.Fatal(err)
 	}

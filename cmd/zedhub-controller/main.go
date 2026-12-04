@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/zed378/zedhub/internal/controller/admin"
+	"github.com/zed378/zedhub/internal/controller/serve"
 )
 
 var version = "dev"
@@ -30,6 +34,16 @@ func run(args []string, stdout, stderr io.Writer, ctxOpt ...context.Context) int
 	ctx := context.Background()
 	if len(ctxOpt) > 0 && ctxOpt[0] != nil {
 		ctx = ctxOpt[0]
+	}
+	if len(args) > 0 && args[0] == "serve" {
+		if err := serve.ValidateArgs(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				_, _ = fmt.Fprintln(stdout, "Usage: zedhub-controller serve --controller-id ID --pepper-file PATH --tls-cert PATH --tls-key PATH [flags]")
+				return admin.ExitOK
+			}
+			_, _ = fmt.Fprintln(stderr, serve.ErrConfiguration)
+			return admin.ExitUsage
+		}
 	}
 	return admin.Run(ctx, args, stdout, stderr, version)
 }

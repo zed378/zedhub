@@ -10,13 +10,13 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
 |---|---|---|---|---|---|---|---|---|
-| **P0 Foundation (active)** | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 2 | 3 | 3 | 2 | — | P0-10 |
-| P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 14 | 14 | 0 | 0 | 0 | — | P1-14 |
+| P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
+| **P1 Core overlay (active)** | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 14 | 2 | 12 | 0 | 0 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **66** | **56** | **3** | **3** | **2** | **2** | |
+| **Total** | | **66** | **42** | **12** | **1** | **9** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -48,9 +48,9 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | PG-08, SG-02, SG-03, SG-17 | REVIEW |
 | P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-03, SG-16 | WIP |
 | P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, PG-09, PG-14, SG-13, SG-14, SG-16 | WIP |
-| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, SG-01, SG-16 | TODO |
-| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06 | TODO |
-| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13 | TODO |
+| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, SG-01, SG-16 | WIP |
+| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06 | WIP |
+| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13 | WIP |
 | P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | open items of P1-01 to P1-12 (see card) | TODO |
 | P1-14 | Core overlay exit review | S | P1-13 | P1-13 evidence | TODO |
 

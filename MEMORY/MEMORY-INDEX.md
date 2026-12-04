@@ -8,6 +8,7 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-03 | P1-08 to P1-12 | [Agent runtime, socket and CLI, partial](records/2026-12-03-P1-rounds21-22-agent-socket-cli.md) | Lab VM gates, nft packet tests and 14 fuzz targets; cards WIP |
 | 2026-12-03 | P1-05, P1-08, P1-09 | [Exact read-back and node names](records/2026-12-03-P1-round20-readback-and-node-names.md) | Lab VM gates and nft namespace smoke; cards not closed |
 | 2026-12-03 | P1-08, P1-09 | [Netmap and admission, partial](records/2026-12-03-P1-round19-netmap-and-admission-partial.md) | Lab VM gates on partial code; cards WIP |
 | 2026-12-03 | P1-05, P1-07 | [Enrollment and challenge](records/2026-12-03-P1-round18-enrollment-and-challenge.md) | Lab VM gates; transport race fix; cards REVIEW |

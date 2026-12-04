@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-03: Agent runtime, local socket and CLI, partial (P1-08 to P1-12)
+
+- Netmap and admission fixes, nftables packet tests, and first agent config, runtime, ping, local socket and CLI packages. `zedhubd` is not wired. P1-08 to P1-12 are WIP.
+- Open defect in P1-06: the proxy file parser does not follow ADR-093. New gaps PG-32 to PG-34.
+
+Evidence: [rounds 21 and 22 record](records/2026-12-03-P1-rounds21-22-agent-socket-cli.md).
+
 ## 2026-12-03: Exact filter read-back and unique node names (ADR-096)
 
 - The nftables read-back check now rejects any ruleset that differs from the plan. Node names are unique per network. P1-08 and P1-09 stay WIP.

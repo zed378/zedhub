@@ -1927,3 +1927,54 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Exiting the controller process and relying on a service restart.
 
 **Consequences**: The API and enrollment stay available during an outbox failure.
+
+## ADR-104 — The tunnel interface name is an agent configuration field
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-10 (PG-32) |
+| Decision maker | Product owner |
+
+**Context**: The ADR-097 configuration has no interface name, and the lab must use `zhlab-` names.
+
+**Decision**: The agent configuration gains the optional field `interfaceName`, default `zedhub0`, validated as a Linux interface name of at most 15 bytes. This extends the ADR-097 field list.
+
+**Alternatives considered**: A fixed `zedhub0`, and a `zedhubd` command-line flag.
+
+**Consequences**: Unknown fields stay rejected. Two agents on one host need different names, sockets and state directories.
+
+## ADR-105 — A pending enrollment is stored in its own file
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-05, P1-10 (ADR-032, ADR-101) |
+| Decision maker | Product owner |
+
+**Context**: ADR-101 persists identity only after a node ID exists, so the client operation ID of an unanswered enrollment would be lost on restart.
+
+**Decision**: Before sending ENROLL the agent writes `enrollment-pending.json` in the state directory: versioned strict JSON, root-only mode 0600, written atomically, holding the client operation ID and the controller and network binding. It never holds the pre-auth key. It is removed after `identity.json` is saved.
+
+**Alternatives considered**: A status field inside a new `identity.json` version, and keeping the operation only in memory.
+
+**Consequences**: A retry after restart needs the operator to supply the pre-auth key again. A pending file for a different binding is not silently overwritten.
+
+## ADR-106 — An unsupported nftables version permits only closing the agent gate
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-09, P1-10 (PG-37) |
+| Decision maker | Product owner |
+
+**Context**: With a refused nftables version (ADR-100) the agent wrote nothing, so a gate left open by an earlier run stayed open until its timeout.
+
+**Decision**: On a refused version the agent may run exactly one command that closes its own gate. It never opens the gate and never creates or changes any other object.
+
+**Alternatives considered**: Relying on the gate timeout, and bringing the owned WireGuard interface down instead.
+
+**Consequences**: Failure of the close command is reported and the agent stays not ready.

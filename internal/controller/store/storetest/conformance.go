@@ -340,6 +340,24 @@ func testPreAuthSingleUseRaceAndRetry(t *testing.T, factory Factory) {
 		t.Fatalf("retry result mismatch: got %+v, want node %s", retryRes, winnerResult.Node.Node.NodeID)
 	}
 
+	// An exact retry never admits a node whose key has expired (AB-13).
+	expiry := winnerResult.Node.ActiveKey.ExpiresAt
+	if _, err := repo.EnrollNode(ctx, store.EnrollNodeParams{
+		NetworkID:      netID,
+		ClientOpID:     winnerOpID,
+		MachinePubKey:  winnerMachine,
+		NodePubKey:     winnerNode,
+		NodeName:       "retry-after-expiry",
+		PresentedToken: token,
+		Pepper:         pepper,
+		AllocateIPs:    sequentialAllocator(2),
+		NowUnix:        expiry,
+		RetryRetention: store.DefaultRetryRetentionSeconds,
+		Audit:          newAudit("node.enroll", "node", nil, expiry),
+	}); !errors.Is(err, store.ErrInvalidTransition) {
+		t.Fatalf("retry with expired node key err = %v, want ErrInvalidTransition", err)
+	}
+
 	// Mismatched node_pubkey with same (client_op_id, machine_pubkey) must fail closed.
 	if _, err := repo.EnrollNode(ctx, store.EnrollNodeParams{
 		NetworkID:      netID,
@@ -1512,7 +1530,7 @@ func testNodeEndpointAndGlobalOutbox(t *testing.T, factory Factory) {
 	nodeB := resB.Node.Node.NodeID
 
 	// Reject invalid endpoints before mutation.
-	for _, badEP := range []string{"not-an-ip", "198.51.100.1:0", "0.0.0.0:51820", "[fe80::1%eth0]:51820"} {
+	for _, badEP := range []string{"not-an-ip", "198.51.100.1:0", "0.0.0.0:51820", "[fe80::1%eth0]:51820", "[::ffff:198.51.100.1]:51820"} {
 		if _, err := repo.SetNodeEndpoint(ctx, store.SetNodeEndpointParams{
 			NetworkID: netID,
 			NodeID:    nodeA,

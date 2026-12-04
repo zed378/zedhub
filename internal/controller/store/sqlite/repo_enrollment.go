@@ -349,7 +349,8 @@ func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store
 	if err != nil {
 		return nil, err
 	}
-	if rec.Node.State != store.NodeStateActive {
+	// A replay admits the node like AUTHENTICATE does, so an expired key fails closed (AB-13).
+	if rec.Node.State != store.NodeStateActive || rec.ActiveKey.ExpiresAt <= params.NowUnix {
 		return nil, store.ErrInvalidTransition
 	}
 
@@ -576,7 +577,7 @@ func (s *Store) SetNodeEndpoint(ctx context.Context, params store.SetNodeEndpoin
 			return nil, fmt.Errorf("%w: endpoint exceeds 64 bytes", store.ErrInvalidInput)
 		}
 		ap, err := netip.ParseAddrPort(params.Endpoint)
-		if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() {
+		if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() || ap.Addr().Is4In6() {
 			return nil, fmt.Errorf("%w: endpoint must be a valid numeric ip:port", store.ErrInvalidInput)
 		}
 		epArg = ap.String()

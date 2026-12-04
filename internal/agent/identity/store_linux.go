@@ -85,6 +85,20 @@ func (s *FileStore) Save(ctx context.Context, r Record) (resultErr error) {
 			resultErr = ErrStorage
 		}
 	}()
+	// ADR-105 binds completion to the durable operation, including after a
+	// response was lost; another enrollment cannot replace that operation.
+	pendingData, pendingErr := readFileAt(fd, PendingFileName)
+	if pendingErr == nil {
+		p, err := ParsePending(pendingData)
+		if err != nil {
+			return err
+		}
+		if !matchesPending(r, *p) {
+			return ErrMismatch
+		}
+	} else if !errors.Is(pendingErr, ErrMissing) {
+		return pendingErr
+	}
 	previous, err := readAt(fd)
 	if err == nil {
 		old, err := Parse(previous)
@@ -177,7 +191,11 @@ func validFile(st *unix.Stat_t) bool {
 }
 
 func readAt(dir int) (data []byte, resultErr error) {
-	fd, err := unix.Openat(dir, FileName, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	return readFileAt(dir, FileName)
+}
+
+func readFileAt(dir int, name string) (data []byte, resultErr error) {
+	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil, ErrMissing
 	}
@@ -202,6 +220,10 @@ func readAt(dir int) (data []byte, resultErr error) {
 }
 
 func writeAt(ctx context.Context, dir int, data []byte) error {
+	return writeFileAt(ctx, dir, FileName, data)
+}
+
+func writeFileAt(ctx context.Context, dir int, name string, data []byte) error {
 	var suffix [16]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return ErrStorage
@@ -235,13 +257,13 @@ func writeAt(ctx context.Context, dir int, data []byte) error {
 	}
 	// RENAME_NOREPLACE prevents a concurrent or substituted entry from being
 	// overwritten, even if it appeared after the locked read (ADR-101).
-	if unix.Renameat2(dir, temp, dir, FileName, unix.RENAME_NOREPLACE) != nil {
+	if unix.Renameat2(dir, temp, dir, name, unix.RENAME_NOREPLACE) != nil {
 		return ErrStorage
 	}
 	if unix.Fsync(dir) != nil {
 		return ErrStorage
 	}
-	stored, err := readAt(dir)
+	stored, err := readFileAt(dir, name)
 	if err != nil || !bytes.Equal(stored, data) {
 		return ErrStorage
 	}

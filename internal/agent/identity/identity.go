@@ -41,16 +41,23 @@ type Record struct {
 }
 
 func valid(r Record) bool {
-	return r.Version == FormatVersion &&
-		controlproto.ValidateOpaqueID(r.ControllerID, 1, controlproto.MaxControllerIDBytes) == nil &&
-		controlproto.ValidateCanonicalUUID(r.NetworkID) == nil &&
-		controlproto.ValidateCanonicalUUID(r.NodeID) == nil &&
-		len(r.ClientOpID) >= 1 && len(r.ClientOpID) <= 128
+	return validBinding(r.Version, r.ControllerID, r.NetworkID, r.ClientOpID) &&
+		controlproto.ValidateCanonicalUUID(r.NodeID) == nil
+}
+
+func validBinding(version int, controllerID, networkID string, op []byte) bool {
+	return version == FormatVersion &&
+		controlproto.ValidateOpaqueID(controllerID, 1, controlproto.MaxControllerIDBytes) == nil &&
+		controlproto.ValidateCanonicalUUID(networkID) == nil && len(op) >= 1 && len(op) <= 128
 }
 
 // Parse rejects unknown, repeated, missing, wrongly typed and trailing fields;
 // no input is included in diagnostic errors (AB-04, AB-21).
 func Parse(data []byte) (*Record, error) {
+	return parseBinding(data, false)
+}
+
+func parseBinding(data []byte, pending bool) (*Record, error) {
 	if len(data) == 0 || len(data) > MaxBytes || !utf8.Valid(data) {
 		return nil, ErrInvalid
 	}
@@ -83,6 +90,9 @@ func Parse(data []byte) (*Record, error) {
 		case "network_id":
 			err = json.Unmarshal(value, &r.NetworkID)
 		case "node_id":
+			if pending {
+				return nil, ErrInvalid
+			}
 			err = json.Unmarshal(value, &r.NodeID)
 		case "client_op_id":
 			var encoded string
@@ -100,11 +110,15 @@ func Parse(data []byte) (*Record, error) {
 			return nil, ErrInvalid
 		}
 	}
+	required, validState := 5, valid(r)
+	if pending {
+		required, validState = 4, validBinding(r.Version, r.ControllerID, r.NetworkID, r.ClientOpID)
+	}
 	end, err := d.Token()
-	if err != nil || end != json.Delim('}') || len(seen) != 5 {
+	if err != nil || end != json.Delim('}') || len(seen) != required {
 		return nil, ErrInvalid
 	}
-	if _, err := d.Token(); err != io.EOF || !valid(r) {
+	if _, err := d.Token(); err != io.EOF || !validState {
 		return nil, ErrInvalid
 	}
 	return &r, nil

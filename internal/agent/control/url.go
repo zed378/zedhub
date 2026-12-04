@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ func ParseControllerURL(raw string) (*ControllerEndpoint, error) {
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
 		return nil, fmt.Errorf("%w: query and fragment prohibited", ErrInvalidControllerURL)
 	}
-	if u.Path != "" && u.Path != "/" {
+	if (u.Path != "" && u.Path != "/") || u.RawPath != "" {
 		return nil, fmt.Errorf("%w: path prohibited", ErrInvalidControllerURL)
 	}
 
@@ -68,8 +69,14 @@ func ParseControllerURL(raw string) (*ControllerEndpoint, error) {
 	}
 	for i := 0; i < len(host); i++ {
 		c := host[i]
-		if c > 0x7f || unicode.IsSpace(rune(c)) || unicode.IsControl(rune(c)) {
+		if c > 0x7f || c == '%' || unicode.IsSpace(rune(c)) || unicode.IsControl(rune(c)) {
 			return nil, fmt.Errorf("%w: invalid host character", ErrInvalidControllerURL)
+		}
+	}
+	if strings.Contains(host, ":") {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.IsValid() || addr.Zone() != "" {
+			return nil, fmt.Errorf("%w: invalid IPv6 host", ErrInvalidControllerURL)
 		}
 	}
 

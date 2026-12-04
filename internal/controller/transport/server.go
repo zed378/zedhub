@@ -190,6 +190,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.stop()
 	s.registry.RevokeAll()
 	err := s.httpServer.Shutdown(ctx)
+	// Serve closes the same listener when its context ends; losing that race is not a failure.
+	if errors.Is(err, net.ErrClosed) {
+		err = nil
+	}
 	s.grpcServer.Stop()
 	s.wg.Wait()
 	return err

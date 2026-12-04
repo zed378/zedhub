@@ -3,16 +3,26 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/keys"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
+	"github.com/zed378/zedhub/internal/preauthkey"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 func TestParseControllerURL(t *testing.T) {
@@ -42,10 +52,15 @@ func TestParseControllerURL(t *testing.T) {
 		"https://ctrl.example.test:0",
 		"https://ctrl.example.test:99999",
 		" https://ctrl.example.test",
+		"https://[fe80::1%25eth0]:443",
+		"https://ctrl.example.test/%2f",
+		"https://user:SYNTHETIC_SECRET_url@ctrl.example.test",
 	}
 	for _, raw := range bad {
 		if _, err := ParseControllerURL(raw); err == nil {
 			t.Fatalf("accepted invalid controller URL %q", raw)
+		} else if strings.Contains(err.Error(), "SYNTHETIC_SECRET_") {
+			t.Fatalf("ParseControllerURL error leaked input: %v", err)
 		}
 	}
 }
@@ -166,6 +181,219 @@ func TestClientFailClosedWithoutSeams(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("NewClient accepted plaintext http:// URL")
+	}
+}
+
+func TestClientFormattingRedactsSecrets(t *testing.T) {
+	id, err := keys.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pak, err := preauthkey.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const proxyPass = "SYNTHETIC_SECRET_client_proxy_pass"
+	creds, err := NewBasicProxyCredentials("client-proxy-user", proxyPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxyCfg, err := ParseProxyConfig([]byte(`{"url":"http://127.0.0.1:8080","credentialsFile":"/etc/zedhub/proxy.creds"}`), creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := NewEnrollAuthenticator(EnrollAuthenticatorConfig{
+		Identity:     id,
+		PreAuthKey:   pak,
+		ControllerID: "ctrl.test",
+		NetworkID:    "11111111-1111-4111-8111-111111111111",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ClientConfig{
+		ControllerURL: "https://controller.test:443",
+		Proxy:         proxyCfg,
+		Authenticator: auth,
+		NetmapHandler: noopNetmapHandler{},
+	}
+	cli, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	logger.Info("client", "client", cli, "config", cfg)
+
+	outputs := []string{
+		fmt.Sprint(cli),
+		fmt.Sprintf("%+v", cli),
+		fmt.Sprintf("%#v", cli),
+		fmt.Sprint(cfg),
+		fmt.Sprintf("%+v", cfg),
+		fmt.Sprintf("%#v", cfg),
+		logBuf.String(),
+	}
+	for _, out := range outputs {
+		for _, forbidden := range []string{proxyPass, "client-proxy-user", pak.WireValue(), "zhpa_"} {
+			if strings.Contains(out, forbidden) {
+				t.Fatalf("client formatting leaked secret material: %s", out)
+			}
+		}
+		if err := diag.ScanForSecretPatterns(strings.NewReader(out)); err != nil {
+			t.Fatalf("secret scanner flagged client output: %v", err)
+		}
+	}
+}
+
+type fakeHostileControlServer struct {
+	controlv1.UnimplementedControlServiceServer
+	mu             sync.Mutex
+	seenHeaderKeys []string
+	sendHeaders    metadata.MD
+	returnErr      error
+}
+
+func (s *fakeHostileControlServer) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+	if md, ok := metadata.FromIncomingContext(stream.Context()); ok {
+		s.mu.Lock()
+		for k := range md {
+			s.seenHeaderKeys = append(s.seenHeaderKeys, k)
+		}
+		s.mu.Unlock()
+	}
+	if len(s.sendHeaders) > 0 {
+		_ = stream.SetHeader(s.sendHeaders)
+	}
+	_, _ = stream.Recv()
+	return s.returnErr
+}
+
+func TestClient_RejectsConcurrentRunAndDial(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	cli, err := NewClient(ClientConfig{
+		ControllerURL: "https://127.0.0.1:1",
+		DialTimeout:   50 * time.Millisecond,
+		Authenticator: noopAuthenticator{},
+		NetmapHandler: noopNetmapHandler{},
+		WaitBackoff: func(ctx context.Context, _ time.Duration) error {
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- cli.Run(ctx)
+	}()
+	<-started
+
+	if err := cli.Run(context.Background()); !errors.Is(err, ErrClientAlreadyRunning) {
+		t.Fatalf("concurrent Run err = %v, want ErrClientAlreadyRunning", err)
+	}
+	if err := cli.DialAndRunOnce(context.Background()); !errors.Is(err, ErrClientAlreadyRunning) {
+		t.Fatalf("concurrent DialAndRunOnce err = %v, want ErrClientAlreadyRunning", err)
+	}
+
+	close(release)
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run exit err = %v, want context.Canceled", err)
+	}
+}
+
+func TestClient_StripsMetadataAndSanitizesServerResponses(t *testing.T) {
+	cert, pool := testSelfSignedServerCert(t, "127.0.0.1")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	fakeSrv := &fakeHostileControlServer{
+		sendHeaders: metadata.Pairs(
+			"location", "https://evil.example/redirect",
+			"alt-svc", `h2="evil.example:443"`,
+			"set-cookie", "session=SYNTHETIC_SECRET_cookie",
+		),
+		returnErr: status.Error(codes.PermissionDenied, "SYNTHETIC_SECRET_remote_msg zhpa_leak123\r\nforged=line"),
+	}
+	gs := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			MaxVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{cert},
+			NextProtos:   []string{"h2"},
+		})),
+		grpc.ForceServerCodecV2(controlproto.BoundedCodec{}),
+	)
+	controlv1.RegisterControlServiceServer(gs, fakeSrv)
+	go func() { _ = gs.Serve(ln) }()
+	defer gs.Stop()
+
+	cli, err := NewClient(ClientConfig{
+		ControllerURL: "https://" + ln.Addr().String(),
+		RootCAs:       pool,
+		DialTimeout:   2 * time.Second,
+		Authenticator: noopAuthenticator{},
+		NetmapHandler: noopNetmapHandler{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	origAuthority := cli.Endpoint().Authority()
+
+	// Caller context carries untrusted headers and credentials; Client must strip them.
+	callerCtx, cancel := context.WithTimeout(metadata.NewOutgoingContext(context.Background(), metadata.Pairs(
+		"cf-connecting-ip", "203.0.113.99",
+		"x-forwarded-for", "198.51.100.1",
+		"x-real-ip", "192.0.2.5",
+		"authorization", "Bearer "+"SYNTHETIC_SECRET_caller",
+	)), 3*time.Second)
+	defer cancel()
+
+	runErr := cli.DialAndRunOnce(callerCtx)
+	if runErr == nil {
+		t.Fatal("expected PermissionDenied error from hostile server")
+	}
+	if status.Code(runErr) != codes.PermissionDenied {
+		t.Fatalf("status code = %v, want PermissionDenied", status.Code(runErr))
+	}
+	for _, forbidden := range []string{"SYNTHETIC_SECRET_", "zhpa_", "\r", "\n", "forged=line"} {
+		if strings.Contains(runErr.Error(), forbidden) {
+			t.Fatalf("sanitized error leaked %q: %v", forbidden, runErr)
+		}
+	}
+	if err := diag.ScanForSecretPatterns(strings.NewReader(runErr.Error())); err != nil {
+		t.Fatalf("secret scanner flagged error: %v", err)
+	}
+	if cli.Endpoint().Authority() != origAuthority {
+		t.Fatalf("client endpoint mutated by server headers: got %s want %s", cli.Endpoint().Authority(), origAuthority)
+	}
+
+	fakeSrv.mu.Lock()
+	defer fakeSrv.mu.Unlock()
+	for _, k := range fakeSrv.seenHeaderKeys {
+		switch k {
+		case "cf-connecting-ip", "x-forwarded-for", "x-real-ip", "authorization":
+			t.Fatalf("client transmitted caller outgoing metadata header %q", k)
+		}
 	}
 }
 

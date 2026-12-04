@@ -7,15 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/diag"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // Authenticator is the P1-07 / P1-05 client authentication seam. Client fails closed if nil.
@@ -51,6 +60,17 @@ type ClientStatus struct {
 	ConsecutiveFails int
 }
 
+// ErrClientAlreadyRunning is returned when Run or DialAndRunOnce is invoked
+// concurrently on a Client that already owns an active stream or reconnect loop (AB-05).
+var ErrClientAlreadyRunning = errors.New("agent control: client already running")
+
+const maxDiagErrorBytes = 256
+
+var (
+	zhpaTokenPattern = regexp.MustCompile(`zhpa_[A-Za-z0-9_-]+`)
+	basicAuthPattern = regexp.MustCompile(`(?i)\bBasic\s+[A-Za-z0-9+/=]+`)
+)
+
 // ClientConfig configures the outbound TLS 1.3 gRPC control client.
 type ClientConfig struct {
 	ControllerURL     string
@@ -62,7 +82,22 @@ type ClientConfig struct {
 	Authenticator     Authenticator
 	NetmapHandler     NetmapHandler
 	StateObserver     func(ClientStatus)
+	// WaitBackoff optionally overrides the backoff timer wait in Run for tests.
+	// When nil, Run sleeps using time.NewTimer(d) and cancels immediately on ctx.Done().
+	WaitBackoff func(ctx context.Context, d time.Duration) error
 }
+
+// String redacts embedded authenticators and proxy credentials from formatting (AB-21).
+func (ClientConfig) String() string { return diag.Redacted }
+
+// GoString redacts embedded authenticators and proxy credentials in Go syntax (AB-21).
+func (ClientConfig) GoString() string { return diag.Redacted }
+
+// Format redacts embedded authenticators and proxy credentials for all fmt verbs (AB-21).
+func (ClientConfig) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, diag.Redacted) }
+
+// LogValue redacts embedded authenticators and proxy credentials in slog (AB-21).
+func (ClientConfig) LogValue() slog.Value { return slog.StringValue(diag.Redacted) }
 
 // Client manages one outbound TLS 1.3 Connect stream and full-jitter reconnect loop.
 type Client struct {
@@ -70,8 +105,9 @@ type Client struct {
 	endpoint *ControllerEndpoint
 	tlsCfg   *tls.Config
 
-	mu     sync.Mutex
-	status ClientStatus
+	mu      sync.Mutex
+	running bool
+	status  ClientStatus
 }
 
 // NewClient constructs a fail-closed TLS 1.3 control client.
@@ -139,6 +175,33 @@ func (c *Client) Status() ClientStatus {
 	return c.status
 }
 
+// String returns a secret-free summary of the client endpoint and state (AB-21).
+func (c *Client) String() string {
+	if c == nil || c.endpoint == nil {
+		return diag.Redacted
+	}
+	return fmt.Sprintf("control.Client{origin=%s state=%s}", c.endpoint.Origin, c.Status().State)
+}
+
+// GoString returns a secret-free representation of the client (AB-21).
+func (c *Client) GoString() string { return c.String() }
+
+// Format writes a secret-free representation for all fmt verbs (AB-21).
+func (c *Client) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, c.String()) }
+
+// LogValue returns a secret-free slog attribute group (AB-21).
+func (c *Client) LogValue() slog.Value {
+	if c == nil || c.endpoint == nil {
+		return slog.StringValue(diag.Redacted)
+	}
+	st := c.Status()
+	return slog.GroupValue(
+		slog.String("origin", c.endpoint.Origin),
+		slog.String("state", string(st.State)),
+		slog.Int("consecutive_fails", st.ConsecutiveFails),
+	)
+}
+
 func (c *Client) setStatus(st ClientStatus) {
 	c.mu.Lock()
 	c.status = st
@@ -148,21 +211,52 @@ func (c *Client) setStatus(st ClientStatus) {
 	}
 }
 
+func (c *Client) acquireRunOwnership() (func(), error) {
+	if c == nil {
+		return nil, errors.New("agent control: nil client")
+	}
+	c.mu.Lock()
+	if c.running {
+		c.mu.Unlock()
+		return nil, ErrClientAlreadyRunning
+	}
+	c.running = true
+	c.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			c.running = false
+			c.mu.Unlock()
+		})
+	}, nil
+}
+
 // Run executes the single-owner reconnect loop until ctx is cancelled, joining
 // all transport work before returning (00-GO-STANDARDS.md).
 func (c *Client) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("agent control: context required")
+	}
+	release, err := c.acquireRunOwnership()
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
 			c.setStatus(ClientStatus{State: StateStopped})
 			return ctx.Err()
 		}
-		err := c.DialAndRunOnce(ctx)
+		healthy, err := c.dialAndRunOnce(ctx)
 		if ctx.Err() != nil {
 			c.setStatus(ClientStatus{State: StateStopped})
 			return ctx.Err()
 		}
-		if err == nil {
+		if err == nil || healthy {
+			// P1-06 spec §05: reset backoff attempt counter after healthy stream establishment.
 			attempt = 0
 		}
 		delay := NextBackoff(attempt)
@@ -172,30 +266,61 @@ func (c *Client) Run(ctx context.Context) error {
 			BackoffRemaining: delay,
 			ConsecutiveFails: attempt,
 		})
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if waitErr := c.waitBackoff(ctx, delay); waitErr != nil {
 			c.setStatus(ClientStatus{State: StateStopped})
-			return ctx.Err()
-		case <-timer.C:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return waitErr
 		}
+	}
+}
+
+func (c *Client) waitBackoff(ctx context.Context, delay time.Duration) error {
+	if c.cfg.WaitBackoff != nil {
+		return c.cfg.WaitBackoff(ctx, delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 
 // DialAndRunOnce opens one TLS 1.3 gRPC Connect stream, runs hello + auth within
 // the 15s handshake deadline, and streams validated netmaps until closure.
 func (c *Client) DialAndRunOnce(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("agent control: context required")
+	}
+	release, err := c.acquireRunOwnership()
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	_, err = c.dialAndRunOnce(ctx)
+	return err
+}
+
+func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	c.setStatus(ClientStatus{State: StateDialing})
 
-	conn, err := c.dialGRPCClient(ctx)
+	// Strip any caller-context outgoing metadata so untrusted or accidental
+	// headers never leave the agent on Connect.
+	cleanCtx := metadata.NewOutgoingContext(ctx, nil)
+
+	conn, err := c.dialGRPCClient(cleanCtx)
 	if err != nil {
 		c.setStatus(ClientStatus{State: StateTLSError})
-		return err
+		return false, sanitizeTransportError("dial control", err)
 	}
 	defer func() { _ = conn.Close() }()
 
-	streamCtx, cancelStream := context.WithCancel(ctx)
+	streamCtx, cancelStream := context.WithCancel(cleanCtx)
 	defer cancelStream()
 
 	// Auth handshake deadline covers connect -> hello -> challenge -> proof/enroll (ADR-046, ADR-067).
@@ -206,7 +331,7 @@ func (c *Client) DialAndRunOnce(ctx context.Context) error {
 	stream, err := client.Connect(streamCtx)
 	if err != nil {
 		c.setStatus(ClientStatus{State: StateTLSError})
-		return fmt.Errorf("open control stream: %w", err)
+		return false, sanitizeTransportError("open control stream", err)
 	}
 
 	c.setStatus(ClientStatus{State: StateAuthenticating})
@@ -215,47 +340,43 @@ func (c *Client) DialAndRunOnce(ctx context.Context) error {
 	cancelHS()
 	if err != nil {
 		cancelStream()
-		return err
+		return false, err
 	}
 
 	subReq, err := c.cfg.NetmapHandler.BuildSubscribeRequest(streamCtx, selectedVer)
 	if err != nil {
 		cancelStream()
-		return err
+		return false, sanitizeTransportError("build netmap subscription", err)
 	}
-	if err := stream.Send(&controlv1.AgentMessage{
+	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: subReq},
-	}); err != nil {
-		if errors.Is(err, io.EOF) {
-			if _, recvErr := stream.Recv(); recvErr != nil && !errors.Is(recvErr, io.EOF) {
-				cancelStream()
-				return recvErr
-			}
-		}
+	}, "send netmap request"); err != nil {
 		cancelStream()
-		return fmt.Errorf("send netmap request: %w", err)
+		return false, err
 	}
 
 	c.setStatus(ClientStatus{State: StateConnected})
 
+	healthy := false
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return errors.New("control stream closed by controller")
+				return healthy, errors.New("control stream closed by controller")
 			}
-			return err
+			return healthy, sanitizeTransportError("receive netmap", err)
 		}
 		if err := controlproto.ValidateControllerMessage(msg); err != nil {
-			return fmt.Errorf("invalid controller message: %w", err)
+			return healthy, sanitizeTransportError("invalid controller message", err)
 		}
 		env := msg.GetNetmap()
 		if env == nil {
-			return errors.New("unexpected non-netmap message after authentication")
+			return healthy, errors.New("unexpected non-netmap message after authentication")
 		}
 		if err := c.cfg.NetmapHandler.HandleNetmap(streamCtx, env); err != nil {
-			return err
+			return healthy, sanitizeTransportError("handle netmap", err)
 		}
+		healthy = true
 	}
 }
 
@@ -289,43 +410,43 @@ func (c *Client) runHandshakeSteps(
 	ctx context.Context,
 	stream grpc.BidiStreamingClient[controlv1.AgentMessage, controlv1.ControllerMessage],
 ) (controlproto.ProtocolVersion, error) {
-	if err := stream.Send(&controlv1.AgentMessage{
+	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_Hello{Hello: c.cfg.OfferHello},
-	}); err != nil {
-		return controlproto.ProtocolVersion{}, fmt.Errorf("send hello: %w", err)
+	}, "send hello"); err != nil {
+		return controlproto.ProtocolVersion{}, err
 	}
 
 	helloMsg, err := stream.Recv()
 	if err != nil {
-		return controlproto.ProtocolVersion{}, fmt.Errorf("receive hello: %w", err)
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("receive hello", err)
 	}
 	if err := controlproto.ValidateControllerMessage(helloMsg); err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate hello", err)
 	}
 	selectedVer, err := controlproto.ValidateVersionHelloResponse(c.cfg.OfferHello, helloMsg.GetHello())
 	if err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("negotiate version", err)
 	}
 
 	chalReq, err := c.cfg.Authenticator.PrepareChallenge(ctx, selectedVer)
 	if err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("prepare challenge", err)
 	}
 	if err := controlproto.ValidateIssueMachineChallengeRequest(chalReq); err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate challenge request", err)
 	}
-	if err := stream.Send(&controlv1.AgentMessage{
+	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_ChallengeRequest{ChallengeRequest: chalReq},
-	}); err != nil {
-		return controlproto.ProtocolVersion{}, fmt.Errorf("send challenge request: %w", err)
+	}, "send challenge request"); err != nil {
+		return controlproto.ProtocolVersion{}, err
 	}
 
 	chalMsg, err := stream.Recv()
 	if err != nil {
-		return controlproto.ProtocolVersion{}, fmt.Errorf("receive challenge: %w", err)
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("receive challenge", err)
 	}
 	if err := controlproto.ValidateControllerMessage(chalMsg); err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate challenge", err)
 	}
 	ch := chalMsg.GetChallenge()
 	if ch == nil || ch.GetSelectedMajor() != selectedVer.Major || ch.GetSelectedMinor() != selectedVer.Minor {
@@ -334,29 +455,110 @@ func (c *Client) runHandshakeSteps(
 
 	proofMsg, err := c.cfg.Authenticator.SignChallenge(ctx, selectedVer, ch)
 	if err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("sign challenge", err)
 	}
 	if err := controlproto.ValidateAgentMessage(proofMsg); err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate proof", err)
 	}
-	if err := stream.Send(proofMsg); err != nil {
-		return controlproto.ProtocolVersion{}, fmt.Errorf("send proof: %w", err)
+	if err := sendOrRecvErr(stream, proofMsg, "send proof"); err != nil {
+		return controlproto.ProtocolVersion{}, err
 	}
 
 	authResp, err := stream.Recv()
 	if err != nil {
-		return controlproto.ProtocolVersion{}, fmt.Errorf("receive auth result: %w", err)
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("receive auth result", err)
 	}
 	if err := controlproto.ValidateControllerMessage(authResp); err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate auth result", err)
 	}
 	if authResp.GetProofResult() == nil && authResp.GetEnrollResult() == nil {
 		return controlproto.ProtocolVersion{}, errors.New("unexpected authentication response")
 	}
 	if err := c.cfg.Authenticator.OnAuthenticated(ctx, authResp); err != nil {
-		return controlproto.ProtocolVersion{}, err
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("complete authentication", err)
 	}
 	return selectedVer, nil
+}
+
+func sendOrRecvErr(
+	stream grpc.BidiStreamingClient[controlv1.AgentMessage, controlv1.ControllerMessage],
+	msg *controlv1.AgentMessage,
+	op string,
+) error {
+	if err := stream.Send(msg); err != nil {
+		if errors.Is(err, io.EOF) {
+			if _, recvErr := stream.Recv(); recvErr != nil && !errors.Is(recvErr, io.EOF) {
+				return sanitizeTransportError(op, recvErr)
+			}
+		}
+		return sanitizeTransportError(op, err)
+	}
+	return nil
+}
+
+type sanitizedLocalError struct {
+	op  string
+	err error
+}
+
+func (e *sanitizedLocalError) Error() string {
+	return e.op + ": " + sanitizeDiagText(e.err.Error())
+}
+
+func (e *sanitizedLocalError) GoString() string { return e.Error() }
+
+func (e *sanitizedLocalError) Format(state fmt.State, _ rune) {
+	_, _ = io.WriteString(state, e.Error())
+}
+
+func (e *sanitizedLocalError) Unwrap() error { return e.err }
+
+// sanitizeTransportError keeps typed error categories and gRPC status codes
+// while stripping untrusted remote status strings, secrets, and control bytes (AB-21).
+func sanitizeTransportError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%s: %w", op, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w", op, context.DeadlineExceeded)
+	}
+	if errors.Is(err, ErrProxyConnectFailed) {
+		return fmt.Errorf("%s: %w", op, ErrProxyConnectFailed)
+	}
+	if st, ok := status.FromError(err); ok && st.Code() != codes.OK {
+		return fmt.Errorf("%s: %w", op, status.Error(st.Code(), "control transport error"))
+	}
+	return &sanitizedLocalError{op: op, err: err}
+}
+
+func sanitizeDiagText(raw string) string {
+	cleaned := diag.Redact(raw)
+	cleaned = zhpaTokenPattern.ReplaceAllString(cleaned, diag.Redacted)
+	cleaned = basicAuthPattern.ReplaceAllString(cleaned, "Basic "+diag.Redacted)
+	growLen := len(cleaned)
+	if growLen > maxDiagErrorBytes {
+		growLen = maxDiagErrorBytes
+	}
+	var b strings.Builder
+	b.Grow(growLen)
+	for _, r := range cleaned {
+		if b.Len() >= maxDiagErrorBytes {
+			break
+		}
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			b.WriteByte(' ')
+			continue
+		}
+		rLen := utf8.RuneLen(r)
+		if rLen < 0 || b.Len()+rLen > maxDiagErrorBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {

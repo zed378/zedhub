@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -69,6 +71,11 @@ type Status struct {
 	ActiveEpoch              uint64
 	ActiveSeq                uint64
 	ActivePolicyRevision     uint64
+	// ADR-099: installed own addresses are copied; no peer or key material is exposed.
+	OwnAddresses []netip.Prefix
+	// LeaseExpiresUnixS is the snapshot lease timestamp, not the earlier
+	// node-key cutoff of ADR-045. Deltas never extend this timestamp.
+	LeaseExpiresUnixS int64
 }
 
 // Installer serializes five-step deny-barrier updates on a single agent.
@@ -101,6 +108,8 @@ type Installer struct {
 	activeEnvDigest     [32]byte
 	activeDeadlineMono  time.Time
 	activeEarliestKeyEx int64
+	activeOwnAddresses  []netip.Prefix
+	activeLeaseExpires  int64
 }
 
 // NewInstaller validates dependencies and constructs an Installer.
@@ -373,6 +382,10 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	i.activeEnvDigest = validated.View.EnvelopeDigest
 	i.activeDeadlineMono = deadlineMono
 	i.activeEarliestKeyEx = earliestKeyExp
+	i.activeOwnAddresses = slices.Clone(validated.View.Self.Addresses)
+	if validated.View.IsSnapshot {
+		i.activeLeaseExpires = validated.View.LeaseExpiresUnixS
+	}
 	return nil
 }
 
@@ -432,20 +445,29 @@ func (i *Installer) Down(ctx context.Context) error {
 	return i.filter.DeleteTable(ctx)
 }
 
-// Status returns a safe snapshot of barrier state without secrets.
+// Status returns a copied, coherent installation view (ADR-099). Active fields
+// are zero before a successful session snapshot and after detach, Down or Start
+// (ADR-055/057). A closed gate may retain verified installation metadata: lease
+// closure does not remove the link. GateOpen reflects acknowledged barrier state;
+// callers must continue scheduling CheckLease, not use Status as authorization.
 func (i *Installer) Status() Status {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	return Status{
+	s := Status{
 		Started:                  i.started,
 		GateOpen:                 i.gateOpen,
 		IsolationFailed:          i.isolationFailed,
 		HasActiveSessionSnapshot: i.hasActiveSnapshot,
 		RevisionFloor:            i.revisionFloor,
-		ActiveEpoch:              i.activeEpoch,
-		ActiveSeq:                i.activeSeq,
-		ActivePolicyRevision:     i.activeRevision,
 	}
+	if i.hasActiveSnapshot {
+		s.ActiveEpoch = i.activeEpoch
+		s.ActiveSeq = i.activeSeq
+		s.ActivePolicyRevision = i.activeRevision
+		s.OwnAddresses = slices.Clone(i.activeOwnAddresses)
+		s.LeaseExpiresUnixS = i.activeLeaseExpires
+	}
+	return s
 }
 
 func (i *Installer) checkRevisionAndSequenceLocked(ctx context.Context, validated *admission.ValidatedView) error {

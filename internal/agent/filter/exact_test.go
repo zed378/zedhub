@@ -22,6 +22,48 @@ func readFixture(t testing.TB, name string) []byte {
 	return b
 }
 
+// AB-10/AB-11: a stale plan without the final echo-field read is too permissive.
+func TestAB10_AB11_ReadbackRequiresEchoHeader(t *testing.T) {
+	for _, family := range []string{"icmp", "icmpv6"} {
+		t.Run(family, func(t *testing.T) {
+			var root map[string][]map[string]any
+			if err := json.Unmarshal(readFixture(t, "closed"), &root); err != nil {
+				t.Fatal(err)
+			}
+			removed := false
+			for _, entry := range root["nftables"] {
+				rule, ok := entry["rule"].(map[string]any)
+				if !ok || rule["chain"] != "echo_in" {
+					continue
+				}
+				expr := rule["expr"].([]any)
+				for i, raw := range expr {
+					m, ok := raw.(map[string]any)["match"].(map[string]any)
+					if !ok || m["op"] != ">=" {
+						continue
+					}
+					p := m["left"].(map[string]any)["payload"].(map[string]any)
+					if p["protocol"] == family && p["field"] == "sequence" {
+						rule["expr"] = append(expr[:i:i], expr[i+1:]...)
+						removed = true
+						break
+					}
+				}
+			}
+			if !removed {
+				t.Fatal("fixture lacks inbound echo header guard")
+			}
+			raw, err := json.Marshal(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ParseAndVerifyTableJSON(raw, "zhlab-smoke", "zhlab-wg"); err == nil {
+				t.Fatal("readback without inbound echo header guard accepted")
+			}
+		})
+	}
+}
+
 func TestCapturedReadback(t *testing.T) {
 	for _, name := range []string{"closed", "sets", "open", "live"} {
 		t.Run(name, func(t *testing.T) {

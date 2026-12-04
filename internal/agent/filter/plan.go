@@ -107,6 +107,8 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
 		return "", err
 	}
 
+	// P1-09 section 10 / AB-11: reading the final echo field requires all eight
+	// header bytes. The unsigned >= 0 predicate admits every valid sequence.
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {\n", tableName)
 	b.WriteString(`  set gate_open {
@@ -166,9 +168,9 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     counter drop
   }
   chain echo_in {
-    ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_in4 counter accept
+    ip protocol icmp icmp type echo-request icmp code 0 icmp sequence >= 0 ip saddr . ip daddr @grant_in4 counter accept
     ip protocol icmp icmp type echo-reply icmp code 0 ip daddr . ip saddr . icmp id . icmp sequence @live4 counter accept
-    ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_in6 counter accept
+    ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 icmpv6 sequence >= 0 ip6 saddr . ip6 daddr @grant_in6 counter accept
     ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 ip6 daddr . ip6 saddr . icmpv6 id . icmpv6 sequence @live6 counter accept
     counter drop
   }

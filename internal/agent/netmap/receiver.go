@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -78,6 +79,16 @@ type StatusSnapshot struct {
 	InboundGrantCount int
 }
 
+// AuthorizedPeer is a copied installed peer projection for local diagnostics and
+// echo selection (ADR-055, ADR-099, AB-12). The key is public, for handshake lookup.
+type AuthorizedPeer struct {
+	NodeID            string
+	NodePublicKey     [controlproto.WireGuardPublicKeySize]byte
+	Addresses         []netip.Addr
+	MayInitiateEcho   bool
+	LeaseExpiresUnixS int64
+}
+
 // ReceiverConfig configures an agent netmap Receiver.
 type ReceiverConfig struct {
 	NetworkID            string
@@ -117,6 +128,8 @@ type Receiver struct {
 	leaseExpiresUnixS   int64
 	monoDeadline        time.Time
 	leaseExpired        bool
+	peersAvailable      bool
+	peerDeadline        time.Time
 
 	statusMu sync.RWMutex
 	status   StatusSnapshot
@@ -188,6 +201,70 @@ func (r *Receiver) Status() StatusSnapshot {
 	return r.status
 }
 
+// AuthorizedPeers returns only successfully installed, still-valid peers, in
+// node-ID order. Every call owns its slices (AB-12, AB-13). It deliberately
+// excludes endpoints, raw envelopes and all secret material (AB-21).
+func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	if !r.hasInstalled || !r.peersAvailable || r.leaseExpired {
+		return nil
+	}
+	if !r.monoNow().Before(r.peerDeadline) {
+		r.peersAvailable = false
+		return nil
+	}
+	peers := make([]AuthorizedPeer, 0, len(r.installedView.GetPeers()))
+	for _, installed := range r.installedView.GetPeers() {
+		peer := AuthorizedPeer{NodeID: installed.GetNodeId(), MayInitiateEcho: installed.GetMayInitiateEcho(), LeaseExpiresUnixS: r.leaseExpiresUnixS}
+		copy(peer.NodePublicKey[:], installed.GetNodePublicKey())
+		for _, address := range installed.GetAllowedIps() {
+			prefix, err := netip.ParsePrefix(address)
+			if err != nil {
+				r.peersAvailable = false
+				return nil
+			}
+			peer.Addresses = append(peer.Addresses, prefix.Addr())
+		}
+		peers = append(peers, peer)
+	}
+	return peers
+}
+
+// Detach discards volatile authorization after runtime down or device isolation
+// (ADR-057, AB-12). Call after stopping the control writer and before teardown;
+// it does not perform host operations. A new full snapshot is required to install
+// again, and the revision floor survives. Applier callbacks must not call this
+// synchronously because they already execute under the installation lock.
+func (r *Receiver) Detach() {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	r.hasInstalled, r.peersAvailable = false, false
+	r.installedView, r.sourceSnapshot = nil, nil
+	r.installedEpoch, r.installedSeq, r.installedRevision = 0, 0, 0
+	r.installedEnvDigest, r.installedAuthDigest = [32]byte{}, [32]byte{}
+	r.leaseIssuedUnixS, r.leaseExpiresUnixS = 0, 0
+	r.monoDeadline, r.peerDeadline = time.Time{}, time.Time{}
+	r.leaseExpired = false
+	r.updateStatusLocked()
+}
+
+// ADR-045: capture key cutoffs in the same clock domain as the snapshot lease,
+// so wall-clock rewinds cannot prolong peer disclosure between monitor ticks.
+func (r *Receiver) updatePeerDeadlineLocked(monoNow time.Time, wallNow int64, snapshot bool) {
+	deadline := r.monoDeadline
+	if !snapshot && r.peerDeadline.Before(deadline) {
+		deadline = r.peerDeadline
+	}
+	for _, peer := range r.installedView.GetPeers() {
+		remaining := min(remainingKeyLease(peer.GetNodeKeyExpiresUnixS(), wallNow), remainingKeyLease(peer.GetNodeKeyExpiresUnixS(), r.leaseIssuedUnixS))
+		if cutoff := monoNow.Add(remaining); cutoff.Before(deadline) {
+			deadline = cutoff
+		}
+	}
+	r.peerDeadline, r.peersAvailable = deadline, true
+}
+
 // BuildSubscribeRequest returns the in-stream SubscribeNetmapRequest carrying
 // diagnostic-only last-observed epoch/seq (ADR-030, ADR-067).
 func (r *Receiver) BuildSubscribeRequest(_ context.Context, selectedVer controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
@@ -205,7 +282,16 @@ func (r *Receiver) BuildSubscribeRequest(_ context.Context, selectedVer controlp
 
 // HandleNetmap validates one NetmapEnvelope, verifies sequence/epoch/digest/revision/lease
 // invariants, and invokes the ViewApplier behind the SG-16 deny barrier.
-func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelope) error {
+func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelope) (resultErr error) {
+	r.applyMu.Lock()
+	defer func() {
+		// A rejected update never leaves a stale local peer directory visible
+		// while authentication/resynchronization or installation recovers (AB-12).
+		if resultErr != nil {
+			r.peersAvailable = false
+		}
+		r.applyMu.Unlock()
+	}()
 	expectedNodeID, err := r.currentNodeID()
 	if err != nil {
 		return err
@@ -221,9 +307,6 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 	if err != nil {
 		return err
 	}
-
-	r.applyMu.Lock()
-	defer r.applyMu.Unlock()
 
 	// Exact duplicate (epoch, seq, envelope digest) is a safe no-op (ADR-030).
 	if r.hasInstalled && env.GetHistoryEpoch() == r.installedEpoch && env.GetSeq() == r.installedSeq {
@@ -327,6 +410,7 @@ func (r *Receiver) handleSnapshotLocked(
 	r.leaseExpiresUnixS = env.GetLeaseExpiresUnixS()
 	r.monoDeadline = monoDeadline
 	r.leaseExpired = false
+	r.updatePeerDeadlineLocked(monoNow, wallNow, true)
 	_ = expectedNodeID
 	r.updateStatusLocked()
 	return nil
@@ -351,6 +435,9 @@ func (r *Receiver) handleDeltaLocked(
 	if env.GetPolicyRevision() < r.installedRevision || env.GetPolicyRevision() < r.revisionFloor {
 		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
 		return ErrPolicyRevisionConflict
+	}
+	if !r.peersAvailable {
+		return fmt.Errorf("%w: fresh snapshot required after peer view invalidation", ErrSequenceDivergence)
 	}
 
 	monoNow := r.monoNow()
@@ -417,6 +504,7 @@ func (r *Receiver) handleDeltaLocked(
 	r.installedAuthDigest = authDigest
 	r.installedView = candidate
 	r.monoDeadline = candidateDeadline
+	r.updatePeerDeadlineLocked(monoNow, wallNow, false)
 	r.updateStatusLocked()
 	return nil
 }

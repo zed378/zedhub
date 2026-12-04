@@ -80,9 +80,9 @@ table inet zhlab-smoke {
 	}
 
 	chain echo_in {
-		ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_in4 counter packets 0 bytes 0 accept
+		ip protocol icmp icmp type echo-request icmp code 0 icmp sequence >= 0 ip saddr . ip daddr @grant_in4 counter packets 0 bytes 0 accept
 		ip protocol icmp icmp type echo-reply icmp code 0 ip daddr . ip saddr . icmp id . icmp sequence @live4 counter packets 0 bytes 0 accept
-		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_in6 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 icmpv6 sequence >= 0 ip6 saddr . ip6 daddr @grant_in6 counter packets 0 bytes 0 accept
 		ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 ip6 daddr . ip6 saddr . icmpv6 id . icmpv6 sequence @live6 counter packets 0 bytes 0 accept
 		counter packets 0 bytes 0 drop
 	}

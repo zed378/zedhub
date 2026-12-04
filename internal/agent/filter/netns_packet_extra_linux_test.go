@@ -325,6 +325,7 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 
 		// Inbound truncated ICMPv4/ICMPv6 payloads:
 		// - 0B and 1B requests fail echo_in type/code matching (missing code/type).
+		// - 2B through 7B requests must fail final echo-field extraction (P1-09).
 		// - 4B and 7B replies fail echo_in live-tuple id/sequence extraction.
 		inCases := []struct {
 			name    string
@@ -334,10 +335,22 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 		}{
 			{"In_V4_0Bytes", false, 2, nil},
 			{"In_V4_1Byte_Request", false, 2, []byte{8}},
+			{"In_V4_2Bytes_Request", false, 2, truncatedICMP(false, 8, 2, 1, 2)},
+			{"In_V4_3Bytes_Request", false, 2, truncatedICMP(false, 8, 2, 1, 3)},
+			{"In_V4_4Bytes_Request", false, 2, truncatedICMP(false, 8, 2, 1, 4)},
+			{"In_V4_5Bytes_Request", false, 2, truncatedICMP(false, 8, 2, 1, 5)},
+			{"In_V4_6Bytes_Request", false, 2, truncatedICMP(false, 8, 2, 1, 6)},
+			{"In_V4_7Bytes_Request", false, 2, truncatedICMP(false, 8, 2, 1, 7)},
 			{"In_V4_4Bytes_Reply", false, 3, truncatedICMP(false, 0, 3, 1, 4)},
 			{"In_V4_7Bytes_Reply", false, 3, truncatedICMP(false, 0, 3, 1, 7)},
 			{"In_V6_0Bytes", true, 2, nil},
 			{"In_V6_1Byte_Request", true, 2, []byte{128}},
+			{"In_V6_2Bytes_Request", true, 2, truncatedICMP(true, 128, 2, 1, 2)},
+			{"In_V6_3Bytes_Request", true, 2, truncatedICMP(true, 128, 2, 1, 3)},
+			{"In_V6_4Bytes_Request", true, 2, truncatedICMP(true, 128, 2, 1, 4)},
+			{"In_V6_5Bytes_Request", true, 2, truncatedICMP(true, 128, 2, 1, 5)},
+			{"In_V6_6Bytes_Request", true, 2, truncatedICMP(true, 128, 2, 1, 6)},
+			{"In_V6_7Bytes_Request", true, 2, truncatedICMP(true, 128, 2, 1, 7)},
 			{"In_V6_4Bytes_Reply", true, 3, truncatedICMP(true, 129, 3, 1, 4)},
 			{"In_V6_7Bytes_Reply", true, 3, truncatedICMP(true, 129, 3, 1, 7)},
 		}
@@ -351,8 +364,37 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 					frame = buildEthernetV4(tc.src, 1, 0, 1, tc.payload)
 				}
 				extraPacketTransmit(t, peer, frame)
-				waitForDropDelta(t, ctx, m, policy, "echo_in", snap.Diagnostics.ChainDrops["echo_in"]+1)
+				after := waitForDropDelta(t, ctx, m, policy, "echo_in", snap.Diagnostics.ChainDrops["echo_in"]+1)
+				if after.Diagnostics.ChainAccepts["echo_in"] != snap.Diagnostics.ChainAccepts["echo_in"] {
+					t.Fatal("truncated ingress incremented echo_in accept counter")
+				}
 			})
+		}
+
+		// AB-11: the header guard must admit even the shortest complete header,
+		// including both ends of the valid sequence range (P1-09 section 10).
+		for _, ipv6 := range []bool{false, true} {
+			for _, seq := range []uint16{0, 65535} {
+				t.Run(fmt.Sprintf("In_IPv6_%t_8Bytes_Seq_%d", ipv6, seq), func(t *testing.T) {
+					snap := mustReadSnapshot(t, ctx, m, policy)
+					typ := byte(8)
+					if ipv6 {
+						typ = 128
+					}
+					p := buildICMPEcho(typ, 0, 0x7777, seq, ipv6, 2, 1)[:8]
+					p[2], p[3] = 0, 0
+					var frame []byte
+					if ipv6 {
+						binary.BigEndian.PutUint16(p[2:4], icmpv6Checksum(2, 1, p))
+						frame = buildEthernetV6(2, 1, 58, p)
+					} else {
+						binary.BigEndian.PutUint16(p[2:4], packetChecksum(p))
+						frame = buildEthernetV4(2, 1, 0, 1, p)
+					}
+					extraPacketTransmit(t, peer, frame)
+					waitForAcceptDelta(t, ctx, m, policy, "echo_in", snap.Diagnostics.ChainAccepts["echo_in"]+1)
+				})
+			}
 		}
 
 		// Outbound truncated Echo Requests fail echo_out id/sequence extraction and

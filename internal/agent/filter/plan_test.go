@@ -9,6 +9,21 @@ import (
 	"github.com/zed378/zedhub/internal/agent/admission"
 )
 
+// AB-03/AB-11: checking the last echo field forces the full eight-byte header
+// to exist before a granted request can reach the host (P1-09 section 10).
+func TestAB03_AB11_InboundEchoHeader(t *testing.T) {
+	plan, err := RenderCreateClosedTable("zhlab-unit", "zhlab-wg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := strings.Split(strings.Split(plan, "chain echo_in {")[1], "chain echo_out {")[0]
+	for _, protocol := range []string{"icmp", "icmpv6"} {
+		if !strings.Contains(in, protocol+" code 0 "+protocol+" sequence >= 0 ") {
+			t.Errorf("%s inbound request does not require a complete echo header", protocol)
+		}
+	}
+}
+
 func TestPlanSafety(t *testing.T) {
 	plan, err := RenderCreateClosedTable("zhlab-unit", "zhlab-wg")
 	if err != nil {

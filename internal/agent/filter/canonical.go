@@ -90,7 +90,7 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 			return []any{match("==", payload(ip, protoField), proto), match("==", payload(icmp, "type"), typ), match("==", payload(icmp, "code"), 0)}
 		}
 		pair := concat(payload(ip, "saddr"), payload(ip, "daddr"))
-		in := append(base("echo-request"), match("==", pair, "@grant_in"+family))
+		in := append(base("echo-request"), match(">=", payload(icmp, "sequence"), 0), match("==", pair, "@grant_in"+family))
 		addRule("echo_in", append(in, counted("accept")...)...)
 		reply := append(base("echo-reply"), match("==", liveTuple(ip, icmp, true), "@live"+family))
 		addRule("echo_in", append(reply, counted("accept")...)...)

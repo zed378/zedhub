@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-04: Wiring and review round (P1-01 to P1-13)
+
+- Fixed: expired-key enrollment replay, authentication deadline coverage, ADR-093 proxy format, nftables script injection through an IPv6 zone, and WireGuard route verification that could never pass on a real kernel.
+- Added WireGuard backend packet tests and partial daemon composition. `zedhubd` still cannot start an overlay. New gaps PG-35 and PG-36.
+
+Evidence: [round 23 record](records/2026-12-04-P1-round23-wiring-review.md).
+
 ## 2026-12-03: Agent runtime, local socket and CLI, partial (P1-08 to P1-12)
 
 - Netmap and admission fixes, nftables packet tests, and first agent config, runtime, ping, local socket and CLI packages. `zedhubd` is not wired. P1-08 to P1-12 are WIP.

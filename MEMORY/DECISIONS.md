@@ -1808,3 +1808,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Unique names with enrollment failing on collision; allowing duplicates.
 
 **Consequences**: One migration. If an existing database holds duplicate names, the migration fails and the daemon refuses to start; no automatic renaming of stored rows is decided.
+
+## ADR-097 — Agent configuration and enrollment identity
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-10 (PG-32) |
+| Decision maker | Product owner |
+
+**Context**: The configuration had no controller, network, node or UDP bind field, so the daemon could not be composed.
+
+**Decision**: The configuration file holds `controllerURL`, `controllerID`, `caFile`, `proxyFile`, `stateDir`, `operatorGroup` and `listenPort` (default 51820). It is strict JSON of at most 4 KiB. The network ID and node ID are written to the state directory at enrollment and are not configured by hand.
+
+**Alternatives considered**: All values in the configuration file, filled in by the operator after enrollment.
+
+**Consequences**: The agent needs a writer and loader for protected enrollment identity state.
+
+## ADR-098 — Agent lease check interval and shutdown deadline
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-10 (PG-34) |
+| Decision maker | Product owner |
+
+**Context**: The runtime had no decided timing values.
+
+**Decision**: The agent checks the netmap lease every 1 s and allows 10 s for shutdown. Both are initial values until measured.
+
+**Alternatives considered**: 5 s and 30 s.
+
+**Consequences**: Expiry closes the gate within about one check interval.
+
+## ADR-099 — Status and ping responses
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-11, P1-12 (PG-33) |
+| Decision maker | Product owner |
+
+**Context**: The local socket and CLI response fields were provisional.
+
+**Decision**: `status` returns the state, controller connection, node ID, network ID, own addresses, gate state, lease expiry and the peer list (node ID, addresses, last handshake). `ping` returns transmitted, received and minimum, average and maximum round-trip time. The request carries `family` with `ipv4` or `ipv6`; the default is `ipv4`.
+
+**Alternatives considered**: Only the state and own addresses, and only packet counts.
+
+**Consequences**: The server and CLI types gain these fields. The hidden pre-auth key prompt is not decided by this entry.
+
+## ADR-100 — Phase 1 supports nftables 1.1.6 only
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-04 |
+| Status | Accepted |
+| Task | P1-09, P1-10 (PG-31) |
+| Decision maker | Product owner |
+
+**Context**: Read-back verification compares against the `nft -j` output of one version.
+
+**Decision**: Phase 1 supports nftables 1.1.6. Any other version is refused and the gate stays closed. Further versions are added one at a time with captured fixtures.
+
+**Alternatives considered**: Also supporting 1.0.x now.
+
+**Consequences**: Older distributions cannot run the agent in Phase 1.

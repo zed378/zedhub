@@ -135,7 +135,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — transport implemented; lab VM gates and 60 s fuzz runs passed (2026-12-03 round 17 record); P1-07/P1-08 handlers and the tunnel test (P1-14, ADR-085) pending; open defect: the proxy file parser does not follow ADR-093 |
+| **Status** | REVIEW — transport implemented; lab VM gates and 60 s fuzz runs passed (2026-12-03 round 17 record); P1-07/P1-08 handlers and the tunnel test (P1-14, ADR-085) pending; proxy format (ADR-093) and authentication deadline defects fixed 2026-12-04 |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10, P1-02 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060 |
@@ -175,7 +175,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — netmap delivery partly implemented, live-stream and receiver tests added; abuse coverage incomplete; see the 2026-12-03 rounds 21-22 record |
+| **Status** | WIP — netmap delivery partly implemented, more abuse tests and fixes; poll errors are discarded and coverage is incomplete; see the 2026-12-04 round 23 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
 | **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
@@ -195,7 +195,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — filter packet tests pass on a veth; not wired, no WireGuard backend packet tests; see the 2026-12-03 rounds 21-22 record |
+| **Status** | WIP — filter and both WireGuard backends pass namespace packet tests; not composed into a running daemon; see the 2026-12-04 round 23 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
 | **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062 |
@@ -215,7 +215,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — config, runtime and ping packages exist; `zedhubd` is not wired; see the 2026-12-03 rounds 21-22 record |
+| **Status** | WIP — partial daemon composition; `zedhubd` cannot start an overlay yet (node key handoff, enrollment state, PG-32); see the 2026-12-04 round 23 record |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-06, P1-08, P1-09 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058 |
@@ -235,7 +235,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — local socket package exists; no daemon handler connects it; see the 2026-12-03 rounds 21-22 record |
+| **Status** | WIP — local socket package reviewed; no daemon handler, denial logging and some abuse tests missing; see the 2026-12-04 round 23 record |
 | **Size** | M (estimate) |
 | **Depends on** | P1-10 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-11-local-socket.md), [ADRs](../MEMORY/DECISIONS.md) ADR-044, ADR-053, ADR-059 |
@@ -255,7 +255,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — CLI commands and client exist; status and ping response schemas are provisional; see the 2026-12-03 rounds 21-22 record |
+| **Status** | WIP — CLI and local socket encodings conformance tested; status and ping response schemas are provisional; see the 2026-12-04 round 23 record |
 | **Size** | M (estimate) |
 | **Depends on** | P1-11 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-043, ADR-053, ADR-059 |

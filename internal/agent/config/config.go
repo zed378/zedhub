@@ -111,7 +111,7 @@ func Parse(data []byte) (*Config, error) {
 		return nil, ErrInvalidConfig
 	}
 	var cfg Config
-	if cfg.ControllerURL, err = requiredString(raw.ControllerURL); err != nil {
+	if cfg.ControllerURL, err = optionalString(raw.ControllerURL); err != nil {
 		return nil, ErrInvalidConfig
 	}
 	if cfg.ControllerID, err = requiredString(raw.ControllerID); err != nil {
@@ -152,8 +152,10 @@ func Parse(data []byte) (*Config, error) {
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
-	if _, err := control.ParseControllerURL(cfg.ControllerURL); err != nil {
-		return nil, ErrInvalidConfig
+	if cfg.ControllerURL != "" {
+		if _, err := control.ParseControllerURL(cfg.ControllerURL); err != nil {
+			return nil, ErrInvalidConfig
+		}
 	}
 	if !validAbsolutePath(cfg.CAFile) || !validAbsolutePath(cfg.StateDir) || (cfg.ProxyFile != "" && !validAbsolutePath(cfg.ProxyFile)) || !validGroup(cfg.OperatorGroup) {
 		return nil, ErrInvalidConfig

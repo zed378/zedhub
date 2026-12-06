@@ -121,6 +121,14 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	enrolled := err == nil
+	if enrolled {
+		if rec == nil {
+			return p, ErrStartup
+		}
+		if _, err := enrollflow.ResolveControllerURL(cfg.ControllerURL, rec.ControllerURL, ""); err != nil {
+			return p, ErrStartup
+		}
+	}
 	if err := checkExistingKeyCustody(cfg.StateDir); err != nil {
 		return p, err
 	}
@@ -169,7 +177,13 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 			}
 			return nil
 		}
-		s, err := newSession(ctx, cfg, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: cfg.ControllerURL, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events)}, events)
+		origin, err := enrollflow.ResolveControllerURL(cfg.ControllerURL, r.ControllerURL, "")
+		if err != nil {
+			return ErrStartup
+		}
+		boundConfig := *cfg
+		boundConfig.ControllerURL = origin
+		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events)}, events)
 		if err != nil {
 			return err
 		}

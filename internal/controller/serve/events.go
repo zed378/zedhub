@@ -1,0 +1,156 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+
+	"github.com/zed378/zedhub/internal/controller/transport"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// EventLogger accepts only bounded categories, never request data or error text
+// (AB-21). It creates no worker; the operator owns the destination (PG-29).
+type EventLogger struct{ logger *slog.Logger }
+
+// NewEventLogger serializes complete lines through slog's handler (AB-21).
+// A nil destination disables output without changing controller behavior.
+func NewEventLogger(w io.Writer) *EventLogger {
+	if w == nil {
+		w = io.Discard
+	}
+	return &EventLogger{logger: slog.New(slog.NewTextHandler(w, nil)).With("component", "zedhub-controller")}
+}
+
+func (e *EventLogger) emit(event, reason string, failed bool) {
+	if e == nil {
+		return
+	}
+	level, outcome := slog.LevelInfo, "success"
+	if failed {
+		level, outcome = slog.LevelError, "failure"
+	}
+	e.logger.Log(context.Background(), level, "controller event", "event", event, "outcome", outcome, "reason", reason)
+}
+
+// Start records the startup result supplied by its process owner (AB-21).
+func (e *EventLogger) Start(err error) { e.emit("start", controllerErrorClass(err), err != nil) }
+
+// Listen records binding's result without a listener address or path (AB-21).
+func (e *EventLogger) Listen(err error) { e.emit("listen", controllerErrorClass(err), err != nil) }
+
+// Rejection lets the enforcing layer report an exact known category (AB-05/21).
+// It must not infer proof versus identity or rate versus capacity from messages.
+func (e *EventLogger) Rejection(phase, reason string) {
+	event := "unknown"
+	switch phase {
+	case "auth":
+		event = "auth_rejected"
+	case "challenge":
+		event = "challenge_rejected"
+	}
+	switch reason {
+	case "rate", "capacity", "identity", "proof":
+	default:
+		reason = "unknown"
+	}
+	e.emit(event, reason, true)
+}
+
+// StreamOpen records a Connect admitted by the transport, not a subscription
+// request or a successful proof (ADR-048, AB-21).
+func (e *EventLogger) StreamOpen() { e.emit("stream_open", "none", false) }
+
+// StreamClose keeps cancellation and EOF distinct from service faults (AB-21).
+func (e *EventLogger) StreamClose(err error) {
+	reason := controllerErrorClass(err)
+	e.emit("stream_close", reason, err != nil && reason != "canceled" && reason != "eof")
+}
+
+// Publish reports an actual enqueue/send outcome; subscription completion is
+// not evidence of successful publication (ADR-030, AB-21).
+func (e *EventLogger) Publish(err error) {
+	e.emit("netmap_publish", controllerErrorClass(err), err != nil)
+}
+
+func controllerErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, io.EOF):
+		return "eof"
+	case errors.Is(err, transport.ErrAdmissionExhausted):
+		return "resource_exhausted"
+	case errors.Is(err, transport.ErrQueueOverflow):
+		return "queue_overflow"
+	}
+	// The current handler deliberately collapses distinct rejection causes into
+	// these codes. Preserve that ambiguity rather than parsing text (AB-21).
+	switch status.Code(err) {
+	case codes.Canceled:
+		return "canceled"
+	case codes.DeadlineExceeded:
+		return "deadline"
+	case codes.ResourceExhausted:
+		return "resource_exhausted"
+	case codes.Unauthenticated:
+		return "unauthenticated"
+	case codes.PermissionDenied:
+		return "permission_denied"
+	case codes.InvalidArgument:
+		return "invalid_argument"
+	case codes.FailedPrecondition:
+		return "failed_precondition"
+	case codes.Unavailable:
+		return "unavailable"
+	case codes.Aborted:
+		return "aborted"
+	default:
+		return "failure"
+	}
+}
+
+// ObserveChallenge preserves handler behavior and records rejection codes only
+// (AB-21). Keeping nil unchanged preserves transport's fail-closed configuration.
+func (e *EventLogger) ObserveChallenge(h transport.ChallengeHandler) transport.ChallengeHandler {
+	if h == nil {
+		return nil
+	}
+	return observedChallenge{handler: h, events: e}
+}
+
+type observedChallenge struct {
+	handler transport.ChallengeHandler
+	events  *EventLogger
+}
+
+func (h observedChallenge) IssueChallenge(ctx context.Context, in transport.IssueChallengeInput) (*controlv1.MachineChallenge, error) {
+	result, err := h.handler.IssueChallenge(ctx, in)
+	if err != nil {
+		h.events.emit("challenge_rejected", controllerErrorClass(err), true)
+	}
+	return result, err
+}
+
+func (h observedChallenge) VerifyAndConsumeProof(ctx context.Context, in transport.VerifyProofInput, admit transport.ProofAdmissionGate) (*transport.AuthenticatedSession, error) {
+	result, err := h.handler.VerifyAndConsumeProof(ctx, in, admit)
+	if err != nil {
+		h.events.emit("auth_rejected", controllerErrorClass(err), true)
+	}
+	return result, err
+}
+
+func (h observedChallenge) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnrollInput, admit transport.ProofAdmissionGate) (*transport.EnrollAuthResult, error) {
+	result, err := h.handler.VerifyAndEnroll(ctx, in, admit)
+	if err != nil {
+		h.events.emit("auth_rejected", controllerErrorClass(err), true)
+	}
+	return result, err
+}

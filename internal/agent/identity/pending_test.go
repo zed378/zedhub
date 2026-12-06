@@ -69,6 +69,7 @@ func TestAB01_PendingStrictJSON(t *testing.T) {
 
 func FuzzParsePending(f *testing.F) {
 	f.Add([]byte(pendingJSON))
+	f.Add([]byte(strings.TrimSuffix(pendingJSON, "}") + `,"controller_url":"https://controller.example:443"}`))
 	f.Add([]byte(`{"version":1,"version":1}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := ParsePending(data)

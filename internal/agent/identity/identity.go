@@ -10,6 +10,7 @@ import (
 	"io"
 	"unicode/utf8"
 
+	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/controlproto"
 )
 
@@ -33,16 +34,27 @@ var (
 // Record contains only the completed enrollment binding (ADR-101). ClientOpID
 // retains opaque protocol bytes and is encoded as standard padded base64 in JSON.
 type Record struct {
-	Version      int    `json:"version"`
-	ControllerID string `json:"controller_id"`
-	NetworkID    string `json:"network_id"`
-	NodeID       string `json:"node_id"`
-	ClientOpID   []byte `json:"client_op_id"`
+	Version       int    `json:"version"`
+	ControllerID  string `json:"controller_id"`
+	ControllerURL string `json:"controller_url,omitempty"`
+	NetworkID     string `json:"network_id"`
+	NodeID        string `json:"node_id"`
+	ClientOpID    []byte `json:"client_op_id"`
 }
 
 func valid(r Record) bool {
-	return validBinding(r.Version, r.ControllerID, r.NetworkID, r.ClientOpID) &&
+	return validBinding(r.Version, r.ControllerID, r.NetworkID, r.ClientOpID) && validControllerURL(r.ControllerURL) &&
 		controlproto.ValidateCanonicalUUID(r.NodeID) == nil
+}
+
+// ADR-113 extends v1 additively; missing addresses remain readable for legacy
+// records, but new bound addresses must use the transport's canonical origin.
+func validControllerURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	ep, err := control.ParseControllerURL(raw)
+	return err == nil && ep.Origin == raw
 }
 
 func validBinding(version int, controllerID, networkID string, op []byte) bool {
@@ -87,6 +99,11 @@ func parseBinding(data []byte, pending bool) (*Record, error) {
 			err = json.Unmarshal(value, &r.Version)
 		case "controller_id":
 			err = json.Unmarshal(value, &r.ControllerID)
+		case "controller_url":
+			err = json.Unmarshal(value, &r.ControllerURL)
+			if err == nil && (r.ControllerURL == "" || !validControllerURL(r.ControllerURL)) {
+				return nil, ErrInvalid
+			}
 		case "network_id":
 			err = json.Unmarshal(value, &r.NetworkID)
 		case "node_id":
@@ -112,7 +129,10 @@ func parseBinding(data []byte, pending bool) (*Record, error) {
 	}
 	required, validState := 5, valid(r)
 	if pending {
-		required, validState = 4, validBinding(r.Version, r.ControllerID, r.NetworkID, r.ClientOpID)
+		required, validState = 4, validBinding(r.Version, r.ControllerID, r.NetworkID, r.ClientOpID) && validControllerURL(r.ControllerURL)
+	}
+	if seen["controller_url"] {
+		required++
 	}
 	end, err := d.Token()
 	if err != nil || end != json.Delim('}') || len(seen) != required {

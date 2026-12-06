@@ -43,6 +43,7 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrCredentialConsumed,
 		store.ErrRevisionExhausted,
 		store.ErrOutboxExhausted,
+		store.ErrHistoryEpochExhausted,
 		store.ErrInvalidTransition,
 		store.ErrDirtyMigration,
 		store.ErrSchemaTooNew,

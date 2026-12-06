@@ -58,6 +58,7 @@ func TestAB04_IdentityStrictJSON(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	f.Add([]byte(validJSON))
+	f.Add([]byte(strings.TrimSuffix(validJSON, "}") + `,"controller_url":"https://controller.example:443"}`))
 	f.Add([]byte(`{"version":1,"version":1}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := Parse(data)

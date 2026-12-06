@@ -66,9 +66,9 @@ func TestAB04_CLI_LocalProtocolRequestConformance(t *testing.T) {
 	}{
 		{"up-empty", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up"}, localapi.UpRequest{}},
 		{"up-network", "up", "", `{"state":"connected"}`, []string{"up", "--network", "11111111-2222-4333-8444-555555555555"}, map[string]string{"network": "11111111-2222-4333-8444-555555555555"}},
-		{"up-controller", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/control"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control"}},
+		{"up-controller", "up", "", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "example.invalid/"}, localapi.UpRequest{ControllerURL: "https://example.invalid"}},
 		{"up-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--preauth-key-stdin"}, localapi.UpRequest{PreauthKey: key}},
-		{"up-controller-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/control", "--preauth-key-stdin"}, localapi.UpRequest{ControllerURL: "https://example.invalid/control", PreauthKey: key}},
+		{"up-controller-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/", "--preauth-key-stdin"}, localapi.UpRequest{ControllerURL: "https://example.invalid", PreauthKey: key}},
 		{"down", "down", "", `{"state":"down"}`, []string{"down"}, localapi.DownRequest{}},
 		{"status", "status", "", `{"state":"down","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`, []string{"status"}, localapi.StatusRequest{}},
 		{"ping-defaults", "ping", "", `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`, []string{"ping", "node-B"}, struct {

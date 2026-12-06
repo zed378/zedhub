@@ -21,7 +21,7 @@ import (
 type FileStore struct{ dir string }
 
 func same(a, b Record) bool {
-	return a.Version == b.Version && a.ControllerID == b.ControllerID &&
+	return a.Version == b.Version && a.ControllerID == b.ControllerID && a.ControllerURL == b.ControllerURL &&
 		a.NetworkID == b.NetworkID && a.NodeID == b.NodeID && bytes.Equal(a.ClientOpID, b.ClientOpID)
 }
 

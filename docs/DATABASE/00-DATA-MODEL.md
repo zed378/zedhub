@@ -1,8 +1,8 @@
 # 00 — Data Model
 
-**Status:** Specified — P1 physical storage contract accepted by ADR-061 and extended with `echo_grants` by ADR-062; baseline 2026-12-02. Implementation and pinned-driver/Goose verification remain outstanding.
+**Status:** Specified — P1 physical storage contract accepted by ADR-061 and extended with `echo_grants` by ADR-062, `installation` by ADR-071, deleted-network audit retention by ADR-087, node UDP endpoint by ADR-091, unique node names by ADR-096, and the planned durable `history_epoch` counter by ADR-114; baseline 2026-12-02 (updated 2026-12-06). Migrations 1–5 are implemented; the ADR-114 counter migration and remaining PG-12 / SG-05 verification remain outstanding.
 
-This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery; ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
+This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery; ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness; ADR-071 adds `installation`; ADR-114 adds a durable `history_epoch` counter incremented at every `serve` start (planned migration). Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0; PostgreSQL and HA are not built for 1.0.
 
 ## Authority and storage direction
 
@@ -37,6 +37,7 @@ Phase denotes introduction of the corresponding feature.
 | Audit events | Actor, action, target, result context, event time | Associated mutation; applicable network scope | P1 |
 | Enrollment retry bindings | Operation and public-key identity, credential/network, resulting node, commit time | Composite identity-bound retry key and scoped foreign keys (ADR-032, ADR-061) | P1 |
 | Netmap outbox | Commit position, network policy revision, scope, change kind, commit time | Transactional committed publication and sequencer cutover (ADR-051, ADR-061) | P1 |
+| Controller history epoch | Monotonic non-zero `uint64` epoch counter incremented once per `serve` start | Single-row installation counter; never `0`, never decreases or repeats, independent of wall clock (ADR-114, planned migration) | P1 |
 | Relay configuration | Approved relays and relay-map source facts | Stable relay identity and distribution scope | P2 |
 | Accounts | Local or external identity linkage, account state | Stable user identity; unambiguous provider mapping | P3 |
 | Password and TOTP protection | Argon2id hash and protected TOTP material | Associated local account; no plaintext credential exposure | P3 |
@@ -50,7 +51,9 @@ Phase denotes introduction of the corresponding feature.
 
 A separate physical table is not required for every row.
 Later-phase associations and historical records need separate schema review.
-ADR-091 requires a schema migration for the administrator-configured P1 numeric UDP endpoint per node; its change commits with audit, policy revision and outbox. Exact columns, constraints and migration numbering must be specified by the repository owner under PG-12 before implementation; this document does not select them. Dynamic candidate persistence (P2), liveness, compiled netmaps, and relay tokens remain undecided.
+ADR-091 adds the host-admin-configured P1 numeric UDP endpoint per node (`nodes.endpoint`, migration 4); its change commits with audit, policy revision and outbox.
+ADR-114 requires a planned migration (beyond migrations 1–5 on `main`) for the durable `history_epoch` counter, incremented in one transaction every time `zedhub-controller serve` starts (`NextHistoryEpoch`).
+Dynamic candidate persistence (P2), liveness, compiled netmaps, and relay tokens remain undecided.
 Do not persist them merely because they appear on a control stream.
 
 ## Relationship and integrity constraints
@@ -179,7 +182,11 @@ and the `system.bootstrap` audit event are written in one immediate transaction
 `UNIQUE(network_id,lookup_tag)` is the accepted network-scoped uniqueness rule,
 not a global uniqueness requirement (ADR-062). P2+ tables and REST idempotency
 storage are outside these ten tables; a P1 REST store requires a separately
-approved contract (ADR-061, ADR-062).
+approved contract (ADR-061, ADR-062). Migrations 4 and 5 add `nodes.endpoint`
+(ADR-091) and unique `(network_id, name)` (ADR-096) on `nodes`. Under ADR-114,
+a planned subsequent migration stores the durable controller `history_epoch`
+counter (never `0`, incremented in one transaction at every `serve` start,
+independent of wall clock; not yet merged on `main`).
 
 ## Transactions and publication
 
@@ -215,6 +222,10 @@ returns view inputs, network revision and the matching outbox high-water commit
 position for the per-view sequencer cutover. Notify subscribers only after
 successful commit; dispatchers re-read committed state. Fresh snapshots are
 required on reconnect/restart; P1 makes no resumable-replay promise (ADR-061).
+Under ADR-114 (planned migration and `serve` startup wiring), `zedhub-controller serve`
+increments the durable `history_epoch` counter in one immediate transaction at startup
+and passes that value to the netmap hub for every envelope until the next start,
+ensuring epochs never decrease, repeat, or equal `0`, independent of wall-clock skew.
 
 ### Direct-database admin CLI and outbox polling (ADR-070)
 
@@ -279,6 +290,7 @@ Do not promise automatic downgrade after a destructive migration.
 
 Backups contain sensitive membership and account state.
 Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
+**Restore note for `history_epoch` (ADR-114):** Restoring an older database backup can lower the durable `history_epoch` counter. Because agents refuse snapshots from a lower `history_epoch` than they already installed (ADR-030, AB-10), operators must start the controller once before agents reconnect or raise the counter during restore; agents that already installed a higher epoch will refuse the restored controller until the counter is raised.
 Q-10 accepts audit retention of one year and operational logs of 30 days, both initial values.
 Node/address and retry/outbox retention follow the separate ADR-061 rules above.
 
@@ -328,6 +340,7 @@ The table describes verification requirements, not achieved backend parity.
 | Network-scoped tag lookup; duplicate tag within a network rejected; equal synthetic tag bytes may exist in different networks; cross-network retry credential FK rejected (ADR-061, ADR-062) | P1 | AB-01, AB-15 |
 | Echo-grant duplicate, self-grant and cross-network composite-FK rejection; create/delete `policy_revision`, audit and outbox atomicity including rollback (ADR-062) | P1 | AB-15, AB-21 |
 | Strictly monotonic committed outbox positions under concurrent writers and after pruning/restart; policy-revision overflow fails before mutation (ADR-061) | P1 | AB-21; repository ordering evidence |
+| Durable `history_epoch` counter incremented in one transaction on `serve` start (never `0`, never decreases across restarts independent of clock); post-restart snapshots accepted and lower-epoch replays refused (ADR-114, planned) | P1 | AB-10, AB-21 |
 | All four effective pragmas verified per pooled connection; dangling and cross-network FKs fail (ADR-061) | P1 | AB-15 |
 | Dirty/failed migration refuses startup with no listener; backup recovery checks precede serving (ADR-061) | P1 | AB-21; migration recovery evidence |
 | Maximum 4 open/4 idle connections (`initial values`); immediate-write busy exhaustion returns distinct `store.ErrBusy` with no automatic transaction retry/background replay or partial audit/outbox effects; only the initial WAL switch may retry busy in bounded 15 ms steps (ADR-069/074) | P1 | AB-21; contention/conformance evidence |

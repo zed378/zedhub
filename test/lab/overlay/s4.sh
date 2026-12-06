@@ -70,12 +70,13 @@ s4_wait_for_accept_inc() {
 
 s4_inject_expect_drop() {
   local tx_ns=$1 tx_if=$2 rx_ns=$3 rx_if=$4 src=$5 dst=$6 kind=$7 drop_field=$8 accept_field=$9 label=${10}
+  local id=${11:-48879} seq=${12:-29233}
   local before before_drop before_acc
   before=$(s4_nft_status "$rx_ns" "$rx_if")
   before_drop=$(s4_json_uint "$before" "$drop_field")
   before_acc=$(s4_json_uint "$before" "$accept_field")
   lab_ns_exec "$tx_ns" "$BIN_DIR/labinject" -mode=send-tun \
-    -ifname="$tx_if" -src="$src" -dst="$dst" -kind="$kind" -id=48879 -seq=29233
+    -ifname="$tx_if" -src="$src" -dst="$dst" -kind="$kind" -id="$id" -seq="$seq"
   s4_wait_for_counter_inc "$rx_ns" "$rx_if" "$drop_field" "$before_drop" "$accept_field" "$before_acc" "$label"
 }
 
@@ -500,23 +501,55 @@ run_s4_ping_denied() {
   s4_wait_for_accept_inc "$MEMBER_A_NS" zhlab-wga echo_in_accepts "$a_acc_before" "S4(c) B->A matched Echo Reply positive control"
   s4_inject_expect_drop "$REACHABLE_B_NS" zhlab-wgb "$MEMBER_A_NS" zhlab-wga "$b_v4" "$a_v4" echo-req echo_in_drops echo_in_accepts "S4(c) reply never grants reverse initiation"
 
-  # Prior-revision Echo Reply: establish live4 tuple, bump A's policy_revision via temporary A->C grant
-  # (flushing live4 in the deny barrier), verify late reply drops, then revoke A->C cleanly.
+  # Prior-revision Echo Reply: establish and verify live4 tuple (16736/1), bump A's
+  # policy_revision via temporary A->C grant (flushing live4 in the deny barrier and
+  # resetting A's WireGuard peer table via ReplacePeers), re-establish A<->B WireGuard
+  # transport using a distinct tuple (16737/1), verify exact stale reply (16736/1)
+  # drops in echo_in, then revoke A->C cleanly.
+  a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
+  a_acc_before=$(s4_json_uint "$a_live_snap" echo_in_accepts)
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/labinject" -mode=send-egress \
     -ifname=zhlab-wga -src="$a_v4" -dst="$b_v4" -kind=echo-req -id=16736 -seq=1
+  s4_wait_for_accept_inc "$MEMBER_A_NS" zhlab-wga echo_in_accepts "$a_acc_before" "S4(c) pre-barrier live reply (16736/1)"
+  a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
+  a_live4=$(s4_json_uint "$a_live_snap" live4)
+  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record pre-barrier tuple 16736/1 ($a_live_snap)"
+
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_C_ID" \
     > "$OUTPUT_DIR/s4c-temp-grant-create.log"
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s4c-status-a-with-c.json" present "\"nodeID\":\"$NODE_C_ID\"" "S4(c) temporary A->C grant"
+  grep -Fq '"gateOpen":true' "$OUTPUT_DIR/s4c-status-a-with-c.json" || \
+    lab_die "S4(c) Node A gateOpen became false after temporary A->C grant"
+  wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s4c-status-b-with-c.json" present '"gateOpen":true' "S4(c) B gateOpen after A->C grant"
   a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
+  grep -Fq '"gate_open":["zhlab-wga"]' <<<"$a_live_snap" || \
+    lab_die "S4(c) A nft gate_open not open after A->C grant ($a_live_snap)"
   a_live4=$(s4_json_uint "$a_live_snap" live4)
   (( a_live4 == 0 )) || lab_die "S4(c) A live4 was not flushed across policy_revision barrier ($a_live_snap)"
-  s4_inject_expect_drop "$REACHABLE_B_NS" zhlab-wgb "$MEMBER_A_NS" zhlab-wga "$b_v4" "$a_v4" echo-rep echo_in_drops echo_in_accepts "S4(c) stale-revision Echo Reply"
+
+  # Re-establish A<->B WireGuard session and B's learned return endpoint using a
+  # distinct tuple (16737/1) so the stale tuple (16736/1) stays absent from live4.
+  a_acc_before=$(s4_json_uint "$a_live_snap" echo_in_accepts)
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/labinject" -mode=send-egress \
+    -ifname=zhlab-wga -src="$a_v4" -dst="$b_v4" -kind=echo-req -id=16737 -seq=1
+  s4_wait_for_accept_inc "$MEMBER_A_NS" zhlab-wga echo_in_accepts "$a_acc_before" "S4(c) post-barrier WireGuard prime (16737/1)"
+  a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
+  a_live4=$(s4_json_uint "$a_live_snap" live4)
+  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record post-barrier prime tuple 16737/1 ($a_live_snap)"
+  a_acc_before=$(s4_json_uint "$a_live_snap" echo_in_accepts)
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/labinject" -mode=send-tun \
+    -ifname=zhlab-wgb -src="$b_v4" -dst="$a_v4" -kind=echo-rep -id=16737 -seq=1
+  s4_wait_for_accept_inc "$MEMBER_A_NS" zhlab-wga echo_in_accepts "$a_acc_before" "S4(c) post-barrier B->A send-tun positive control (16737/1)"
+
+  s4_inject_expect_drop "$REACHABLE_B_NS" zhlab-wgb "$MEMBER_A_NS" zhlab-wga "$b_v4" "$a_v4" echo-rep echo_in_drops echo_in_accepts "S4(c) stale-revision Echo Reply" 16736 1
 
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant revoke \
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_C_ID" \
     > "$OUTPUT_DIR/s4c-temp-grant-revoke.log"
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s4c-status-a-restored.json" absent "\"nodeID\":\"$NODE_C_ID\"" "S4(c) restore A->B only"
+  grep -Fq '"gateOpen":true' "$OUTPUT_DIR/s4c-status-a-restored.json" || \
+    lab_die "S4(c) Node A gateOpen became false after revoking temporary A->C grant"
 
   # S4(d): Spoofed tunnel source IPs (C's IPs and unassigned IPs) injected A -> B must
   # traverse as encrypted WireGuard transport UDP and be dropped by B's WireGuard AllowedIPs (AB-03).

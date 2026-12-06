@@ -7,6 +7,9 @@ import "context"
 // Every state-changing operation commits its audit event (and, where netmap-visible state changes,
 // network policy_revision increment and netmap_outbox row) in the same atomic transaction (Hard rule 8).
 type Repository interface {
+	// NextHistoryEpoch commits a nonzero controller-start epoch (ADR-114).
+	NextHistoryEpoch(ctx context.Context) (uint64, error)
+
 	// Installation bootstrap state (ADR-071, P1-03)
 	BootstrapInstallation(ctx context.Context, params BootstrapInstallationParams) (*Installation, error)
 	GetInstallation(ctx context.Context) (*Installation, error)

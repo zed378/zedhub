@@ -2099,3 +2099,105 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Owner answers of 2026-12-06 (PG-40)**: (1) `controllerID` and the CA bundle (ADR-102) stay in `agent.json`; the domain is only an address, there is no trust on first use and no pin flag. (2) The flag fills the address when `agent.json` has no `controllerURL`; when both exist and differ, `up` is refused. (3) The address used at enrollment is stored in `enrollment-pending.json` and `identity.json` (strict JSON, root 0600, ADR-105), so a different address after enrollment is refused like `--network`.
 
 **Consequences**: The controller address is no longer required in `agent.json` for a first enrollment, but `controllerID` and `caFile` still are, and the security properties of ADR-022 do not change. Subnet routes remain an admin-approved controller setting, not a peer flag.
+
+## ADR-114 — The controller takes history_epoch from a durable counter
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-08, P1-13 (SG-16) |
+| Decision maker | Product owner |
+
+**Context**: The agent refuses a snapshot from a lower `history_epoch` than the one it installed (ADR-030, AB-10). The lab run showed the controller builds its netmap hub with epoch 0, so after a controller restart the epoch cannot be told apart from the previous history by order, and a real restart would either be refused or force the agent to accept any epoch.
+
+**Decision**: The controller keeps a durable counter in its database and increments it in one transaction every time `serve` starts. The new value is the `history_epoch` of every netmap the hub sends until the next start. The counter never decreases or repeats, independent of the clock. The agent keeps refusing a lower epoch.
+
+**Alternatives considered**: Unix nanoseconds at start (breaks when the server clock moves back) and letting the agent accept any different epoch (weakens AB-10).
+
+**Consequences**: A small migration and a data model entry are needed. Restoring an old database backup can lower the counter, so the backup runbook must say to start the controller once before agents reconnect, or the restore must raise the counter (note for the DevOps documents). Agents that already installed a higher epoch refuse the restored controller until it is raised.
+
+## ADR-115 — Lab scenario S7 is covered in process, not on the shared lab VM
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-13 (S7) |
+| Decision maker | Product owner |
+
+**Context**: The shared lab VM clock must not change and a static Go agent cannot be wrapped by faketime, so lease expiry, backward clock skew and the 24 h offline lease cannot be driven in the overlay lab.
+
+**Decision**: S7 stays `pending` in `test/lab/overlay` with this reason. Its behavior is covered by in-process tests with an injected clock (receiver, runtime, installer) and the abuse suite. No clock hook is added to the agent binary.
+
+**Alternatives considered**: A dedicated disposable host with a changeable clock, and a clock hook in the agent.
+
+**Consequences**: P1-13 cannot claim S7 as a lab pass. The P1-14 review must name the in-process evidence for AB-13 and ADR-045. A later phase may add a disposable host.
+
+## ADR-116 — P1 `ping` takes a node ID or an overlay address; peer names wait for DNS
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-12 (PG-39) |
+| Decision maker | Product owner |
+
+**Context**: The installed peer view carries no peer name, so `zedhub ping <name>` has no source of names.
+
+**Decision**: In Phase 1 `zedhub ping` accepts a canonical node ID or an overlay address of a visible peer. Peer names are a Phase 3 feature with DNS (docs/ARCHITECTURE/08). No protocol change.
+
+**Alternatives considered**: Names in the netmap, and local aliases in the agent configuration.
+
+**Consequences**: Usage text and documents say node ID or address. A name argument is refused with a fixed message.
+
+## ADR-117 — `zedhub up --abandon-pending` discards a failed pending enrollment
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-05, P1-12 (PG-39) |
+| Decision maker | Product owner |
+
+**Context**: A failed enrollment leaves `enrollment-pending.json` (ADR-105) and the operator had no supported way to start over with a new pre-auth key.
+
+**Decision**: `zedhub up --abandon-pending` asks the daemon to remove the pending file when no enrollment operation is running, then continues with the supplied pre-auth key as a new enrollment with a new client operation ID. It refuses on an enrolled node. The flag needs a protected pre-auth key input like any first enrollment.
+
+**Alternatives considered**: Manual deletion and automatic expiry.
+
+**Consequences**: The local socket `up` payload gains a boolean field; AB-01 and AB-21 cases cover replay and a stolen pending file. The pending file never contains the key.
+
+## ADR-118 — Phase 1 uses the userspace WireGuard backend only
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-09, P1-10, P1-13 |
+| Decision maker | Product owner |
+
+**Context**: The agent configuration has no backend selector and the bootstrap builds wireguard-go. The lab specification named two backends.
+
+**Decision**: Phase 1 ships and tests the userspace backend only. Kernel WireGuard and automatic detection are out of scope until a later ADR. The P1-13 lab specification is read as one backend.
+
+**Alternatives considered**: A `wireguardBackend` configuration field with both backends, and automatic detection.
+
+**Consequences**: Documents and the lab README state one backend. The existing kernel manager code is not wired into `zedhubd`.
+
+## ADR-119 — The first Cloudflare Tunnel stream test may run without origin mTLS
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-14 (SG-17, PG-07) |
+| Decision maker | Product owner |
+
+**Context**: ADR-084 requires cloudflared to present a client certificate to the controller origin. The tunnel preparation (round 30) could not verify that the installed cloudflared supports an origin client certificate; its documented origin options are `caPool`, `originServerName` and `noTLSVerify`.
+
+**Decision**: The first real tunnel stream test runs the test controller on `127.0.0.1:9999` only (not exposed), with TLS 1.3 from an operator private CA that cloudflared verifies through `caPool` and `originServerName`, without origin mTLS and without trusting `CF-Connecting-IP`. `noTLSVerify` is not used. The result is evidence about a long-lived stream through the tunnel only. It is not evidence for ADR-084, and SG-17 stays open until the client certificate mechanism is verified or replaced by an ADR.
+
+**Alternatives considered**: Waiting for verification of origin mTLS support, and `noTLSVerify`.
+
+**Consequences**: No document may say the tunnel deployment satisfies ADR-084. The controller must refuse source attribution in this test (`cloudflare-overwrites-ip` stays refused).

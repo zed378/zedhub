@@ -1,0 +1,142 @@
+// streamprobe observes one authenticated connection without opening a dataplane
+// or retrying a failed stream (P1-14, ADR-085). It is not an overlay test.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/agentlock"
+	"github.com/zed378/zedhub/internal/agent/config"
+	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/identity"
+	"github.com/zed378/zedhub/internal/agent/keys"
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+)
+
+var errProbe = errors.New("stream observation failed")
+
+// observation records transport continuity only; it grants no packet authority.
+// Client calls it synchronously; its fields are read only after the stream joins.
+type observation struct {
+	network, node        string
+	first                time.Time
+	epoch, seq, revision uint64
+	count                uint64
+}
+
+func (*observation) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor}, nil
+}
+
+func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelope) error {
+	if e == nil || e.GetNetworkId() != o.network || e.GetRecipientNodeId() != o.node || e.GetSeq() == 0 {
+		return errProbe
+	}
+	if o.count == 0 {
+		if e.GetSnapshot() == nil {
+			return errProbe
+		}
+		o.first = time.Now()
+	} else if e.GetHistoryEpoch() != o.epoch || e.GetSeq() <= o.seq || e.GetPolicyRevision() < o.revision {
+		return errProbe
+	}
+	o.epoch, o.seq, o.revision = e.GetHistoryEpoch(), e.GetSeq(), e.GetPolicyRevision()
+	o.count++
+	return nil
+}
+
+func run(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("streamprobe", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // AB-21: never echo arbitrary flag values or paths.
+	path := fs.String("config", "", "existing test agent configuration")
+	duration := fs.Duration("duration", 0, "operator-selected observation duration")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *path == "" || *duration < time.Second || *duration > 24*time.Hour {
+		return errProbe
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return errProbe
+	}
+	lock, err := agentlock.Acquire(cfg.StateDir)
+	if err != nil {
+		return errProbe
+	}
+	defer func() { _ = lock.Release() }()
+	// ADR-038/111: refuse absent identity material before LoadOrCreate; holding
+	// the lifetime lock excludes the daemon. Never copy keys to the controller.
+	for _, name := range []string{"machine.key", "node.key", "disco.key", "identity.json"} {
+		info, statErr := os.Lstat(filepath.Join(cfg.StateDir, name))
+		if statErr != nil || !info.Mode().IsRegular() {
+			return errProbe
+		}
+	}
+	store, err := identity.OpenFileStore(cfg.StateDir)
+	if err != nil {
+		return errProbe
+	}
+	record, err := store.Load(ctx, cfg.ControllerID)
+	if err != nil {
+		return errProbe
+	}
+	// ADR-113: a diagnostic must never sign to a different stored origin.
+	if record.ControllerURL == "" || cfg.ControllerURL != record.ControllerURL {
+		return errProbe
+	}
+	id, err := keys.LoadOrCreate(cfg.StateDir)
+	if err != nil {
+		return errProbe
+	}
+	auth, err := control.NewMachineAuthenticator(control.MachineAuthenticatorConfig{
+		Identity: id, ControllerID: cfg.ControllerID, NetworkID: record.NetworkID, NodeID: record.NodeID,
+	})
+	if err != nil {
+		return errProbe
+	}
+	roots, err := cfg.RootCAs()
+	if err != nil {
+		return errProbe
+	}
+	proxy, err := cfg.LoadProxy()
+	if err != nil {
+		return errProbe
+	}
+	o := &observation{network: record.NetworkID, node: record.NodeID}
+	client, err := control.NewClient(control.ClientConfig{ControllerURL: cfg.ControllerURL, RootCAs: roots, Proxy: proxy, Authenticator: auth, NetmapHandler: o})
+	if err != nil {
+		return errProbe
+	}
+	// ADR-046 bounds authentication separately. Extra time permits a full
+	// requested observation after the first snapshot, not just after dial.
+	bounded, cancel := context.WithTimeout(ctx, *duration+controlproto.AuthHandshakeDeadline+time.Second)
+	defer cancel()
+	err = client.DialAndRunOnce(bounded)
+	if ctx.Err() != nil || !errors.Is(bounded.Err(), context.DeadlineExceeded) || err == nil || o.count == 0 || time.Since(o.first) < *duration {
+		return errProbe
+	}
+	return nil
+}
+
+func main() {
+	if runtime.GOOS != "linux" {
+		_, _ = fmt.Fprintln(os.Stderr, "streamprobe: unsupported platform; Linux required")
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if run(ctx, os.Args[1:]) != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "streamprobe: failed")
+		os.Exit(1)
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "streamprobe: one authenticated stream observed for requested duration; no reconnect")
+}

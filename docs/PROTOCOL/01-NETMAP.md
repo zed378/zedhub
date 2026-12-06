@@ -1,8 +1,8 @@
 # 01 — Netmap
 
-**Status:** Specified — ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-057, ADR-058, ADR-067, ADR-068, ADR-070, ADR-088, ADR-090 and ADR-091 contracts accepted; SG-01 revocation-convergence evidence remains open; baseline 2026-12-02.
+**Status:** Specified — ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-057, ADR-058, ADR-067, ADR-068, ADR-070, ADR-088, ADR-090, ADR-091, and ADR-114 contracts accepted; SG-01 revocation-convergence evidence remains open; baseline 2026-12-02 (updated 2026-12-06).
 
-This document defines the controller's per-node network view and the safety requirements for snapshots, deltas, sequence numbers, and local application. A netmap supplies the public information and inbound policy an agent needs to configure WireGuard and discover permitted peers. ADR-030 selects snapshot-plus-delta synchronization; ADR-051 settles the typed P1 wire contract, policy revision, outbox cutover and lease metadata, with ADR-046 bounds.
+This document defines the controller's per-node network view and the safety requirements for snapshots, deltas, sequence numbers, and local application. A netmap supplies the public information and inbound policy an agent needs to configure WireGuard and discover permitted peers. ADR-030 selects snapshot-plus-delta synchronization; ADR-051 settles the typed P1 wire contract, policy revision, outbox cutover and lease metadata, with ADR-046 bounds; ADR-114 settles the durable controller `history_epoch` counter (planned migration/wiring; on `main`, `admin.go` still constructs `Hub` with `HistoryEpoch: 0` random fallback).
 
 ## Ownership and distribution
 
@@ -95,7 +95,7 @@ The following proposed field table is **to be written to `proto/` in P1-08 and r
 
 | Message | Proposed fields (`number: type name`) | P1 semantics |
 |---|---|---|
-| `NetmapEnvelope` | `1: uint32 protocol_major`, `2: uint32 protocol_minor`, `3: string network_id`, `4: string recipient_node_id`, `5: uint64 history_epoch`, `6: uint64 seq`, `7: uint64 base_seq`, `8: uint64 policy_revision`, `9: int64 generated_unix_ns` | Authenticated session supplies expected network and recipient; reject mismatches. Generation time is diagnostic only, never ordering or lease authority. |
+| `NetmapEnvelope` | `1: uint32 protocol_major`, `2: uint32 protocol_minor`, `3: string network_id`, `4: string recipient_node_id`, `5: uint64 history_epoch`, `6: uint64 seq`, `7: uint64 base_seq`, `8: uint64 policy_revision`, `9: int64 generated_unix_ns` | Authenticated session supplies expected network and recipient; reject mismatches. `history_epoch` comes from a durable controller counter incremented once per `serve` start (never `0`, never decreases or repeats, independent of wall clock; ADR-114, planned wiring). Generation time is diagnostic only, never ordering or lease authority. |
 | `NetmapEnvelope.payload` | `10: NetmapSnapshot snapshot`, `11: NetmapDelta delta` | Oneof payload; require a snapshot or delta. |
 | `NetmapEnvelope` lease metadata | `12: int64 lease_issued_unix_s`, `13: int64 lease_expires_unix_s` | Populated only on full snapshots; deltas cannot extend the lease (ADR-045 / ADR-051). |
 | `NetmapSnapshot` | `1: SelfNode self`, `2: repeated PeerView peers`, `3: repeated InboundEchoGrant inbound_grants` | Replaces the complete view, including the entire grant set. |
@@ -105,7 +105,7 @@ The following proposed field table is **to be written to `proto/` in P1-08 and r
 | `InboundEchoGrant` | `1: string grant_id`, `2: string source_node_id`, `3: repeated string source_ips` | Typed P1 inbound grant; confers no reverse-initiation permission. |
 | `InboundFilterUpdate` | `1: bool replace_all`, `2: repeated InboundEchoGrant grants` | `replace_all` must be true in P1; a present update replaces the complete grant set, including replacement with an empty set. |
 
-Under ADR-051, a snapshot has `base_seq = 0` and `seq >= 1`. A delta has the installed history epoch, `base_seq` equal to the installed sequence, and `seq = base_seq + 1`. An exact duplicate `(history_epoch, seq)` with an identical canonical envelope digest is a no-op. A conflicting duplicate, stale sequence, gap, wrong base or epoch mismatch closes the stream and requests a fresh snapshot; never apply it speculatively. ADR-088 fixes the canonical binary SHA-256 `EnvelopeDigest` (all fields including endpoints) and `AuthorizationDigest` (identity, keys, addresses, grants, `may_initiate_echo`, and node-key expiry, excluding endpoints and lease timestamps), whose exact byte tables and golden vectors live in `MEMORY/specs/P1-08-netmap-delivery.md`. No private keys or credentials appear in these messages.
+Under ADR-051, a snapshot has `base_seq = 0` and `seq >= 1`. A delta has the installed history epoch, `base_seq` equal to the installed sequence, and `seq = base_seq + 1`. An exact duplicate `(history_epoch, seq)` with an identical canonical envelope digest is a no-op. A conflicting duplicate, stale sequence, gap, wrong base or epoch mismatch closes the stream and requests a fresh snapshot; never apply it speculatively. Under ADR-114 (planned controller migration and `serve` wiring; on `main`, `admin.go` passes `HistoryEpoch: 0` triggering random fallback), the controller increments a durable `history_epoch` counter in one transaction every time `serve` starts and uses that non-zero value for every netmap until the next start, independent of clock skew, while the agent continues refusing snapshots from a lower `history_epoch` (`AB-10`). ADR-088 fixes the canonical binary SHA-256 `EnvelopeDigest` (all fields including endpoints) and `AuthorizationDigest` (identity, keys, addresses, grants, `may_initiate_echo`, and node-key expiry, excluding endpoints and lease timestamps), whose exact byte tables and golden vectors live in `MEMORY/specs/P1-08-netmap-delivery.md`. No private keys or credentials appear in these messages.
 
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
@@ -119,7 +119,7 @@ Removal semantics cover peer keys, candidates, routes, DNS, and filters together
 | Normal update | Accept only consecutive deltas against the installed base | Epoch, 64-bit per-view sequence and delta base sequence, ADR-030 |
 | Duplicate update | Do not duplicate effects or restore removed authority | Exact duplicate is a no-op; conflicting identity reuse triggers resubscribe, ADR-030 / accepted PG-09 option A |
 | Missing, reordered or wrong-base update | Do not apply speculatively; resubscribe for a fresh snapshot | ADR-030 |
-| Controller restart | Distinguish stream histories with a history epoch | ADR-030; recovery details remain SG-16 |
+| Controller restart | Distinguish stream histories with a durable, strictly increasing non-zero `history_epoch` incremented on every `serve` start; refuse lower epochs | ADR-030, ADR-114 (planned migration/wiring); recovery details remain SG-16 |
 | Reconnect | Obtain a fresh complete snapshot; no resumable replay in P1 | ADR-030 |
 | Slow consumer | Bound queued work and recover explicitly | ADR-046 queue limits; overflow closes the stream; reconnect obtains a fresh snapshot |
 
@@ -159,6 +159,7 @@ Membership, public keys, policy, and approved routes derive from committed state
 ADR-030 requires the transactional outbox record, state change and required admin audit event in the same transaction; publication is driven from that outbox.
 Uncommitted or rolled-back changes cannot become authoritative stream updates.
 ADR-051 assigns every committed outbox event a monotonic commit position. Under the recipient's per-view sequencer, subscribe takes one consistent committed database snapshot and captures its high-water position. Before releasing the cutover, initialize history and sequence and queue every later relevant commit exactly once as consecutive deltas. Commits covered by the snapshot are reflected in it; later commits cannot be lost between snapshot construction and subscription. The dispatcher re-reads committed state only, never transaction-local payload. Physical outbox tables, indexes and isolation details remain PG-12.
+Under ADR-114 (planned migration and `serve` wiring), `history_epoch` is stored in a durable controller counter incremented in one transaction at every `serve` start (`>= 1`, never decreases or repeats, independent of system clock). **Backup/restore note (ADR-114):** restoring an older database backup can lower this counter; operators must start the controller once before agents reconnect or raise the counter during restore, because agents that already installed a higher epoch will refuse the restored controller until the counter is raised (`AB-10`).
 
 For restart diagnostics and revision-floor use, ADR-051/ADR-057/ADR-058 require a protected, versioned record containing the authenticated source snapshot, materialized effective view, lease and identity metadata, `history_epoch`, `seq`, `policy_revision`, and last observed clocks. It is HMAC-SHA-256 protected with a separate random 32-byte node-local key and written atomically; it is never restart authority in P1. A corrupt, tampered, foreign, or future-version record is rejected and the agent waits for a fresh snapshot.
 
@@ -246,7 +247,7 @@ These are required runtime tests to implement with the P1-06/07/08 handlers; no 
 
 ## Gap handoff
 
-ADR-030, ADR-051, ADR-055, ADR-057 and ADR-058 settle the typed wire contract, `may_initiate_echo`, policy revision/sequencer cutover, HMAC-protected persisted record, atomic write, and P1 restart behavior. The `PeerView` field table still needs P1-08 schema writing and `buf breaking` review. SG-01 revocation-convergence evidence remains open.
+ADR-030, ADR-051, ADR-055, ADR-057 and ADR-058 settle the typed wire contract, `may_initiate_echo`, policy revision/sequencer cutover, HMAC-protected persisted record, atomic write, and P1 restart behavior; ADR-114 settles the durable controller `history_epoch` counter (planned migration/wiring and restore-from-backup requirement). SG-01 revocation-convergence evidence remains open.
 ADR-029 and ADR-051 settle the SG-16 deny-barrier and wire-revision direction; ADR-057 requires the gate to stay closed after every restart until a fresh authenticated full snapshot arrives.
 ADR-029 settles the SG-14 minimal reciprocal view; return-traffic semantics (SG-13) and the P3 test matrix remain open.
 ADR-045 settles SG-01 outage, expiry and clock direction; revocation-convergence evidence remains open. ADR-046 settles the listed SG-03 bounds; CPU budgets for unauthenticated work and P2 candidate, probe and relay budgets remain open. ADR-042 settles the PG-14 enforcement hook; exact rule layout and unavailable-nftables fail-closed behavior remain open.

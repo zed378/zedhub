@@ -135,9 +135,13 @@ func (*Preparer) LogValue() slog.Value { return slog.StringValue(diag.Redacted) 
 
 // New validates dependencies and constructs an enrollment Preparer.
 func New(cfg Config) (*Preparer, error) {
-	ep, err := control.ParseControllerURL(cfg.ControllerURL)
-	if err != nil {
-		return nil, codedError{sentinel: ErrInvalidConfig, code: "INVALID_ARGUMENT"}
+	origin := ""
+	if cfg.ControllerURL != "" {
+		ep, err := control.ParseControllerURL(cfg.ControllerURL)
+		if err != nil {
+			return nil, codedError{sentinel: ErrInvalidConfig, code: "INVALID_ARGUMENT"}
+		}
+		origin = ep.Origin
 	}
 	if err := controlproto.ValidateOpaqueID(cfg.ControllerID, 1, controlproto.MaxControllerIDBytes); err != nil {
 		return nil, codedError{sentinel: ErrInvalidConfig, code: "INVALID_ARGUMENT"}
@@ -158,7 +162,7 @@ func New(cfg Config) (*Preparer, error) {
 		opIDFn = defaultNewClientOpID
 	}
 	return &Preparer{
-		controllerOrigin: ep.Origin,
+		controllerOrigin: origin,
 		controllerID:     cfg.ControllerID,
 		rootCAs:          cfg.RootCAs.Clone(),
 		proxy:            cfg.Proxy,
@@ -188,9 +192,10 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 		if err != nil {
 			return codedError{sentinel: ErrInvalidBinding, code: "INVALID_ARGUMENT"}
 		}
-		if ep.Origin != p.controllerOrigin {
+		if p.controllerOrigin != "" && ep.Origin != p.controllerOrigin {
 			return codedError{sentinel: ErrControllerMismatch, code: "INVALID_ARGUMENT"}
 		}
+		controllerURL = ep.Origin
 	}
 	if networkID != "" {
 		if err := controlproto.ValidateCanonicalUUID(networkID); err != nil {
@@ -206,6 +211,15 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 	}
 	rec, err := p.identityStore.Load(ctx, p.controllerID)
 	if err == nil {
+		if rec == nil {
+			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+		if rec.ControllerURL == "" && p.controllerOrigin == "" {
+			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+		if _, err := ResolveControllerURL(p.controllerOrigin, rec.ControllerURL, controllerURL); err != nil {
+			return err
+		}
 		return p.finishEnrolled(ctx, rec, networkID)
 	}
 	if ctx.Err() != nil {
@@ -232,7 +246,11 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 		key = preauthkey.Key{}
 	}()
 
-	pending, err := p.loadOrCreatePending(ctx, networkID)
+	pending, err := p.loadOrCreatePending(ctx, networkID, controllerURL)
+	if err != nil {
+		return err
+	}
+	origin, err := ResolveControllerURL(p.controllerOrigin, pending.ControllerURL, controllerURL)
 	if err != nil {
 		return err
 	}
@@ -247,7 +265,7 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 	}
 
 	self, err := p.enroll(ctx, control.EnrollmentConfig{
-		ControllerURL: p.controllerOrigin,
+		ControllerURL: origin,
 		RootCAs:       p.rootCAs.Clone(),
 		Proxy:         p.proxy,
 		Identity:      p.identity,
@@ -276,7 +294,7 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 		RecipientNodeID:  self.GetNodeId(),
 		MachinePublicKey: pub.Machine,
 		NodePublicKey:    pub.Node,
-		ControllerOrigin: p.controllerOrigin,
+		ControllerOrigin: origin,
 	}
 	if err := p.protectedRecord.Initialize(binding, false); err != nil {
 		if ctx.Err() != nil {
@@ -289,11 +307,12 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 	}
 
 	completed := identity.Record{
-		Version:      identity.FormatVersion,
-		ControllerID: p.controllerID,
-		NetworkID:    networkID,
-		NodeID:       self.GetNodeId(),
-		ClientOpID:   append([]byte(nil), pending.ClientOpID...),
+		Version:       identity.FormatVersion,
+		ControllerID:  p.controllerID,
+		ControllerURL: pending.ControllerURL,
+		NetworkID:     networkID,
+		NodeID:        self.GetNodeId(),
+		ClientOpID:    append([]byte(nil), pending.ClientOpID...),
 	}
 	if err := p.identityStore.Save(ctx, completed); err != nil {
 		if ctx.Err() != nil {
@@ -339,7 +358,7 @@ func (p *Preparer) finishEnrolled(ctx context.Context, rec *identity.Record, net
 	return nil
 }
 
-func (p *Preparer) loadOrCreatePending(ctx context.Context, networkID string) (identity.Pending, error) {
+func (p *Preparer) loadOrCreatePending(ctx context.Context, networkID, requested string) (identity.Pending, error) {
 	existing, err := p.identityStore.LoadPending(ctx, p.controllerID, networkID)
 	if err == nil {
 		if existing == nil || existing.Version != identity.FormatVersion ||
@@ -348,11 +367,18 @@ func (p *Preparer) loadOrCreatePending(ctx context.Context, networkID string) (i
 			len(existing.ClientOpID) > controlproto.MaxClientOpIDBytes {
 			return identity.Pending{}, codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
 		}
+		if existing.ControllerURL == "" && p.controllerOrigin == "" {
+			return identity.Pending{}, codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+		if _, err := ResolveControllerURL(p.controllerOrigin, existing.ControllerURL, requested); err != nil {
+			return identity.Pending{}, err
+		}
 		return identity.Pending{
-			Version:      existing.Version,
-			ControllerID: existing.ControllerID,
-			NetworkID:    existing.NetworkID,
-			ClientOpID:   append([]byte(nil), existing.ClientOpID...),
+			Version:       existing.Version,
+			ControllerID:  existing.ControllerID,
+			ControllerURL: existing.ControllerURL,
+			NetworkID:     existing.NetworkID,
+			ClientOpID:    append([]byte(nil), existing.ClientOpID...),
 		}, nil
 	}
 	if ctx.Err() != nil {
@@ -361,15 +387,20 @@ func (p *Preparer) loadOrCreatePending(ctx context.Context, networkID string) (i
 	if !errors.Is(err, identity.ErrMissing) {
 		return identity.Pending{}, codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
 	}
+	origin, err := ResolveControllerURL(p.controllerOrigin, "", requested)
+	if err != nil {
+		return identity.Pending{}, err
+	}
 	opID, err := p.newClientOpID()
 	if err != nil || len(opID) < controlproto.MinClientOpIDBytes || len(opID) > controlproto.MaxClientOpIDBytes {
 		return identity.Pending{}, codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
 	}
 	return identity.Pending{
-		Version:      identity.FormatVersion,
-		ControllerID: p.controllerID,
-		NetworkID:    networkID,
-		ClientOpID:   append([]byte(nil), opID...),
+		Version:       identity.FormatVersion,
+		ControllerID:  p.controllerID,
+		ControllerURL: origin,
+		NetworkID:     networkID,
+		ClientOpID:    append([]byte(nil), opID...),
 	}, nil
 }
 
@@ -386,6 +417,7 @@ func validIdentityRecord(rec *identity.Record, controllerID string) bool {
 func pendingMatchesRecord(p identity.Pending, r identity.Record) bool {
 	return p.Version == r.Version &&
 		p.ControllerID == r.ControllerID &&
+		p.ControllerURL == r.ControllerURL &&
 		p.NetworkID == r.NetworkID &&
 		bytes.Equal(p.ClientOpID, r.ClientOpID)
 }

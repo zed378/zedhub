@@ -141,11 +141,11 @@ func completedAt(dir int, p Pending) error {
 }
 
 func matchesPending(r Record, p Pending) bool {
-	return r.Version == p.Version && r.ControllerID == p.ControllerID &&
+	return r.Version == p.Version && r.ControllerID == p.ControllerID && r.ControllerURL == p.ControllerURL &&
 		r.NetworkID == p.NetworkID && bytes.Equal(r.ClientOpID, p.ClientOpID)
 }
 
 func samePending(a, b Pending) bool {
-	return a.Version == b.Version && a.ControllerID == b.ControllerID &&
+	return a.Version == b.Version && a.ControllerID == b.ControllerID && a.ControllerURL == b.ControllerURL &&
 		a.NetworkID == b.NetworkID && bytes.Equal(a.ClientOpID, b.ClientOpID)
 }

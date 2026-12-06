@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"strings"
 	"syscall"
 	"time"
@@ -45,7 +44,7 @@ type pingPayload struct {
 	Family    string `json:"family"`
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --network uuid (first enrollment) --controller https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -120,9 +119,13 @@ func parseCommand(args []string) (command, error) {
 	}
 	// ADR-107: omission uses enrolled identity; an explicit value must be canonical.
 	invalidNetwork := false
+	controllerSet := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "network" && controlproto.ValidateCanonicalUUID(c.network) != nil {
 			invalidNetwork = true
+		}
+		if f.Name == "controller" {
+			controllerSet = true
 		}
 	})
 	if invalidNetwork {
@@ -152,9 +155,10 @@ func parseCommand(args []string) (command, error) {
 	if c.timeout <= 0 || c.timeout > 60*time.Second {
 		return c, ErrInvalidFlag
 	}
-	if c.controller != "" {
-		u, err := url.Parse(c.controller)
-		if err != nil || len(c.controller) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+	if controllerSet {
+		var err error
+		c.controller, err = normalizeController(c.controller)
+		if err != nil {
 			return c, ErrInvalidFlag
 		}
 	}

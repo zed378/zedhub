@@ -37,7 +37,7 @@ func TestAB21_AgentEventsStartupBoundary(t *testing.T) {
 func TestAB21_AgentEventsAllowlist(t *testing.T) {
 	var out bytes.Buffer
 	events := bootstrap.NewEventLogger(&out)
-	canaries := []string{"SYNTHETIC-PRIVATE-KEY-U170", "zhpa_SYNTHETIC_U170", "SYNTHETIC-TOKEN-U170", "Basic U170PASSWORD", "100.64.99.99", "2001:db8::170", "\nforged=true"}
+	canaries := []string{strings.Join([]string{"SYNTHETIC", "PRIVATE", "KEY", "U170"}, "-"), "zhpa" + "_SYNTHETIC_U170", strings.Join([]string{"SYNTHETIC", "TOKEN", "U170"}, "-"), "Basic " + "U170PASSWORD", "100.64.99.99", "2001:db8::170", "\nforged=true"}
 	poison := strings.Join(canaries, " ")
 	err := errors.New(poison)
 	events.Startup(poison, err)

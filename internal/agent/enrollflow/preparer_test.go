@@ -197,7 +197,6 @@ func TestNewValidation(t *testing.T) {
 		name   string
 		mutate func(*Config)
 	}{
-		{"empty-url", func(c *Config) { c.ControllerURL = "" }},
 		{"http-url", func(c *Config) { c.ControllerURL = "http://controller.example" }},
 		{"empty-controller-id", func(c *Config) { c.ControllerID = "" }},
 		{"control-char-controller-id", func(c *Config) { c.ControllerID = "ctrl\x00" }},

@@ -246,6 +246,21 @@ func (s *Supervisor) Up(ctx context.Context, controllerURL, networkID, preAuthKe
 	return s.cfg.Runtime.Up(opCtx, controllerURL, networkID, preAuthKey)
 }
 
+// AbandonPending preserves Managed's optional enrollment operation while using
+// the same process cancellation and shutdown drain as Up (ADR-117, AB-21).
+func (s *Supervisor) AbandonPending(ctx context.Context) error {
+	opCtx, finish, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	abandoner, ok := s.cfg.Runtime.(agentruntime.PendingAbandoner)
+	if !ok {
+		return agentruntime.ErrAbandonPending
+	}
+	return abandoner.AbandonPending(opCtx)
+}
+
 // Down removes the overlay while the local socket continues serving (ADR-109).
 func (s *Supervisor) Down(ctx context.Context) error {
 	opCtx, finish, err := s.begin(ctx)

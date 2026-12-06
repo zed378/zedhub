@@ -271,6 +271,16 @@ type prepareAndBind struct {
 	events   *EventLogger
 }
 
+// AbandonPending changes only pending enrollment state; it must not bind or
+// replace a running overlay (ADR-117). Managed owns operation serialization.
+func (p prepareAndBind) AbandonPending(ctx context.Context) error {
+	abandoner, ok := p.preparer.(agentruntime.PendingAbandoner)
+	if !ok {
+		return agentruntime.ErrAbandonPending
+	}
+	return abandoner.AbandonPending(ctx)
+}
+
 func (p prepareAndBind) PrepareUp(ctx context.Context, url, network string, key []byte) error {
 	defer clear(key)
 	if err := p.preparer.PrepareUp(ctx, url, network, key); err != nil {

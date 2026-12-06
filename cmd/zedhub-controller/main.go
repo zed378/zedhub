@@ -41,6 +41,7 @@ func run(args []string, stdout, stderr io.Writer, ctxOpt ...context.Context) int
 				_, _ = fmt.Fprintln(stdout, "Usage: zedhub-controller serve --controller-id ID --pepper-file PATH --tls-cert PATH --tls-key PATH [flags]")
 				return admin.ExitOK
 			}
+			serve.NewEventLogger(stderr).Start(err)
 			_, _ = fmt.Fprintln(stderr, serve.ErrConfiguration)
 			return admin.ExitUsage
 		}

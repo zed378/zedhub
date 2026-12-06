@@ -166,3 +166,10 @@ Evidence: [baseline change record](records/2026-12-02-DOC-baseline-specification
 - Local gates green on the lab VM; overlay lab S4 to S8 and the real tunnel test not yet established.
 
 Evidence: [round 30 to 33 record](records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md).
+
+## 2026-12-07 — Rounds 34 and 35
+
+- ADR-106 close-only call wired (U199), `up --abandon-pending` through the daemon (U201), documentation reconciliation (A55), controller event logger library (A56, not wired into live `serve`).
+- Overlay lab S1 to S4(e1) pass; S4(e2) open; S5, S6, S8 not run; real tunnel test not run.
+
+Evidence: [round 34 and 35 record](records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md).

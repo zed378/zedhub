@@ -245,18 +245,29 @@ func (m *Managed) Down(ctx context.Context) error {
 	op.stopping = true
 	op.cancel()
 	m.mu.Unlock()
+	// A finished operation must not race an already expired deadline in the
+	// select below; otherwise a completed teardown can be reported as timed out.
 	select {
 	case <-op.done:
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		op.stopping = false
-		if errors.Is(op.err, ErrShutdown) {
-			return ErrShutdown
-		}
-		return nil
+		return m.finishDown(op)
+	default:
+	}
+	select {
+	case <-op.done:
+		return m.finishDown(op)
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (m *Managed) finishDown(op *managedRun) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	op.stopping = false
+	if errors.Is(op.err, ErrShutdown) {
+		return ErrShutdown
+	}
+	return nil
 }
 
 func (m *Managed) Snapshot() RuntimeStatus {

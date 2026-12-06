@@ -154,7 +154,11 @@ func TestAB02_EnrollCancellationAndDeadline(t *testing.T) {
 				want = context.Canceled
 				cancel()
 			}
-			if err := <-done; !errors.Is(err, want) {
+			// gRPC may surface the expired deadline as a status error before the
+			// wrapped context error; both are the same deadline outcome.
+			err := <-done
+			matched := errors.Is(err, want) || (!cancelEarly && status.Code(err) == codes.DeadlineExceeded)
+			if !matched {
 				t.Fatalf("enrollment cancellation = %v", err)
 			}
 		})

@@ -39,8 +39,16 @@ func (e *EventLogger) emit(event, reason string, failed bool) {
 // Start records the startup result supplied by its process owner (AB-21).
 func (e *EventLogger) Start(err error) { e.emit("start", controllerErrorClass(err), err != nil) }
 
+// HistoryEpoch records ADR-114 durable history-epoch reservation outcome (AB-21).
+func (e *EventLogger) HistoryEpoch(err error) {
+	e.emit("history_epoch", controllerErrorClass(err), err != nil)
+}
+
 // Listen records binding's result without a listener address or path (AB-21).
 func (e *EventLogger) Listen(err error) { e.emit("listen", controllerErrorClass(err), err != nil) }
+
+// Shutdown records controller server/publisher teardown outcome (AB-21).
+func (e *EventLogger) Shutdown(err error) { e.emit("shutdown", controllerErrorClass(err), err != nil) }
 
 // Rejection lets the enforcing layer report an exact known category (AB-05/21).
 // It must not infer proof versus identity or rate versus capacity from messages.

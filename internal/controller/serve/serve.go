@@ -1,0 +1,222 @@
+package serve
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"github.com/zed378/zedhub/internal/controller/challenge"
+	"github.com/zed378/zedhub/internal/controller/httpapi"
+	"github.com/zed378/zedhub/internal/controller/ipam"
+	"github.com/zed378/zedhub/internal/controller/netmap"
+	"github.com/zed378/zedhub/internal/controller/pepper"
+	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controller/transport"
+	"github.com/zed378/zedhub/internal/controlproto"
+)
+
+const (
+	defaultListenAddr      = "127.0.0.1:8443"
+	defaultShutdownTimeout = 5 * time.Second // PG-36: preserve existing 5 s implementation value.
+)
+
+// Config holds the host-validated runtime dependencies for zedhub-controller serve.
+type Config struct {
+	ControllerID           string
+	Repo                   store.Repository
+	Pepper                 pepper.Secret
+	Certificates           []tls.Certificate
+	ListenAddr             string
+	OriginMTLS             bool
+	OriginClientCAs        *x509.CertPool
+	AllowedTunnelCIDRs     []netip.Prefix
+	MandatoryTunnelPath    bool
+	CloudflareOverwritesIP bool
+	SourceAttribution      transport.SourceAttributionMode
+	Now                    func() time.Time
+	MonoNow                func() time.Time
+	AllocateIPs            store.IPAllocator
+	RESTHandler            http.Handler
+	Stdout                 io.Writer
+	Stderr                 io.Writer
+	Events                 *EventLogger
+}
+
+// Run starts the controller challenge handler, durable netmap hub, and TLS 1.3
+// HTTP/2 listener with AB-21 sanitized lifecycle and challenge event logging.
+func Run(ctx context.Context, cfg Config) error {
+	events := cfg.Events
+	if events == nil {
+		events = NewEventLogger(cfg.Stderr)
+	}
+	if cfg.Repo == nil {
+		err := fmt.Errorf("%w: controller repository required", store.ErrInvalidInput)
+		events.Start(err)
+		return err
+	}
+	if err := ValidateControllerIdentity(cfg.ControllerID); err != nil {
+		wrapped := fmt.Errorf("%w: invalid controller identity", store.ErrInvalidInput)
+		events.Start(wrapped)
+		return wrapped
+	}
+	if len(cfg.Certificates) == 0 {
+		err := fmt.Errorf("%w: tls-cert and tls-key are required (plaintext HTTP fallback is forbidden)", store.ErrInvalidInput)
+		events.Start(err)
+		return err
+	}
+	if _, ok := cfg.Pepper.Bytes(); !ok {
+		err := fmt.Errorf("%w: pepper secret required", store.ErrInvalidInput)
+		events.Start(err)
+		return err
+	}
+
+	now := cfg.Now
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
+	monoNow := cfg.MonoNow
+	if monoNow == nil {
+		monoNow = time.Now
+	}
+	alloc := cfg.AllocateIPs
+	if alloc == nil {
+		alloc = ipam.AllocateLowestFree
+	}
+	restHandler := cfg.RESTHandler
+	if restHandler == nil {
+		restHandler = httpapi.NewHandler()
+	}
+	listenAddr := cfg.ListenAddr
+	if listenAddr == "" {
+		listenAddr = defaultListenAddr
+	}
+
+	challengeHandler, err := challenge.NewHandler(challenge.HandlerConfig{
+		ControllerID: cfg.ControllerID,
+		Repo:         cfg.Repo,
+		Pepper:       cfg.Pepper,
+		MonoNow:      monoNow,
+		WallNow:      now,
+		AllocateIPs:  alloc,
+	})
+	if err != nil {
+		wrapped := fmt.Errorf("%w: build controller challenge handler", store.ErrInvalidInput)
+		events.Start(wrapped)
+		return wrapped
+	}
+
+	adm := transport.NewAdmissionController(nil)
+	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
+	hub, err := NewNetmapHub(ctx, netmap.HubConfig{
+		Repo:     cfg.Repo,
+		Registry: reg,
+		Now:      now,
+	})
+	events.HistoryEpoch(err)
+	if err != nil {
+		wrapped := fmt.Errorf("build controller netmap hub: %w", store.ErrStorage)
+		events.Start(wrapped)
+		return wrapped
+	}
+
+	srv, err := transport.NewServer(transport.ServerConfig{
+		Certificates:           cfg.Certificates,
+		OriginMTLS:             cfg.OriginMTLS,
+		OriginClientCAs:        cfg.OriginClientCAs,
+		AllowedTunnelCIDRs:     cfg.AllowedTunnelCIDRs,
+		MandatoryTunnelPath:    cfg.MandatoryTunnelPath,
+		CloudflareOverwritesIP: cfg.CloudflareOverwritesIP,
+		SourceAttribution:      cfg.SourceAttribution,
+		Admission:              adm,
+		Registry:               reg,
+		ChallengeHandler:       events.ObserveChallenge(challengeHandler),
+		NetmapStreamer:         hub,
+		RESTHandler:            restHandler,
+		HealthCheck:            cfg.Repo.Ping,
+	})
+	if err != nil {
+		wrapped := fmt.Errorf("build controller transport: %w", store.ErrInvalidInput)
+		events.Start(wrapped)
+		return wrapped
+	}
+
+	ln, err := net.Listen("tcp", listenAddr)
+	events.Listen(err)
+	if err != nil {
+		wrapped := errors.Join(fmt.Errorf("listen TLS: %w", store.ErrStorage), shutdownServer(srv))
+		events.Start(wrapped)
+		return wrapped
+	}
+	defer func() { _ = ln.Close() }()
+
+	if cfg.Stdout != nil {
+		_, _ = fmt.Fprintf(cfg.Stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
+	}
+	events.Start(nil)
+
+	runErr := runLifecycle(ctx, srv, hub, ln)
+	events.Shutdown(runErr)
+	return runErr
+}
+
+type controllerServer interface {
+	Serve(context.Context, net.Listener) error
+	Shutdown(context.Context) error
+}
+
+type controllerPublisher interface {
+	Run(context.Context) error
+}
+
+func runLifecycle(ctx context.Context, srv controllerServer, publisher controllerPublisher, ln net.Listener) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	serverDone := make(chan error, 1)
+	publisherDone := make(chan error, 1)
+	go func() { serverDone <- srv.Serve(runCtx, ln) }()
+	go func() { publisherDone <- publisher.Run(runCtx) }()
+
+	var serverErr, publisherErr error
+	select {
+	case <-ctx.Done():
+	case serverErr = <-serverDone:
+		serverDone = nil
+	case publisherErr = <-publisherDone:
+		publisherDone = nil
+	}
+	cancel()
+	shutdownErr := shutdownServer(srv)
+	if serverDone != nil {
+		serverErr = <-serverDone
+	}
+	if publisherDone != nil {
+		publisherErr = <-publisherDone
+	}
+
+	// AB-21: dependency errors can contain credentials or raw netmap data.
+	// Preserve bounded operation categories and classification, never raw text.
+	var failures []error
+	if serverErr != nil {
+		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
+	}
+	if publisherErr != nil && !errors.Is(publisherErr, runCtx.Err()) {
+		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
+	}
+	return errors.Join(append(failures, shutdownErr)...)
+}
+
+func shutdownServer(srv controllerServer) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		return fmt.Errorf("controller HTTPS shutdown: %w", store.ErrStorage)
+	}
+	return nil
+}

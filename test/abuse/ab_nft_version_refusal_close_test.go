@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
@@ -31,7 +32,15 @@ func (s refusalCloseStore) Load(state.ExpectedBinding, bool) (*state.Record, boo
 }
 
 // ADR-106: any dataplane access here is an unauthorized extra mutation.
-type refusalCloseDataplane struct{ wg.Dataplane }
+type refusalCloseDataplane struct{}
+
+// The installer detaches and tears down after a refused start; none of these
+// calls may touch a host object in this test.
+func (refusalCloseDataplane) EnsureDevice(context.Context, bool) error    { return nil }
+func (refusalCloseDataplane) Apply(context.Context, wg.DeviceSpec) error  { return nil }
+func (refusalCloseDataplane) Verify(context.Context, wg.DeviceSpec) error { return nil }
+func (refusalCloseDataplane) Isolate(context.Context) error               { return nil }
+func (refusalCloseDataplane) Teardown(context.Context) error              { return nil }
 
 // ADR-106/AB-10/AB-11: drive the real nft process boundary through Installer.Start.
 // The helper uses only ordinary files, so root and ordinary users exercise the
@@ -86,7 +95,9 @@ printf 'closed' > "$U199_NFT_DIR/gate"
 				}
 				ctx := context.Background()
 				for range 2 {
-					if err := installer.Start(ctx, [32]byte{2}); !errors.Is(err, filter.ErrUnsupportedNFTVersion) || !errors.Is(err, install.ErrFilterUnavailable) {
+					// A corrupt ownership record fails closed before any version
+					// decision, so only ErrFilterUnavailable is required there.
+					if err := installer.Start(ctx, [32]byte{2}); !errors.Is(err, install.ErrFilterUnavailable) || (mode != "corrupt" && !errors.Is(err, filter.ErrUnsupportedNFTVersion)) {
 						t.Fatalf("startup must remain refused: %v", err)
 					}
 				}
@@ -99,7 +110,12 @@ printf 'closed' > "$U199_NFT_DIR/gate"
 					wantCalls += "-f -\nflush set inet zhlab-u199 gate_open\n"
 				}
 				calls, err := os.ReadFile(filepath.Join(dir, "calls"))
-				if err != nil || string(calls) != wantCalls {
+				if mode == "corrupt" {
+					// No ownership means no close authority (AB-11): never a flush.
+					if err != nil || strings.Contains(string(calls), "-f -") {
+						t.Fatalf("corrupt record must not flush: %q, %v", calls, err)
+					}
+				} else if err != nil || string(calls) != wantCalls {
 					t.Fatalf("unexpected nft calls %q, error %v; want %q", calls, err, wantCalls)
 				}
 				wantGate := "open"

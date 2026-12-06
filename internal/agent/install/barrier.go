@@ -460,7 +460,7 @@ func (i *Installer) Down(ctx context.Context) error {
 	i.started = false
 	i.hasActiveSnapshot = false
 	if err := i.filter.CloseGate(ctx); err != nil {
-		return i.detachLocked(ctx, err)
+		return i.shutdownFilterFailureLocked(ctx, err)
 	}
 	i.gateOpen = false
 	i.hasActiveSnapshot = false
@@ -468,7 +468,7 @@ func (i *Installer) Down(ctx context.Context) error {
 		return err
 	}
 	if err := i.filter.FlushLiveSets(ctx); err != nil {
-		return i.detachLocked(ctx, err)
+		return i.shutdownFilterFailureLocked(ctx, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -483,6 +483,20 @@ func (i *Installer) Down(ctx context.Context) error {
 	}
 	// ADR-098: a successful backend return does not renew the shared budget.
 	return errors.Join(i.filter.DeleteTable(ctx), ctx.Err())
+}
+
+// ADR-055/098: filter failure cannot prevent final owned-link cleanup. Keep
+// the table on this path and spend only the existing shutdown deadline.
+func (i *Installer) shutdownFilterFailureLocked(ctx context.Context, cause error) error {
+	err := i.detachLocked(ctx, cause)
+	if i.versionRefused != nil {
+		// ADR-106 permits only its single close command on version refusal.
+		return err
+	}
+	if ctx.Err() != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	return errors.Join(err, i.dataplane.Teardown(ctx), ctx.Err())
 }
 
 // Status returns a copied, coherent installation view (ADR-099). Active fields

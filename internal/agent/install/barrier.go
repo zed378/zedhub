@@ -94,6 +94,7 @@ type Installer struct {
 	isolationFailed bool
 	gateOpen        bool
 	versionRefused  error
+	filterOwnership bool
 
 	revisionFloor uint64
 	lastWallNs    int64
@@ -165,6 +166,9 @@ func (i *Installer) Start(ctx context.Context, machinePubKey [32]byte) error {
 	if i.isolationFailed {
 		return ErrFilterIsolationFailed
 	}
+	// ADR-106: only this start's successfully bound protected record authorizes
+	// a close-only write; stale state from an earlier start grants no authority.
+	i.filterOwnership = false
 
 	bootID, err := i.store.CurrentBootID()
 	if err != nil {
@@ -192,6 +196,7 @@ func (i *Installer) Start(ctx context.Context, machinePubKey [32]byte) error {
 		i.lastWallNs = rec.LastObservedWallUnixNs
 		i.enrolled = true
 		allowExistingOwned = true
+		i.filterOwnership = true
 	}
 
 	if err := i.filter.EnsureClosedTable(ctx, allowExistingOwned); err != nil {
@@ -630,14 +635,17 @@ func (i *Installer) detachLocked(ctx context.Context, cause error) error {
 // unsupportedVersionCloser is deliberately separate from ordinary filter
 // ownership APIs: ADR-106 authorizes only the close-only refusal command.
 type unsupportedVersionCloser interface {
-	CloseGateOnUnsupportedVersion(context.Context) error
+	CloseGateOnVersionRefusal(context.Context) error
 }
 
 func (i *Installer) refuseVersionLocked(ctx context.Context, cause error) error {
 	i.started = false
-	closeErr := errors.New("install: close-only filter operation unavailable")
-	if closer, ok := i.filter.(unsupportedVersionCloser); ok {
-		closeErr = closer.CloseGateOnUnsupportedVersion(ctx)
+	var closeErr error
+	if i.filterOwnership {
+		closeErr = errors.New("install: close-only filter operation unavailable")
+		if closer, ok := i.filter.(unsupportedVersionCloser); ok {
+			closeErr = closer.CloseGateOnVersionRefusal(ctx)
+		}
 	}
 	// ADR-106: retain the refusal through cleanup so Down cannot flush sets,
 	// delete objects, retry the close command, or claim readiness afterward.

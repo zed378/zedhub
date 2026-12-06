@@ -26,31 +26,35 @@ Operational logs are available to the installation operator through the deployme
 
 ### Agent events (`zedhubd`)
 
-*Status:* Implemented in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`, Round 29 unit `U170`); portable sink allowlist and concurrency tests passed on Windows via a temporary build overlay in `U170`, while Linux bootstrap wiring, expanded isolation/remote-status checks, `-race`, and live daemon/lab log output remain unverified on Linux as of Round 29 (Hard rule 19).
+*Status:* Implemented and wired in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`). Linux unit tests (`internal/agent/bootstrap/events_linux_test.go`), `test/abuse/ab_agent_events_test.go`, and overlay lab S1 to S4(d) runs exercise it; in overlay lab S4(e1) failure output, `zedhubd` emitted `phase=recovery event=startup outcome=failure`.
 
-On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger`. Every line carries `time`, `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only—never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters (`AB-21`). Operational log storage, rotation, and clock-sync policy remain open under `PG-29`.
+On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger`. Every line carries `time`, `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only (never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters, `AB-21`). Whenever `err != nil` or `event == "apply"`, `emit` also appends `detail` from `eventErrorDetail(err)`. Operational log storage, rotation, and clock-sync policy remain open under `PG-29`.
 
 | `event` | Fields | Allowlisted values and notes |
 |---|---|---|
-| `startup` | `phase`, `outcome`, `reason` | `phase` is `config`, `ownership`, `identity`, `dataplane`, `recovery`, `composition`, `supervisor`, `shutdown`, or `unknown`; `outcome` is `success` or `failure`. Phases report completion (including `supervisor` completion, not socket readiness). |
-| `enrollment` | `outcome`, `reason` | Covers `PrepareUp` and session binding, including reuse of saved identity (`ADR-105`, `ADR-108`). |
+| `startup` | `phase`, `outcome`, `reason` (plus `detail` on failure) | `phase` is `config`, `ownership`, `identity`, `dataplane`, `recovery`, `composition`, `supervisor`, `shutdown`, or `unknown`; `outcome` is `success` or `failure`. Phases report completion (including `supervisor` completion, not socket readiness). |
+| `enrollment` | `outcome`, `reason` (plus `detail` on failure) | Covers `PrepareUp` and session binding, including reuse of saved identity (`ADR-105`, `ADR-108`). |
 | `control_state` | `state`, `outcome`, `reason` | Driven by `control.ClientConfig.StateObserver`; `state` is `disconnected`, `dialing`, `authenticating`, `connected`, `backoff`, `tls-error`, `stopped`, or `unknown`; `outcome=success`, `reason=none`. |
-| `apply` | `outcome`, `reason` | Emitted for netmap installation outcomes, `OnIntegrityError`, and installer lease-check / `Down` failures. |
-| `gate` | `state`, `reason` (or `cause`, `outcome`, `reason` on isolation failure) | Normal transitions (`INFO`) emit `state` (`open` or `closed`) and `reason` (`startup`, `recovery`, `apply`, `apply_failed`, `integrity`, `lease_expired`, `lease_check_failed`, `down`, or `unknown`); repeated unchanged states are suppressed, and a control disconnect alone never closes or reports closure of a valid offline gate. When `IsolationFailed` is true, emits `ERROR` with `state=unknown`, `cause` set to the trigger reason, `outcome=failure`, and `reason=isolation_failed` (never claiming the kernel gate closed). |
+| `apply` | `outcome`, `reason`, `detail` | Emitted for netmap installation outcomes, `OnIntegrityError`, and installer lease-check / `Down` failures. |
+| `gate` | `state`, `reason` (or `cause`, `outcome`, `reason`, `detail` on isolation failure) | Normal transitions (`INFO`) emit `state` (`open` or `closed`) and `reason` (`startup`, `recovery`, `apply`, `apply_failed`, `integrity`, `lease_expired`, `lease_check_failed`, `down`, or `unknown`); repeated unchanged states are suppressed, and a control disconnect alone never closes or reports closure of a valid offline gate. When `IsolationFailed` is true, emits `ERROR` with `state=unknown`, `cause` set to the trigger reason, `outcome=failure`, `reason=isolation_failed`, and `detail=isolation_failed` (never claiming the kernel gate closed). |
 
 Allowlisted `reason` categories (`eventErrorClass`): `none`, `canceled`, `deadline`, `conflicting_duplicate`, `policy_integrity`, `sequence`, `identity`, `lease_expired`, `isolation_failed`, `filter_unavailable`, `credential`, `enrollment`, `identity_state`, `protected_state`, `binding`, `network_required`, `config`, `ownership`, `shutdown`, `startup`, `resource_exhausted`, `unauthenticated`, `permission_denied`, `unavailable`, `failure`. Arbitrary unmapped errors emit `failure`, and unrecognized phase/reason/state inputs map to `unknown`.
+
+Allowlisted `detail` categories (`eventErrorDetail`): `none`, `context_canceled`, `nft_timeout`, `context_deadline`, `nft_outcome_unknown`, `nft_command_failed`, `nft_readback`, `nft_version`, `nft_version_probe`, `wg_outcome_unknown`, `wg_verification`, `wg_isolation`, `isolation_failed`, `filter_unavailable`, `other`.
 
 The existing control-attempt line emitted by `attemptLogger` shares the same writer and prints `zedhubd: control attempt ended: <reason>` using the same allowlisted `eventErrorClass` category instead of raw error strings.
 
 ### Controller events (`zedhub-controller`)
 
 *Status:* A portable sink and challenge-handler decorator exist in
-`internal/controller/serve/events.go` (R30/U179). That unit reports focused
-Windows tests and Linux-targeted static/build checks, with lint timing out;
-it explicitly reports production transport/challenge/netmap observer wiring
-as missing. This section documents the sink contract, not observed live
-controller output. Later integration and Linux log evidence must be recorded
-separately; the Round 31 epoch startup work alone does not establish logging.
+`internal/controller/serve/events.go` (`NewEventLogger`, `ObserveChallenge`),
+tested on Linux in `test/abuse/ab_controller_events_test.go` and
+`test/abuse/ab_round31_review_test.go`. Production wiring into
+`zedhub-controller serve` (`internal/controller/admin/admin.go` and
+`cmd/zedhub-controller`) is still missing: `serve.NewEventLogger` has no callers
+outside `test/abuse/`, so live controller event output is not emitted or
+observed yet. This section documents the sink contract, not live controller
+output.
 
 The sink writes mutex-serialized complete `slog` text lines to an
 operator-owned writer; a nil writer disables output. Each line carries

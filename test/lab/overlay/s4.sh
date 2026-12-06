@@ -281,6 +281,7 @@ set -euo pipefail
 if [[ "\${1:-}" == "-f" && "\${2:-}" == "-" ]]; then
   body=\$(cat)
   if [[ -f "$bar_fail" ]] && grep -Fq 'flush set inet zedhub_filter self4' <<<"\$body"; then
+    rm -f -- "$bar_fail"
     echo "injected barrier ReplaceSets failure" >&2
     exit 1
   fi

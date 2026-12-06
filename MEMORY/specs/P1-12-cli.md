@@ -1,6 +1,6 @@
 # 12 — CLI `up`, `down`, `status`, and `ping`
 
-**Status:** `WIP` — reconciled for ADR-113/116/117. Existing evidence remains limited to the cited records/reports; R31 implementation and integrated acceptance are unverified.
+**Status:** `WIP` — reconciled for rounds 30 to 33. CLI `up` (`--network`, `--controller`, `--abandon-pending`), `down`, `status`, and `ping` (ID/address selectors per ADR-116) pass unit, fuzz, `test/abuse`, and overlay lab S1 to S4(d); `daemon`/`bootstrap` `AbandonPending` wiring, hidden TTY prompt (`PG-33`), omitted-`controllerURL` real-controller lab run, and S5/S6/S8 lab completion remain pending.
 
 This feature specification defines the Phase 1 (`P1-12`) target contract for the `zedhub` operator CLI (`cmd/zedhub` and `internal/cli`) on Linux. It specifies the `up`, `down`, `status`, and `ping <peer>` subcommands, safe pre-auth key input, human and structured output schemas, exact CLI exit codes, secret-free actionable error messages, and how `ping` exercises the Phase 1 echo-only direct-path grant (`ADR-029`, `ADR-043`). It connects [card P1-12](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-12--cli-up-down-status-and-ping), [Agent](../../docs/ARCHITECTURE/03-AGENT.md), [Errors, logging, and context](../../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Local development](../../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), and [P1-11 local socket specification](P1-11-local-socket.md). It specifies target behavior; implementation facts and observed evidence are identified separately below.
 
@@ -21,7 +21,7 @@ Linux operators need a single unprivileged-by-default CLI binary (`zedhub`) that
 - Unclear exit codes or verbose errors when `zedhubd` is stopped, permissions fail, or enrollment fails could confuse operators or print raw secrets.
 - `zedhub status` or `zedhub ping` could leak ungranted peers (`AB-12`), claim P2 NAT discovery/relay support before it exists (`Hard rule 19`), or imply `down` deletes controller membership.
 
-**R30 implementation boundary (R31 specification update):** [U176](../../.codex-runs/R30/U176.md) reports CLI normalization and the existing `controller_url` local wire field; [U177](../../.codex-runs/R30/U177.md) reports optional `controllerURL` configuration and persisted controller binding implemented, with owned-package tests and offline static/cross-build checks passing. U176 post-change results and [U181](../../.codex-runs/R30/U181.md) redirect-test execution were incomplete in those reports; U177 aggregate abuse validation failed the epoch-restart test. These reports do not establish integrated P1-15 completion or real-controller overlay-lab verification. ADR-116/117 requirements below are accepted targets; R31 implementation/validation is owned by U185/U186/U187 and is not established by this specification edit.
+**Rounds 30 to 33 implementation boundary:** `P1-15` (`--controller <domain|https-url>` normalization, optional `controllerURL` in `agent.json`, persisted `controller_url`) is implemented and passes `make check`, `make test` (`-race`), `sudo make test-abuse`, and `make build-all` on the lab VM (`MEMORY/records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md`), with omitted-`controllerURL` real-controller lab verification pending. `ADR-116` ping ID/address selector enforcement (`internal/agent/adapters`, `ab_ping_selector_test.go`, `FuzzResolvePeerSelector`) is implemented and tested. `ADR-117` `up --abandon-pending` (`internal/cli`, `localapi`, `lifecycle`, `runtime`, `enrollflow`, `identity`, `ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`, `ab_round31_review_test.go`) is implemented and tested, while `daemon.Supervisor`/`ForwardingHandler` and `bootstrap.prepareAndBind` do not yet delegate `AbandonPending` and overlay lab execution remains pending.
 
 When `P1-11` (`SG-06`), `P1-12`, and `P1-15` are complete, the observable outcomes will be:
 1. `zedhub up`, `zedhub down`, `zedhub status`, and `zedhub ping <peer>` communicate solely with `zedhubd` over `/run/zedhub/agent.sock` (configurable `--socket` override alongside separate `interfaceName` and `stateDir` per `ADR-104` for isolated test instances) and never bypass daemon privilege checks (`03-AGENT.md`).
@@ -98,7 +98,7 @@ When `P1-11` (`SG-06`), `P1-12`, and `P1-15` are complete, the observable outcom
 | Unprivileged user | Any | Denied (`EACCES` / `SO_PEERCRED`) | Any daemon command | Unchanged | `3` with safe permission-denied message (`AB-20`); zero state read |
 | Any user | Daemon stopped | N/A | Any daemon command | Unchanged | `4` with safe daemon-unreachable message |
 
-### Explicit pending abandonment (ADR-117; implementation/evidence pending)
+### Explicit pending abandonment (ADR-117; implemented up to runtime/enrollflow/identity; daemon/bootstrap wiring and lab pending)
 
 `zedhub up --abandon-pending` requests a local discard, then continues enrollment with a protected pre-auth key supplied by `--preauth-key-file` or `--preauth-key-stdin`. Existing mutual-exclusion, size, format and redaction rules are unchanged; no raw key flag or saved credential is added. The local `up` payload gains optional boolean `abandon_pending`; omitted/false retains ordinary identity-bound retry behavior.
 
@@ -110,7 +110,7 @@ Successful abandonment creates a fresh `client_op_id` (ADR-105) for the next ENR
 
 This local operation neither revokes a credential nor deletes controller membership, reverses redemption, recovers a consumed single-use key, removes private keys, or resets an enrolled revision floor. A lost response may already have committed remotely; a new attempt remains subject to ADR-032 identity/tuple and credential checks. Replay of an old operation still requires fresh machine proof, exact binding, credential verification and current membership checks. Local deletion grants no authority.
 
-### P1 ping selectors (ADR-116; implementation/evidence pending)
+### P1 ping selectors (ADR-116; implemented and tested)
 
 `zedhub ping <node-id-or-overlay-address>` accepts a canonical node ID (ADR-062 lowercase hyphenated UUID) or an assigned overlay address of a currently visible peer. Names and other selectors receive a fixed refusal without echoing the input and without DNS, controller, alias or other external lookup. Valid selectors resolve only against the installed authorized peer view; absent/ungranted peers keep the existing non-disclosing `PEER_NOT_FOUND` behavior. Names wait for Phase 3 DNS; no protocol/name field is added. Existing target bounds, family selection, `FuzzResolvePeerSelector` and echo-grant enforcement remain required.
 
@@ -349,7 +349,7 @@ All tests use synthetic identities/keys and `SYNTHETIC_SECRET_*` sentinels (`Har
 
 ## 21 — Test plan, acceptance and evidence
 
-Per Round 21–22, 24, 25, and 27 records (`MEMORY/records/`), `internal/cli` and `internal/cli/localclient` unit, `ADR-099` schema/family conformance, fuzz (`FuzzLocalClientResponse`, `FuzzCLIResult`, `FuzzCLISecretInput`, `FuzzCommandParsing`, `FuzzParseFamily`), and combined `localapi`/`lifecycle`/`cli` tests passed on the lab VM, and Round 29 overlay lab scenario S1 passed with a configured `controllerURL`. However, `P1-15` (`ADR-113` / `PG-40` `--controller <domain>` normalization and fuzzing, optional `controllerURL`, and stored address binding) has an R30 implementation and is not yet verified against the real controller in the overlay lab. Per [Test strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [Acceptance criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), completion of `P1-12` requires:
+Per Round 21–22, 24, 25, 27, 29, and 30–33 records (`MEMORY/records/`), `internal/cli`, `internal/cli/localclient`, and `internal/agent/adapters` unit, `ADR-099` schema/family conformance, fuzz (`FuzzLocalClientResponse`, `FuzzCLIResult`, `FuzzCLISecretInput`, `FuzzCommandParsing`, `FuzzParseFamily`, `FuzzNormalizeController`, `FuzzResolvePeerSelector`), and `test/abuse` suites (`ab_cli_controller_flag_test.go`, `ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`, `ab_ping_selector_test.go`) passed on the lab VM, and overlay lab S1 to S4(d) passed after round 33. However, `run.sh` S1 configures `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller lab verification for `P1-15` remains pending; `daemon`/`bootstrap` `AbandonPending` delegation (`ADR-117`), `S4(e1)` (`ADR-106`), and `S5`/`S6`/`S8` lab runs also remain pending. Per [Test strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [Acceptance criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), completion of `P1-12` requires:
 
 | Test layer | Planned cases and assertions | Acceptance / AB mapping |
 |---|---|---|

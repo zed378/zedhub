@@ -91,40 +91,61 @@ Phase 1 tests the userspace WireGuard backend (`wireguard-go`) only
 ADR; existing kernel manager code is not a shipped daemon backend.
 
 S7 lease expiry, key-expiry cutoff and backward-clock behavior are verified
-in process with injected clocks in receiver, runtime and installer tests and
-the abuse suite (ADR-115, AB-13, ADR-045). S7 remains `pending` in the overlay
-lab: the shared VM clock must not change, and no clock hook is added to the
-agent binary. P1-14 must name the exact in-process evidence; this is not an
-S7 lab pass. A strict runner that rejects pending scenarios must still report
-failure while S7 is pending.
+in process with injected clocks in receiver, runtime, installer, admission,
+bootstrap, daemon, and `test/abuse` tests (`TestAB13_*` across
+`internal/agent/{admission,bootstrap,daemon,install,netmap,runtime}` and
+`test/abuse/ab_netmap_receiver_test.go`, `ab_runtime_test.go`,
+`ab_adapters_test.go`, `ab_agent_coverage_audit_test.go`,
+`ab_restart_continuity_test.go`, `ab_epoch_restart_test.go`; ADR-115, AB-13,
+ADR-045). S7 remains `pending` in the overlay lab: the shared VM clock must not
+change, and no clock hook is added to the agent binary. P1-14 must name the
+exact in-process evidence; this is not an S7 lab pass. A strict runner that
+rejects pending scenarios must still report failure while S7 is pending.
 
-Controller restart and resubscription tests must verify the ADR-114 round 31
-epoch contract: increment/read the durable base once per `serve` start, fail
-closed if that fails, and send `history_epoch = (base << 32) + n`, where the
-per-subscription low-32-bit counter starts at 1. Epochs must be nonzero and
-strictly increase across subscriptions and restarts. Verify that the agent
-accepts the post-restart snapshot, rejects an older epoch, and keeps its gate
-open during controller loss while the installed lease remains valid. These
-are required assertions, not results of this documentation update. Restoring
-a backup with a lower counter can leave agents refusing the controller until
-the counter is raised beyond their installed history; startup alone does not
-prove that a restored counter is high enough.
+Controller restart and resubscription behavior follows the ADR-114 round 31
+epoch contract: `serve.NewNetmapHub` (called by `internal/controller/admin`)
+calls `NextHistoryEpoch` once per `serve` start and fails closed if that fails;
+`internal/controller/netmap.Hub` sends `history_epoch = (base << 32) + n`, where
+the per-subscription low-32-bit counter starts at 1. SQLite, serve, netmap, and
+abuse tests verify nonzero epochs strictly increasing across subscriptions and
+restarts, post-restart snapshot acceptance, older-epoch refusal, and open-gate
+continuity within the valid installed lease (`TestAB10_HistoryEpochSurvivesRestarts`,
+`TestAB10_StartupReservesOneDurableEpoch`, `TestAB10_HistoryEpochClaimsAreUniqueAndBounded`,
+`TestAB10_AB12_AB13_Netmap_ControllerEpochRestart`,
+`TestAB10_HistoryEpochRestartReceiver`). Overlay lab `s6.sh` asserts this
+contract, and has not run yet because S4(e1) fails before S6. Restoring a backup
+with a lower counter can leave agents refusing the controller until the counter
+is raised beyond their installed history; startup alone does not prove that a
+restored counter is high enough.
 
 P1 CLI checks use canonical node IDs or overlay addresses of visible peers
-for `ping` (ADR-116). Names and invalid selectors receive a fixed refusal,
-without echoing the selector or performing a name lookup. Planned
-`up --abandon-pending` coverage (ADR-117) must prove idle, unenrolled-only
-removal, a fresh client operation ID, unchanged protected key input and socket
-access, replay rejection and secret-free output (AB-01, AB-20, AB-21).
+for `ping` (ADR-116), implemented and tested with `TestAB12_PeerAddressSelectorPinsProbeAddress`,
+`FuzzResolvePeerSelector`, and `TestAB12_AB21_PingSelectorRefusesNamesWithoutLookupOrEcho`.
+Names and invalid selectors receive a fixed refusal without echoing the selector
+or performing a name lookup. `up --abandon-pending` (ADR-117) is implemented and
+tested in `internal/cli`, `internal/agent/localapi`, `internal/agent/lifecycle`,
+`internal/agent/runtime`, `internal/agent/enrollflow`, `internal/agent/identity`,
+and `test/abuse` (`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`,
+`ab_round31_review_test.go`, `FuzzLocalSocketDecode`), while `daemon`/`bootstrap`
+wiring (`Supervisor` and `prepareAndBind`) and overlay lab execution remain
+pending. `up --controller <domain|https-url>` (ADR-113) is implemented and
+tested in unit, fuzz, and `test/abuse` suites (`ab_cli_controller_flag_test.go`,
+`ab_controller_binding_test.go`, `ab_controller_flag_redirect_test.go`), while
+omitted-`controllerURL` real-controller lab verification remains pending.
 
-The first real Cloudflare Tunnel experiment is the ADR-119 exception: test
-origin `127.0.0.1:9999`, TLS 1.3 with an operator private CA verified by
-cloudflared through `caPool` and `originServerName`, without origin mTLS or
-`noTLSVerify`. `cloudflare-overwrites-ip` is refused and `CF-Connecting-IP`
-is not trusted. Enrollment through a parameterized hostname, a long-lived
-stream and controller restart must have recorded results before any tunnel
-claim. Such results prove stream behavior only; they do not establish
-ADR-084 compliance or close SG-17. No experiment result is recorded here.
+Overlay lab status after round 33: `test/lab/overlay/run.sh` passes controller
+serve, S1, S2, S3, and `s4.sh` S4(a) through S4(d); S4(e1) fails because
+`CloseGateOnVersionRefusal` (`ADR-106`) has no caller in `install`/`hostlinux`/`bootstrap`;
+S5, S6, and S8 have not run after S4.
+
+The first real Cloudflare Tunnel experiment tooling under `test/lab/tunnel/`
+follows ADR-119: test origin `127.0.0.1:9999`, TLS 1.3 with an operator private
+CA verified by cloudflared through `caPool` and `originServerName`, without
+origin mTLS or `noTLSVerify`. `cloudflare-overwrites-ip` is refused and
+`CF-Connecting-IP` is not trusted. Enrollment through a parameterized hostname,
+a long-lived stream and controller restart must have recorded results before any
+tunnel claim. Such results prove stream behavior only; they do not establish
+ADR-084 compliance or close SG-17. No real tunnel experiment run is recorded yet.
 
 Every report records source revision, command, toolchain, host/kernel,
 topology, test identities, seed where relevant, outcomes and skips. Link

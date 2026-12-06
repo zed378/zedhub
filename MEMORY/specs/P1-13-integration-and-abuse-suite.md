@@ -1,6 +1,6 @@
 # 13 — Core Overlay Integration and Abuse Suite
 
-**Status:** Specified — Round 31 ADR-114 refinement and ADR-115 through ADR-119 applied; integrated acceptance remains pending (`ADR-104`..`ADR-111` applied: `interfaceName`, `enrollment-pending.json`, close-only gate command on refused `nftables` version, `up --network`, initial protected record at enrollment, persistent daemon across `down`, `60 s` gate-open readiness, and `agent.lock` process-lifetime ownership; execution of `P1-13` remains gated on completion of `P1-08`..`P1-12` including `zedhubd` bootstrap and `agent.lock`, and owner closure of blocking Phase 1 open items including `PG-01`, `PG-04`, `PG-07`, `PG-08`, `PG-12`, `PG-14`, `PG-16`, `PG-19`, `PG-24`, `PG-33`, `PG-35`, `PG-36`, `SG-01`..`SG-03`, `SG-05`, `SG-06`, `SG-10`, `SG-13`, `SG-16`, and `SG-17`).
+**Status:** `WIP` — reconciled for rounds 30 to 33. `make check`, `make test` (`-race`, 1784 pass), `sudo make test-abuse` (0 skips), `make build-all`, `test/lab/run.sh`, and overlay lab S1 to S4(d) passed on the lab VM after round 33; S4(e1) fails because `CloseGateOnVersionRefusal` (`ADR-106`) has no caller outside `internal/agent/filter`; S5, S6, and S8 have not run after S4; S7 is covered in process only (`ADR-115`, `TestAB13_*`) and stays `pending` in `result.txt`; `test/lab/tunnel/` (`ADR-119`) has not run.
 
 This feature specification defines the target Phase 1 (`P1-13`) integration topology, end-to-end verification scenarios, consolidated abuse-case test matrix (`AB-01`..`AB-05`, `AB-20`, `AB-21`, plus `AB-10`, `AB-11`, `AB-12`, `AB-15` early regressions and `AB-13`/`AB-22`/`AB-24` boundaries), local evidence format (`ADR-025`), and shared-VM `zhlab-` safety contract for [P1-13 — Core overlay integration and abuse suite](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-13--core-overlay-integration-and-abuse-suite). Although card `P1-13` marks `Specification required` as `No` (acceptance of existing `P1-01`..`P1-12` specifications), this specification consolidates the cross-cutting Phase 1 integration and abuse-suite obligations into one auditable contract. It describes future verification only; no Phase 1 runtime overlay, controller, or Phase 1 abuse test is implemented or executed at the `2026-12-02` baseline.
 
@@ -20,7 +20,7 @@ Authoritative references: [Test strategy](../../docs/TESTING/00-TEST-STRATEGY.md
 
 Individual unit and component tests in `P1-01` through `P1-12` cannot by themselves prove that the full Phase 1 Linux overlay enforces Zedhub's cross-cutting security and reliability invariants end to end—specifically across real SQLite WAL transactions, TLS 1.3 gRPC connections, Ed25519 challenge transcripts, netmap outbox cutovers, WireGuard cryptokey routing (`wireguard-go` only in P1, ADR-118), agent-owned `nftables` filters, restricted local Unix sockets, and privileged Linux network namespaces with NAT. Furthermore, per `ADR-025` (no CI for now) and the `ADR-027` shared-VM amendment, Phase 1 exit (`P1-14`) requires reproducible local runs on the Linux build/lab VM that neither mutate root networking nor leak synthetic sentinels or ungranted peers.
 
-**Current repository state versus specified target:** As of Round 27 (`MEMORY/records/2026-12-06-P1-round27-bootstrap-wiring-parts.md`), `P1-01`..`P1-07` are implemented and in `REVIEW`, `P1-08`..`P1-12` agent/controller packages and `test/lab/overlay/run.sh` scaffolding exist with unit, storage, packet, fuzz, and abuse suites passing on the lab VM (`1517` pass in `make test -race`; `321` pass in `sudo make test-abuse`); however, `cmd/zedhubd` still has no executable overlay bootstrap, `agent.lock` (`ADR-111`) is not yet wired, and `P1-13` overlay scenarios `S1`–`S8` remain unrun end to end (historical Round 27 state; PG-39 direction now decided by ADR-116/117, with implementation/evidence pending).
+**Current repository state versus specified target:** As of the Rounds 30 to 33 record (`MEMORY/records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md`) and post-round-33 lab run: `make check` (`0`), `make test` (`1784` pass, `47` skip, `0` fail with `-race`), `sudo make test-abuse` (`0` skips), `make build-all`, `test/lab/run.sh` (`42`), and root agent suite (`1109` pass, `4` skip, `0` fail) pass on the lab VM. `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock` per `ADR-111`) and overlay lab scripts (`test/lab/overlay/run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `inject/`) exist, and controller serve, `S1`, `S2`, `S3`, and `S4(a)`–`S4(d)` (including `S4(c)` peer removal after round 33 containment fix) pass on the lab VM. However, `S4(e1)` fails because `CloseGateOnVersionRefusal` (`ADR-106`) is not wired into startup recovery, `S5`, `S6`, and `S8` have not run after `S4`, `S7` is covered in process only (`ADR-115`), `up --abandon-pending` (`ADR-117`) lacks `daemon`/`bootstrap` wiring, `P1-15` omitted-`controllerURL` lab execution is pending, and `test/lab/tunnel/` (`ADR-119`) has not run.
 
 When `P1-01` through `P1-12` are implemented and `P1-13` executes on the Linux VM, the intended observable outcomes are:
 
@@ -220,14 +220,7 @@ Not applicable in Phase 1 (`P2` scope: `FR-23`..`FR-26`, `PG-11`, `SG-04`).
 
 ## 14 — Keys, enrollment and lifecycle
 
-**Planned ADR-117 acceptance:** Exercise `up --abandon-pending` and local
-`abandon_pending: true`. The optional runtime `AbandonPending(ctx)` runs before
-`Up`; only an idle unenrolled node may atomically remove its pending file.
-An enrolled node gets a fixed `INVALID_ARGUMENT`-class refusal. New enrollment
-requires protected pre-auth key input and a fresh client operation ID. Verify
-old-operation replay, crash safety, unchanged socket authorization and no key
-echo (AB-01/AB-20/AB-21). This specification is not implementation or execution
-evidence for the parallel R31 CLI/agent units.
+**ADR-117 status (`up --abandon-pending`):** Implemented and tested in `internal/cli`, `internal/agent/localapi` (`abandon_pending` and `FuzzLocalSocketDecode`), `internal/agent/lifecycle` (`PendingAbandoner`), `internal/agent/runtime` (`Managed.AbandonPending`), `internal/agent/enrollflow` (`Preparer.AbandonPending`), `internal/agent/identity` (`FileStore.AbandonPending`), and `test/abuse` (`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`, `ab_round31_review_test.go`). `daemon.Supervisor`/`ForwardingHandler` and `bootstrap.prepareAndBind` delegation plus overlay lab execution remain pending.
 
 
 `P1-13` verifies the integrated key and lifecycle invariants from [03-KEY-MANAGEMENT.md](../../docs/SECURITY/03-KEY-MANAGEMENT.md) and [09-ENROLLMENT-AND-NODE-LIFECYCLE.md](../../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md):
@@ -293,7 +286,7 @@ All tests below use synthetic keys, synthetic traffic, and `SYNTHETIC_SECRET_*` 
 
 ### Planned local execution matrix (`ADR-025` — no CI)
 
-All commands below execute locally on the Linux build/lab host (`go 1.27.4` per `go.mod` and `ADR-053`) after `P1-01`..`P1-12` implementation exists. No new execution result is established by this Round 31 documentation update.
+All commands below execute locally on the Linux build/lab host (`go 1.27.4` per `go.mod` and `ADR-053`). Latest recorded lab VM results appear in `MEMORY/records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md` and the post-round-33 overlay run (`S1`–`S4(d)` pass; `S4(e1)` fails on `ADR-106`; `S5`/`S6`/`S8` not run; `S7` in process only per `ADR-115`; tunnel run pending).
 
 | Gate / command | Layer & scope | Required pass bar | AC / AB mapping |
 |---|---|---|---|

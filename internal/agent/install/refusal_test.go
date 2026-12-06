@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/zed378/zedhub/internal/agent/filter"
+	"github.com/zed378/zedhub/internal/agent/state"
 )
 
 type refusedFilter struct {
@@ -19,8 +20,11 @@ func (f refusedFilter) EnsureClosedTable(context.Context, bool) error {
 	return filter.ErrUnsupportedNFTVersion
 }
 
-func (f refusedFilter) CloseGateOnUnsupportedVersion(context.Context) error {
+func (f refusedFilter) CloseGateOnVersionRefusal(context.Context) error {
 	_ = f.event("close-only")
+	if f.closeErr == nil {
+		f.open = false
+	}
 	return f.closeErr
 }
 
@@ -30,6 +34,8 @@ func TestAB10_RefusedVersionOnlyClosesGate(t *testing.T) {
 		t.Run(map[bool]string{false: "closed", true: "close-failed"}[closeFails], func(t *testing.T) {
 			h := &harness{}
 			i, _ := setup(t, h)
+			h.rec = &state.Record{}
+			h.open = true
 			closeErr := error(nil)
 			if closeFails {
 				closeErr = errors.New("close-only failed")
@@ -42,6 +48,9 @@ func TestAB10_RefusedVersionOnlyClosesGate(t *testing.T) {
 			if closeFails && !errors.Is(err, closeErr) {
 				t.Fatalf("close failure lost: %v", err)
 			}
+			if h.open != closeFails {
+				t.Fatalf("gate open = %v, close failed = %v", h.open, closeFails)
+			}
 			_ = i.Down(context.Background())
 			_ = i.CloseGateOnExpiry(context.Background())
 			_ = i.Start(context.Background(), [32]byte{2})
@@ -52,5 +61,19 @@ func TestAB10_RefusedVersionOnlyClosesGate(t *testing.T) {
 				t.Fatalf("refused version left ready status: %+v", s)
 			}
 		})
+	}
+}
+
+// ADR-106/AB-11: a missing protected record cannot authorize a foreign gate flush.
+func TestAB11_RefusedVersionWithoutOwnershipDoesNotClose(t *testing.T) {
+	h := &harness{}
+	i, _ := setup(t, h)
+	i.filter = refusedFilter{fakeFilter: fakeFilter{h}}
+	if err := i.Start(context.Background(), [32]byte{2}); !errors.Is(err, filter.ErrUnsupportedNFTVersion) {
+		t.Fatalf("version refusal: %v", err)
+	}
+	_ = i.Down(context.Background())
+	if want := []string{"refuse-version"}; !reflect.DeepEqual(h.events, want) {
+		t.Fatalf("unowned mutation: got %v want %v", h.events, want)
 	}
 }

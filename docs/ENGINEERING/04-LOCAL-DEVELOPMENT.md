@@ -1,8 +1,8 @@
 # 04 — Local Development
 
-**Status:** Phase 0 foundation accepted (`ADR-063`); Phase 1 daemon bootstrap and end-to-end overlay remain planned
+**Status:** Phase 0 foundation accepted (ADR-063); P1 contracts updated through ADR-119, integrated acceptance pending
 
-This document describes the local development entry points, agent process contract, and safe test environment for Zedhub. Phase 0 command skeletons, Makefile entry points, and `test/lab/run.sh` exist and passed Phase 0 exit (`ADR-063`). Phase 1 component packages exist, while `cmd/zedhubd` process bootstrap and end-to-end overlay connectivity (`test/lab/overlay/run.sh`) remain planned and not yet verified (Hard rule 19). The pinned Go toolchain is `go1.27.4` (`ADR-053`). Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
+This document describes the local development entry points, agent process contract, and safe test environment for Zedhub. Phase 0 command skeletons, Makefile entry points, and `test/lab/run.sh` exist and passed Phase 0 exit (`ADR-063`). Phase 1 component packages exist, with later `cmd/zedhubd` bootstrap and overlay lab work present; integrated acceptance still requires recorded full-suite and lab evidence (Hard rule 19). The pinned Go toolchain is `go1.27.4` (`ADR-053`). Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
 
 ## Prerequisites and open decisions
 
@@ -41,7 +41,7 @@ These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) and [Pha
 
 Per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries), Windows and macOS each use separate amd64 and arm64 binaries; Windows 386 and macOS universal binaries are excluded. `scripts/build-all.sh` defaults `WINDOWS_ARCHES` and `MACOS_ARCHES` to `amd64 arm64`; both remain overridable with space-separated lists. Windows arm64 is compile-only until Wintun and WireGuard userspace integration support is verified (PG-30). Minimum Windows 10/11 releases to test remain open under [PG-30](../../TASKS/BACKLOG.md), and packaging remains PG-15. Agent runtime availability follows phase gates; Phase 1 exercises Linux and Phase 4 adds Windows and macOS. Cross-compilation establishes no target-host runtime support (ADR-033).
 
-The agent uses wireguard-go by default and Linux kernel WireGuard when available. Windows uses Wintun and macOS uses utun. Record the selected backend in runtime evidence; a cross-compiled artifact does not demonstrate driver or routing behavior. Windows and macOS build as separate amd64 and arm64 binaries per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries).
+Phase 1 uses wireguard-go userspace only (ADR-118). Kernel WireGuard and automatic backend detection require a later ADR; existing kernel manager code is not wired into zedhubd. Windows uses Wintun and macOS uses utun. Record the selected backend in runtime evidence; a cross-compiled artifact does not demonstrate driver or routing behavior. Windows and macOS build as separate amd64 and arm64 binaries per [ADR-033](../../MEMORY/DECISIONS.md#adr-033--windows-and-macos-agent-architectures-amd64-and-arm64-separate-binaries).
 
 ## Pinned protobuf generators and privileged abuse tests
 
@@ -65,22 +65,72 @@ Linux lab host (isolated namespaces and nftables)
 
 Agent control uses outbound gRPC over TLS 1.3 on port 443. Relay forwarding supports TLS on TCP 443 and UDP. A local certificate arrangement must preserve TLS verification; disabling verification is not a development fallback. Exact lab endpoint configuration follows the [NAT lab](../TESTING/01-NAT-LAB.md) and [deployment topologies](../DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md).
 
-## Local agent invocation contract (planned P1 bootstrap)
+## Local agent invocation contract
 
-*(Status note: as of the Round 27 baseline, `cmd/zedhubd` still outputs the startup-unavailable stub and exits `1`; the process flags, lifecycle behavior, and `agent.lock` wiring below describe the planned P1-10/P1-11/P1-12 contract and are not yet running end-to-end.)*
+The Round 27 baseline predates the executable bootstrap. Later bootstrap/lab work exists, but this documentation update establishes no new process or end-to-end result (Hard rule 19).
 
-- **Daemon invocation and exit codes (`zedhubd`):** `zedhubd --config <path> --socket <path>` (both flags optional; `--socket` defaults to `/run/zedhub/agent.sock` per `ADR-044`; `--version`/`-version` and `--help`/`-h` remain side-effect-free). Clean shutdown on `SIGINT`/`SIGTERM` exits `0` within the `10 s` (`initial value`, `ADR-098`) shutdown deadline; startup failure exits `1`; CLI usage errors exit `2`.
+- **Daemon invocation and exit codes (`zedhubd`):** `zedhubd --config <path> --socket <path>` (both flags optional; `--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`, explicit empty `--config` is usage error exit `2`; `--socket` defaults to `/run/zedhub/agent.sock` per `ADR-044`; `--version`/`-version` and `--help`/`-h` remain side-effect-free). Clean shutdown on `SIGINT`/`SIGTERM` exits `0` within the `10 s` (`initial value`, `ADR-098`) shutdown deadline; startup failure exits `1`; CLI usage errors exit `2`.
 - **Configuration, state directory, and isolation (`ADR-097`, `ADR-104`, `ADR-111`):**
   - The strict JSON (`<= 4 KiB`) configuration supports `controllerURL`, `controllerID`, `caFile` (`ADR-102` PEM bundle `<= 64 KiB`), optional `proxyFile` (`ADR-093`), `stateDir` (default `/var/lib/zedhub/agent`, `0700` root-owned per `ADR-073`), `operatorGroup`, `listenPort` (default `51820`), and optional `interfaceName` (default `zedhub0`, max `15` bytes, `ADR-104`).
   - Before any recovery or dataplane mutation, `zedhubd` takes an exclusive non-blocking `flock` on `stateDir/agent.lock` (`0600`, root-owned, no data) and releases it last, after overlay teardown and socket close (`ADR-111`). A second daemon on the same `stateDir` exits `1` without altering state.
   - Running multiple local agent instances on one host (for tests or lab topologies) requires distinct `stateDir`, `interfaceName`, and `--socket` paths (`ADR-104`, `ADR-111`).
-  - State files inside `stateDir`: keys (`ADR-038`), `enrollment-pending.json` (`ADR-105`, holds `client_op_id` and binding before `ENROLL`, never holds the pre-auth key, removed after `identity.json` is saved; abandoning/replacing a failed pending file remains OPEN in `PG-39`), `identity.json` (`ADR-101`), and the HMAC-protected installation record (`ADR-058`, `ADR-089`, created at enrollment before `identity.json` per `ADR-108`).
+  - State files inside `stateDir`: keys (`ADR-038`), `enrollment-pending.json` (`ADR-105`, holds `client_op_id` and binding before `ENROLL`, never holds the pre-auth key, removed after `identity.json` is saved; planned `up --abandon-pending` discards an idle pending enrollment only on an unenrolled node (`ADR-117`), then requires protected pre-auth key input and creates a new client operation ID), `identity.json` (`ADR-101`), and the HMAC-protected installation record (`ADR-058`, `ADR-089`, created at enrollment before `identity.json` per `ADR-108`).
 - **Linux `nftables` version (`ADR-100`, `ADR-106`):** Phase 1 supports `nftables 1.1.6` only. On an unsupported version, `zedhubd` may issue at most one close-only command on its own `gate_open` set, creates/changes no other object, and remains not ready.
 - **Operator CLI (`zedhub`):**
-  - First enrollment uses `zedhub up [--controller <domain|https-url>] --network <uuid> --preauth-key-file <path> | --preauth-key-stdin` (`ADR-107`; hidden TTY prompt remains OPEN in `PG-33`; the domain form of `--controller` is planned in P1-15, `ADR-113`/`PG-40`, and today the flag must match `controllerURL`). After enrollment, `identity.json` supplies the network ID and a different `--network` is refused (`ADR-107`).
+  - First enrollment uses `zedhub up [--controller <domain|https-url>] --network <uuid> --preauth-key-file <path> | --preauth-key-stdin` (`ADR-107`; hidden TTY prompt remains OPEN in `PG-33`; the domain form of `--controller` is implemented at the CLI/binding boundaries per R30 reports (integrated acceptance pending, `ADR-113`/`PG-40`); the R30 implementation carries the normalized origin in `controller_url`; a conflicting configured `controllerURL` is refused). After enrollment, `identity.json` supplies the network ID and a different `--network` is refused (`ADR-107`).
   - `zedhub up` exits `0` only once the first netmap is installed and the packet gate is open (`ADR-110`, `60 s` `initial value` deadline); on timeout it returns `NOT_CONNECTED` (exit `4`) while `zedhubd` continues trying.
   - `zedhub down` removes only the overlay and leaves `zedhubd` and `/run/zedhub/agent.sock` running (`ADR-109`). `down` is not persisted across daemon restarts; an enrolled daemon connects automatically at start (`ADR-109`).
-  - `zedhub status` (`ADR-099`) shows sanitized state and authorized visible peers only; `zedhub ping <peer>` (`ADR-099`) accepts `--ipv4` (default) or `--ipv6` and resolves node ID or overlay IP (visible peer names remain OPEN in `PG-39`).
+  - `zedhub status` (`ADR-099`) shows sanitized state and authorized visible peers only; `zedhub ping <peer>` (`ADR-099`) accepts `--ipv4` (default) or `--ipv6` and accepts canonical node ID or visible-peer overlay address (names deferred to P3 DNS by `ADR-116`).
+
+## Round 31 accepted contracts and evidence limits
+
+The Round 27 state referenced above is historical context. Bootstrap and
+lab code have since been added; this document does not independently verify
+the Round 31 runtime. The remaining epoch-restart failure reported in the
+Round 31 brief prevents treating that brief as complete Phase 1 acceptance.
+
+ADR-116 requires a fixed refusal for names and invalid ping selectors without
+input echo or name lookup. ADR-117 `zedhub up --abandon-pending` is planned:
+the local `up` boolean is `abandon_pending`; when supported, the handler calls
+`AbandonPending(ctx)` before `Up`. Removal requires an idle, unenrolled node;
+enrolled nodes get a fixed `INVALID_ARGUMENT`-class refusal. The next
+enrollment needs protected pre-auth key input and a fresh client operation
+ID (ADR-105); no pre-auth key is stored, no identity is silently replaced,
+and socket authorization is unchanged (AB-01, AB-20, AB-21). CLI/socket and
+agent implementation plus abuse evidence belong to the R31 implementation
+units, not this documentation update.
+
+R30 P1-15 reports describe optional `controllerURL` in config and an additive
+optional `controller_url` field in version-1 identity and pending JSON.
+Controller ID and the CA bundle remain configured trust; there is no trust on
+first use. Configured, requested, pending and enrolled origins must agree.
+Legacy address-less v1 records remain parseable, but their migration policy
+is unresolved in R30/U177; do not infer a new migration or redirect rule here.
+See the P1-15 specification for implementation status and unmet requirements.
+
+S7 remains pending in the shared-VM lab (ADR-115); receiver, runtime,
+installer and abuse tests use injected clocks for ADR-045/AB-13 evidence.
+Never change the shared VM clock or add a binary clock hook. P1-14 must cite
+those in-process tests without claiming an S7 lab pass.
+
+ADR-114 requires one durable epoch base increment/read per controller serve
+start (failure prevents serving), with `(base << 32) + n` for subscription
+counter `n` starting at 1 in the low 32 bits. Nonzero epochs increase across
+subscriptions and restarts; the agent still refuses older epochs. The gate
+stays open during controller loss only within the valid installed lease.
+Restored backups can lower the counter: agents refuse until it is raised
+beyond their installed history; one startup is not necessarily sufficient.
+
+The first tunnel experiment (ADR-119) uses test origin `127.0.0.1:9999`, TLS
+1.3 and operator private-CA verification by cloudflared (`caPool`,
+`originServerName`), without origin mTLS, `noTLSVerify`, or trusted
+`CF-Connecting-IP`; `cloudflare-overwrites-ip` is refused. The hostname is a
+parameter; scripts use no Cloudflare token. The agent bundle is limited to
+the required public CA chain for that hostname, at most 64 KiB (ADR-102),
+not the whole system store. Enrollment and a long-lived stream across a
+controller restart need actual observation. A dry run supplies none; even a
+successful experiment does not prove ADR-084 or close SG-17. See the
+[NAT lab](../TESTING/01-NAT-LAB.md) for the evidence boundary.
 
 ## Lab safety and evidence
 

@@ -35,6 +35,7 @@ type command struct {
 	timeout, probeTimeout                       time.Duration
 	json, keyStdin, ipv4, ipv6                  bool
 	count                                       int
+	abandonPending                              bool
 }
 
 type pingPayload struct {
@@ -44,7 +45,7 @@ type pingPayload struct {
 	Family    string `json:"family"`
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <peer>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|ping <node-id|overlay-address>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -60,7 +61,7 @@ func parseCommand(args []string) (command, error) {
 			return c, errors.New("use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden")
 		}
 		switch name {
-		case "json", "preauth-key-stdin", "ipv4", "ipv6":
+		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending":
 			if !has {
 				value = "true"
 			}
@@ -107,6 +108,7 @@ func parseCommand(args []string) (command, error) {
 		fs.StringVar(&c.network, "network", "", "")
 		fs.StringVar(&c.keyFile, "preauth-key-file", "", "")
 		fs.BoolVar(&c.keyStdin, "preauth-key-stdin", false, "")
+		fs.BoolVar(&c.abandonPending, "abandon-pending", false, "")
 	}
 	if c.method == "ping" {
 		fs.IntVar(&c.count, "count", 4, "")
@@ -133,6 +135,9 @@ func parseCommand(args []string) (command, error) {
 	}
 	if c.socket == "" || len(c.socket) > 4096 || c.keyFile != "" && c.keyStdin {
 		return c, ErrInvalidFlag
+	}
+	if c.abandonPending && c.keyFile == "" && !c.keyStdin {
+		return c, errors.New("--abandon-pending requires --preauth-key-file or --preauth-key-stdin")
 	}
 	if c.timeout == 0 {
 		explicit := false
@@ -215,7 +220,7 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	defer cancel()
 	var payload any = struct{}{}
 	if c.method == "up" {
-		p := &UpPayload{ControllerURL: c.controller, NetworkID: c.network}
+		p := &UpPayload{ControllerURL: c.controller, NetworkID: c.network, AbandonPending: c.abandonPending}
 		defer p.Wipe()
 		if c.keyFile != "" {
 			p.PreauthKey, err = readSecretFile(c.keyFile)

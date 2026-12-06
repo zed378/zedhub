@@ -1,6 +1,6 @@
 # 09 — Enrollment and node lifecycle
 
-**Status:** Specified
+**Status:** Specified — reconciled for ADR-113/116/117. Existing evidence remains limited to the cited records/reports; R31 implementation and integrated acceptance are unverified.
 
 This document specifies how a device joins a network, which lifecycle states describe its membership, and how keys and administrative decisions constrain access. Baseline date: 2026-12-02. Wire details belong to the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md); persistence belongs to the [data model](../DATABASE/00-DATA-MODEL.md).
 
@@ -108,7 +108,7 @@ The controller is fully trusted for membership until the proposed Phase 5 networ
 
 `zedhub up`, `zedhub down`, and status operations use the local agent socket. Access is restricted to root/Administrators and an explicitly configured operator group.
 
-First enrollment uses `zedhub up [--controller <domain|https-url>] --network <uuid>` with a pre-auth key (`--preauth-key-file` or `--preauth-key-stdin`; hidden TTY prompt remains open in PG-33) (`ADR-107`, `ADR-113`). Under ADR-113 and its 2026-12-06 PG-40 answers (planned in P1-15; on `main`, `agent.json` still requires `controllerURL` and `--controller` accepts `https://` URLs only):
+First enrollment uses `zedhub up [--controller <domain|https-url>] --network <uuid>` with a pre-auth key (`--preauth-key-file` or `--preauth-key-stdin`; hidden TTY prompt remains open in PG-33) (`ADR-107`, `ADR-113`). Under ADR-113 and its 2026-12-06 PG-40 answers (R30 U176/U177 implementation; integrated P1-15 overlay-lab acceptance pending):
 - `--controller` accepts a bare domain (`host`, `host:port`, punycode IDN only) normalized to `https://host[:port]`, or an `https` URL; any other scheme, credentials, query, fragment, non-empty/`/` path, IP zone ID, over-long input, or control character is refused without echoing the input (AB-21).
 - `controllerID` and the `caFile` PEM bundle (`ADR-102`) stay required in `agent.json`; the domain is an address only, with no trust on first use and no pin flag. Subnet routes remain an admin-approved controller setting, not a peer flag.
 - `controllerURL` in `agent.json` becomes optional for first enrollment: `--controller` supplies the address when `agent.json` has no `controllerURL`, and if both exist and differ, `up` is refused.
@@ -119,20 +119,34 @@ The distinction between local shutdown, administrative disablement, and membersh
 
 Device key loss, replacement-device enrollment, machine-key rotation, and stolen credential recovery require the [key-management contract](../SECURITY/03-KEY-MANAGEMENT.md) and PG-18. No private-key escrow is permitted.
 
+### Pending recovery and ping selectors (ADR-116, ADR-117)
+
+The accepted `zedhub up --abandon-pending` flow requests atomic removal of `enrollment-pending.json` only when no enrollment operation is running and the node is not enrolled, then continues with a protected pre-auth key and a new client operation ID (ADR-105). Enrolled nodes refuse with a fixed `INVALID_ARGUMENT`-class error; an active enrollment refuses without state mutation. The local `up` field is optional boolean `abandon_pending`, alongside existing `controller_url`, `network` and transient `preauth_key`. The lifecycle handler invokes optional runtime `AbandonPending(ctx context.Context) error` before `Up` when requested and supported; failure prevents `Up`.
+
+Removal leaves the old complete file or absence, never partial JSON; a complete new pending file precedes ENROLL. Keys are never persisted or echoed and the next enrollment requires protected key input again. Abandonment does not revoke a key, undo remote membership/redemption, or reset an enrolled identity/floor; ADR-032 replay and credential checks still apply. See [P1-05 section 05](../../MEMORY/specs/P1-05-enrollment.md#05--user-flows-and-state-transitions) and [P1-11](../../MEMORY/specs/P1-11-local-socket.md) for the target flow and required AB-01/AB-20/AB-21/crash tests. R31 implementation and validation are not established here.
+
+`zedhub ping` in P1 selects a canonical node ID or an assigned overlay address of a visible peer (ADR-116). Names and other selectors receive a fixed refusal without input echo or external lookup. Peer names wait for Phase 3 DNS; receiving packet policy and visibility remain enforced.
+
+**R30 controller-binding format and compatibility (U176/U177/U181):** The local `up` wire field is `controller_url`; configuration uses `controllerURL`. Version-1 strict `identity.json` and `enrollment-pending.json` gain optional `controller_url` without changing their 4096-byte limits. New attempts persist a canonical transport origin (`https://host:port`, including explicit default `:443`); compare configured, supplied and stored values after transport canonicalization. Configuration may omit `controllerURL`, but explicit empty/null is invalid; `controllerID` and `caFile` remain required.
+
+Address-less legacy v1 records remain readable, use the prior configured origin, and fail closed without configured `controllerURL` even when a flag is supplied. A matching flag cannot backfill them; retrying legacy pending state preserves its address-less form, including the resulting identity. No authenticated backfill/migration is specified. Older binaries reject the additive field, so downgrade compatibility is not claimed.
+
 ## Verification obligations
 
 | Abuse case | Required evidence | Phase |
 |---|---|---|
-| AB-01 | Leaked, expired, or reused pre-auth keys cannot bypass enrollment constraints | P1 |
+| AB-01 | Leaked, expired, or reused keys and old-operation replay after abandonment cannot bypass enrollment constraints; a fresh attempt gets a new operation ID | P1 |
 | AB-02 | Replayed machine-key challenges do not authenticate | P1 |
-| AB-20 | Unauthorized local users cannot control the privileged agent | P1 |
-| AB-21 | Enrollment and lifecycle diagnostics exclude secrets | P1 |
+| AB-20 | Unauthorized local users cannot control the privileged agent, including pending abandonment | P1 |
+| AB-21 | Enrollment, abandonment and lifecycle diagnostics exclude secrets; stolen pending state contains no credential | P1 |
 | AB-13 | Expired node keys cannot bypass re-authentication | P3 |
 | AB-15 | Membership administration cannot cross network boundaries | P3 |
 | AB-24 | Document controller membership trust; test network lock if adopted | P5 |
 
+ADR-116 and ADR-117 decide PG-39 (P1 ID/address selectors; explicit pending abandonment); implementation and evidence remain separate. Legacy address-less v1 record backfill remains unspecified.
+
 ## Plan gap and decisions
 
-ADR-032 decides the P1 transaction, retry and transition subset and opaque pre-auth key policy above. ADR-107 decides `--network <uuid>` at first enrollment, and ADR-113 resolves PG-40 (`zedhub up --controller <domain>` normalization, optional `controllerURL` in `agent.json`, `controllerID`/`caFile` retained in `agent.json`, address persisted in `enrollment-pending.json` and `identity.json`, and refusal on mismatch; planned in P1-15 and not yet verified in the overlay lab). PG-18 remains open in the [backlog](../../TASKS/BACKLOG.md) for the complete matrix beyond P1, interactive login, re-authentication and key rotation (P3), including recovery, removal retention and revocation distribution details. SG-15 remains open for interactive enrollment binding (P3) and API tokens (P4). PG-08/SG-02 still require exact challenge encoding, handoff, limits and session lifecycle; ADR-084 settles origin mTLS via an operator private CA and trusts `CF-Connecting-IP` only from certificate-authenticated cloudflared on the private origin path. SG-17 deployment/header evidence remains; real tunnel-stream verification is required at P1-14 exit (ADR-085).
+ADR-032 decides the P1 transaction, retry and transition subset and opaque pre-auth key policy above. ADR-107 decides `--network <uuid>` at first enrollment, and ADR-113 resolves PG-40 (`zedhub up --controller <domain>` normalization, optional `controllerURL` in `agent.json`, `controllerID`/`caFile` retained in `agent.json`, address persisted in `enrollment-pending.json` and `identity.json`, and refusal on mismatch; implemented per R30 U176/U177 reports, not yet accepted against the real-controller overlay lab). PG-18 remains open in the [backlog](../../TASKS/BACKLOG.md) for the complete matrix beyond P1, interactive login, re-authentication and key rotation (P3), including recovery, removal retention and revocation distribution details. SG-15 remains open for interactive enrollment binding (P3) and API tokens (P4). PG-08/SG-02 still require exact challenge encoding, handoff, limits and session lifecycle; ADR-084 settles origin mTLS via an operator private CA and trusts `CF-Connecting-IP` only from certificate-authenticated cloudflared on the private origin path. SG-17 deployment/header evidence remains; real tunnel-stream verification is required at P1-14 exit (ADR-085).
 
 ADR-005, ADR-006, ADR-010, ADR-011, ADR-012, and ADR-019 govern these boundaries. See [decisions](../../MEMORY/DECISIONS.md), [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md), and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).

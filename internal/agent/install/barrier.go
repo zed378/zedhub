@@ -416,6 +416,11 @@ func (i *Installer) CheckLease(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer i.mu.Unlock()
+	// ADR-055: only proven containment permits the control loop to retry.
+	// A closed diagnostic gate cannot hide failed host isolation.
+	if i.isolationFailed {
+		return false, ErrFilterIsolationFailed
+	}
 	if !i.gateOpen {
 		return false, nil
 	}
@@ -596,6 +601,11 @@ func (i *Installer) closeGateKeepClosedLocked(ctx context.Context) error {
 }
 
 func (i *Installer) detachLocked(ctx context.Context, cause error) error {
+	// ADR-055/098: canceling an apply revokes the writer, not containment.
+	// The runtime supplies the shared shutdown budget; explicit deadlines
+	// remain upper bounds, including an already exhausted cleanup deadline.
+	ctx, cancel := containmentContext(ctx)
+	defer cancel()
 	i.gateOpen = false
 	i.hasActiveSnapshot = false
 	if i.versionRefused != nil {

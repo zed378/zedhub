@@ -17,7 +17,8 @@ func TestAB10_HistoryEpochRestartReceiver(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "controller.db")
 	applier := &receiverRecordingApplier{}
 	receiver := newABNetmapReceiver(t, applier, time.Unix(1500, 0))
-	var firstEpoch uint64
+	var firstEpoch, lastEpoch uint64
+	var installed int
 	for want := uint64(1); want <= 3; want++ {
 		s, err := sqlite.Open(ctx, sqlite.Config{Path: path})
 		if err != nil {
@@ -31,13 +32,35 @@ func TestAB10_HistoryEpochRestartReceiver(t *testing.T) {
 		if closeErr != nil {
 			t.Fatal(closeErr)
 		}
-		if want == 1 {
-			firstEpoch = epoch
-		}
-		env := netmapBoundFixture()
-		env.HistoryEpoch = epoch
-		if err := receiver.HandleNetmap(ctx, env); err != nil {
-			t.Fatalf("post-restart snapshot: %v", err)
+		for subscription := uint64(1); subscription <= 2; subscription++ {
+			// ADR-114 refinement: durable base and subscription counter occupy
+			// separate halves; seq may restart at 1 without weakening AB-10.
+			wireEpoch := epoch<<32 | subscription
+			if wireEpoch == 0 || wireEpoch <= lastEpoch {
+				t.Fatalf("wire epoch %d did not advance beyond %d", wireEpoch, lastEpoch)
+			}
+			if firstEpoch == 0 {
+				firstEpoch = wireEpoch
+			}
+			env := netmapBoundFixture()
+			env.HistoryEpoch = wireEpoch
+			if err := receiver.HandleNetmap(ctx, env); err != nil {
+				t.Fatalf("base %d subscription %d snapshot: %v", epoch, subscription, err)
+			}
+			installed++
+			if lastEpoch != 0 {
+				stale := netmapBoundFixture()
+				stale.HistoryEpoch = lastEpoch
+				stale.PolicyRevision = env.GetPolicyRevision() + 1
+				before := receiver.Status()
+				if err := receiver.HandleNetmap(ctx, stale); !errors.Is(err, agentnetmap.ErrSequenceDivergence) {
+					t.Fatalf("previous subscription/restart epoch replay = %v", err)
+				}
+				if receiver.Status() != before || len(applier.views) != installed {
+					t.Fatal("lower epoch changed installed state")
+				}
+			}
+			lastEpoch = wireEpoch
 		}
 	}
 	stale := netmapBoundFixture()
@@ -46,7 +69,7 @@ func TestAB10_HistoryEpochRestartReceiver(t *testing.T) {
 	if err := receiver.HandleNetmap(ctx, stale); !errors.Is(err, agentnetmap.ErrSequenceDivergence) {
 		t.Fatalf("lower epoch replay = %v", err)
 	}
-	if len(applier.views) != 3 || receiver.Status().HistoryEpoch != 3 {
+	if len(applier.views) != installed || installed != 6 || receiver.Status().HistoryEpoch != lastEpoch {
 		t.Fatal("lower epoch changed installed state")
 	}
 }

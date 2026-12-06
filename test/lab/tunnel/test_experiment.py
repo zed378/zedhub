@@ -1,0 +1,91 @@
+"""Offline ADR-119/AB-21 tooling checks; no tunnel is contacted."""
+import contextlib
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import experiment
+
+
+class ExperimentTests(unittest.TestCase):
+    def test_origin_is_fixed_loopback_without_client_auth_or_headers(self):
+        args = experiment.parser().parse_args([
+            "origin", "--cert-dir", "/secure", "--db", "/state/db",
+            "--pepper-file", "/secure/pepper", "--controller-id", "test",
+        ])
+        command = experiment.command(args)
+        self.assertIn("127.0.0.1:9999", command)
+        self.assertIn(str(Path("/secure") / "controller.pem"), command)
+        self.assertIn(str(Path("/secure") / "controller.key"), command)
+        self.assertNotIn("--origin-mtls", command)
+        self.assertNotIn("--cloudflare-overwrites-ip", command)
+        self.assertEqual(command[command.index("--source-attribution") + 1], "none")
+
+    def test_dry_runs_never_start_process_or_open_credentials(self):
+        cases = [
+            ["origin", "--cert-dir", "/secure", "--db", "/state/db",
+             "--pepper-file", "/secure/pepper", "--controller-id", "test"],
+            ["bundle", "--hostname", "test.example", "--output", "/secure/ca.pem"],
+            ["enroll", "--hostname", "test.example", "--namespace", "zhlab-a",
+             "--socket", "/secure/agent.sock", "--network", "test-network",
+             "--preauth-key-file", "/secure/key"],
+            ["observe", "--config", "/secure/agent.json", "--duration", "30m"],
+        ]
+        for args in cases:
+            with self.subTest(action=args[0]), patch.object(experiment, "bounded") as run, \
+                    patch.object(experiment.os, "execve") as execute, \
+                    patch.object(experiment, "publish_bundle") as publish:
+                self.assertEqual(experiment.main(args + ["--dry-run"]), 0)
+                run.assert_not_called()
+                execute.assert_not_called()
+                publish.assert_not_called()
+
+    def test_bad_inputs_are_not_echoed(self):
+        for value in ("https://secret.example/x", "user:secret@example.com", "x\nsecret", "x" * 254):
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
+                self.assertEqual(experiment.main([
+                    "bundle", "--hostname", value, "--output", "unused", "--dry-run",
+                ]), 1)
+            self.assertNotIn(value, output.getvalue())
+
+    def test_source_attribution_override_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(experiment.main([
+                "origin", "--cert-dir", "/secure", "--db", "/db",
+                "--pepper-file", "/pepper", "--controller-id", "test",
+                "--cloudflare-overwrites-ip", "--dry-run",
+            ]), 1)
+
+    def test_bundle_only_contains_presented_ca_certificates(self):
+        leaf = b"-----BEGIN CERTIFICATE-----\nbGVhZg==\n-----END CERTIFICATE-----\n"
+        ca = b"-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n"
+        with patch.object(experiment, "bounded", side_effect=[
+            b"metadata\n" + leaf + ca + ca, b"CA:FALSE", b"CA:TRUE", b"CA:TRUE", b"verified",
+        ]) as run:
+            self.assertEqual(experiment.presented_bundle("test.example"), ca)
+            argv = run.call_args_list[0].args[0]
+            self.assertIn("-verify_return_error", argv)
+            self.assertIn("-verify_hostname", argv)
+            self.assertIn("-tls1_3", argv)
+        with patch.object(experiment, "bounded", return_value=b"no certificates"):
+            with self.assertRaises(experiment.Failure):
+                experiment.presented_bundle("test.example")
+
+    def test_bundle_size_and_existing_file_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "ca.pem"
+            for content in (b"", b"x" * 65537):
+                with self.assertRaises(experiment.Failure):
+                    experiment.publish_bundle(target, content)
+            self.assertFalse(target.exists())
+            target.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                experiment.publish_bundle(target, b"new")
+            self.assertEqual(target.read_bytes(), b"existing")
+
+
+if __name__ == "__main__":
+    unittest.main()

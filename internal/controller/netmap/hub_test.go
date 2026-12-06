@@ -463,6 +463,11 @@ func TestApplyEvent_EpochRolloverRevisionAndExpiryGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	firstEpoch, err := h.claimEpoch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextEpoch := firstEpoch + 1
 
 	// 1. Sequence rollover at math.MaxUint64 rotates history_epoch and aborts stream (ADR-030).
 	repo.snap = &store.NetmapSnapshotInput{
@@ -472,20 +477,20 @@ func TestApplyEvent_EpochRolloverRevisionAndExpiryGuards(t *testing.T) {
 		HighWaterCommitPos: 2,
 	}
 	sub := &subscriberState{
-		networkID: netA, nodeID: idA, historyEpoch: 10, seq: math.MaxUint64,
+		networkID: netA, nodeID: idA, historyEpoch: firstEpoch, seq: math.MaxUint64,
 		highWaterCommitPos: 1, policyRevision: 1, lastView: prevSnap, initialized: true,
 	}
 	if err := h.applyEventToSubscriberLocked(t.Context(), sub, store.OutboxEvent{CommitPos: 2, NetworkID: netA}); status.Code(err) != codes.Aborted {
 		t.Fatalf("MaxUint64 rollover err = %v, want codes.Aborted", err)
 	}
-	if h.currentEpoch() != 11 {
-		t.Fatalf("epoch after rollover = %d, want 11", h.currentEpoch())
+	if h.currentEpoch() != nextEpoch {
+		t.Fatalf("epoch after rollover = %d, want %d", h.currentEpoch(), nextEpoch)
 	}
 
 	// 2. Policy revision regression returns codes.Internal.
 	repo.snap.PolicyRevision = 1
 	sub2 := &subscriberState{
-		networkID: netA, nodeID: idA, historyEpoch: 11, seq: 1,
+		networkID: netA, nodeID: idA, historyEpoch: nextEpoch, seq: 1,
 		highWaterCommitPos: 1, policyRevision: 3, lastView: prevSnap, initialized: true,
 	}
 	if err := h.applyEventToSubscriberLocked(t.Context(), sub2, store.OutboxEvent{CommitPos: 2, NetworkID: netA}); status.Code(err) != codes.Internal {
@@ -495,7 +500,7 @@ func TestApplyEvent_EpochRolloverRevisionAndExpiryGuards(t *testing.T) {
 	// 3. Same policy_revision with altered authorization fails closed with codes.Aborted (ADR-051).
 	repo.snap.PolicyRevision = 3
 	sub3 := &subscriberState{
-		networkID: netA, nodeID: idA, historyEpoch: 11, seq: 1,
+		networkID: netA, nodeID: idA, historyEpoch: nextEpoch, seq: 1,
 		highWaterCommitPos: 1, policyRevision: 3, lastView: prevSnap, initialized: true,
 	}
 	if err := h.applyEventToSubscriberLocked(t.Context(), sub3, store.OutboxEvent{CommitPos: 2, NetworkID: netA}); status.Code(err) != codes.Aborted {
@@ -506,7 +511,7 @@ func TestApplyEvent_EpochRolloverRevisionAndExpiryGuards(t *testing.T) {
 	recExpiring := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, nowUnix+300, "")
 	repo.snap = &store.NetmapSnapshotInput{Recipient: recExpiring, PolicyRevision: 4, HighWaterCommitPos: 3}
 	sub4 := &subscriberState{
-		networkID: netA, nodeID: idA, historyEpoch: 11, seq: 1,
+		networkID: netA, nodeID: idA, historyEpoch: nextEpoch, seq: 1,
 		highWaterCommitPos: 1, policyRevision: 3, lastView: prevSnap, initialized: true,
 	}
 	if err := h.applyEventToSubscriberLocked(t.Context(), sub4, store.OutboxEvent{CommitPos: 3, NetworkID: netA}); status.Code(err) != codes.PermissionDenied {

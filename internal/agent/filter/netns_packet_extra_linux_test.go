@@ -102,9 +102,12 @@ func TestAB03_AB11_NFTPacketMatrix(t *testing.T) {
 			packetNS(t, ns, "ip", "neigh", "replace", addr, "lladdr", remoteMAC, "nud", "permanent", "dev", ifname)
 		}
 	}
-	// Suppress peer kernel auto-replies so synthetic capacity bursts and live-set
-	// tests do not generate unrequested replies that alter echo_in counters.
-	packetNS(t, peer, "sysctl", "-qw", "net.ipv4.icmp_echo_ignore_all=1", "net.ipv6.icmp.echo_ignore_all=1")
+	// AB-11: all expected replies are injected explicitly. Suppress both kernels'
+	// auto-replies so peer replies cannot alter echo_in and an agent reply to
+	// the ingress positive control cannot race the next echo_out baseline.
+	for _, ns := range []string{agent, peer} {
+		packetNS(t, ns, "sysctl", "-qw", "net.ipv4.icmp_echo_ignore_all=1", "net.ipv6.icmp.echo_ignore_all=1")
+	}
 
 	executable, err := os.Executable()
 	if err != nil {
@@ -148,28 +151,42 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 
 	t.Run("AB03_AB11_IPv4DFPositiveControl", func(t *testing.T) {
 		before := mustReadSnapshot(t, ctx, m, policy)
+		// AB-11: require one accept per DF packet, not stable aggregate fragment
+		// drops. IPv6 multicast reports can carry Hop-by-Hop headers and hit the
+		// same pre_frag/out_frag counters despite DAD/RS being disabled. Only
+		// this sequential injector sends grant-matching echo traffic here.
 		// Ingress DF-only (0x4000, frag-off & 0x3fff == 0) from grant_in4 peer.
 		extraPacketTransmit(t, peer, buildEthernetV4(2, 1, 0x4000, 1, buildICMPEcho(8, 0, 0xdf01, 1, false, 0, 0)))
 		afterIn := waitForAcceptDelta(t, ctx, m, policy, "echo_in", before.Diagnostics.ChainAccepts["echo_in"]+1)
-		if afterIn.Diagnostics.ChainDrops["pre_frag"] != before.Diagnostics.ChainDrops["pre_frag"] {
-			t.Fatal("IPv4 DF-only ingress packet incremented pre_frag drop counter")
+		if afterIn.Diagnostics.ChainAccepts["echo_in"] != before.Diagnostics.ChainAccepts["echo_in"]+1 {
+			t.Fatal("expected exactly one IPv4 DF-only ingress accept")
 		}
 
 		// Egress DF-only from self to grant_out4 peer, followed by matched reply.
 		egressPkt := buildIPv4Packet(1, 3, 0x4000, 1, buildICMPEcho(8, 0, 0xdf02, 1, false, 0, 0))
 		sendEgressV4(t, v4Sock, 3, egressPkt, false)
 		afterOut := waitForAcceptDelta(t, ctx, m, policy, "echo_out", afterIn.Diagnostics.ChainAccepts["echo_out"]+1)
-		if afterOut.Diagnostics.ChainDrops["out_frag"] != afterIn.Diagnostics.ChainDrops["out_frag"] {
-			t.Fatal("IPv4 DF-only egress packet incremented out_frag drop counter")
+		if afterOut.Diagnostics.ChainAccepts["echo_out"] != afterIn.Diagnostics.ChainAccepts["echo_out"]+1 {
+			t.Fatal("expected exactly one IPv4 DF-only egress accept")
 		}
 		if afterOut.Live4Count != before.Live4Count+1 {
 			t.Fatalf("expected live4 count %d after DF egress, got %d", before.Live4Count+1, afterOut.Live4Count)
 		}
 
+		// AB-11 regression: deterministically perturb the shared pre_frag
+		// counter between the baseline and DF reply, as unrelated IPv6 traffic
+		// can do. The extension packet must drop and cannot satisfy echo_in.
+		noise := append(extPadHeader(58), buildICMPEcho(128, 0, 0xdf03, 1, true, 2, 1)...)
+		extraPacketTransmit(t, peer, buildEthernetV6(2, 1, 0, noise))
+		afterNoise := waitForDropDelta(t, ctx, m, policy, "pre_frag", afterOut.Diagnostics.ChainDrops["pre_frag"]+1)
+		if afterNoise.Diagnostics.ChainAccepts["echo_in"] != afterOut.Diagnostics.ChainAccepts["echo_in"] {
+			t.Fatal("IPv6 extension traffic incremented echo_in accept counter")
+		}
+
 		extraPacketTransmit(t, peer, buildEthernetV4(3, 1, 0x4000, 1, buildICMPEcho(0, 0, 0xdf02, 1, false, 0, 0)))
 		afterReply := waitForAcceptDelta(t, ctx, m, policy, "echo_in", afterOut.Diagnostics.ChainAccepts["echo_in"]+1)
-		if afterReply.Diagnostics.ChainDrops["pre_frag"] != afterOut.Diagnostics.ChainDrops["pre_frag"] {
-			t.Fatal("IPv4 DF-only reply incremented pre_frag drop counter")
+		if afterReply.Diagnostics.ChainAccepts["echo_in"] != afterOut.Diagnostics.ChainAccepts["echo_in"]+1 {
+			t.Fatal("expected exactly one IPv4 DF-only reply accept")
 		}
 	})
 

@@ -6,8 +6,6 @@ package netmap
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -47,6 +45,8 @@ type HubConfig struct {
 	Registry     *transport.StreamRegistry
 	Now          func() time.Time
 	PollInterval time.Duration
+	// HistoryEpoch is the durable serve-start base (ADR-114), not a wire epoch.
+	// The hub reserves the low 32 bits for distinct subscription histories.
 	HistoryEpoch uint64
 	NewTicker    func(time.Duration) (<-chan time.Time, func())
 }
@@ -111,14 +111,11 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 			return t.C, t.Stop
 		}
 	}
-	epoch := cfg.HistoryEpoch
-	if epoch == 0 {
-		var err error
-		epoch, err = randomNonZeroEpoch()
-		if err != nil {
-			return nil, err
-		}
+	if cfg.HistoryEpoch == 0 || cfg.HistoryEpoch > math.MaxUint32 {
+		// ADR-114 / AB-10: never wrap the durable base or use a random fallback.
+		return nil, errors.New("controller netmap: invalid history epoch base")
 	}
+	epoch := cfg.HistoryEpoch<<32 | 1
 	h := &Hub{
 		repo:         cfg.Repo,
 		registry:     cfg.Registry,
@@ -524,8 +521,8 @@ func (h *Hub) claimEpoch() (uint64, error) {
 	h.epochMu.Lock()
 	defer h.epochMu.Unlock()
 	if h.epochUsed {
-		if h.historyEpoch == math.MaxUint64 {
-			// ADR-030, AB-10: exhaustion must never recycle an older history.
+		if h.historyEpoch&math.MaxUint32 == math.MaxUint32 {
+			// ADR-114, AB-10: exhaustion must never enter the next durable base.
 			return 0, status.Error(codes.ResourceExhausted, "netmap history exhausted")
 		}
 		h.historyEpoch++
@@ -538,7 +535,7 @@ func (h *Hub) rotateEpoch(oldEpoch uint64) {
 	h.epochMu.Lock()
 	defer h.epochMu.Unlock()
 	if h.historyEpoch == oldEpoch {
-		if h.historyEpoch < math.MaxUint64 {
+		if h.historyEpoch&math.MaxUint32 < math.MaxUint32 {
 			h.historyEpoch++
 			h.epochUsed = false
 		} else {
@@ -730,18 +727,5 @@ func mapStoreNetmapError(err error) error {
 		return status.Error(codes.Unavailable, "controller storage busy")
 	default:
 		return status.Error(codes.Internal, "netmap compilation failed")
-	}
-}
-
-func randomNonZeroEpoch() (uint64, error) {
-	var buf [8]byte
-	for {
-		if _, err := rand.Read(buf[:]); err != nil {
-			return 0, err
-		}
-		v := binary.BigEndian.Uint64(buf[:])
-		if v != 0 {
-			return v, nil
-		}
 	}
 }

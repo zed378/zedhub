@@ -12,6 +12,8 @@ func TestAB21_ObservationRequiresSnapshotAndBinding(t *testing.T) {
 		nil,
 		{NetworkId: "other", RecipientNodeId: "node", Seq: 1},
 		{NetworkId: "network", RecipientNodeId: "node", Seq: 1},
+		{NetworkId: "network", RecipientNodeId: "node", Seq: 1,
+			Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}}},
 	} {
 		o := observation{network: "network", node: "node"}
 		if o.HandleNetmap(context.Background(), env) == nil {

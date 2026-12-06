@@ -22,6 +22,13 @@ type Runtime interface {
 	Down(context.Context) error
 }
 
+// PendingAbandoner is optional so existing runtimes retain ordinary Up behavior.
+// Implementations serialize abandonment against enrollment and refuse enrolled
+// nodes with an INVALID_ARGUMENT LocalError (ADR-117, AB-01).
+type PendingAbandoner interface {
+	AbandonPending(ctx context.Context) error
+}
+
 // LocalError lets runtime adapters preserve documented P1-11/P1-12 error
 // categories without exposing dependency messages or parsing them (AB-21).
 // Unknown codes fail closed as INTERNAL.
@@ -168,6 +175,15 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 	}
 	if h.deps.Runtime == nil {
 		return failure("INTERNAL"), nil
+	}
+	if request.AbandonPending {
+		abandoner, ok := h.deps.Runtime.(PendingAbandoner)
+		if !ok || request.PreauthKey == "" {
+			return failure("INVALID_ARGUMENT"), nil
+		}
+		if err := abandoner.AbandonPending(ctx); err != nil || ctx.Err() != nil {
+			return operationFailure(ctx, err), nil
+		}
 	}
 	if err := h.deps.Runtime.Up(ctx, request.ControllerURL, request.NetworkID, request.PreauthKey); err != nil || ctx.Err() != nil {
 		return operationFailure(ctx, err), nil

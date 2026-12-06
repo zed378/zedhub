@@ -11,8 +11,10 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/enrollflow"
+	"github.com/zed378/zedhub/internal/agent/filter"
 	"github.com/zed378/zedhub/internal/agent/install"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
+	"github.com/zed378/zedhub/internal/agent/wg"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -57,6 +59,9 @@ func (e *EventLogger) emit(event string, err error, attrs ...any) {
 		level, outcome = slog.LevelError, "failure"
 	}
 	attrs = append(attrs, "event", event, "outcome", outcome, "reason", eventErrorClass(err))
+	if err != nil || event == "apply" {
+		attrs = append(attrs, "detail", eventErrorDetail(err))
+	}
 	e.logger.Log(context.Background(), level, "agent event", attrs...)
 }
 
@@ -117,6 +122,43 @@ func (e *EventLogger) Gate(s install.Status, reason string) {
 		return
 	}
 	e.logger.Info("agent event", "event", "gate", "state", state, "reason", reason)
+}
+
+// eventErrorDetail preserves the existing reason while classifying wrapped
+// dependency causes without reading their possibly sensitive text (P1-10, AB-21).
+func eventErrorDetail(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context_canceled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, filter.ErrTransactionUnknownOutcome) {
+			return "nft_timeout"
+		}
+		return "context_deadline"
+	}
+	for _, c := range []struct {
+		err  error
+		name string
+	}{
+		{filter.ErrTransactionUnknownOutcome, "nft_outcome_unknown"},
+		{filter.ErrTransactionFailed, "nft_command_failed"},
+		{filter.ErrReadbackMismatch, "nft_readback"},
+		{filter.ErrUnsupportedNFTVersion, "nft_version"},
+		{filter.ErrNFTVersionProbeFailed, "nft_version_probe"},
+		{wg.ErrOutcomeUnknown, "wg_outcome_unknown"},
+		{wg.ErrVerificationMismatch, "wg_verification"},
+		{wg.ErrIsolationFailed, "wg_isolation"},
+		{install.ErrFilterIsolationFailed, "isolation_failed"},
+		{install.ErrFilterUnavailable, "filter_unavailable"},
+	} {
+		if errors.Is(err, c.err) {
+			return c.name
+		}
+	}
+	return "other"
 }
 
 func eventErrorClass(err error) string {

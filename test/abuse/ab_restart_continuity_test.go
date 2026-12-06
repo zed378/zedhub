@@ -108,8 +108,10 @@ func TestAB10_AB12_AB13_Netmap_ControllerRestartContinuity(t *testing.T) {
 	nodeB := enrollNetmapTestNode(t, repo, h, networkID, "restart-b", 3)
 	pki := newSyntheticPKI(t, "controller.test")
 
-	const firstEpoch, restartedEpoch = 201, 202
-	client1, stopController1 := startRestartController(t, repo, h.clock, pki, firstEpoch)
+	// ADR-114: the controller start base is the high 32 bits; the first subscription is 1.
+	const firstBase, restartedBase = 201, 202
+	const firstEpoch, restartedEpoch = firstBase<<32 | 1, restartedBase<<32 | 1
+	client1, stopController1 := startRestartController(t, repo, h.clock, pki, firstBase)
 	streamCtx1, cancelStream1 := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelStream1()
 	stream1 := startNetmapStream(t, client1, networkID, nodeA, streamCtx1)
@@ -141,7 +143,7 @@ func TestAB10_AB12_AB13_Netmap_ControllerRestartContinuity(t *testing.T) {
 		t.Fatal("installed view did not remain usable within its offline lease")
 	}
 
-	client2, stopController2 := startRestartController(t, repo, h.clock, pki, restartedEpoch)
+	client2, stopController2 := startRestartController(t, repo, h.clock, pki, restartedBase)
 	streamCtx2, cancelStream2 := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancelStream2()
 	stream2 := startNetmapStream(t, client2, networkID, nodeA, streamCtx2)

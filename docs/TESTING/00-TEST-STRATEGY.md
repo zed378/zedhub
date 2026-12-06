@@ -84,6 +84,48 @@ semantics; a cross-compiled binary alone is not platform acceptance.
 
 ## Evidence and failure handling
 
+### Phase 1 evidence boundaries (ADR-114 through ADR-119)
+
+Phase 1 tests the userspace WireGuard backend (`wireguard-go`) only
+(ADR-118). Kernel WireGuard and automatic backend detection require a later
+ADR; existing kernel manager code is not a shipped daemon backend.
+
+S7 lease expiry, key-expiry cutoff and backward-clock behavior are verified
+in process with injected clocks in receiver, runtime and installer tests and
+the abuse suite (ADR-115, AB-13, ADR-045). S7 remains `pending` in the overlay
+lab: the shared VM clock must not change, and no clock hook is added to the
+agent binary. P1-14 must name the exact in-process evidence; this is not an
+S7 lab pass. A strict runner that rejects pending scenarios must still report
+failure while S7 is pending.
+
+Controller restart and resubscription tests must verify the ADR-114 round 31
+epoch contract: increment/read the durable base once per `serve` start, fail
+closed if that fails, and send `history_epoch = (base << 32) + n`, where the
+per-subscription low-32-bit counter starts at 1. Epochs must be nonzero and
+strictly increase across subscriptions and restarts. Verify that the agent
+accepts the post-restart snapshot, rejects an older epoch, and keeps its gate
+open during controller loss while the installed lease remains valid. These
+are required assertions, not results of this documentation update. Restoring
+a backup with a lower counter can leave agents refusing the controller until
+the counter is raised beyond their installed history; startup alone does not
+prove that a restored counter is high enough.
+
+P1 CLI checks use canonical node IDs or overlay addresses of visible peers
+for `ping` (ADR-116). Names and invalid selectors receive a fixed refusal,
+without echoing the selector or performing a name lookup. Planned
+`up --abandon-pending` coverage (ADR-117) must prove idle, unenrolled-only
+removal, a fresh client operation ID, unchanged protected key input and socket
+access, replay rejection and secret-free output (AB-01, AB-20, AB-21).
+
+The first real Cloudflare Tunnel experiment is the ADR-119 exception: test
+origin `127.0.0.1:9999`, TLS 1.3 with an operator private CA verified by
+cloudflared through `caPool` and `originServerName`, without origin mTLS or
+`noTLSVerify`. `cloudflare-overwrites-ip` is refused and `CF-Connecting-IP`
+is not trusted. Enrollment through a parameterized hostname, a long-lived
+stream and controller restart must have recorded results before any tunnel
+claim. Such results prove stream behavior only; they do not establish
+ADR-084 compliance or close SG-17. No experiment result is recorded here.
+
 Every report records source revision, command, toolchain, host/kernel,
 topology, test identities, seed where relevant, outcomes and skips. Link
 results to task IDs, AB-nn and AC-nn as applicable. Preserve a minimal

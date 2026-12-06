@@ -42,6 +42,46 @@ Allowlisted `reason` categories (`eventErrorClass`): `none`, `canceled`, `deadli
 
 The existing control-attempt line emitted by `attemptLogger` shares the same writer and prints `zedhubd: control attempt ended: <reason>` using the same allowlisted `eventErrorClass` category instead of raw error strings.
 
+### Controller events (`zedhub-controller`)
+
+*Status:* A portable sink and challenge-handler decorator exist in
+`internal/controller/serve/events.go` (R30/U179). That unit reports focused
+Windows tests and Linux-targeted static/build checks, with lint timing out;
+it explicitly reports production transport/challenge/netmap observer wiring
+as missing. This section documents the sink contract, not observed live
+controller output. Later integration and Linux log evidence must be recorded
+separately; the Round 31 epoch startup work alone does not establish logging.
+
+The sink writes mutex-serialized complete `slog` text lines to an
+operator-owned writer; a nil writer disables output. Each line carries
+`time`, `level`, `msg="controller event"`, `component=zedhub-controller`,
+`event`, `outcome` (`success` or `failure`) and `reason`. INFO reports success;
+ERROR reports failure. No request body, raw error text, credentials, private
+keys, signatures, session/node/network identifiers, addresses, endpoints or
+configuration paths are included (AB-21).
+
+| `event` | Meaning and fixed categories |
+|---|---|
+| `start` | Startup completion/failure supplied by the process owner. |
+| `listen` | Listener bind result, without an address or path. |
+| `auth_rejected`, `challenge_rejected` | Enforcing-layer `Rejection` accepts exact reasons `rate`, `capacity`, `identity`, `proof`; unknown phases/reasons map to `unknown`. The challenge decorator reports only the available error class and preserves the underlying handler result. |
+| `stream_open` | An actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
+| `stream_close` | One admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
+| `netmap_publish` | Actual enqueue/send outcome; subscription completion must not be labelled publication. |
+
+Error classification permits `none`, `canceled`, `deadline`, `eof`,
+`resource_exhausted`, `queue_overflow`, `unauthenticated`, `permission_denied`,
+`invalid_argument`, `failed_precondition`, `unavailable`, `aborted`, and
+`failure` for unmapped errors. ResourceExhausted does not distinguish rate
+from capacity; Unauthenticated does not distinguish identity from proof.
+Only the enforcing layer can supply those finer categories; never infer
+them from error strings. Production hooks must preserve this boundary and
+avoid duplicate decorator/branch rejection lines.
+
+These events are separate from transactional administrative audit records.
+PG-29 still governs operational destination, rotation, disk pressure and
+clock policy; this section selects none of them.
+
 ## Audit records
 
 The controller records administrative state changes in its audit store. Each record identifies the actor, action, target, time, and outcome, and is committed in the same transaction as the change. Audit records must not include secrets or private keys.

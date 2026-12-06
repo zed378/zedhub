@@ -15,22 +15,25 @@
 #   [240:248] committed history_epoch (uint64 BE)
 #   [248:256] committed seq (uint64 BE)
 s6_read_install_state_meta() {
-  local state_file=$1 hdr meta
-  [[ -f "$state_file" ]] || lab_die "S6: missing install.state: $state_file"
-  hdr=$(od -An -tx1 -j 0 -N 12 "$state_file" | tr -d ' \n')
-  [[ ${#hdr} -eq 24 ]] || lab_die "S6: truncated install.state header in $state_file"
-  [[ "${hdr:0:16}" == "5a484e4d41500000" ]] || lab_die "S6: unexpected install.state magic in $state_file"
-  [[ "${hdr:16:4}" == "0002" ]] || lab_die "S6: unexpected install.state version (${hdr:16:4}) in $state_file"
-  meta=$(od -An -tx1 -j 232 -N 24 "$state_file" | tr -d ' \n')
-  [[ ${#meta} -eq 48 ]] || lab_die "S6: truncated install.state committed metadata in $state_file"
+  local state_file=$1 raw hdr meta
+  [[ -f "$state_file" ]] || { lab_die "S6: missing install.state: $state_file"; return 1; }
+  # ADR-089 atomically replaces this file. Read once so header and metadata
+  # cannot come from different installations across two opens.
+  raw=$(od -An -v -tx1 -N 256 "$state_file" | tr -d ' \n') || return 1
+  hdr=${raw:0:24}
+  [[ ${#hdr} -eq 24 ]] || { lab_die "S6: truncated install.state header in $state_file"; return 1; }
+  [[ "${hdr:0:16}" == "5a484e4d41500000" ]] || { lab_die "S6: unexpected install.state magic in $state_file"; return 1; }
+  [[ "${hdr:16:4}" == "0002" ]] || { lab_die "S6: unexpected install.state version (${hdr:16:4}) in $state_file"; return 1; }
+  meta=${raw:464:48}
+  [[ ${#meta} -eq 48 ]] || { lab_die "S6: truncated install.state committed metadata in $state_file"; return 1; }
   printf '%s %s %s %s %s\n' "${hdr:20:2}" "${hdr:22:2}" "${meta:0:16}" "${meta:16:16}" "${meta:32:16}"
 }
 
 s6_wait_for_committed_epoch() {
   local state_file=$1 forbidden_epoch=$2 label=$3 attempt line pending has_committed rev epoch seq
   for ((attempt=0; attempt<75; attempt++)); do
-    line=$(s6_read_install_state_meta "$state_file")
-    read -r pending has_committed rev epoch seq <<<"$line"
+    line=$(s6_read_install_state_meta "$state_file") || return 1
+    IFS=' ' read -r pending has_committed rev epoch seq <<<"$line"
     if [[ "$pending" == "00" && "$has_committed" == "01" && "$epoch" != "0000000000000000" ]]; then
       if [[ -z "$forbidden_epoch" || "$epoch" != "$forbidden_epoch" ]]; then
         printf '%s %s %s\n' "$rev" "$epoch" "$seq"
@@ -45,10 +48,11 @@ s6_wait_for_committed_epoch() {
 s6_wait_for_status_needles() {
   local ns=$1 sock_path=$2 out_file=$3 max_attempts=$4 label=$5
   shift 5
-  local attempt rc status_json needle ok
-  for ((attempt=0; attempt<max_attempts; attempt++)); do
+  local attempt rc status_json needle ok deadline=$((SECONDS + max_attempts / 5))
+  for ((attempt=0; attempt<max_attempts && SECONDS<deadline; attempt++)); do
+    assert_daemon_alive "$ns" "$label"
     set +e
-    status_json=$(lab_ns_exec "$ns" "$BIN_DIR/zedhub" status --socket "$sock_path" --json 2>&1)
+    status_json=$(lab_ns_exec "$ns" "$BIN_DIR/zedhub" status --socket "$sock_path" --timeout 2s --json 2>&1)
     rc=$?
     set -e
     printf '%s\n' "$status_json" > "$out_file"
@@ -85,7 +89,7 @@ s6_ping_worker() {
     phase=$(cat "$phase_file" 2>/dev/null || printf 'unknown\n')
     set +e
     out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" \
-      --ipv4 --count 1 --probe-timeout 500ms --json "$NODE_B_ID" 2>&1)
+      --timeout 2s --ipv4 --count 1 --probe-timeout 500ms --json "$NODE_B_ID" 2>&1)
     rc=$?
     set -e
     tx=0
@@ -113,8 +117,10 @@ s6_wait_for_phase_probes() {
   local log_file=$1 phase=$2 min_ok=$3 max_attempts=$4 label=$5
   local attempt ok_count
   for ((attempt=0; attempt<max_attempts; attempt++)); do
-    ok_count=$(awk -v p="phase=$phase" -v rc0="rc=0" -v rx1="received=1" \
-      'index($0, p) && index($0, rc0) && index($0, rx1) {c++} END {print c+0}' \
+    assert_daemon_alive "$MEMBER_A_NS" "$label"
+    assert_daemon_alive "$REACHABLE_B_NS" "$label"
+    ok_count=$(awk -v p="phase=$phase" \
+      '$2 == p && $3 == "rc=0" && $4 == "transmitted=1" && $5 == "received=1" {c++} END {print c+0}' \
       "$log_file" 2>/dev/null || printf '0\n')
     if (( ok_count >= min_ok )); then
       return 0
@@ -144,13 +150,13 @@ s6_assert_log_slice() {
   grep -Fq 'state=backoff' <<<"$slice" || lab_die "S6 $label: missing state=backoff event across controller restart"
   grep -Fq 'state=authenticating' <<<"$slice" || lab_die "S6 $label: missing state=authenticating event on reconnect"
   grep -Fq 'state=connected' <<<"$slice" || lab_die "S6 $label: missing state=connected event after reconnect"
-  grep -Fq 'event=apply' <<<"$slice" || lab_die "S6 $label: missing event=apply after reconnect"
-  grep -Fq 'outcome=success' <<<"$slice" || lab_die "S6 $label: missing outcome=success on apply"
+  grep -Eq 'event=apply outcome=success([[:space:]]|$)' <<<"$slice" || lab_die "S6 $label: missing successful apply after reconnect"
   if grep -Eq 'reason=(conflicting_duplicate|policy_integrity|sequence|lease_expired|isolation_failed)' <<<"$slice"; then
     lab_die "S6 $label: unexpected integrity or expiry error during controller restart (see $OUTPUT_DIR/s6-events-${label}.log)"
   fi
-  if grep -Fq 'event=gate' <<<"$slice" && grep -Fq 'state=closed' <<<"$slice"; then
-    lab_die "S6 $label: unexpected gate closed event during short controller restart (ADR-045)"
+  # ADR-029 permits the installation barrier; errors/unknown containment do not.
+  if grep -Eq 'event=apply outcome=failure|event=gate state=unknown|event=gate state=closed reason=(apply_failed|integrity|lease_expired|lease_check_failed|down)' <<<"$slice"; then
+    lab_die "S6 $label: failed apply or unexpected gate closure during controller restart"
   fi
 }
 
@@ -179,10 +185,12 @@ run_s6_controller_restart() {
 
   meta_a_before=$(s6_wait_for_committed_epoch "$state_a" "" "S6 A pre-restart install.state")
   meta_b_before=$(s6_wait_for_committed_epoch "$state_b" "" "S6 B pre-restart install.state")
-  read -r rev_a_before epoch_a_before seq_a_before <<<"$meta_a_before"
-  read -r rev_b_before epoch_b_before seq_b_before <<<"$meta_b_before"
-  [[ "$epoch_a_before" == "$epoch_b_before" ]] || \
-    lab_die "S6 pre-restart history_epoch mismatch between A ($epoch_a_before) and B ($epoch_b_before)"
+  IFS=' ' read -r rev_a_before epoch_a_before seq_a_before <<<"$meta_a_before"
+  IFS=' ' read -r rev_b_before epoch_b_before seq_b_before <<<"$meta_b_before"
+  # ADR-114: only the high 32-bit serve base is shared by subscribers.
+  [[ "${epoch_a_before:0:8}" == "${epoch_b_before:0:8}" && "$epoch_a_before" != "$epoch_b_before" &&
+     "${epoch_a_before:0:8}" != "00000000" && "${epoch_a_before:8:8}" != "00000000" && "${epoch_b_before:8:8}" != "00000000" ]] || \
+    lab_die "S6 pre-restart epochs do not have one nonzero base and distinct nonzero subscription counters"
 
   {
     echo "pre_a_rev=$rev_a_before pre_a_epoch=$epoch_a_before pre_a_seq=$seq_a_before"
@@ -233,25 +241,25 @@ run_s6_controller_restart() {
 
   meta_a_after=$(s6_wait_for_committed_epoch "$state_a" "$epoch_a_before" "S6 A post-restart install.state")
   meta_b_after=$(s6_wait_for_committed_epoch "$state_b" "$epoch_b_before" "S6 B post-restart install.state")
-  read -r rev_a_after epoch_a_after seq_a_after <<<"$meta_a_after"
-  read -r rev_b_after epoch_b_after seq_b_after <<<"$meta_b_after"
+  IFS=' ' read -r rev_a_after epoch_a_after seq_a_after <<<"$meta_a_after"
+  IFS=' ' read -r rev_b_after epoch_b_after seq_b_after <<<"$meta_b_after"
 
   {
     echo "post_a_rev=$rev_a_after post_a_epoch=$epoch_a_after post_a_seq=$seq_a_after"
     echo "post_b_rev=$rev_b_after post_b_epoch=$epoch_b_after post_b_seq=$seq_b_after"
   } > "$OUTPUT_DIR/s6-state-after.txt"
 
-  [[ "$epoch_a_after" != "$epoch_a_before" ]] || \
-    lab_die "S6 Node A history_epoch did not change across controller restart ($epoch_a_before)"
-  [[ "$epoch_b_after" != "$epoch_b_before" ]] || \
-    lab_die "S6 Node B history_epoch did not change across controller restart ($epoch_b_before)"
-  [[ "$epoch_a_after" == "$epoch_b_after" ]] || \
-    lab_die "S6 post-restart history_epoch mismatch between A ($epoch_a_after) and B ($epoch_b_after)"
+  [[ "${epoch_a_after:0:8}" > "${epoch_a_before:0:8}" && "${epoch_b_after:0:8}" > "${epoch_b_before:0:8}" ]] || \
+    lab_die "S6 durable serve base did not increase across controller restart"
+  [[ "${epoch_a_after:0:8}" == "${epoch_b_after:0:8}" && "$epoch_a_after" != "$epoch_b_after" &&
+     "${epoch_a_after:8:8}" != "00000000" && "${epoch_b_after:8:8}" != "00000000" ]] || \
+    lab_die "S6 post-restart epochs do not have one base and distinct nonzero subscription counters"
   [[ "$seq_a_after" == "0000000000000001" && "$seq_b_after" == "0000000000000001" ]] || \
     lab_die "S6 fresh snapshot after controller restart did not reset seq to 1 (A=$seq_a_after B=$seq_b_after)"
   [[ "$rev_a_after" == "$rev_a_before" && "$rev_b_after" == "$rev_b_before" ]] || \
     lab_die "S6 policy_revision changed unexpectedly across restart (A: $rev_a_before->$rev_a_after B: $rev_b_before->$rev_b_after)"
 
+  s6_wait_for_phase_probes "$ping_log" "reconnecting" 1 75 "S6 reconnecting ping"
   s6_set_ping_phase "$ping_phase" "post_restart"
   s6_wait_for_phase_probes "$ping_log" "post_restart" 4 75 "S6 post_restart ping"
   s6_stop_ping_worker s6_ping_pid "$ping_stop"
@@ -278,11 +286,9 @@ run_s6_controller_restart() {
     lab_die "S6 pre_restart ping loss observed ($pre_ok/$pre_total)"
   (( down_total >= 3 && down_ok == down_total )) || \
     lab_die "S6 controller_down ping loss observed during offline lease ($down_ok/$down_total, AC-07)"
-  # During reconnect, both A and B execute a 5-step ADR-029 deny barrier that
-  # briefly closes gate_open and flushes live4/live6; at most 4 in-flight 1-probe
-  # cycles across the two barriers may be lost, while post_restart must recover to 0 loss.
-  (( reconn_lost <= 4 )) || \
-    lab_die "S6 reconnecting ping lost $reconn_lost probes (exceeded 4-probe barrier transition budget)"
+  # P1-13 section 05 requires uninterrupted traffic; no loss budget is decided.
+  (( reconn_lost == 0 )) || \
+    lab_die "S6 reconnecting ping lost $reconn_lost probes (P1-13 uninterrupted traffic assertion)"
   (( post_total >= 4 && post_ok == post_total )) || \
     lab_die "S6 post_restart ping loss observed ($post_ok/$post_total)"
 

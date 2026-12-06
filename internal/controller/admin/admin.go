@@ -790,7 +790,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 
 	adm := transport.NewAdmissionController(nil)
 	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
-	hub, err := netmap.NewHub(netmap.HubConfig{
+	hub, err := serve.NewNetmapHub(ctx, netmap.HubConfig{
 		Repo:     s,
 		Registry: reg,
 		Now:      opts.Now,

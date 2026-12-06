@@ -46,6 +46,10 @@ func ParseControllerURL(raw string) (*ControllerEndpoint, error) {
 		}
 	}
 
+	// url.Parse drops an empty "#" and "?" silently; refuse them in the raw text.
+	if strings.ContainsAny(raw, "#?") {
+		return nil, fmt.Errorf("%w: query and fragment prohibited", ErrInvalidControllerURL)
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse error", ErrInvalidControllerURL)

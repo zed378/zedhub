@@ -159,3 +159,10 @@ Evidence: [P0-01](records/2026-12-02-P0-01-repository-skeletons.md), [P0-02](rec
 - No implementation, test run, deployment, or measurement.
 
 Evidence: [baseline change record](records/2026-12-02-DOC-baseline-specification.md).
+
+## 2026-12-07 — Rounds 30 to 33
+
+- History epoch counter (ADR-114), `up --controller` (ADR-113), `up --abandon-pending` (ADR-117), ping selector (ADR-116), teardown containment, tunnel test tooling. ADR-112 to ADR-119.
+- Local gates green on the lab VM; overlay lab S4 to S8 and the real tunnel test not yet established.
+
+Evidence: [round 30 to 33 record](records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md).

@@ -117,6 +117,8 @@ func TestADR099PingRequestFamilyDefaultsAndValidates(t *testing.T) {
 }
 
 func FuzzLocalSocketDecode(f *testing.F) {
+	f.Add([]byte(`{"version":1,"method":"up","payload":{"abandon_pending":true}}`))
+	f.Add([]byte(`{"version":1,"method":"up","payload":{"abandon_pending":"true"}}`))
 	f.Add([]byte(`{"version":1,"method":"up","payload":{"network":"11111111-2222-4333-8444-555555555555"}}`))
 	f.Add([]byte(`{"version":1,"method":"up","payload":{"network":"INVALID","preauth_key":"SYNTHETIC_SECRET_test"}}`))
 	f.Add([]byte(`{"version":1,"method":"status","payload":{}}`))

@@ -37,5 +37,6 @@ func (s *Store) NextHistoryEpoch(ctx context.Context) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
+	// #nosec G115 -- value is positive and below MaxInt64, checked in the transaction above.
 	return uint64(value), nil
 }

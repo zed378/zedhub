@@ -176,7 +176,13 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 			if lifetime.Err() != nil {
 				return lifecycle.Peer{}, false, nil
 			}
-			return lifecycle.Peer{NodeID: p.NodeID, Addresses: slices.Clone(p.Addresses), Active: true, MayInitiateEcho: p.MayInitiateEcho}, true, nil
+			addresses := slices.Clone(p.Addresses)
+			if addrErr == nil {
+				// ADR-116: an explicit overlay address must not let the
+				// lifecycle family selection redirect the probe to another IP.
+				addresses = []netip.Addr{addr}
+			}
+			return lifecycle.Peer{NodeID: p.NodeID, Addresses: addresses, Active: true, MayInitiateEcho: p.MayInitiateEcho}, true, nil
 		}
 	}
 	return lifecycle.Peer{}, false, nil

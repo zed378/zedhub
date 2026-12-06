@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -21,22 +22,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// U180 / ADR-114: use the durable repository as soon as U175 provides its API.
-// The temporary counter covers hub/receiver behavior only, never durability.
-type epochRestartSource interface {
-	NextHistoryEpoch(context.Context) (uint64, error)
-}
-
-type epochRestartCounter struct{ epoch uint64 }
-
-func (c *epochRestartCounter) NextHistoryEpoch(ctx context.Context) (uint64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	c.epoch++
-	return c.epoch, nil
-}
-
 // AB-10/12/13: a new hub must reset stream sequence without resetting policy
 // authority, accepting old-epoch replay, or making control loss close a valid
 // gate. SQLite, TLS/auth, hub, receiver, production view adapter and installer
@@ -44,7 +29,7 @@ func (c *epochRestartCounter) NextHistoryEpoch(ctx context.Context) (uint64, err
 // a controller executable restart or evidence of WireGuard packet continuity.
 func TestAB10_AB12_AB13_Netmap_ControllerEpochRestart(t *testing.T) {
 	t.Run("one_subscriber", func(t *testing.T) { testControllerEpochRestart(t, 1) })
-	t.Run("two_subscribers_same_serve_epoch", func(t *testing.T) { testControllerEpochRestart(t, 2) })
+	t.Run("two_subscribers_same_serve_base", func(t *testing.T) { testControllerEpochRestart(t, 2) })
 }
 
 func testControllerEpochRestart(t *testing.T, subscriberCount int) {
@@ -53,16 +38,9 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 	h.clock.Advance(time.Since(h.clock.Now()))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	var epochs epochRestartSource
-	if durable, ok := any(h.repo).(epochRestartSource); ok {
-		epochs = durable
-	} else {
-		t.Log("U175 NextHistoryEpoch unavailable: test-local counter; durability not covered")
-		epochs = &epochRestartCounter{}
-	}
 	start := func() (*controllernetmap.Hub, *transport.Server, controlv1.ControlServiceClient, uint64) {
 		t.Helper()
-		epoch, err := epochs.NextHistoryEpoch(ctx)
+		epoch, err := h.repo.NextHistoryEpoch(ctx)
 		if err != nil || epoch == 0 {
 			t.Fatalf("allocate nonzero history epoch: epoch=%d err=%v", epoch, err)
 		}
@@ -107,7 +85,11 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 			t.Fatal(err)
 		}
 	}
+	// ADR-029: enrollment and the A->B grant determine visibility, independent
+	// of subscription count. In the one-subscriber case B never subscribes;
+	// A still learns B and is the only member allowed to initiate echo.
 	active := members[:subscriberCount]
+	var lastEpoch uint64
 	for i := range active {
 		m := &active[i]
 		pub := m.identity.PublicKeys()
@@ -144,10 +126,13 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 		})
 		m.stream = recoverySubscribe(t, ctx, client, m.identity, h.netA.NetworkID, m.node)
 		m.initial = receiveDeltaReconnectEnvelope(t, m.stream)
-		if m.initial.GetHistoryEpoch() != firstEpoch || m.initial.GetSeq() != 1 || len(m.initial.GetSnapshot().GetPeers()) != 0 {
-			t.Fatalf("member %d: first epoch=%d want=%d seq=%d peers=%d; ADR-114 requires one epoch per serve start", i,
-				m.initial.GetHistoryEpoch(), firstEpoch, m.initial.GetSeq(), len(m.initial.GetSnapshot().GetPeers()))
+		wantEpoch := firstEpoch<<32 | uint64(i+1)
+		if m.initial.GetSnapshot() == nil || m.initial.GetHistoryEpoch() != wantEpoch ||
+			m.initial.GetHistoryEpoch() <= lastEpoch || m.initial.GetSeq() != 1 || len(m.initial.GetSnapshot().GetPeers()) != 0 {
+			t.Fatalf("member %d: first epoch=%d want=%d seq=%d peers=%d; ADR-114 requires a subscription counter within the serve base", i,
+				m.initial.GetHistoryEpoch(), wantEpoch, m.initial.GetSeq(), len(m.initial.GetSnapshot().GetPeers()))
 		}
+		lastEpoch = m.initial.GetHistoryEpoch()
 		if err := m.wiring.Receiver.HandleNetmap(ctx, m.initial); err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +144,7 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 	for i := range active {
 		m := &active[i]
 		m.before = receiveDeltaReconnectEnvelope(t, m.stream)
-		if m.before.GetDelta() == nil || m.before.GetHistoryEpoch() != firstEpoch || m.before.GetSeq() != 2 ||
+		if m.before.GetDelta() == nil || m.before.GetHistoryEpoch() != m.initial.GetHistoryEpoch() || m.before.GetSeq() != 2 ||
 			m.before.GetPolicyRevision() <= m.initial.GetPolicyRevision() {
 			t.Fatalf("member %d: missing higher-revision delta before restart", i)
 		}
@@ -168,6 +153,9 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 		}
 		assertDeltaReconnectView(t, i, m.wiring, m.filter, members[1-i].node.String(), m.before)
 	}
+	// Same-server resubscription needs the previous stream closed first (one
+	// active stream per node, ADR-046); hub-level epoch uniqueness per
+	// subscription is covered in internal/controller/netmap.
 	stopServer := func(s *transport.Server) {
 		t.Helper()
 		stopCtx, stop := context.WithTimeout(ctx, 2*time.Second)
@@ -194,10 +182,12 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 		m := &active[i]
 		m.stream = recoverySubscribe(t, ctx, client, m.identity, h.netA.NetworkID, m.node)
 		m.fresh = receiveDeltaReconnectEnvelope(t, m.stream)
-		if m.fresh.GetSnapshot() == nil || m.fresh.GetHistoryEpoch() != secondEpoch ||
+		wantEpoch := secondEpoch<<32 | uint64(i+1)
+		if m.fresh.GetSnapshot() == nil || m.fresh.GetHistoryEpoch() != wantEpoch || m.fresh.GetHistoryEpoch() <= lastEpoch ||
 			m.fresh.GetSeq() != 1 || m.fresh.GetBaseSeq() != 0 || m.fresh.GetPolicyRevision() != m.before.GetPolicyRevision() {
 			t.Fatalf("member %d: restart did not preserve revision and reset stream sequence", i)
 		}
+		lastEpoch = m.fresh.GetHistoryEpoch()
 		if err := m.wiring.Receiver.HandleNetmap(ctx, m.fresh); err != nil {
 			t.Fatalf("member %d: higher-epoch fresh snapshot rejected: %v", i, err)
 		}
@@ -207,9 +197,12 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 		}
 		// AB-10: use a current valid snapshot so the lower epoch is the only
 		// replay defect; a higher revision must not legitimize that epoch.
+		// AB-12: rejection invalidates the local peer directory until a fresh
+		// snapshot, while preserving the installed generation and leased gate.
+		installedBeforeReplay := m.wiring.Installer.Status()
 		for _, higherRevision := range []bool{false, true} {
 			replay := proto.Clone(m.fresh).(*controlv1.NetmapEnvelope)
-			replay.HistoryEpoch = firstEpoch
+			replay.HistoryEpoch = m.initial.GetHistoryEpoch()
 			if higherRevision {
 				replay.PolicyRevision++
 			}
@@ -220,11 +213,23 @@ func testControllerEpochRestart(t *testing.T, subscriberCount int) {
 			if got := m.wiring.Receiver.Status(); got != before {
 				t.Fatalf("member %d: rejected replay changed installed synchronization state", i)
 			}
+			if len(m.wiring.Receiver.AuthorizedPeers()) != 0 {
+				t.Fatalf("member %d: rejected epoch replay left the peer directory visible", i)
+			}
+			if got := m.wiring.Installer.Status(); !reflect.DeepEqual(got, installedBeforeReplay) || !m.filter.isOpen() {
+				t.Fatalf("member %d: rejected epoch replay changed the installed generation or gate", i)
+			}
 		}
+		beforeDeltaReplay := m.wiring.Receiver.Status()
 		if err := m.wiring.Receiver.HandleNetmap(ctx, m.before); !errors.Is(err, agentnetmap.ErrSequenceDivergence) {
 			t.Fatalf("member %d: pre-restart delta replay accepted: %v", i, err)
 		}
-		assertDeltaReconnectView(t, i, m.wiring, m.filter, members[1-i].node.String(), m.fresh)
+		if got := m.wiring.Receiver.Status(); got != beforeDeltaReplay || len(m.wiring.Receiver.AuthorizedPeers()) != 0 {
+			t.Fatalf("member %d: rejected delta replay changed synchronization state or disclosed peers", i)
+		}
+		if got := m.wiring.Installer.Status(); !reflect.DeepEqual(got, installedBeforeReplay) || !m.filter.isOpen() {
+			t.Fatalf("member %d: rejected delta replay changed the installed generation or gate", i)
+		}
 	}
 	stopServer(server)
 	for i := range active {

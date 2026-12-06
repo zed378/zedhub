@@ -50,9 +50,10 @@ type Response struct {
 }
 
 type UpRequest struct {
-	ControllerURL string `json:"controller_url,omitempty"`
-	NetworkID     string `json:"network,omitempty"`
-	PreauthKey    string `json:"preauth_key,omitempty"`
+	ControllerURL  string `json:"controller_url,omitempty"`
+	NetworkID      string `json:"network,omitempty"`
+	PreauthKey     string `json:"preauth_key,omitempty"`
+	AbandonPending bool   `json:"abandon_pending,omitempty"`
 }
 
 type DownRequest struct{}

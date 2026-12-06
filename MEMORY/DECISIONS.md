@@ -2115,6 +2115,8 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 
 **Alternatives considered**: Unix nanoseconds at start (breaks when the server clock moves back) and letting the agent accept any different epoch (weakens AB-10).
 
+**Refinement (coordinator, round 31, owner may revert)**: A resubscribe restarts `seq` at 1 and the agent refuses an older `seq` inside one epoch, so each subscription needs its own epoch. The counter value read once at start is therefore the high 32 bits of every `history_epoch` (`base << 32`) and the hub adds a per-subscription counter in the low 32 bits. Epochs still increase strictly across restarts and subscriptions and the agent rule is unchanged.
+
 **Consequences**: A small migration and a data model entry are needed. Restoring an old database backup can lower the counter, so the backup runbook must say to start the controller once before agents reconnect, or the restore must raise the counter (note for the DevOps documents). Agents that already installed a higher epoch refuse the restored controller until it is raised.
 
 ## ADR-115 — Lab scenario S7 is covered in process, not on the shared lab VM

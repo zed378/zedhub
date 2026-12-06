@@ -172,6 +172,59 @@ unmodelled conditions.
 
 ## Phase 1 overlay lab (`test/lab/overlay/`)
 
+### Round 31 scope and evidence limits
+
+The historical Round 29 status below is retained as failure context. The
+Round 31 brief reports an epoch-restart regression still requiring repair;
+this documentation update records no new lab or tunnel results.
+
+Phase 1 uses userspace `wireguard-go` only (ADR-118). There is no kernel
+backend or automatic detection in the P1 daemon contract. Ping selectors are
+canonical node IDs or overlay addresses of visible peers (ADR-116); names
+receive a fixed refusal without echo or lookup. `up --abandon-pending` is
+planned under ADR-117, with separate CLI/agent implementation and abuse
+evidence required.
+
+**S7 is in process only (ADR-115).** The shared VM clock must not change and
+the agent binary gets no clock hook. Injected clocks in receiver, runtime,
+installer and abuse tests cover lease expiry, key cutoff and backward-clock
+restart (ADR-045/AB-13). Overlay `result.txt` retains S7 as `pending` with this
+reason, and strict mode still fails while it is pending. P1-14 must name
+the in-process tests and their results; it cannot claim an S7 lab pass.
+
+For S6, ADR-114's round 31 refinement requires one durable counter
+increment/read at each `serve` start; failure prevents serving. The hub emits
+`history_epoch = (base << 32) + n`, with `n` a low-32-bit subscription counter
+starting at 1. Verify nonzero strictly increasing epochs across subscriptions
+and restarts, post-restart snapshot acceptance, older-epoch refusal and gate
+continuity during controller loss within the installed lease. A backup that
+lowers the base may be refused by agents until the counter exceeds their
+installed history; a single startup does not necessarily repair this.
+
+### First real tunnel stream experiment (ADR-119; no result claimed)
+
+The separate tooling under `test/lab/tunnel/` is intended to start the test
+controller only on `127.0.0.1:9999`, using TLS 1.3 and operator-provided
+private-CA certificate files (`controller.pem`, `controller.key`, for
+`controller.zhlab.test`). cloudflared must verify the origin with `caPool`
+and `originServerName`; do not use `noTLSVerify`. This initial experiment
+omits origin mTLS and refuses `cloudflare-overwrites-ip`, so
+`CF-Connecting-IP` is not trusted. It does not relax the shared-VM network
+mutation rules or authorize exposing the origin listener.
+
+The tunnel hostname and certificate directory are parameters; the scripts
+use no Cloudflare token because cloudflared already runs on the VM. Build
+the agent CA bundle from only the required public CA chain for the tunnel
+hostname, never the whole system store, and enforce ADR-102's 64 KiB maximum
+and root-owned, non-group/other-writable file checks. After P1-15 acceptance,
+enroll via `zedhub up --controller <hostname>` with protected key input,
+observe a long-lived stream, and restart the controller. Retain sanitized
+commands, revision, durations, reconnect/epoch outcomes and failures. Dry run
+does not demonstrate a live stream. Even a successful run establishes stream
+behavior only, not ADR-084 origin authentication or production deployment
+acceptance; SG-17 remains open pending verified client-certificate support
+or a replacement ADR.
+
 **Status as of Round 29:** Partial P1-13 overlay harness under active development; **no post-fix end-to-end `S1`–`S8` overlay pass has been recorded yet** (Hard rule 19). In Round 28, `negative-test.sh` (5 checks) and `ZHLAB_PREFLIGHT_ONLY=1` passed on the lab VM (`MEMORY/records/2026-12-06-P1-round28-zedhubd-bootstrap.md`). On the first real overlay lab VM run feeding Round 29, `test/lab/overlay/run.sh` passed controller TLS 1.3 startup and `S1` enrollment of three nodes with `zedhubd`, then **failed in `S2`** after `admin grant create` with `handle netmap: admission: invalid view: delta must not carry lease timestamps`, `handle netmap: agent netmap: conflicting duplicate envelope`, and `receive challenge: ... ResourceExhausted` (leaving agents in `connecting` with gate closed and no peers). Round 29 fixes (`U166`, `U167`, `U170`, `U171`) and additional scenario scripts (`s5.sh` landed; `s4.sh` and `s6.sh` assigned to parallel units) are not yet verified by a Linux lab VM run.
 
 ### Topology and shared-VM isolation
@@ -194,9 +247,9 @@ unmodelled conditions.
 - **`S5` revocation (`s5.sh`, sourced by `run.sh` when present):** grant revocation (`A -> B`, plus partial `A -> B` with `B -> A` active and late `B -> A` Echo Reply drop when `python3` is available), `admin node disable` / `enable` / `remove` stream cut and reconnect refusal (`AB-02`/`AB-13`), terminal tombstone checks, and `ADR-031` IP non-reuse with Node E (`s5.sh` added in Round 29; not yet run on the lab VM).
 - **`S8` teardown (`run.sh`):** `zedhub down` preserving `zedhubd` and local socket (`ADR-109`) while removing WireGuard interfaces and `inet zedhub_filter`, preserving NAT fixture tables, clean `SIGTERM` shutdown within the `10 s` (`initial value`, `ADR-098`) budget, and output secret scan (`AB-21`).
 
-### What the overlay lab does NOT cover yet
+### Historical Round 29 coverage limits (superseded where noted above)
 
 - **`S4` (denied traffic & raw packet injection):** unsolicited Echo Replies, ICMP errors, IP fragments, TCP/UDP, spoofed tunnel source IPs, and barrier/revision mismatch injection remain `pending` in `run.sh` until an `s4.sh` / packet-injection helper lands and executes on Linux (`run.sh` conditionally sources `s4.sh` if present).
 - **`S6` (controller restart during continuous ping):** continuous ping across controller restart, `history_epoch` transition observation, and reconnect backoff verification remain `pending` in `run.sh` until `s6.sh` lands and executes on Linux (`run.sh` conditionally sources `s6.sh` if present).
-- **`S7` (offline lease expiry & clock skew):** `24 h` offline lease, `not_after - 5 min` key expiry, and `> 5 min` backward wall-clock skew per `ADR-045` remain explicitly `pending` in `run.sh` (controlled monotonic/wall-clock hooks are not implemented).
-- **Other gaps & out-of-scope P1/P2 items:** `run.sh` exercises direct TCP TLS 1.3 (`--source-attribution direct-tcp`) and default `wireguard-go` only—it does not test Linux kernel WireGuard, Cloudflare Tunnel / mTLS origin `TCP 8443` (`ADR-049`, `SG-17`), HTTP `CONNECT` proxy (`ADR-050`), simulated post-commit `S1` enrollment timeout retry (`ADR-032`), visible peer names for `zedhub ping <name>` (`PG-39`, open; `run.sh` uses node IDs), or any Phase 2 relay/STUN/disco/25-pair NAT matrix/roaming behavior.
+- **`S7` (offline lease expiry & clock skew):** `24 h` offline lease, `not_after - 5 min` key expiry, and `> 5 min` backward wall-clock skew per `ADR-045` remain explicitly `pending` in `run.sh`; ADR-115 settles coverage in process only, with no binary clock hook or shared-VM clock mutation.
+- **Other gaps & out-of-scope P1/P2 items:** `run.sh` exercises direct TCP TLS 1.3 (`--source-attribution direct-tcp`) and P1 `wireguard-go` only (ADR-118)—it does not test Linux kernel WireGuard, Cloudflare Tunnel / mTLS origin `TCP 8443` (`ADR-049`, `SG-17`), HTTP `CONNECT` proxy (`ADR-050`), simulated post-commit `S1` enrollment timeout retry (`ADR-032`), peer names for `zedhub ping` (deferred to P3 DNS by ADR-116; P1 uses canonical node IDs or visible-peer overlay addresses), or any Phase 2 relay/STUN/disco/25-pair NAT matrix/roaming behavior.

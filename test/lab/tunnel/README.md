@@ -1,4 +1,12 @@
-# P1-14 real tunnel preparation
+# P1-14 tunnel tooling
+
+**Round 31 / ADR-119:** use [the first-stream experiment](ADR119.md) for the
+loopback-only `127.0.0.1:9999` test without origin mTLS. It uses the existing
+cloudflared process and never handles its token. SG-17 stays open. The older
+instructions below describe the separate full origin-mTLS preparation; their
+origin capability gate does not block the explicitly limited ADR-119 experiment.
+
+## Earlier full origin-mTLS preparation (not the ADR-119 experiment)
 
 Preparation only. No real Cloudflare tunnel result is recorded here. ADR-021,
 ADR-034, ADR-049, ADR-084 and ADR-085 govern this experiment. P1-14 remains

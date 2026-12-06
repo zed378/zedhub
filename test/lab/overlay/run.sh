@@ -2,8 +2,8 @@
 # P1-13 Phase 1 overlay lab harness.
 # Implements preflight, zhlab- topology, NAT boundaries, S1-S3/S5/S8 overlay
 # checks (plus S4/S6 when s4.sh/s6.sh exist) using the zedhubd --config
-# --socket contract, and scoped cleanup. S7 remains explicit pending until
-# controlled monotonic/wall clock hooks exist.
+# --socket contract, and scoped cleanup. S7 remains pending under ADR-115:
+# injected-clock coverage runs in process, never by changing the shared VM clock.
 set -Eeuo pipefail
 IFS=$'\n\t'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -46,14 +46,20 @@ while (($#)); do
 done
 
 [[ $(uname -s) == Linux ]] || lab_die "requires Linux on the dedicated lab VM"
-lab_require_commands ip nft go sha256sum cmp awk grep rm
+lab_require_commands ip nft go sha256sum cmp awk grep rm python3 od tr
 [[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 [[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
 
 if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
   preflight_ns="zhlab-ovl-preflight-$$"
+  lab_ns_exists "$preflight_ns" && lab_die "preflight namespace already exists: $preflight_ns"
+  # P1-13: interruption must not leave even the preflight namespace behind.
+  trap 'lab_delete_namespace "$preflight_ns"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   ip netns add "$preflight_ns" || lab_die "kernel network namespace creation is unavailable"
   ip netns del "$preflight_ns" || lab_die "could not remove preflight namespace $preflight_ns"
+  trap - EXIT INT TERM
   echo "test-lab-overlay: prerequisites passed (Linux, root, ip, nft, go, network namespaces)"
   exit 0
 fi
@@ -110,11 +116,27 @@ cleanup() {
   [[ $CLEANED -eq 1 ]] && return "$status"
   CLEANED=1
   local pid idx created
+  # P1-13: complete cleanup after individual command failures and avoid an
+  # unbounded wait if a failed daemon cannot finish its own shutdown.
+  set +e
+  local attempt running
 
   for pid in "${OWNED_PIDS[@]}"; do
     kill "$pid" 2>/dev/null || true
   done
+  for ((attempt=0; attempt<300; attempt++)); do
+    running=0
+    for pid in "${OWNED_PIDS[@]}"; do
+      if kill -0 "$pid" 2>/dev/null; then running=1; fi
+    done
+    [[ $running -eq 0 ]] && break
+    sleep 0.05
+  done
   for pid in "${OWNED_PIDS[@]}"; do
+    if kill -0 "$pid" 2>/dev/null; then
+      kill -KILL "$pid" 2>/dev/null || true
+      status=1
+    fi
     wait "$pid" 2>/dev/null || true
   done
   for ((idx=${#NAMESPACES[@]}-1; idx>=0; idx--)); do
@@ -363,6 +385,7 @@ start_controller() {
   CTRL_PID=$!
   OWNED_PIDS+=("$CTRL_PID")
   for ((attempt=0; attempt<100; attempt++)); do
+    kill -0 "$CTRL_PID" 2>/dev/null || lab_die "zedhub-controller serve exited before readiness (see $OUTPUT_DIR/controller-serve.log)"
     if [[ -f "$OUTPUT_DIR/controller-serve.log" ]]; then
       ready_count=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
       if (( ready_count > prev_ready )); then
@@ -448,12 +471,28 @@ extract_node_id() {
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
+# P1-13: a removal/apply isolation failure terminates zedhubd. Never turn
+# process death into an ordinary status timeout or a successful absent-peer check.
+assert_daemon_alive() {
+  local ns=$1 label=$2 pid
+  case "$ns" in
+    "$MEMBER_A_NS") pid=$DAEMON_A_PID ;;
+    "$REACHABLE_B_NS") pid=$DAEMON_B_PID ;;
+    "$MEMBER_C_NS") pid=$DAEMON_C_PID ;;
+    "${MEMBER_E_NS:-}") pid=${DAEMON_E_PID:-} ;;
+    *) lab_die "$label: unknown daemon namespace"; return 1 ;;
+  esac
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || \
+    lab_die "$label: zedhubd exited; inspect zedhubd logs for apply/isolation/shutdown failure"
+}
+
 wait_for_status_json() {
   local ns=$1 sock_path=$2 out_file=$3 check_mode=$4 needle=$5 label=$6
   local attempt rc status_json
   for ((attempt=0; attempt<75; attempt++)); do
+    assert_daemon_alive "$ns" "$label"
     set +e
-    status_json=$(lab_ns_exec "$ns" "$BIN_DIR/zedhub" status --socket "$sock_path" --json 2>&1)
+    status_json=$(lab_ns_exec "$ns" "$BIN_DIR/zedhub" status --socket "$sock_path" --timeout 2s --json 2>&1)
     rc=$?
     set -e
     printf '%s\n' "$status_json" > "$out_file"
@@ -859,7 +898,7 @@ run_s6_pending() {
 }
 
 run_s7_pending() {
-  echo "overlay_s7_lease_expiry_and_skew=pending (reason: controlled monotonic/wall clock hooks for 24h offline lease, not_after - 5m expiry, and >5m backward clock skew per ADR-045 are not yet implemented)" >> "$OUTPUT_DIR/result.txt"
+  echo "overlay_s7_lease_expiry_and_skew=pending (ADR-115: shared VM clock must not change; no agent binary clock hook; 24h offline lease, not_after - 5m expiry and backward skew require separate injected-clock receiver/runtime/installer/abuse evidence for P1-14)" >> "$OUTPUT_DIR/result.txt"
 }
 
 run_s8_teardown() {

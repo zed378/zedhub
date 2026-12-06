@@ -6,19 +6,21 @@
 extract_kv_field() {
   local line=$1 key=$2
   local pat="(^|[[:space:]])${key}=([^[:space:]]+)"
-  [[ $line =~ $pat ]] || lab_die "S5: could not parse ${key} from output"
+  [[ $line =~ $pat ]] || { lab_die "S5: could not parse ${key} from output"; return 1; }
   printf '%s\n' "${BASH_REMATCH[2]}"
 }
 
 get_network_policy_revision() {
   local out
-  out=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network get net1 --db "$CTRL_DB_PATH")
+  out=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network get net1 --db "$CTRL_DB_PATH") || return 1
   extract_kv_field "$out" "policy_revision"
 }
 
 wait_for_log_after_line() {
   local log_path=$1 start_line=$2 needle=$3 label=$4 attempt
-  for ((attempt=0; attempt<75; attempt++)); do
+  # ADR-046 permits up to 60s backoff plus the handshake; 90s initial wait.
+  for ((attempt=0; attempt<450; attempt++)); do
+    assert_daemon_alive "$REACHABLE_B_NS" "$label"
     if [[ -f "$log_path" ]] && awk -v n="$start_line" -v pat="$needle" 'NR > n && index($0, pat) > 0 {found=1; exit} END {exit !found}' "$log_path"; then
       return 0
     fi
@@ -28,17 +30,60 @@ wait_for_log_after_line() {
 }
 
 assert_nft_sets_empty() {
-  local ns=$1 label=$2 set_name
+  local ns=$1 label=$2 set_name contents
   shift 2
   for set_name in "$@"; do
-    if lab_ns_exec "$ns" nft list set inet zedhub_filter "$set_name" | grep -Fq 'elements ='; then
+    # AB-11/12: a failed nft read is not proof that authorization was removed.
+    contents=$(lab_ns_exec "$ns" nft list set inet zedhub_filter "$set_name") || {
+      lab_die "$label: could not read nft set $set_name"; return 1;
+    }
+    if grep -Fq 'elements =' <<<"$contents"; then
       lab_die "$label: nft set $set_name is unexpectedly non-empty"
     fi
   done
 }
 
+wait_for_nft_sets_empty() {
+  local ns=$1 label=$2 attempt set_name contents empty
+  shift 2
+  for ((attempt=0; attempt<75; attempt++)); do
+    assert_daemon_alive "$ns" "$label"
+    empty=1
+    for set_name in "$@"; do
+      contents=$(lab_ns_exec "$ns" nft list set inet zedhub_filter "$set_name") || {
+        lab_die "$label: could not read nft set $set_name"; return 1;
+      }
+      if grep -Fq 'elements =' <<<"$contents"; then empty=0; fi
+    done
+    [[ $empty -eq 1 ]] && return 0
+    sleep 0.2
+  done
+  lab_die "$label: timed out waiting for empty nft sets"
+}
+
+# AB-02/13: keep the daemon's one control client as the only subscriber.
+# A CLI deadline alone proves no rejection; require the fixed auth category
+# from a fresh attempt after down/up, plus a closed gate and disconnected status.
+s5_assert_reconnect_refused() {
+  local label=$1 start_line rc
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_B" > "$OUTPUT_DIR/s5-${label}-down-b.log"
+  start_line=$(awk 'END{print NR}' "$OUTPUT_DIR/zedhubd-b.log")
+  set +e
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_B" --timeout 3s \
+    > "$OUTPUT_DIR/s5-${label}-up-b.log" 2>&1
+  rc=$?
+  set -e
+  # The 3s client deadline is shorter than ADR-110's 60s readiness deadline.
+  [[ $rc -eq 4 || $rc -eq 7 ]] || lab_die "S5 $label B up expected NOT_CONNECTED/deadline, got $rc"
+  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$start_line" \
+    'zedhubd: control attempt ended: permission_denied' "S5 $label B fresh authentication refused"
+  wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-${label}-up-status-b.json" \
+    present '"controllerConnected":false' "S5 $label B remains disconnected"
+  grep -Fq '"gateOpen":false' "$OUTPUT_DIR/s5-${label}-up-status-b.json" || lab_die "S5 $label B reopened gate"
+}
+
 # Send one synthetic IPv4 ICMP Echo Reply (type=0, code=0) from reachable-b
-# toward Node A's overlay IP when python3 is present, returning 0 if sent.
+# toward Node A's overlay IP; python3 is required by this scenario (AB-11).
 send_late_echo_reply_v4() {
   local src_ip=$1 dst_ip=$2
   command -v python3 >/dev/null 2>&1 || return 1
@@ -68,18 +113,38 @@ finally:
 PY
 }
 
+# P1-13: reciprocal visibility can arrive before the second grant. Wait for
+# both directional filter grants before probing, rather than racing the outbox.
+s5_wait_for_outbound_grant() {
+  local ns=$1 label=$2 attempt contents4 contents6
+  for ((attempt=0; attempt<75; attempt++)); do
+    assert_daemon_alive "$ns" "$label"
+    contents4=$(lab_ns_exec "$ns" nft list set inet zedhub_filter grant_out4) || return 1
+    contents6=$(lab_ns_exec "$ns" nft list set inet zedhub_filter grant_out6) || return 1
+    if grep -Fq 'elements =' <<<"$contents4" && grep -Fq 'elements =' <<<"$contents6"; then return 0; fi
+    sleep 0.2
+  done
+  lab_die "$label: timed out waiting for outbound grants"
+}
+
 nft_echo_out_drops() {
-  local ns=$1
-  lab_ns_exec "$ns" nft list chain inet zedhub_filter echo_out | \
+  local ns=$1 contents
+  contents=$(lab_ns_exec "$ns" nft list chain inet zedhub_filter echo_out) || return 1
+  printf '%s\n' "$contents" | \
     awk '/counter packets [0-9]+ bytes [0-9]+ drop/ {for (i=1; i<=NF; i++) if ($i == "packets") sum += $(i+1)} END {print sum+0}'
 }
 
 run_s5_revocation() {
   local node_a_info node_b_info node_c_info node_e_info
   local node_a_v4 node_a_v6 node_b_v4 node_b_v6 node_c_v4 node_c_v6 node_e_v4 node_e_v6
-  local rev_before rev_after rc b_log_lines attempt
+  local rev_before rev_after rc b_log_lines
   local drops_before drops_after
   local net_info_after
+
+  # AB-11: this scenario must not silently skip its late-reply assertion.
+  lab_require_commands python3
+  assert_daemon_alive "$MEMBER_A_NS" "S5 precondition A"
+  assert_daemon_alive "$REACHABLE_B_NS" "S5 precondition B"
 
   node_a_info=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node get "$NODE_A_ID" --db "$CTRL_DB_PATH" --network net1)
   node_b_info=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node get "$NODE_B_ID" --db "$CTRL_DB_PATH" --network net1)
@@ -114,7 +179,7 @@ run_s5_revocation() {
 
   lab_ns_exec "$MEMBER_A_NS" ip route show dev zhlab-wga > "$OUTPUT_DIR/s5-revoke-routes-a.txt"
   lab_ns_exec "$MEMBER_A_NS" ip -6 route show dev zhlab-wga >> "$OUTPUT_DIR/s5-revoke-routes-a.txt"
-  awk '!/proto kernel/ {bad=1} END {exit bad}' "$OUTPUT_DIR/s5-revoke-routes-a.txt" || \
+  awk '!/^fe80::\/64 / && !/proto kernel/ {bad=1} END {exit bad}' "$OUTPUT_DIR/s5-revoke-routes-a.txt" || \
     lab_die "S5 A retained peer route after grant revoke"
   assert_nft_sets_empty "$MEMBER_A_NS" "S5 grant revoke A" live4 live6 peer4 peer6 grant_out4 grant_out6
   assert_nft_sets_empty "$REACHABLE_B_NS" "S5 grant revoke B" live4 live6 peer4 peer6 grant_in4 grant_in6
@@ -144,19 +209,16 @@ run_s5_revocation() {
     > "$OUTPUT_DIR/s5-regrant-a-to-b.log"
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s5-both-status-a.json" present "\"nodeID\":\"$NODE_B_ID\"" "S5 A sees B with both grants"
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-both-status-b.json" present "\"nodeID\":\"$NODE_A_ID\"" "S5 B sees A with both grants"
+  s5_wait_for_outbound_grant "$MEMBER_A_NS" "S5 A outbound grant installed"
+  s5_wait_for_outbound_grant "$REACHABLE_B_NS" "S5 B outbound grant installed"
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 1 "$NODE_B_ID" \
     > "$OUTPUT_DIR/s5-both-ping-a-to-b.log"
 
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant revoke \
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_B_ID" \
     > "$OUTPUT_DIR/s5-partial-revoke-a-to-b.log"
-  for ((attempt=0; attempt<75; attempt++)); do
-    if ! lab_ns_exec "$MEMBER_A_NS" nft list set inet zedhub_filter grant_out4 | grep -Fq 'elements =' && \
-       ! lab_ns_exec "$REACHABLE_B_NS" nft list set inet zedhub_filter grant_in4 | grep -Fq 'elements ='; then
-      break
-    fi
-    sleep 0.2
-  done
+  wait_for_nft_sets_empty "$MEMBER_A_NS" "S5 partial revoke A" live4 live6 grant_out4 grant_out6
+  wait_for_nft_sets_empty "$REACHABLE_B_NS" "S5 partial revoke B" live4 live6 grant_in4 grant_in6
   assert_nft_sets_empty "$MEMBER_A_NS" "S5 partial revoke A" live4 live6 grant_out4 grant_out6
   assert_nft_sets_empty "$REACHABLE_B_NS" "S5 partial revoke B" live4 live6 grant_in4 grant_in6
 
@@ -167,13 +229,11 @@ run_s5_revocation() {
   set -e
   [[ $rc -eq 6 ]] || lab_die "S5 ping A->B after partial revoke expected exit 6 (POLICY_DENIED), got $rc"
 
-  if command -v python3 >/dev/null 2>&1; then
-    drops_before=$(nft_echo_out_drops "$REACHABLE_B_NS")
-    send_late_echo_reply_v4 "$node_b_v4" "$node_a_v4"
-    drops_after=$(nft_echo_out_drops "$REACHABLE_B_NS")
-    (( drops_after > drops_before )) || \
-      lab_die "S5 late B->A echo reply was not dropped by echo_out filter ($drops_before -> $drops_after)"
-  fi
+  drops_before=$(nft_echo_out_drops "$REACHABLE_B_NS")
+  send_late_echo_reply_v4 "$node_b_v4" "$node_a_v4"
+  drops_after=$(nft_echo_out_drops "$REACHABLE_B_NS")
+  (( drops_after > drops_before )) || \
+    lab_die "S5 late B->A echo reply was not dropped by echo_out filter ($drops_before -> $drops_after)"
 
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant revoke \
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_B_ID" --dest "$NODE_A_ID" \
@@ -211,20 +271,8 @@ run_s5_revocation() {
   [[ $rc -eq 6 ]] || lab_die "S5 ping to disabled B expected exit 6, got $rc"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-disable-status-b.json" present '"controllerConnected":false' "S5 disabled B control stream disconnected"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'PermissionDenied' "S5 disabled B stream cut"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'receive auth result' "S5 disabled B reconnect refused (AB-02/AB-13)"
-
-  # Verify disabled B cannot reopen its gate after zedhub down + zedhub up.
-  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_B" > "$OUTPUT_DIR/s5-disabled-down-b.log"
-  set +e
-  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_B" --timeout 3s \
-    > "$OUTPUT_DIR/s5-disabled-up-b.log" 2>&1
-  rc=$?
-  set -e
-  [[ $rc -eq 4 ]] || lab_die "S5 disabled B zedhub up expected exit 4 (NOT_CONNECTED), got $rc"
-  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_B" --json > "$OUTPUT_DIR/s5-disabled-up-status-b.json"
-  grep -Fq '"gateOpen":false' "$OUTPUT_DIR/s5-disabled-up-status-b.json" || lab_die "S5 disabled B reopened gate"
-  grep -Fq '"controllerConnected":false' "$OUTPUT_DIR/s5-disabled-up-status-b.json" || lab_die "S5 disabled B reconnected to controller"
+  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 disabled B stream cut"
+  s5_assert_reconnect_refused disabled
 
   # Exercise disabled -> active recovery, then terminal active -> removed tombstone.
   lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_B" > "$OUTPUT_DIR/s5-reenable-down-b.log"
@@ -252,8 +300,8 @@ run_s5_revocation() {
   [[ $rc -eq 6 ]] || lab_die "S5 ping to removed B expected exit 6, got $rc"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-remove-status-b.json" present '"controllerConnected":false' "S5 removed B control stream disconnected"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'PermissionDenied' "S5 removed B stream cut"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'receive auth result' "S5 removed B reconnect refused (AB-02/AB-13)"
+  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 removed B stream cut"
+  s5_assert_reconnect_refused removed
 
   # Terminal tombstone checks: removed node cannot be re-enabled or targeted by grants.
   set +e

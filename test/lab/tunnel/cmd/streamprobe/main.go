@@ -40,7 +40,7 @@ func (*observation) BuildSubscribeRequest(_ context.Context, v controlproto.Prot
 }
 
 func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelope) error {
-	if e == nil || e.GetNetworkId() != o.network || e.GetRecipientNodeId() != o.node || e.GetSeq() == 0 {
+	if e == nil || e.GetNetworkId() != o.network || e.GetRecipientNodeId() != o.node || e.GetSeq() == 0 || e.GetHistoryEpoch() == 0 {
 		return errProbe
 	}
 	if o.count == 0 {
@@ -90,7 +90,7 @@ func run(ctx context.Context, args []string) error {
 		return errProbe
 	}
 	// ADR-113: a diagnostic must never sign to a different stored origin.
-	if record.ControllerURL == "" || cfg.ControllerURL != record.ControllerURL {
+	if record.ControllerURL == "" || (cfg.ControllerURL != "" && cfg.ControllerURL != record.ControllerURL) {
 		return errProbe
 	}
 	id, err := keys.LoadOrCreate(cfg.StateDir)
@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string) error {
 		return errProbe
 	}
 	o := &observation{network: record.NetworkID, node: record.NodeID}
-	client, err := control.NewClient(control.ClientConfig{ControllerURL: cfg.ControllerURL, RootCAs: roots, Proxy: proxy, Authenticator: auth, NetmapHandler: o})
+	client, err := control.NewClient(control.ClientConfig{ControllerURL: record.ControllerURL, RootCAs: roots, Proxy: proxy, Authenticator: auth, NetmapHandler: o})
 	if err != nil {
 		return errProbe
 	}

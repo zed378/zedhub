@@ -12,14 +12,42 @@ netmap delivery & minimal visibility (`AB-12`) + narrow routes/nftables checks,
 S3 IPv4/IPv6 allowed direct WireGuard ping (`AC-06`), S8 `down`/teardown checks,
 and cleanup/interruption checks are implemented against the process contract.
 
-Scenarios **S4–S7** remain explicitly marked `pending` in `result.txt` with
-reasons because raw packet injection (`S4`), full revocation/non-reuse checks
-(`S5`), continuous restart ping & `history_epoch` assertions (`S6`), and
-controlled monotonic/wall clock lease/skew hooks (`S7`) are not yet implemented
-in this runner. Pass `--strict-p1-13` to fail non-zero while any scenario is
-pending. Until `cmd/zedhubd` and its bootstrap wiring land and are executed on
-the Linux lab VM, `run.sh` fails at S1 and no end-to-end overlay behavior is
-claimed (Hard rule 19). Run-owned generated pepper, TLS key, certificate, and
+The paragraph above describes harness coverage, not a passing scenario run.
+The round 31 brief reports a remaining controller epoch-restart failure;
+this documentation update establishes no new Linux lab result. S4–S6
+acceptance requires the coordinator's recorded scenario evidence.
+
+**S7 stays `pending` in `result.txt` (ADR-115):** lease expiry, the key-expiry
+cutoff and backward-clock restart are covered in process using injected
+clocks in receiver, runtime, installer and abuse tests. Do not change the
+shared VM clock or add a clock hook to `zedhubd`. P1-14 must name those tests
+and results; S7 must not be reported as a lab pass. Pass `--strict-p1-13` to
+fail non-zero while any scenario is pending, including this S7 disposition.
+
+Phase 1 uses **userspace WireGuard only** (`wireguard-go`, ADR-118), with no
+kernel-backend run or automatic backend detection. P1 ping selectors are
+canonical node IDs or overlay addresses of visible peers; names are refused
+without lookup or echo (ADR-116). `up --abandon-pending` is planned in R31
+(ADR-117); its implementation and acceptance evidence are separate work.
+
+For S6, the required round 31 ADR-114 contract is
+`history_epoch = (base << 32) + n`: one durable base increment/read per
+controller `serve` start, low-32-bit subscription counter starting at 1.
+Record nonzero epochs increasing across subscriptions and restart, acceptance
+of the post-restart snapshot, rejection of older history, and continuity of
+the gate through controller loss within the valid lease. No result is claimed.
+
+The separate first tunnel stream tooling under `test/lab/tunnel/` follows
+ADR-119: origin `127.0.0.1:9999`, TLS 1.3 verified by cloudflared with an
+operator private CA, `caPool` and `originServerName`, no origin mTLS,
+no `noTLSVerify`, and no trusted `CF-Connecting-IP` attribution
+(`cloudflare-overwrites-ip` refused). The hostname is a parameter; scripts
+must not consume a Cloudflare token. Agent CA provisioning uses only the
+required public CA chain for that hostname, at most 64 KiB (ADR-102), never
+the whole system store. A dry run is not stream evidence; a successful
+long-lived stream/restart experiment would not prove ADR-084 or close SG-17.
+
+Run-owned generated pepper, TLS key, certificate, and
 pre-auth key files are removed during cleanup. The canonical network UUID is
 read from `admin network create` output; the admin-only name alias `net1` is
 never sent as the enrollment network ID.
@@ -61,7 +89,7 @@ bash test/lab/overlay/negative-test.sh
 # Preflight only (as root on Linux VM):
 sudo ZHLAB_PREFLIGHT_ONLY=1 bash test/lab/overlay/run.sh
 
-# Overlay S1-S3 & S8 scenarios + explicit S4-S7 pending (as root on Linux VM):
+# Available overlay scenarios + explicit pending results (as root on Linux VM):
 sudo bash test/lab/overlay/run.sh
 
 # Fail if any P1-13 scenario remains pending:

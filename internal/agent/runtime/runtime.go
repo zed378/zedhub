@@ -155,28 +155,34 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		r.mu.Unlock()
 	}()
 
+	ctx, beginShutdown, releaseContainment := install.WithContainmentBudget(ctx, r.cfg.ShutdownTimeout)
+	defer releaseContainment()
+	downAfterFailure := func() error {
+		r.cancelProbes()
+		return r.detachAndDown(beginShutdown())
+	}
 	if ctx.Err() != nil {
-		return r.downAfterFailure(ctx)
+		return downAfterFailure()
 	}
 
 	machinePublicKey, err := r.cfg.Keys.LoadMachinePublicKey(ctx)
 	if err != nil || machinePublicKey == ([32]byte{}) {
-		return errors.Join(ErrKeyLoad, r.downAfterFailure(ctx))
+		return errors.Join(ErrKeyLoad, downAfterFailure())
 	}
 	if ctx.Err() != nil {
-		return r.downAfterFailure(ctx)
+		return downAfterFailure()
 	}
 	if err := r.cfg.Installer.Start(ctx, machinePublicKey); err != nil {
-		return errors.Join(ErrInstallerStart, r.downAfterFailure(ctx))
+		return errors.Join(ErrInstallerStart, downAfterFailure())
 	}
 	// The protected installer record remains the sole floor authority. Seed the
 	// volatile receiver before any control writer can offer a snapshot (ADR-089,
 	// ADR-109); a failure leaves startup closed and aborts composition.
 	if err := r.cfg.Netmaps.SeedRevisionFloor(r.cfg.Installer.Status().RevisionFloor); err != nil {
-		return errors.Join(ErrRevisionFloorSeed, r.downAfterFailure(ctx))
+		return errors.Join(ErrRevisionFloorSeed, downAfterFailure())
 	}
 	if ctx.Err() != nil {
-		return r.downAfterFailure(ctx)
+		return downAfterFailure()
 	}
 
 	clock := r.cfg.Clock
@@ -185,7 +191,7 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 	}
 	ticker := clock.NewTicker(r.cfg.LeaseCheckInterval)
 	if ticker == nil {
-		return errors.Join(ErrInvalidConfig, r.downAfterFailure(ctx))
+		return errors.Join(ErrInvalidConfig, downAfterFailure())
 	}
 	defer ticker.Stop()
 
@@ -231,10 +237,9 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			_ = r.cfg.Netmaps.CheckLease(runCtx)
 		}
 	}
+	shutdownCtx := beginShutdown()
 	cancel()
 	// ADR-098: joining the writer and tearing down share one budget.
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
-	defer shutdownCancel()
 	r.cancelProbes()
 
 	shutdownFailed := false
@@ -252,8 +257,9 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 	}
 	if !sessionExited {
 		// A stuck writer must not leave the gate open (hard rule 3). Detach is
-		// best effort under a fresh bound, then the installer tears down; the
-		// installer refuses applies after Down, so a late writer cannot reopen.
+		// best effort under a fresh bound (the join consumed the shared budget),
+		// then the installer tears down; the installer refuses applies after Down,
+		// so a late writer cannot reopen.
 		shutdownFailed = true
 		stuckCtx, stuckCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
 		_ = r.detachAndDown(stuckCtx)
@@ -265,14 +271,6 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		result = errors.Join(result, ErrShutdown)
 	}
 	return result
-}
-
-func (r *Runtime) downAfterFailure(parent context.Context) error {
-	base := context.WithoutCancel(parent)
-	ctx, cancel := context.WithTimeout(base, r.cfg.ShutdownTimeout)
-	defer cancel()
-	r.cancelProbes()
-	return r.detachAndDown(ctx)
 }
 
 func (r *Runtime) cancelProbes() {

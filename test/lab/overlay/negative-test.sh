@@ -39,7 +39,7 @@ verify_unchanged() {
 build_restricted_path() {
   local omit=$1 dir=$2 cmd cmd_path
   mkdir -p -- "$dir"
-  for cmd in bash dirname uname id ip nft go sha256sum cmp awk grep; do
+  for cmd in bash dirname uname id ip nft go sha256sum cmp awk grep rm mktemp; do
     [[ "$cmd" == "$omit" ]] && continue
     cmd_path=$(command -v "$cmd") || lab_die "missing outer prerequisite: $cmd"
     ln -s "$cmd_path" "$dir/$cmd"
@@ -64,6 +64,26 @@ run_missing_tool_case() {
   echo "overlay_preflight_missing_${tool}=passed"
 }
 
+run_invalid_arg_case() {
+  local label=$1 expected=$2 output status
+  shift 2
+  snapshot_readonly "$TMP_ROOT/before-$label"
+  set +e
+  output=$(cd "$REPO_ROOT" && "$@" 2>&1)
+  status=$?
+  set -e
+  snapshot_readonly "$TMP_ROOT/after-$label"
+  verify_unchanged "$TMP_ROOT/before-$label" "$TMP_ROOT/after-$label" "$label"
+  if [[ $status -eq 0 ]] || ! grep -Fq "$expected" <<<"$output"; then
+    echo "$output" >&2
+    lab_die "$label preflight did not fail as expected (exit=$status)"
+  fi
+  echo "overlay_preflight_${label}=passed"
+}
+
 run_missing_tool_case nft
 run_missing_tool_case ip
-echo "overlay_negative_checks_passed=2"
+run_missing_tool_case go
+run_invalid_arg_case unknown_flag "unknown argument: --bogus" env ZHLAB_PREFLIGHT_ONLY=1 bash test/lab/overlay/run.sh --bogus
+run_invalid_arg_case bad_interrupt_stage "invalid ZHLAB_INTERRUPT_AT: bogus" env ZHLAB_PREFLIGHT_ONLY=1 ZHLAB_INTERRUPT_AT=bogus bash test/lab/overlay/run.sh
+echo "overlay_negative_checks_passed=5"

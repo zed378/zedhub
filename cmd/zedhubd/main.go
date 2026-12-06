@@ -1,35 +1,25 @@
 package main
 
 import (
-	"fmt"
+	"context"
 	"io"
 	"os"
+
+	"github.com/zed378/zedhub/internal/agent/bootstrap"
 )
 
-const version = "dev"
-
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout))
+	os.Exit(runProcess(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, out io.Writer) int {
-	if len(args) == 1 {
-		switch args[0] {
-		case "--version", "-version":
-			if _, err := fmt.Fprintf(out, "zedhubd version %s\n", version); err != nil {
-				return 1
-			}
-			return 0
-		case "--help", "-h":
-			if _, err := fmt.Fprintln(out, "Usage: zedhubd [--version|-version|--help]"); err != nil {
-				return 1
-			}
-			return 0
-		}
-	}
+	return runProcess(args, out, out)
+}
 
-	if _, err := fmt.Fprintln(out, "zedhubd: daemon startup unavailable: identity configuration and node-key handoff are incomplete"); err != nil {
-		return 1
-	}
-	return 1
+func runProcess(args []string, stdout, stderr io.Writer) int {
+	return runWithSignals(args, stdout, stderr, runBootstrap)
+}
+
+func runBootstrap(ctx context.Context, configPath, socketPath string, stderr io.Writer) error {
+	return bootstrap.Run(ctx, bootstrap.Options{ConfigPath: configPath, SocketPath: socketPath, Stderr: stderr})
 }

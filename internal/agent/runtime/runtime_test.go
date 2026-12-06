@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/install"
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
@@ -26,7 +27,7 @@ func TestRuntimeStartsInstallerBeforeControlAndStopsOwnedState(t *testing.T) {
 		return [32]byte{1}, nil
 	})
 	installer := &fakeInstaller{events: appendEvent}
-	netmaps := &fakeNetmaps{}
+	netmaps := &fakeNetmaps{events: appendEvent}
 	started := make(chan struct{})
 	session := controlSessionFunc(func(ctx context.Context) error {
 		appendEvent("session")
@@ -61,7 +62,7 @@ func TestRuntimeStartsInstallerBeforeControlAndStopsOwnedState(t *testing.T) {
 	eventsMu.Lock()
 	got := append([]string(nil), events...)
 	eventsMu.Unlock()
-	if want := []string{"keys", "installer-start", "session", "installer-down"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"keys", "installer-start", "session", "detach", "installer-down"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("lifecycle order = %v, want %v", got, want)
 	}
 }
@@ -383,7 +384,7 @@ func TestRuntimeCancelWithBufferedTickDoesNotFailLeaseCheck(t *testing.T) {
 	}
 }
 
-func TestRuntimeStuckControlSessionTimesOutAndStillTearsDown(t *testing.T) {
+func TestRuntimeStuckControlSessionTimesOutWithoutRacingTeardown(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{}, 2)
 	var mu sync.Mutex
@@ -428,8 +429,9 @@ func TestRuntimeStuckControlSessionTimesOutAndStillTearsDown(t *testing.T) {
 		t.Fatal("Run hung when control session ignored cancellation")
 	}
 
+	// Hard rule 3: the gate closes even when the writer ignores cancellation.
 	if installer.downs != 1 {
-		t.Fatalf("installer downs = %d, want 1 even when control hung", installer.downs)
+		t.Fatalf("installer teardown calls with a stuck writer = %d, want 1", installer.downs)
 	}
 	// AB-05: refuse a second control stream while the lingering one is still active.
 	if err := r.Run(context.Background()); !errors.Is(err, ErrAlreadyRunning) {
@@ -619,6 +621,7 @@ func (f *fakeInstaller) Start(context.Context, [32]byte) error {
 	}
 	return startErr
 }
+func (f *fakeInstaller) Status() install.Status { return install.Status{} }
 func (f *fakeInstaller) CheckLease(ctx context.Context) (bool, error) {
 	if f.checkLeaseFn != nil {
 		return f.checkLeaseFn(ctx)
@@ -644,6 +647,7 @@ func (f *fakeInstaller) isStarted() bool {
 type fakeNetmaps struct {
 	expired bool
 	checked chan struct{}
+	events  func(string)
 }
 
 func netmapsForTest() *fakeNetmaps { return &fakeNetmaps{checked: make(chan struct{}, 1)} }
@@ -651,6 +655,12 @@ func (f *fakeNetmaps) BuildSubscribeRequest(context.Context, controlproto.Protoc
 	return &controlv1.SubscribeNetmapRequest{}, nil
 }
 func (f *fakeNetmaps) HandleNetmap(context.Context, *controlv1.NetmapEnvelope) error { return nil }
+func (f *fakeNetmaps) SeedRevisionFloor(uint64) error                                { return nil }
+func (f *fakeNetmaps) Detach() {
+	if f.events != nil {
+		f.events("detach")
+	}
+}
 func (f *fakeNetmaps) CheckLease(context.Context) bool {
 	if f.checked != nil {
 		select {

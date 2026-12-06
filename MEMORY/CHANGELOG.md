@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-06: zedhubd process bootstrap
+
+- Added the agent lock, bootstrap composition, Linux host constructors, `zedhubd` flags and exit codes, a systemd unit and process-level abuse tests (ADR-111, ADR-112). Nothing has run end to end yet.
+
+Evidence: [round 28 record](records/2026-12-06-P1-round28-zedhubd-bootstrap.md).
+
 ## 2026-12-06: Enrollment preparer and bootstrap parts
 
 - Added the enrollment preparer, `interfaceName`, network-aware `up`, `NOT_CONNECTED`, the close-only filter seam and a receiver check that refuses an older history epoch. `zedhubd` still cannot start an overlay (PG-38 open).

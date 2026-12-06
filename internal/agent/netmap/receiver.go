@@ -114,7 +114,7 @@ type Receiver struct {
 	nodeIDMu sync.RWMutex
 	nodeID   string
 
-	applyMu             sync.Mutex
+	applyMu             contextMutex
 	hasInstalled        bool
 	installedEpoch      uint64
 	installedSeq        uint64
@@ -251,8 +251,19 @@ func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
 // it does not perform host operations. A new full snapshot is required to install
 // again, and the revision floor survives. Applier callbacks must not call this
 // synchronously because they already execute under the installation lock.
+// Use DetachContext when cleanup must honor the ADR-098 shutdown deadline.
 func (r *Receiver) Detach() {
-	r.applyMu.Lock()
+	_ = r.DetachContext(context.Background())
+}
+
+// DetachContext discards volatile authorization within the caller's existing
+// shutdown budget (ADR-098). A timeout changes no state and proves no cleanup:
+// the caller must retain ownership until control writers stop. Like Detach,
+// this must never be called synchronously from an applier callback.
+func (r *Receiver) DetachContext(ctx context.Context) error {
+	if err := r.applyMu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer r.applyMu.Unlock()
 	r.hasInstalled, r.peersAvailable = false, false
 	r.installedView, r.sourceSnapshot = nil, nil
@@ -262,6 +273,7 @@ func (r *Receiver) Detach() {
 	r.monoDeadline, r.peerDeadline = time.Time{}, time.Time{}
 	r.leaseExpired = false
 	r.updateStatusLocked()
+	return nil
 }
 
 // ADR-045: capture key cutoffs in the same clock domain as the snapshot lease,
@@ -298,7 +310,9 @@ func (r *Receiver) BuildSubscribeRequest(_ context.Context, selectedVer controlp
 // HandleNetmap validates one NetmapEnvelope, verifies sequence/epoch/digest/revision/lease
 // invariants, and invokes the ViewApplier behind the SG-16 deny barrier.
 func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelope) (resultErr error) {
-	r.applyMu.Lock()
+	if err := r.applyMu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer func() {
 		// A rejected update never leaves a stale local peer directory visible
 		// while authentication/resynchronization or installation recovers (AB-12).
@@ -531,7 +545,9 @@ func (r *Receiver) handleDeltaLocked(
 // CheckLease checks monotonic lease validity and invokes OnIntegrityError and
 // OnLeaseExpired once if the installed lease has expired (ADR-045).
 func (r *Receiver) CheckLease(ctx context.Context) bool {
-	r.applyMu.Lock()
+	if err := r.applyMu.LockContext(ctx); err != nil {
+		return false
+	}
 	defer r.applyMu.Unlock()
 	if !r.hasInstalled || r.leaseExpired {
 		return !r.leaseExpired

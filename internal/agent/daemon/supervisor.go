@@ -25,16 +25,19 @@ type Overlay interface {
 }
 
 type SupervisorConfig struct {
-	Runtime         Overlay
-	Socket          Socket
+	Runtime Overlay
+	Socket  Socket
+	// Handler, when supplied, must be bound to this supervisor before Listen.
+	// Nil preserves existing callers that supply their own dispatch (P1-10).
+	Handler         *ForwardingHandler
 	Enrolled        bool
 	ShutdownTimeout time.Duration
 	StartupTimeout  time.Duration
 }
 
 // Supervisor keeps the local service alive across overlay sessions (ADR-109).
-// It does not implement the unresolved process-lifetime lock (PG-38). Callers
-// must construct Runtime with a process lifetime, never a local request context.
+// Bootstrap owns the independent process-lifetime lock (ADR-111). Callers must
+// construct Runtime with a process lifetime, never a local request context.
 type Supervisor struct {
 	cfg      SupervisorConfig
 	mu       sync.Mutex
@@ -77,6 +80,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if s.used {
 		s.mu.Unlock()
 		return ErrSupervisorStopped
+	}
+	if s.cfg.Handler != nil && !s.cfg.Handler.boundTo(s) {
+		s.mu.Unlock()
+		return ErrHandlerBinding
 	}
 	s.used = true
 	s.mu.Unlock()
@@ -187,7 +194,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 	}
 	// A failed managed join may leave a control writer alive. Keep resources
-	// quarantined rather than imply safe ownership release (AB-05, PG-38).
+	// quarantined rather than imply safe ownership release (AB-05, ADR-111).
 	if !teardownOK || !drainOK {
 		return result
 	}

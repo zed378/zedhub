@@ -2063,3 +2063,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Splitting the socket lock into acquire and release steps, and relying on one systemd unit.
 
 **Consequences**: Two agents on one host need different state directories as well as different sockets and interface names. A daemon that cannot take the lock reports a sanitized error and does not touch the interface or the filter.
+
+## ADR-112 — The agent reads its configuration from /etc/zedhub/agent.json by default
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-10 |
+| Decision maker | Product owner |
+
+**Context**: The P1-10 specification names the state directory and the socket but not a default configuration file, so `zedhubd` without `--config` had no defined behavior.
+
+**Decision**: `zedhubd` reads `/etc/zedhub/agent.json` when `--config` is omitted. An explicit empty `--config` is a usage error (exit 2). The path is root-owned and subject to the same permission checks as an explicit path.
+
+**Alternatives considered**: A file inside the state directory, and making `--config` mandatory.
+
+**Consequences**: The systemd unit may omit the flag; it passes it explicitly today. Documents that list the default paths must include this one.

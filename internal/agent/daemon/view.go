@@ -40,7 +40,7 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 		}
 		v.BaseSeq = c.Seq - 1
 	}
-	v.Self = admission.SelfConfig{NodeID: self.GetNodeId(), NetworkID: self.GetNetworkId(), LifecycleState: lifecycle(self.GetLifecycleState()), NodeKeyExpiresUnixS: self.GetNodeKeyExpiresUnixS()}
+	v.Self = admission.SelfConfig{NodeID: self.GetNodeId(), NetworkID: self.GetNetworkId(), LifecycleState: admissionLifecycle(self.GetLifecycleState()), NodeKeyExpiresUnixS: self.GetNodeKeyExpiresUnixS()}
 	copy(v.Self.NodePublicKey[:], self.GetNodePublicKey())
 	var err error
 	v.Self.Addresses, err = prefixes(self.GetAddresses())
@@ -48,7 +48,7 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 		return ErrBinding
 	}
 	for _, p := range s.GetPeers() {
-		peer := admission.PeerConfig{NodeID: p.GetNodeId(), LifecycleState: lifecycle(p.GetLifecycleState()), NodeKeyExpiresUnixS: p.GetNodeKeyExpiresUnixS(), MayInitiateEcho: p.GetMayInitiateEcho()}
+		peer := admission.PeerConfig{NodeID: p.GetNodeId(), LifecycleState: admissionLifecycle(p.GetLifecycleState()), NodeKeyExpiresUnixS: p.GetNodeKeyExpiresUnixS(), MayInitiateEcho: p.GetMayInitiateEcho()}
 		copy(peer.NodePublicKey[:], p.GetNodePublicKey())
 		peer.AllowedIPs, err = prefixes(p.GetAllowedIps())
 		if err != nil {
@@ -73,7 +73,7 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 	return a.installer.Apply(ctx, v, a.machine)
 }
 
-func lifecycle(s controlv1.NodeLifecycleState) admission.NodeLifecycleState {
+func admissionLifecycle(s controlv1.NodeLifecycleState) admission.NodeLifecycleState {
 	switch s {
 	case controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE:
 		return admission.LifecycleActive

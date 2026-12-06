@@ -1,0 +1,413 @@
+//go:build linux
+
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/adapters"
+	"github.com/zed378/zedhub/internal/agent/admission"
+	"github.com/zed378/zedhub/internal/agent/agentlock"
+	"github.com/zed378/zedhub/internal/agent/config"
+	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/daemon"
+	"github.com/zed378/zedhub/internal/agent/enrollflow"
+	"github.com/zed378/zedhub/internal/agent/filter"
+	"github.com/zed378/zedhub/internal/agent/hostlinux"
+	"github.com/zed378/zedhub/internal/agent/identity"
+	"github.com/zed378/zedhub/internal/agent/install"
+	"github.com/zed378/zedhub/internal/agent/keys"
+	"github.com/zed378/zedhub/internal/agent/lifecycle"
+	"github.com/zed378/zedhub/internal/agent/localapi"
+	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
+	"github.com/zed378/zedhub/internal/agent/ping"
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
+	"github.com/zed378/zedhub/internal/agent/state"
+	"github.com/zed378/zedhub/internal/agent/wg"
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+)
+
+// hostDataplane retains close and diagnostic seams without exposing backend
+// internals or erasing the filter's ADR-106 optional close-only method.
+type hostDataplane interface {
+	wg.Dataplane
+	adapters.HandshakeSource
+	Close() error
+}
+
+func platformRun(ctx context.Context, opts Options) error {
+	return run(ctx, opts, dependencies{
+		load:    config.Load,
+		acquire: func(dir string) (ownership, error) { return agentlock.Acquire(dir) },
+		compose: compose,
+	})
+}
+
+type linuxProcess struct {
+	supervisor *daemon.Supervisor
+	socket     *localapi.Server
+	managed    *agentruntime.Managed
+	slot       *sessionSlot
+	dataplane  hostDataplane
+	runFailed  bool
+}
+
+func (p *linuxProcess) Run(ctx context.Context) error {
+	err := p.supervisor.Run(ctx)
+	p.runFailed = errors.Is(err, daemon.ErrSupervisorShutdown)
+	return err
+}
+func (p *linuxProcess) Close(ctx context.Context) error {
+	if p.runFailed {
+		return ErrShutdown
+	}
+	if p.managed != nil && p.managed.Down(ctx) != nil {
+		return ErrShutdown
+	}
+	if p.slot != nil {
+		if s := p.slot.get(); s != nil {
+			s.views.Detach()
+			if (installerSlot{p.slot}).Down(ctx) != nil {
+				return ErrShutdown
+			}
+		}
+	}
+	if p.dataplane != nil && p.dataplane.Close() != nil {
+		return ErrShutdown
+	}
+	if p.socket != nil && p.socket.Close() != nil {
+		return ErrShutdown
+	}
+	return nil
+}
+
+// compose runs only while agent.lock is held. For an enrolled node closed
+// recovery precedes Listen; enrollment creates no host attachment (ADR-108).
+func compose(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
+	p := &linuxProcess{}
+	ids, err := identity.OpenFileStore(cfg.StateDir)
+	if err != nil {
+		return p, ErrStartup
+	}
+	rec, err := ids.Load(ctx, cfg.ControllerID)
+	if err != nil && !errors.Is(err, identity.ErrMissing) {
+		return p, ErrStartup
+	}
+	enrolled := err == nil
+	if err := checkExistingKeyCustody(cfg.StateDir); err != nil {
+		return p, err
+	}
+	keyIdentity, err := keys.LoadOrCreate(cfg.StateDir)
+	if err != nil {
+		return p, ErrStartup
+	}
+	roots, err := cfg.RootCAs()
+	if err != nil {
+		return p, ErrStartup
+	}
+	proxy, err := cfg.LoadProxy()
+	if err != nil {
+		return p, ErrStartup
+	}
+	store, err := state.OpenFileStore(cfg.StateDir)
+	if err != nil {
+		return p, ErrStartup
+	}
+	preparer, err := enrollflow.New(enrollflow.Config{ControllerURL: cfg.ControllerURL, ControllerID: cfg.ControllerID, RootCAs: roots, Proxy: proxy, Identity: keyIdentity, IdentityStore: ids, ProtectedRecord: store})
+	if err != nil {
+		return p, ErrStartup
+	}
+	nft, err := hostlinux.NewFilter(*cfg)
+	if err != nil {
+		return p, ErrStartup
+	}
+	dp, err := hostlinux.NewDataplane(*cfg)
+	if err != nil {
+		return p, ErrStartup
+	}
+	p.dataplane = dp
+	slot := &sessionSlot{}
+	p.slot = slot
+	var managed *agentruntime.Managed
+	bind := func(ctx context.Context) error {
+		r, err := ids.Load(ctx, cfg.ControllerID)
+		if err != nil {
+			return ErrStartup
+		}
+		if old := slot.get(); old != nil {
+			if old.record.NodeID != r.NodeID || old.record.NetworkID != r.NetworkID {
+				return ErrStartup
+			}
+			return nil
+		}
+		s, err := newSession(ctx, cfg, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: cfg.ControllerURL, RootCAs: roots, Proxy: proxy})
+		if err != nil {
+			return err
+		}
+		slot.set(s)
+		return nil
+	}
+	if enrolled {
+		if rec == nil {
+			return p, ErrStartup
+		}
+		if err := bind(ctx); err != nil {
+			return p, err
+		}
+		s := slot.get()
+		s.tornDown = false
+		if err := s.installer.Start(ctx, keyIdentity.PublicKeys().Machine); err != nil {
+			return p, ErrStartup
+		}
+		if err := s.receiver.SeedRevisionFloor(s.installer.Status().RevisionFloor); err != nil {
+			return p, ErrStartup
+		}
+		s.recovered = true
+	}
+	r, err := agentruntime.New(agentruntime.Config{Keys: machineKeys{keyIdentity}, Installer: installerSlot{slot}, Control: controlSlot{slot}, Netmaps: netmapSlot{slot}, LeaseCheckInterval: time.Second, ShutdownTimeout: 10 * time.Second, CancelProbes: slot.cancelProbes})
+	if err != nil {
+		return p, ErrStartup
+	}
+	managed, err = agentruntime.NewManaged(context.WithoutCancel(ctx), r, prepareAndBind{preparer: preparer, bind: bind})
+	if err != nil {
+		return p, ErrStartup
+	}
+	p.managed = managed
+	diagnostics := &localViews{slot: slot, managed: managed, dataplane: dp}
+	probe, err := ping.NewAdapter(context.WithoutCancel(ctx), cfg.InterfaceName, diagnostics)
+	if err != nil {
+		return p, ErrStartup
+	}
+	// The handler resolves the supervisor only after Listen; construction itself
+	// must not admit mutations or start a worker (ADR-109, U149).
+	handler := &daemon.ForwardingHandler{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	socket, err := localapi.NewServer(localapi.Config{Path: opts.SocketPath, OperatorGroup: cfg.OperatorGroup, Logger: logger}, handler)
+	if err != nil {
+		return p, ErrStartup
+	}
+	p.socket = socket
+	p.supervisor, err = daemon.NewSupervisor(daemon.SupervisorConfig{Runtime: managed, Socket: socket, Handler: handler, Enrolled: enrolled, ShutdownTimeout: 10 * time.Second, StartupTimeout: 60 * time.Second})
+	if err != nil {
+		return p, ErrStartup
+	}
+	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe}); err != nil {
+		return p, ErrStartup
+	}
+	return p, nil
+}
+
+func checkExistingKeyCustody(dir string) error {
+	// ADR-038/105/108: pending or protected state also means that missing keys
+	// cannot be regenerated as a fresh identity after a crash.
+	existing := false
+	for _, name := range []string{identity.FileName, identity.PendingFileName, "install.state"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			existing = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return ErrStartup
+		}
+	}
+	if existing {
+		for _, name := range []string{"machine.key", "node.key", "disco.key"} {
+			if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+				return ErrStartup
+			}
+		}
+	}
+	return nil
+}
+
+type prepareAndBind struct {
+	preparer agentruntime.UpPreparer
+	bind     func(context.Context) error
+}
+
+func (p prepareAndBind) PrepareUp(ctx context.Context, url, network string, key []byte) error {
+	defer clear(key)
+	if err := p.preparer.PrepareUp(ctx, url, network, key); err != nil {
+		return err
+	}
+	return p.bind(ctx)
+}
+
+type machineKeys struct{ identity *keys.Identity }
+
+func (k machineKeys) LoadMachinePublicKey(ctx context.Context) ([32]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return [32]byte{}, err
+	}
+	return k.identity.PublicKeys().Machine, nil
+}
+
+type session struct {
+	record    identity.Record
+	installer *install.Installer
+	receiver  *agentnetmap.Receiver
+	control   *control.Client
+	views     *adapters.Views
+	recovered bool
+	tornDown  bool
+}
+type sessionSlot struct {
+	mu      sync.RWMutex
+	current *session
+}
+
+func (s *sessionSlot) get() *session  { s.mu.RLock(); defer s.mu.RUnlock(); return s.current }
+func (s *sessionSlot) set(v *session) { s.mu.Lock(); defer s.mu.Unlock(); s.current = v }
+func (s *sessionSlot) cancelProbes() {
+	if v := s.get(); v != nil {
+		v.views.Detach()
+	}
+}
+
+func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, transport control.ClientConfig) (*session, error) {
+	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node}
+	private, err := key.WireGuardPrivateKey()
+	if err != nil {
+		return nil, ErrStartup
+	}
+	installer, err := install.NewInstaller(install.Config{Local: local, NodePrivateKey: private, ControllerOrigin: cfg.ControllerURL, ListenPort: int(cfg.ListenPort), Enrolled: true, Filter: nft, Dataplane: dp, StateStore: store})
+	if err != nil {
+		return nil, ErrStartup
+	}
+	views, err := adapters.NewViews(context.WithoutCancel(ctx))
+	if err != nil {
+		return nil, ErrStartup
+	}
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local}, OnLeaseExpired: views.Detach})
+	if err != nil {
+		return nil, ErrStartup
+	}
+	auth, err := control.NewMachineAuthenticator(control.MachineAuthenticatorConfig{Identity: key, ControllerID: cfg.ControllerID, NetworkID: rec.NetworkID, NodeID: rec.NodeID})
+	if err != nil {
+		return nil, ErrStartup
+	}
+	transport.Authenticator = auth
+	transport.NetmapHandler = receiver
+	client, err := control.NewClient(transport)
+	if err != nil {
+		return nil, ErrStartup
+	}
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, tornDown: true}, nil
+}
+
+type installerSlot struct{ *sessionSlot }
+
+func (s installerSlot) Start(ctx context.Context, key [32]byte) error {
+	v := s.get()
+	if v == nil {
+		return ErrStartup
+	}
+	v.tornDown = false
+	if v.recovered {
+		v.recovered = false
+		return nil
+	}
+	if err := v.installer.Start(ctx, key); err != nil {
+		return err
+	}
+	// U163 also consumes this seam; bootstrap must never start a control worker
+	// before the receiver enforces the protected floor (ADR-089, AB-13).
+	return v.receiver.SeedRevisionFloor(v.installer.Status().RevisionFloor)
+}
+func (s installerSlot) CheckLease(ctx context.Context) (bool, error) {
+	v := s.get()
+	if v == nil {
+		return false, ErrStartup
+	}
+	ok, err := v.installer.CheckLease(ctx)
+	if !ok || err != nil {
+		v.views.Detach()
+	}
+	return ok, err
+}
+func (s installerSlot) Down(ctx context.Context) error {
+	v := s.get()
+	if v == nil {
+		return nil
+	}
+	v.views.Detach()
+	if v.tornDown {
+		return nil
+	}
+	if err := v.installer.Down(ctx); err != nil {
+		return err
+	}
+	v.tornDown = true
+	return nil
+}
+func (s installerSlot) Status() install.Status {
+	if v := s.get(); v != nil {
+		return v.installer.Status()
+	}
+	return install.Status{}
+}
+
+type controlSlot struct{ *sessionSlot }
+
+func (s controlSlot) Run(ctx context.Context) error {
+	v := s.get()
+	if v == nil {
+		return ErrStartup
+	}
+	return v.control.Run(ctx)
+}
+func (s controlSlot) Status() control.ClientStatus {
+	if v := s.get(); v != nil {
+		return v.control.Status()
+	}
+	return control.ClientStatus{}
+}
+
+type netmapSlot struct{ *sessionSlot }
+
+func (s netmapSlot) BuildSubscribeRequest(ctx context.Context, version controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	v := s.get()
+	if v == nil {
+		return nil, ErrStartup
+	}
+	return v.receiver.BuildSubscribeRequest(ctx, version)
+}
+func (s netmapSlot) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelope) error {
+	v := s.get()
+	if v == nil {
+		return ErrStartup
+	}
+	return v.receiver.HandleNetmap(ctx, env)
+}
+func (s netmapSlot) CheckLease(ctx context.Context) bool {
+	v := s.get()
+	return v != nil && v.receiver.CheckLease(ctx)
+}
+func (s netmapSlot) SeedRevisionFloor(floor uint64) error {
+	v := s.get()
+	if v == nil {
+		return ErrStartup
+	}
+	return v.receiver.SeedRevisionFloor(floor)
+}
+func (s netmapSlot) Detach() {
+	if v := s.get(); v != nil {
+		v.views.Detach()
+		v.receiver.Detach()
+	}
+}
+
+func (s netmapSlot) DetachContext(ctx context.Context) error {
+	v := s.get()
+	if v == nil {
+		return nil
+	}
+	v.views.Detach()
+	return v.receiver.DetachContext(ctx)
+}

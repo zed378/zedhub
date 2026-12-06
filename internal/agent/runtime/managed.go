@@ -86,6 +86,16 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			if busy {
 				return ErrAlreadyRunning
 			}
+			// ADR-107: a request for another network must still be refused while an
+			// overlay is active. Preparation on an enrolled node is side-effect free.
+			if networkID != "" {
+				key := []byte(preauthKey)
+				err := m.prepare.PrepareUp(ctx, controllerURL, networkID, key)
+				clear(key)
+				if err != nil {
+					return ErrPrepareUp
+				}
+			}
 			return m.waitConnected(ctx, old)
 		}
 	}

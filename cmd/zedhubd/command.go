@@ -1,0 +1,89 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/zed378/zedhub/internal/agent/bootstrap"
+)
+
+const version = "dev"
+
+type bootstrapRunner func(context.Context, string, string, io.Writer) error
+
+// defaultConfigPath is the root-owned configuration location used when --config is
+// omitted (ADR-112).
+const defaultConfigPath = "/etc/zedhub/agent.json"
+
+func runWithSignals(args []string, stdout, stderr io.Writer, start bootstrapRunner) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runWith(ctx, args, stdout, stderr, start)
+}
+
+func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, start bootstrapRunner) int {
+	flags := flag.NewFlagSet("zedhubd", flag.ContinueOnError)
+	// AB-21: flag errors may contain arbitrary argument values.
+	flags.SetOutput(io.Discard)
+	var configPath, socketPath string
+	var showVersion, showHelp bool
+	flags.StringVar(&configPath, "config", defaultConfigPath, "agent configuration path (ADR-112)")
+	flags.StringVar(&socketPath, "socket", "", "local control socket path")
+	flags.BoolVar(&showVersion, "version", false, "show version")
+	flags.BoolVar(&showHelp, "help", false, "show help")
+	flags.BoolVar(&showHelp, "h", false, "show help")
+	invalid := flags.Parse(args) != nil || flags.NArg() != 0
+	flags.Visit(func(f *flag.Flag) {
+		if (f.Name == "config" || f.Name == "socket") && f.Value.String() == "" {
+			invalid = true
+		}
+	})
+	if invalid {
+		if _, err := fmt.Fprintln(stderr, "zedhubd: invalid command usage; use --help"); err != nil {
+			return 2
+		}
+		return 2
+	}
+	if showHelp {
+		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--version|-version|--help]"); err != nil {
+			return 1
+		}
+		return 0
+	}
+	if showVersion {
+		if _, err := fmt.Fprintf(stdout, "zedhubd version %s\n", version); err != nil {
+			return 1
+		}
+		return 0
+	}
+	if err := start(ctx, configPath, socketPath, stderr); err != nil {
+		// ADR-098: bootstrap owns cleanup. Never hide a joined cleanup failure
+		// merely because it also contains the process cancellation error.
+		if err == context.Canceled && ctx.Err() != nil {
+			return 0
+		}
+		// AB-21: arbitrary causes can carry configuration or credential data.
+		message := "zedhubd: daemon startup or shutdown failed"
+		switch {
+		case errors.Is(err, bootstrap.ErrShutdown):
+			message = "zedhubd: daemon shutdown incomplete"
+		case errors.Is(err, bootstrap.ErrUnsupported):
+			message = "zedhubd: unsupported operating system"
+		case errors.Is(err, bootstrap.ErrConfig):
+			message = "zedhubd: invalid agent configuration"
+		case errors.Is(err, bootstrap.ErrLock):
+			message = "zedhubd: state directory unavailable or already held"
+		}
+		if _, writeErr := fmt.Fprintln(stderr, message); writeErr != nil {
+			return 1
+		}
+		return 1
+	}
+	return 0
+}

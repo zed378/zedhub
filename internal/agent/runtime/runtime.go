@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/install"
 )
 
 var (
@@ -19,6 +20,7 @@ var (
 	ErrControlSessionStopped = errors.New("agent runtime: control session stopped unexpectedly")
 	ErrLeaseCheck            = errors.New("agent runtime: failed to enforce installation lease")
 	ErrShutdown              = errors.New("agent runtime: shutdown failed")
+	ErrRevisionFloorSeed     = errors.New("agent runtime: failed to seed protected revision floor")
 	ErrAlreadyRunning        = errors.New("agent runtime: already running")
 )
 
@@ -34,6 +36,7 @@ type KeyStore interface {
 // deny-barrier implementation rather than being duplicated here.
 type Installer interface {
 	Start(ctx context.Context, machinePublicKey [32]byte) error
+	Status() install.Status
 	CheckLease(ctx context.Context) (bool, error)
 	Down(ctx context.Context) error
 }
@@ -43,6 +46,7 @@ type Installer interface {
 // allowing the control session to reconnect for fresh authenticated state.
 type NetmapSource interface {
 	control.NetmapHandler
+	SeedRevisionFloor(floor uint64) error
 	CheckLease(ctx context.Context) bool
 }
 
@@ -165,6 +169,12 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 	if err := r.cfg.Installer.Start(ctx, machinePublicKey); err != nil {
 		return errors.Join(ErrInstallerStart, r.downAfterFailure(ctx))
 	}
+	// The protected installer record remains the sole floor authority. Seed the
+	// volatile receiver before any control writer can offer a snapshot (ADR-089,
+	// ADR-109); a failure leaves startup closed and aborts composition.
+	if err := r.cfg.Netmaps.SeedRevisionFloor(r.cfg.Installer.Status().RevisionFloor); err != nil {
+		return errors.Join(ErrRevisionFloorSeed, r.downAfterFailure(ctx))
+	}
 	if ctx.Err() != nil {
 		return r.downAfterFailure(ctx)
 	}
@@ -232,6 +242,7 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		select {
 		case sessionErr := <-sessionDone:
 			_ = sessionErr
+			sessionExited = true
 		case <-shutdownCtx.Done():
 			r.mu.Lock()
 			r.lingeringSession = sessionDone
@@ -239,7 +250,15 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			shutdownFailed = true
 		}
 	}
-	if err := r.detachAndDown(shutdownCtx); err != nil {
+	if !sessionExited {
+		// A stuck writer must not leave the gate open (hard rule 3). Detach is
+		// best effort under a fresh bound, then the installer tears down; the
+		// installer refuses applies after Down, so a late writer cannot reopen.
+		shutdownFailed = true
+		stuckCtx, stuckCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
+		_ = r.detachAndDown(stuckCtx)
+		stuckCancel()
+	} else if err := r.detachAndDown(shutdownCtx); err != nil {
 		shutdownFailed = true
 	}
 	if shutdownFailed {
@@ -263,9 +282,14 @@ func (r *Runtime) cancelProbes() {
 }
 
 func (r *Runtime) detachAndDown(ctx context.Context) error {
-	// U138/ADR-109: invoke only after the control writer is stopped (or its
-	// deadline expires), never synchronously inside a receiver apply callback.
-	if source, ok := r.cfg.Netmaps.(interface{ Detach() }); ok {
+	// U138/ADR-109: invoke only after the control writer has stopped, never
+	// synchronously inside a receiver apply callback. New receivers can honor
+	// the shared shutdown deadline; the legacy method remains usable afterward.
+	if source, ok := r.cfg.Netmaps.(interface{ DetachContext(context.Context) error }); ok {
+		if err := source.DetachContext(ctx); err != nil {
+			return ErrShutdown
+		}
+	} else if source, ok := r.cfg.Netmaps.(interface{ Detach() }); ok {
 		source.Detach()
 	}
 	if err := r.cfg.Installer.Down(ctx); err != nil {

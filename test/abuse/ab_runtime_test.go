@@ -177,10 +177,10 @@ func TestAB10_Runtime_FailedSetupLeavesNothingPermissive(t *testing.T) {
 		<-started
 
 		st := inst.Status()
-		if !st.Started || st.GateOpen || st.HasActiveSessionSnapshot || st.RevisionFloor != 5 || f.isOpen() {
+		if !st.Started || st.GateOpen || st.HasActiveSessionSnapshot || st.RevisionFloor != 5 || recv.Status().RevisionFloor != 5 || f.isOpen() {
 			cancel()
 			t.Logf("run ended: %v", <-done)
-			t.Fatalf("persisted record reopened or lost floor on restart: %+v", st)
+			t.Fatalf("persisted record reopened or installer/receiver lost floor on restart: installer=%+v receiver=%+v", st, recv.Status())
 		}
 		delta := &controlv1.NetmapEnvelope{
 			ProtocolMajor:   1,

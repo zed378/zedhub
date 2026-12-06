@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
@@ -80,7 +79,7 @@ type Status struct {
 
 // Installer serializes five-step deny-barrier updates on a single agent.
 type Installer struct {
-	mu               sync.Mutex
+	mu               contextMutex
 	local            admission.LocalIdentity
 	nodePrivKey      wg.PrivateKey
 	controllerOrigin string
@@ -155,7 +154,9 @@ func NewInstaller(cfg Config) (*Installer, error) {
 // reopening traffic from disk), verifies/closes the owned nftables table, clears
 // live sets, and prepares the owned WireGuard device closed.
 func (i *Installer) Start(ctx context.Context, machinePubKey [32]byte) error {
-	i.mu.Lock()
+	if err := i.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer i.mu.Unlock()
 
 	if i.versionRefused != nil {
@@ -208,7 +209,13 @@ func (i *Installer) Start(ctx context.Context, machinePubKey [32]byte) error {
 
 // Apply validates view and runs the serialized five-step deny barrier.
 func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKey [32]byte) error {
-	i.mu.Lock()
+	// Preserve the immediate canceled-apply containment path (ADR-055).
+	// If another writer owns installation, never outwait shutdown to acquire it.
+	if !i.mu.TryLock() {
+		if err := i.mu.LockContext(ctx); err != nil {
+			return err
+		}
+	}
 	defer i.mu.Unlock()
 
 	if !i.started {
@@ -396,14 +403,18 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 // CloseGateOnExpiry closes gate_open when the ADR-045 offline lease or
 // node-key expiry cutoff is reached without deleting the running daemon's link.
 func (i *Installer) CloseGateOnExpiry(ctx context.Context) error {
-	i.mu.Lock()
+	if err := i.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer i.mu.Unlock()
 	return i.closeGateKeepClosedLocked(ctx)
 }
 
 // CheckLease closes the gate if the active monotonic lease or key expiry has elapsed.
 func (i *Installer) CheckLease(ctx context.Context) (bool, error) {
-	i.mu.Lock()
+	if err := i.mu.LockContext(ctx); err != nil {
+		return false, err
+	}
 	defer i.mu.Unlock()
 	if !i.gateOpen {
 		return false, nil
@@ -427,7 +438,9 @@ func (i *Installer) CheckLease(ctx context.Context) (bool, error) {
 // peers/routes/link, and delete the owned nftables table only after link and
 // route absence is proven (ADR-055, ADR-057).
 func (i *Installer) Down(ctx context.Context) error {
-	i.mu.Lock()
+	if err := i.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer i.mu.Unlock()
 	if i.versionRefused != nil {
 		return i.versionRefused
@@ -441,15 +454,25 @@ func (i *Installer) Down(ctx context.Context) error {
 	}
 	i.gateOpen = false
 	i.hasActiveSnapshot = false
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := i.filter.FlushLiveSets(ctx); err != nil {
 		return i.detachLocked(ctx, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	if err := i.dataplane.Teardown(ctx); err != nil {
 		// Preserve closed table whenever link deletion fails (ADR-055).
 		return err
 	}
-	return i.filter.DeleteTable(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// ADR-098: a successful backend return does not renew the shared budget.
+	return errors.Join(i.filter.DeleteTable(ctx), ctx.Err())
 }
 
 // Status returns a copied, coherent installation view (ADR-099). Active fields

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/install"
 	"github.com/zed378/zedhub/internal/agent/runtime"
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
@@ -30,6 +31,7 @@ func (f *fakeParts) LoadMachinePublicKey(context.Context) ([32]byte, error) {
 }
 func (f *fakeParts) Start(context.Context, [32]byte) error    { return f.step("closed") }
 func (f *fakeParts) CheckLease(context.Context) (bool, error) { return false, nil }
+func (f *fakeParts) Status() install.Status                   { return install.Status{} }
 func (f *fakeParts) Down(context.Context) error               { return f.step("down") }
 func (f *fakeParts) Run(ctx context.Context) error {
 	if err := f.step("control"); err != nil {
@@ -43,6 +45,7 @@ func (f *fakeParts) Run(ctx context.Context) error {
 type fakeMaps struct{}
 
 func (fakeMaps) CheckLease(context.Context) bool { return true }
+func (fakeMaps) SeedRevisionFloor(uint64) error  { return nil }
 func (fakeMaps) BuildSubscribeRequest(context.Context, controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
 	return nil, nil
 }

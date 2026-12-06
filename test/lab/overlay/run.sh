@@ -480,6 +480,7 @@ assert_daemon_alive() {
     "$REACHABLE_B_NS") pid=$DAEMON_B_PID ;;
     "$MEMBER_C_NS") pid=$DAEMON_C_PID ;;
     "${MEMBER_E_NS:-}") pid=${DAEMON_E_PID:-} ;;
+    "${S4E_NS_ACTIVE:-}") pid=${S4E_DAEMON_PID:-} ;;
     *) lab_die "$label: unknown daemon namespace"; return 1 ;;
   esac
   [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || \

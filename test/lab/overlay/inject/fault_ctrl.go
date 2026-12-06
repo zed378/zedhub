@@ -345,3 +345,16 @@ func runFaultController(ctx context.Context, cfg FaultControllerConfig) error {
 		return err
 	}
 }
+
+// initDB creates and migrates an empty controller database so admin commands
+// can run before any controller daemon exists in a lab sub-scenario.
+func initDB(ctx context.Context, path string) error {
+	if path == "" {
+		return errors.New("init-db requires -db")
+	}
+	repo, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	if err != nil {
+		return fmt.Errorf("init controller db: %w", err)
+	}
+	return repo.Close()
+}

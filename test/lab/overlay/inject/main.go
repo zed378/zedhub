@@ -32,7 +32,7 @@ func run(ctx context.Context, args []string, out, diag io.Writer) error {
 	fs := flag.NewFlagSet("labinject", flag.ContinueOnError)
 	fs.SetOutput(diag)
 
-	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, or fault-controller")
+	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, fault-controller, or init-db")
 	ifname := fs.String("ifname", "", "zhlab- interface name")
 	table := fs.String("table", filter.DefaultTableName, "nftables inet table name")
 	srcStr := fs.String("src", "", "source IPv4/IPv6 address")
@@ -104,6 +104,11 @@ func run(ctx context.Context, args []string, out, diag io.Writer) error {
 
 	case "nft-status":
 		return readNFTStatus(ctx, *ifname, *table, out)
+
+	case "init-db":
+		// The product refuses admin commands on an uninitialized database
+		// (ErrSchemaUninitialized); only the daemon or this helper may create it.
+		return initDB(ctx, *dbPath)
 
 	case "fault-controller":
 		return runFaultController(ctx, FaultControllerConfig{

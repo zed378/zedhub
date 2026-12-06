@@ -109,6 +109,7 @@ s4_setup_ctrl_db() {
   local network_pattern='^id=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) '
   old_umask=$(umask)
   umask 0077
+  "$BIN_DIR/labinject" -mode=init-db -db="$db_path"
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin bootstrap \
     --db "$db_path" --pepper-file "$PEPPER_FILE" > "${log_prefix}-bootstrap.log"
   net_line=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network create \
@@ -182,6 +183,7 @@ EOF
   lab_ns_spawn "$s4e_ns" "$BIN_DIR/zedhubd" --config "$ver_cfg" --socket "$ver_sock" \
     > "$ver_dir/zedhubd-init.log" 2>&1 &
   ver_daemon_pid=$!
+  S4E_NS_ACTIVE=$s4e_ns S4E_DAEMON_PID=$ver_daemon_pid
   OWNED_PIDS+=("$ver_daemon_pid")
   wait_for_socket "$ver_sock" "$ver_daemon_pid" "s4e-ver-init" "$ver_dir/zedhubd-init.log"
   lab_ns_exec "$s4e_ns" "$BIN_DIR/zedhub" up --socket "$ver_sock" \
@@ -301,6 +303,7 @@ EOF
   lab_ns_spawn "$s4e_ns" env PATH="$bar_dir/fakebin:$PATH" "$BIN_DIR/zedhubd" \
     --config "$bar_cfg" --socket "$bar_sock" > "$bar_dir/zedhubd.log" 2>&1 &
   bar_daemon_pid=$!
+  S4E_NS_ACTIVE=$s4e_ns S4E_DAEMON_PID=$bar_daemon_pid
   OWNED_PIDS+=("$bar_daemon_pid")
   wait_for_socket "$bar_sock" "$bar_daemon_pid" "s4e-bar" "$bar_dir/zedhubd.log"
   lab_ns_exec "$s4e_ns" "$BIN_DIR/zedhub" up --socket "$bar_sock" \
@@ -353,6 +356,7 @@ EOF
   lab_ns_spawn "$s4e_ns" "$BIN_DIR/zedhubd" --config "$rev_cfg" --socket "$rev_sock" \
     > "$rev_dir/zedhubd.log" 2>&1 &
   rev_daemon_pid=$!
+  S4E_NS_ACTIVE=$s4e_ns S4E_DAEMON_PID=$rev_daemon_pid
   OWNED_PIDS+=("$rev_daemon_pid")
   wait_for_socket "$rev_sock" "$rev_daemon_pid" "s4e-rev" "$rev_dir/zedhubd.log"
   lab_ns_exec "$s4e_ns" "$BIN_DIR/zedhub" up --socket "$rev_sock" \

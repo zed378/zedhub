@@ -116,11 +116,11 @@ func New(cfg Config) (*Runtime, error) {
 // recovery; no cached record can reopen the gate. The netmap receiver continues
 // lease checks during controller outages while the session retries.
 func (r *Runtime) Run(ctx context.Context) error {
-	return r.run(ctx, nil)
+	return r.run(ctx, nil, nil)
 }
 
 // run acknowledges startup only after closed recovery succeeds (ADR-057).
-func (r *Runtime) run(ctx context.Context, started func()) (result error) {
+func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan chan bool) (result error) {
 	if r == nil || ctx == nil || r.cfg.Keys == nil || r.cfg.Installer == nil ||
 		r.cfg.Control == nil || r.cfg.Netmaps == nil ||
 		r.cfg.LeaseCheckInterval <= 0 || r.cfg.ShutdownTimeout <= 0 {
@@ -192,6 +192,14 @@ func (r *Runtime) run(ctx context.Context, started func()) (result error) {
 	for result == nil && !sessionExited && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
+		case reply := <-gateChecks:
+			// ADR-110: checks share the runtime owner instead of blocking a
+			// local request on the installer's lock. Replies have capacity one.
+			open, err := r.cfg.Installer.CheckLease(runCtx)
+			if err != nil {
+				result = ErrLeaseCheck
+			}
+			reply <- open && err == nil && runCtx.Err() == nil
 		case sessionErr := <-sessionDone:
 			sessionExited = true
 			_ = sessionErr

@@ -53,7 +53,7 @@ func New(cfg Config) (*Adapter, error) {
 }
 
 func (a *Adapter) active() (InstalledView, context.Context) {
-	if a.cfg.NodeID == "" || a.cfg.NetworkID == "" {
+	if a == nil || a.cfg.Runtime == nil || a.cfg.Installed == nil || a.cfg.NodeID == "" || a.cfg.NetworkID == "" {
 		return InstalledView{}, nil
 	}
 	r := a.cfg.Runtime.Snapshot()
@@ -68,11 +68,16 @@ func (a *Adapter) active() (InstalledView, context.Context) {
 	if !ok || d.After(v.Deadline) {
 		return InstalledView{}, nil
 	}
+	for _, p := range v.Peers {
+		if p.NodeID == a.cfg.NodeID {
+			return InstalledView{}, nil
+		}
+	}
 	return v, lifetime
 }
 
 func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
-	if ctx == nil {
+	if a == nil || a.cfg.Runtime == nil || a.cfg.Installed == nil || ctx == nil {
 		return lifecycle.Status{}, ErrUnavailable
 	}
 	if err := ctx.Err(); err != nil {
@@ -80,11 +85,15 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 	}
 	r := a.cfg.Runtime.Snapshot()
 	s := lifecycle.Status{State: "down", NodeID: a.cfg.NodeID, NetworkID: a.cfg.NetworkID, Addresses: []string{}, Peers: []lifecycle.StatusPeer{}}
-	if r.Running || r.Starting {
+	if (r.Running || r.Starting) && !r.Stopping {
 		s.State = "connecting"
 	}
-	if a.cfg.Control != nil && r.Running && !r.Stopping {
-		s.ControllerConnected = a.cfg.Control.Status().State == control.StateConnected
+	if r.Running && !r.Stopping {
+		if a.cfg.Control != nil {
+			s.ControllerConnected = a.cfg.Control.Status().State == control.StateConnected
+		} else {
+			s.ControllerConnected = r.ControllerConnected
+		}
 	}
 	v, lifetime := a.active()
 	if lifetime == nil {
@@ -105,8 +114,21 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 			return lifecycle.Status{}, ErrUnavailable
 		}
 	}
+	rAfter := a.cfg.Runtime.Snapshot()
+	if !rAfter.Running || rAfter.Starting || rAfter.Stopping {
+		if (!rAfter.Running && !rAfter.Starting) || rAfter.Stopping {
+			s.State = "down"
+			s.ControllerConnected = false
+		}
+		return s, nil
+	}
 	if lifetime.Err() != nil {
 		return s, nil
+	}
+	if a.cfg.Control != nil {
+		s.ControllerConnected = a.cfg.Control.Status().State == control.StateConnected
+	} else {
+		s.ControllerConnected = rAfter.ControllerConnected
 	}
 	s.State, s.GateOpen, s.LeaseExpires = "connected", true, v.Installation.LeaseExpiresUnixS
 	if !s.ControllerConnected {
@@ -129,7 +151,7 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 }
 
 func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.Peer, bool, error) {
-	if ctx == nil {
+	if a == nil || a.cfg.Runtime == nil || a.cfg.Installed == nil || ctx == nil {
 		return lifecycle.Peer{}, false, ErrUnavailable
 	}
 	if err := ctx.Err(); err != nil {
@@ -161,7 +183,7 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 }
 
 func (a *Adapter) ProbeContext(ctx context.Context, target netip.Addr) (context.Context, error) {
-	if ctx == nil || ctx.Err() != nil || !validAddress(target) {
+	if a == nil || a.cfg.Runtime == nil || a.cfg.Installed == nil || ctx == nil || ctx.Err() != nil || !validAddress(target) {
 		return nil, ping.ErrProbeUnauthorized
 	}
 	v, lifetime := a.active()

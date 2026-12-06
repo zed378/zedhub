@@ -44,6 +44,13 @@ type Supervisor struct {
 	lifetime context.Context
 	active   int
 	drained  chan struct{}
+	startup  *supervisorStartup
+}
+
+type supervisorStartup struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error // Published by closing done (AB-05).
 }
 
 func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
@@ -85,8 +92,19 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
+	var startup *supervisorStartup
+	var startupCtx context.Context
+	if s.cfg.Enrolled {
+		var stop context.CancelFunc
+		startupCtx, stop = context.WithTimeout(lifetime, s.cfg.StartupTimeout)
+		defer stop()
+		startup = &supervisorStartup{cancel: stop, done: make(chan struct{})}
+	}
 	s.mu.Lock()
 	s.lifetime = lifetime
+	// Publish cancellation before serving: Down can beat the automatic worker
+	// to admission and must still prevent it from reconnecting (ADR-109).
+	s.startup = startup
 	s.serving = true
 	s.mu.Unlock()
 	socketDone := make(chan struct{})
@@ -95,18 +113,17 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		_ = s.cfg.Socket.Serve(lifetime)
 		close(socketDone)
 	}()
-	startupDone := make(chan error, 1)
-	if s.cfg.Enrolled {
+	var startupDone <-chan struct{}
+	if startup != nil {
+		startupDone = startup.done
 		go func() {
-			startupCtx, stop := context.WithTimeout(lifetime, s.cfg.StartupTimeout)
-			defer stop()
-			startupDone <- s.Up(startupCtx, "", "", "")
+			defer startup.cancel()
+			startup.err = s.Up(startupCtx, "", "", "")
+			close(startup.done)
 		}()
-	} else {
-		startupDone <- nil
 	}
 	var result error
-	socketJoined, startupJoined := false, false
+	socketJoined, startupJoined := false, startup == nil
 	waiting := true
 	for waiting {
 		select {
@@ -116,9 +133,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			socketJoined = true
 			result = ErrSocket
 			waiting = false
-		case err := <-startupDone:
+		case <-startupDone:
 			startupJoined = true
 			startupDone = nil
+			err := startup.err
 			// A local Up may already own startup, or Down may cancel it while
 			// this readiness wait runs; neither ends the daemon (ADR-109).
 			if err != nil && !errors.Is(err, agentruntime.ErrNotConnected) &&
@@ -140,6 +158,16 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	cancel()
+	// Up preparation can still be entering the managed runtime when shutdown
+	// begins. Drain it before the final Down, so no late admission can recreate
+	// an overlay after teardown has reported success (ADR-109, AB-10).
+	drainOK := true
+	select {
+	case <-s.drained:
+	case <-shutdownCtx.Done():
+		drainOK = false
+		result = errors.Join(result, ErrSupervisorShutdown)
+	}
 	teardownOK := s.cfg.Runtime.Down(shutdownCtx) == nil
 	if !teardownOK {
 		result = errors.Join(result, ErrSupervisorShutdown)
@@ -158,14 +186,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			return errors.Join(result, ErrSupervisorShutdown)
 		}
 	}
-	select {
-	case <-s.drained:
-	case <-shutdownCtx.Done():
-		return errors.Join(result, ErrSupervisorShutdown)
-	}
 	// A failed managed join may leave a control writer alive. Keep resources
 	// quarantined rather than imply safe ownership release (AB-05, PG-38).
-	if !teardownOK {
+	if !teardownOK || !drainOK {
 		return result
 	}
 	if s.cfg.Socket.Close() != nil {
@@ -223,5 +246,18 @@ func (s *Supervisor) Down(ctx context.Context) error {
 		return err
 	}
 	defer finish()
+	s.mu.Lock()
+	startup := s.startup
+	s.mu.Unlock()
+	if startup != nil {
+		startup.cancel()
+		// Joining also covers a worker not scheduled yet. It cannot publish
+		// another automatic Up after this local Down succeeds (ADR-109).
+		select {
+		case <-startup.done:
+		case <-opCtx.Done():
+			return opCtx.Err()
+		}
+	}
 	return s.cfg.Runtime.Down(opCtx)
 }

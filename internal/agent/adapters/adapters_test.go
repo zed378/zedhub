@@ -2,6 +2,7 @@ package adapters_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	"github.com/zed378/zedhub/internal/agent/adapters"
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/install"
+	"github.com/zed378/zedhub/internal/agent/lifecycle"
+	"github.com/zed378/zedhub/internal/agent/localapi"
 	"github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/agent/ping"
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
@@ -227,6 +230,12 @@ func TestBadPublicationClearsPreviousAuthority(t *testing.T) {
 		func(v *adapters.InstalledView) { v.Netmap.LeaseExpired = true },
 		func(v *adapters.InstalledView) { v.Deadline = time.Time{} },
 		func(v *adapters.InstalledView) { v.Peers = append(v.Peers, v.Peers[0]) },
+		func(v *adapters.InstalledView) {
+			v.Installation.OwnAddresses = append(v.Installation.OwnAddresses, v.Installation.OwnAddresses[0])
+		},
+		func(v *adapters.InstalledView) {
+			v.Installation.OwnAddresses = append(v.Installation.OwnAddresses, netip.PrefixFrom(v.Peers[0].Addresses[0], 32))
+		},
 	} {
 		a, views, _, _, _ := fixture(t)
 		v := installed()
@@ -255,5 +264,126 @@ func TestSanitizedDependencyFailureAndDown(t *testing.T) {
 	cancel()
 	if _, _, err := a.ResolvePeer(ctx, peerID); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
+	}
+}
+
+func TestConfigValidationAndUnenrolledFailClosed(t *testing.T) {
+	views, err := adapters.NewViews(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runtimeSource{agentruntime.RuntimeStatus{Running: true, ControllerConnected: true}}
+	for _, cfg := range []adapters.Config{
+		{},
+		{Runtime: r},
+		{Installed: views},
+		{NodeID: nodeID, Runtime: r, Installed: views},
+		{NetworkID: networkID, Runtime: r, Installed: views},
+		{NodeID: "not-a-uuid", NetworkID: networkID, Runtime: r, Installed: views},
+		{NodeID: nodeID, NetworkID: "not-a-uuid", Runtime: r, Installed: views},
+	} {
+		if _, err := adapters.New(cfg); !errors.Is(err, adapters.ErrUnavailable) {
+			t.Fatalf("expected ErrUnavailable for %+v, got %v", cfg, err)
+		}
+	}
+
+	unenrolled, err := adapters.New(adapters.Config{Runtime: r, Installed: views})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := views.Publish(installed()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := unenrolled.Status(t.Context())
+	if err != nil || st.State != "connecting" || st.GateOpen || len(st.Peers) != 0 || !st.ControllerConnected {
+		t.Fatalf("unenrolled status: %+v, %v", st, err)
+	}
+	if _, ok, err := unenrolled.ResolvePeer(t.Context(), peerID); ok || err != nil {
+		t.Fatalf("unenrolled resolve: %v, %v", ok, err)
+	}
+	if _, err := unenrolled.ProbeContext(t.Context(), netip.MustParseAddr("100.64.0.2")); !errors.Is(err, ping.ErrProbeUnauthorized) {
+		t.Fatalf("unenrolled probe: %v", err)
+	}
+}
+
+func TestStoppingDuringHandshakeAndSelfPeerRejected(t *testing.T) {
+	a, views, r, _, h := fixture(t)
+	h.before = func() { r.state.Stopping = true }
+	st, err := a.Status(t.Context())
+	if err != nil || st.State != "down" || st.GateOpen || st.ControllerConnected || len(st.Peers) != 0 {
+		t.Fatalf("stopping status disclosed active view: %+v, %v", st, err)
+	}
+
+	r.state.Stopping = false
+	v := installed()
+	v.Peers[0].NodeID = nodeID
+	if err := views.Publish(v); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := a.ResolvePeer(t.Context(), nodeID); ok || err != nil {
+		t.Fatalf("self node ID resolved as peer: %v, %v", ok, err)
+	}
+	if _, err := a.ProbeContext(t.Context(), v.Peers[0].Addresses[0]); !errors.Is(err, ping.ErrProbeUnauthorized) {
+		t.Fatalf("self node ID authorized probe: %v", err)
+	}
+}
+
+func TestLifecycleAndPingAdapterWiring(t *testing.T) {
+	a, views, _, _, _ := fixture(t)
+	pinger, err := ping.NewAdapter(t.Context(), "zhlab0", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := lifecycle.New(lifecycle.Dependencies{Status: a, Peers: a, Pinger: pinger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := handler.Handle(t.Context(), localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "status",
+		Payload: json.RawMessage(`{}`),
+	})
+	if err != nil || !resp.OK {
+		t.Fatalf("status handle failed: %+v, %v", resp, err)
+	}
+	var st lifecycle.Status
+	if err := json.Unmarshal(resp.Payload, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.State != "connected" || !st.GateOpen || len(st.Peers) != 1 {
+		t.Fatalf("unexpected lifecycle status: %+v", st)
+	}
+
+	resp, err = handler.Handle(t.Context(), localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "ping",
+		Payload: json.RawMessage(`{"target":"peer-name"}`),
+	})
+	if err != nil || resp.OK || resp.Error == nil || resp.Error.Code != "PEER_NOT_FOUND" {
+		t.Fatalf("name selector should be rejected (PG-39): %+v, %v", resp, err)
+	}
+
+	v := installed()
+	v.Peers[0].MayInitiateEcho = false
+	if err := views.Publish(v); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = handler.Handle(t.Context(), localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "ping",
+		Payload: json.RawMessage(`{"target":"100.64.0.2"}`),
+	})
+	if err != nil || resp.OK || resp.Error == nil || resp.Error.Code != "POLICY_DENIED" {
+		t.Fatalf("expected POLICY_DENIED for non-initiating peer: %+v, %v", resp, err)
+	}
+
+	views.Detach()
+	resp, err = handler.Handle(t.Context(), localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "ping",
+		Payload: json.RawMessage(`{"target":"100.64.0.2"}`),
+	})
+	if err != nil || resp.OK || resp.Error == nil || resp.Error.Code != "GATE_CLOSED" {
+		t.Fatalf("expected GATE_CLOSED after detach: %+v, %v", resp, err)
 	}
 }

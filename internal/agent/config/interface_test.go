@@ -7,7 +7,7 @@ import (
 
 func TestADR104InterfaceName(t *testing.T) {
 	base := `{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca"`
-	for _, name := range []string{"zedhub0", "zhlab-agent0", "123456789012345"} {
+	for _, name := range []string{"zedhub0", "zhlab-agent0", "123456789012345", "Z_9-a"} {
 		encoded, err := json.Marshal(name)
 		if err != nil {
 			t.Fatal(err)
@@ -16,8 +16,9 @@ func TestADR104InterfaceName(t *testing.T) {
 		if err != nil {
 			t.Fatalf("valid interface name rejected: %v", err)
 		}
-		// Inspect the public JSON contract without requiring the new Go field to
-		// exist for the initial failing regression run (ADR-104).
+		if cfg.InterfaceName != name {
+			t.Fatal("configured interface name was not preserved")
+		}
 		data, err := json.Marshal(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -33,6 +34,9 @@ func TestADR104InterfaceName(t *testing.T) {
 	cfg, err := Parse([]byte(base + `}`))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.InterfaceName != DefaultInterfaceName {
+		t.Fatal("omitted interface name did not use its default")
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {

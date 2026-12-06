@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-06: Enrollment preparer and bootstrap parts
+
+- Added the enrollment preparer, `interfaceName`, network-aware `up`, `NOT_CONNECTED`, the close-only filter seam and a receiver check that refuses an older history epoch. `zedhubd` still cannot start an overlay (PG-38 open).
+
+Evidence: [round 27 record](records/2026-12-06-P1-round27-bootstrap-wiring-parts.md).
+
 ## 2026-12-04: Bootstrap seams (P1-02 to P1-12)
 
 - Added the echo header check in the packet filter, agent enrollment and pending enrollment state (ADR-105), accessors for peers, barrier state and handshakes, a managed up and down seam and a ping adapter. `zedhubd` still cannot start an overlay. ADR-104 to ADR-110 recorded; new gaps PG-38 and PG-39.

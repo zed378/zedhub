@@ -96,6 +96,26 @@ func TestAB10_NetmapReceiver_SeedsAndRetainsProtectedRevisionFloor(t *testing.T)
 	if got := receiver.Status().RevisionFloor; got != 7 {
 		t.Fatalf("advanced floor = %d, want 7", got)
 	}
+	if len(applier.views) != 2 || len(applier.errors) != 2 {
+		t.Fatalf("rollback reached installer: views=%d integrity errors=%d", len(applier.views), len(applier.errors))
+	}
+
+	// ADR-089/109: a new overlay composition inherits only the protected floor,
+	// never the old installed view or its remaining lease (AB-10, AB-13).
+	restartedApplier := &receiverRecordingApplier{}
+	restarted := newABNetmapReceiverWithFloor(t, restartedApplier, now, receiver.Status().RevisionFloor)
+	if restarted.Status().HasInstalled || len(restarted.AuthorizedPeers()) != 0 {
+		t.Fatal("re-composition restored cached authorization")
+	}
+	if err := restarted.HandleNetmap(ctx, current); !errors.Is(err, agentnetmap.ErrPolicyRevisionConflict) {
+		t.Fatalf("re-composed receiver accepted older revision: %v", err)
+	}
+	if len(restartedApplier.views) != 0 {
+		t.Fatal("re-composed rollback reached installer")
+	}
+	if err := restarted.HandleNetmap(ctx, fresh); err != nil {
+		t.Fatalf("fresh full snapshot after re-composition: %v", err)
+	}
 }
 
 func TestAB10_NetmapReceiver_RejectsOlderSnapshotWithinEpoch(t *testing.T) {

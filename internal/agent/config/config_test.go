@@ -120,6 +120,8 @@ func TestParseRejectsInvalidControllerAndPaths(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
+	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","interfaceName":"zhlab-agent0"}`))
+	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","interfaceName":null}`))
 	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","listenPort":51820}`))
 	f.Add([]byte(`{"controllerURL":"https://controller.example","caFile":"/etc/zedhub/ca.pem"}`))
 	f.Add([]byte(`{}`))
@@ -133,6 +135,9 @@ func FuzzParse(f *testing.F) {
 		}
 		if cfg == nil || cfg.ListenPort == 0 || len(data) > maxConfigBytes {
 			t.Fatal("accepted configuration violates ADR-097 bounds")
+		}
+		if !validInterfaceName(cfg.InterfaceName) {
+			t.Fatal("accepted configuration violates ADR-104 interface bounds")
 		}
 		if err := controlproto.ValidateOpaqueID(cfg.ControllerID, 1, controlproto.MaxControllerIDBytes); err != nil {
 			t.Fatal("accepted invalid controller identity")

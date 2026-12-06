@@ -47,12 +47,13 @@ type Managed struct {
 }
 
 type managedRun struct {
-	cancel   context.CancelFunc
-	done     chan struct{}
-	started  chan struct{}
-	starting bool
-	stopping bool
-	err      error
+	cancel     context.CancelFunc
+	done       chan struct{}
+	started    chan struct{}
+	gateChecks chan chan bool
+	starting   bool
+	stopping   bool
+	err        error
 }
 
 func NewManaged(parent context.Context, runtime *Runtime, prepare UpPreparer) (*Managed, error) {
@@ -89,7 +90,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 		}
 	}
 	runCtx, cancel := context.WithCancel(m.parent)
-	op := &managedRun{cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), starting: true}
+	op := &managedRun{cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), gateChecks: make(chan chan bool), starting: true}
 	m.current = op
 	m.mu.Unlock()
 
@@ -118,7 +119,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			op.starting = false
 			close(op.started)
 			m.mu.Unlock()
-		})
+		}, op.gateChecks)
 		cancel()
 		m.finish(op, err)
 	}()
@@ -152,12 +153,40 @@ func (m *Managed) waitConnected(ctx context.Context, op *managedRun) error {
 			return m.completedUp(op)
 		default:
 		}
-		open, err := m.runtime.cfg.Installer.CheckLease(ctx)
-		if err != nil || ctx.Err() != nil {
+		// ADR-110: the owned runtime worker performs checks that may wait for
+		// the installation lock. The request can leave on its own deadline;
+		// the buffered reply cannot strand that worker after it leaves.
+		reply := make(chan bool, 1)
+		select {
+		case <-ctx.Done():
 			return ErrNotConnected
+		case <-op.done:
+			return m.completedUp(op)
+		case op.gateChecks <- reply:
+		}
+		var open bool
+		select {
+		case <-ctx.Done():
+			return ErrNotConnected
+		case <-op.done:
+			return m.completedUp(op)
+		case open = <-reply:
 		}
 		if open {
-			return nil
+			// AB-10: linearize readiness with Down so a result from an
+			// overlay being removed can never acknowledge a later session.
+			m.mu.Lock()
+			ready := m.current == op && !op.stopping && ctx.Err() == nil && m.parent.Err() == nil
+			select {
+			case <-op.done:
+				ready = false
+			default:
+			}
+			m.mu.Unlock()
+			if ready {
+				return nil
+			}
+			return ErrNotConnected
 		}
 		select {
 		case <-ctx.Done():

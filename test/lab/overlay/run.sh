@@ -487,6 +487,7 @@ KEY_B_FILE="$FIXTURE_DIR/k_b.key"
 KEY_C_FILE="$FIXTURE_DIR/k_c.key"
 
 NETWORK_ID=
+NETWORK_2_ID=
 NODE_A_ID=
 NODE_B_ID=
 NODE_C_ID=
@@ -527,6 +528,8 @@ run_s1_enroll() {
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network create \
     --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" \
     --name net2 --ipv4-prefix 100.64.20.0/24 > "$OUTPUT_DIR/admin-net2.log"
+  [[ $(< "$OUTPUT_DIR/admin-net2.log") =~ $network_pattern ]] || lab_die "could not parse canonical net2 UUID from admin output"
+  NETWORK_2_ID=${BASH_REMATCH[1]}
 
   set +e
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin preauth-key create \
@@ -626,6 +629,16 @@ run_s1_enroll() {
     --socket "$SOCK_A" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_A_FILE" --json \
     > "$OUTPUT_DIR/s1-up-a.json"
   ! grep -q 'zhpa_' "$OUTPUT_DIR/s1-up-a.json" || lab_die "S1 zedhub up A leaked preauth key"
+  grep -Fq '"state":"connected"' "$OUTPUT_DIR/s1-up-a.json" || lab_die "S1 zedhub up A did not report connected state (ADR-110)"
+
+  # ADR-107: after enrollment, supplying a different --network must fail closed.
+  set +e
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
+    --socket "$SOCK_A" --network "$NETWORK_2_ID" \
+    > "$OUTPUT_DIR/s1-up-a-wrong-network.log" 2>&1
+  rc=$?
+  set -e
+  [[ $rc -ne 0 ]] || lab_die "S1 zedhub up A with different --network unexpectedly succeeded (ADR-107)"
 
   lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" up \
     --socket "$SOCK_B" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_B_FILE" --json \
@@ -810,6 +823,11 @@ run_s7_lease_expiry_and_skew() {
 
 run_s8_teardown() {
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_A" > "$OUTPUT_DIR/s8-down-a.log"
+  grep -Fq 'Overlay is down' "$OUTPUT_DIR/s8-down-a.log" || lab_die "S8 zedhub down A did not confirm overlay down"
+  # ADR-109: down removes only the overlay; zedhubd and its local socket stay alive.
+  [[ -S "$SOCK_A" ]] || lab_die "S8 zedhub down A removed local socket (ADR-109)"
+  wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s8-status-a-down.json" present '"state":"down"' "S8 A reports down after zedhub down"
+  grep -Fq '"gateOpen":false' "$OUTPUT_DIR/s8-status-a-down.json" || lab_die "S8 Node A gateOpen remained true after down"
   lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_B" > "$OUTPUT_DIR/s8-down-b.log"
   lab_ns_exec "$MEMBER_C_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_C" > "$OUTPUT_DIR/s8-down-c.log"
   stop_daemon_pid DAEMON_A_PID

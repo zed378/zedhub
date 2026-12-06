@@ -6,8 +6,10 @@ controller TLS 1.3 startup (`zedhub-controller serve`), `/healthz` and denied
 network creation, pre-auth key issuance, P1 boundary checks (repeat bootstrap,
 `--require-approval`, `--tags`, raw `--preauth-key`, `netcheck`), ADR-097 agent
 config files extended with ADR-104 `interfaceName`, ADR-107 `up --network`
-requests, absent-daemon `zedhub up` failure check, and cleanup/interruption
-checks are implemented against the current command interfaces. The current `zedhubd --help`
+requests (and post-enrollment wrong-network refusal), ADR-109 `down` socket/state
+checks, ADR-110 `up` connected-state check, absent-daemon `zedhub up` failure
+check, and cleanup/interruption checks are implemented against the current
+command interfaces. The current `zedhubd --help`
 lists only `--version`, `--help`, and no runtime flags; the daemon exits 1 with
 an explicit startup-unavailable diagnostic. The harness verifies that exact
 blocker at S1 and exits non-zero after scoped cleanup. Its later S2–S8 code is
@@ -20,7 +22,7 @@ lease/clock assertions remain pending. Run-owned generated pepper, TLS key, cert
 pre-auth key files are removed during cleanup. Running
 `test/lab/overlay/run.sh` (without
 `ZHLAB_PREFLIGHT_ONLY=1`) therefore cannot report the P1-13 suite as passing.
-This describes implemented checks, not observed Linux execution in round 26.
+This describes implemented checks, not observed Linux execution in round 27.
 The canonical network UUID is read from `admin network create` output; the
 admin-only name alias `net1` is never sent as the enrollment network ID.
 

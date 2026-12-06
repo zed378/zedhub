@@ -57,6 +57,9 @@ func NewViews(parent context.Context) (*Views, error) {
 // Publish invalidates old authority even if the new generation is rejected.
 // Publication grants no packet permission and never performs host mutation.
 func (v *Views) Publish(view InstalledView) error {
+	if v == nil {
+		return ErrInvalidView
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.detachLocked()
@@ -69,6 +72,9 @@ func (v *Views) Publish(view InstalledView) error {
 }
 
 func (v *Views) Installed() (InstalledView, context.Context) {
+	if v == nil {
+		return InstalledView{}, nil
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.lifetime == nil || v.lifetime.Err() != nil {
@@ -82,6 +88,9 @@ func (v *Views) CancelProbes() { v.Detach() }
 
 // Detach drops volatile authority while leaving durable revision state alone.
 func (v *Views) Detach() {
+	if v == nil {
+		return
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.detachLocked()
@@ -110,10 +119,12 @@ func validView(v InstalledView) bool {
 		i.LeaseExpiresUnixS <= 0 || i.LeaseExpiresUnixS != n.LeaseExpiresUnixS || len(v.Peers) > controlproto.MaxPeersPerView || len(i.OwnAddresses) > 2 {
 		return false
 	}
+	ownAddrs := make(map[netip.Addr]bool, len(i.OwnAddresses))
 	for _, p := range i.OwnAddresses {
-		if !p.IsValid() || !validAddress(p.Addr()) || p.Bits() != p.Addr().BitLen() {
+		if !p.IsValid() || !validAddress(p.Addr()) || p.Bits() != p.Addr().BitLen() || ownAddrs[p.Addr()] {
 			return false
 		}
+		ownAddrs[p.Addr()] = true
 	}
 	ids := make(map[string]bool, len(v.Peers))
 	keys := make(map[[32]byte]bool, len(v.Peers))
@@ -124,7 +135,7 @@ func validView(v InstalledView) bool {
 		}
 		ids[p.NodeID], keys[p.NodePublicKey] = true, true
 		for _, addr := range p.Addresses {
-			if !validAddress(addr) || addresses[addr] {
+			if !validAddress(addr) || addresses[addr] || ownAddrs[addr] {
 				return false
 			}
 			addresses[addr] = true

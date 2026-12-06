@@ -20,12 +20,21 @@ type supervisedOverlay struct {
 	failDown     bool
 	waitDown     bool
 	upResult     error
+	upRelease    <-chan struct{}
+	upExited     chan struct{}
+	downBeforeUp bool
+	upContext    chan context.Context
 }
 
 func (o *supervisedOverlay) Up(ctx context.Context, _, _, _ string) error {
 	o.mu.Lock()
 	o.ups++
 	o.mu.Unlock()
+	if o.upContext != nil {
+		o.upContext <- ctx
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if o.upCalled != nil {
 		select {
 		case o.upCalled <- struct{}{}:
@@ -35,7 +44,37 @@ func (o *supervisedOverlay) Up(ctx context.Context, _, _, _ string) error {
 	if o.upResult != nil {
 		return o.upResult
 	}
+	if o.upRelease != nil {
+		<-ctx.Done()
+		<-o.upRelease
+		close(o.upExited)
+	}
 	return ctx.Err()
+}
+
+// ADR-109: an in-flight automatic Up must not undo a successful local Down.
+func TestAB10_SupervisorDownCancelsEnrolledStartup(t *testing.T) {
+	overlay := &supervisedOverlay{upContext: make(chan context.Context, 1)}
+	socket := &supervisedSocket{started: make(chan struct{}), exited: make(chan struct{})}
+	supervisor, err := NewSupervisor(SupervisorConfig{Runtime: overlay, Socket: socket, Enrolled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- supervisor.Run(ctx) }()
+	startupCtx := <-overlay.upContext
+	downErr := supervisor.Down(context.Background())
+	startupCanceled := startupCtx.Err() != nil
+	cancel()
+	runErr := <-done
+	if downErr != nil || runErr != nil {
+		t.Fatalf("down=%v run=%v", downErr, runErr)
+	}
+	if !startupCanceled {
+		t.Fatal("down left automatic startup admitted")
+	}
 }
 func (o *supervisedOverlay) Down(ctx context.Context) error {
 	if o.waitDown {
@@ -44,11 +83,53 @@ func (o *supervisedOverlay) Down(ctx context.Context) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.downs++
+	if o.upExited != nil {
+		select {
+		case <-o.upExited:
+		default:
+			o.downBeforeUp = true
+		}
+	}
 	o.downDeadline, _ = ctx.Deadline()
 	if o.failDown {
 		return errors.New("SYNTHETIC_SECRET_cleanup")
 	}
 	return ctx.Err()
+}
+
+// AB-10: teardown cannot finish while an admitted Up can still publish work.
+func TestAB10_SupervisorDrainsUpBeforeFinalTeardown(t *testing.T) {
+	release := make(chan struct{})
+	overlay := &supervisedOverlay{upCalled: make(chan struct{}, 1), upRelease: release, upExited: make(chan struct{})}
+	socket := &supervisedSocket{started: make(chan struct{}), exited: make(chan struct{})}
+	supervisor, err := NewSupervisor(SupervisorConfig{Runtime: overlay, Socket: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- supervisor.Run(ctx) }()
+	<-socket.started
+	upDone := make(chan error, 1)
+	go func() { upDone <- supervisor.Up(context.Background(), "", "", "") }()
+	<-overlay.upCalled
+	cancel()
+	// Socket exit acknowledges process cancellation; release Up only after the
+	// supervisor has begun shutdown, without mixing simulated and wall clocks.
+	<-socket.exited
+	close(release)
+	if err := <-upDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Up = %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	overlay.mu.Lock()
+	defer overlay.mu.Unlock()
+	if overlay.downBeforeUp {
+		t.Fatal("final teardown ran before the admitted Up drained")
+	}
 }
 
 type supervisedSocket struct {

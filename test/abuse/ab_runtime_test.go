@@ -344,7 +344,7 @@ func TestAB13_Runtime_ManagedRestartDuringOutageRequiresFreshSnapshot(t *testing
 	}
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	managed, err := agentruntime.NewManaged(parent, rt, abRuntimePrepareFunc(func(context.Context, string, []byte) error { return nil }))
+	managed, err := agentruntime.NewManaged(parent, rt, abRuntimePrepareFunc(func(context.Context, string, string, []byte) error { return nil }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,9 +355,8 @@ func TestAB13_Runtime_ManagedRestartDuringOutageRequiresFreshSnapshot(t *testing
 			t.Error(err)
 		}
 	})
-	if err := managed.Up(parent, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	upDone := make(chan error, 1)
+	go func() { upDone <- managed.Up(parent, "", "", "") }()
 	<-started
 	deliver <- abRuntimeSnapshot(1, 1, 1, 1000, 87400, 173800)
 	if err := <-applied; err != nil {
@@ -366,12 +365,13 @@ func TestAB13_Runtime_ManagedRestartDuringOutageRequiresFreshSnapshot(t *testing
 	if !f.isOpen() {
 		t.Fatal("initial authenticated snapshot did not open gate")
 	}
+	if err := <-upDone; err != nil {
+		t.Fatal(err)
+	}
 	if err := managed.Down(parent); err != nil {
 		t.Fatal(err)
 	}
-	if err := managed.Up(parent, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	go func() { upDone <- managed.Up(parent, "", "", "") }()
 	<-started
 	if f.isOpen() || inst.Status().GateOpen {
 		t.Fatal("restart reused offline authorization")
@@ -383,12 +383,9 @@ func TestAB13_Runtime_ManagedRestartDuringOutageRequiresFreshSnapshot(t *testing
 	if !f.isOpen() {
 		t.Fatal("fresh authenticated snapshot did not restore gate")
 	}
-}
-
-type abRuntimePrepareFunc func(context.Context, string, []byte) error
-
-func (f abRuntimePrepareFunc) PrepareUp(ctx context.Context, url string, key []byte) error {
-	return f(ctx, url, key)
+	if err := <-upDone; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAB13_Runtime_WallClockJumpPastKeyCutoffClosesGate(t *testing.T) {
@@ -641,14 +638,15 @@ func TestAB10_RuntimeManagedDeadlineKeepsConnectingAndDownDetaches(t *testing.T)
 	applied := make(chan error, 1)
 	var probeCancels atomic.Int32
 	rt, err := agentruntime.New(agentruntime.Config{
-		Keys: abRuntimeKeyFunc(func(context.Context) ([32]byte, error) { return abRuntimeMachinePub(), nil }),
+		Keys:      abRuntimeKeyFunc(func(context.Context) ([32]byte, error) { return abRuntimeMachinePub(), nil }),
 		Installer: inst, Netmaps: recv, Clock: clk,
 		LeaseCheckInterval: time.Second, ShutdownTimeout: time.Second,
 		CancelProbes: func() { probeCancels.Add(1) },
 		Control: abRuntimeSessionFunc(func(ctx context.Context) error {
 			started <- struct{}{}
 			select {
-			case <-ctx.Done(): return ctx.Err()
+			case <-ctx.Done():
+				return ctx.Err()
 			case <-apply:
 				applied <- recv.HandleNetmap(ctx, abRuntimeSnapshot(1, 1, 1, 1000, 2000, 3000))
 			}
@@ -656,39 +654,57 @@ func TestAB10_RuntimeManagedDeadlineKeepsConnectingAndDownDetaches(t *testing.T)
 			return ctx.Err()
 		}),
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	parent, stop := context.WithCancel(context.Background())
 	defer stop()
 	m, err := agentruntime.NewManaged(parent, rt, abRuntimePrepareFunc(func(_ context.Context, _, network string, _ []byte) error {
-		if network != abRuntimeNetUUID { return errors.New("wrong network") }
+		if network != abRuntimeNetUUID {
+			return errors.New("wrong network")
+		}
 		return nil
 	}))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if err := m.Down(ctx); err != nil { t.Error(err) }
+		if err := m.Down(ctx); err != nil {
+			t.Error(err)
+		}
 	})
 	for cycle := range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 		err := m.Up(ctx, "", abRuntimeNetUUID, "")
 		cancel()
-		if !errors.Is(err, agentruntime.ErrNotConnected) { t.Fatalf("closed up: %v", err) }
+		if !errors.Is(err, agentruntime.ErrNotConnected) {
+			t.Fatalf("closed up: %v", err)
+		}
 		<-started
 		if cycle == 0 {
 			apply <- struct{}{}
-			if err := <-applied; err != nil { t.Fatal(err) }
+			if err := <-applied; err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			err := m.Up(ctx, "", "", "")
 			cancel()
-			if err != nil || !inst.Status().GateOpen { t.Fatalf("ready up: %v", err) }
+			if err != nil || !inst.Status().GateOpen {
+				t.Fatalf("ready up: %v", err)
+			}
 		}
-		if err := m.Down(context.Background()); err != nil { t.Fatal(err) }
+		if err := m.Down(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 		if recv.Status().HasInstalled || len(recv.AuthorizedPeers()) != 0 || inst.Status().GateOpen {
 			t.Fatal("down retained overlay authorization")
 		}
 	}
-	if probeCancels.Load() != 2 { t.Fatalf("probe cancellations = %d", probeCancels.Load()) }
+	if probeCancels.Load() != 2 {
+		t.Fatalf("probe cancellations = %d", probeCancels.Load())
+	}
 }
 
 func abRuntimeMachinePub() [32]byte {

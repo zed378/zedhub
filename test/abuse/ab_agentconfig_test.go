@@ -12,9 +12,6 @@ import (
 )
 
 func TestAB10_AB21_AgentConfigRejectsMetadataOnlyCA(t *testing.T) {
-	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		t.Skip("requires Linux root for configuration ownership")
-	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -32,6 +29,14 @@ func TestAB10_AB21_AgentConfigRejectsMetadataOnlyCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)
+	// ADR-102: an unprivileged owner must be refused before CA parsing, and
+	// unsupported hosts must not acquire trust through a fallback (AB-10).
+	if runtime.GOOS != "linux" {
+		if cfg != nil || err == nil {
+			t.Fatal("unsupported host accepted root-owned configuration")
+		}
+		return
+	}
 	if cfg != nil || err != config.ErrInvalidConfig {
 		t.Fatal("metadata-only CA accepted or unsafe diagnostics returned")
 	}
@@ -71,7 +76,7 @@ func TestAB04_AB21_AgentConfigADR097RejectsUnsafeInput(t *testing.T) {
 
 func TestAB04_AB21_AgentConfigADR104InterfaceName(t *testing.T) {
 	base := `{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca"`
-	for _, name := range []string{"zedhub0", "zhlab-agent0", "123456789012345"} {
+	for _, name := range []string{"zedhub0", "zhlab-agent0", "123456789012345", "Z_9-a"} {
 		data, err := json.Marshal(name)
 		if err != nil {
 			t.Fatal(err)
@@ -89,6 +94,9 @@ func TestAB04_AB21_AgentConfigADR104InterfaceName(t *testing.T) {
 		`"interfaceName":""`, `"interfaceName":null`, `"interfaceName":true`,
 		`"interfaceName":"1234567890123456"`, `"interfaceName":"bad/name"`,
 		`"interfaceName":"bad name"`, `"interfaceName":"bad\u0000name"`,
+		`"interfaceName":"."`, `"interfaceName":".."`, `"interfaceName":"bad:name"`,
+		`"interfaceName":"12345678901234\u00e9"`, `"interfaceName":"bad\tname"`,
+		`"InterfaceName":"zhlab-a"`, `"interfaceName":"zhlab-a","interface\u004eame":"zhlab-b"`,
 		`"interfaceName":"wg.test"`, `"interfaceName":"zhlab-a","interfaceName":"zhlab-b"`,
 	} {
 		if cfg, err := config.Parse([]byte(base + `,` + field + `}`)); cfg != nil || err != config.ErrInvalidConfig {

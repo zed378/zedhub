@@ -201,6 +201,21 @@ func (r *Receiver) Status() StatusSnapshot {
 	return r.status
 }
 
+// SeedRevisionFloor loads protected installation metadata after installer start
+// and before starting the control writer (ADR-089, ADR-109). It grants no
+// authority: only a fresh full snapshot may install a detached receiver. Like
+// Detach, it must not be called synchronously from an applier callback.
+func (r *Receiver) SeedRevisionFloor(floor uint64) error {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	if r.hasInstalled || floor < r.revisionFloor {
+		return ErrPolicyRevisionConflict
+	}
+	r.revisionFloor = floor
+	r.updateStatusLocked()
+	return nil
+}
+
 // AuthorizedPeers returns only successfully installed, still-valid peers, in
 // node-ID order. Every call owns its slices (AB-12, AB-13). It deliberately
 // excludes endpoints, raw envelopes and all secret material (AB-21).
@@ -346,6 +361,10 @@ func (r *Receiver) handleSnapshotLocked(
 	if env.GetPolicyRevision() < r.revisionFloor {
 		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
 		return ErrPolicyRevisionConflict
+	}
+	// A higher revision never makes an older history epoch current (ADR-030, AB-10).
+	if r.hasInstalled && env.GetHistoryEpoch() < r.installedEpoch {
+		return fmt.Errorf("%w: snapshot history_epoch regressed", ErrSequenceDivergence)
 	}
 
 	authDigest, err := netmapdigest.AuthorizationDigest(snap)

@@ -2203,3 +2203,326 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Waiting for verification of origin mTLS support, and `noTLSVerify`.
 
 **Consequences**: No document may say the tunnel deployment satisfies ADR-084. The controller must refuse source attribution in this test (`cloudflare-overwrites-ip` stays refused).
+
+## ADR-120 — Netlink dump ceiling is 256 KiB and 16,384 headers (PG-35)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1-09, P1-10 |
+| Decision maker | Product owner |
+
+**Context**: The agent reads host netlink dumps with a 64 KiB and 4,096 header ceiling (PG-35) and fails closed on larger dumps. Hosts that run containers can exceed it.
+
+**Decision**: The total budget of one netlink dump is 256 KiB and 16,384 headers, labelled `initial value` until measured. A larger dump still fails closed (AB-05).
+
+**Alternatives considered**: Keeping 64 KiB / 4,096 headers, and 1 MiB / 65,536 headers.
+
+**Consequences**: The constants in the host adapters change in a later round, with tests for the new ceiling and for the refusal just above it. PG-35 is resolved.
+
+## ADR-121 — Controller serve limits and the cloudflared identity check (PG-36)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1-06, P1-08, P1-14 |
+| Decision maker | Product owner |
+
+**Context**: PG-36 left open the controller shutdown timeout, the size bounds of certificate and CA files, and whether a dedicated cloudflared client certificate identity is checked beyond the private CA (ADR-084).
+
+**Decision**: The shutdown timeout stays 5 s. Certificate and CA files are limited to 64 KiB each. Both are `initial value`. In Phase 1 a client certificate, when presented, must chain to the private CA; a dedicated identity check (a configured SAN) is decided after the real tunnel test shows that cloudflared can present a client certificate. Client address headers stay untrusted.
+
+**Alternatives considered**: A 10 s shutdown timeout, 16 KiB files, a mandatory SAN check now, and no origin mTLS at all.
+
+**Consequences**: ADR-084 and SG-17 stay open for the identity check. PG-36 is resolved for the limits and deferred for the identity check to P1-14.
+
+## ADR-122 — Backup targets for 1.0 are RPO 24 h and RTO 4 h (PG-21)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1 backup, P5 acceptance |
+| Decision maker | Product owner |
+
+**Context**: PG-21 had no recovery-point or recovery-time number. Version 1.0 has one controller and no high availability (ADR-024).
+
+**Decision**: Targets for 1.0 are a recovery point objective of 24 hours (a daily database backup) and a recovery time objective of 4 hours. They are `target` values, not measured results.
+
+**Alternatives considered**: RPO 1 hour with RTO 1 hour, and procedures without numbers.
+
+**Consequences**: The backup and restore runbooks use these labels. The restore drill (PG-22) measures the real values.
+
+## ADR-123 — Restore contract: epoch raised, sessions and tokens revoked (PG-22)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1 backup/restore, P5 drill |
+| Decision maker | Product owner |
+
+**Context**: PG-22 left open how a restored controller stops agents and streams from accepting stale state.
+
+**Decision**: A restore raises the history epoch (ADR-114) above any value the lost database may have issued, revokes all admin sessions and API tokens, and rejects netmaps from before the restore. Revocations made after the snapshot are reconciled from the admin audit record kept outside the database. A restore drill is required before P5 and measures the real RPO and RTO of ADR-122.
+
+**Alternatives considered**: Epoch only with sessions kept, and re-enrolling every node.
+
+**Consequences**: A restore runbook and a drill test are added in the backup card. The drill labels measured values as measured.
+
+## ADR-124 — First metrics catalog: Prometheus text, `zedhub_*` (PG-27)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1 first metrics, P4-08 |
+| Decision maker | Product owner |
+
+**Context**: PG-27 left open metric names, labels and export format.
+
+**Decision**: Prometheus text exposition, names prefixed `zedhub_`, labels limited to bounded categories (outcome, reason, component) and never an ID, address, key or user value, scrape interval 15 s, histogram buckets `initial value`. The agent exposes metrics only through a root-protected local path; the controller on an internal listener, never the public tunnel.
+
+**Alternatives considered**: OpenTelemetry push, and no metrics before P4.
+
+**Consequences**: Each metric needs an entry in the catalog document and a test that labels stay bounded (AB-21).
+
+## ADR-125 — Logging contract: stderr or journald, fixed categories (PG-29)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1 logging, P3 audit API, P4 operations |
+| Decision maker | Product owner |
+
+**Context**: PG-29 left open log storage, rotation, format and diagnostics.
+
+**Decision**: Agent and controller log to stderr as slog text with the fixed category fields already used by the event log; rotation and retention belong to journald or the service manager; timestamps are UTC from the host clock; there is no sensitive diagnostic mode. The audit export format is decided in P3.
+
+**Alternatives considered**: Own log files with rotation, and JSON output.
+
+**Consequences**: No change to the current event fields. Documents state that retention is the operator's.
+
+## ADR-126 — Initial performance targets for the small scale (PG-05)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | Performance acceptance, P5 |
+| Decision maker | Product owner |
+
+**Context**: PG-05 had no numeric targets for the Q-02 scale (5 networks, 50 nodes per network, 20 relayed sessions).
+
+**Decision**: `target` values: direct path setup p95 at most 10 s, netmap fan-out to all nodes of a network at most 5 s, controller resident memory at most 256 MiB at that scale. They are not results and are measured in the lab before any claim (hard rule 14).
+
+**Alternatives considered**: Tighter targets (5 s, 2 s, 128 MiB) and no numbers until P2 measurement.
+
+**Consequences**: `docs/PERFORMANCE/00` lists these as `target`. Roaming and relay overhead targets are still to be added with the P2 lab.
+
+## ADR-127 — Initial NAT traversal parameters (PG-13)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P2 |
+| Decision maker | Product owner |
+
+**Context**: PG-13 left open the traversal timing and limits.
+
+**Decision**: `initial value` set, proved in the NAT lab before ratification: at most 8 published candidates, 4 concurrent probes, probe backoff from 250 ms to 4 s, keepalive 25 s, a direct path wins when its RTT is better by 20% for 5 s, roaming detected within 10 s.
+
+**Alternatives considered**: 16 candidates with 8 probes and 15 s keepalive, and deciding after the lab.
+
+**Consequences**: The values are constants labelled `initial value` in the P2 specification; lab results may change them through a recorded decision.
+
+## ADR-128 — API rate limits and version policy (PG-25)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P3 login, P4 tokens, before 1.0 |
+| Decision maker | Product owner |
+
+**Context**: PG-25 left open rate limits and API version retirement.
+
+**Decision**: `initial value`: login 5 per minute per source address and account, API token 600 per minute, a deprecated API version stays supported at least 6 months after the announcement.
+
+**Alternatives considered**: Stricter limits with a 12 month period, and deciding in P3/P4.
+
+**Consequences**: Limits are configurable and covered by AB-14 and AB-16 tests in P3.
+
+## ADR-129 — Console browser matrix and languages (PG-26)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P4 console |
+| Decision maker | Product owner |
+
+**Context**: PG-26 left open browsers, localization and the design system.
+
+**Decision**: The last two releases of Chrome, Firefox, Safari and Edge; widths from 360 px; WCAG 2.2 AA; English and Indonesian from 1.0; an own small design system without a heavy UI framework.
+
+**Alternatives considered**: English only, and Chrome and Firefox only.
+
+**Consequences**: The console document gets a localization requirement; string catalogs are tested for missing keys.
+
+## ADR-130 — Alerting uses an operator-run Alertmanager (PG-28)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P4-08 |
+| Decision maker | Product owner |
+
+**Context**: PG-28 left open thresholds and notification channels.
+
+**Decision**: Zedhub ships metrics and alert rule examples; the operator runs Prometheus and Alertmanager. The controller has no built-in notifier. Thresholds are `initial value` set from lab and deployment measurements.
+
+**Alternatives considered**: A built-in webhook notifier, and no alerts in 1.0.
+
+**Consequences**: No outbound notification code in the controller, which avoids a server-side request surface.
+
+## ADR-131 — ACL grammar: versioned JSON, explicit allow rules (PG-03)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P3 |
+| Decision maker | Product owner |
+
+**Context**: PG-03 left open the ACL grammar.
+
+**Decision**: A versioned JSON document. Rules are explicit allows: source and destination selectors (node, tag, group, CIDR) with protocol and port. Default deny, no deny rules. At most 1,000 rules and 64 KiB per policy, `initial value`. The version is a `version` field; invalid input is rejected as a whole. Assertions are checked at compile time.
+
+**Alternatives considered**: HuJSON or HCL syntax, and deciding at the start of P3.
+
+**Consequences**: Compile and assertion tests are written first in P3; the parser is fuzzed (hard rule 9).
+
+## ADR-132 — Updater path: signed manifest, verify, roll back (PG-06)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P5 |
+| Decision maker | Product owner |
+
+**Context**: PG-06 left open the update protocol.
+
+**Decision**: The agent fetches a manifest and binary, verifies the cosign keyless signature (ADR-023, ADR-064) and the hash before installing, refuses a lower version, installs atomically and returns to the previous version if the new one fails to start.
+
+**Alternatives considered**: Updates only through OS packages, and a manual `zedhub update`.
+
+**Consequences**: Tamper, unsigned and downgrade rejection tests are required (hard rule 18). Signer identity values are still not committed (ADR-064).
+
+## ADR-133 — Platform order and packaging (PG-15)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P4, P5 |
+| Decision maker | Product owner |
+
+**Context**: PG-15 left open platform support and packaging.
+
+**Decision**: Linux first (deb, rpm, tarball); Windows MSI with a signed Wintun; macOS pkg, signed and notarized. Windows arm64 waits for Wintun verification (PG-30). Upgrade is through the package; rollback installs the previous package.
+
+**Alternatives considered**: Linux only, and Linux with Windows first.
+
+**Consequences**: The release plan lists the order; no platform is described as supported before it ships and is tested (hard rule 19).
+
+## ADR-134 — DNS contract: local resolver, `<name>.<network>.zedhub.internal` (PG-17)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P3 |
+| Decision maker | Product owner |
+
+**Context**: PG-17 left open the DNS contract.
+
+**Decision**: A resolver in the agent bound to overlay or loopback addresses only, names under `<name>.<network>.zedhub.internal`, answers only for peers the node may see, split routing, bounded cache with short TTL, and restoration of the previous resolver configuration on down (SG-06).
+
+**Alternatives considered**: No DNS in 1.0, and a single global name space.
+
+**Consequences**: `ping` keeps node ID or address until P3 (ADR-116).
+
+## ADR-135 — Disco messages are sealed and bound to the peer pair (PG-10, SG-11)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P2 |
+| Decision maker | Product owner |
+
+**Context**: PG-10 and SG-11 left open the disco construction and replay rules.
+
+**Decision**: Messages are sealed with Curve25519 boxes between the disco keys, with a random nonce, bound to the node pair and a transaction ID that the reply must repeat. A replay inside a 30 s window is rejected, `initial value`. Candidate hints travel through the controller; probes over UDP.
+
+**Alternatives considered**: Signed but unencrypted messages, and deciding at the start of P2.
+
+**Consequences**: AB-06 and AB-07 tests are mandatory; the parser is fuzzed and size limited.
+
+## ADR-136 — Relay token contract (SG-04)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P2 |
+| Decision maker | Product owner |
+
+**Context**: SG-04 left open relay token scope and lifetime.
+
+**Decision**: Tokens live 5 minutes, name the relay audience and the node pair, are used once per session and are revoked through lease and key cutoff (ADR-045) plus a small revocation list. Active sessions end at lease or key expiry. TCP and UDP behave the same (AB-08).
+
+**Alternatives considered**: A 24 hour per-node token, and deciding in P2.
+
+**Consequences**: The relay protocol document is updated with the token fields in P2.
+
+## ADR-137 — Local account and admin session policy (SG-07)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P3, P4 |
+| Decision maker | Product owner |
+
+**Context**: SG-07 left open account and session rules.
+
+**Decision**: Argon2id with 64 MiB, 3 passes and 1 lane; TOTP is required for admins and has no bypass; sessions expire after 30 minutes idle or 12 hours absolute; throttling with growing delay and lockout; recovery with one-time codes stored by the admin; logout and token revocation take effect at once. All values are `initial value`.
+
+**Alternatives considered**: Optional TOTP, and OIDC only.
+
+**Consequences**: AB-14, AB-16, AB-21 and AB-25 tests cover it in P3.
+
+## ADR-138 — Network lock and optional OIDC are in scope, designed in their phases (SG-08, SG-12)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P5 (lock), P3 (OIDC) |
+| Decision maker | Product owner |
+
+**Context**: SG-08 and SG-12 left open whether these features exist.
+
+**Decision**: The owner approves the direction of both: a network lock signed with offline admin keys, and optional OIDC with strict account binding. Their detailed designs are written and approved in their own phases. ADR-019 stays Proposed until its design is accepted.
+
+**Alternatives considered**: Neither in 1.0, and deciding later.
+
+**Consequences**: No Phase 1 work depends on either. Documents do not describe them as working (hard rule 19).

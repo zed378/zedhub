@@ -4,10 +4,12 @@ import argparse
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 MAX_BUNDLE = 64 * 1024  # ADR-102.
 MAX_CAPTURE = 128 * 1024  # Initial tool capture bound, not a protocol limit.
@@ -90,22 +92,55 @@ def clean_environment():
 
 
 def bounded(argv, data=None, timeout=TIMEOUT):
-    # ADR-119: bound child output at the OS boundary, including a hostile chain.
-    # Files are anonymous/owner-only, contain public certs only, and are removed.
-    import resource
-
-    def limits():
-        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_CAPTURE, MAX_CAPTURE))
-
-    with tempfile.TemporaryFile() as output:
-        result = subprocess.run(argv, input=data if data is not None else b"",
-                                stdout=output, stderr=subprocess.DEVNULL,
-                                timeout=timeout, check=False, preexec_fn=limits,
-                                env=clean_environment())
-        if result.returncode != 0 or output.tell() >= MAX_CAPTURE:
-            raise Failure()
-        output.seek(0)
-        return output.read(MAX_CAPTURE)
+    # AB-21/ADR-119: raw OpenSSL metadata can contain the hostname. Keep it
+    # in bounded memory; multiplex both pipes so input/output cannot deadlock.
+    pending = memoryview(data or b"")
+    if len(pending) > MAX_CAPTURE:
+        raise Failure()
+    deadline = time.monotonic() + timeout
+    output = bytearray()
+    child = subprocess.Popen(argv, stdin=subprocess.PIPE if pending else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             bufsize=0, env=clean_environment())
+    try:
+        with selectors.DefaultSelector() as ready:
+            os.set_blocking(child.stdout.fileno(), False)
+            ready.register(child.stdout, selectors.EVENT_READ)
+            if pending:
+                os.set_blocking(child.stdin.fileno(), False)
+                ready.register(child.stdin, selectors.EVENT_WRITE)
+            reading = True
+            while reading or pending:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Failure()
+                for key, _ in ready.select(remaining):
+                    if key.fileobj is child.stdin:
+                        written = os.write(child.stdin.fileno(), pending[:4096])
+                        pending = pending[written:]
+                        if not pending:
+                            ready.unregister(child.stdin)
+                            child.stdin.close()
+                    else:
+                        chunk = os.read(child.stdout.fileno(), min(4096, MAX_CAPTURE - len(output)))
+                        if not chunk:
+                            ready.unregister(child.stdout)
+                            reading = False
+                        output.extend(chunk)
+                        if len(output) >= MAX_CAPTURE:
+                            raise Failure()
+            if child.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+                raise Failure()
+        return bytes(output)
+    finally:
+        # P1-14: every exit, including timeout/overflow/interruption, reaps only
+        # this owned child. No worker thread or background process survives.
+        if child.poll() is None:
+            child.kill()
+        child.wait()
+        child.stdout.close()
+        if child.stdin is not None:
+            child.stdin.close()
 
 
 def presented_bundle(host):
@@ -172,7 +207,13 @@ def main(args=None):
             publish_bundle(opts.output, presented_bundle(hostname(opts.hostname)))
             print("experiment: presented CA bundle written; configure agent caFile before enrollment")
         elif opts.action == "enroll":
-            bounded(argv, timeout=65)  # ADR-110: 60 s operation plus tool margin.
+            # AB-21: discard CLI diagnostics at the OS boundary; they may hold
+            # credentials and must never enter the public-certificate spool.
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=65, check=False, env=clean_environment())
+            if result.returncode != 0:
+                raise Failure()
             print("experiment: enrollment/up command exited 0; inspect agent evidence separately")
         else:
             binary = shutil.which(argv[0])

@@ -52,10 +52,10 @@ func TestAB10_HistoryEpochRollbackAndExhaustion(t *testing.T) {
 	if epoch, err := s.NextHistoryEpoch(ctx); !errors.Is(err, context.Canceled) || epoch != 0 {
 		t.Fatalf("canceled allocation = %d, %v", epoch, err)
 	}
-	if _, err := s.RawDBForTesting().ExecContext(t.Context(), "UPDATE history_epoch SET value = ? WHERE singleton_key = 1", int64(math.MaxInt64-1)); err != nil {
+	if _, err := s.RawDBForTesting().ExecContext(t.Context(), "UPDATE history_epoch SET value = ? WHERE singleton_key = 1", int64(math.MaxUint32-1)); err != nil {
 		t.Fatal(err)
 	}
-	if epoch, err := s.NextHistoryEpoch(t.Context()); err != nil || epoch != math.MaxInt64 {
+	if epoch, err := s.NextHistoryEpoch(t.Context()); err != nil || epoch != math.MaxUint32 {
 		t.Fatalf("final epoch = %d, %v", epoch, err)
 	}
 	for range 2 {

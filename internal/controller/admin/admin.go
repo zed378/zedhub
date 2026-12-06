@@ -9,7 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -17,16 +16,12 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/cli"
-	"github.com/zed378/zedhub/internal/controller/challenge"
-	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controller/ipam"
-	"github.com/zed378/zedhub/internal/controller/netmap"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/serve"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 	"github.com/zed378/zedhub/internal/controller/transport"
-	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
@@ -106,7 +101,7 @@ func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer
 		err := runAdmin(ctx, args[1:], stdout, opts)
 		return handleExitError(err, stderr)
 	case "serve":
-		err := runServe(ctx, args[1:], stdout, opts)
+		err := runServe(ctx, args[1:], stdout, stderr, opts)
 		return handleExitError(err, stderr)
 	default:
 		if strings.HasPrefix(args[0], "-") {
@@ -684,7 +679,16 @@ func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts
 // migrations (ADR-080), and starts the TLS 1.3 HTTP/2 controller transport boundary
 // (gRPC challenge handler when configured, per-node netmaps and the ADR-070 outbox
 // poller, /healthz, and denied /api/v1/*).
-func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts Options) (runErr error) {
+	events := serve.NewEventLogger(stderr)
+	runtimeOwnsEvents := false
+	defer func() {
+		// AB-21: host/configuration failures precede serve.Run, which owns all
+		// later events. Help is not a startup attempt; never log it as failure.
+		if !runtimeOwnsEvents && runErr != nil && !errors.Is(runErr, flag.ErrHelp) {
+			events.Start(runErr)
+		}
+	}()
 	if err := opts.HostGuard.CheckAdminPrivilege(); err != nil {
 		return err
 	}
@@ -765,7 +769,7 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return fmt.Errorf("load TLS keypair: %w", store.ErrInvalidInput)
 	}
 
-	setRestrictiveUmask()
+	defer setRestrictiveUmask()()
 	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 	if err != nil {
 		return err
@@ -776,30 +780,12 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return err
 	}
 
-	challengeHandler, hErr := challenge.NewHandler(challenge.HandlerConfig{
-		ControllerID: controllerID,
-		Repo:         s,
-		Pepper:       pep,
-		MonoNow:      time.Now,
-		WallNow:      opts.Now,
-		AllocateIPs:  ipam.AllocateLowestFree,
-	})
-	if hErr != nil {
-		return fmt.Errorf("%w: build controller challenge handler", store.ErrInvalidInput)
-	}
-
-	adm := transport.NewAdmissionController(nil)
-	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
-	hub, err := serve.NewNetmapHub(ctx, netmap.HubConfig{
-		Repo:     s,
-		Registry: reg,
-		Now:      opts.Now,
-	})
-	if err != nil {
-		return fmt.Errorf("build controller netmap hub: %w", store.ErrStorage)
-	}
-
-	srv, err := transport.NewServer(transport.ServerConfig{
+	runtimeOwnsEvents = true
+	return serve.Run(ctx, serve.Config{
+		ControllerID:           controllerID,
+		Repo:                   s,
+		Pepper:                 pep,
+		ListenAddr:             listenAddr,
 		Certificates:           []tls.Certificate{cert},
 		OriginMTLS:             originMTLS,
 		OriginClientCAs:        originCAPool,
@@ -807,24 +793,11 @@ func runServe(ctx context.Context, args []string, stdout io.Writer, opts Options
 		MandatoryTunnelPath:    mandatoryTunnel,
 		CloudflareOverwritesIP: cloudflareOverwritesIP,
 		SourceAttribution:      srcAttr,
-		Admission:              adm,
-		Registry:               reg,
-		ChallengeHandler:       challengeHandler,
-		NetmapStreamer:         hub,
-		RESTHandler:            httpapi.NewHandler(),
-		HealthCheck:            s.Ping,
+		Now:                    opts.Now,
+		Stdout:                 stdout,
+		Stderr:                 stderr,
+		Events:                 events,
 	})
-	if err != nil {
-		return fmt.Errorf("build controller transport: %w", store.ErrInvalidInput)
-	}
-
-	ln, err := net.Listen("tcp", listenAddr)
-	if err != nil {
-		return errors.Join(fmt.Errorf("listen TLS: %w", store.ErrStorage), shutdownController(srv))
-	}
-	defer func() { _ = ln.Close() }()
-	_, _ = fmt.Fprintf(stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
-	return runController(ctx, srv, hub, ln)
 }
 
 func openExistingAdminStore(ctx context.Context, dbPath string, guard HostGuard) (*sqlite.Store, error) {

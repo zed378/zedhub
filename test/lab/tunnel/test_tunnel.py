@@ -40,7 +40,7 @@ class TunnelTests(unittest.TestCase):
             return type("Result", (), {"wait": lambda self: 1, "poll": lambda self: 1})()
 
         out = io.StringIO()
-        with patch.dict(os.environ, {"TUNNEL_TOKEN": canary}, clear=True), \
+        with patch.dict(os.environ, {"TUNNEL_TOKEN": canary, "SSLKEYLOGFILE": "/unsafe/keylog"}, clear=True), \
                 patch.object(tunnel.shutil, "which", return_value="/fake/cloudflared"), \
                 patch.object(tunnel.sys, "platform", "linux"), \
                 patch.object(tunnel.subprocess, "Popen", side_effect=child), \
@@ -49,6 +49,7 @@ class TunnelTests(unittest.TestCase):
         self.assertNotIn(canary, out.getvalue())
         self.assertNotIn(canary, repr(calls[0][0]))
         self.assertEqual(calls[0][1]["env"]["TUNNEL_TOKEN"], canary)
+        self.assertNotIn("SSLKEYLOGFILE", calls[0][1]["env"])
         self.assertEqual(calls[0][1]["stdout"], tunnel.subprocess.DEVNULL)
         self.assertEqual(calls[0][1]["stderr"], tunnel.subprocess.DEVNULL)
 

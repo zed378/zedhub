@@ -17,10 +17,10 @@ get_network_policy_revision() {
 }
 
 wait_for_log_after_line() {
-  local log_path=$1 start_line=$2 needle=$3 label=$4 attempt
+  local ns=$1 log_path=$2 start_line=$3 needle=$4 label=$5 attempt
   # ADR-046 permits up to 60s backoff plus the handshake; 90s initial wait.
   for ((attempt=0; attempt<450; attempt++)); do
-    assert_daemon_alive "$REACHABLE_B_NS" "$label"
+    assert_daemon_alive "$ns" "$label"
     if [[ -f "$log_path" ]] && awk -v n="$start_line" -v pat="$needle" 'NR > n && index($0, pat) > 0 {found=1; exit} END {exit !found}' "$log_path"; then
       return 0
     fi
@@ -75,7 +75,7 @@ s5_assert_reconnect_refused() {
   set -e
   # The 3s client deadline is shorter than ADR-110's 60s readiness deadline.
   [[ $rc -eq 4 || $rc -eq 7 ]] || lab_die "S5 $label B up expected NOT_CONNECTED/deadline, got $rc"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$start_line" \
+  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$start_line" \
     'zedhubd: control attempt ended: permission_denied' "S5 $label B fresh authentication refused"
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-${label}-up-status-b.json" \
     present '"controllerConnected":false' "S5 $label B remains disconnected"
@@ -88,7 +88,7 @@ send_late_echo_reply_v4() {
   local src_ip=$1 dst_ip=$2
   command -v python3 >/dev/null 2>&1 || return 1
   lab_ns_exec "$REACHABLE_B_NS" python3 - "$src_ip" "$dst_ip" <<'PY'
-import socket, struct, sys
+import errno, socket, struct, sys
 
 src, dst = sys.argv[1], sys.argv[2]
 ident, seq = 0x5155, 1
@@ -107,24 +107,35 @@ pkt = struct.pack("!BBHHH", 0, 0, checksum(hdr + payload), ident, seq) + payload
 sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
 try:
     sock.bind((src, 0))
-    sock.sendto(pkt, (dst, 0))
+    try:
+        sock.sendto(pkt, (dst, 0))
+    except OSError as exc:
+        # Linux returns EPERM when the nftables output hook drops the packet (inject_linux.go:152).
+        if exc.errno != errno.EPERM:
+            raise
 finally:
     sock.close()
 PY
 }
 
 # P1-13: reciprocal visibility can arrive before the second grant. Wait for
-# both directional filter grants before probing, rather than racing the outbox.
-s5_wait_for_outbound_grant() {
-  local ns=$1 label=$2 attempt contents4 contents6
+# every required directional filter set before probing or revoking.
+s5_wait_for_nft_sets_nonempty() {
+  local ns=$1 label=$2 attempt set_name contents ready
+  shift 2
   for ((attempt=0; attempt<75; attempt++)); do
     assert_daemon_alive "$ns" "$label"
-    contents4=$(lab_ns_exec "$ns" nft list set inet zedhub_filter grant_out4) || return 1
-    contents6=$(lab_ns_exec "$ns" nft list set inet zedhub_filter grant_out6) || return 1
-    if grep -Fq 'elements =' <<<"$contents4" && grep -Fq 'elements =' <<<"$contents6"; then return 0; fi
+    ready=1
+    for set_name in "$@"; do
+      contents=$(lab_ns_exec "$ns" nft list set inet zedhub_filter "$set_name") || {
+        lab_die "$label: could not read nft set $set_name"; return 1;
+      }
+      if ! grep -Fq 'elements =' <<<"$contents"; then ready=0; fi
+    done
+    [[ $ready -eq 1 ]] && return 0
     sleep 0.2
   done
-  lab_die "$label: timed out waiting for outbound grants"
+  lab_die "$label: timed out waiting for non-empty nft sets ($*)"
 }
 
 nft_echo_out_drops() {
@@ -209,8 +220,8 @@ run_s5_revocation() {
     > "$OUTPUT_DIR/s5-regrant-a-to-b.log"
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s5-both-status-a.json" present "\"nodeID\":\"$NODE_B_ID\"" "S5 A sees B with both grants"
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-both-status-b.json" present "\"nodeID\":\"$NODE_A_ID\"" "S5 B sees A with both grants"
-  s5_wait_for_outbound_grant "$MEMBER_A_NS" "S5 A outbound grant installed"
-  s5_wait_for_outbound_grant "$REACHABLE_B_NS" "S5 B outbound grant installed"
+  s5_wait_for_nft_sets_nonempty "$MEMBER_A_NS" "S5 A both grants installed" grant_out4 grant_out6 grant_in4 grant_in6
+  s5_wait_for_nft_sets_nonempty "$REACHABLE_B_NS" "S5 B both grants installed" grant_out4 grant_out6 grant_in4 grant_in6
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 1 "$NODE_B_ID" \
     > "$OUTPUT_DIR/s5-both-ping-a-to-b.log"
 
@@ -271,7 +282,7 @@ run_s5_revocation() {
   [[ $rc -eq 6 ]] || lab_die "S5 ping to disabled B expected exit 6, got $rc"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-disable-status-b.json" present '"controllerConnected":false' "S5 disabled B control stream disconnected"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 disabled B stream cut"
+  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 disabled B stream cut"
   s5_assert_reconnect_refused disabled
 
   # Exercise disabled -> active recovery, then terminal active -> removed tombstone.
@@ -386,6 +397,8 @@ run_s5_revocation() {
 
   lab_ns_exec "$MEMBER_E_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_E" > "$OUTPUT_DIR/s5-down-e.log"
   wait_for_status_json "$MEMBER_E_NS" "$SOCK_E" "$OUTPUT_DIR/s5-status-e-down.json" present '"state":"down"' "S5 E reports down after zedhub down"
+  grep -Fq '"gateOpen":false' "$OUTPUT_DIR/s5-status-e-down.json" || lab_die "S5 Node E gateOpen remained true after down"
+  grep -Fq '"peers":[]' "$OUTPUT_DIR/s5-status-e-down.json" || lab_die "S5 Node E peers remained non-empty after down"
   ! lab_ns_exec "$MEMBER_E_NS" ip link show dev zhlab-wge >/dev/null 2>&1 || lab_die "S5 Node E WireGuard interface zhlab-wge remained after down"
   ! lab_ns_exec "$MEMBER_E_NS" nft list table inet zedhub_filter >/dev/null 2>&1 || lab_die "S5 Node E inet zedhub_filter remained after down"
   stop_daemon_clean DAEMON_E_PID "$SOCK_E" "member-e"

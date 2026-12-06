@@ -9,13 +9,21 @@ key file, `netcheck`), `zedhubd --config --socket` process contract checks
 (exit 2 on unknown flag, exit 1 on missing config or locked `stateDir` per
 ADR-111, exit 0 on `SIGTERM`), S1 enrollment + ADR-107/109 `down`/re-`up`, S2
 netmap delivery & minimal visibility (`AB-12`) + narrow routes/nftables checks,
-S3 IPv4/IPv6 allowed direct WireGuard ping (`AC-06`), S8 `down`/teardown checks,
-and cleanup/interruption checks are implemented against the process contract.
+S3 IPv4/IPv6 allowed direct WireGuard ping (`AC-06`), S4 (`s4.sh` and
+`test/lab/overlay/inject` for denied ping, protocol/fragment/spoof rejection,
+and `S4(e1)`–`S4(e3)` refused nftables version / barrier failure /
+`policy_revision` conflict), S5 (`s5.sh` for grant/node revocation, late reply
+drop, disable/enable/remove reconnect refusal, and ADR-031 Node E IP non-reuse),
+S6 (`s6.sh` for controller restart, `offline-lease`, `history_epoch`
+`(base << 32) + n`, and continuous ping), S8 `down`/teardown checks, and
+cleanup/interruption checks are implemented against the process contract.
 
-The paragraph above describes harness coverage, not a passing scenario run.
-The round 31 brief reports a remaining controller epoch-restart failure;
-this documentation update establishes no new Linux lab result. S4–S6
-acceptance requires the coordinator's recorded scenario evidence.
+The paragraph above describes harness coverage, not a passing full suite run.
+Recorded lab VM evidence (`MEMORY/records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md`)
+covers S1–S3 and S4(a)–S4(e1) passing; S4(e2) fails on barrier cancellation
+and the WireGuard interface remaining UP (`ADR-055`), and S4(e3), S5, S6, and S8
+have not yet executed on the lab VM. S4(e3)–S8 acceptance requires the
+coordinator's recorded scenario evidence.
 
 **S7 stays `pending` in `result.txt` (ADR-115):** lease expiry, the key-expiry
 cutoff and backward-clock restart are covered in process using injected
@@ -27,8 +35,9 @@ fail non-zero while any scenario is pending, including this S7 disposition.
 Phase 1 uses **userspace WireGuard only** (`wireguard-go`, ADR-118), with no
 kernel-backend run or automatic backend detection. P1 ping selectors are
 canonical node IDs or overlay addresses of visible peers; names are refused
-without lookup or echo (ADR-116). `up --abandon-pending` is planned in R31
-(ADR-117); its implementation and acceptance evidence are separate work.
+without lookup or echo (ADR-116). `up --abandon-pending` (ADR-117) is wired
+through the CLI, daemon, and bootstrap; overlay lab execution of `--abandon-pending`
+and omitted-`controllerURL` (`P1-15`) remains separate work.
 
 For S6, the required round 31 ADR-114 contract is
 `history_epoch = (base << 32) + n`: one durable base increment/read per

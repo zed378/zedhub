@@ -101,7 +101,7 @@ s6_ping_worker() {
     if [[ $out =~ \"received\":([0-9]+) ]]; then
       rx=${BASH_REMATCH[1]}
     fi
-    if [[ $out =~ \"rttAvgMs\":([0-9]+(\.[0-9]+)?) ]]; then
+    if [[ $out =~ \"rttAvgMs\":([0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?) ]]; then
       rtt=${BASH_REMATCH[1]}
     fi
     printf 'seq=%d phase=%s rc=%d transmitted=%d received=%d rtt_avg_ms=%s\n' \
@@ -142,6 +142,18 @@ s6_stop_ping_worker() {
   printf -v "$pid_var" ''
 }
 
+s6_wait_for_log_needle_after() {
+  local ns=$1 log_path=$2 start_line=$3 needle=$4 max_attempts=$5 label=$6 attempt
+  for ((attempt=0; attempt<max_attempts; attempt++)); do
+    assert_daemon_alive "$ns" "$label"
+    if [[ -f "$log_path" ]] && awk -v n="$start_line" -v pat="$needle" 'NR > n && index($0, pat) > 0 {found=1; exit} END {exit !found}' "$log_path"; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  lab_die "$label: timed out waiting for '$needle' after line $start_line in $log_path"
+}
+
 s6_assert_log_slice() {
   local log_path=$1 start_line=$2 label=$3
   local slice
@@ -165,11 +177,14 @@ run_s6_controller_restart() {
 
   local state_a="$AGENT_A_DIR/state/install.state"
   local state_b="$AGENT_B_DIR/state/install.state"
-  local meta_a_before meta_b_before meta_a_after meta_b_after
+  local state_c="$AGENT_C_DIR/state/install.state"
+  local meta_a_before meta_b_before meta_c_before meta_a_after meta_b_after meta_c_after
   local rev_a_before epoch_a_before seq_a_before
   local rev_b_before epoch_b_before seq_b_before
+  local rev_c_before epoch_c_before seq_c_before
   local rev_a_after epoch_a_after seq_a_after
   local rev_b_after epoch_b_after seq_b_after
+  local rev_c_after epoch_c_after seq_c_after
   local a_log_lines b_log_lines ready_before ready_after rc
   local ping_log="$OUTPUT_DIR/s6-continuous-ping.log"
   local ping_phase="$OUTPUT_DIR/s6-ping-phase.txt"
@@ -185,16 +200,20 @@ run_s6_controller_restart() {
 
   meta_a_before=$(s6_wait_for_committed_epoch "$state_a" "" "S6 A pre-restart install.state")
   meta_b_before=$(s6_wait_for_committed_epoch "$state_b" "" "S6 B pre-restart install.state")
+  meta_c_before=$(s6_wait_for_committed_epoch "$state_c" "" "S6 C pre-restart install.state")
   IFS=' ' read -r rev_a_before epoch_a_before seq_a_before <<<"$meta_a_before"
   IFS=' ' read -r rev_b_before epoch_b_before seq_b_before <<<"$meta_b_before"
+  IFS=' ' read -r rev_c_before epoch_c_before seq_c_before <<<"$meta_c_before"
   # ADR-114: only the high 32-bit serve base is shared by subscribers.
-  [[ "${epoch_a_before:0:8}" == "${epoch_b_before:0:8}" && "$epoch_a_before" != "$epoch_b_before" &&
-     "${epoch_a_before:0:8}" != "00000000" && "${epoch_a_before:8:8}" != "00000000" && "${epoch_b_before:8:8}" != "00000000" ]] || \
+  [[ "${epoch_a_before:0:8}" == "${epoch_b_before:0:8}" && "${epoch_a_before:0:8}" == "${epoch_c_before:0:8}" &&
+     "$epoch_a_before" != "$epoch_b_before" && "$epoch_a_before" != "$epoch_c_before" && "$epoch_b_before" != "$epoch_c_before" &&
+     "${epoch_a_before:0:8}" != "00000000" && "${epoch_a_before:8:8}" != "00000000" && "${epoch_b_before:8:8}" != "00000000" && "${epoch_c_before:8:8}" != "00000000" ]] || \
     lab_die "S6 pre-restart epochs do not have one nonzero base and distinct nonzero subscription counters"
 
   {
     echo "pre_a_rev=$rev_a_before pre_a_epoch=$epoch_a_before pre_a_seq=$seq_a_before"
     echo "pre_b_rev=$rev_b_before pre_b_epoch=$epoch_b_before pre_b_seq=$seq_b_before"
+    echo "pre_c_rev=$rev_c_before pre_c_epoch=$epoch_c_before pre_c_seq=$seq_c_before"
   } > "$OUTPUT_DIR/s6-state-before.txt"
 
   a_log_lines=$(awk 'END{print NR}' "$OUTPUT_DIR/zedhubd-a.log")
@@ -219,7 +238,7 @@ run_s6_controller_restart() {
   s6_wait_for_status_needles "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s6-offline-status-b.json" 75 \
     "S6 B offline-lease" '"state":"offline-lease"' '"controllerConnected":false' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
   s6_wait_for_status_needles "$MEMBER_C_NS" "$SOCK_C" "$OUTPUT_DIR/s6-offline-status-c.json" 75 \
-    "S6 C offline-lease" '"controllerConnected":false' '"peers":[]'
+    "S6 C offline-lease" '"state":"offline-lease"' '"controllerConnected":false' '"gateOpen":true' '"peers":[]'
 
   s6_wait_for_phase_probes "$ping_log" "controller_down" 3 75 "S6 controller_down ping"
 
@@ -237,27 +256,41 @@ run_s6_controller_restart() {
   s6_wait_for_status_needles "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s6-reconnect-status-b.json" 450 \
     "S6 B reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
   s6_wait_for_status_needles "$MEMBER_C_NS" "$SOCK_C" "$OUTPUT_DIR/s6-reconnect-status-c.json" 450 \
-    "S6 C reconnect" '"state":"connected"' '"controllerConnected":true' '"peers":[]'
+    "S6 C reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' '"peers":[]'
 
   meta_a_after=$(s6_wait_for_committed_epoch "$state_a" "$epoch_a_before" "S6 A post-restart install.state")
   meta_b_after=$(s6_wait_for_committed_epoch "$state_b" "$epoch_b_before" "S6 B post-restart install.state")
+  meta_c_after=$(s6_wait_for_committed_epoch "$state_c" "$epoch_c_before" "S6 C post-restart install.state")
   IFS=' ' read -r rev_a_after epoch_a_after seq_a_after <<<"$meta_a_after"
   IFS=' ' read -r rev_b_after epoch_b_after seq_b_after <<<"$meta_b_after"
+  IFS=' ' read -r rev_c_after epoch_c_after seq_c_after <<<"$meta_c_after"
 
   {
     echo "post_a_rev=$rev_a_after post_a_epoch=$epoch_a_after post_a_seq=$seq_a_after"
     echo "post_b_rev=$rev_b_after post_b_epoch=$epoch_b_after post_b_seq=$seq_b_after"
+    echo "post_c_rev=$rev_c_after post_c_epoch=$epoch_c_after post_c_seq=$seq_c_after"
   } > "$OUTPUT_DIR/s6-state-after.txt"
 
-  [[ "${epoch_a_after:0:8}" > "${epoch_a_before:0:8}" && "${epoch_b_after:0:8}" > "${epoch_b_before:0:8}" ]] || \
+  [[ "${epoch_a_after:0:8}" > "${epoch_a_before:0:8}" && "${epoch_b_after:0:8}" > "${epoch_b_before:0:8}" && "${epoch_c_after:0:8}" > "${epoch_c_before:0:8}" ]] || \
     lab_die "S6 durable serve base did not increase across controller restart"
-  [[ "${epoch_a_after:0:8}" == "${epoch_b_after:0:8}" && "$epoch_a_after" != "$epoch_b_after" &&
-     "${epoch_a_after:8:8}" != "00000000" && "${epoch_b_after:8:8}" != "00000000" ]] || \
+  [[ "${epoch_a_after:0:8}" == "${epoch_b_after:0:8}" && "${epoch_a_after:0:8}" == "${epoch_c_after:0:8}" &&
+     "$epoch_a_after" != "$epoch_b_after" && "$epoch_a_after" != "$epoch_c_after" && "$epoch_b_after" != "$epoch_c_after" &&
+     "${epoch_a_after:8:8}" != "00000000" && "${epoch_b_after:8:8}" != "00000000" && "${epoch_c_after:8:8}" != "00000000" ]] || \
     lab_die "S6 post-restart epochs do not have one base and distinct nonzero subscription counters"
-  [[ "$seq_a_after" == "0000000000000001" && "$seq_b_after" == "0000000000000001" ]] || \
-    lab_die "S6 fresh snapshot after controller restart did not reset seq to 1 (A=$seq_a_after B=$seq_b_after)"
-  [[ "$rev_a_after" == "$rev_a_before" && "$rev_b_after" == "$rev_b_before" ]] || \
-    lab_die "S6 policy_revision changed unexpectedly across restart (A: $rev_a_before->$rev_a_after B: $rev_b_before->$rev_b_after)"
+  [[ "$seq_a_after" == "0000000000000001" && "$seq_b_after" == "0000000000000001" && "$seq_c_after" == "0000000000000001" ]] || \
+    lab_die "S6 fresh snapshot after controller restart did not reset seq to 1 (A=$seq_a_after B=$seq_b_after C=$seq_c_after)"
+  [[ "$rev_a_after" == "$rev_a_before" && "$rev_b_after" == "$rev_b_before" && "$rev_c_after" == "$rev_c_before" ]] || \
+    lab_die "S6 policy_revision changed unexpectedly across restart (A: $rev_a_before->$rev_a_after B: $rev_b_before->$rev_b_after C: $rev_c_before->$rev_c_after)"
+
+  # control.Client sets StateConnected before HandleNetmap finishes Step 5 OpenGate,
+  # so wait for apply completion in both logs before capturing final reconnect status
+  # or ending the reconnecting phase.
+  s6_wait_for_log_needle_after "$MEMBER_A_NS" "$OUTPUT_DIR/zedhubd-a.log" "$a_log_lines" "event=apply outcome=success" 75 "S6 A post-restart apply"
+  s6_wait_for_log_needle_after "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" "event=apply outcome=success" 75 "S6 B post-restart apply"
+  s6_wait_for_status_needles "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s6-reconnect-status-a.json" 75 \
+    "S6 A post-apply reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_B_ID\""
+  s6_wait_for_status_needles "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s6-reconnect-status-b.json" 75 \
+    "S6 B post-apply reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
 
   s6_wait_for_phase_probes "$ping_log" "reconnecting" 1 75 "S6 reconnecting ping"
   s6_set_ping_phase "$ping_phase" "post_restart"

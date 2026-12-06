@@ -10,7 +10,8 @@ import (
 )
 
 // NextHistoryEpoch reserves a nonzero epoch in one durable immediate transaction
-// (ADR-114). SQLite's signed integer range is exhausted rather than wrapping.
+// (ADR-114). The high-32-bit base is exhausted rather than wrapping or
+// reserving values the hub cannot represent.
 // Restoring an old backup also restores this counter: before agents reconnect,
 // the operator must raise it above every epoch they have installed. A single
 // start increments only once and need not exceed epochs lost with the backup;
@@ -27,7 +28,7 @@ func (s *Store) NextHistoryEpoch(ctx context.Context) (uint64, error) {
 		if value < 0 {
 			return store.ErrStorage
 		}
-		if value == math.MaxInt64 {
+		if value >= math.MaxUint32 {
 			return store.ErrHistoryEpochExhausted
 		}
 		value++

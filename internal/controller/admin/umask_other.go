@@ -2,4 +2,4 @@
 
 package admin
 
-func setRestrictiveUmask() {}
+func setRestrictiveUmask() func() { return func() {} }

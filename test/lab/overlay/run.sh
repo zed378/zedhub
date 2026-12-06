@@ -362,10 +362,14 @@ SOCK_E=
 drop_owned_pid() {
   local target=$1 pid
   local -a kept=()
-  for pid in "${OWNED_PIDS[@]}"; do
+  for pid in ${OWNED_PIDS[@]+"${OWNED_PIDS[@]}"}; do
     [[ "$pid" == "$target" ]] || kept+=("$pid")
   done
-  OWNED_PIDS=("${kept[@]}")
+  if ((${#kept[@]})); then
+    OWNED_PIDS=("${kept[@]}")
+  else
+    OWNED_PIDS=()
+  fi
 }
 
 start_controller() {
@@ -457,7 +461,7 @@ wait_for_socket() {
 
 assert_no_secrets_in_output() {
   local f
-  for f in "$OUTPUT_DIR"/*.log "$OUTPUT_DIR"/*.json; do
+  for f in "$OUTPUT_DIR"/*.log "$OUTPUT_DIR"/*.json "$OUTPUT_DIR"/*/*.log "$OUTPUT_DIR"/*/*.json; do
     [[ -f "$f" ]] || continue
     if grep -Eq 'zhpa_|SYNTHETIC_SECRET_|BEGIN [A-Z ]*PRIVATE KEY' "$f"; then
       lab_die "secret pattern detected in artifact: $f (AB-21)"

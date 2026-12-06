@@ -364,12 +364,26 @@ EOF
     --controller "$s4e_url" --network "$S4E_NET_ID" --preauth-key-file "$rev_key" --json \
     > "$rev_dir/up.json"
   wait_for_status_json "$s4e_ns" "$rev_sock" "$rev_dir/status-open.json" present '"gateOpen":true' "S4(e3) initial gate open"
-  local e3_ips e3_v4
+  local e3_ips e3_v4 rev_log_lines rev_attempt rev_slice rev_logged=0
   e3_ips=$(s4_extract_ips "$(< "$rev_dir/status-open.json")")
   e3_v4=${e3_ips%% *}
 
+  rev_log_lines=$(awk 'END{print NR}' "$rev_dir/zedhubd.log")
   : > "$rev_trigger"
   s4_wait_file "$rev_done" "$rev_ctrl_pid" "S4(e3) conflict delta sent"
+  # Wait for the event log after CloseGateOnExpiry completes rather than racing
+  # views.Detach() in OnIntegrityError (views_linux.go:36-39 / events_linux.go:220-224).
+  for ((rev_attempt=0; rev_attempt<75; rev_attempt++)); do
+    assert_daemon_alive "$s4e_ns" "S4(e3) policy_revision conflict log"
+    rev_slice=$(awk -v n="$rev_log_lines" 'NR > n {print}' "$rev_dir/zedhubd.log")
+    if grep -Fq 'event=apply outcome=failure reason=policy_integrity' <<<"$rev_slice" && \
+       grep -Fq 'event=gate state=closed reason=integrity' <<<"$rev_slice"; then
+      rev_logged=1
+      break
+    fi
+    sleep 0.2
+  done
+  [[ $rev_logged -eq 1 ]] || lab_die "S4(e3) timed out waiting for policy_integrity and closed gate events in $rev_dir/zedhubd.log"
   wait_for_status_json "$s4e_ns" "$rev_sock" "$rev_dir/status-closed.json" present '"gateOpen":false' "S4(e3) gate closed on policy_revision conflict"
 
   local e3_nft e3_gate_before e3_gate_after e3_acc_before e3_acc_after
@@ -386,6 +400,8 @@ EOF
   (( e3_acc_after == e3_acc_before )) || lab_die "S4(e3) closed gate incremented echo_out_accepts"
 
   stop_daemon_clean rev_daemon_pid "$rev_sock" "s4e-rev"
+  S4E_NS_ACTIVE=
+  S4E_DAEMON_PID=
   s4_stop_pid "$rev_ctrl_pid"
 
   lab_delete_namespace "$s4e_ns"

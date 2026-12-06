@@ -7,8 +7,10 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,13 +19,13 @@ import (
 
 	agentctl "github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/keys"
+	"github.com/zed378/zedhub/internal/controller/admin"
 	"github.com/zed378/zedhub/internal/controller/challenge"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/serve"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
-	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/preauthkey"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -114,24 +116,34 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 	}
 
 	pki := newSyntheticPKI(t, "controller.test")
+	certPath := filepath.Join(t.TempDir(), "synthetic-cert.pem")
+	keyPath := filepath.Join(t.TempDir(), "synthetic-key.pem")
+	keyDER, err := x509.MarshalPKCS8PrivateKey(pki.serverCert.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pki.serverCert.Certificate[0]}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var stdout syncEventTextBuffer
 	var stderr bytes.Buffer
 
 	serveCtx, stopServe := context.WithCancel(ctx)
-	var serveErr error
+	var serveCode int
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		serveErr = serve.Run(serveCtx, serve.Config{
-			ControllerID:      "controller.test",
-			Repo:              repo,
-			Pepper:            pep,
-			Certificates:      []tls.Certificate{pki.serverCert},
-			ListenAddr:        "127.0.0.1:0",
-			SourceAttribution: transport.SourceAttributionDirectTCP,
-			Stdout:            &stdout,
-			Stderr:            &stderr,
-		})
+		serveCode = admin.RunWithOptions(serveCtx, []string{
+			"serve", "--db", dbPath, "--pepper-file", "synthetic-pepper-path",
+			"--tls-cert", certPath, "--tls-key", keyPath,
+			"--controller-id", "controller.test", "--listen", "127.0.0.1:0",
+			"--source-attribution", "direct-tcp",
+		}, &stdout, &stderr, "test", admin.Options{HostGuard: eventServeHostGuard{
+			HostGuard: admin.NewHostGuardForTesting(func() int { return 0 }), secret: pep,
+		}})
 	}()
 	defer func() {
 		stopServe()
@@ -256,8 +268,8 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 	// 4. Clean shutdown on context cancel.
 	stopServe()
 	<-doneCh
-	if serveErr != nil {
-		t.Fatalf("serve.Run clean shutdown error: %v", serveErr)
+	if serveCode != admin.ExitOK {
+		t.Fatalf("admin serve clean shutdown exit: %d", serveCode)
 	}
 
 	logOutput := stderr.String()
@@ -293,6 +305,53 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 		hex.EncodeToString(goodPub[:]),
 		hex.EncodeToString(badPub[:]),
 	})
+}
+
+// AB-21: replace only OS custody so the real admin command and runtime run on
+// every host, without root-dependent skips or synthetic runtime wiring.
+type eventServeHostGuard struct {
+	admin.HostGuard
+	secret pepper.Secret
+}
+
+func (g eventServeHostGuard) LoadPepper(string, string) (pepper.Secret, error) {
+	return g.secret, nil
+}
+
+// AB-21: the production entrypoint must log early startup refusal too, without
+// printing supplied paths or treating help as a failed startup.
+func TestAB21_ControllerServeCommandEarlyEvents(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := admin.Run(t.Context(), []string{"serve", "--tls-cert", "synthetic-canary-cert-path",
+		"--tls-key", "synthetic-canary-key-path"}, &stdout, &stderr, "test")
+	if code == admin.ExitOK {
+		t.Fatal("invalid startup unexpectedly succeeded")
+	}
+	output := stderr.String()
+	var events []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "component=zedhub-controller") {
+			events = append(events, line)
+		}
+	}
+	if len(events) != 1 {
+		t.Fatalf("startup event count = %d, want 1", len(events))
+	}
+	assertSanitizedControllerEvents(t, strings.Join(events, "\n"), []string{
+		"event=start outcome=failure reason=failure",
+	}, nil)
+	for _, canary := range []string{"synthetic-canary-cert-path", "synthetic-canary-key-path"} {
+		if strings.Contains(output, canary) {
+			t.Fatal("startup diagnostic leaked synthetic canary")
+		}
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = admin.RunWithOptions(t.Context(), []string{"serve", "--help"}, &stdout, &stderr,
+		"test", admin.Options{HostGuard: admin.NewHostGuardForTesting(func() int { return 0 })})
+	if code != admin.ExitOK || stderr.Len() != 0 {
+		t.Fatalf("help exit=%d diagnostic=%q", code, stderr.String())
+	}
 }
 
 type failingServeEpochRepo struct {

@@ -1,6 +1,8 @@
 """Offline ADR-119/AB-21 tooling checks; no tunnel is contacted."""
 import contextlib
 import io
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +87,76 @@ class ExperimentTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 experiment.publish_bundle(target, b"new")
             self.assertEqual(target.read_bytes(), b"existing")
+
+    def test_enrollment_discards_child_output_without_capture_files(self):
+        # AB-21: a failing CLI may emit credentials; never spool its output.
+        with patch.object(experiment.sys, "platform", "linux"), \
+                patch.object(experiment.os, "geteuid", return_value=0, create=True), \
+                patch.object(experiment.subprocess, "run") as run, \
+                patch.object(experiment, "bounded") as capture:
+            run.return_value.returncode = 0
+            self.assertEqual(experiment.main([
+                "enroll", "--hostname", "test.example", "--namespace", "zhlab-a",
+                "--socket", "/secure/agent.sock", "--network", "test-network",
+                "--preauth-key-file", "/secure/key",
+            ]), 0)
+            capture.assert_not_called()
+            self.assertEqual(run.call_args.kwargs["stdout"], experiment.subprocess.DEVNULL)
+            self.assertEqual(run.call_args.kwargs["stderr"], experiment.subprocess.DEVNULL)
+            self.assertEqual(run.call_args.kwargs["timeout"], 65)
+
+    def test_enrollment_failure_and_timeout_are_sanitized(self):
+        # AB-21: exception text can include the hostname and arbitrary argv.
+        for failure in (None, subprocess.TimeoutExpired("synthetic-canary", 65)):
+            out = io.StringIO()
+            with patch.object(experiment.sys, "platform", "linux"), \
+                    patch.object(experiment.os, "geteuid", return_value=0, create=True), \
+                    patch.object(experiment.subprocess, "run", side_effect=failure) as run, \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                run.return_value.returncode = 1
+                self.assertEqual(experiment.main([
+                    "enroll", "--hostname", "synthetic-canary.example", "--namespace", "zhlab-a",
+                    "--socket", "/secure/agent.sock", "--network", "test-network",
+                    "--preauth-key-file", "/secure/key",
+                ]), 1)
+            self.assertEqual(out.getvalue(), "experiment: refused or failed; review ADR-119 checklist\n")
+
+    def test_capture_never_spools_raw_child_output(self):
+        # AB-21: s_client metadata includes the supplied hostname. Keep raw
+        # output in bounded memory; only selected public certificates use files.
+        from unittest.mock import MagicMock
+        child = MagicMock()
+        child.stdout.fileno.return_value = 10
+        child.wait.return_value = 0
+        ready = MagicMock()
+        ready.fileobj = child.stdout
+        with patch.object(experiment.subprocess, "Popen", return_value=child), \
+                patch.object(experiment.tempfile, "TemporaryFile", side_effect=AssertionError("disk capture")), \
+                patch("selectors.DefaultSelector") as selector, \
+                patch.object(os, "set_blocking"), \
+                patch.object(os, "read", side_effect=[b"public-output", b""]):
+            selector.return_value.__enter__.return_value.select.return_value = [(ready, 1)]
+            self.assertEqual(experiment.bounded(["openssl"]), b"public-output")
+
+    def test_capture_overflow_and_timeout_reap_child(self):
+        from unittest.mock import MagicMock
+        for overflow in (True, False):
+            child = MagicMock()
+            child.stdout.fileno.return_value = 10
+            child.poll.return_value = None
+            ready = MagicMock()
+            ready.fileobj = child.stdout
+            with patch.object(experiment.subprocess, "Popen", return_value=child), \
+                    patch("selectors.DefaultSelector") as selector, \
+                    patch.object(os, "set_blocking"), \
+                    patch.object(os, "read", return_value=b"x" * experiment.MAX_CAPTURE), \
+                    patch.object(experiment.time, "monotonic", side_effect=[0, 0, 21]):
+                selector.return_value.__enter__.return_value.select.return_value = [(ready, 1)] if overflow else []
+                with self.assertRaises(experiment.Failure):
+                    experiment.bounded(["openssl"])
+                child.kill.assert_called_once()
+                child.wait.assert_called_once()
+                child.stdout.close.assert_called_once()
 
 
 if __name__ == "__main__":

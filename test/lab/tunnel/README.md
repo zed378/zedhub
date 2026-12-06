@@ -77,6 +77,9 @@ controller validation refuses `--cloudflare-overwrites-ip` pending SG-17.
 
    The launcher never creates a token file, never puts the token in argv, and
    suppresses raw connector stdout/stderr to avoid credential leakage (AB-21).
+   It removes inherited `SSLKEYLOGFILE` so this launcher cannot enable TLS key
+   logging through that environment variable. Never retain the public hostname
+   in command transcripts or evidence; replace it with a placeholder (R36 U209).
    It does not install a service, auto-update, retry a failed child, or run a
    network preflight. A dry run checks binary presence and optional credential
    safety; it does **not** validate remote routing or certificate support.

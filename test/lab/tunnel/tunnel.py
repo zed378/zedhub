@@ -71,6 +71,8 @@ def main(args=None):
         if sys.platform != "linux":
             raise Failure()
         child_env = os.environ.copy()
+        # AB-21: never let inherited TLS diagnostics persist session secrets.
+        child_env.pop("SSLKEYLOGFILE", None)
         child_env["TUNNEL_TOKEN"] = value
         # AB-21: neither raw cloudflared diagnostics nor argv may expose token.
         child = subprocess.Popen(

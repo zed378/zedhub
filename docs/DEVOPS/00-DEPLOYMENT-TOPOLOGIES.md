@@ -40,7 +40,7 @@ The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no
 
 | Flow | Specified transport | Operator responsibility |
 |---|---|---|
-| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | cloudflared validates the origin certificate; controller requires a dedicated cloudflared client certificate; listener accepts only the tunnel host or network (ADR-049) |
+| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | cloudflared validates the origin certificate; under ADR-049/ADR-084 the controller requires a dedicated cloudflared client certificate and restricts the listener to the tunnel host/network; under ADR-121 (PG-36) in Phase 1 any presented client certificate must chain to the private CA (`<= 64 KiB` cert/CA files, `5 s` shutdown timeout, `initial value`) while a dedicated SAN identity check waits for real tunnel verification (ADR-119) |
 | Agent to controller | Direct outbound TLS 1.3 or explicitly configured HTTP CONNECT proxy, then gRPC over end-to-end TLS 1.3 through the controller HTTPS endpoint, TCP 443 (`initial value`) | Agent validates the configured server identity; TLS-inspection certificates are rejected; proxy authentication is explicit (ADR-050) |
 | Agent to relay | TLS relay on TCP 443 (`initial value`) and authenticated relay on UDP 3479 (`initial value`) | Both ports are configurable and advertised explicitly |
 | Agent to STUN | STUN on UDP 3478 (`initial value`) | Permit selected port; STUN never authorizes forwarding |
@@ -65,11 +65,19 @@ listener remains private; remove superseded certificates and trust material
 after the new connection is verified. No certificate lifetime is prescribed
 here.
 
-The controller uses `CF-Connecting-IP` only on a connection authenticated with
-the dedicated `cloudflared` client certificate. On every other path it ignores
-that header. The origin listener is not publicly exposed (ADR-084). Deployment
-checks must verify the mandatory tunnel path and header overwrite condition
-before enabling per-source admission limits (SG-17).
+Under ADR-084, the controller would trust `CF-Connecting-IP` only on a connection
+authenticated with the dedicated `cloudflared` client certificate. Under ADR-119
+and ADR-121 (PG-36), client address headers (`CF-Connecting-IP`, `X-Forwarded-For`)
+remain untrusted in Phase 1 until the real tunnel test shows whether `cloudflared`
+can present a client certificate and the dedicated SAN identity check is decided.
+The origin listener is not publicly exposed (ADR-084). Deployment checks must
+verify the mandatory tunnel path and header overwrite condition before enabling
+per-source admission limits (SG-17).
+
+Controller metrics (Prometheus text `zedhub_*`, ADR-124) are exposed only on an
+internal listener and never on the public tunnel. Under ADR-130 (PG-28),
+operators run Prometheus and Alertmanager with shipped alert rule examples in
+Phase 4 (`P4-08`); the controller has no built-in notifier.
 
 ## Reference deployment (ADR-021)
 
@@ -93,7 +101,7 @@ The owner's chosen deployment splits the two reachable components:
 
 - The controller host opens no inbound port; `cloudflared` keeps an outbound tunnel. Cloudflare must have gRPC enabled for the hostname, and long-lived netmap streams must be tested through it (PG-07).
 - The relay VPS needs TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 (`initial value`), plus its operator-provisioned certificate. The UDP ports are independently configurable and advertised explicitly.
-- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. Under ADR-049, the origin hop uses mutual TLS, the listener is restricted to the tunnel host or network, and the Cloudflare client-address header is trusted for admission limits only when the tunnel path is mandatory and the header is overwritten by Cloudflare; otherwise machine-identity and global limits apply. This does not add an inner encrypted channel (ADR-034).
+- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. Under ADR-049, the origin hop uses mutual TLS, the listener is restricted to the tunnel host or network, and the Cloudflare client-address header is trusted for admission limits only when the tunnel path is mandatory and the header is overwritten by Cloudflare; under ADR-119 and ADR-121, Phase 1 keeps client address headers untrusted and uses machine-identity and global limits until dedicated `cloudflared` client-certificate identity is verified. This does not add an inner encrypted channel (ADR-034).
 - A deployment without Cloudflare (controller with its own public address) stays supported.
 
 ## Controller with several relays
@@ -139,7 +147,7 @@ Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/1
 | Separation | Controller and relay observe ciphertext only for user traffic |
 | Persistence | Restart and isolated restore checks preserve membership and policy |
 | Recovery | [Runbooks](03-RUNBOOKS.md) exercised against the selected topology |
-| Port allocation | PG-07: listener ports and endpoint plan are specified by ADR-039; ADR-084 settles private-CA origin/client certificate issuance, certificate rotation steps, the `CF-Connecting-IP` condition, and the private origin listener; ADR-050/081 settle direct TLS and proxy behavior. Mandatory-tunnel/header verification, proxy configuration-file format, gRPC-through-Tunnel verification (required at P1 exit by ADR-085), and firewall tables remain open |
+| Port allocation | PG-07: listener ports and endpoint plan are specified by ADR-039; ADR-084 settles private-CA origin/client certificate issuance and rotation steps; ADR-121 settles `5 s` shutdown timeout and `64 KiB` cert/CA bounds (`initial value`), Phase 1 private-CA chaining for presented client certs, untrusted client address headers, and deferral of the dedicated SAN check to P1-14; ADR-050/081 settle direct TLS and proxy behavior. Mandatory-tunnel/header verification, proxy configuration-file format, gRPC-through-Tunnel verification (required at P1 exit by ADR-085), and firewall tables remain open |
 | HA design | PG-20: controller ownership and failover semantics remain unspecified |
 
 No Kubernetes operator, hosted offering, L2 bridge or other VPN protocol

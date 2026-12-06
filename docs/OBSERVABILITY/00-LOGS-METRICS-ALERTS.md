@@ -10,7 +10,7 @@ This document specifies operational observability for the controller, relays, an
 - The controller and relays forward or coordinate encrypted traffic and never observe plaintext user traffic.
 - Logs, metrics, traces, and alert payloads contain no private keys, pre-auth keys, API tokens, session cookies, passwords, TOTP secrets, or plaintext user traffic.
 - Events needed to account for administrative state changes are audit records, not ordinary operational logs. State and audit event commit atomically.
-- Operational logs and audit records have separate access and retention policies. Retention periods remain open under Q-10.
+- Operational logs and audit records have separate access and retention policies. Under Q-10, audit events are retained for `1 year` and operational logs for `30 days` (both `initial value`).
 
 See [security controls](../SECURITY/05-SECURITY-CONTROLS-BASELINE.md) and [detection and incident response](../SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md) for security requirements and response procedures.
 
@@ -20,15 +20,15 @@ Components emit structured operational events with a timestamp, component identi
 
 The agent, controller, and relay must redact sensitive fields before logging. Log context must not include credentials, private key material, session identifiers, plaintext packets, or unbounded client-controlled strings. Where correlation is needed, use an explicitly designed non-secret correlation identifier; do not use a credential as a correlation value.
 
-Diagnostic output must not turn packet capture or verbose protocol payload logging into a routine operational path. Troubleshooting guidance may request bounded, redacted metadata only. Any future diagnostic collection mode that handles more sensitive data requires a separate specification and review (PG-29).
+Diagnostic output must not turn packet capture or verbose protocol payload logging into a routine operational path. Troubleshooting guidance may request bounded, redacted metadata only. Under ADR-125 (PG-29), there is no sensitive diagnostic mode.
 
-Operational logs are available to the installation operator through the deployment's configured logging destination. The baseline does not prescribe a specific log backend or retention period. Q-10 tracks the proposed operational log retention initial value of 30 days.
+Operational logs from `zedhubd` and `zedhub-controller` write to `stderr` as `slog` text using the fixed category fields defined below, with UTC timestamps from the host clock (ADR-125). Log rotation and retention belong to `journald` or the service manager, applying Q-10's `30 days` (`initial value`) retention policy for operational logs. The P3 audit export format is decided in Phase 3 (`P3`, ADR-125).
 
 ### Agent events (`zedhubd`)
 
 *Status:* Implemented and wired in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`). Linux unit tests (`internal/agent/bootstrap/events_linux_test.go`), `test/abuse/ab_agent_events_test.go`, and overlay lab S1 to S4(d) runs exercise it; in overlay lab S4(e1) failure output, `zedhubd` emitted `phase=recovery event=startup outcome=failure`.
 
-On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger`. Every line carries `time`, `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only (never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters, `AB-21`). Whenever `err != nil` or `event == "apply"`, `emit` also appends `detail` from `eventErrorDetail(err)`. Operational log storage, rotation, and clock-sync policy remain open under `PG-29`.
+On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`, normally `stderr` under systemd/`journald` per `ADR-125`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger`. Every line carries `time` (UTC from host clock, `ADR-125`), `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only (never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters, `AB-21`). Whenever `err != nil` or `event == "apply"`, `emit` also appends `detail` from `eventErrorDetail(err)`. Log rotation and retention belong to `journald` or the service manager, and there is no sensitive diagnostic mode (`ADR-125`).
 
 | `event` | Fields | Allowlisted values and notes |
 |---|---|---|
@@ -83,8 +83,10 @@ them from error strings. Production hooks must preserve this boundary and
 avoid duplicate decorator/branch rejection lines.
 
 These events are separate from transactional administrative audit records.
-PG-29 still governs operational destination, rotation, disk pressure and
-clock policy; this section selects none of them.
+Under ADR-125 (PG-29), operational logs write `slog` text to `stderr` with UTC
+host-clock timestamps, rotation and retention belong to `journald` or the
+service manager, there is no sensitive diagnostic mode, and the audit export
+format is decided in Phase 3.
 
 ## Audit records
 
@@ -104,7 +106,7 @@ Initial metric families include:
 | Relay | Authenticated session count, forwarding outcomes and byte counts, transport health, STUN request outcomes, and resource pressure |
 | Agent | Control-session state, selected direct or relay path, path-change outcomes, and local interface health |
 
-These are metric categories, not measured targets. Metric names, label schemas, buckets, export protocol, and collection interval remain plan gaps (PG-27). Do not treat a metric as a service-level objective until the target and measurement method are specified in [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
+Under ADR-124 (PG-27), metrics use Prometheus text exposition with names prefixed `zedhub_`. Labels are limited to bounded categories (`outcome`, `reason`, `component`) and must never carry an ID, address, key, or user value. The scrape interval is `15 s` (`initial value`), and histogram buckets are `initial value`. The agent exposes metrics only through a root-protected local path, and the controller exposes metrics only on an internal listener, never on the public tunnel. Each metric added in P1 or P4 (`P4-08`) requires an entry in this catalog and an `AB-21` test proving its labels stay bounded. These rules do not claim any metric endpoint is already implemented. Do not treat a metric as a service-level objective until the target and measurement method are specified in [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
 ## Alerts
 
@@ -120,15 +122,15 @@ Alerts should identify an actionable service or security condition and provide a
 | Authentication or authorization abuse indicators | Follow the relevant incident playbook |
 | Audit write failure | Treat state-changing admin operations as failed and investigate storage integrity |
 
-Alert thresholds, notification channels, and escalation ownership are not decided; track them as PG-28. They must be set from deployment measurements and the operator's response requirements, not invented as baseline facts.
+Under ADR-130 (PG-28), Zedhub ships metrics and alert rule examples in Phase 4 (`P4-08`), while the operator runs Prometheus and Alertmanager and owns notification channels and escalation. The controller has no built-in notifier (avoiding an outbound request surface). Alert thresholds are `initial value` set from lab and deployment measurements, not invented as baseline facts.
 
 ## Access and retention
 
 Access to observability data is limited to authorized operators. Access controls and export configuration must not create a path for secrets or plaintext traffic to leave the self-hosted installation. The baseline does not mandate a vendor or hosted observability service.
 
-The operator selects storage and retention consistent with Q-10 and applicable deployment constraints. Log rotation, disk-pressure behavior, backup treatment, and audit export format require operational specification (PG-29).
+The operator selects storage and retention consistent with Q-10 (`1 year` audit events, `30 days` operational logs, `initial value`). Under ADR-125 (PG-29), agent and controller emit `slog` text to `stderr` with UTC timestamps from the host clock, rotation and retention belong to `journald` or the service manager, there is no sensitive diagnostic mode, and the audit export format is decided in Phase 3.
 
-The timestamp source, clock synchronization expectations, and behavior when component clocks disagree require specification (PG-29). Audit timestamps must not be interpreted as a total ordering across systems without a defined ordering mechanism.
+Audit timestamps must not be interpreted as a total ordering across systems without a defined ordering mechanism.
 
 ## References
 

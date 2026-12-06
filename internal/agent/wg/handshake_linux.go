@@ -167,6 +167,9 @@ func parseHandshakeFamily(raw []byte) (uint16, error) {
 }
 
 func parseHandshakeNetlink(messages []parsedNLMsg) (Handshakes, error) {
+	// ADR-120, PG-35: initial dump budget; the userspace handshake response
+	// and family/attribute parser limits remain independent (AB-05).
+	const handshakeMaxBytes = netlinkMaxBytes
 	total := 0
 	out := make(Handshakes)
 	for _, msg := range messages {

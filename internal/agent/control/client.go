@@ -64,6 +64,18 @@ type ClientStatus struct {
 // concurrently on a Client that already owns an active stream or reconnect loop (AB-05).
 var ErrClientAlreadyRunning = errors.New("agent control: client already running")
 
+// Fixed cancellation causes identify lifetime owners without dependency text
+// or protocol data in apply diagnostics (P1-10, AB-21).
+var (
+	ErrCauseStreamClosed      = errors.New("cause_stream_closed")
+	ErrCauseReconnect         = errors.New("cause_reconnect")
+	ErrCauseApplyFailed       = errors.New("cause_apply_failed")
+	ErrCauseShutdown          = errors.New("cause_shutdown")
+	ErrCauseViewRevoked       = errors.New("cause_view_revoked")
+	ErrCauseInstallerTeardown = errors.New("cause_installer_teardown")
+	ErrCauseRequestCanceled   = errors.New("cause_request_canceled")
+)
+
 const maxDiagErrorBytes = 256
 
 var (
@@ -332,8 +344,9 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	streamCtx, cancelStream := context.WithCancel(cleanCtx)
-	defer cancelStream()
+	streamCtx, cancelStream := context.WithCancelCause(cleanCtx)
+	streamCause := ErrCauseStreamClosed
+	defer func() { cancelStream(streamCause) }()
 
 	// Auth handshake deadline covers connect -> hello -> challenge -> proof/enroll (ADR-046, ADR-067).
 	hsCtx, cancelHS := context.WithTimeout(streamCtx, c.cfg.HandshakeDeadline)
@@ -348,22 +361,22 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 
 	c.setStatus(ClientStatus{State: StateAuthenticating})
 
-	selectedVer, err := c.performHelloAndAuth(hsCtx, cancelStream, stream)
+	selectedVer, err := c.performHelloAndAuth(hsCtx, func() { cancelStream(ErrCauseReconnect) }, stream)
 	cancelHS()
 	if err != nil {
-		cancelStream()
+		cancelStream(ErrCauseReconnect)
 		return false, err
 	}
 
 	subReq, err := c.cfg.NetmapHandler.BuildSubscribeRequest(streamCtx, selectedVer)
 	if err != nil {
-		cancelStream()
+		cancelStream(ErrCauseReconnect)
 		return false, sanitizeTransportError("build netmap subscription", err)
 	}
 	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: subReq},
 	}, "send netmap request"); err != nil {
-		cancelStream()
+		cancelStream(ErrCauseReconnect)
 		return false, err
 	}
 
@@ -386,6 +399,7 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 			return healthy, errors.New("unexpected non-netmap message after authentication")
 		}
 		if err := c.cfg.NetmapHandler.HandleNetmap(streamCtx, env); err != nil {
+			streamCause = ErrCauseApplyFailed
 			return healthy, sanitizeTransportError("handle netmap", err)
 		}
 		healthy = true

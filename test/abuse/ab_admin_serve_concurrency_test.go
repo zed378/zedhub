@@ -38,7 +38,8 @@ func TestAB01_AdminDuringServeWrites(t *testing.T) {
 		<-start
 		for writerCtx.Err() == nil {
 			if _, err := daemon.NextHistoryEpoch(writerCtx); err != nil {
-				if errors.Is(err, context.Canceled) {
+				// A cancellation during the transaction may surface as a storage error.
+				if errors.Is(err, context.Canceled) || writerCtx.Err() != nil {
 					return
 				}
 				results <- fmt.Errorf("serve epoch: %w", err)

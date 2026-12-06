@@ -86,7 +86,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
   PG-01.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
-These rules closed PG-02. Visibility of sensitive account fields stays part of SG-07.
+These rules closed PG-02. Under ADR-137 (`SG-07`), administrators require TOTP with no bypass, recovery uses one-time codes stored by the administrator, and logout and token revocation take effect at once in Phase 3/4. Visibility of sensitive account fields and detailed P3 session schemas stay specified in Phase 3 (`SG-07`).
 
 ## Authorization at the point of use
 

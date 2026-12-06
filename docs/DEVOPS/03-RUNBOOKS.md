@@ -1,6 +1,6 @@
 # 03 — Runbooks
 
-**Status:** Specified — needs owner decision
+**Status:** Specified: ADR-122, ADR-123, and ADR-130 applied; P4 alert thresholds and service-specific bindings remain open
 
 This document specifies operational diagnosis and recovery procedures for Zedhub as of 2026-12-02. Commands are named only where the specification defines their interface; implementation-specific flags, alert thresholds and service commands remain unresolved. These procedures require future tests and operator evidence before use as verified runbooks.
 
@@ -41,7 +41,13 @@ service actions are open gap PG-23 in the [backlog](../../TASKS/BACKLOG.md).
 6. Verify authenticated reconnects, netmap convergence and transactional audit writes.
 
 Do not rebuild the controller database merely to clear a process failure.
-If host or database recovery is needed, use the isolated restore process.
+If host or database recovery is needed, use the isolated restore process in
+[backup and restore](02-BACKUP-AND-RESTORE.md) (`target` values for 1.0: `24 h`
+RPO via daily backups and `4 h` RTO, ADR-122, unmeasured until the restore drill).
+Under ADR-123, restore must raise `history_epoch` (ADR-114) above any value the
+lost database could have issued, revoke all admin sessions and API tokens, reject
+pre-restore netmaps, and reconcile post-snapshot revocations from the external
+admin audit record.
 A controller outage must not cause expired credentials to be accepted.
 
 ## Direct path unavailable or node roams
@@ -95,8 +101,14 @@ connectivity. Agent resolver recovery must preserve host networking settings.
 | Leaked release key | Stop release distribution and invoke signing-key incident procedure | AB-23 |
 
 Use the security playbooks for detailed containment and DET-nn mappings.
-Until optional network lock exists, a compromised controller can add a rogue
+Until optional network lock exists (direction approved in ADR-138, designed in
+Phase 5; ADR-019 remains Proposed), a compromised controller can add a rogue
 member; TLS and WireGuard do not prevent that membership attack.
+
+Under ADR-130 (PG-28), operators run Prometheus and Alertmanager with the
+alert rule examples shipped in Phase 4 (`P4-08`); the controller has no built-in
+notifier, and thresholds are `initial value` set from lab and deployment
+measurements.
 
 ## Runbook acceptance
 

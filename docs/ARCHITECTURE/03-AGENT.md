@@ -13,12 +13,12 @@ Local application traffic is encrypted before it leaves the endpoint and decrypt
 
 | Platform | Target support | Network attachment |
 |---|---|---|
-| Linux | amd64, arm64, armv7 | P1: wireguard-go userspace only (ADR-118) |
-| Windows | Windows 10/11 | Wintun with WireGuard userspace integration |
-| macOS | macOS agent | utun with WireGuard userspace integration |
+| Linux | amd64, arm64, armv7 (first packaged target: deb, rpm, tarball; P4/P5) | P1: wireguard-go userspace only (ADR-118) |
+| Windows | Windows 10/11 (MSI with signed Wintun in P4/P5; Windows arm64 waits for Wintun verification under PG-30, ADR-133) | Wintun with WireGuard userspace integration |
+| macOS | macOS agent (signed and notarized pkg in P4/P5, ADR-133) | utun with WireGuard userspace integration |
 
-Linux core overlay arrives in P1; Windows and macOS arrive in P4.
-First-release platform priority remains Q-09.
+Linux core overlay arrives in P1; Windows and macOS arrive in P4 (ADR-133).
+No platform is claimed supported before it ships and is tested (Hard rule 19).
 No mobile agent is in the baseline.
 
 ## Logical responsibilities
@@ -84,7 +84,7 @@ Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap
 
 P1 uses direct UDP only; relay fallback, traversal and roaming rows below describe P2 (planned, not implemented in P1). In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting (`listenPort`, default `51820`). Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
 
-ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration (P1 uses only wireguard-go per ADR-118), and netlink through `golang.org/x/sys` for links, addresses and routes. nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
+ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration (P1 uses only wireguard-go per ADR-118), and netlink through `golang.org/x/sys` for links, addresses and routes. Under ADR-120 (PG-35), the total budget for one host netlink dump is `256 KiB` and `16,384` headers (`initial value`), failing closed above that ceiling (`AB-05`; code and boundary tests are scheduled separately and are not claimed complete by this specification). nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
 
 ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`initial values`). TUN and UDP queues retain documented backend defaults; excess packets drop without fallback. Exact defaults for the pinned backend/host and P1 userspace MTU/drop evidence (ADR-118) must be recorded under PG-14 before completion; no queue size is invented here.
 
@@ -111,7 +111,7 @@ Peer AllowedIPs are exactly the peer's assigned addresses plus approved routes (
 P3 introduces the full ACL compiler/filter evidence; P1 must already test peer source-address spoofing (AB-03).
 Any later kernel integration must preserve the same security invariants; remaining integration details are tracked under PG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
 
-Local DNS (planned for P3, not implemented in P1) will provide a resolver for `<node>.<network>.<base-domain>` with default base domain `zh.internal` (`initial value`, configurable) and forward other queries to the host's previous resolver or configured split DNS routes. Resolver installation, failure, and restoration behavior follows the [DNS specification](08-DNS.md), including AB-17 (`PG-17`).
+Local DNS (planned for P3, not implemented in P1; detailed specification in Phase 3) will provide a resolver bound to overlay or loopback addresses only for `<name>.<network>.zedhub.internal` (`ADR-134`), answering only for peers the node may see, supporting split routing with a bounded cache and short TTL, forwarding other queries to the host's previous resolver, and restoring the previous resolver configuration on `down` (`SG-06`). Resolver installation, failure, and restoration behavior follows the [DNS specification](08-DNS.md), including AB-17 (`PG-17`).
 
 ## Local control and diagnostics
 
@@ -138,6 +138,7 @@ Before socket creation or stale dataplane recovery, `zedhubd` acquires the proce
 On orderly shutdown (`SIGINT`/`SIGTERM`), `zedhubd` tears down any active overlay within the `10 s` (`initial value`, `ADR-098`) shutdown budget, closes the listener and unlinks `agent.sock` only when the current entry's device/inode still matches the socket this daemon bound, closes `agent.sock.lock`, and releases `stateDir/agent.lock` last (`ADR-111`). Local `zedhub down` tears down only the overlay and leaves both the socket listener and `agent.lock` intact (`ADR-109`). A crash releases both `flock` locks; if systemd runtime-directory cleanup leaves stale entries, the next start follows the same locked procedure. Uninstall stops the service and removes only the service-owned socket and lock; leave `/run/zedhub` if other entries remain. `localapi` socket/AB-20 tests, `agentlock` tests, `zedhubd` process contract checks, and overlay lab S1 to S4(d) pass on the lab VM, while systemd `RuntimeDirectory` cleanup verification (`PG-15`/`SG-06`) remains open. AB-20 covers a symlinked `/run/zedhub`, foreign-owned stale socket, held lock and non-socket path, plus stale replacement and inode-matched shutdown cleanup (ADR-059), as well as `agent.lock` exclusion (`ADR-111`).
 
 Logs, errors, metrics, and test output must omit private keys, pre-auth keys, API tokens, cookies, passwords, and TOTP secrets.
+Under ADR-125, `zedhubd` logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps, relying on `journald` or the service manager for rotation and retention, with no sensitive diagnostic mode. Under ADR-124, agent Prometheus text metrics (`zedhub_*` names, bounded category labels only) are exposed solely through a root-protected local path (not implemented until the metrics catalog work lands). Under ADR-132 (PG-06, Phase 5), the planned updater fetches a manifest and binary, verifies the cosign keyless signature (ADR-023, ADR-064) and cryptographic hash before installing, refuses lower versions, installs atomically, and rolls back to the previous version if the new binary fails to start (unimplemented in P1).
 Diagnostic output must respect peer visibility minimization.
 
 ## Rounds 30 to 33 contracts and evidence limits

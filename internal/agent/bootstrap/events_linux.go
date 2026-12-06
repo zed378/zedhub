@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"io"
 	"log/slog"
 	"sync"
@@ -51,6 +52,10 @@ func (e *EventLogger) Write(p []byte) (int, error) {
 }
 
 func (e *EventLogger) emit(event string, err error, attrs ...any) {
+	e.emitDetail(event, err, eventErrorDetail(err), attrs...)
+}
+
+func (e *EventLogger) emitDetail(event string, err error, detail string, attrs ...any) {
 	if e == nil {
 		return
 	}
@@ -60,7 +65,7 @@ func (e *EventLogger) emit(event string, err error, attrs ...any) {
 	}
 	attrs = append(attrs, "event", event, "outcome", outcome, "reason", eventErrorClass(err))
 	if err != nil || event == "apply" {
-		attrs = append(attrs, "detail", eventErrorDetail(err))
+		attrs = append(attrs, "detail", detail)
 	}
 	e.logger.Log(context.Background(), level, "agent event", attrs...)
 }
@@ -88,6 +93,25 @@ func (e *EventLogger) Control(s control.ClientStatus) {
 		state = "unknown"
 	}
 	e.emit("control_state", nil, "state", string(state))
+}
+
+// RuntimeExit names why the overlay supervision loop stopped on its own, so a
+// lab can tell a lost control session from a lease failure (AB-21). Only fixed
+// categories are written, never error text.
+func (e *EventLogger) RuntimeExit(err error) {
+	if e == nil || err == nil {
+		return
+	}
+	detail := "other"
+	switch {
+	case errors.Is(err, agentruntime.ErrControlSessionStopped):
+		detail = "control_session_stopped"
+	case errors.Is(err, agentruntime.ErrLeaseCheck):
+		detail = "lease_check"
+	case errors.Is(err, agentruntime.ErrShutdown):
+		detail = "shutdown_failed"
+	}
+	e.logger.Error("agent event", "event", "runtime_exit", "outcome", "failure", "reason", "runtime", "detail", detail)
 }
 
 // Apply reports an apply outcome without dumping a candidate or error (AB-21).
@@ -131,6 +155,22 @@ func eventErrorDetail(err error) string {
 		return "none"
 	}
 	if errors.Is(err, context.Canceled) {
+		for _, cause := range []struct {
+			err  error
+			name string
+		}{
+			{control.ErrCauseStreamClosed, "cause_stream_closed"},
+			{control.ErrCauseReconnect, "cause_reconnect"},
+			{control.ErrCauseApplyFailed, "cause_apply_failed"},
+			{control.ErrCauseShutdown, "cause_shutdown"},
+			{control.ErrCauseViewRevoked, "cause_view_revoked"},
+			{control.ErrCauseInstallerTeardown, "cause_installer_teardown"},
+			{control.ErrCauseRequestCanceled, "cause_request_canceled"},
+		} {
+			if errors.Is(err, cause.err) {
+				return cause.name
+			}
+		}
 		return "context_canceled"
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -208,7 +248,13 @@ type observedApplier struct {
 
 func (a observedApplier) ApplyView(ctx context.Context, v agentnetmap.CandidateView) error {
 	err := a.ViewApplier.ApplyView(ctx, v)
-	a.events.Apply(err)
+	observedErr := err
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// P1-10/AB-21: only the allowlisted cause category reaches the sink;
+		// callers retain the original apply error and cancellation semantics.
+		observedErr = errors.Join(err, context.Canceled, context.Cause(ctx))
+	}
+	a.events.emitDetail("apply", err, eventErrorDetail(observedErr))
 	reason := "apply"
 	if err != nil {
 		reason = "apply_failed"

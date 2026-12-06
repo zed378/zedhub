@@ -1,6 +1,6 @@
 # 02 — Disco Messages
 
-**Status:** Specified — needs owner decision; baseline 2026-12-02.
+**Status:** Specified: ADR-135 and ADR-127 directions accepted for Phase 2; exact wire schema specified in P2.
 
 This document defines the semantics and security requirements for encrypted, authenticated path-discovery messages between permitted Zedhub peers. Disco establishes which endpoint pair works; WireGuard encrypts user traffic. ADR-007 fixes the traversal approach, while the disco envelope, cryptographic construction, and timing remain explicit plan gaps.
 
@@ -27,8 +27,7 @@ Hosting and certificate details remain Q-01 in [the backlog](../../TASKS/BACKLOG
 
 Private keys stay on the node that generated them.
 Only public keys are distributed by the controller.
-Curve25519 alone does not define an encrypted message format.
-Key agreement, KDF, authenticated encryption, nonce discipline, domain separation, and replay protection are PG-10.
+Under ADR-135 (PG-10, SG-11), Phase 2 disco messages are sealed with Curve25519 boxes between the peers' disco keys using a random nonce, bound to the node pair and a transaction ID that the reply must repeat, with replays inside a `30 s` window (`initial value`) rejected. Candidate hints travel through the controller, and probes travel over UDP. Exact binary wire encoding, parser limits, and fuzz targets are specified in Phase 2 (`P2`, AB-06 and AB-07 mandatory).
 Do not invent a cipher suite or copy another VPN's discovery protocol.
 Zedhub is wire-incompatible with other VPN projects.
 See [key management](../SECURITY/03-KEY-MANAGEMENT.md).
@@ -90,17 +89,15 @@ Controller validation does not replace the receiving agent's checks.
 
 Reject malformed, unauthenticated, or undecryptable messages without changing paths.
 Unsolicited pongs cannot establish a path.
-Bind probe correlation to the expected peer and candidate context.
-Bound outstanding probes and discard expired state.
-Identifiers, validity intervals, replay windows, and key-rotation overlap are PG-10 and SG-03.
+Under ADR-135, messages are sealed with Curve25519 boxes between disco keys using a random nonce, bound to the node pair and a transaction ID repeated by the reply, and replays inside `30 s` (`initial value`) are rejected.
+Bound outstanding probes and discard expired state (`4` concurrent probes, `250 ms` to `4 s` backoff, `25 s` keepalive, `initial value`, ADR-127).
+Exact wire framing and key-rotation overlap are specified in Phase 2 (`P2`, PG-10, SG-03).
 Authenticated messages from compromised members still require resource and policy checks.
 
 ## Scheduling and selection
 
 Probe candidate pairs concurrently as specified in ADR-007.
-Bound concurrency and total work; candidate lists cannot grow without limit.
-Measure working paths and select the best working pair.
-Comparison metrics, ties, retries, and anti-flapping hysteresis are PG-10.
+Under ADR-127 (`initial value`, proved in the P2 NAT lab before ratification), agents publish at most `8` candidates, run at most `4` concurrent probes with `250 ms` to `4 s` backoff and `25 s` keepalive, switch to a direct path when its RTT is better by `20%` for `5 s`, and detect roaming within `10 s`.
 Path failure returns traffic to an authenticated relay without plaintext fallback.
 Changing paths never changes WireGuard's encryption boundary.
 
@@ -150,7 +147,6 @@ That exit criterion is required evidence, not a claim about every real-world net
 
 ## Gap handoff
 
-PG-10 covers cryptography, encoding, hint transport, candidate safety, scheduling, and mapping lifecycle.
+PG-10 and SG-11 (direction decided by ADR-135, ADR-127): Phase 2 specifies the exact binary message schema, parser bounds, fuzz targets, port-mapping lifecycle, and HTTP-only egress details; none are implemented in Phase 1.
 SG-03 covers resource and timing budgets.
-Both are open in the [backlog](../../TASKS/BACKLOG.md); disco freshness and replay binding are SG-11.
-No cipher suite, numeric type code, or rate-limit value is accepted here.
+All numeric constants above are `initial value` and require P2 lab verification and AB-06/AB-07 tests.

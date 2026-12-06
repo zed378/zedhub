@@ -1,6 +1,6 @@
 # 03 — Relay Protocol
 
-**Status:** Specified — needs owner decision; baseline 2026-12-02.
+**Status:** Specified: ADR-136 relay token direction accepted for Phase 2; wire format and token fields specified in P2.
 
 This document specifies authenticated access to zedhub-relay, ciphertext forwarding addressed by destination node key, and requirements for framing, keepalives, and resource limits. ADR-008 fixes the relay role and transports. The wire format, token claims, UDP protection, and proxy compatibility contract remain plan gaps that must be resolved before implementation.
 
@@ -49,17 +49,16 @@ The relay verifies a controller-signed relay token before admitting a node.
 A self-asserted public key is not adequate authorization.
 No pre-auth key or node private key is sent to a relay.
 
-| Concern | Required property | Open design |
+| Concern | Required property | Phase 2 contract (ADR-136) |
 |---|---|---|
-| Signature | Only a trusted controller issuer authorizes forwarding | Algorithm, encoding, issuer-key distribution |
-| Subject | A token cannot authorize an unrelated node identity | Subject binding, any proof-of-possession exchange |
-| Scope | Use cannot exceed intended network and relay authority | Audience, network scope, destination constraints |
-| Expiry | Reject expired authorization | Lifetime, clock skew, revalidation |
-| Revocation | Stale credentials cannot restore revoked authority | Revocation delivery and outage policy |
-| Rotation | Signing-key changes cannot silently trust arbitrary issuers | Key identifiers, overlap, emergency replacement |
+| Signature | Only a trusted controller issuer authorizes forwarding | Controller-signed admission token; algorithm/encoding specified in P2 (PG-11) |
+| Subject and pair | A token cannot authorize an unrelated node identity or pair | Binds the node pair (SG-04, ADR-136) |
+| Scope | Use cannot exceed intended network and relay authority | Names the relay audience and is used once per session (ADR-136) |
+| Expiry | Reject expired authorization | `5 minutes` lifetime (`initial value`, ADR-136); active sessions end at lease or key expiry (ADR-045) |
+| Revocation | Stale credentials cannot restore revoked authority | Revoked via ADR-045 lease and key cutoff plus a small revocation list (ADR-136) |
+| Transport parity | TCP and UDP enforce the same admission rules | TCP and UDP behave identically (`AB-08`, ADR-136) |
 
-These details are PG-11; offline revocation and clocks also belong to SG-01.
-Explicitly decide whether tokens are bearer credentials or bound to key possession.
+The relay protocol document is updated with exact token fields in Phase 2 (`P2`), and relay tokens are not implemented in Phase 1.
 Do not claim replay resistance beyond the chosen construction.
 Never log relay tokens, including on signature failure.
 
@@ -147,7 +146,7 @@ Use [the abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) for scen
 
 ## Gap handoff
 
-PG-11 covers framing, transport security, tokens, proxy support, destination binding, and cross-relay paths.
+PG-11 covers framing, transport security, proxy support, destination binding, and cross-relay paths (specified in Phase 2).
 SG-01 covers expiry, revocation, and outages.
 SG-03 covers limits and timing.
-All three are open in the [backlog](../../TASKS/BACKLOG.md); relay-token claims are SG-04.
+SG-04 direction is decided by ADR-136 (`5 minutes` `initial value` lifetime, relay audience and node-pair binding, single-use per session, revocation via ADR-045 lease/key cutoff plus small revocation list, TCP/UDP parity); exact token fields are added in Phase 2.

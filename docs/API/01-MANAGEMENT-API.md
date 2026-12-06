@@ -108,7 +108,7 @@ Nodes do not use this API. Enrollment, key rotation, and netmap delivery go thro
 
 ## Open contract details
 
-Rate limits per route group and the API version retirement policy are PG-25. API-token scope syntax is SG-15. These do not change the routes or security rules above.
+Under ADR-128 (PG-25, `initial value`), login is rate-limited at `5` requests per minute per source address and account (Phase 3), API tokens at `600` requests per minute (Phase 4), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement; remaining per-route-group limits are refined in Phases 3 and 4 (`AB-14`, `AB-16`, `AB-25`). API-token scope syntax is SG-15. These do not change the routes or security rules above.
 
 ## References
 

@@ -102,7 +102,7 @@ The controller is the coordination authority and policy decision point. It distr
 
 Every agent is an enforcement point. Approval or successful login does not grant unrestricted network reachability. Addresses, AllowedIPs, packet filters, and routes must remain consistent with the admitted membership and current policy.
 
-The controller is fully trusted for membership until the proposed Phase 5 network lock. A compromised controller can add a rogue node before that option exists; ADR-019 does not provide a baseline guarantee.
+The controller is fully trusted for membership until the optional Phase 5 network lock (direction approved in ADR-138, detailed design specified and approved in Phase 5; ADR-019 remains Proposed until accepted). A compromised controller can add a rogue node before that option exists; ADR-019 does not provide a baseline guarantee, and nothing claims network lock is implemented (Hard rule 19).
 
 ## Local operations and recovery
 

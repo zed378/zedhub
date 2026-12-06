@@ -153,7 +153,10 @@ func (r Runner) render(c command, b json.RawMessage) int {
 		text.WriteString("Overlay is up\n")
 	}
 	fmt.Fprintf(&text, "State: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\n", safeText(s.State), s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "))
-	return r.output(diag.Redact(text.String()))
+	if r.output(diag.Redact(text.String())) != 0 {
+		return 1
+	}
+	return code
 }
 
 func decodeStatus(b json.RawMessage) (statusResult, bool) {

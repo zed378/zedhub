@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/zed378/zedhub/internal/agent/control"
 )
 
 type containmentKey struct{}
@@ -12,7 +14,7 @@ type containmentBudget struct {
 	mu           sync.Mutex
 	parent       context.Context
 	base         context.Context
-	cancel       context.CancelFunc
+	cancel       context.CancelCauseFunc
 	timeout      time.Duration
 	shutdown     context.Context
 	stopShutdown context.CancelFunc
@@ -22,17 +24,17 @@ type containmentBudget struct {
 // beginShutdown must precede writer cancellation; joining and cleanup consume
 // its one absolute deadline (ADR-055/098). release stops all owned timers.
 func WithContainmentBudget(parent context.Context, timeout time.Duration) (ctx context.Context, beginShutdown func() context.Context, release context.CancelFunc) {
-	base, cancel := context.WithCancel(context.WithoutCancel(parent))
+	base, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	b := &containmentBudget{parent: parent, base: base, cancel: cancel, timeout: timeout}
 	stopParent := context.AfterFunc(parent, func() { _ = b.beginShutdown() })
 	return context.WithValue(parent, containmentKey{}, b), b.beginShutdown, func() {
 		stopParent()
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		b.cancel(control.ErrCauseInstallerTeardown)
 		if b.stopShutdown != nil {
 			b.stopShutdown()
 		}
-		b.cancel()
 	}
 }
 
@@ -50,7 +52,7 @@ func (b *containmentBudget) beginShutdownLocked() context.Context {
 		}
 		b.shutdown, b.stopShutdown = context.WithDeadline(b.base, deadline)
 		// In-flight containment also expires at the shared shutdown deadline.
-		context.AfterFunc(b.shutdown, b.cancel)
+		context.AfterFunc(b.shutdown, func() { b.cancel(control.ErrCauseShutdown) })
 	}
 	return b.shutdown
 }

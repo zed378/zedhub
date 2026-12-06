@@ -64,11 +64,11 @@ Path timing, hysteresis, and recovery thresholds belong to the [NAT traversal sp
 
 Relay authorization does not replace network ACL enforcement. The receiving agent applies its packet filter to every packet, and WireGuard AllowedIPs remain restricted to assigned peer addresses and admin-approved routes.
 
-A compromised controller is fully trusted for membership until the proposed Phase 5 network lock. Relay encryption does not remove that membership risk; see ADR-019 in [decisions](../../MEMORY/DECISIONS.md).
+A compromised controller is fully trusted for membership until the proposed Phase 5 network lock (direction approved in ADR-138, designed in Phase 5; ADR-019 remains Proposed until accepted). Relay encryption does not remove that membership risk; see ADR-019 in [decisions](../../MEMORY/DECISIONS.md).
 
 ## Limits and failure behavior
 
-All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, token lifetime, and rate limits must be specified before implementation; this architecture does not assign numeric defaults.
+All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, and rate limits must be specified in Phase 2 before implementation; this architecture does not assign those numeric defaults. Under ADR-136 (SG-04), Phase 2 relay tokens live `5 minutes` (`initial value`), name the relay audience and the node pair, are used once per session, are revoked via ADR-045 lease and key cutoff plus a small revocation list, end active sessions at lease or key expiry, and behave identically on TCP and UDP (`AB-08`).
 
 TLS on TCP 443 (`initial value`) is the relay transport specified by ADR-039. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; explicit proxy behavior remains PG-11.
 
@@ -87,7 +87,7 @@ The [NAT lab](../TESTING/01-NAT-LAB.md) must exercise relay fallback, direct-pat
 
 ## Plan gap
 
-Open gap PG-11 in the [backlog](../../TASKS/BACKLOG.md): define explicit HTTP proxy support, token scope and expiry enforcement, keepalive and queue limits, and failover semantics. ADR-039 sets initial relay/STUN UDP ports and requires separate addresses for single-host TCP 443 listeners; the remaining PG-11 protocol mechanisms are unresolved.
+Open gap PG-11 in the [backlog](../../TASKS/BACKLOG.md): define explicit HTTP proxy support, keepalive and queue limits, and failover semantics in Phase 2. ADR-039 sets initial relay/STUN UDP ports and requires separate addresses for single-host TCP 443 listeners, and ADR-136 sets the Phase 2 relay token contract; the remaining PG-11 protocol mechanisms are specified in Phase 2 and unimplemented in Phase 1.
 
 ## Related decisions
 

@@ -148,8 +148,21 @@ func TestKernelHandshakeMultipart(t *testing.T) {
 	if got, err := parseHandshakeNetlink([]parsedNLMsg{first, message(handshakePeer(7, 124, 0))}); err == nil || got != nil {
 		t.Fatal("conflicting multipart handshake accepted")
 	}
-	if got, err := parseHandshakeNetlink([]parsedNLMsg{{data: make([]byte, handshakeMaxBytes+1)}}); err == nil || got != nil {
+	if got, err := parseHandshakeNetlink([]parsedNLMsg{{data: make([]byte, (256<<10)+1)}}); err == nil || got != nil {
 		t.Fatal("oversized netlink projection accepted")
+	}
+}
+
+func TestAB05_HandshakeNetlinkDumpByteBoundary(t *testing.T) {
+	// ADR-120, PG-35: unknown attributes consume the dump budget too.
+	data := append([]byte{unix.WG_CMD_GET_DEVICE, 1, 0, 0}, appendAttr(nil, 0, make([]byte, 65528))...)
+	messages := []parsedNLMsg{{data: data}, {data: data}, {data: data}, {data: data}}
+	if got, err := parseHandshakeNetlink(messages); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("exact byte ceiling rejected: %v", err)
+	}
+	messages[3].data = append(append([]byte(nil), data...), 0)
+	if got, err := parseHandshakeNetlink(messages); err == nil || got != nil {
+		t.Fatalf("one byte over did not fail closed: %v", err)
 	}
 }
 

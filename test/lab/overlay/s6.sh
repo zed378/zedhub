@@ -279,8 +279,13 @@ run_s6_controller_restart() {
     lab_die "S6 post-restart epochs do not have one base and distinct nonzero subscription counters"
   [[ "$seq_a_after" == "0000000000000001" && "$seq_b_after" == "0000000000000001" && "$seq_c_after" == "0000000000000001" ]] || \
     lab_die "S6 fresh snapshot after controller restart did not reset seq to 1 (A=$seq_a_after B=$seq_b_after C=$seq_c_after)"
-  [[ "$rev_a_after" == "$rev_a_before" && "$rev_b_after" == "$rev_b_before" && "$rev_c_after" == "$rev_c_before" ]] || \
-    lab_die "S6 policy_revision changed unexpectedly across restart (A: $rev_a_before->$rev_a_after B: $rev_b_before->$rev_b_after C: $rev_c_before->$rev_c_after)"
+  # A node that was not party to an earlier grant change may hold an older revision
+  # until the fresh snapshot; require no regression and one common revision after
+  # the restart (ADR-030, ADR-067).
+  if [[ "$rev_a_after" != "$rev_b_after" || "$rev_a_after" != "$rev_c_after" ]] ||
+     [[ "$rev_a_after" < "$rev_a_before" || "$rev_b_after" < "$rev_b_before" || "$rev_c_after" < "$rev_c_before" ]]; then
+    lab_die "S6 policy_revision regressed or differs across nodes after restart (A: $rev_a_before->$rev_a_after B: $rev_b_before->$rev_b_after C: $rev_c_before->$rev_c_after)"
+  fi
 
   # control.Client sets StateConnected before HandleNetmap finishes Step 5 OpenGate,
   # so wait for apply completion in both logs before capturing final reconnect status

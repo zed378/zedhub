@@ -1,8 +1,8 @@
 # 00 — Performance Targets and Method
 
-**Status:** Specified — needs owner decision
+**Status:** Specified: ADR-126 initial small-scale targets added; P2 roaming/relay targets and lab measurements pending
 
-This document defines the performance measurements and evidence needed for Zedhub, with baseline date 2026-12-02. No benchmarks exist and no capacity is established. Numeric targets depend on deployment scale in Q-02 and relay placement and bandwidth in Q-03; this document deliberately leaves their values unresolved.
+This document defines the performance measurements and evidence needed for Zedhub, with baseline date 2026-12-02. No benchmarks exist and no capacity is established. Q-02 sets the initial small-deployment scale (`5` networks, `50` nodes per network, `20` concurrent relayed sessions, `target`), and ADR-126 (PG-05) establishes initial `target` values for direct-path setup, netmap fan-out, and controller memory at that scale; roaming and relay overhead targets remain to be added with the Phase 2 NAT lab.
 
 ## Target authority
 
@@ -22,14 +22,15 @@ Do not set a release performance gate using an invented workload. Record unanswe
 
 | Measure | Definition | Target status |
 |---|---|---|
-| Direct-path setup time | Elapsed monotonic time from starting peer-path discovery with usable peer candidates to a verified direct WireGuard traffic exchange. | Target value unresolved, Q-02. |
+| Direct-path setup time | Elapsed monotonic time from starting peer-path discovery with usable peer candidates to a verified direct WireGuard traffic exchange. | `<= 10 s` at p95 (`target`, ADR-126, Q-02 scale; unmeasured, tested in P2 lab). |
 | First secure traffic time | Elapsed time from initiating peer traffic with an established control session to verified encrypted delivery over either relay or direct path. | Target value unresolved, Q-02. |
-| Relay latency overhead | Difference between matched direct and relayed round-trip observations under the recorded topology and load. | Target value unresolved, Q-02 and Q-03. |
-| Relay resource overhead | Relay CPU, memory, and transport bytes per delivered payload byte for UDP and TLS/TCP separately. | Target value unresolved, Q-02 and Q-03. |
-| Netmap fan-out latency | Time from committed membership or policy change to receipt and application of the corresponding version by each eligible agent. | Target value unresolved, Q-02. |
+| Relay latency overhead | Difference between matched direct and relayed round-trip observations under the recorded topology and load. | Target value unresolved, Q-02 and Q-03 (added with P2 lab, ADR-126). |
+| Relay resource overhead | Relay CPU, memory, and transport bytes per delivered payload byte for UDP and TLS/TCP separately. | Target value unresolved, Q-02 and Q-03 (added with P2 lab, ADR-126). |
+| Netmap fan-out latency | Time from committed membership or policy change to receipt and application of the corresponding version by each eligible agent. | `<= 5 s` to all nodes of a network (`target`, ADR-126, Q-02 scale; unmeasured). |
 | Agent memory | Process resident memory and Go heap measurements at idle and under specified peer and traffic load, with platform/backend recorded. | Target value unresolved, Q-02. |
-| Nodes per controller | Connected authenticated agents sustained under declared churn, policy, database, and netmap latency conditions. | Target value unresolved, Q-02. |
-| Roaming recovery | Elapsed time from the injected address or uplink change to verified secure traffic restoration. | Target value unresolved, Q-02. |
+| Controller resident memory | Controller process resident memory at the Q-02 small scale (`5` networks, `50` nodes per network, `20` relayed sessions). | `<= 256 MiB` (`target`, ADR-126; unmeasured). |
+| Nodes per controller | Connected authenticated agents sustained under declared churn, policy, database, and netmap latency conditions. | Q-02 small scale (`5` networks, `50` nodes per network, `target`); larger capacity unresolved. |
+| Roaming recovery | Elapsed time from the injected address or uplink change to verified secure traffic restoration. | Target value unresolved, Q-02 (added with P2 lab, ADR-126). |
 | Relay-to-direct upgrade | Elapsed time from direct path becoming usable to verified traffic taking it. | Target value unresolved, Q-02 and Q-03. |
 
 Do not combine enrollment time, control reconnect time, and path discovery into an unlabeled setup number. Report these stages separately when a scenario includes them. The [NAT traversal design](../ARCHITECTURE/05-NAT-TRAVERSAL.md) and [netmap contract](../PROTOCOL/01-NETMAP.md) define the associated events.
@@ -85,4 +86,4 @@ Exercise parser overload and reconnect floods (AB-04, AB-05), candidate reflecti
 
 Store measured evidence through the [memory record process](../../MEMORY/README.md), with synthetic data and no secrets. Separate measured results from targets in every report. An absent or failed measurement is not a pass, and a result on one platform is not a result on every supported platform.
 
-Phase 5 compares measurements against owner-resolved targets and the [acceptance criteria](../PLAN/06-ACCEPTANCE-CRITERIA.md). Until Q-02 and Q-03 supply the required inputs, performance acceptance remains unresolved; functional and security phase exits still apply in order under the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md).
+Phase 5 compares measurements against owner-resolved targets and the [acceptance criteria](../PLAN/06-ACCEPTANCE-CRITERIA.md). All ADR-126 values above are `target` thresholds rather than measured performance results and require lab measurement before any performance claim (Hard rule 14). Roaming and relay overhead targets are added with the P2 NAT lab (ADR-126); functional and security phase exits still apply in order under the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md).

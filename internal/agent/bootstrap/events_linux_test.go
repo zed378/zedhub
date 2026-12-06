@@ -10,10 +10,71 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/filter"
 	"github.com/zed378/zedhub/internal/agent/install"
+	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/agent/wg"
 )
+
+type canceledCauseApplier struct{ err error }
+
+func (a canceledCauseApplier) ApplyView(ctx context.Context, _ agentnetmap.CandidateView) error {
+	if a.err != nil {
+		return a.err
+	}
+	return ctx.Err()
+}
+
+// AB-21: diagnostic cause plumbing must preserve the original reason/result.
+func TestAB21_ApplyCancellationPreservesReason(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(control.ErrCauseShutdown)
+	var out bytes.Buffer
+	a := observedApplier{ViewApplier: canceledCauseApplier{err: filter.ErrTransactionFailed}, status: func() install.Status { return install.Status{} }, events: NewEventLogger(&out)}
+	if err := a.ApplyView(ctx, agentnetmap.CandidateView{}); err != filter.ErrTransactionFailed {
+		t.Fatal("apply result changed")
+	}
+	if !strings.Contains(out.String(), "reason=failure") || !strings.Contains(out.String(), "detail=cause_shutdown") {
+		t.Fatal("cause plumbing changed the original reason")
+	}
+}
+func (canceledCauseApplier) OnIntegrityError(context.Context, error) {}
+
+// AB-21: a caller-supplied cause must never become free-form event detail.
+func TestAB21_ApplyCancellationCanary(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("SYNTHETIC_U213_SECRET 192.0.2.213\nforged=true"))
+	var out bytes.Buffer
+	a := observedApplier{ViewApplier: canceledCauseApplier{}, status: func() install.Status { return install.Status{} }, events: NewEventLogger(&out)}
+	if err := a.ApplyView(ctx, agentnetmap.CandidateView{}); !errors.Is(err, context.Canceled) {
+		t.Fatal("apply result changed")
+	}
+	if !strings.Contains(out.String(), "detail=context_canceled") || strings.Contains(out.String(), "SYNTHETIC") || strings.Contains(out.String(), "192.0.2") || strings.Contains(out.String(), "forged") {
+		t.Fatal("unsafe cancellation diagnostic; output withheld")
+	}
+}
+
+// AB-21: classification follows sentinel identity, never matching cause text.
+func TestAB21_ApplyCancellationCategories(t *testing.T) {
+	for _, cause := range []error{control.ErrCauseStreamClosed, control.ErrCauseReconnect, control.ErrCauseApplyFailed, control.ErrCauseShutdown, control.ErrCauseViewRevoked, control.ErrCauseInstallerTeardown, control.ErrCauseRequestCanceled} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(cause)
+			var out bytes.Buffer
+			a := observedApplier{ViewApplier: canceledCauseApplier{}, status: func() install.Status { return install.Status{} }, events: NewEventLogger(&out)}
+			if err := a.ApplyView(ctx, agentnetmap.CandidateView{}); !errors.Is(err, context.Canceled) {
+				t.Fatal("apply result changed")
+			}
+			if !strings.Contains(out.String(), "detail="+cause.Error()) || !strings.Contains(out.String(), "reason=canceled") {
+				t.Fatal("missing fixed cancellation category")
+			}
+			if got := eventErrorDetail(errors.Join(context.Canceled, errors.New(cause.Error()))); got != "context_canceled" {
+				t.Fatal("cause text impersonated a sentinel")
+			}
+		})
+	}
+}
 
 // AB-21: details identify typed causes without exporting dependency diagnostics.
 func TestAB21_ApplyEventDetails(t *testing.T) {

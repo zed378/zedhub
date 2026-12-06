@@ -1,6 +1,6 @@
 # 00 — Identity and Sessions
 
-**Status:** Specified — needs owner decision. Baseline: 2026-12-02.
+**Status:** Specified: ADR-137 and ADR-138 directions accepted for Phase 3/4/5; P1 uses machine-key auth and pre-auth keys only. Baseline: 2026-12-02.
 
 This document specifies how people and nodes authenticate to Zedhub, how browser sessions relate to administrative authority, and which identity decisions remain open. It describes target behavior, not an available authentication service. Administrative permissions belong to [Admin RBAC](01-ADMIN-RBAC.md); packet access belongs to [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -28,13 +28,13 @@ TOTP is required for global administrators. A partially completed password/TOTP 
 
 | Unspecified behavior | Required decision |
 |---|---|
-| Argon2id cost parameters and password policy | SG-07 |
-| Password enrollment, reset and account recovery | SG-07 |
-| TOTP provisioning, recovery, replacement and secret protection | SG-07 |
-| Login throttling, lockout and challenge limits | SG-07; tests cover AB-25 |
-| Bootstrap and break-glass authentication | PG-01 |
+| Argon2id cost parameters | `64 MiB` memory, `3` passes, `1` lane (`initial value`, ADR-137; P3) |
+| Password enrollment, reset and account recovery | Recovery with one-time codes stored by the administrator (`ADR-137`); detailed UX/API flows specified in P3 |
+| TOTP requirement and protection | TOTP is required for administrators with no bypass (`ADR-137`); secret protection and rotation specified in P3 |
+| Login throttling, lockout and challenge limits | Growing delay and lockout (`ADR-137`); login rate limit `5` per minute per source address and account (`initial value`, ADR-128); tests cover `AB-14`, `AB-25` in P3 |
+| Bootstrap and break-glass authentication | PG-01 (P1 host-admin CLI per ADR-035, ADR-075) |
 
-Values must be approved and labelled as initial values where unmeasured. This specification supplies no implicit password, recovery bypass, or default account.
+All numeric values above are `initial value` and belong to Phase 3 (`P3`, unimplemented in P1). This specification supplies no implicit password, recovery bypass, or default account.
 
 ## Browser sessions
 
@@ -60,18 +60,18 @@ Session cookies, passwords and TOTP secrets must never appear in logs, metrics, 
 |---|---|
 | Origin | Same-origin console and API |
 | CSRF | Required for state-changing cookie-authenticated operations |
-| Cookie attributes and session storage | Exact contract OPEN, SG-07 |
-| Idle and absolute lifetime | OPEN, SG-07; no duration is assumed |
-| Logout, revocation and concurrent sessions | OPEN, SG-07 |
-| Session changes after password, TOTP or role changes | OPEN, SG-07 |
+| Cookie attributes and session storage | Exact cookie/store schema specified in P3 (`SG-07`, `ADR-137`) |
+| Idle and absolute lifetime | `30 minutes` idle and `12 hours` absolute (`initial value`, ADR-137; P3) |
+| Logout, revocation and concurrent sessions | Logout and API-token revocation take effect at once (`ADR-137`, P3/P4); concurrent-session limits specified in P3 |
+| Session changes after password, TOTP or role changes | Re-validation / revocation rules specified in P3 (`SG-07`, `AB-14`, `AB-16`, `AB-21`, `AB-25`) |
 | Authentication and CSRF errors | Follow [API Standards](../API/00-API-STANDARDS.md); disclosure details remain SG-07 |
 | Audit and operational retention | Q-10 accepts audit events for one year and operational logs for 30 days, both initial values |
 
 ## Optional OIDC
 
-OIDC is optional, not a third-party SaaS dependency. Q-05 accepts local accounts with TOTP first and optional OIDC later; P3-03 is not required for the P3 exit. The operator may use an external provider once the integration contract is approved.
+OIDC is optional, not a third-party SaaS dependency. Q-05 accepts local accounts with TOTP first and optional OIDC later; P3-03 is not required for the P3 exit. ADR-138 approves the direction of optional OIDC with strict account binding, with the detailed design written and approved in Phase 3 (`P3`); no Phase 1 work depends on it, and it is not implemented (Hard rule 19).
 
-Provider trust configuration, issuer/audience validation, login response validation, account linking, claim-to-group mapping and role assignment are unresolved in SG-12. No email address, display name or group claim is an automatic grant of administrator authority.
+Provider trust configuration, issuer/audience validation, login response validation, account linking, claim-to-group mapping and role assignment are specified in Phase 3 (`SG-12`). No email address, display name or group claim is an automatic grant of administrator authority.
 
 Before enabling OIDC, its feature specification must settle how global-admin TOTP is enforced, how provider unavailability affects login, and how local recovery avoids an authentication bypass. Optional OIDC does not remove the local-account baseline without an owner decision.
 
@@ -100,7 +100,7 @@ ADR-032 requires identity-bound retry: one transaction checks the key, binds mac
 | Controller is unavailable | Existing tunnels use the last netmap; expiry and freshness limits remain SG-01 |
 | Controller host is compromised | Membership is fully trusted to that controller until optional network lock |
 
-Network lock is Proposed for Phase 5 under ADR-019. The baseline must not claim protection against a compromised controller enrolling a rogue node; AB-24 tests the later option.
+Network lock is in scope by direction under ADR-138 (signed with offline admin keys; detailed design written and approved in Phase 5); ADR-019 remains Proposed until that design is accepted, and no Phase 1 work depends on it. The baseline must not claim protection against a compromised controller enrolling a rogue node; AB-24 tests the later option.
 
 ## Delivery and security evidence
 

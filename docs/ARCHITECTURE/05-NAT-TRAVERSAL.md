@@ -71,8 +71,16 @@ Disco uses Curve25519 key material distinct from the WireGuard node key (ADR-006
 | Host moves to another network/IP | Refresh endpoint observations and candidate publication; recover the peer path |
 | No secure path works | Fail closed and report connectivity failure |
 
-Probe replay handling, response correlation, rate limits, and candidate validation must be specified in the disco contract.
-The baseline does not give their numeric values; PG-13 records that gap.
+Probe replay handling, response correlation, rate limits, and candidate validation follow ADR-127 and ADR-135 in the Phase 2 disco and traversal specifications (all numeric constants below are `initial value`, not implemented in P1). Under ADR-135, disco messages are sealed with Curve25519 boxes between disco keys with a random nonce, bound to the node pair and a transaction ID repeated in replies, and reject replays within a `30 s` window (`initial value`). Candidate hints travel through the controller, and probes travel over UDP.
+
+Under ADR-127 (PG-13), the Phase 2 NAT traversal `initial value` constants (to be proved in the NAT lab before ratification) are:
+- Published candidates: at most `8` per node (`initial value`).
+- Probe concurrency: at most `4` concurrent probes (`initial value`).
+- Probe backoff: `250 ms` to `4 s` (`initial value`).
+- Keepalive interval: `25 s` (`initial value`).
+- Direct-path switch threshold: a direct path wins when its RTT is better by `20%` for `5 s` (`initial value`).
+- Roaming detection: within `10 s` (`initial value`).
+
 Path success is not permission to bypass the receiving packet filter.
 
 ## Router port mapping
@@ -109,6 +117,6 @@ Roaming recovery time is a target to be defined through Q-02 and the [performanc
 
 ## Unresolved contract
 
-PG-13: define STUN/UDP listener ports, candidate publication limits and validation, probe concurrency/rate limits, retry/backoff/keepalive values, path ranking and switch hysteresis, roaming timing, port-mapping lifecycle, and HTTP-only egress compatibility.
-All selected operational numbers must be labelled target or initial value until measured.
+PG-13 (direction decided in ADR-127 for Phase 2): ADR-127 sets the `initial value` candidate, probe concurrency, backoff, keepalive, direct-switch hysteresis, and roaming-detection bounds above, to be proved in the P2 NAT lab before ratification. Router port-mapping lifecycle (UPnP-IGD, NAT-PMP, PCP) and remaining P2 HTTP-only egress/proxy compatibility details (alongside ADR-050's CONNECT contract) are specified in Phase 2 (`P2`).
+All selected operational numbers are labelled `target` or `initial value` until measured, and none are implemented in Phase 1.
 The gap is tracked in the [backlog](../../TASKS/BACKLOG.md); this list does not approve an unspecified probing algorithm.

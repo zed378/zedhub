@@ -1,0 +1,45 @@
+package main
+
+import (
+	"context"
+	"testing"
+
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+// AB-04/ADR-119: observation consumes decoded control envelopes, whose
+// transport already bounds messages to 1 MiB. Never dial from a fuzz target.
+func FuzzStreamObservation(f *testing.F) {
+	f.Add([]byte{})
+	seed, err := proto.Marshal(&controlv1.NetmapEnvelope{
+		NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(seed)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<20 {
+			return
+		}
+		var envelope controlv1.NetmapEnvelope
+		if proto.Unmarshal(data, &envelope) != nil {
+			return
+		}
+		o := observation{network: "network", node: "node"}
+		if o.HandleNetmap(context.Background(), &envelope) != nil {
+			if o.count != 0 {
+				t.Fatal("refused first observation changed count")
+			}
+			return
+		}
+		if o.count != 1 || o.first.IsZero() || o.epoch == 0 || o.seq == 0 {
+			t.Fatal("accepted observation violates continuity bounds")
+		}
+		if o.HandleNetmap(context.Background(), &envelope) == nil || o.count != 1 {
+			t.Fatal("duplicate observation advanced continuity")
+		}
+	})
+}

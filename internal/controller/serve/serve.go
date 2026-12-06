@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultListenAddr      = "127.0.0.1:8443"
-	defaultShutdownTimeout = 5 * time.Second // PG-36: preserve existing 5 s implementation value.
+	defaultShutdownTimeout = 5 * time.Second // ADR-121, PG-36: initial value.
 )
 
 // Config holds the host-validated runtime dependencies for zedhub-controller serve.

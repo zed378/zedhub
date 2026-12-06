@@ -49,15 +49,12 @@ job is reported as skipped, never counted as a passing phase gate.
 |---|---|---|
 | `zedhub-controller` | Linux amd64, arm64 | Static binary, container image |
 | `zedhub-relay` | Linux amd64, arm64 | Static binary, container image |
-| `zedhubd`, `zedhub` | Linux amd64, arm64, armv7; Windows 10/11; macOS | Binaries and platform packages |
-| Console | Proposed static SvelteKit SPA, TypeScript strict | Embedded with `go:embed`, subject to Q-07 |
+| `zedhubd`, `zedhub` | Linux amd64, arm64, armv7; Windows 10/11 (amd64; arm64 waiting for Wintun verification under PG-30); macOS amd64, arm64 | Binaries and platform packages |
+| Console | Static SvelteKit SPA, TypeScript strict (ADR-018) | Embedded with `go:embed` in Phase 4 |
 | Service integration | Linux services and Compose | Reference configuration under planned `deploy/` |
-| Packages | deb, rpm, msi, pkg | P4 platform installation and removal tests |
+| Packages | Linux first (deb, rpm, tarball); Windows MSI with signed Wintun; macOS signed and notarized pkg (ADR-133) | P4 packaging and P5 release; upgrade via package, rollback installs previous package |
 
-Windows uses Wintun and macOS uses utun. Windows and macOS architecture
-selection, toolchain prerequisites, driver distribution, package signing and
-notarization requirements are unresolved under PG-15. Q-09 determines the
-first-release platform scope; it does not silently remove baseline targets.
+Windows uses Wintun and macOS uses utun. Under ADR-133 (PG-15), packaging order is Linux first (`deb`, `rpm`, tarball), then Windows MSI with a signed Wintun, then macOS `pkg` (signed and notarized); Windows `arm64` waits for Wintun verification (PG-30). Upgrades go through the package, and rollback installs the previous package. Detailed packaging manifests and notarization scripts are specified in Phases 4 and 5 (`P4`, `P5`). Q-09 sets Linux, Windows, and macOS for 1.0, and no platform is described as supported before it ships and is tested (Hard rule 19).
 
 ## Release evidence
 
@@ -92,9 +89,7 @@ The updater must verify a release signature before installing. Tampered,
 unsigned or untrusted artifacts fail closed and exercise AB-23. Signature
 verification must be tested independently of a successful download.
 
-PG-06 covers the updater protocol, trusted-root distribution, key rotation,
-revocation, rollback protection and recovery from a leaked signing key.
-This document does not select an update transport or automatic update policy.
+Under ADR-132 (PG-06, Phase 5), the planned updater fetches a manifest and binary, verifies the cosign keyless signature (ADR-023, ADR-064) and cryptographic hash before installing, refuses a lower version, installs atomically, and rolls back to the previous version if the new binary fails to start. Tamper, unsigned, and downgrade rejection tests are required (AB-23, Hard rule 18). Signer identity subject email values remain uncommitted (ADR-064), and exact updater wire/manifest schemas and trust-root update delivery are specified in Phase 5 (`P5`, PG-06); no updater is implemented in Phase 1.
 See [incident response](../SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md).
 
 Rollback requires a compatible data schema and configuration. A previous

@@ -56,7 +56,7 @@ The configurable IPv4 prefix is necessary because existing ISP or VPN use of 100
 
 ## Peer configuration and source binding
 
-ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration on both backends, and netlink through `golang.org/x/sys` for links, addresses and routes. nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
+ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration on both backends, and netlink through `golang.org/x/sys` for links, addresses and routes. Under ADR-120 (PG-35), one host netlink dump is bounded at `256 KiB` and `16,384` headers (`initial value`) and fails closed above that ceiling (`AB-05`; adapter changes and boundary tests are scheduled separately). nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
 
 P1 content is limited to one IPv4 and one IPv6 address per node, at most one numeric UDP endpoint per peer, no routes, at most 49 unique inbound grants and 49 peer upserts or removals per view, and rejection of unknown or repeated fields (`initial values`, ADR-090). P1-08 owns exact text-field byte caps under PG-09/SG-03.
 
@@ -171,7 +171,7 @@ The exact path ranking and timing are PG-13 in [NAT traversal](05-NAT-TRAVERSAL.
 Established tunnels continue on the last netmap when the controller restarts.
 Key expiry still forces re-authentication; continuity does not mean expired peers may remain authorized indefinitely.
 ADR-057 limits offline continuity to a continuously running daemon: every restart waits for a fresh authenticated snapshot. ADR-058 protects the persisted revision floor and diagnostics; SG-01 revocation-convergence evidence remains open in the [agent document](03-AGENT.md).
-Optional network lock in ADR-019 would constrain membership trust; it is not baseline protection against AB-24.
+Optional network lock (direction approved in ADR-138, detailed design specified in Phase 5; ADR-019 remains Proposed until that design is accepted) would constrain membership trust with offline admin keys; it is not baseline protection against AB-24 and is not implemented.
 
 ## Limits and performance evidence
 

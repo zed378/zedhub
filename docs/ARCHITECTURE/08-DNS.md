@@ -1,14 +1,14 @@
 # 08 — DNS
 
-**Status:** Specified
+**Status:** Specified: ADR-134 direction accepted for Phase 3; unimplemented in P1.
 
 This document specifies the agent's internal name resolution boundary and its relationship to network membership, peer visibility, and host DNS. Baseline date: 2026-12-02. It describes the Phase 3 target and leaves unspecified resolver mechanics as explicit plan gaps.
 
 ## Resolver role
 
-`zedhubd` runs a local DNS resolver. It resolves internal names of the form `<node>.<network>.<base-domain>` and forwards everything else to the host's previous resolver.
+`zedhubd` runs a local DNS resolver bound to overlay or loopback addresses only (ADR-134). It resolves internal names under `<name>.<network>.zedhub.internal` (ADR-134, updating the earlier `zh.internal` draft) and forwards everything else to the host's previous resolver.
 
-The base domain is configurable. Its default is `zh.internal` (initial value). Network administrators may configure split DNS routes.
+Network administrators may configure split DNS routes (ADR-134). The resolver uses a bounded cache with short TTL, answers only for peers the node may see, and restores the previous host resolver configuration on `zedhub down` (SG-06, ADR-134). Detailed wire/OS resolver mechanics and tests are specified in Phase 3 (`P3`), and `zedhub ping` keeps canonical node IDs or overlay addresses until Phase 3 DNS arrives (ADR-116).
 
 This resolver does not introduce a third-party SaaS dependency. Operators remain responsible for any upstream resolver they configure.
 
@@ -27,7 +27,7 @@ Local resolver in zedhubd
       +-- everything else -> host's previous resolver
 ```
 
-The diagram defines responsibility, not a selected listener address, port-binding strategy, or OS resolver integration API. Those mechanics remain PG-17.
+The diagram defines Phase 3 responsibility (not implemented in P1). Under ADR-134, the resolver binds to overlay or loopback addresses only; OS resolver integration and remaining port-binding mechanics are specified in Phase 3 (`PG-17`).
 
 ## Name and authority catalog
 
@@ -38,7 +38,7 @@ The diagram defines responsibility, not a selected listener address, port-bindin
 | Network DNS configuration | Network administrator |
 | Local answers | Agent resolver |
 | Non-internal queries | Host's previous resolver, except configured split routes |
-| Base domain | Configurable; `zh.internal` is the default initial value |
+| Internal naming | `<name>.<network>.zedhub.internal` (ADR-134) |
 
 Label syntax, uniqueness, normalization, renaming, record types, reverse DNS, and the distribution format are unspecified. They remain PG-17 rather than implicit conventions.
 
@@ -93,6 +93,6 @@ Tests must cover internal resolution, forwarding to the previous resolver, split
 
 ## Plan gap and decision
 
-Open gap PG-17 in the [backlog](../../TASKS/BACKLOG.md): specify DNS naming rules, visibility-filtered records, distribution, split-route semantics, caches, upstream transport, listener exposure, host integration, and restoration before implementation.
+Open gap PG-17 (direction decided by ADR-134): Phase 3 (`P3`) specifies exact DNS record encoding, distribution, negative-cache behavior, cache TTL/size bounds (`bounded cache with short TTL`, ADR-134), upstream transport, and OS resolver restoration tests (`AB-17`, `SG-06`) before implementation. No DNS resolver is implemented in Phase 1.
 
 ADR-014 specifies internal DNS on the agent. ADR-013 supplies the visibility and enforcement boundary. See [decisions](../../MEMORY/DECISIONS.md) and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).

@@ -1,6 +1,6 @@
 # 02 — Backup and Restore
 
-**Status:** Specified — needs owner decision
+**Status:** Specified: ADR-122 and ADR-123 direction accepted; P1 backup/restore spec and P5 drill pending
 
 This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite in WAL mode is the accepted 1.0 backend under ADR-004; ADR-024 excludes HA and PostgreSQL from 1.0. Under ADR-037, the live database must be on an operator-managed full-volume-encrypted filesystem, and every backup must be encrypted with a separate offline operator-held key. The schema uses embedded Goose migrations applied before serving under a migration lock (ADR-036); P1 schema and SQLite settings follow ADR-061.
 
@@ -44,9 +44,12 @@ Every backup is encrypted with a separate offline operator-held key (ADR-037).
 The live database is stored on an operator-managed full-volume-encrypted
 filesystem. Supported volume mechanisms, key custody procedures, pepper
 provisioning and backup, pepper rotation and loss response, tested restore evidence,
-and database-key loss and recovery behavior remain open under SG-05; exact tooling,
-schedule, destination, retention, RPO and RTO are PG-21. No recovery-time or
-data-loss number is promised.
+and database-key loss and recovery behavior remain open under SG-05.
+Under ADR-122 (PG-21), the 1.0 recovery objectives are a `24 h` RPO (daily
+consistent SQLite online backup) and a `4 h` RTO; both are `target` values, not
+measured guarantees, and real RPO/RTO values are measured during the required
+restore drill before Phase 5 (ADR-123). Exact tooling, destination, and retention
+are specified in the P1 backup/restore specification and P5 acceptance.
 Q-10 covers audit/log retention; it does not by itself choose backup retention.
 Off-host recovery needs explicit operator provisioning; no SaaS dependency
 is introduced by this specification.
@@ -82,9 +85,13 @@ Do not reconnect production members until stale security state is reconciled.
 Audit evidence after the snapshot must be preserved where available rather
 than silently overwritten by the restored database.
 
-PG-22 covers restore epochs, stale-netmap rejection, session/token
-invalidation, signing-key rotation and reconciliation of post-snapshot
-revocations. These are required design questions, not assumed mechanisms.
+Under ADR-123 (PG-22), restoring a controller database must raise `history_epoch`
+(ADR-114) above any value the lost database could have issued, revoke all admin
+sessions and API tokens, reject netmaps issued before the restore, and reconcile
+revocations made after the snapshot from the admin audit record kept outside the
+database. A tested restore drill is required before Phase 5 and measures the
+real RPO and RTO against the ADR-122 `target` values (`24 h` RPO, `4 h` RTO).
+Signing-key rotation procedures remain governed by [key management](../SECURITY/03-KEY-MANAGEMENT.md) and SG-05.
 See AB-22 and AB-24 in the [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md).
 
 ## Recovery drills
@@ -99,6 +106,8 @@ See AB-22 and AB-24 in the [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCE
 | Migration mismatch | Incompatible binary/schema combination is rejected or follows reviewed recovery |
 | Controller outage | Established tunnels remain on last netmap subject to local expiry enforcement |
 
-Backup/restore belongs to Phase 5. Earlier persistence and controller restart
-tests remain required by Phase 1. Availability during an outage does not
-prove durable recovery or protection against a compromised controller.
+The backup and restore contract is specified in P1 (`P1-01b`) and full
+restore-drill acceptance belongs to Phase 5 (ADR-123). Earlier persistence and
+controller restart tests remain required by Phase 1. Availability during an
+outage does not prove durable recovery or protection against a compromised
+controller.

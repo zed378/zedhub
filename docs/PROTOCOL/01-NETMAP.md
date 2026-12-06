@@ -8,7 +8,7 @@ This document defines the controller's per-node network view and the safety requ
 
 The controller compiles a distinct view for each enrolled node.
 The agent receives it through [the control protocol](00-CONTROL-PROTOCOL.md).
-The controller is trusted for membership until the optional network lock in ADR-019.
+The controller is trusted for membership until the optional network lock (direction approved in ADR-138; detailed design specified in Phase 5; ADR-019 remains Proposed until accepted).
 A netmap is not independent proof that the controller is uncompromised.
 See [the decision register](../../MEMORY/DECISIONS.md).
 
@@ -159,7 +159,7 @@ Membership, public keys, policy, and approved routes derive from committed state
 ADR-030 requires the transactional outbox record, state change and required admin audit event in the same transaction; publication is driven from that outbox.
 Uncommitted or rolled-back changes cannot become authoritative stream updates.
 ADR-051 assigns every committed outbox event a monotonic commit position. Under the recipient's per-view sequencer, subscribe takes one consistent committed database snapshot and captures its high-water position. Before releasing the cutover, initialize history and sequence and queue every later relevant commit exactly once as consecutive deltas. Commits covered by the snapshot are reflected in it; later commits cannot be lost between snapshot construction and subscription. The dispatcher re-reads committed state only, never transaction-local payload. Physical outbox tables, indexes and isolation details remain PG-12.
-Under ADR-114 (planned migration and `serve` wiring), `history_epoch` is stored in a durable controller counter incremented in one transaction at every `serve` start (`>= 1`, never decreases or repeats, independent of system clock). **Backup/restore note (ADR-114):** restoring an older database backup can lower this counter; operators must start the controller once before agents reconnect or raise the counter during restore, because agents that already installed a higher epoch will refuse the restored controller until the counter is raised (`AB-10`).
+Under ADR-114 (planned migration and `serve` wiring), `history_epoch` is stored in a durable controller counter incremented in one transaction at every `serve` start (`>= 1`, never decreases or repeats, independent of system clock). **Backup/restore note (ADR-114, ADR-123):** restoring an older database backup can lower this counter; because agents refuse snapshots from a lower `history_epoch` than they already installed (`AB-10`), restore must raise the counter above any value the lost database could have issued (a single startup increment is not sufficient if the lost controller restarted more times after the snapshot), revoke all admin sessions and API tokens, reject pre-restore netmaps, and reconcile post-snapshot revocations from the external admin audit record.
 
 For restart diagnostics and revision-floor use, ADR-051/ADR-057/ADR-058 require a protected, versioned record containing the authenticated source snapshot, materialized effective view, lease and identity metadata, `history_epoch`, `seq`, `policy_revision`, and last observed clocks. It is HMAC-SHA-256 protected with a separate random 32-byte node-local key and written atomically; it is never restart authority in P1. A corrupt, tampered, foreign, or future-version record is rejected and the agent waits for a fresh snapshot.
 

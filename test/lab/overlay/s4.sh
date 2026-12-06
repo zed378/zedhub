@@ -319,7 +319,14 @@ EOF
   local e2_nft_after e2_link_out
   e2_nft_after=$(s4_nft_status "$s4e_ns" zhlab-wg4b)
   grep -Fq '"gate_open":[]' <<<"$e2_nft_after" || lab_die "S4(e2) gate_open stayed open after barrier failure"
-  e2_link_out=$(lab_ns_exec "$s4e_ns" ip link show dev zhlab-wg4b)
+  # The gate closes at barrier Step 1; isolation (link down) follows the failed
+  # Step 2, so poll for it instead of reading the link once (ADR-055).
+  local e2_attempt
+  for ((e2_attempt=0; e2_attempt<100; e2_attempt++)); do
+    e2_link_out=$(lab_ns_exec "$s4e_ns" ip link show dev zhlab-wg4b)
+    grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || break
+    sleep 0.05
+  done
   ! grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || lab_die "S4(e2) zhlab-wg4b remained UP after Isolate ($e2_link_out)"
 
   stop_daemon_clean bar_daemon_pid "$bar_sock" "s4e-bar"
@@ -540,8 +547,9 @@ run_s4_ping_denied() {
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_C_ID" \
     > "$OUTPUT_DIR/s4c-temp-grant-create.log"
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s4c-status-a-with-c.json" present "\"nodeID\":\"$NODE_C_ID\"" "S4(c) temporary A->C grant"
-  grep -Fq '"gateOpen":true' "$OUTPUT_DIR/s4c-status-a-with-c.json" || \
-    lab_die "S4(c) Node A gateOpen became false after temporary A->C grant"
+  # The barrier closes the gate while an apply runs (ADR-055); the peer list can
+  # change before the gate reopens, so wait for the reopened gate.
+  wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s4c-status-a-with-c.json" present '"gateOpen":true' "S4(c) Node A gate reopened after temporary A->C grant"
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s4c-status-b-with-c.json" present '"gateOpen":true' "S4(c) B gateOpen after A->C grant"
   a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
   grep -Fq '"gate_open":["zhlab-wga"]' <<<"$a_live_snap" || \
@@ -569,8 +577,7 @@ run_s4_ping_denied() {
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_C_ID" \
     > "$OUTPUT_DIR/s4c-temp-grant-revoke.log"
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s4c-status-a-restored.json" absent "\"nodeID\":\"$NODE_C_ID\"" "S4(c) restore A->B only"
-  grep -Fq '"gateOpen":true' "$OUTPUT_DIR/s4c-status-a-restored.json" || \
-    lab_die "S4(c) Node A gateOpen became false after revoking temporary A->C grant"
+  wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s4c-status-a-restored.json" present '"gateOpen":true' "S4(c) Node A gate reopened after revoking temporary A->C grant"
 
   # S4(d): Spoofed tunnel source IPs (C's IPs and unassigned IPs) injected A -> B must
   # traverse as encrypted WireGuard transport UDP and be dropped by B's WireGuard AllowedIPs (AB-03).

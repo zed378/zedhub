@@ -201,12 +201,13 @@ func (a *Adapter) ProbeContext(ctx context.Context, target netip.Addr) (context.
 			continue
 		}
 		deadline, _ := lifetime.Deadline()
-		probe, cancel := context.WithDeadline(ctx, deadline)
-		stop := context.AfterFunc(lifetime, cancel)
+		deadlineCtx, stopDeadline := context.WithDeadline(ctx, deadline)
+		probe, cancel := context.WithCancelCause(deadlineCtx)
+		stop := context.AfterFunc(lifetime, func() { cancel(context.Cause(lifetime)) })
 		// Both timers and callbacks have an owner and stop when the probe ends.
-		context.AfterFunc(probe, func() { stop(); cancel() })
+		context.AfterFunc(probe, func() { stop(); cancel(control.ErrCauseViewRevoked); stopDeadline() })
 		if lifetime.Err() != nil || probe.Err() != nil || !time.Now().Before(v.Deadline) {
-			cancel()
+			cancel(control.ErrCauseViewRevoked)
 			return nil, ping.ErrProbeUnauthorized
 		}
 		return probe, nil

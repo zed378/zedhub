@@ -1,12 +1,12 @@
 # 00 — Console
 
-**Status:** Specified — needs owner decision.
+**Status:** Specified: ADR-018 and ADR-129 directions accepted for Phase 4; console unimplemented.
 
 This document specifies the scope and security behavior of the Zedhub web console embedded in the controller. It provides administrators with a browser interface to the management REST API while keeping the API as the shared contract for every administrative capability.
 
 ## Delivery and technology
 
-The console is a static single-page application embedded in **zedhub-controller** and served from the controller's origin. The proposed implementation is SvelteKit with its static adapter and strict TypeScript, embedded using Go embed; ADR-018 remains Proposed pending Q-07. The alternative recorded in ADR-018 is React.
+The console is a static single-page application embedded in **zedhub-controller** and served from the controller's origin. Accepted ADR-018 (Q-07) selects SvelteKit with its static adapter and strict TypeScript, embedded using Go embed, built in Phase 4 (`P4`); React was the rejected alternative.
 
 The console uses the controller's REST API under **/api/v1**. It does not connect directly to the database, relay, or agent and does not have server-only administrative actions. Every console capability has a corresponding REST API operation.
 
@@ -59,7 +59,7 @@ The console supports keyboard navigation, visible focus, programmatic labels for
 
 Focus moves to meaningful headings or error summaries after navigation and failed submission, while preserving a visible focus indicator. Dialogs and menus support keyboard entry and exit and do not trap focus after they close.
 
-The accessibility target is WCAG 2.2 level AA (target, verified in P4-03 with automated checks plus keyboard-only and screen-reader passes). The supported browser matrix, localization, responsive breakpoints, and visual design system are still open (PG-26). No conformance is claimed before it is tested.
+The accessibility target is WCAG 2.2 level AA (`target`, verified in Phase 4 `P4-03` with automated checks plus keyboard-only and screen-reader passes). Under ADR-129 (PG-26, Phase 4 targets and requirements, not yet implemented), the console supports the last `2` releases (`target`) of Chrome, Firefox, Safari, and Edge, responsive widths from `360 px` (`target`), English and Indonesian localization from 1.0 (with string-catalog tests for missing keys), and an own small design system without a heavy UI framework. Detailed visual tokens and layouts are specified in Phase 4 (`P4-02`). No conformance is claimed before it is tested.
 
 ## References
 

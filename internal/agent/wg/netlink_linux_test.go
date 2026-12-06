@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/netip"
 	"testing"
 
@@ -19,7 +20,7 @@ func TestAB04_NetlinkDumpTotalBounds(t *testing.T) {
 		reads++
 		return copy(buf, packet), nil
 	})
-	if err == nil || msgs != nil || reads > 65 {
+	if err == nil || msgs != nil || reads > (256<<10)/len(packet)+1 {
 		t.Fatalf("unbounded/partial dump: reads=%d messages=%d err=%v", reads, len(msgs), err)
 	}
 }
@@ -31,7 +32,7 @@ func TestAB04_NetlinkDumpCountsUnrelatedMessages(t *testing.T) {
 		reads++
 		return copy(buf, packet), nil
 	})
-	if err == nil || reads > 4097 {
+	if err == nil || reads > 16385 {
 		t.Fatalf("unrelated packets bypassed dump bound: reads=%d err=%v", reads, err)
 	}
 }
@@ -49,11 +50,74 @@ func TestAB10_NetlinkCanceledDump(t *testing.T) {
 }
 
 func TestAB04_NetlinkParserOversize(t *testing.T) {
-	if _, _, err := parseNetlinkPackets(make([]byte, (64<<10)+1), 7); err == nil {
+	if _, _, err := parseNetlinkPackets(make([]byte, (256<<10)+1), 7); err == nil {
 		t.Fatal("oversized packet accepted")
 	}
 	if _, err := parseAttrs(make([]byte, (64<<10)+1)); err == nil {
 		t.Fatal("oversized attributes accepted")
+	}
+}
+
+// ADR-120, PG-35: the initial dump budget includes the terminating header.
+func TestAB05_NetlinkDumpByteBoundary(t *testing.T) {
+	for _, extra := range []int{0, 1} {
+		t.Run(fmt.Sprintf("extra_%d", extra), func(t *testing.T) {
+			packet := buildNetlinkMsg(unix.RTM_NEWLINK, unix.NLM_F_MULTI, 7, make([]byte, (256<<10)-2*unix.SizeofNlMsghdr))
+			done := append(buildNetlinkMsg(unix.NLMSG_DONE, 0, 7, nil), make([]byte, extra)...)
+			reads := 0
+			msgs, err := readNetlinkDump(context.Background(), 7, true, func(buf []byte) (int, error) {
+				reads++
+				if reads == 1 {
+					return copy(buf, packet), nil
+				}
+				if reads != 2 {
+					t.Fatal("dump read beyond terminator")
+				}
+				return copy(buf, done), nil
+			})
+			if extra == 0 {
+				if err != nil || len(msgs) != 1 || reads != 2 {
+					t.Fatalf("exact byte ceiling: reads=%d messages=%d err=%v", reads, len(msgs), err)
+				}
+			} else if err == nil || msgs != nil || err.Error() != "netlink: response byte limit exceeded" {
+				t.Fatalf("one byte over did not fail closed: messages=%d err=%v", len(msgs), err)
+			}
+		})
+	}
+}
+
+// AB-05 counts unrelated sequences too, so they cannot bypass the dump ceiling.
+func TestAB05_NetlinkDumpHeaderBoundary(t *testing.T) {
+	for _, seq := range []uint32{7, 8} {
+		for _, extra := range []int{0, 1} {
+			t.Run(fmt.Sprintf("seq_%d_extra_%d", seq, extra), func(t *testing.T) {
+				packet := buildNetlinkMsg(unix.RTM_NEWLINK, unix.NLM_F_MULTI, seq, nil)
+				reads := 0
+				msgs, err := readNetlinkDump(context.Background(), 7, true, func(buf []byte) (int, error) {
+					reads++
+					if reads > 16384+extra {
+						t.Fatal("dump exceeded header ceiling without refusal")
+					}
+					if reads == 16384+extra {
+						return copy(buf, buildNetlinkMsg(unix.NLMSG_DONE, 0, 7, nil)), nil
+					}
+					return copy(buf, packet), nil
+				})
+				if extra != 0 {
+					if err == nil || msgs != nil {
+						t.Fatalf("one header over did not fail closed: messages=%d err=%v", len(msgs), err)
+					}
+					return
+				}
+				want := 0
+				if seq == 7 {
+					want = 16383
+				}
+				if err != nil || len(msgs) != want || reads != 16384 {
+					t.Fatalf("exact header ceiling: reads=%d messages=%d want=%d err=%v", reads, len(msgs), want, err)
+				}
+			})
+		}
 	}
 }
 

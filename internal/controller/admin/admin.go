@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -747,7 +746,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		if strings.TrimSpace(originClientCA) == "" {
 			return fmt.Errorf("%w: --origin-client-ca is required with --origin-mtls", store.ErrInvalidInput)
 		}
-		caPEM, err := os.ReadFile(filepath.Clean(originClientCA))
+		caPEM, err := serve.ReadTLSFile(originClientCA)
 		if err != nil {
 			return fmt.Errorf("read origin client CA: %w", store.ErrInvalidInput)
 		}
@@ -764,7 +763,16 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	if err != nil {
 		return err
 	}
-	cert, err := tls.LoadX509KeyPair(tlsCertPath, tlsKeyPath)
+	certPEM, err := serve.ReadTLSFile(tlsCertPath)
+	if err != nil {
+		return fmt.Errorf("read TLS certificate: %w", store.ErrInvalidInput)
+	}
+	keyPEM, err := serve.ReadTLSFile(tlsKeyPath)
+	if err != nil {
+		return fmt.Errorf("read TLS key: %w", store.ErrInvalidInput)
+	}
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	clear(keyPEM)
 	if err != nil {
 		return fmt.Errorf("load TLS keypair: %w", store.ErrInvalidInput)
 	}

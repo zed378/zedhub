@@ -140,7 +140,7 @@ New gaps get the next free number. Do not reuse or redefine an ID.
 |---|---|---|
 | SQLite default; PostgreSQL for HA | Accepted; no HA for 1.0, so PostgreSQL is not built for 1.0 | ADR-004, ADR-024 |
 | SvelteKit embedded static SPA | Accepted; same-origin session/CSRF and API parity remain required | ADR-018 |
-| Network lock | Proposed P5 option; controller fully trusted for membership until then | ADR-019; AB-24 |
+| Network lock | Proposed P5 option; direction approved (designed in P5), controller fully trusted for membership until then | ADR-019 (Proposed), ADR-138; AB-24 |
 | Multi-network node membership | Deferred until after 1.0; one network per node until then, without designs that rule it out | ADR-010, Q-06 |
 | L2 bridging, mobile clients and Kubernetes operators | Out of baseline scope | Product scope; any scope change follows the ADR process |
 | Third-party VPN compatibility or copied source | No baseline compatibility; no copied VPN source | ADR-020 |

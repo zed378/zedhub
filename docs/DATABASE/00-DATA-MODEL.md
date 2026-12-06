@@ -103,7 +103,7 @@ Offline expiry and key overlap are SG-01 and PG-08.
 |---|---|
 | Node private keys | Never in controller database, fixtures, audit, or logs |
 | Node public keys | Allowed controller facts; still protect membership metadata |
-| Local passwords | Argon2id hashes only; parameters need security specification |
+| Local passwords | Argon2id hashes only; ADR-137 initial parameters in P3: `64 MiB`, `3` passes, `1` lane (`initial value`) |
 | API tokens | Token hashes; raw values never in audit or diagnostics |
 | Pre-auth keys | Indexed keyed lookup tag plus salted verifier, version 1; raw token and pepper never stored (ADR-061) |
 | Session cookies | Never raw audit payloads; validation representation is PG-12 |
@@ -290,7 +290,7 @@ Do not promise automatic downgrade after a destructive migration.
 
 Backups contain sensitive membership and account state.
 Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
-**Restore note for `history_epoch` (ADR-114):** Restoring an older database backup can lower the durable `history_epoch` counter. Because agents refuse snapshots from a lower `history_epoch` than they already installed (ADR-030, AB-10), operators must start the controller once before agents reconnect or raise the counter during restore; agents that already installed a higher epoch will refuse the restored controller until the counter is raised.
+**Restore note for `history_epoch` (ADR-114, ADR-123):** Restoring an older database backup can lower the durable `history_epoch` counter. Because agents refuse snapshots from a lower `history_epoch` than they already installed (ADR-030, AB-10), restore must raise the counter above any value the lost database could have issued (starting once alone may be insufficient if the lost controller restarted multiple times after the snapshot), revoke all admin sessions and API tokens, reject pre-restore netmaps, and reconcile post-snapshot revocations from the external admin audit record (ADR-123).
 Q-10 accepts audit retention of one year and operational logs of 30 days, both initial values.
 Node/address and retry/outbox retention follow the separate ADR-061 rules above.
 
@@ -355,7 +355,7 @@ The table describes verification requirements, not achieved backend parity.
 | Optional network lock and compromised-controller limits | P5 | AB-24 |
 
 Use [test strategy](../TESTING/00-TEST-STRATEGY.md) and [the abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md).
-Network lock remains Proposed under ADR-019.
+Network lock direction is approved by ADR-138 for Phase 5 design; ADR-019 remains Proposed until that design is accepted.
 Database constraints alone do not prevent a compromised controller from admitting rogue members.
 
 ## Open gaps

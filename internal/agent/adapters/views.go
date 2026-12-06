@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/install"
 	"github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -44,7 +45,7 @@ type Views struct {
 	parent   context.Context
 	view     InstalledView
 	lifetime context.Context
-	cancel   context.CancelFunc
+	cancel   context.CancelCauseFunc
 }
 
 func NewViews(parent context.Context) (*Views, error) {
@@ -67,7 +68,10 @@ func (v *Views) Publish(view InstalledView) error {
 		return ErrInvalidView
 	}
 	v.view = cloneView(view)
-	v.lifetime, v.cancel = context.WithDeadline(v.parent, view.Deadline)
+	deadline, stop := context.WithDeadline(v.parent, view.Deadline)
+	lifetime, cancel := context.WithCancelCause(deadline)
+	v.lifetime = lifetime
+	v.cancel = func(cause error) { cancel(cause); stop() }
 	return nil
 }
 
@@ -98,7 +102,7 @@ func (v *Views) Detach() {
 
 func (v *Views) detachLocked() {
 	if v.cancel != nil {
-		v.cancel()
+		v.cancel(control.ErrCauseViewRevoked)
 	}
 	v.view, v.lifetime, v.cancel = InstalledView{}, nil, nil
 }

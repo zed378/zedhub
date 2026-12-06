@@ -1,8 +1,8 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified — ADR-029 direction and ADR-043 P1 echo semantics accepted; remaining contract details open. Baseline: 2026-12-02.
+**Status:** Specified: ADR-029 direction, ADR-043 P1 echo semantics, and ADR-131 P3 grammar direction accepted; detailed Phase 3 schema specified in P3. Baseline: 2026-12-02.
 
-This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. It includes schema requirements and illustrative assertions without choosing the JSON grammar, which is still open. PG-03 tracks that grammar; [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
+This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 (PG-03), the Phase 3 ACL grammar is a versioned JSON document with explicit allow rules only; detailed Phase 3 field definitions and test suites are specified in Phase 3 (`P3`), while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
 ## Accepted policy model
 
@@ -24,20 +24,20 @@ Policy cannot make an unapproved route effective. It cannot grant management API
 
 ## Schema requirements
 
-The following table is a semantic schema, not an approved JSON Schema. All exact field names, selector encodings, validation limits and compatibility rules remain OPEN in PG-03. Implementation must not treat an example here as a finalized public contract.
+The following table states the ADR-131 grammar contract and semantic requirements for Phase 3 (`P3`); exact field names and JSON Schema details are finalized in Phase 3 (`PG-03`). Implementation must not treat the illustrative JSON below as a finalized schema or implemented P1 feature.
 
-| Semantic element | Required meaning | Unresolved detail |
+| Semantic element | Required meaning | Phase 3 contract (ADR-131) |
 |---|---|---|
-| Policy version | Identify a supported policy representation | Version syntax and evolution, PG-03 |
-| Network association | Bind evaluation to one network | Embedded field versus enclosing API resource, PG-03 |
-| Source selectors | Users, groups, tags and node IPs | Canonical identities, expansion and ownership rules, PG-03 |
-| Destination selectors | Identify authorized destinations | Supported forms and route destinations, PG-03 |
-| Port conditions | State permitted destination ports | Encoding, ranges and protocol interactions, PG-03 |
-| Allow rules | Describe permitted source/destination access | Rule grammar and matching semantics, PG-03 |
-| Test assertions | Describe expected allow/deny results | Assertion grammar and reporting, PG-03 |
-| Bounds | Bound parsing and compilation work | Size, nesting and expansion limits, PG-03 |
+| Policy version | Identify a supported policy representation | `version` field in a versioned JSON document (ADR-131) |
+| Network association | Bind evaluation to one network | Enclosing API resource / network scope (PG-03, P3) |
+| Source selectors | Identify permitted traffic sources | `node`, `tag`, `group`, and `CIDR` selectors (ADR-131) |
+| Destination selectors | Identify authorized destinations | `node`, `tag`, `group`, and `CIDR` selectors (ADR-131) |
+| Protocol and port conditions | State permitted protocols and destination ports | Explicit protocol and port fields per rule (ADR-131) |
+| Allow rules | Describe permitted source/destination access | Explicit allow rules only; default deny, no deny rules (ADR-131) |
+| Test assertions | Describe expected allow/deny results | Checked at compile time (ADR-131) |
+| Bounds | Bound parsing and compilation work | At most `1,000` rules and `64 KiB` per policy (`initial value`, ADR-131); invalid input rejected as a whole; parser fuzzed (Hard rule 9) |
 
-Omitted permissions remain denied. The baseline does not choose explicit deny rules, rule ordering, wildcard syntax, group nesting or precedence; none is assumed. Unrecognized or invalid input must not acquire allow semantics.
+Omitted permissions remain denied, and there are no deny rules (ADR-131). Exact wildcard syntax, group nesting, and field-level encodings are specified in Phase 3 (`PG-03`). Unrecognized or invalid input is rejected as a whole and must not acquire allow semantics.
 
 ### Illustrative JSON
 
@@ -168,7 +168,7 @@ The approved grammar must include allow and deny assertions and tests for invali
 
 ## Phase boundaries and open work
 
-Phase 3 owns the complete policy parser, validator, assertions, compiler, visibility minimization and packet filter. Default deny and narrow AllowedIPs are earlier hard rules, not permissions to leave Phase 1 or Phase 2 unrestricted.
+Phase 3 owns the complete policy parser, validator, assertions, compiler, visibility minimization and packet filter, writing compile and assertion tests first alongside parser fuzzing (ADR-131, Hard rule 9). Default deny and narrow AllowedIPs are earlier hard rules, not permissions to leave Phase 1 or Phase 2 unrestricted.
 
 ADR-029 settles the PG-04 direction: until the P3 compiler exists, P1 and P2 permit only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. ADR-043 settles the P1 classes: Echo Request initiation, matched Echo Reply, and no ICMP error classes. Live-request state bounds and timeout, and fragment-handling details, remain open under SG-13; bounds and the enforcement hook (PG-14) remain tracked under PG-04 before exposing early overlay connectivity.
 

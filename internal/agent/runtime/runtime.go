@@ -90,6 +90,10 @@ type Config struct {
 	// CancelProbes ends outstanding overlay probe scopes before joining the
 	// writer and detaching the receiver (ADR-109, AB-12/13). It must not block.
 	CancelProbes func()
+	// ExitObserver receives the reason the supervision loop stopped by itself
+	// (not a process shutdown), before teardown starts. It must not block and
+	// must not retain or print the error text (AB-21).
+	ExitObserver func(error)
 }
 
 // Runtime supervises one daemon lifecycle. It starts the protected installer
@@ -195,7 +199,7 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 	}
 	defer ticker.Stop()
 
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancelCause(ctx)
 	sessionDone := make(chan error, 1)
 	go func() {
 		sessionDone <- r.cfg.Control.Run(runCtx)
@@ -237,8 +241,11 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			_ = r.cfg.Netmaps.CheckLease(runCtx)
 		}
 	}
+	if result != nil && r.cfg.ExitObserver != nil {
+		r.cfg.ExitObserver(result)
+	}
 	shutdownCtx := beginShutdown()
-	cancel()
+	cancel(control.ErrCauseShutdown)
 	// ADR-098: joining the writer and tearing down share one budget.
 	r.cancelProbes()
 

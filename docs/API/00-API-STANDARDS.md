@@ -38,7 +38,7 @@ Collections use cursor pagination: `GET ...?limit=50&cursor=<opaque>`. The respo
 
 Resources that administrators edit concurrently (networks, policy, relays, role bindings) return an `ETag`. Updates to them require `If-Match`; a stale value returns `412` and the client must re-read before retrying. Authenticated responses carry `Cache-Control: no-store`, so no shared or browser cache keeps authorization-sensitive data.
 
-API version retirement policy and standard rate limits are still open (PG-25).
+Under ADR-128 (PG-25, `initial value`), rate limits are configurable at `5` requests per minute per source address and account for login (Phase 3, `AB-14`, `AB-25`) and `600` requests per minute for API tokens (Phase 4, `AB-16`), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement. Detailed per-route-group limits are refined in Phases 3 and 4, and none of these limits are claimed implemented in Phase 1.
 
 ## Client behavior
 
@@ -77,7 +77,7 @@ The route-by-route method, field, and permission matrix is maintained in [the ma
 
 ## Compatibility
 
-Changes to the REST contract must preserve the **/api/v1** compatibility boundary. Additive changes must not silently change the meaning of existing fields or operations. Breaking changes require a versioned API path and a migration plan. Exact deprecation periods and compatibility guarantees are PG-25.
+Changes to the REST contract must preserve the **/api/v1** compatibility boundary. Additive changes must not silently change the meaning of existing fields or operations. Breaking changes require a versioned API path and a migration plan. Under ADR-128 (PG-25), a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement; detailed compatibility rules are finalized before 1.0.
 
 The REST API is not wire-compatible with other VPN products. It does not change the separately versioned control protocol contract.
 

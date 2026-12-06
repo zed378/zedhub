@@ -21,9 +21,9 @@ const (
 	zedhubRouteProtocol uint8 = 99
 
 	netlinkIOTimeout = 5 * time.Second
-	// P1-09 caps the whole response at the existing datagram buffer ceiling,
-	// rather than permitting one allocation of that size per multipart read.
-	netlinkMaxBytes    = 64 << 10
+	// ADR-120, PG-35: initial values for one whole dump, not each multipart
+	// read. Larger host dumps still fail closed (AB-05).
+	netlinkMaxBytes    = 256 << 10
 	netlinkMaxMessages = netlinkMaxBytes / unix.SizeofNlMsghdr
 )
 
@@ -309,6 +309,9 @@ type parsedAttr struct {
 }
 
 func parseAttrs(raw []byte) ([]parsedAttr, error) {
+	// ADR-120, PG-35 changes dump totals only; retain the existing per-message
+	// attribute limit independently of the larger dump budget.
+	const netlinkMaxBytes = 64 << 10
 	if len(raw) > netlinkMaxBytes {
 		return nil, errors.New("netlink: attribute byte limit exceeded")
 	}

@@ -47,7 +47,7 @@ type Managed struct {
 }
 
 type managedRun struct {
-	cancel     context.CancelFunc
+	cancel     context.CancelCauseFunc
 	done       chan struct{}
 	started    chan struct{}
 	gateChecks chan chan bool
@@ -86,9 +86,9 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			if busy {
 				return ErrAlreadyRunning
 			}
-			// ADR-107: a request for another network must still be refused while an
-			// overlay is active. Preparation on an enrolled node is side-effect free.
-			if networkID != "" {
+			// ADR-107/113: explicit network and controller bindings must still be
+			// checked while active. Enrolled preparation is side-effect free.
+			if networkID != "" || controllerURL != "" {
 				key := []byte(preauthKey)
 				err := m.prepare.PrepareUp(ctx, controllerURL, networkID, key)
 				clear(key)
@@ -99,14 +99,14 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			return m.waitConnected(ctx, old)
 		}
 	}
-	runCtx, cancel := context.WithCancel(m.parent)
+	runCtx, cancel := context.WithCancelCause(m.parent)
 	op := &managedRun{cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), gateChecks: make(chan chan bool), starting: true}
 	m.current = op
 	m.mu.Unlock()
 
 	// AB-21: the sole mutable copy is borrowed synchronously and wiped before
 	// the process worker starts. No closure or persistent field captures it.
-	stopRequestCancel := context.AfterFunc(ctx, cancel)
+	stopRequestCancel := context.AfterFunc(ctx, func() { cancel(control.ErrCauseRequestCanceled) })
 	defer stopRequestCancel()
 	key := []byte(preauthKey)
 	err := m.prepare.PrepareUp(runCtx, controllerURL, networkID, key)
@@ -119,7 +119,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 		if runCtx.Err() != nil {
 			result = context.Canceled
 		}
-		cancel()
+		cancel(control.ErrCauseApplyFailed)
 		m.finish(op, result)
 		return result
 	}
@@ -130,7 +130,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			close(op.started)
 			m.mu.Unlock()
 		}, op.gateChecks)
-		cancel()
+		cancel(control.ErrCauseShutdown)
 		m.finish(op, err)
 	}()
 	return m.waitConnected(ctx, op)
@@ -243,7 +243,7 @@ func (m *Managed) Down(ctx context.Context) error {
 		return nil
 	}
 	op.stopping = true
-	op.cancel()
+	op.cancel(control.ErrCauseShutdown)
 	m.mu.Unlock()
 	// A finished operation must not race an already expired deadline in the
 	// select below; otherwise a completed teardown can be reported as timed out.

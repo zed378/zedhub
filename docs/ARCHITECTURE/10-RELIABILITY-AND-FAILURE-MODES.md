@@ -85,7 +85,7 @@ The receiving agent always enforces the policy it is required to apply. A networ
 |---|---|---|
 | Controller storage | Accepted SQLite WAL single-host default; PostgreSQL is reserved for HA and not built for 1.0 | ADR-004; ADR-024 |
 | Controller deployment | Single controller with tested backup and restore; no HA for 1.0 | ADR-024 |
-| Backup and restore | Controller recovery procedure and validation evidence; recovery targets and restore consistency remain PG-21 and PG-22 | ADR-024; [Backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) |
+| Backup and restore | Controller recovery procedure and validation evidence; `target` objectives `24 h` RPO (daily backup) and `4 h` RTO (ADR-122); restore raises `history_epoch`, revokes all sessions/tokens, rejects pre-restore netmaps, reconciles post-snapshot revocations from external audit records, and requires a restore drill before P5 (ADR-123) | ADR-024, ADR-122, ADR-123; [Backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) |
 | Capacity and latency | Measured against labelled targets, not assumed from architecture | Q-02; [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md) |
 | Incident diagnosis | Separate control, relay, direct-path, DNS, and authorization failures | [Observability](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) |
 

@@ -211,7 +211,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		}
 		s.recovered = true
 	}
-	r, err := agentruntime.New(agentruntime.Config{Keys: machineKeys{keyIdentity}, Installer: installerSlot{slot}, Control: controlSlot{slot}, Netmaps: netmapSlot{slot}, LeaseCheckInterval: time.Second, ShutdownTimeout: 10 * time.Second, CancelProbes: slot.cancelProbes})
+	r, err := agentruntime.New(agentruntime.Config{Keys: machineKeys{keyIdentity}, Installer: installerSlot{slot}, Control: controlSlot{slot}, Netmaps: netmapSlot{slot}, LeaseCheckInterval: time.Second, ShutdownTimeout: 10 * time.Second, CancelProbes: slot.cancelProbes, ExitObserver: events.RuntimeExit})
 	if err != nil {
 		return p, ErrStartup
 	}

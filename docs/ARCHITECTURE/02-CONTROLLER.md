@@ -9,7 +9,7 @@ This document specifies `zedhub-controller` as Zedhub's coordination and adminis
 The controller runs on Linux amd64/arm64 as a static binary or container image.
 The reference deployment places it behind Cloudflare Tunnel, with the relay on its own VPS (ADR-021).
 One controller hostname and HTTPS endpoint serves gRPC on its service routes and REST/console on distinct paths over HTTP/2 (ADR-039).
-Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate and dedicated cloudflared client certificate, with documented rotation. The controller requires that client certificate; the origin listener is not publicly exposed. `CF-Connecting-IP` is trusted only on that authenticated path and ignored otherwise (ADR-084). Deployment/header verification remains SG-17; the real long-lived tunnel stream test is required at P1-14 exit, not P1-06 (ADR-085).
+Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate and, under ADR-084, a dedicated `cloudflared` client certificate with documented rotation; the origin listener is not publicly exposed. Under ADR-121 (PG-36), controller serve enforces a `5 s` (`initial value`) shutdown timeout and a `64 KiB` (`initial value`) size limit on each certificate and CA file. In Phase 1, any presented client certificate must chain to the private CA, while a dedicated client-certificate identity check (configured SAN) is deferred until after the real tunnel test shows whether `cloudflared` can present a client certificate (ADR-119, ADR-121); client address headers (`CF-Connecting-IP`, `X-Forwarded-For`) remain untrusted in Phase 1 (reconciling ADR-084's conditional trust with ADR-119 and ADR-121). Deployment/header verification remains SG-17; the real long-lived tunnel stream test is required at P1-14 exit, not P1-06 (ADR-085). Under ADR-124 and ADR-125, the controller logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps (no sensitive diagnostic mode), and exposes Prometheus text metrics (`zedhub_*` names, bounded category labels) only on an internal listener, never on the public tunnel.
 
 Member nodes need no public IP, but every node must reach the controller and at least one relay.
 Agents are configured with the controller URL only; relay endpoints are advertised in the netmap (ADR-039).
@@ -86,7 +86,7 @@ ADR-004 accepts SQLite in WAL mode as the 1.0 backend behind the repository inte
 An established tunnel must survive a controller restart using the last netmap.
 Controller outage prevents fresh coordination; it does not turn the controller into a mandatory data hop.
 This availability requirement does not authorize indefinite use of expired keys or stale permissions.
-ADR-045 bounds offline use by the snapshot lease and key expiry. A daemon restart requires a fresh authenticated full snapshot (ADR-057); the HMAC-protected record carries the revision floor, pending candidate and committed installation with digests, and never authorizes reopening from disk (ADR-058, ADR-088, ADR-089). SG-01 revocation-convergence evidence remains outstanding in the [agent document](03-AGENT.md).
+ADR-045 bounds offline use by the snapshot lease and key expiry. A daemon restart requires a fresh authenticated full snapshot (ADR-057); the HMAC-protected record carries the revision floor, pending candidate and committed installation with digests, and never authorizes reopening from disk (ADR-058, ADR-088, ADR-089). SG-01 revocation-convergence evidence remains outstanding in the [agent document](03-AGENT.md). Under ADR-123 (PG-22), restoring a controller database backup must raise `history_epoch` (ADR-114) above any value the lost database may have issued, revoke all admin sessions and API tokens, reject pre-restore netmaps, and reconcile post-snapshot revocations from the external admin audit record.
 See also [failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) and [backup/restore](../DEVOPS/02-BACKUP-AND-RESTORE.md).
 
 ## Security evidence and trust limit
@@ -101,7 +101,7 @@ See also [failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) and [backup/restor
 | Rogue membership from a compromised controller | AB-24 |
 
 Until network lock, the controller is fully trusted for membership and can introduce rogue peers if compromised.
-ADR-019 proposes a Phase 5 additional signature requirement; it is not baseline protection.
+ADR-138 approves the direction of a network lock signed with offline admin keys, with its detailed design specified and approved in Phase 5; ADR-019 remains Proposed until then and is not baseline protection or implemented capability (Hard rule 19).
 Controller compromise response is specified in [incident response](../SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md).
 
 ## Open architecture contract

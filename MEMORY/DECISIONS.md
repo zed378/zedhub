@@ -2080,3 +2080,22 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: A file inside the state directory, and making `--config` mandatory.
 
 **Consequences**: The systemd unit may omit the flag; it passes it explicitly today. Documents that list the default paths must include this one.
+
+## ADR-113 — `zedhub up --controller <domain>` names the controller for a node
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-15 (P1-05, P1-12) |
+| Decision maker | Product owner |
+
+**Context**: The CLI already has `up --controller <https-url>`, but the agent only compares it with `controllerURL` in `agent.json` (ADR-097) and refuses a different origin. Operators think of the controller as a domain behind Cloudflare Tunnel (ADR-021) that they pass when joining a peer.
+
+**Decision**: `zedhub up --controller` accepts a bare domain (`controller.example.com`, optionally `:port`) or an `https` URL. A bare domain is normalized to `https://<domain>`; any other scheme, credentials, query, fragment or path is refused. At first enrollment the flag supplies the controller address; after enrollment `identity.json` supplies it and a different value is refused, as for `--network` (ADR-107). `zedhub up` never sends the pre-auth key to an address other than the one the node ends up bound to.
+
+**Alternatives considered**: Keeping the flag as a check against `agent.json` only, and a separate `zedhub join <domain>` command.
+
+**Owner answers of 2026-12-06 (PG-40)**: (1) `controllerID` and the CA bundle (ADR-102) stay in `agent.json`; the domain is only an address, there is no trust on first use and no pin flag. (2) The flag fills the address when `agent.json` has no `controllerURL`; when both exist and differ, `up` is refused. (3) The address used at enrollment is stored in `enrollment-pending.json` and `identity.json` (strict JSON, root 0600, ADR-105), so a different address after enrollment is refused like `--network`.
+
+**Consequences**: The controller address is no longer required in `agent.json` for a first enrollment, but `controllerID` and `caFile` still are, and the security properties of ADR-022 do not change. Subnet routes remain an admin-approved controller setting, not a peer flag.

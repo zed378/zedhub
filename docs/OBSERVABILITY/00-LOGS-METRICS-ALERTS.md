@@ -24,6 +24,24 @@ Diagnostic output must not turn packet capture or verbose protocol payload loggi
 
 Operational logs are available to the installation operator through the deployment's configured logging destination. The baseline does not prescribe a specific log backend or retention period. Q-10 tracks the proposed operational log retention initial value of 30 days.
 
+### Agent events (`zedhubd`)
+
+*Status:* Implemented in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`, Round 29 unit `U170`); portable sink allowlist and concurrency tests passed on Windows via a temporary build overlay in `U170`, while Linux bootstrap wiring, expanded isolation/remote-status checks, `-race`, and live daemon/lab log output remain unverified on Linux as of Round 29 (Hard rule 19).
+
+On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger`. Every line carries `time`, `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only—never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters (`AB-21`). Operational log storage, rotation, and clock-sync policy remain open under `PG-29`.
+
+| `event` | Fields | Allowlisted values and notes |
+|---|---|---|
+| `startup` | `phase`, `outcome`, `reason` | `phase` is `config`, `ownership`, `identity`, `dataplane`, `recovery`, `composition`, `supervisor`, `shutdown`, or `unknown`; `outcome` is `success` or `failure`. Phases report completion (including `supervisor` completion, not socket readiness). |
+| `enrollment` | `outcome`, `reason` | Covers `PrepareUp` and session binding, including reuse of saved identity (`ADR-105`, `ADR-108`). |
+| `control_state` | `state`, `outcome`, `reason` | Driven by `control.ClientConfig.StateObserver`; `state` is `disconnected`, `dialing`, `authenticating`, `connected`, `backoff`, `tls-error`, `stopped`, or `unknown`; `outcome=success`, `reason=none`. |
+| `apply` | `outcome`, `reason` | Emitted for netmap installation outcomes, `OnIntegrityError`, and installer lease-check / `Down` failures. |
+| `gate` | `state`, `reason` (or `cause`, `outcome`, `reason` on isolation failure) | Normal transitions (`INFO`) emit `state` (`open` or `closed`) and `reason` (`startup`, `recovery`, `apply`, `apply_failed`, `integrity`, `lease_expired`, `lease_check_failed`, `down`, or `unknown`); repeated unchanged states are suppressed, and a control disconnect alone never closes or reports closure of a valid offline gate. When `IsolationFailed` is true, emits `ERROR` with `state=unknown`, `cause` set to the trigger reason, `outcome=failure`, and `reason=isolation_failed` (never claiming the kernel gate closed). |
+
+Allowlisted `reason` categories (`eventErrorClass`): `none`, `canceled`, `deadline`, `conflicting_duplicate`, `policy_integrity`, `sequence`, `identity`, `lease_expired`, `isolation_failed`, `filter_unavailable`, `credential`, `enrollment`, `identity_state`, `protected_state`, `binding`, `network_required`, `config`, `ownership`, `shutdown`, `startup`, `resource_exhausted`, `unauthenticated`, `permission_denied`, `unavailable`, `failure`. Arbitrary unmapped errors emit `failure`, and unrecognized phase/reason/state inputs map to `unknown`.
+
+The existing control-attempt line emitted by `attemptLogger` shares the same writer and prints `zedhubd: control attempt ended: <reason>` using the same allowlisted `eventErrorClass` category instead of raw error strings.
+
 ## Audit records
 
 The controller records administrative state changes in its audit store. Each record identifies the actor, action, target, time, and outcome, and is committed in the same transaction as the change. Audit records must not include secrets or private keys.

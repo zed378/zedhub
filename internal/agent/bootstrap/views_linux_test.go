@@ -76,13 +76,19 @@ func TestAB13_BootstrapProjectionKeepsEarlierKeyCutoff(t *testing.T) {
 	now := time.Now()
 	key, peerKey := make([]byte, 32), make([]byte, 32)
 	key[0], peerKey[0] = 1, 2
-	c := agentnetmap.CandidateView{HistoryEpoch: 1, Seq: 2, PolicyRevision: 3, LeaseExpiresUnixS: now.Add(time.Hour).Unix(), MonotonicDeadline: now.Add(time.Hour), EffectiveView: &controlv1.NetmapSnapshot{
+	c := agentnetmap.CandidateView{HistoryEpoch: 1, Seq: 2, PolicyRevision: 3, LeaseIssuedUnixS: now.Unix(), LeaseExpiresUnixS: now.Add(time.Hour).Unix(), MonotonicDeadline: now.Add(time.Hour), EffectiveView: &controlv1.NetmapSnapshot{
 		Self:  &controlv1.SelfNode{NodeId: node, NetworkId: network, NodePublicKey: key, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE, Addresses: []string{"100.64.0.1/32", "fd00::1/128"}, NodeKeyExpiresUnixS: now.Add(30 * time.Minute).Unix()},
 		Peers: []*controlv1.PeerView{{NodeId: peer, NodePublicKey: peerKey, AllowedIps: []string{"100.64.0.2/32", "fd00::2/128"}, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE, NodeKeyExpiresUnixS: now.Add(10 * time.Minute).Unix()}},
 	}}
 	v, peers, deadline, err := materialize(c, admission.LocalIdentity{NetworkID: network, NodeID: node, NodePublicKey: [32]byte{1}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := admission.ValidateView(v, admission.LocalIdentity{NetworkID: network, NodeID: node, NodePublicKey: [32]byte{1}}); err != nil {
+		t.Fatalf("admit materialized delta: %v", err)
+	}
+	if peers[0].LeaseExpiresUnixS != c.LeaseExpiresUnixS {
+		t.Fatal("delta projection lost the installed snapshot lease")
 	}
 	if v.BaseSeq != 1 || len(peers) != 1 || peers[0].MayInitiateEcho || peers[0].Addresses[0].String() != "100.64.0.2" {
 		t.Fatal("projection widened or altered the installed peer")

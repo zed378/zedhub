@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # P1-13 Phase 1 overlay lab harness.
-# Implements preflight, zhlab- topology, NAT boundaries, S1-S3/S8 overlay checks
-# using the zedhubd --config --socket contract, and scoped cleanup.
-# S4-S7 remain explicit pending until packet injection, revocation, restart, and
-# clock-skew harnesses are implemented.
+# Implements preflight, zhlab- topology, NAT boundaries, S1-S3/S5/S8 overlay
+# checks (plus S4/S6 when s4.sh/s6.sh exist) using the zedhubd --config
+# --socket contract, and scoped cleanup. S7 remains explicit pending until
+# controlled monotonic/wall clock hooks exist.
 set -Eeuo pipefail
 IFS=$'\n\t'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -14,8 +14,9 @@ usage() {
   cat <<'EOF'
 Usage: test/lab/overlay/run.sh [--cleanup RUN_ID] [--output DIR] [--strict-p1-13]
 Configures the zhlab-scoped Phase 1 overlay topology (svc, nat-a, member-a,
-reachable-b, nat-c, member-c), exercises S1-S3 and S8 against zedhubd,
-marks S4-S7 explicit pending, and verifies cleanup on every exit.
+reachable-b, nat-c, member-c), exercises S1-S3, S5, and S8 (plus S4/S6 when
+s4.sh/s6.sh exist) against zedhubd, marks remaining scenarios explicit pending,
+and verifies cleanup on every exit.
 --cleanup accepts only an alphanumeric run id printed by this script.
 --strict-p1-13 fails non-zero if any P1-13 scenario remains pending.
 ZHLAB_INTERRUPT_AT optionally self-sends TERM at after-namespaces,
@@ -61,7 +62,7 @@ valid_run_id() { [[ "$1" =~ ^[A-Za-z0-9]+$ ]]; }
 
 cleanup_known_run() {
   local tag=$1 suffix
-  for suffix in member-a nat-a reachable-b member-c nat-c svc; do
+  for suffix in member-a nat-a reachable-b member-c nat-c member-e svc; do
     lab_delete_namespace "$tag-$suffix"
   done
 }
@@ -332,6 +333,9 @@ CTRL_PID=
 DAEMON_A_PID=
 DAEMON_B_PID=
 DAEMON_C_PID=
+DAEMON_E_PID=
+MEMBER_E_NS=
+SOCK_E=
 
 drop_owned_pid() {
   local target=$1 pid
@@ -831,7 +835,8 @@ run_s3_ping_allowed() {
 
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 2 --json "$NODE_B_ID" \
     > "$OUTPUT_DIR/s3-ping-a-to-b-v4.json"
-  grep -Fq '"transmitted":2,"received":2' "$OUTPUT_DIR/s3-ping-a-to-b-v4.json" || \
+  # The CLI emits keys in sorted order, so check each counter on its own.
+  { grep -Fq '"transmitted":2' "$OUTPUT_DIR/s3-ping-a-to-b-v4.json" && grep -Fq '"received":2' "$OUTPUT_DIR/s3-ping-a-to-b-v4.json"; } || \
     lab_die "S3 JSON IPv4 ping A->B did not match 2/2 replies"
 
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_A" --json > "$OUTPUT_DIR/s3-status-a.json"
@@ -886,6 +891,10 @@ run_s8_teardown() {
   lab_ns_exec "$NAT_A_NS" nft list table ip "zhlab-${RUN_ID}-nat-a" >/dev/null || \
     lab_die "S8 NAT A table missing after agent teardown"
 
+  if [[ -n "$DAEMON_E_PID" ]]; then
+    lab_ns_exec "$MEMBER_E_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_E" > "$OUTPUT_DIR/s8-down-e.log"
+    stop_daemon_clean DAEMON_E_PID "$SOCK_E" "member-e"
+  fi
   stop_daemon_clean DAEMON_A_PID "$SOCK_A" "member-a"
   stop_daemon_clean DAEMON_B_PID "$SOCK_B" "reachable-b"
   stop_daemon_clean DAEMON_C_PID "$SOCK_C" "member-c"
@@ -893,6 +902,19 @@ run_s8_teardown() {
   assert_no_secrets_in_output
   echo "overlay_s8_teardown=passed" >> "$OUTPUT_DIR/result.txt"
 }
+
+if [[ -f "$SCRIPT_DIR/s4.sh" ]]; then
+  # shellcheck source=s4.sh
+  source "$SCRIPT_DIR/s4.sh"
+fi
+if [[ -f "$SCRIPT_DIR/s5.sh" ]]; then
+  # shellcheck source=s5.sh
+  source "$SCRIPT_DIR/s5.sh"
+fi
+if [[ -f "$SCRIPT_DIR/s6.sh" ]]; then
+  # shellcheck source=s6.sh
+  source "$SCRIPT_DIR/s6.sh"
+fi
 
 : > "$OUTPUT_DIR/result.txt"
 start_controller
@@ -904,15 +926,51 @@ lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/labtls" -mode=probe-tls12-fail -ca="$CERT_F
   lab_die "TLS 1.2 downgrade was not rejected (AB-10)"
 echo "overlay_controller_serve=passed" >> "$OUTPUT_DIR/result.txt"
 
+PASSED_SCENARIOS=()
+PENDING_SCENARIOS=()
+
 run_s1_enroll
+PASSED_SCENARIOS+=("S1")
 run_s2_netmap_visibility
+PASSED_SCENARIOS+=("S2")
 run_s3_ping_allowed
-run_s4_pending
-run_s5_pending
-run_s6_pending
+PASSED_SCENARIOS+=("S3")
+
+if declare -F run_s4_ping_denied >/dev/null 2>&1; then
+  run_s4_ping_denied
+  PASSED_SCENARIOS+=("S4")
+else
+  run_s4_pending
+  PENDING_SCENARIOS+=("S4")
+fi
+
+# Run S6 before S5's destructive node removal so A <-> B remains active during
+# controller-restart continuous-ping testing, then execute S5 revocation.
+if declare -F run_s6_controller_restart >/dev/null 2>&1; then
+  run_s6_controller_restart
+  PASSED_SCENARIOS+=("S6")
+else
+  run_s6_pending
+  PENDING_SCENARIOS+=("S6")
+fi
+
+if declare -F run_s5_revocation >/dev/null 2>&1; then
+  run_s5_revocation
+  PASSED_SCENARIOS+=("S5")
+else
+  run_s5_pending
+  PENDING_SCENARIOS+=("S5")
+fi
+
 run_s7_pending
+PENDING_SCENARIOS+=("S7")
+
 run_s8_teardown
-echo "overlay_scope=S1,S2,S3,S8 (S4-S7 explicit pending; full P1-13 acceptance incomplete)" >> "$OUTPUT_DIR/result.txt"
-if [[ "$STRICT_P1_13" == 1 ]]; then
-  lab_die "P1-13 strict mode failed: S4-S7 remain pending"
+PASSED_SCENARIOS+=("S8")
+
+passed_csv=$(IFS=,; echo "${PASSED_SCENARIOS[*]}")
+pending_csv=$(IFS=,; echo "${PENDING_SCENARIOS[*]}")
+echo "overlay_scope=$passed_csv ($pending_csv explicit pending; full P1-13 acceptance incomplete)" >> "$OUTPUT_DIR/result.txt"
+if [[ "$STRICT_P1_13" == 1 && ${#PENDING_SCENARIOS[@]} -gt 0 ]]; then
+  lab_die "P1-13 strict mode failed: $pending_csv remain pending"
 fi

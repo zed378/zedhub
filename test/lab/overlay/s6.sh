@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# P1-13 Scenario S6: controller restart with continuous A -> B ping,
+# offline-lease continuity (ADR-045, AC-07), bounded reconnect backoff
+# (ADR-046), history_epoch transition observation (ADR-030), and
+# post-reconnect verification without permission widening.
+# Sourced by test/lab/overlay/run.sh.
+
+# Read ADR-089 v2 install.state committed metadata.
+# Offsets from internal/agent/state/record.go:
+#   [0:8]   magic ZHNMAP\0\0
+#   [8:10]  format_version (0002)
+#   [10]    pending (00|01)
+#   [11]    has_committed (00|01)
+#   [232:240] committed policy_revision (uint64 BE)
+#   [240:248] committed history_epoch (uint64 BE)
+#   [248:256] committed seq (uint64 BE)
+s6_read_install_state_meta() {
+  local state_file=$1 hdr meta
+  [[ -f "$state_file" ]] || lab_die "S6: missing install.state: $state_file"
+  hdr=$(od -An -tx1 -j 0 -N 12 "$state_file" | tr -d ' \n')
+  [[ ${#hdr} -eq 24 ]] || lab_die "S6: truncated install.state header in $state_file"
+  [[ "${hdr:0:16}" == "5a484e4d41500000" ]] || lab_die "S6: unexpected install.state magic in $state_file"
+  [[ "${hdr:16:4}" == "0002" ]] || lab_die "S6: unexpected install.state version (${hdr:16:4}) in $state_file"
+  meta=$(od -An -tx1 -j 232 -N 24 "$state_file" | tr -d ' \n')
+  [[ ${#meta} -eq 48 ]] || lab_die "S6: truncated install.state committed metadata in $state_file"
+  printf '%s %s %s %s %s\n' "${hdr:20:2}" "${hdr:22:2}" "${meta:0:16}" "${meta:16:16}" "${meta:32:16}"
+}
+
+s6_wait_for_committed_epoch() {
+  local state_file=$1 forbidden_epoch=$2 label=$3 attempt line pending has_committed rev epoch seq
+  for ((attempt=0; attempt<75; attempt++)); do
+    line=$(s6_read_install_state_meta "$state_file")
+    read -r pending has_committed rev epoch seq <<<"$line"
+    if [[ "$pending" == "00" && "$has_committed" == "01" && "$epoch" != "0000000000000000" ]]; then
+      if [[ -z "$forbidden_epoch" || "$epoch" != "$forbidden_epoch" ]]; then
+        printf '%s %s %s\n' "$rev" "$epoch" "$seq"
+        return 0
+      fi
+    fi
+    sleep 0.2
+  done
+  lab_die "$label: timed out waiting for committed history_epoch (last: pending=$pending has_committed=$has_committed epoch=$epoch)"
+}
+
+s6_wait_for_status_needles() {
+  local ns=$1 sock_path=$2 out_file=$3 max_attempts=$4 label=$5
+  shift 5
+  local attempt rc status_json needle ok
+  for ((attempt=0; attempt<max_attempts; attempt++)); do
+    set +e
+    status_json=$(lab_ns_exec "$ns" "$BIN_DIR/zedhub" status --socket "$sock_path" --json 2>&1)
+    rc=$?
+    set -e
+    printf '%s\n' "$status_json" > "$out_file"
+    if [[ $rc -eq 0 ]]; then
+      ok=1
+      for needle in "$@"; do
+        if ! grep -Fq "$needle" "$out_file"; then
+          ok=0
+          break
+        fi
+      done
+      if [[ $ok -eq 1 ]]; then
+        return 0
+      fi
+    fi
+    sleep 0.2
+  done
+  lab_die "$label: timed out waiting for status needles ($*)"
+}
+
+s6_set_ping_phase() {
+  local phase_file=$1 phase=$2 tmp_file
+  tmp_file="${phase_file}.tmp"
+  printf '%s\n' "$phase" > "$tmp_file"
+  mv -f -- "$tmp_file" "$phase_file"
+}
+
+s6_ping_worker() {
+  local stop_file=$1 phase_file=$2 log_file=$3
+  local seq=0 phase out rc tx rx rtt
+  trap 'exit 0' TERM INT
+  while [[ ! -e "$stop_file" ]]; do
+    seq=$((seq + 1))
+    phase=$(cat "$phase_file" 2>/dev/null || printf 'unknown\n')
+    set +e
+    out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" \
+      --ipv4 --count 1 --probe-timeout 500ms --json "$NODE_B_ID" 2>&1)
+    rc=$?
+    set -e
+    tx=0
+    rx=0
+    rtt="0"
+    if [[ $out =~ \"transmitted\":([0-9]+) ]]; then
+      tx=${BASH_REMATCH[1]}
+    fi
+    if [[ $out =~ \"received\":([0-9]+) ]]; then
+      rx=${BASH_REMATCH[1]}
+    fi
+    if [[ $out =~ \"rttAvgMs\":([0-9]+(\.[0-9]+)?) ]]; then
+      rtt=${BASH_REMATCH[1]}
+    fi
+    printf 'seq=%d phase=%s rc=%d transmitted=%d received=%d rtt_avg_ms=%s\n' \
+      "$seq" "$phase" "$rc" "$tx" "$rx" "$rtt" >> "$log_file"
+    if [[ -e "$stop_file" ]]; then
+      break
+    fi
+    sleep 0.2
+  done
+}
+
+s6_wait_for_phase_probes() {
+  local log_file=$1 phase=$2 min_ok=$3 max_attempts=$4 label=$5
+  local attempt ok_count
+  for ((attempt=0; attempt<max_attempts; attempt++)); do
+    ok_count=$(awk -v p="phase=$phase" -v rc0="rc=0" -v rx1="received=1" \
+      'index($0, p) && index($0, rc0) && index($0, rx1) {c++} END {print c+0}' \
+      "$log_file" 2>/dev/null || printf '0\n')
+    if (( ok_count >= min_ok )); then
+      return 0
+    fi
+    sleep 0.2
+  done
+  lab_die "$label: timed out waiting for $min_ok successful probes in phase=$phase (got $ok_count)"
+}
+
+s6_stop_ping_worker() {
+  local pid_var=$1 stop_file=$2 pid
+  pid=${!pid_var}
+  if [[ -z "$pid" ]]; then
+    return 0
+  fi
+  : > "$stop_file"
+  wait "$pid" 2>/dev/null || true
+  drop_owned_pid "$pid"
+  printf -v "$pid_var" ''
+}
+
+s6_assert_log_slice() {
+  local log_path=$1 start_line=$2 label=$3
+  local slice
+  slice=$(awk -v n="$start_line" 'NR > n {print}' "$log_path")
+  printf '%s\n' "$slice" > "$OUTPUT_DIR/s6-events-${label}.log"
+  grep -Fq 'state=backoff' <<<"$slice" || lab_die "S6 $label: missing state=backoff event across controller restart"
+  grep -Fq 'state=authenticating' <<<"$slice" || lab_die "S6 $label: missing state=authenticating event on reconnect"
+  grep -Fq 'state=connected' <<<"$slice" || lab_die "S6 $label: missing state=connected event after reconnect"
+  grep -Fq 'event=apply' <<<"$slice" || lab_die "S6 $label: missing event=apply after reconnect"
+  grep -Fq 'outcome=success' <<<"$slice" || lab_die "S6 $label: missing outcome=success on apply"
+  if grep -Eq 'reason=(conflicting_duplicate|policy_integrity|sequence|lease_expired|isolation_failed)' <<<"$slice"; then
+    lab_die "S6 $label: unexpected integrity or expiry error during controller restart (see $OUTPUT_DIR/s6-events-${label}.log)"
+  fi
+  if grep -Fq 'event=gate' <<<"$slice" && grep -Fq 'state=closed' <<<"$slice"; then
+    lab_die "S6 $label: unexpected gate closed event during short controller restart (ADR-045)"
+  fi
+}
+
+run_s6_controller_restart() {
+  lab_require_commands od tr
+
+  local state_a="$AGENT_A_DIR/state/install.state"
+  local state_b="$AGENT_B_DIR/state/install.state"
+  local meta_a_before meta_b_before meta_a_after meta_b_after
+  local rev_a_before epoch_a_before seq_a_before
+  local rev_b_before epoch_b_before seq_b_before
+  local rev_a_after epoch_a_after seq_a_after
+  local rev_b_after epoch_b_after seq_b_after
+  local a_log_lines b_log_lines ready_before ready_after rc
+  local ping_log="$OUTPUT_DIR/s6-continuous-ping.log"
+  local ping_phase="$OUTPUT_DIR/s6-ping-phase.txt"
+  local ping_stop="$OUTPUT_DIR/s6-ping.stop"
+  local s6_ping_pid=""
+  local pre_total pre_ok down_total down_ok reconn_total reconn_ok reconn_lost post_total post_ok
+
+  # Precondition check: A <-> B must be active and connected before stopping controller.
+  s6_wait_for_status_needles "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s6-pre-status-a.json" 75 \
+    "S6 precondition A" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_B_ID\""
+  s6_wait_for_status_needles "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s6-pre-status-b.json" 75 \
+    "S6 precondition B" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
+
+  meta_a_before=$(s6_wait_for_committed_epoch "$state_a" "" "S6 A pre-restart install.state")
+  meta_b_before=$(s6_wait_for_committed_epoch "$state_b" "" "S6 B pre-restart install.state")
+  read -r rev_a_before epoch_a_before seq_a_before <<<"$meta_a_before"
+  read -r rev_b_before epoch_b_before seq_b_before <<<"$meta_b_before"
+  [[ "$epoch_a_before" == "$epoch_b_before" ]] || \
+    lab_die "S6 pre-restart history_epoch mismatch between A ($epoch_a_before) and B ($epoch_b_before)"
+
+  {
+    echo "pre_a_rev=$rev_a_before pre_a_epoch=$epoch_a_before pre_a_seq=$seq_a_before"
+    echo "pre_b_rev=$rev_b_before pre_b_epoch=$epoch_b_before pre_b_seq=$seq_b_before"
+  } > "$OUTPUT_DIR/s6-state-before.txt"
+
+  a_log_lines=$(awk 'END{print NR}' "$OUTPUT_DIR/zedhubd-a.log")
+  b_log_lines=$(awk 'END{print NR}' "$OUTPUT_DIR/zedhubd-b.log")
+  ready_before=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
+
+  rm -f -- "$ping_stop" "$ping_log"
+  : > "$ping_log"
+  s6_set_ping_phase "$ping_phase" "pre_restart"
+  s6_ping_worker "$ping_stop" "$ping_phase" "$ping_log" &
+  s6_ping_pid=$!
+  OWNED_PIDS+=("$s6_ping_pid")
+
+  s6_wait_for_phase_probes "$ping_log" "pre_restart" 3 75 "S6 pre_restart ping"
+
+  # Stop controller: established WireGuard tunnels must remain open on the last netmap (AC-07, ADR-045).
+  s6_set_ping_phase "$ping_phase" "controller_down"
+  stop_controller
+
+  s6_wait_for_status_needles "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s6-offline-status-a.json" 75 \
+    "S6 A offline-lease" '"state":"offline-lease"' '"controllerConnected":false' '"gateOpen":true' "\"nodeID\":\"$NODE_B_ID\""
+  s6_wait_for_status_needles "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s6-offline-status-b.json" 75 \
+    "S6 B offline-lease" '"state":"offline-lease"' '"controllerConnected":false' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
+  s6_wait_for_status_needles "$MEMBER_C_NS" "$SOCK_C" "$OUTPUT_DIR/s6-offline-status-c.json" 75 \
+    "S6 C offline-lease" '"controllerConnected":false' '"peers":[]'
+
+  s6_wait_for_phase_probes "$ping_log" "controller_down" 3 75 "S6 controller_down ping"
+
+  # Restart controller: agents reconnect under ADR-046 full-jitter backoff (<= 60s),
+  # authenticate with fresh P1-07 challenges, and reconcile a fresh NetmapSnapshot
+  # carrying a new history_epoch (ADR-030).
+  s6_set_ping_phase "$ping_phase" "reconnecting"
+  start_controller
+  ready_after=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
+  (( ready_after > ready_before )) || lab_die "S6 controller restart did not log a new ready line"
+
+  # Allow up to 90s for ADR-046 1s-60s full-jitter backoff + 15s handshake + apply.
+  s6_wait_for_status_needles "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s6-reconnect-status-a.json" 450 \
+    "S6 A reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_B_ID\""
+  s6_wait_for_status_needles "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s6-reconnect-status-b.json" 450 \
+    "S6 B reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
+  s6_wait_for_status_needles "$MEMBER_C_NS" "$SOCK_C" "$OUTPUT_DIR/s6-reconnect-status-c.json" 450 \
+    "S6 C reconnect" '"state":"connected"' '"controllerConnected":true' '"peers":[]'
+
+  meta_a_after=$(s6_wait_for_committed_epoch "$state_a" "$epoch_a_before" "S6 A post-restart install.state")
+  meta_b_after=$(s6_wait_for_committed_epoch "$state_b" "$epoch_b_before" "S6 B post-restart install.state")
+  read -r rev_a_after epoch_a_after seq_a_after <<<"$meta_a_after"
+  read -r rev_b_after epoch_b_after seq_b_after <<<"$meta_b_after"
+
+  {
+    echo "post_a_rev=$rev_a_after post_a_epoch=$epoch_a_after post_a_seq=$seq_a_after"
+    echo "post_b_rev=$rev_b_after post_b_epoch=$epoch_b_after post_b_seq=$seq_b_after"
+  } > "$OUTPUT_DIR/s6-state-after.txt"
+
+  [[ "$epoch_a_after" != "$epoch_a_before" ]] || \
+    lab_die "S6 Node A history_epoch did not change across controller restart ($epoch_a_before)"
+  [[ "$epoch_b_after" != "$epoch_b_before" ]] || \
+    lab_die "S6 Node B history_epoch did not change across controller restart ($epoch_b_before)"
+  [[ "$epoch_a_after" == "$epoch_b_after" ]] || \
+    lab_die "S6 post-restart history_epoch mismatch between A ($epoch_a_after) and B ($epoch_b_after)"
+  [[ "$seq_a_after" == "0000000000000001" && "$seq_b_after" == "0000000000000001" ]] || \
+    lab_die "S6 fresh snapshot after controller restart did not reset seq to 1 (A=$seq_a_after B=$seq_b_after)"
+  [[ "$rev_a_after" == "$rev_a_before" && "$rev_b_after" == "$rev_b_before" ]] || \
+    lab_die "S6 policy_revision changed unexpectedly across restart (A: $rev_a_before->$rev_a_after B: $rev_b_before->$rev_b_after)"
+
+  s6_set_ping_phase "$ping_phase" "post_restart"
+  s6_wait_for_phase_probes "$ping_log" "post_restart" 4 75 "S6 post_restart ping"
+  s6_stop_ping_worker s6_ping_pid "$ping_stop"
+
+  pre_total=$(awk '$2=="phase=pre_restart" {c++} END {print c+0}' "$ping_log")
+  pre_ok=$(awk '$2=="phase=pre_restart" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  down_total=$(awk '$2=="phase=controller_down" {c++} END {print c+0}' "$ping_log")
+  down_ok=$(awk '$2=="phase=controller_down" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  reconn_total=$(awk '$2=="phase=reconnecting" {c++} END {print c+0}' "$ping_log")
+  reconn_ok=$(awk '$2=="phase=reconnecting" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  reconn_lost=$((reconn_total - reconn_ok))
+  post_total=$(awk '$2=="phase=post_restart" {c++} END {print c+0}' "$ping_log")
+  post_ok=$(awk '$2=="phase=post_restart" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+
+  {
+    echo "# Observed S6 continuous ping measurements (not performance SLAs per Hard rule 14 / PG-05)"
+    echo "pre_restart_total=$pre_total pre_restart_ok=$pre_ok"
+    echo "controller_down_total=$down_total controller_down_ok=$down_ok"
+    echo "reconnecting_total=$reconn_total reconnecting_ok=$reconn_ok reconnecting_lost=$reconn_lost"
+    echo "post_restart_total=$post_total post_restart_ok=$post_ok"
+  } > "$OUTPUT_DIR/s6-ping-summary.txt"
+
+  (( pre_total >= 3 && pre_ok == pre_total )) || \
+    lab_die "S6 pre_restart ping loss observed ($pre_ok/$pre_total)"
+  (( down_total >= 3 && down_ok == down_total )) || \
+    lab_die "S6 controller_down ping loss observed during offline lease ($down_ok/$down_total, AC-07)"
+  # During reconnect, both A and B execute a 5-step ADR-029 deny barrier that
+  # briefly closes gate_open and flushes live4/live6; at most 4 in-flight 1-probe
+  # cycles across the two barriers may be lost, while post_restart must recover to 0 loss.
+  (( reconn_lost <= 4 )) || \
+    lab_die "S6 reconnecting ping lost $reconn_lost probes (exceeded 4-probe barrier transition budget)"
+  (( post_total >= 4 && post_ok == post_total )) || \
+    lab_die "S6 post_restart ping loss observed ($post_ok/$post_total)"
+
+  # Verify direct IPv4 and IPv6 traffic, minimal visibility, and narrow routes after reconcile.
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 4 "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s6-post-ping-v4.log"
+  grep -Fq '4 probes transmitted, 4 replies matched' "$OUTPUT_DIR/s6-post-ping-v4.log" || \
+    lab_die "S6 post-restart IPv4 ping A->B did not match 4/4 replies"
+  grep -Fq 'via direct WireGuard' "$OUTPUT_DIR/s6-post-ping-v4.log" || \
+    lab_die "S6 post-restart IPv4 ping A->B did not report direct WireGuard"
+
+  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv6 --count 4 "$NODE_B_ID" \
+    > "$OUTPUT_DIR/s6-post-ping-v6.log"
+  grep -Fq '4 probes transmitted, 4 replies matched' "$OUTPUT_DIR/s6-post-ping-v6.log" || \
+    lab_die "S6 post-restart IPv6 ping A->B did not match 4/4 replies"
+
+  # AC-07: controller restart must not widen permissions or leak Node C.
+  set +e
+  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_B" --ipv4 --count 1 "$NODE_A_ID" \
+    > "$OUTPUT_DIR/s6-post-reverse-ping-b-to-a.log" 2>&1
+  rc=$?
+  set -e
+  [[ $rc -eq 6 ]] || lab_die "S6 reverse ping B->A unexpectedly succeeded or failed with $rc (want 6, AC-07)"
+  ! grep -Fq "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-a.json" || lab_die "S6 A leaked Node C after restart (AB-12)"
+  ! grep -Fq "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-b.json" || lab_die "S6 B leaked Node C after restart (AB-12)"
+
+  lab_ns_exec "$MEMBER_A_NS" ip route show dev zhlab-wga > "$OUTPUT_DIR/s6-post-routes-a.txt"
+  lab_ns_exec "$MEMBER_A_NS" ip -6 route show dev zhlab-wga >> "$OUTPUT_DIR/s6-post-routes-a.txt"
+  awk '!/^fe80::\/64 / && ($1 == "default" || $1 ~ /\//) {bad=1} END {exit bad}' "$OUTPUT_DIR/s6-post-routes-a.txt" || \
+    lab_die "S6 Node A installed wide route after restart (Hard rule 6)"
+  lab_ns_exec "$MEMBER_A_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s6-post-nft-a.txt"
+
+  lab_ns_exec "$REACHABLE_B_NS" ip route show dev zhlab-wgb > "$OUTPUT_DIR/s6-post-routes-b.txt"
+  lab_ns_exec "$REACHABLE_B_NS" ip -6 route show dev zhlab-wgb >> "$OUTPUT_DIR/s6-post-routes-b.txt"
+  awk '!/^fe80::\/64 / && ($1 == "default" || $1 ~ /\//) {bad=1} END {exit bad}' "$OUTPUT_DIR/s6-post-routes-b.txt" || \
+    lab_die "S6 Node B installed wide route after restart (Hard rule 6)"
+  lab_ns_exec "$REACHABLE_B_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s6-post-nft-b.txt"
+
+  probe_controller_surfaces "$MEMBER_A_NS" "s6-member-a"
+  probe_controller_surfaces "$REACHABLE_B_NS" "s6-reachable-b"
+
+  s6_assert_log_slice "$OUTPUT_DIR/zedhubd-a.log" "$a_log_lines" "a"
+  s6_assert_log_slice "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" "b"
+
+  echo "overlay_s6_controller_restart=passed" >> "$OUTPUT_DIR/result.txt"
+}

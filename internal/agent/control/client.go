@@ -82,6 +82,9 @@ type ClientConfig struct {
 	Authenticator     Authenticator
 	NetmapHandler     NetmapHandler
 	StateObserver     func(ClientStatus)
+	// AttemptObserver receives the already sanitized error that ended a connect
+	// attempt, for operator diagnostics. It never sees credentials (AB-21).
+	AttemptObserver func(error)
 	// WaitBackoff optionally overrides the backoff timer wait in Run for tests.
 	// When nil, Run sleeps using time.NewTimer(d) and cancels immediately on ctx.Done().
 	WaitBackoff func(ctx context.Context, d time.Duration) error
@@ -260,6 +263,9 @@ func (c *Client) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			c.setStatus(ClientStatus{State: StateStopped})
 			return ctx.Err()
+		}
+		if err != nil && c.cfg.AttemptObserver != nil {
+			c.cfg.AttemptObserver(err)
 		}
 		if err == nil || healthy {
 			// P1-06 spec §05: reset backoff attempt counter after healthy stream establishment.

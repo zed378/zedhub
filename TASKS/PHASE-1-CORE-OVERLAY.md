@@ -291,13 +291,33 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 **Abuse cases tested** — AB-01, AB-02, AB-03, AB-04, AB-05, AB-20, AB-21; preserve earlier AB-10/AB-11/AB-12/AB-15 regressions without claiming the later phase gates are complete.
 
+### P1-15 — `zedhub up --controller <domain>`
+
+| | |
+|---|---|
+| **Status** | TODO |
+| **Size** | S (estimate) |
+| **Depends on** | P1-05, P1-12 |
+| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Enrollment](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-021, ADR-107, ADR-113 |
+| **Waits on** | — (PG-40 resolved, ADR-113) |
+| **Specification required** | Yes — touches enrollment (amend P1-05 and P1-12) |
+| **Surface** | cli, agent |
+
+**Goal** — let an operator join a peer with `zedhub up --controller <domain>` (ADR-113).
+
+**Steps** — accept a bare domain or `https` URL and normalize it; carry it in the local socket `up` payload (already has the controller field); use it as the controller address at first enrollment and bind it in the pending and identity records; refuse a different address after enrollment; keep `controllerID` and `caFile` in the configuration; store the address in `enrollment-pending.json` and `identity.json`; refuse a flag that differs from a configured `controllerURL`; update the specifications and documents.
+
+**Definition of Done** — domain and URL forms parse identically; invalid forms are refused without echoing input; the pre-auth key is never sent to an address other than the bound one; the global DoD is met. Not done before the overlay lab shows it against the real controller.
+
+**Abuse cases tested** — AB-01 and AB-21 (wrong controller, key redirect, output redaction); AB-20 for the socket path.
+
 ### P1-14 — Core overlay exit review
 
 | | |
 |---|---|
 | **Status** | TODO |
 | **Size** | S (estimate) |
-| **Depends on** | P1-13 |
+| **Depends on** | P1-13, P1-15 |
 | **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md), [P1-13 evidence specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
 | **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16, SG-17 |
 | **Specification required** | No — evidence review |

@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -44,10 +45,24 @@ type hostDataplane interface {
 }
 
 func platformRun(ctx context.Context, opts Options) error {
+	events := NewEventLogger(opts.Stderr)
+	opts.Stderr = events
 	return run(ctx, opts, dependencies{
-		load:    config.Load,
-		acquire: func(dir string) (ownership, error) { return agentlock.Acquire(dir) },
-		compose: compose,
+		load: func(path string) (*config.Config, error) {
+			cfg, err := config.Load(path)
+			events.Startup("config", err)
+			return cfg, err
+		},
+		acquire: func(dir string) (ownership, error) {
+			lock, err := agentlock.Acquire(dir)
+			events.Startup("ownership", err)
+			return lock, err
+		},
+		compose: func(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
+			p, err := compose(ctx, cfg, opts)
+			events.Startup("composition", err)
+			return p, err
+		},
 	})
 }
 
@@ -58,14 +73,17 @@ type linuxProcess struct {
 	slot       *sessionSlot
 	dataplane  hostDataplane
 	runFailed  bool
+	events     *EventLogger
 }
 
 func (p *linuxProcess) Run(ctx context.Context) error {
 	err := p.supervisor.Run(ctx)
+	p.events.Startup("supervisor", err)
 	p.runFailed = errors.Is(err, daemon.ErrSupervisorShutdown)
 	return err
 }
-func (p *linuxProcess) Close(ctx context.Context) error {
+func (p *linuxProcess) Close(ctx context.Context) (result error) {
+	defer func() { p.events.Startup("shutdown", result) }()
 	if p.runFailed {
 		return ErrShutdown
 	}
@@ -92,7 +110,8 @@ func (p *linuxProcess) Close(ctx context.Context) error {
 // compose runs only while agent.lock is held. For an enrolled node closed
 // recovery precedes Listen; enrollment creates no host attachment (ADR-108).
 func compose(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
-	p := &linuxProcess{}
+	events := NewEventLogger(opts.Stderr)
+	p := &linuxProcess{events: events}
 	ids, err := identity.OpenFileStore(cfg.StateDir)
 	if err != nil {
 		return p, ErrStartup
@@ -109,6 +128,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
+	events.Startup("identity", nil)
 	roots, err := cfg.RootCAs()
 	if err != nil {
 		return p, ErrStartup
@@ -134,7 +154,8 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	p.dataplane = dp
-	slot := &sessionSlot{}
+	events.Startup("dataplane", nil)
+	slot := &sessionSlot{events: events}
 	p.slot = slot
 	var managed *agentruntime.Managed
 	bind := func(ctx context.Context) error {
@@ -148,7 +169,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 			}
 			return nil
 		}
-		s, err := newSession(ctx, cfg, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: cfg.ControllerURL, RootCAs: roots, Proxy: proxy})
+		s, err := newSession(ctx, cfg, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: cfg.ControllerURL, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events)}, events)
 		if err != nil {
 			return err
 		}
@@ -165,8 +186,12 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		s := slot.get()
 		s.tornDown = false
 		if err := s.installer.Start(ctx, keyIdentity.PublicKeys().Machine); err != nil {
+			events.Startup("recovery", err)
+			events.Gate(s.installer.Status(), "recovery")
 			return p, ErrStartup
 		}
+		events.Startup("recovery", nil)
+		events.Gate(s.installer.Status(), "recovery")
 		if err := s.receiver.SeedRevisionFloor(s.installer.Status().RevisionFloor); err != nil {
 			return p, ErrStartup
 		}
@@ -176,7 +201,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	managed, err = agentruntime.NewManaged(context.WithoutCancel(ctx), r, prepareAndBind{preparer: preparer, bind: bind})
+	managed, err = agentruntime.NewManaged(context.WithoutCancel(ctx), r, prepareAndBind{preparer: preparer, bind: bind, events: events})
 	if err != nil {
 		return p, ErrStartup
 	}
@@ -229,14 +254,18 @@ func checkExistingKeyCustody(dir string) error {
 type prepareAndBind struct {
 	preparer agentruntime.UpPreparer
 	bind     func(context.Context) error
+	events   *EventLogger
 }
 
 func (p prepareAndBind) PrepareUp(ctx context.Context, url, network string, key []byte) error {
 	defer clear(key)
 	if err := p.preparer.PrepareUp(ctx, url, network, key); err != nil {
+		p.events.Enrollment(err)
 		return err
 	}
-	return p.bind(ctx)
+	err := p.bind(ctx)
+	p.events.Enrollment(err)
+	return err
 }
 
 type machineKeys struct{ identity *keys.Identity }
@@ -260,6 +289,7 @@ type session struct {
 type sessionSlot struct {
 	mu      sync.RWMutex
 	current *session
+	events  *EventLogger
 }
 
 func (s *sessionSlot) get() *session  { s.mu.RLock(); defer s.mu.RUnlock(); return s.current }
@@ -270,7 +300,7 @@ func (s *sessionSlot) cancelProbes() {
 	}
 }
 
-func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, transport control.ClientConfig) (*session, error) {
+func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, transport control.ClientConfig, events *EventLogger) (*session, error) {
 	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node}
 	private, err := key.WireGuardPrivateKey()
 	if err != nil {
@@ -284,7 +314,8 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	if err != nil {
 		return nil, ErrStartup
 	}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local}, OnLeaseExpired: views.Detach})
+	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local}, status: installer.Status, events: events}
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: applier, OnLeaseExpired: views.Detach})
 	if err != nil {
 		return nil, ErrStartup
 	}
@@ -314,8 +345,10 @@ func (s installerSlot) Start(ctx context.Context, key [32]byte) error {
 		return nil
 	}
 	if err := v.installer.Start(ctx, key); err != nil {
+		s.events.Gate(v.installer.Status(), "startup")
 		return err
 	}
+	s.events.Gate(v.installer.Status(), "startup")
 	// U163 also consumes this seam; bootstrap must never start a control worker
 	// before the receiver enforces the protected floor (ADR-089, AB-13).
 	return v.receiver.SeedRevisionFloor(v.installer.Status().RevisionFloor)
@@ -326,6 +359,12 @@ func (s installerSlot) CheckLease(ctx context.Context) (bool, error) {
 		return false, ErrStartup
 	}
 	ok, err := v.installer.CheckLease(ctx)
+	if err != nil {
+		s.events.Apply(err)
+		s.events.Gate(v.installer.Status(), "lease_check_failed")
+	} else if !ok {
+		s.events.Gate(v.installer.Status(), "lease_expired")
+	}
 	if !ok || err != nil {
 		v.views.Detach()
 	}
@@ -341,8 +380,11 @@ func (s installerSlot) Down(ctx context.Context) error {
 		return nil
 	}
 	if err := v.installer.Down(ctx); err != nil {
+		s.events.Apply(err)
+		s.events.Gate(v.installer.Status(), "down")
 		return err
 	}
+	s.events.Gate(v.installer.Status(), "down")
 	v.tornDown = true
 	return nil
 }
@@ -410,4 +452,16 @@ func (s netmapSlot) DetachContext(ctx context.Context) error {
 	}
 	v.views.Detach()
 	return v.receiver.DetachContext(ctx)
+}
+
+// attemptLogger reports why a control connect attempt ended. The control client
+// sanitizes the error text already (AB-21); emit only a category here so local
+// dependency text and peer addresses cannot leak. Nil disables the report.
+func attemptLogger(w io.Writer) func(error) {
+	if w == nil {
+		return nil
+	}
+	return func(err error) {
+		_, _ = fmt.Fprintf(w, "zedhubd: control attempt ended: %s\n", eventErrorClass(err))
+	}
 }

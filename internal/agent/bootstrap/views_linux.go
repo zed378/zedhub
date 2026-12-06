@@ -64,8 +64,13 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 	if s == nil || controlproto.ValidateStrictP1Snapshot(s, local.NetworkID, local.NodeID) != nil {
 		return admission.View{}, nil, time.Time{}, ErrStartup
 	}
-	v := admission.View{NetworkID: local.NetworkID, RecipientNodeID: local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, LeaseIssuedUnixS: c.LeaseIssuedUnixS, LeaseExpiresUnixS: c.LeaseExpiresUnixS, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
-	if !c.IsSnapshot {
+	v := admission.View{NetworkID: local.NetworkID, RecipientNodeID: local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
+	if c.IsSnapshot {
+		v.LeaseIssuedUnixS = c.LeaseIssuedUnixS
+		v.LeaseExpiresUnixS = c.LeaseExpiresUnixS
+	} else {
+		// ADR-045/051: retained snapshot lease metadata is for projections;
+		// admission requires a delta to carry no lease timestamps (P1-10).
 		if c.Seq == 0 {
 			return v, nil, time.Time{}, ErrStartup
 		}

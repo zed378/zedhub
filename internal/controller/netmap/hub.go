@@ -62,6 +62,7 @@ type Hub struct {
 
 	epochMu      sync.Mutex
 	historyEpoch uint64
+	epochUsed    bool
 
 	subsMu sync.Mutex
 	subs   map[store.ID]*subscriberState
@@ -268,13 +269,11 @@ func (h *Hub) StreamNetmap(
 	subCtx, cancelSub := context.WithCancel(ctx)
 	defer cancelSub()
 
-	epoch := h.currentEpoch()
 	sub := &subscriberState{
-		networkID:    netID,
-		nodeID:       nodeID,
-		sender:       sender,
-		cancel:       cancelSub,
-		historyEpoch: epoch,
+		networkID: netID,
+		nodeID:    nodeID,
+		sender:    sender,
+		cancel:    cancelSub,
 	}
 
 	// Hold the per-view sequencer lock across registration, snapshot read, and catch-up
@@ -286,6 +285,16 @@ func (h *Hub) StreamNetmap(
 		sub.mu.Unlock()
 		return status.Error(codes.Unavailable, "netmap outbox unavailable")
 	}
+	// ADR-030/067: a new authenticated subscription compiles a fresh snapshot,
+	// never an exact replay. Allocate its history under registration ordering so
+	// seq=1 cannot reuse a prior envelope identity, even after an apply failure.
+	epoch, err := h.claimEpoch()
+	if err != nil {
+		h.subsMu.Unlock()
+		sub.mu.Unlock()
+		return err
+	}
+	sub.historyEpoch = epoch
 	prev := h.subs[nodeID]
 	h.subs[nodeID] = sub
 	h.subsMu.Unlock()
@@ -511,13 +520,29 @@ func (h *Hub) currentEpoch() uint64 {
 	return h.historyEpoch
 }
 
+func (h *Hub) claimEpoch() (uint64, error) {
+	h.epochMu.Lock()
+	defer h.epochMu.Unlock()
+	if h.epochUsed {
+		if h.historyEpoch == math.MaxUint64 {
+			// ADR-030, AB-10: exhaustion must never recycle an older history.
+			return 0, status.Error(codes.ResourceExhausted, "netmap history exhausted")
+		}
+		h.historyEpoch++
+	}
+	h.epochUsed = true
+	return h.historyEpoch, nil
+}
+
 func (h *Hub) rotateEpoch(oldEpoch uint64) {
 	h.epochMu.Lock()
 	defer h.epochMu.Unlock()
 	if h.historyEpoch == oldEpoch {
-		h.historyEpoch++
-		if h.historyEpoch == 0 {
-			h.historyEpoch = 1
+		if h.historyEpoch < math.MaxUint64 {
+			h.historyEpoch++
+			h.epochUsed = false
+		} else {
+			h.epochUsed = true
 		}
 	}
 }

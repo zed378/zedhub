@@ -55,7 +55,7 @@ When `P1-11` (`SG-06`) and `P1-12` are complete, the observable outcomes will be
 
 ### Primary, denied, and interrupted flows
 
-1. **`zedhub up [--controller <url>] [--network <uuid>] [--preauth-key-file <path> | --preauth-key-stdin]`:**
+1. **`zedhub up [--controller <domain|https-url>] [--network <uuid>] [--preauth-key-file <path> | --preauth-key-stdin]`:**
    - Validates flags locally: `--network` when provided must be a canonical lowercase hyphenated RFC 9562 UUID (`ADR-062`, `ADR-107`, exit `2` otherwise); `--preauth-key-file` and `--preauth-key-stdin` are mutually exclusive; any legacy/unknown raw `--preauth-key` flag is rejected with exit code `2` and guidance to use `--preauth-key-file` or `--preauth-key-stdin`.
    - If `--preauth-key-file` is provided: validates the path is not a directory, opens via `O_NOFOLLOW` + `O_NONBLOCK`, confirms regular file with `mode & 0o077 == 0` (`0600`/`0400`, failing closed with exit `2` otherwise), reads bounded `<= 4096` bytes (`initial value`), trims trailing `\r\n`, and validates `zhpa_` form (`ADR-072`).
    - Connects to `/run/zedhub/agent.sock` (or `--socket` override) within connect/request timeout (`--timeout`, default **`60 s`** `initial value` for `up` per `ADR-110`).

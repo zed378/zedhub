@@ -11,7 +11,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
 |---|---|---|---|---|---|---|---|---|
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
-| **P1 Core overlay (active)** | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 14 | 2 | 12 | 0 | 0 | — | P1-14 |
+| **P1 Core overlay (active)** | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 15 | 3 | 12 | 0 | 0 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
@@ -52,7 +52,8 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06, PG-38, PG-39 | WIP |
 | P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-39 | WIP |
 | P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | open items of P1-01 to P1-12 (see card) | TODO |
-| P1-14 | Core overlay exit review | S | P1-13 | P1-13 evidence | TODO |
+| P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | ADR-113 | TODO |
+| P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence | TODO |
 
 ## P2 — NAT traversal and relay
 

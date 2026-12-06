@@ -33,8 +33,13 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 		return ErrBinding
 	}
 	self := s.GetSelf()
-	v := admission.View{NetworkID: a.local.NetworkID, RecipientNodeID: a.local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, LeaseIssuedUnixS: c.LeaseIssuedUnixS, LeaseExpiresUnixS: c.LeaseExpiresUnixS, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
-	if !c.IsSnapshot {
+	v := admission.View{NetworkID: a.local.NetworkID, RecipientNodeID: a.local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
+	if c.IsSnapshot {
+		v.LeaseIssuedUnixS = c.LeaseIssuedUnixS
+		v.LeaseExpiresUnixS = c.LeaseExpiresUnixS
+	} else {
+		// ADR-045/051: the receiver retains the snapshot lease, but delta
+		// admission must not treat that metadata as a lease refresh (P1-10).
 		if c.Seq == 0 {
 			return ErrBinding
 		}

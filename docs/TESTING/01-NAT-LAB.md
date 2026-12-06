@@ -169,3 +169,34 @@ Never flush the host ruleset, reuse production keys or log test secrets.
 Missing privileges produce an explicit skipped result, not a pass. Real-
 network field evidence complements this reproducible lab and must state its
 unmodelled conditions.
+
+## Phase 1 overlay lab (`test/lab/overlay/`)
+
+**Status as of Round 29:** Partial P1-13 overlay harness under active development; **no post-fix end-to-end `S1`–`S8` overlay pass has been recorded yet** (Hard rule 19). In Round 28, `negative-test.sh` (5 checks) and `ZHLAB_PREFLIGHT_ONLY=1` passed on the lab VM (`MEMORY/records/2026-12-06-P1-round28-zedhubd-bootstrap.md`). On the first real overlay lab VM run feeding Round 29, `test/lab/overlay/run.sh` passed controller TLS 1.3 startup and `S1` enrollment of three nodes with `zedhubd`, then **failed in `S2`** after `admin grant create` with `handle netmap: admission: invalid view: delta must not carry lease timestamps`, `handle netmap: agent netmap: conflicting duplicate envelope`, and `receive challenge: ... ResourceExhausted` (leaving agents in `connecting` with gate closed and no peers). Round 29 fixes (`U166`, `U167`, `U170`, `U171`) and additional scenario scripts (`s5.sh` landed; `s4.sh` and `s6.sh` assigned to parallel units) are not yet verified by a Linux lab VM run.
+
+### Topology and shared-VM isolation
+
+`test/lab/overlay/run.sh` builds `zedhub-controller`, `zedhubd`, `zedhub`, and `test/lab/overlay/cmd/labtls` and configures `zhlab-<run_id>-*` namespaces with read-only before/after root IPv4/IPv6 route, link, and stateless `nftables` SHA-256 verification:
+
+- `zhlab-<run_id>-svc` (`198.18.10.1/24`, `198.18.11.1/24`, `198.18.12.1/24`): runs `zedhub-controller serve` on `198.18.10.1:443` (`--source-attribution direct-tcp`); no `zedhub-relay` or STUN is deployed in P1.
+- `zhlab-<run_id>-nat-a` (`10.77.10.1/24` <-> `198.18.10.2/24`) and `zhlab-<run_id>-member-a` (`10.77.10.2/24`): Node A (`zedhubd`, `zhlab-wga`, UDP `51820`) behind a port-restricted nftables SNAT router (no inbound DNAT/port forwarding).
+- `zhlab-<run_id>-reachable-b` (`198.18.11.2/24`): directly reachable Node B (`zedhubd`, `zhlab-wgb`, UDP `51820`).
+- `zhlab-<run_id>-nat-c` (`10.77.12.1/24` <-> `198.18.12.2/24`) and `zhlab-<run_id>-member-c` (`10.77.12.2/24`): ungranted Node C (`zedhubd`, `zhlab-wgc`) behind NAT.
+- `s5.sh` additionally creates `zhlab-<run_id>-member-e` (`198.18.13.2/24` <-> `svc` `198.18.13.1/24`, `zhlab-wge`) to test `ADR-031` address non-reuse after Node B removal.
+
+### What the overlay lab covers
+
+- **Preflight, negative, and interruption harnesses (`negative-test.sh`, `interrupt-test.sh`, `run.sh`):** missing `nft`/`ip`/`go` preflight failure, unknown flag and invalid `ZHLAB_INTERRUPT_AT` rejection, and `TERM` cleanup at `after-namespaces`, `after-nftables`, `after-topology`, and `during-overlay`.
+- **Controller TLS and admin boundary (`run.sh`):** TLS 1.3 `/healthz` (`200`), denied `/api/v1/networks` (`ADR-035`), TLS 1.2 downgrade rejection (`AB-10`), `admin bootstrap` + repeat refusal (`exit 4`), P1 `--require-approval` and `--tags` rejections (`exit 2`), and secret-free `admin preauth-key list`.
+- **`S1` enrollment and `zedhubd` process contract (`run.sh`):** CLI rejections for raw `--preauth-key`, world-readable key file, `netcheck`, and absent daemon (`AB-21`); `zedhubd --config --socket` exit codes (`2` usage, `1` missing config without socket creation, `1` duplicate `stateDir/agent.lock` per `ADR-111`, `0` clean `SIGTERM` + socket unlink); enrollment of A, B, and C with consumed single-use keys; `ADR-107`/`ADR-109` `down` / wrong-network refusal / re-`up` without pre-auth key on C; `admin node set-endpoint` on Node B.
+- **`S2` netmap delivery and minimal visibility (`run.sh`):** `admin grant create A -> B`, reciprocal A/B visibility, empty peer list on ungranted C (`AB-12`), `zhlab-wg*` interfaces, narrow host routes (Hard rule 6), and `inet zedhub_filter` table inspection.
+- **`S3` allowed direct ping (`run.sh`):** IPv4 (`--count 4`), IPv6 (`--count 4`), and JSON (`--count 2`) `zedhub ping` from A to B via direct WireGuard (`AC-06`).
+- **`S5` revocation (`s5.sh`, sourced by `run.sh` when present):** grant revocation (`A -> B`, plus partial `A -> B` with `B -> A` active and late `B -> A` Echo Reply drop when `python3` is available), `admin node disable` / `enable` / `remove` stream cut and reconnect refusal (`AB-02`/`AB-13`), terminal tombstone checks, and `ADR-031` IP non-reuse with Node E (`s5.sh` added in Round 29; not yet run on the lab VM).
+- **`S8` teardown (`run.sh`):** `zedhub down` preserving `zedhubd` and local socket (`ADR-109`) while removing WireGuard interfaces and `inet zedhub_filter`, preserving NAT fixture tables, clean `SIGTERM` shutdown within the `10 s` (`initial value`, `ADR-098`) budget, and output secret scan (`AB-21`).
+
+### What the overlay lab does NOT cover yet
+
+- **`S4` (denied traffic & raw packet injection):** unsolicited Echo Replies, ICMP errors, IP fragments, TCP/UDP, spoofed tunnel source IPs, and barrier/revision mismatch injection remain `pending` in `run.sh` until an `s4.sh` / packet-injection helper lands and executes on Linux (`run.sh` conditionally sources `s4.sh` if present).
+- **`S6` (controller restart during continuous ping):** continuous ping across controller restart, `history_epoch` transition observation, and reconnect backoff verification remain `pending` in `run.sh` until `s6.sh` lands and executes on Linux (`run.sh` conditionally sources `s6.sh` if present).
+- **`S7` (offline lease expiry & clock skew):** `24 h` offline lease, `not_after - 5 min` key expiry, and `> 5 min` backward wall-clock skew per `ADR-045` remain explicitly `pending` in `run.sh` (controlled monotonic/wall-clock hooks are not implemented).
+- **Other gaps & out-of-scope P1/P2 items:** `run.sh` exercises direct TCP TLS 1.3 (`--source-attribution direct-tcp`) and default `wireguard-go` only—it does not test Linux kernel WireGuard, Cloudflare Tunnel / mTLS origin `TCP 8443` (`ADR-049`, `SG-17`), HTTP `CONNECT` proxy (`ADR-050`), simulated post-commit `S1` enrollment timeout retry (`ADR-032`), visible peer names for `zedhub ping <name>` (`PG-39`, open; `run.sh` uses node IDs), or any Phase 2 relay/STUN/disco/25-pair NAT matrix/roaming behavior.

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
@@ -90,4 +91,71 @@ func FuzzViewAdapter(f *testing.F) {
 			t.Fatal("unbound view reached installation")
 		}
 	})
+}
+
+type deltaAdmissionBarrier struct {
+	local admission.LocalIdentity
+	views []admission.View
+}
+
+func (b *deltaAdmissionBarrier) Apply(_ context.Context, v admission.View, _ [32]byte) error {
+	if _, err := admission.ValidateView(v, b.local); err != nil {
+		return err
+	}
+	b.views = append(b.views, v)
+	return nil
+}
+
+func (*deltaAdmissionBarrier) CloseGateOnExpiry(context.Context) error { return nil }
+
+func TestAB13_DeltaAdmissionRetainsSnapshotLease(t *testing.T) {
+	const network = "11111111-1111-4111-8111-111111111111"
+	const node = "22222222-2222-4222-8222-222222222222"
+	now := time.Unix(1800000000, 0)
+	local := admission.LocalIdentity{NetworkID: network, NodeID: node, NodePublicKey: [32]byte{1}}
+	b := &deltaAdmissionBarrier{local: local}
+	r, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{
+		NetworkID: network, NodeID: node, SelfNodePubKey: local.NodePublicKey,
+		Applier: viewApplier{installer: b, local: local},
+		MonoNow: func() time.Time { return now }, WallNow: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := &controlv1.NetmapEnvelope{
+		ProtocolMajor: 1, NetworkId: network, RecipientNodeId: node,
+		HistoryEpoch: 1, Seq: 1, PolicyRevision: 1,
+		LeaseIssuedUnixS: now.Unix(), LeaseExpiresUnixS: now.Add(time.Hour).Unix(),
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{
+			Self: &controlv1.SelfNode{NodeId: node, NetworkId: network,
+				NodePublicKey:  append([]byte(nil), local.NodePublicKey[:]...),
+				LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+				Addresses:      []string{"100.64.0.1/32", "fd00::1/128"}, NodeKeyExpiresUnixS: now.Add(2 * time.Hour).Unix()},
+		}},
+	}
+	if err := r.HandleNetmap(t.Context(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * time.Minute)
+	delta := &controlv1.NetmapEnvelope{
+		ProtocolMajor: 1, NetworkId: network, RecipientNodeId: node,
+		HistoryEpoch: 1, Seq: 2, BaseSeq: 1, PolicyRevision: 2,
+		Payload: &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{}},
+	}
+	if err := r.HandleNetmap(t.Context(), delta); err != nil {
+		t.Fatalf("admit materialized delta: %v", err)
+	}
+	if len(b.views) != 2 || b.views[1].BaseSeq != 1 || b.views[1].IsSnapshot || b.views[1].LeaseIssuedUnixS != 0 || b.views[1].LeaseExpiresUnixS != 0 {
+		t.Fatal("delta admission retained snapshot-only lease metadata")
+	}
+	if b.views[0].LeaseIssuedUnixS != snapshot.GetLeaseIssuedUnixS() || b.views[0].LeaseExpiresUnixS != snapshot.GetLeaseExpiresUnixS() {
+		t.Fatal("snapshot admission lost its lease metadata")
+	}
+	if r.Status().LeaseExpiresUnixS != snapshot.GetLeaseExpiresUnixS() {
+		t.Fatal("delta replaced the snapshot lease")
+	}
+	now = time.Unix(snapshot.GetLeaseExpiresUnixS(), 0)
+	if r.CheckLease(t.Context()) {
+		t.Fatal("delta extended the snapshot lease")
+	}
 }

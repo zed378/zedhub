@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-06: First overlay lab run
+
+- The real `zedhubd` and controller enroll three nodes, deliver the netmap and pass an IPv4 and IPv6 WireGuard ping in the lab (S1 to S3). Three defects found by the run were fixed. S4 to S8 are not passing yet. ADR-113 and P1-15 recorded.
+
+Evidence: [round 29 record](records/2026-12-06-P1-round29-overlay-s1-s3.md).
+
 ## 2026-12-06: zedhubd process bootstrap
 
 - Added the agent lock, bootstrap composition, Linux host constructors, `zedhubd` flags and exit codes, a systemd unit and process-level abuse tests (ADR-111, ADR-112). Nothing has run end to end yet.

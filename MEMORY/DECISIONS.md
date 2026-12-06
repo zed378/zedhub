@@ -2046,3 +2046,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Returning success as soon as connecting starts.
 
 **Consequences**: The runtime needs a readiness signal and typed local errors.
+
+## ADR-111 — A lock file in the state directory owns the agent for the process lifetime
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-06 |
+| Status | Accepted |
+| Task | P1-10, P1-11 (PG-38) |
+| Decision maker | Product owner |
+
+**Context**: The only lifetime lock was taken when the local socket was bound, after recovery of stale data plane state, and released before overlay teardown finished. Two daemons with different sockets (ADR-104) could share state, interface or table names.
+
+**Decision**: The agent takes an exclusive `flock` on `agent.lock` in the state directory before any recovery or mutation and releases it last, after teardown and after the socket is closed. A second daemon on the same state directory fails closed without changing anything. The lock file is root-owned, mode 0600, and holds no data.
+
+**Alternatives considered**: Splitting the socket lock into acquire and release steps, and relying on one systemd unit.
+
+**Consequences**: Two agents on one host need different state directories as well as different sockets and interface names. A daemon that cannot take the lock reports a sanitized error and does not touch the interface or the filter.

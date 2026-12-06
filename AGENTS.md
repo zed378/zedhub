@@ -14,7 +14,7 @@ All engineering, design, and security work is already written in **`docs/`** (ma
 
 - Phase 0 foundation code exists (command skeletons, `internal/diag`, `internal/release`, `proto/`, the NAT lab under `test/lab`, harness-level abuse tests under `test/abuse`). There is no runtime overlay yet. Phase 0 exit was accepted on 2026-12-03 (ADR-063). The active phase is **Phase 1, Core overlay** ([`TASKS/PROGRESS.md`](TASKS/PROGRESS.md)); P1 specifications are in `MEMORY/specs/`. The project was renamed from Zerohub to Zedhub (ADR-041).
 - One ADR is still **Proposed**: ADR-019 (network lock). Do not treat it as accepted. Owner decisions of 2026-12-02 are ADR-021 to ADR-041 (see the decisions log for ADR-027 onward); the first set, ADR-021 to ADR-026, is: controller behind Cloudflare Tunnel with the relay on its own VPS, Apache-2.0, cosign keyless signing, no HA for 1.0, **no CI for now** (record local `make` evidence instead and never claim CI results), and the accepted RBAC table and REST conventions.
-- Owner questions Q-01 to Q-13 are answered (Q-12: GitHub Issues, ADR-065). Owner decisions now run to ADR-110. Plan gaps (PG-nn) and security gaps (SG-nn, including SG-17 on the Cloudflare TLS termination) are open in [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md). [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) shows which cards wait on which entry.
+- Owner questions Q-01 to Q-13 are answered (Q-12: GitHub Issues, ADR-065). Owner decisions now run to ADR-111. Plan gaps (PG-nn) and security gaps (SG-nn, including SG-17 on the Cloudflare TLS termination) are open in [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md). [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) shows which cards wait on which entry.
 
 ## Setup, build, and test commands
 

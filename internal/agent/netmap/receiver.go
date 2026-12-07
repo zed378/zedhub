@@ -430,7 +430,7 @@ func (r *Receiver) handleSnapshotLocked(
 		wallNow,
 		env.GetLeaseIssuedUnixS(),
 		env.GetLeaseExpiresUnixS(),
-		snap.GetSelf().GetNodeKeyExpiresUnixS(),
+		earliestKeyExpiry(snap),
 	)
 	if err != nil {
 		r.applier.OnIntegrityError(ctx, err)
@@ -531,7 +531,7 @@ func (r *Receiver) handleDeltaLocked(
 	// ADR-045 / ADR-051: a delta can never extend the snapshot lease or key expiry deadline.
 	candidateDeadline := r.monoDeadline
 	wallNow := r.wallNow().UTC().Unix()
-	keyRem := remainingKeyLease(candidate.GetSelf().GetNodeKeyExpiresUnixS(), wallNow)
+	keyRem := remainingKeyLease(earliestKeyExpiry(candidate), wallNow)
 	if keyRem <= 0 {
 		r.expireInstalledLocked()
 		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
@@ -637,6 +637,16 @@ func (r *Receiver) updateStatusLocked() {
 	r.statusMu.Lock()
 	r.status = st
 	r.statusMu.Unlock()
+}
+
+// ADR-045 / AB-13: one cutoff covers every key the barrier installs, so an
+// expired peer cannot leave duplicate suppression live after gate expiry.
+func earliestKeyExpiry(snap *controlv1.NetmapSnapshot) int64 {
+	expiry := snap.GetSelf().GetNodeKeyExpiresUnixS()
+	for _, peer := range snap.GetPeers() {
+		expiry = min(expiry, peer.GetNodeKeyExpiresUnixS())
+	}
+	return expiry
 }
 
 func computeMonotonicLease(

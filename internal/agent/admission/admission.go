@@ -98,6 +98,9 @@ type View struct {
 	IsSnapshot        bool
 	LeaseIssuedUnixS  int64
 	LeaseExpiresUnixS int64
+	// MonotonicDeadline carries process-local receipt authority (ADR-045).
+	// It is never serialized or restored as restart authority (ADR-057).
+	MonotonicDeadline time.Time
 	EnvelopeDigest    [32]byte
 	AuthDigest        [32]byte
 	Self              SelfConfig
@@ -166,11 +169,11 @@ func splitExactHostPrefixes(prefixes []netip.Prefix) (*netip.Addr, *netip.Addr, 
 	normalized := make([]netip.Prefix, 0, len(prefixes))
 	for _, pfx := range prefixes {
 		if !pfx.IsValid() || !pfx.IsSingleIP() {
-			return nil, nil, nil, fmt.Errorf("%w: %v", ErrWideAllowedIPs, pfx)
+			return nil, nil, nil, fmt.Errorf("%w: invalid host prefix", ErrWideAllowedIPs)
 		}
 		addr := pfx.Addr()
 		if addr.Is4In6() || addr.IsUnspecified() || addr.IsMulticast() {
-			return nil, nil, nil, fmt.Errorf("%w: disallowed address %v", ErrWideAllowedIPs, addr)
+			return nil, nil, nil, fmt.Errorf("%w: disallowed address", ErrWideAllowedIPs)
 		}
 		canon := netip.PrefixFrom(addr, addr.BitLen())
 		if addr.Is4() {
@@ -273,7 +276,7 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 
 		p4, p6, allowed, err := splitExactHostPrefixes(peer.AllowedIPs)
 		if err != nil {
-			return nil, fmt.Errorf("peer %s: %w", peer.NodeID, err)
+			return nil, fmt.Errorf("peer allowed_ips: %w", err)
 		}
 		if p4 != nil {
 			if _, overlap := seenAddrs[*p4]; overlap {
@@ -493,6 +496,11 @@ func cloneView(v View) View {
 func ComputeSnapshotDeadline(v *ValidatedView, receivedAtMono time.Time, wallNowUnix int64) (time.Time, bool) {
 	if v == nil || !v.View.IsSnapshot {
 		return time.Time{}, false
+	}
+	// ADR-045 / AB-13: conversion and barrier latency must consume the receipt
+	// lifetime, never create another deadline from a later clock sample.
+	if !v.View.MonotonicDeadline.IsZero() {
+		return v.View.MonotonicDeadline, true
 	}
 	leaseWindow := boundedRemaining(v.View.LeaseExpiresUnixS, v.View.LeaseIssuedUnixS)
 	wallLeaseRem := boundedRemaining(v.View.LeaseExpiresUnixS, wallNowUnix)

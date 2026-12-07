@@ -490,7 +490,8 @@ func (m *nftManager) runNFT(parentCtx context.Context, stdin io.Reader, args ...
 		return nil, "", fmt.Errorf("%w: nft output exceeded bounds", ErrReadbackMismatch)
 	}
 	if err != nil {
-		return nil, stderrBuf.String(), fmt.Errorf("%w: %w", ErrTransactionFailed, err)
+		// AB-21: process-start errors can contain the configured executable path.
+		return nil, stderrBuf.String(), ErrTransactionFailed
 	}
 	return stdoutBuf.Bytes(), stderrBuf.String(), nil
 }

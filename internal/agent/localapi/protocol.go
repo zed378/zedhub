@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/diag"
 )
 
 const (
@@ -37,6 +39,10 @@ type Request struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
+// AB-21: raw payloads may contain credentials; JSON encoding is transport only.
+func (Request) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (Request) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
+
 type RPCError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -56,6 +62,10 @@ type UpRequest struct {
 	PreauthKey     string `json:"preauth_key,omitempty"`
 	AbandonPending bool   `json:"abandon_pending,omitempty"`
 }
+
+// AB-21: decoded credentials and controller routes never belong in diagnostics.
+func (UpRequest) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (UpRequest) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
 type DownRequest struct{}
 type StatusRequest struct{}

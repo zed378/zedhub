@@ -40,9 +40,15 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, out, diag io.Writer) error {
+func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
+	// AB-21: flags, paths and TLS errors may reveal secrets or route hostnames.
+	defer func() {
+		if err != nil {
+			err = errors.New("TLS lab operation failed")
+		}
+	}()
 	fs := flag.NewFlagSet("labtls", flag.ContinueOnError)
-	fs.SetOutput(diag)
+	fs.SetOutput(io.Discard)
 	mode := fs.String("mode", "", "pepper, tls, probe, or probe-tls12-fail")
 	outPath := fs.String("out", "", "output file path for pepper")
 	certPath := fs.String("cert", "", "output TLS certificate PEM path")

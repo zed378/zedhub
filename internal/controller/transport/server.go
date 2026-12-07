@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -141,8 +143,33 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ConnState:         s.onConnState,
+		ErrorLog:          newHTTPErrorLog(),
 	}
 	return s, nil
+}
+
+// AB-21/ADR-125: net/http logs TLS errors and recovered panics outside the
+// controller event sink. Replace their raw text with one fixed category.
+func newHTTPErrorLog() *log.Logger {
+	handler := slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			if len(groups) == 0 && attr.Key == slog.TimeKey {
+				return slog.Time(slog.TimeKey, attr.Value.Time().UTC())
+			}
+			return attr
+		},
+	})
+	return log.New(httpDiagnosticWriter{logger: slog.New(handler)}, "", 0)
+}
+
+type httpDiagnosticWriter struct {
+	logger *slog.Logger
+}
+
+func (w httpDiagnosticWriter) Write(p []byte) (int, error) {
+	w.logger.Error("controller event", "component", "zedhub-controller",
+		"event", "transport_error", "outcome", "failure", "reason", "failure")
+	return len(p), nil
 }
 
 // Serve accepts TLS 1.3 HTTP/2 connections on ln until ctx is canceled or ln closes.

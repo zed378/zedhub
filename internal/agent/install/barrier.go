@@ -280,6 +280,11 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		}
 	} else {
 		deadlineMono = i.activeDeadlineMono
+		// ADR-045: a materialized delta may tighten the receiver cutoff, but
+		// cannot renew the snapshot lifetime retained by the barrier.
+		if !validated.View.MonotonicDeadline.IsZero() && validated.View.MonotonicDeadline.Before(deadlineMono) {
+			deadlineMono = validated.View.MonotonicDeadline
+		}
 		if i.activeEarliestKeyEx > 0 && i.activeEarliestKeyEx < earliestKeyExp {
 			earliestKeyExp = i.activeEarliestKeyEx
 		}

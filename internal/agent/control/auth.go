@@ -29,6 +29,15 @@ type MachineAuthenticatorConfig struct {
 	NodeID       string
 }
 
+// AB-21: configuration diagnostics have the same boundary as the authenticator.
+func (MachineAuthenticatorConfig) String() string   { return diag.Redacted }
+func (MachineAuthenticatorConfig) GoString() string { return diag.Redacted }
+func (MachineAuthenticatorConfig) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, diag.Redacted)
+}
+func (MachineAuthenticatorConfig) MarshalText() ([]byte, error) { return []byte(diag.Redacted), nil }
+func (MachineAuthenticatorConfig) LogValue() slog.Value         { return slog.StringValue(diag.Redacted) }
+
 // MachineAuthenticator implements Authenticator for existing active nodes (ADR-054).
 type MachineAuthenticator struct {
 	identity     *keys.Identity
@@ -124,6 +133,15 @@ type EnrollAuthenticatorConfig struct {
 	IncludeDiscoKey bool
 	OnEnrolled      func(*controlv1.SelfNode)
 }
+
+// AB-21: configuration diagnostics must not inspect credentials or retry IDs.
+func (EnrollAuthenticatorConfig) String() string   { return diag.Redacted }
+func (EnrollAuthenticatorConfig) GoString() string { return diag.Redacted }
+func (EnrollAuthenticatorConfig) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, diag.Redacted)
+}
+func (EnrollAuthenticatorConfig) MarshalText() ([]byte, error) { return []byte(diag.Redacted), nil }
+func (EnrollAuthenticatorConfig) LogValue() slog.Value         { return slog.StringValue(diag.Redacted) }
 
 // EnrollAuthenticator implements Authenticator for ENROLL and ADR-032 retries.
 type EnrollAuthenticator struct {

@@ -40,6 +40,9 @@ func (EnrollmentConfig) GoString() string { return diag.Redacted }
 // Format covers every fmt verb, including invalid verbs (AB-21).
 func (EnrollmentConfig) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
 
+// MarshalText prevents serialization from exposing origins and retry IDs (AB-21).
+func (EnrollmentConfig) MarshalText() ([]byte, error) { return []byte(diag.Redacted), nil }
+
 // LogValue prevents structured telemetry from inspecting credentials (AB-21).
 func (EnrollmentConfig) LogValue() slog.Value { return slog.StringValue(diag.Redacted) }
 

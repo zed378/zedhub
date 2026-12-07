@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controlproto"
 )
 
 func (s *Store) CreateEchoGrant(ctx context.Context, params store.CreateEchoGrantParams) (*store.EchoGrant, error) {
@@ -251,14 +252,18 @@ func (s *Store) ReadNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			   ON in_g.network_id = n.network_id AND in_g.source_node_id = n.node_id AND in_g.dest_node_id = ?
 			 WHERE n.network_id = ? AND n.node_id <> ? AND n.state = 'active'
 			   AND (out_g.grant_id IS NOT NULL OR in_g.grant_id IS NOT NULL)
-			 ORDER BY n.created_at ASC, n.node_id ASC`,
-			recipientNodeID[:], recipientNodeID[:], networkID[:], recipientNodeID[:],
+			 ORDER BY n.created_at ASC, n.node_id ASC
+			 LIMIT ?`,
+			recipientNodeID[:], recipientNodeID[:], networkID[:], recipientNodeID[:], controlproto.MaxPeersPerView+1,
 		)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 
+		// ADR-046/AB-04: the SQL LIMIT of bound+1 hands the hub one row more than a
+		// valid view may carry, so it rejects an oversized view (FailedPrecondition)
+		// without materializing an unbounded slice or silently truncating policy.
 		var peers []store.PeerSnapshot
 		for rows.Next() {
 			var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B, inGrantIDB []byte

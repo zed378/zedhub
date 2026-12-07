@@ -76,7 +76,7 @@ func TestAB13_BootstrapProjectionKeepsEarlierKeyCutoff(t *testing.T) {
 	now := time.Now()
 	key, peerKey := make([]byte, 32), make([]byte, 32)
 	key[0], peerKey[0] = 1, 2
-	c := agentnetmap.CandidateView{HistoryEpoch: 1, Seq: 2, PolicyRevision: 3, LeaseIssuedUnixS: now.Unix(), LeaseExpiresUnixS: now.Add(time.Hour).Unix(), MonotonicDeadline: now.Add(time.Hour), EffectiveView: &controlv1.NetmapSnapshot{
+	c := agentnetmap.CandidateView{HistoryEpoch: 1, Seq: 2, PolicyRevision: 3, LeaseIssuedUnixS: now.Unix(), LeaseExpiresUnixS: now.Add(time.Hour).Unix(), MonotonicDeadline: now.Add(5 * time.Minute), EffectiveView: &controlv1.NetmapSnapshot{
 		Self:  &controlv1.SelfNode{NodeId: node, NetworkId: network, NodePublicKey: key, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE, Addresses: []string{"100.64.0.1/32", "fd00::1/128"}, NodeKeyExpiresUnixS: now.Add(30 * time.Minute).Unix()},
 		Peers: []*controlv1.PeerView{{NodeId: peer, NodePublicKey: peerKey, AllowedIps: []string{"100.64.0.2/32", "fd00::2/128"}, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE, NodeKeyExpiresUnixS: now.Add(10 * time.Minute).Unix()}},
 	}}
@@ -93,8 +93,8 @@ func TestAB13_BootstrapProjectionKeepsEarlierKeyCutoff(t *testing.T) {
 	if v.BaseSeq != 1 || len(peers) != 1 || peers[0].MayInitiateEcho || peers[0].Addresses[0].String() != "100.64.0.2" {
 		t.Fatal("projection widened or altered the installed peer")
 	}
-	if deadline.After(now.Add(5*time.Minute)) || deadline.Before(now.Add(5*time.Minute-2*time.Second)) {
-		t.Fatal("projection omitted the earlier key cutoff")
+	if !deadline.Equal(c.MonotonicDeadline) || !v.MonotonicDeadline.Equal(deadline) {
+		t.Fatal("projection and admission did not preserve the receipt cutoff")
 	}
 }
 

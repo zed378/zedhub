@@ -52,9 +52,15 @@ func main() {
 		os.Exit(1)
 	}
 }
-func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
+func run(ctx context.Context, args []string, out, diagnostics io.Writer) (err error) {
+	// AB-21: flags and dependency errors may contain credentials or route names.
+	defer func() {
+		if err != nil {
+			err = errors.New("probe operation failed")
+		}
+	}()
 	f := flag.NewFlagSet("udpprobe", flag.ContinueOnError)
-	f.SetOutput(diagnostics)
+	f.SetOutput(io.Discard)
 	mode := f.String("mode", "probe", "echo or probe; synthetic lab traffic only")
 	listen := "127.0.0.1:0"
 	f.StringVar(&listen, "listen", listen, "numeric local IPv4:port; 0 chooses a port")

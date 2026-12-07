@@ -29,7 +29,8 @@ func mapSQLiteError(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, store.ErrNotFound)
 	}
 
-	// Preserve known domain/store sentinel errors already mapped.
+	// AB-21: preserve the category, not a dependency's potentially sensitive
+	// wrapper text, even when that wrapper contains a known store sentinel.
 	for _, sentinel := range []error{
 		store.ErrNotFound,
 		store.ErrConflict,
@@ -58,7 +59,7 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrStorage,
 	} {
 		if errors.Is(err, sentinel) {
-			return err
+			return fmt.Errorf("%s: %w", op, sentinel)
 		}
 	}
 

@@ -100,7 +100,11 @@ func TestAB02_AB13_RevocationFlow(t *testing.T) {
 			}
 
 			if state == store.NodeStateExpired {
-				h.clock.Advance(time.Duration(selfB.GetNodeKeyExpiresUnixS()-h.clock.Now().Unix()) * time.Second)
+				// The agent's cutoff for an installed peer key is its expiry minus the ADR-045
+				// margin (round 46: receiver and installer share one deadline), so the
+				// revocation must arrive just before that cutoff, as the controller's own
+				// margin makes it do in service.
+				h.clock.Advance(time.Duration(selfB.GetNodeKeyExpiresUnixS()-h.clock.Now().Unix())*time.Second - controllernetmap.DefaultKeyExpiryMargin - time.Second)
 			}
 			now := h.clock.Now().Unix()
 			if _, err := h.repo.TransitionNodeState(ctx, store.TransitionNodeStateParams{

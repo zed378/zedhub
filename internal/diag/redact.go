@@ -18,8 +18,9 @@ var (
 	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)("(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|\[REDACTED\][^\s,;\}\]]*|[^\s,;\}\]]+)`)
 	bearerCredential     = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+`)
 	syntheticSecret      = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)
-	privateKeyBlock      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	secretPatterns       = []*regexp.Regexp{credentialAssignment, bearerCredential, syntheticSecret, privateKeyBlock}
+	// AB-21: diagnostics may truncate a PEM block before its closing marker.
+	privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`)
+	secretPatterns  = []*regexp.Regexp{credentialAssignment, bearerCredential, syntheticSecret, privateKeyBlock}
 )
 
 // Redact removes credential-shaped values and private-key blocks before a

@@ -6,7 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+
+	"github.com/zed378/zedhub/internal/diag"
 )
 
 const maxSecretInput = 4096 // Initial value, P1-12 section 11.
@@ -41,6 +45,10 @@ type UpPayload struct {
 	PreauthKey     []byte
 	AbandonPending bool
 }
+
+// AB-21: redact diagnostics at the type boundary; MarshalJSON is transport only.
+func (UpPayload) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (UpPayload) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
 func (p *UpPayload) Wipe() { clear(p.PreauthKey) }
 

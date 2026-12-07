@@ -62,6 +62,7 @@ func (a pathApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 		NetworkID: s.GetSelf().GetNetworkId(), RecipientNodeID: s.GetSelf().GetNodeId(),
 		HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision,
 		IsSnapshot: c.IsSnapshot, AuthDigest: c.AuthDigest, EnvelopeDigest: c.EnvelopeDigest,
+		MonotonicDeadline: c.MonotonicDeadline,
 		Self: admission.SelfConfig{NetworkID: s.GetSelf().GetNetworkId(), NodeID: s.GetSelf().GetNodeId(),
 			LifecycleState:      admission.NodeLifecycleState(s.GetSelf().GetLifecycleState()),
 			NodePublicKey:       [32]byte(s.GetSelf().GetNodePublicKey()),

@@ -65,6 +65,7 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 		return admission.View{}, nil, time.Time{}, ErrStartup
 	}
 	v := admission.View{NetworkID: local.NetworkID, RecipientNodeID: local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
+	v.MonotonicDeadline = c.MonotonicDeadline
 	if c.IsSnapshot {
 		v.LeaseIssuedUnixS = c.LeaseIssuedUnixS
 		v.LeaseExpiresUnixS = c.LeaseExpiresUnixS
@@ -87,14 +88,6 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 	// Preserve the receiver's unextended snapshot deadline across deltas. Key
 	// cutoffs can shorten it, never extend it (ADR-045, AB-13).
 	deadline := c.MonotonicDeadline
-	monoNow, wallNow := time.Now(), time.Now()
-	shorten := func(expiry int64) {
-		cutoff := monoNow.Add(time.Unix(expiry, 0).Add(-agentnetmap.NodeKeyExpiryMargin).Sub(wallNow))
-		if cutoff.Before(deadline) {
-			deadline = cutoff
-		}
-	}
-	shorten(self.GetNodeKeyExpiresUnixS())
 	peers := make([]agentnetmap.AuthorizedPeer, 0, len(s.GetPeers()))
 	for _, p := range s.GetPeers() {
 		peer := admission.PeerConfig{NodeID: p.GetNodeId(), LifecycleState: nodeLifecycle(p.GetLifecycleState()), NodeKeyExpiresUnixS: p.GetNodeKeyExpiresUnixS(), MayInitiateEcho: p.GetMayInitiateEcho()}
@@ -116,7 +109,6 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 			visible.Addresses = append(visible.Addresses, prefix.Addr())
 		}
 		peers = append(peers, visible)
-		shorten(peer.NodeKeyExpiresUnixS)
 	}
 	for _, g := range s.GetInboundGrants() {
 		ips, err := hostPrefixes(g.GetSourceIps())

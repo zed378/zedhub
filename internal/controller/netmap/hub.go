@@ -134,7 +134,15 @@ func NewHubContext(ctx context.Context, cfg HubConfig) (*Hub, error) {
 		subs:         make(map[store.ID]*subscriberState),
 	}
 	if err := h.ensureInitialCommitPos(ctx); err != nil {
-		return nil, err
+		// AB-21: startup reads must not expose raw repository diagnostics either.
+		switch {
+		case errors.Is(err, context.Canceled):
+			return nil, context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			return nil, context.DeadlineExceeded
+		default:
+			return nil, fmt.Errorf("controller netmap initial outbox cursor: %w", store.ErrStorage)
+		}
 	}
 	return h, nil
 }

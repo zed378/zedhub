@@ -404,7 +404,14 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		if authExpired() {
 			return deadlineErr()
 		}
-		return err
+		// AB-05: capacity signals are fixed texts the challenge handler owns and
+		// agents back off on. Every other error is reduced to a category (AB-21).
+		if st, ok := err.(interface{ GRPCStatus() *status.Status }); ok {
+			if sv := st.GRPCStatus(); sv.Code() == codes.ResourceExhausted && len(sv.Details()) == 0 && publicCapacityMessages[sv.Message()] {
+				return err
+			}
+		}
+		return publicStreamError(err)
 	}
 
 	recvPreProof := func() (*controlv1.AgentMessage, error) {
@@ -780,6 +787,12 @@ func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiS
 	}
 }
 
+// publicCapacityMessages are the fixed ResourceExhausted texts of internal/controller/challenge.
+var publicCapacityMessages = map[string]bool{
+	"challenge capacity reached":          true,
+	"proof verification budget exhausted": true,
+}
+
 // publicStreamError preserves failure classes without exposing dependency errors,
 // status details, or raw netmaps to the remote peer (P1-08, AB-21).
 func publicStreamError(err error) error {
@@ -805,7 +818,8 @@ func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, c
 		for {
 			msg, err := stream.Recv()
 			select {
-			case ch <- streamRecvResult{msg: msg, err: err}:
+			// AB-21: Recv diagnostics can carry raw peer input at any stream stage.
+			case ch <- streamRecvResult{msg: msg, err: publicStreamError(err)}:
 				if err != nil {
 					return
 				}

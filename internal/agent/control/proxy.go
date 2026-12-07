@@ -137,6 +137,9 @@ func (c ProxyConfig) String() string {
 func (c ProxyConfig) GoString() string           { return diag.Redacted }
 func (c ProxyConfig) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
 
+// MarshalText keeps serialized diagnostics from exposing proxy routes (AB-21).
+func (ProxyConfig) MarshalText() ([]byte, error) { return []byte(diag.Redacted), nil }
+
 // LogValue returns a credential-free slog attribute group (AB-21).
 func (c ProxyConfig) LogValue() slog.Value {
 	return slog.StringValue(diag.Redacted)

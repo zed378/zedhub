@@ -28,9 +28,15 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, out, diag io.Writer) error {
+func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
+	// AB-21: rejected packet inputs and dependency errors stay out of evidence.
+	defer func() {
+		if err != nil {
+			err = errors.New("injection lab operation failed")
+		}
+	}()
 	fs := flag.NewFlagSet("labinject", flag.ContinueOnError)
-	fs.SetOutput(diag)
+	fs.SetOutput(io.Discard)
 
 	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, fault-controller, or init-db")
 	ifname := fs.String("ifname", "", "zhlab- interface name")

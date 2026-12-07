@@ -116,19 +116,6 @@ func (m *Manager) wgConfigureLocked(cfg wgtypes.Config) error {
 	return err
 }
 
-func safeWGError(err error) error {
-	if err == nil || errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	var errno unix.Errno
-	if errors.As(err, &errno) {
-		return errno
-	}
-	// wgctrl's userspace parser may quote UAPI input, including key material.
-	// P1-09/AB-21 exposes only classified failures from this boundary.
-	return errors.New("wgctrl operation failed")
-}
-
 func (m *Manager) interruptWGLocked() {
 	// P1-09: close kernel netlink I/O, or the owned userspace connections.
 	// Keep the pending worker registered until it actually exits; neither

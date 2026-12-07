@@ -28,6 +28,11 @@ type nftManager struct {
 	refusalCloseErr       error
 	owned                 bool
 	unknown               bool
+	// closedVerified is set only by a successful VerifyStaticSets that found the
+	// gate empty and is cleared by every ruleset write. OpenGate may then skip its
+	// own pre-open readback, which would repeat that check (ADR-140 option C
+	// shortens the closed window). The post-open readback still runs (ADR-055).
+	closedVerified bool
 }
 
 var _ Manager = (*nftManager)(nil)
@@ -237,6 +242,7 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 	if err := VerifyStaticSets(snap, policy, gateOpenIF); err != nil {
 		return nil, err
 	}
+	m.closedVerified = gateOpenIF == "" && m.owned && !m.unknown
 	return snap, nil
 }
 
@@ -251,8 +257,13 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 	if err != nil {
 		return err
 	}
-	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
-		return err
+	// The shortcut needs the verification to come from this same manager with
+	// no write since; otherwise read the gate back first as before.
+	skipReadback := m.closedVerified && m.owned && !m.unknown
+	if !skipReadback {
+		if _, err := m.requireOwnedLocked(ctx, true); err != nil {
+			return err
+		}
 	}
 	if err := m.applyLocked(ctx, script); err != nil {
 		return err
@@ -342,6 +353,8 @@ func (m *nftManager) requireOwnedLocked(ctx context.Context, closed bool) (*Tabl
 }
 
 func (m *nftManager) applyLocked(ctx context.Context, script string) error {
+	// Any write voids the "verified closed" shortcut, even one that fails.
+	m.closedVerified = false
 	if err := m.checkNFTVersionLocked(ctx); err != nil {
 		return err
 	}

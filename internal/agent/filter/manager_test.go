@@ -447,3 +447,90 @@ func TestAB10_ManagerRejectsOverlongOpenTTL(t *testing.T) {
 		t.Fatal("overlong open ttl invoked nft")
 	}
 }
+
+func readbackCount(calls string) int {
+	n := 0
+	for _, line := range strings.Split(calls, "\n") {
+		if strings.HasPrefix(line, "-j ") {
+			n++
+		}
+	}
+	return n
+}
+
+// ADR-140 option C: right after a successful empty-gate verification, opening the
+// gate needs no second pre-open readback (it would only repeat the same check).
+// The post-open readback stays (ADR-055).
+func TestAB10_OpenGateSkipsRedundantReadbackAfterVerify(t *testing.T) {
+	plainMgr, plainDir := testNFTManager(t, "")
+	if err := plainMgr.EnsureClosedTable(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	before := helperCalls(t, plainDir)
+	if err := plainMgr.OpenGate(context.Background(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	plain := readbackCount(strings.TrimPrefix(helperCalls(t, plainDir), before))
+
+	m, dir := testNFTManager(t, "")
+	if err := m.EnsureClosedTable(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.VerifyStaticSets(context.Background(), admission.FilterPolicy{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	before = helperCalls(t, dir)
+	if err := m.OpenGate(context.Background(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	verified := readbackCount(strings.TrimPrefix(helperCalls(t, dir), before))
+	if plain != 2 || verified != 1 {
+		t.Fatalf("readbacks around OpenGate: plain=%d after-verify=%d, want 2 and 1", plain, verified)
+	}
+}
+
+// Any ruleset write between the verification and the open voids it: the second
+// open must read back first and refuse because the gate is already open.
+func TestAB10_OpenGateShortcutVoidedByIntermediateWrite(t *testing.T) {
+	m, dir := testNFTManager(t, "")
+	if err := m.EnsureClosedTable(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.VerifyStaticSets(context.Background(), admission.FilterPolicy{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.OpenGate(context.Background(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	before := helperCalls(t, dir)
+	if err := m.OpenGate(context.Background(), 30*time.Second); err == nil {
+		t.Fatal("OpenGate accepted an already open gate")
+	}
+	if got := readbackCount(strings.TrimPrefix(helperCalls(t, dir), before)); got < 1 {
+		t.Fatalf("no pre-open readback ran (%d)", got)
+	}
+	if strings.Contains(strings.TrimPrefix(helperCalls(t, dir), before), "-f -") {
+		t.Fatal("a second open wrote to the ruleset")
+	}
+}
+
+// A close after the verification also voids it.
+func TestAB10_OpenGateReadsBackAgainAfterClose(t *testing.T) {
+	m, dir := testNFTManager(t, "")
+	if err := m.EnsureClosedTable(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.VerifyStaticSets(context.Background(), admission.FilterPolicy{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CloseGate(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := helperCalls(t, dir)
+	if err := m.OpenGate(context.Background(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := readbackCount(strings.TrimPrefix(helperCalls(t, dir), before)); got != 2 {
+		t.Fatalf("readbacks after an intermediate close = %d, want 2", got)
+	}
+}

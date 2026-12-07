@@ -93,7 +93,16 @@ message SubscribeNetmapRequest {
   uint32 protocol_minor = 2;
   uint64 last_history_epoch = 3;
   uint64 last_seq = 4;
+  // ADR-139: an agent that can ignore Keepalive sets this; an older agent never
+  // does, so the controller never sends it a Keepalive. Not a version bump
+  // (ADR-083 stays 1.0).
+  bool accepts_keepalive = 5;
 }
+
+// ADR-139: a content-free liveness message that keeps an idle stream from being
+// cut by an intermediary idle limit. It carries no authority: it never changes
+// the netmap view, the sequence, the policy revision or any lease.
+message Keepalive {}
 
 // NetmapEnvelope is bound to the authenticated recipient and one network.
 message NetmapEnvelope {
@@ -202,6 +211,7 @@ message ControllerMessage {
     MachineChallengeProofResponse proof_result = 3;
     EnrollResponse enroll_result = 4;
     NetmapEnvelope netmap = 5;
+    Keepalive keepalive = 6;
   }
 }
 

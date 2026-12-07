@@ -23,6 +23,15 @@ const (
 	ReconnectBackoffInitial   = 1 * time.Second
 	ReconnectBackoffMax       = 60 * time.Second
 
+	// ADR-139 (initial values): the controller sends a Keepalive to a stream that
+	// asked for it after this much send-idle time. Measured through a Cloudflare
+	// Tunnel an idle stream was cut about 120 s after the last data, so the
+	// interval leaves a margin of about four. An agent refuses more than
+	// KeepaliveAgentMaxPerMinute in any 60 s window (jitter allowance, not a rate
+	// the controller targets).
+	KeepaliveInterval          = 30 * time.Second
+	KeepaliveAgentMaxPerMinute = 6
+
 	// P1 supported protocol version (ADR-083: 1.0 only).
 	SupportedProtocolMajor uint32 = 1
 	SupportedProtocolMinor uint32 = 0

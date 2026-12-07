@@ -30,6 +30,8 @@ This document defines the test layers and evidence required for the Zedhub basel
 | Performance | Setup, fan-out, relay overhead, memory and capacity | Measured distributions against labelled targets |
 | Recovery/release | Restore, signatures, updater and reproducibility | Security state preserved and tampered artifacts rejected |
 
+P1-16 keepalive coverage belongs to component integration and abuse testing: verify opt-in compatibility, idle-stream delivery, queue-full skip behavior, agent rate-cap closure, and unchanged netmap view/sequence/lease state. The sent/skipped metric labels require an AB-21 bounded-label assertion when those metrics are implemented; the metrics remain planned until their implementation is present and verified.
+
 Mocks can isolate pure logic; they cannot establish actual NAT behavior,
 WireGuard source-address enforcement, filesystem privilege boundaries or
 database atomicity. Use the real boundary for those claims.

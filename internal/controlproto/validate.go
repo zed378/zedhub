@@ -221,6 +221,11 @@ func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
 			return ErrDeltaTooLarge
 		}
 		return ValidateNetmapEnvelope(p.Netmap)
+	case *controlv1.ControllerMessage_Keepalive:
+		if p.Keepalive == nil || proto.Size(p.Keepalive) != 0 || hasUnknownFields(p.Keepalive.ProtoReflect()) {
+			return fmt.Errorf("%w: keepalive must be empty", ErrMalformedMessage)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -344,7 +349,25 @@ func ValidateSubscribeNetmapRequest(req *controlv1.SubscribeNetmapRequest) error
 	if req.ProtocolMajor != SupportedProtocolMajor || req.ProtocolMinor != SupportedProtocolMinor {
 		return fmt.Errorf("%w: unsupported protocol version", ErrUnsupportedVersion)
 	}
+	if hasUnknownFields(req.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
+	}
 	return nil
+}
+
+// DecodeSubscribeNetmapRequest validates bounded wire input before unmarshaling.
+func DecodeSubscribeNetmapRequest(raw []byte) (*controlv1.SubscribeNetmapRequest, error) {
+	if err := prescanMessage(raw, kindSubscribeNetmapRequest, false); err != nil {
+		return nil, err
+	}
+	var req controlv1.SubscribeNetmapRequest
+	if err := boundedUnmarshal.Unmarshal(raw, &req); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMalformedMessage, err)
+	}
+	if err := ValidateSubscribeNetmapRequest(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
 }
 
 // ValidateNetmapEnvelope validates envelope bindings, bounds, and snapshot/delta rules.

@@ -20,6 +20,12 @@ done
 [[ $EUID == 0 && -n ${P114_HOSTNAME:-} ]] || fail
 duration=${P114_DURATION:-5m}
 [[ "$duration" =~ ^[1-9][0-9]{0,4}[smh]$ ]] || fail
+idle=0
+case ${P114_IDLE:-0} in
+  0) ;;
+  1) idle=1 ;;
+  *) fail ;;
+esac
 # Validate in memory; neither public hostname nor normalized origin is emitted.
 python3 - "$duration" <<'PY' || fail
 import os, re, sys
@@ -37,14 +43,16 @@ PY
 if ((dry)); then
   cat <<'PLAN'
 p1-14: dry run; no files or network changes
+P114_IDLE=${P114_IDLE:-0} (set to 1 for the five-minute idle keepalive window)
 1. Verify Linux/root, offline-built binaries and P114_CERT_DIR; create an isolated zhlab namespace with user-mode egress or use P114_NAMESPACE.
 2. Initialize a fresh synthetic DB with labinject init-db; admin bootstrap; create network and protected pre-auth files.
 3. Start only the owned origin on 127.0.0.1:9999 using P114_CERT_DIR; leave the existing connector untouched.
 4. Fetch presented public CA certificates for <redacted>; write agent config without controllerURL.
 5. Enroll the observed agent and a synthetic grant peer in the namespace through <redacted>; stop daemons cleanly.
-6. Run experiment.py observe for P114_DURATION (default 5m); create and revoke an ordinary audited grant during the window.
-7. Record fixed results only; update receipt is pending separate instrumentation.
-8. Stop/reap owned children; remove temporary synthetic state; compare root networking before/after.
+6. Run experiment.py observe for P114_DURATION (default 5m); normal mode creates and revokes an ordinary audited grant during the window.
+7. With P114_IDLE=1, create/revoke that grant before observation and leave the stream idle for the window; record idle_window=true.
+8. Record fixed results only; update receipt is pending separate instrumentation.
+9. Stop/reap owned children; remove temporary synthetic state; compare root networking before/after.
 PLAN
   exit 0
 fi
@@ -81,7 +89,7 @@ run_experiment() {
   result() {
     # AB-21: an allowlist prevents future child/input diagnostics entering evidence.
     case "$1" in
-      root_network_unchanged=true|root_network_unchanged=false|orchestration=completed|orchestration=failed|synthetic_db=initialized|origin=ready|edge_bundle=fetched|agents=enrolled_and_stopped|grant=created|grant=revoked|stream=observed|update_delivery=not_verified|result=PASS|result=FAIL) ;;
+      root_network_unchanged=true|root_network_unchanged=false|orchestration=completed|orchestration=failed|synthetic_db=initialized|origin=ready|edge_bundle=fetched|agents=enrolled_and_stopped|grant=created|grant=revoked|stream=observed|idle_window=true|update_delivery=not_verified|result=PASS|result=FAIL) ;;
       *) return 1 ;;
     esac
     printf '%s\n' "$1" >> "$evidence/result.txt"
@@ -240,19 +248,29 @@ PY
   admin node set-endpoint "$node_a" --network "$network" --endpoint 192.0.2.1:51820
   admin node set-endpoint "$node_b" --network "$network" --endpoint 192.0.2.2:51820
   result 'agents=enrolled_and_stopped'
+  if ((idle)); then
+    admin grant create --network "$network" --source "$node_a" --dest "$node_b"
+    result 'grant=created'
+    admin grant revoke --network "$network" --source "$node_a" --dest "$node_b"
+    result 'grant=revoked'
+  fi
   ip netns exec "$ns" python3 "$script_dir/experiment.py" observe --binary "$bin/zhlab-streamprobe" \
     --config "$work/a/agent.json" --duration "$duration" &
   probe_pid=$!
   # Initial timing values, not delivery evidence. The current probe has no
   # snapshot/update receipt channel; see U223 Changes needed elsewhere.
-  sleep 20
-  kill -0 "$probe_pid" || fail
-  admin grant create --network "$network" --source "$node_a" --dest "$node_b"
-  result 'grant=created'
-  sleep 5
-  kill -0 "$probe_pid" || fail
-  admin grant revoke --network "$network" --source "$node_a" --dest "$node_b"
-  result 'grant=revoked'
+  if ((idle)); then
+    result 'idle_window=true'
+  else
+    sleep 20
+    kill -0 "$probe_pid" || fail
+    admin grant create --network "$network" --source "$node_a" --dest "$node_b"
+    result 'grant=created'
+    sleep 5
+    kill -0 "$probe_pid" || fail
+    admin grant revoke --network "$network" --source "$node_a" --dest "$node_b"
+    result 'grant=revoked'
+  fi
   wait "$probe_pid" || { probe_pid=; fail; }
   probe_pid=
   result 'stream=observed'

@@ -2526,3 +2526,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Neither in 1.0, and deciding later.
 
 **Consequences**: No Phase 1 work depends on either. Documents do not describe them as working (hard rule 19).
+
+## ADR-139 — Application keepalive for idle netmap streams (PG-07, SG-17)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1-16 |
+| Decision maker | Product owner |
+
+**Context**: In the owner's Cloudflare Tunnel run on 2026-12-07, an idle netmap stream was cut about 120 seconds after its last data (about 150 seconds after stream start). Netmap updates about every 42 seconds kept it open for five minutes, and a direct run without the tunnel stayed open. Raising edge settings had no effect. This leaves idle stream continuity through the reference tunnel unresolved under PG-07 and SG-17.
+
+**Decision**: Add an opt-in, empty application-level `Keepalive` on the authenticated netmap stream without a protocol version bump; ADR-083 remains 1.0 because 1.1 negotiation would change transcript binding and golden vectors. The agent advertises `accepts_keepalive=true` in its post-proof `SubscribeNetmapRequest`; the controller sends keepalives only to such subscribers. Older agents leave the proto3 field false and receive none; older controllers ignore the unknown field and send none. The controller's 30 s send-idle interval and agent's six-message-per-rolling-60-second limit are `initial values`. Any netmap or keepalive send resets the idle interval. Keepalives share the bounded subscriber queue and existing write deadline; a full queue skips the keepalive without evicting a netmap or closing the stream by itself, while a stalled write retains existing stream-close behavior. The timer is owned by the stream goroutine and stops with it. A keepalive carries no authority or user data, and never changes view, sequence, history epoch, policy revision, lease, gate, installation state, or status. The agent closes on a pre-subscription-response keepalive, other unexpected payloads, or a rate-cap violation; it does not log each keepalive. Agent-to-controller keepalives are not added, and unknown `AgentMessage` payloads continue to close the stream.
+
+**Alternatives considered**: (1) Application-level opt-in keepalive (chosen); (2) negotiate protocol 1.1, rejected because it changes transcript binding and golden vectors; (3) document reconnect after roughly two idle minutes, leaving the observed tunnel interruption; (4) raise Cloudflare edge settings, tested without effect.
+
+**Consequences**: `P1-16` implements the message and bounds with parser size-limit/fuzz coverage and abuse tests. Tunnel acceptance remains pending: report status as “implemented in P1-16, awaiting tunnel re-run” until a five-minute idle tunnel run passes. This does not establish ADR-084 origin mTLS compliance or close SG-17.

@@ -61,6 +61,26 @@ type ClientStatus struct {
 var ErrClientAlreadyRunning = errors.New("agent control: client already running")
 
 var errControlStreamClosed = errors.New("control stream closed by controller")
+var errKeepaliveProtocolViolation = errors.New("keepalive protocol violation")
+
+type keepaliveState struct{ received []time.Time }
+
+func (s *keepaliveState) accept(subscriptionReady bool, now time.Time) error {
+	if !subscriptionReady {
+		return errKeepaliveProtocolViolation
+	}
+	cutoff := now.Add(-time.Minute)
+	first := 0
+	for first < len(s.received) && !s.received[first].After(cutoff) {
+		first++
+	}
+	s.received = append(s.received[:0], s.received[first:]...)
+	if len(s.received) >= controlproto.KeepaliveAgentMaxPerMinute {
+		return errKeepaliveProtocolViolation
+	}
+	s.received = append(s.received, now)
+	return nil
+}
 
 // AttemptCategory returns a fixed diagnostic category for AB-21 observers.
 // It never matches dependency text, including opaque gRPC dial failures.
@@ -400,6 +420,8 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		cancelStream(ErrCauseReconnect)
 		return false, sanitizeTransportError("build netmap subscription", err)
 	}
+	// ADR-139: opt in only after the authentication proof has succeeded.
+	subReq.AcceptsKeepalive = true
 	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: subReq},
 	}, "send netmap request"); err != nil {
@@ -410,6 +432,8 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	c.setStatus(ClientStatus{State: StateConnected})
 
 	healthy := false
+	keepalives := keepaliveState{}
+	subscriptionReady := false
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
@@ -421,6 +445,12 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		if err := controlproto.ValidateControllerMessage(msg); err != nil {
 			return healthy, sanitizeTransportError("invalid controller message", err)
 		}
+		if ka := msg.GetKeepalive(); ka != nil {
+			if err := keepalives.accept(subscriptionReady, time.Now()); err != nil {
+				return healthy, err
+			}
+			continue
+		}
 		env := msg.GetNetmap()
 		if env == nil {
 			return healthy, errors.New("unexpected non-netmap message after authentication")
@@ -430,6 +460,7 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 			return healthy, sanitizeTransportError("handle netmap", err)
 		}
 		healthy = true
+		subscriptionReady = true
 	}
 }
 

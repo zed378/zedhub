@@ -68,6 +68,8 @@ The following names, enums and observation semantics are the proposed PG-27 cata
 | `zedhub_controller_challenge_issue_total` counter | outcome, reason | One result of `IssueChallenge`, including success (current rejection-only decorator needs a new hook). |
 | `zedhub_controller_challenge_proof_total` counter | outcome, reason | One result of `VerifyAndConsumeProof`; no inference that a stream opened. |
 | `zedhub_controller_enrollment_proof_total` counter | outcome, reason | One result of `VerifyAndEnroll`, including accepted idempotent retry; not a count of newly committed node rows. |
+| `zedhub_control_keepalive_sent_total` counter (planned, P1-16) | none | Once per keepalive successfully sent on an opted-in controller stream. No per-stream or peer labels. |
+| `zedhub_control_keepalive_skipped_total` counter (planned, P1-16) | reason = `queue_full` | Once per keepalive skipped because the bounded subscriber queue is full. This fixed reason is the only label value in this family. |
 
 `outcome` is exactly `success` or `failure`. Agent error-class `reason` is frozen for this catalog as: `none`, `canceled`, `deadline`, `conflicting_duplicate`, `policy_integrity`, `sequence`, `identity`, `lease_expired`, `isolation_failed`, `filter_unavailable`, `credential`, `enrollment`, `identity_state`, `protected_state`, `binding`, `network_required`, `config`, `ownership`, `shutdown`, `startup`, `resource_exhausted`, `unauthenticated`, `permission_denied`, `unavailable`, `failure`. Unknown errors map to `failure` without reading `Error()`.
 

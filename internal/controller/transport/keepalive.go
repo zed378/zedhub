@@ -1,0 +1,61 @@
+package transport
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// sendIdleTracker records the last message queued for a stream. It is shared by
+// the netmap producer and the stream-owned keepalive timer.
+type sendIdleTracker struct {
+	mu   sync.Mutex
+	now  func() time.Time
+	last time.Time
+}
+
+func newSendIdleTracker(now func() time.Time) *sendIdleTracker {
+	if now == nil {
+		now = time.Now
+	}
+	return &sendIdleTracker{now: now, last: now()}
+}
+
+func (t *sendIdleTracker) Mark() {
+	t.mu.Lock()
+	t.last = t.now()
+	t.mu.Unlock()
+}
+
+func (t *sendIdleTracker) IdleFor(now time.Time) time.Duration {
+	t.mu.Lock()
+	last := t.last
+	t.mu.Unlock()
+	return now.Sub(last)
+}
+
+func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTracker, interval time.Duration) {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			maybeQueueKeepalive(queue, idle, idle.now(), interval)
+			timer.Reset(interval)
+		}
+	}
+}
+
+func maybeQueueKeepalive(queue *subscriberQueue, idle *sendIdleTracker, now time.Time, interval time.Duration) bool {
+	if interval <= 0 || idle.IdleFor(now) < interval {
+		return false
+	}
+	queued, err := queue.EnqueueKeepalive()
+	if err != nil || !queued {
+		return false
+	}
+	idle.Mark()
+	return true
+}

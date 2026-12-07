@@ -36,7 +36,7 @@ type observation struct {
 }
 
 func (*observation) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
-	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor}, nil
+	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor, AcceptsKeepalive: true}, nil
 }
 
 func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelope) error {

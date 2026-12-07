@@ -18,6 +18,12 @@ using integer `s`, `m` or `h` units. The minimum is an initial orchestration
 value to leave time for authentication and both audited grant changes, not an
 acceptance threshold.
 
+Set `P114_IDLE=1` to run the keepalive acceptance mode. In this mode the runner
+creates and revokes the synthetic grant before starting the observation window,
+then leaves the authenticated stream idle for the requested duration. The fixed
+evidence includes `idle_window=true`. The default (`P114_IDLE=0`) keeps the
+existing grant churn inside the observation window.
+
 After coordinator review and syntax/tests on Linux, execution needs:
 
 - `P114_CERT_DIR` containing the operator-provisioned `controller.pem`, protected
@@ -57,6 +63,18 @@ uses an already populated variable and does not contain the actual hostname:
 sudo P114_HOSTNAME="$P114_HOSTNAME" P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh --dry-run
 sudo P114_HOSTNAME="$P114_HOSTNAME" P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh
 ```
+
+For the P1-16 keepalive acceptance procedure, build `zedhub-controller` and
+`zedhubd` from the same commit, then run:
+
+```bash
+sudo P114_IDLE=1 P114_DURATION=5m P114_HOSTNAME="$P114_HOSTNAME" \
+  P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh
+```
+
+`p1-14: PASS` with `idle_window=true` means the stream survived five idle
+minutes through the tunnel. This run supplies transport longevity evidence for
+P1-16; it is not ADR-084 origin mTLS evidence.
 
 Only fixed result strings enter the separate `/tmp/zhlab-p114-evidence.*`
 directory. Child output is discarded. Cleanup signals and reaps only owned

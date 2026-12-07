@@ -13,6 +13,8 @@ Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects t
 
 Member nodes need no public IP, but every node must reach the controller and at least one relay.
 Agents are configured with the controller URL only; relay endpoints are advertised in the netmap (ADR-039).
+
+For idle authenticated netmap streams, ADR-139 adds an opt-in empty application keepalive. The controller sends only after a subscriber's post-proof request sets `accepts_keepalive`, after 30 s without a netmap or keepalive send (`initial value`). It shares the bounded subscriber queue and write deadline; queue-full skips it without evicting netmap data. Status: implemented in P1-16, awaiting tunnel re-run.
 Agent control connections are outbound gRPC over TLS 1.3 through the controller HTTPS endpoint on TCP 443 (`initial value`).
 The controller does not route user traffic and must never receive plaintext user packets.
 

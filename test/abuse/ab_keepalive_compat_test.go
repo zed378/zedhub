@@ -1,0 +1,301 @@
+package abuse
+
+import (
+	"context"
+	"crypto/tls"
+	"net"
+	"testing"
+	"time"
+
+	agentctl "github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/controller/transport"
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+)
+
+// ADR-139 keeps negotiation at 1.0. The legacy server below deliberately ignores
+// the additive subscription flag; it is a semantic stand-in, not an old binary.
+func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "new_agent_new_controller"
+		if legacy {
+			name = "new_agent_old_controller_semantics"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pki := newSyntheticPKI(t, "controller.test")
+			flow := &compatKeepaliveFlow{release: make(chan struct{}), subscribed: make(chan bool, 1)}
+			var addr string
+			if legacy {
+				addr = startCompatLegacyServer(t, pki, flow)
+			} else {
+				_, ln := startABServer(t, transport.ServerConfig{
+					Certificates:     []tls.Certificate{pki.serverCert},
+					ChallengeHandler: newMockChallengeHandler(""), NetmapStreamer: flow,
+				})
+				addr = ln.Addr().String()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), controlproto.KeepaliveInterval+15*time.Second)
+			defer cancel()
+			handler := &compatAgentNetmap{
+				mockAgentNetmap: mockAgentNetmap{ch: make(chan *controlv1.NetmapEnvelope, 4)},
+				builder:         newABNetmapReceiver(t, &receiverRecordingApplier{}, time.Unix(1500, 0)),
+			}
+			client, err := agentctl.NewClient(agentctl.ClientConfig{
+				ControllerURL: "https://" + addr, RootCAs: pki.caPool,
+				Authenticator: newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID), NetmapHandler: handler,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- client.DialAndRunOnce(ctx) }()
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Logf("serve ended: %v", err)
+				}
+			}()
+			select {
+			case optedIn := <-flow.subscribed:
+				if !optedIn {
+					t.Fatal("new agent omitted keepalive opt-in")
+				}
+			case <-ctx.Done():
+				t.Fatal("subscription deadline")
+			}
+			compatReceiveEnvelope(t, ctx, handler.ch, 1)
+			timer := time.NewTimer(controlproto.KeepaliveInterval + time.Second)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				t.Fatal("idle interval deadline")
+			}
+			close(flow.release)
+			compatReceiveEnvelope(t, ctx, handler.ch, 2)
+		})
+	}
+	for _, accepts := range []bool{false, true} {
+		name := "old_agent_new_controller"
+		if accepts {
+			name = "new_wire_agent_new_controller"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pki := newSyntheticPKI(t, "controller.test")
+			flow := &compatKeepaliveFlow{release: make(chan struct{}), subscribed: make(chan bool, 1)}
+			_, ln := startABServer(t, transport.ServerConfig{
+				Certificates: []tls.Certificate{pki.serverCert}, ChallengeHandler: newMockChallengeHandler(""), NetmapStreamer: flow,
+			})
+			_, client := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test")
+			ctx, cancel := context.WithTimeout(context.Background(), controlproto.KeepaliveInterval+15*time.Second)
+			defer cancel()
+			stream, err := client.Connect(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			authenticateRawStream(t, stream, newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID))
+			// Omitting field 5 reproduces an old agent's proto3 default (ADR-139).
+			if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_NetmapRequest{
+				NetmapRequest: &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, AcceptsKeepalive: accepts},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			first, err := stream.Recv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			compatCheckEnvelope(t, first.GetNetmap(), 1)
+			timer := time.NewTimer(controlproto.KeepaliveInterval + time.Second)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				t.Fatal("idle interval deadline")
+			}
+			close(flow.release)
+			// A wrongly queued keepalive precedes this delta and fails this assertion.
+			second, err := stream.Recv()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if accepts {
+				if second.GetKeepalive() == nil {
+					t.Fatal("opted-in idle stream received no keepalive")
+				}
+				second, err = stream.Recv()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if second.GetKeepalive() != nil {
+				t.Fatal("old-style agent received keepalive")
+			}
+			compatCheckEnvelope(t, second.GetNetmap(), 2)
+		})
+	}
+	t.Run("hostile_unknown_fields", func(t *testing.T) {
+		pki := newSyntheticPKI(t, "controller.test")
+		_, ln := startABServer(t, transport.ServerConfig{
+			Certificates: []tls.Certificate{pki.serverCert}, ChallengeHandler: newMockChallengeHandler(""), NetmapStreamer: &mockNetmapStreamer{},
+		})
+		conn := mustRawGRPCConnectClient(t, ln.Addr().String(), pki.caPool, "controller.test")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		stream, err := controlv1.NewControlServiceClient(conn).Connect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authenticateRawStream(t, stream, newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID))
+		req := &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, AcceptsKeepalive: true}
+		req.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 1))
+		if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: req}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stream.Recv(); err == nil {
+			t.Fatal("unknown subscription field accepted")
+		}
+		if ctx.Err() != nil {
+			t.Fatal("hostile input only ended at test deadline")
+		}
+		// Rejection is stream-local: a fresh valid subscriber still gets snapshot first.
+		valid, err := controlv1.NewControlServiceClient(conn).Connect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		authenticateRawStream(t, valid, newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID))
+		if err := valid.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1}}}); err != nil {
+			t.Fatal(err)
+		}
+		msg, err := valid.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		compatCheckEnvelope(t, msg.GetNetmap(), 1)
+	})
+}
+
+type compatKeepaliveFlow struct {
+	release    chan struct{}
+	subscribed chan bool
+}
+
+// Use the production receiver's subscription builder while recording delivery
+// separately, so ADR-139 opt-in is not hard-coded into the compatibility test.
+type compatAgentNetmap struct {
+	mockAgentNetmap
+	builder agentctl.NetmapHandler
+}
+
+func (n *compatAgentNetmap) BuildSubscribeRequest(ctx context.Context, version controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	return n.builder.BuildSubscribeRequest(ctx, version)
+}
+
+func (f *compatKeepaliveFlow) StreamNetmap(ctx context.Context, session *transport.AuthenticatedSession, req *controlv1.SubscribeNetmapRequest, sender *transport.SubscriberSender) error {
+	f.subscribed <- req.GetAcceptsKeepalive()
+	return f.send(ctx, session.NetworkID, session.NodeID, sender.Send)
+}
+
+func (f *compatKeepaliveFlow) send(ctx context.Context, network, node string, send func(*controlv1.NetmapEnvelope) error) error {
+	env := makeValidSnapshot(network, node, 1)
+	if err := send(env); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-f.release:
+	}
+	delta := proto.Clone(env).(*controlv1.NetmapEnvelope)
+	delta.Seq, delta.BaseSeq = 2, 1
+	delta.Payload = &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{}}
+	if err := send(delta); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func compatReceiveEnvelope(t *testing.T, ctx context.Context, ch <-chan *controlv1.NetmapEnvelope, seq uint64) {
+	t.Helper()
+	select {
+	case env := <-ch:
+		compatCheckEnvelope(t, env, seq)
+	case <-ctx.Done():
+		t.Fatal("netmap receive deadline")
+	}
+}
+
+func compatCheckEnvelope(t *testing.T, env *controlv1.NetmapEnvelope, seq uint64) {
+	t.Helper()
+	if env == nil || env.GetSeq() != seq || env.GetHistoryEpoch() != 1 || env.GetProtocolMajor() != 1 || env.GetProtocolMinor() != 0 {
+		t.Fatal("netmap sequence, epoch or version changed")
+	}
+	if seq == 1 && (env.GetSnapshot() == nil || env.GetBaseSeq() != 0) {
+		t.Fatal("first envelope is not snapshot")
+	}
+	if seq == 2 && (env.GetDelta() == nil || env.GetBaseSeq() != 1) {
+		t.Fatal("delta sequence discontinuity")
+	}
+}
+
+type compatLegacyServer struct {
+	controlv1.UnimplementedControlServiceServer
+	flow *compatKeepaliveFlow
+}
+
+func (s *compatLegacyServer) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+	if _, err := stream.Recv(); err != nil {
+		return err
+	}
+	if err := stream.Send(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Hello{Hello: &controlv1.VersionHelloResponse{SelectedMajor: 1}}}); err != nil {
+		return err
+	}
+	if _, err := stream.Recv(); err != nil {
+		return err
+	}
+	if err := stream.Send(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Challenge{Challenge: &controlv1.MachineChallenge{
+		Nonce: make([]byte, controlproto.NonceSize), AttemptId: make([]byte, controlproto.AttemptIDSize),
+		ControllerBootEpoch: make([]byte, controlproto.BootEpochSize), ControllerId: "controller.test", SelectedMajor: 1,
+	}}}); err != nil {
+		return err
+	}
+	if _, err := stream.Recv(); err != nil {
+		return err
+	}
+	if err := stream.Send(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_ProofResult{ProofResult: &controlv1.MachineChallengeProofResponse{}}}); err != nil {
+		return err
+	}
+	req, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	s.flow.subscribed <- req.GetNetmapRequest().GetAcceptsKeepalive()
+	// ADR-139: legacy semantics ignore the flag and never send a keepalive.
+	return s.flow.send(stream.Context(), abCtrlNetUUID, abCtrlNodeUUID, func(env *controlv1.NetmapEnvelope) error {
+		return stream.Send(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Netmap{Netmap: env}})
+	})
+}
+
+func startCompatLegacyServer(t *testing.T, pki abPKI, flow *compatKeepaliveFlow) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pki.serverCert}})),
+		grpc.MaxRecvMsgSize(controlproto.MaxControlMessageBytes),
+		grpc.MaxSendMsgSize(controlproto.MaxControlMessageBytes),
+	)
+	controlv1.RegisterControlServiceServer(srv, &compatLegacyServer{flow: flow})
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Stop(); <-done })
+	return ln.Addr().String()
+}

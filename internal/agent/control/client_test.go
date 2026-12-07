@@ -25,6 +25,21 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+func TestAB21_KeepaliveAcceptedOnlyAfterSubscriptionAndRateLimited(t *testing.T) {
+	var s keepaliveState
+	if err := s.accept(false, time.Unix(100, 0)); err == nil {
+		t.Fatal("keepalive before subscription accepted")
+	}
+	for i := 0; i < 6; i++ {
+		if err := s.accept(true, time.Unix(200+int64(i), 0)); err != nil {
+			t.Fatalf("keepalive %d rejected: %v", i, err)
+		}
+	}
+	if err := s.accept(true, time.Unix(206, 0)); err == nil {
+		t.Fatal("keepalive over rate cap accepted")
+	}
+}
+
 func TestParseControllerURL(t *testing.T) {
 	ep, err := ParseControllerURL("https://Ctrl.Example.TEST")
 	if err != nil {

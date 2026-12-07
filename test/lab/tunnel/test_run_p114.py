@@ -12,13 +12,15 @@ class RunnerBoundaryTests(unittest.TestCase):
     script = Path(__file__).with_name('run-p1-14.sh')
     canary = 'hostname-canary.example.test'
 
-    def invoke(self, args=(), host=canary, duration='5m'):
+    def invoke(self, args=(), host=canary, duration='5m', idle=None):
         env = os.environ.copy()
         for name in ('P114_HOSTNAME', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'):
             env.pop(name, None)
         if host is not None:
             env['P114_HOSTNAME'] = host
         env['P114_DURATION'] = duration
+        if idle is not None:
+            env['P114_IDLE'] = idle
         return subprocess.run(['bash', str(self.script), *args], env=env,
                               capture_output=True, timeout=10, check=False)
 
@@ -58,6 +60,21 @@ class RunnerBoundaryTests(unittest.TestCase):
                 proc = self.invoke(['--dry-run'], duration=duration)
                 self.assertEqual(proc.returncode, 1)
                 self.assertNotIn(b'canary-token', proc.stdout + proc.stderr)
+                self.assert_redacted(proc)
+
+    def test_idle_mode_is_opt_in_and_rejects_other_values(self):
+        proc = self.invoke(['--dry-run'], idle='1')
+        self.assert_redacted(proc)
+        if os.geteuid() == 0:
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(b'P114_IDLE=1', proc.stdout)
+            self.assertIn(b'idle_window=true', proc.stdout)
+        else:
+            self.assertEqual(proc.returncode, 1)
+        for value in ('true', '2', 'yes'):
+            with self.subTest(value=value):
+                proc = self.invoke(['--dry-run'], idle=value)
+                self.assertEqual(proc.returncode, 1)
                 self.assert_redacted(proc)
 
     def test_missing_binaries_refused_without_hostname(self):

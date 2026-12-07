@@ -196,6 +196,35 @@ type subscriberQueue struct {
 	closed      bool
 }
 
+func (q *subscriberQueue) enqueueMessage(msg *controlv1.ControllerMessage, overflowCloses bool) (bool, error) {
+	if err := controlproto.ValidateControllerMessage(msg); err != nil {
+		return false, err
+	}
+	wireSize := proto.Size(msg)
+	if wireSize > controlproto.MaxControlMessageBytes {
+		return false, controlproto.ErrMessageTooLarge
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed {
+		return false, context.Canceled
+	}
+	if len(q.entries)+1 > q.maxEntries || q.queuedBytes+wireSize > q.maxBytes {
+		if !overflowCloses {
+			return false, nil
+		}
+		q.entries = nil
+		q.queuedBytes = 0
+		q.closed = true
+		q.cond.Broadcast()
+		return false, ErrQueueOverflow
+	}
+	q.entries = append(q.entries, queuedEnvelope{msg: msg, wireSize: wireSize})
+	q.queuedBytes += wireSize
+	q.cond.Signal()
+	return true, nil
+}
+
 func newSubscriberQueue(maxEntries, maxBytes int) *subscriberQueue {
 	q := &subscriberQueue{
 		maxEntries: maxEntries,
@@ -220,23 +249,14 @@ func (q *subscriberQueue) Enqueue(env *controlv1.NetmapEnvelope) error {
 		return controlproto.ErrDeltaTooLarge
 	}
 
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.closed {
-		return context.Canceled
-	}
-	if len(q.entries)+1 > q.maxEntries || q.queuedBytes+wireSize > q.maxBytes {
-		// Release queued references immediately on slow-subscriber overflow (ADR-046, AB-05).
-		q.entries = nil
-		q.queuedBytes = 0
-		q.closed = true
-		q.cond.Broadcast()
-		return ErrQueueOverflow
-	}
-	q.entries = append(q.entries, queuedEnvelope{msg: msg, wireSize: wireSize})
-	q.queuedBytes += wireSize
-	q.cond.Signal()
-	return nil
+	_, err := q.enqueueMessage(msg, true)
+	return err
+}
+
+func (q *subscriberQueue) EnqueueKeepalive() (bool, error) {
+	return q.enqueueMessage(&controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}},
+	}, false)
 }
 
 func (q *subscriberQueue) Dequeue(ctx context.Context) (*controlv1.ControllerMessage, bool) {
@@ -272,6 +292,7 @@ type SubscriberSender struct {
 	queue     *subscriberQueue
 	admission *AdmissionController
 	cancel    context.CancelFunc
+	markSent  func()
 }
 
 // Send queues one validated NetmapEnvelope. Overflow closes the slow stream
@@ -289,6 +310,9 @@ func (s *SubscriberSender) Send(env *controlv1.NetmapEnvelope) error {
 		s.cancel()
 		return err
 	}
+	if s.markSent != nil {
+		s.markSent()
+	}
 	return nil
 }
 
@@ -300,6 +324,8 @@ type controlService struct {
 	netmapStreamer    NetmapStreamer
 	handshakeDeadline time.Duration
 	writeDeadline     time.Duration
+	keepaliveInterval time.Duration
+	now               func() time.Time
 	nextStreamID      atomic.Uint64
 }
 
@@ -470,6 +496,10 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	defer queue.Close()
 
 	var wg sync.WaitGroup
+	idle := newSendIdleTracker(time.Now)
+	if s.now != nil {
+		idle = newSendIdleTracker(s.now)
+	}
 	// Watch incoming stream messages so a post-auth second hello or client EOF ends the stream.
 	wg.Add(1)
 	go func() {
@@ -492,6 +522,17 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 			}
 		}
 	}()
+	if netmapReq.GetAcceptsKeepalive() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			interval := s.keepaliveInterval
+			if interval <= 0 {
+				interval = controlproto.KeepaliveInterval
+			}
+			runKeepalive(streamCtx, queue, idle, interval)
+		}()
+	}
 
 	writerErrCh := make(chan error, 1)
 	wg.Add(1)
@@ -516,6 +557,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		queue:     queue,
 		admission: s.admission,
 		cancel:    cancelStream,
+		markSent:  idle.Mark,
 	}
 	streamErr := s.netmapStreamer.StreamNetmap(streamCtx, session, netmapReq, sender)
 	cancelStream()

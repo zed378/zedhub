@@ -366,8 +366,12 @@ func FuzzDecodeControllerMessage(f *testing.F) {
 		},
 	})
 	f.Add(helloRaw)
+	keepaliveRaw, _ := proto.Marshal(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}}})
+	f.Add(keepaliveRaw)
+	f.Add([]byte{0x32, 0x00, 0x2a, 0x00}) // Keepalive and netmap oneof arms together.
 	f.Add([]byte{})
 	f.Add([]byte{0x12, 0x00})
+	f.Add(append([]byte{0x7a, 0x80, 0x80, 0x40}, make([]byte, 1<<20)...)) // Oversized unknown field.
 	f.Fuzz(func(t *testing.T, data []byte) {
 		msg, err := DecodeControllerMessage(data)
 		if err != nil {
@@ -377,6 +381,51 @@ func FuzzDecodeControllerMessage(f *testing.F) {
 			t.Fatalf("decoded ControllerMessage failed ValidateControllerMessage: %v", err)
 		}
 	})
+}
+
+func FuzzDecodeSubscribeNetmapRequest(f *testing.F) {
+	valid, _ := proto.Marshal(&controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0, AcceptsKeepalive: true})
+	f.Add(valid)
+	f.Add([]byte{0x28, 0x01}) // accepts_keepalive=true with default version.
+	f.Add([]byte{})
+	f.Add([]byte{0x30, 0x01}) // Unknown field.
+	f.Add(make([]byte, MaxControlMessageBytes+1))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		req, err := DecodeSubscribeNetmapRequest(data)
+		if len(data) > MaxControlMessageBytes && !errors.Is(err, ErrMessageTooLarge) {
+			t.Fatal("subscribe request size bound bypassed")
+		}
+		if err == nil {
+			if err := ValidateSubscribeNetmapRequest(req); err != nil {
+				t.Fatalf("decoded SubscribeNetmapRequest failed validation: %v", err)
+			}
+		}
+	})
+}
+
+func TestKeepaliveAndSubscribeWireBounds(t *testing.T) {
+	raw, err := proto.Marshal(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeControllerMessage(raw); err != nil {
+		t.Fatalf("valid empty keepalive rejected: %v", err)
+	}
+	// Field 1 inside Keepalive is unknown and must be rejected by the pre-scan.
+	if _, err := DecodeControllerMessage([]byte{0x32, 0x02, 0x08, 0x01}); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("unknown keepalive field accepted: %v", err)
+	}
+	if _, err := DecodeControllerMessage(append([]byte{0x32, 0x00}, make([]byte, MaxControlMessageBytes)...)); !errors.Is(err, ErrMessageTooLarge) {
+		t.Fatalf("oversized controller message accepted: %v", err)
+	}
+	sub, err := proto.Marshal(&controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, AcceptsKeepalive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeSubscribeNetmapRequest(sub)
+	if err != nil || !got.AcceptsKeepalive {
+		t.Fatalf("keepalive opt-in failed decode: req=%v err=%v", got, err)
+	}
 }
 
 func FuzzDecodeNetmapEnvelope(f *testing.F) {

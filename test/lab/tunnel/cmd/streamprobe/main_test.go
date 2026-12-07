@@ -4,8 +4,16 @@ import (
 	"context"
 	"testing"
 
+	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
+
+func TestObservationOptsIntoKeepalive(t *testing.T) {
+	req, err := (&observation{}).BuildSubscribeRequest(context.Background(), controlproto.ProtocolVersion{Major: 1})
+	if err != nil || !req.GetAcceptsKeepalive() {
+		t.Fatalf("subscribe request = %v, %v; accepts_keepalive must be true", req, err)
+	}
+}
 
 func TestAB21_ObservationRequiresSnapshotAndBinding(t *testing.T) {
 	for _, env := range []*controlv1.NetmapEnvelope{

@@ -28,6 +28,7 @@ const (
 	kindEnrollRequest
 	kindEnrollResponse
 	kindControlEnvelope
+	kindKeepalive
 )
 
 type fieldRule struct {
@@ -55,6 +56,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		3: {wireType: protowire.BytesType, maxBytes: 64, nested: kindProofResponse},
 		4: {wireType: protowire.BytesType, maxBytes: 2048, nested: kindEnrollResponse},
 		5: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, nested: kindNetmapEnvelope},
+		6: {wireType: protowire.BytesType, maxBytes: 0, nested: kindKeepalive},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType},
@@ -62,6 +64,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		3: {wireType: protowire.VarintType},
 		4: {wireType: protowire.VarintType},
 	},
+	kindKeepalive: {},
 	kindVersionHelloResponse: {
 		1: {wireType: protowire.VarintType},
 		2: {wireType: protowire.VarintType},
@@ -96,6 +99,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		2: {wireType: protowire.VarintType},
 		3: {wireType: protowire.VarintType},
 		4: {wireType: protowire.VarintType},
+		5: {wireType: protowire.VarintType},
 	},
 	kindNetmapEnvelope: {
 		1:  {wireType: protowire.VarintType, maxCount: 1},

@@ -91,7 +91,8 @@ run_experiment() {
     { ip -4 route show table all && ip -6 route show table all && ip -o link show && nft --stateless list ruleset; } | sha256sum
   }
   stop_owned() {
-    local var=$1 pid=${!1} i rc=0
+    local var=$1 i rc=0
+    local pid=${!var}
     [[ -n "$pid" ]] || return 0
     kill -TERM "$pid" 2>/dev/null || true
     for ((i=0; i<200; i++)); do
@@ -117,7 +118,7 @@ run_experiment() {
     stop_owned net_pid || rc=1
     # ADR-119: only this run's successfully created zhlab objects are removed.
     if ((own_ns)); then ip netns delete "$ns" || rc=1; fi
-    if ((own_dns)); then rm -f -- "/etc/netns/$ns/resolv.conf"; rmdir -- "/etc/netns/$ns" || rc=1; fi
+    if ((own_dns)); then rm -f -- "/etc/netns/$ns/resolv.conf"; rmdir -- "/etc/netns/$ns" || rc=1; rmdir -- /etc/netns 2>/dev/null; fi
     if [[ -n "$before" && -n "$evidence" ]]; then
       after=$(root_digest) || rc=1
       if [[ "$before" == "$after" ]]; then result 'root_network_unchanged=true'; else result 'root_network_unchanged=false'; rc=1; fi
@@ -149,6 +150,7 @@ run_experiment() {
     ns="zhlab-p114-${work##*.}"
     ip netns add "$ns"
     own_ns=1
+    mkdir -p -- /etc/netns
     mkdir -m 700 -- "/etc/netns/$ns"
     own_dns=1
     printf '%s\n' 'nameserver 10.0.2.3' > "/etc/netns/$ns/resolv.conf"

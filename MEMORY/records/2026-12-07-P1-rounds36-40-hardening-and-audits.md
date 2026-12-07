@@ -22,3 +22,9 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 - Six full runs. S5 and S8 passed in every run that reached them (4 of 4 after the fix below). One S5 failure was a script timing issue, not a product defect: ADR-040 keeps consumed attempts counted for up to 60 s (4 per machine, `initial value`), so reconnect loops while a node is disabled make the controller refuse that node for up to a minute after re-enable (`challenge_rejected reason=resource_exhausted`). `s5.sh` now retries `up` for up to about 80 s. Owner note: the effect on real re-enable latency is a consequence of the ADR-040 initial values.
 - S6 passed in 4 of 6 runs and lost one probe in 2 of 6 (zero-loss assertion fails). Still not stable; still waits on the owner decision about the apply gate window.
 - S7 pending (ADR-115).
+
+## Addendum: first P1-14 tunnel runs (ADR-119, no origin mTLS, SG-17 open)
+- The runner needed two fixes (`/etc/netns` parent missing, indirect expansion under `set -u`) and slirp4netns on the lab VM (installed with the owner's approval). Run on the VM against the owner's existing connector, origin on `127.0.0.1:9999` with the lab certificates.
+- 60 s window: enrollment of two synthetic nodes through the real edge, stream observed, grant create and revoke, root network unchanged: `p1-14: PASS`.
+- 5 min window: `p1-14: FAIL` in three runs. The observed netmap stream ended after about 150 s (152 s and 150.6 s measured) and the probe reported failure. The controller logged no stream error and has no 150 s timer in code. Not yet attributed: edge or connector idle limit, or a controller/gRPC keepalive effect. A control run against the origin without the tunnel has not been done. PASS of the 60 s run does not establish long-lived stream continuity. ADR-084 and SG-17 stay open.
+- The hostname was supplied through stdin only; no evidence or state directory contained it, and temporary state was removed.

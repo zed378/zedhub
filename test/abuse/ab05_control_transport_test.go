@@ -90,7 +90,9 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 		NetmapStreamer: &mockNetmapStreamer{
 			onSubscribe: func(sCtx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 				if session.NodeID == abCtrlNodeUUID {
-					for seq := uint64(1); seq <= 20; seq++ {
+					// Small snapshots fit the HTTP/2 flow-control window, so keep sending until the
+					// 8-entry queue overflows; a fixed small count made this test flaky (AB-05).
+					for seq := uint64(1); seq <= 20000; seq++ {
 						if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, seq)); err != nil {
 							slowOverflowed.Store(true)
 							return err

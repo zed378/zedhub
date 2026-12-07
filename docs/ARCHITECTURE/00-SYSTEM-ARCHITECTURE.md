@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies Zedhub's system shape, traffic paths, and trust assumptions at the 2026-12-02 baseline. It describes the target system; no component or connectivity result is implemented or measured. Component details are in [boundaries](01-COMPONENTS-AND-BOUNDARIES.md), with decisions recorded in [ADRs](../../MEMORY/DECISIONS.md).
+This document specifies Zedhub's system shape, traffic paths, and trust assumptions at the 2026-12-02 baseline. It describes the target system, not an implementation or measurement report. Phase 1 code and limited overlay lab evidence exist; acceptance remains subject to the [progress board](../../TASKS/PROGRESS.md). NAT traversal, relay, DNS, console, updater and network lock descriptions are later-phase requirements. Component details are in [boundaries](01-COMPONENTS-AND-BOUNDARIES.md), with decisions recorded in [ADRs](../../MEMORY/DECISIONS.md).
 
 ## Product boundary
 

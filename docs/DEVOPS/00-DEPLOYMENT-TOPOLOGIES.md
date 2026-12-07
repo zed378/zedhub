@@ -52,9 +52,11 @@ through UPnP-IGD, NAT-PMP or PCP are optional traversal attempts, not enrollment
 prerequisites. A failed secure path must never produce a plaintext fallback.
 TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. ADR-050 specifies direct TLS 1.3 and explicit HTTP CONNECT with end-to-end identity validation and no TLS-inspection trust; proxy configuration format and authentication details remain PG-11. gRPC through Cloudflare Tunnel requires verification under PG-07.
 
-## Origin mTLS certificates (ADR-084)
+## Required origin mTLS certificates (ADR-084)
 
-The operator's private CA issues both the controller origin certificate and
+This is the required deployment procedure, not evidence that the installed cloudflared can present a client certificate. The real tunnel run has not been recorded; ADR-119 permits a first stream-only experiment on loopback without origin mTLS. Even a stream-test pass does not satisfy ADR-084 or close SG-17. The dedicated client identity check remains open under ADR-121.
+
+The operator's private CA must issue both the controller origin certificate and
 the dedicated `cloudflared` client certificate. Keep the CA signing key outside
 both service hosts. For certificate rotation, issue replacements from the
 operator CA, install the new CA trust material where needed before switching
@@ -70,11 +72,11 @@ authenticated with the dedicated `cloudflared` client certificate. Under ADR-119
 and ADR-121 (PG-36), client address headers (`CF-Connecting-IP`, `X-Forwarded-For`)
 remain untrusted in Phase 1 until the real tunnel test shows whether `cloudflared`
 can present a client certificate and the dedicated SAN identity check is decided.
-The origin listener is not publicly exposed (ADR-084). Deployment checks must
+The origin listener must not be publicly exposed (ADR-084); this is a deployment requirement, not an observed installation result. Deployment checks must
 verify the mandatory tunnel path and header overwrite condition before enabling
 per-source admission limits (SG-17).
 
-Controller metrics (Prometheus text `zedhub_*`, ADR-124) are exposed only on an
+Planned controller metrics (Prometheus text `zedhub_*`, ADR-124) must be exposed only on an
 internal listener and never on the public tunnel. Under ADR-130 (PG-28),
 operators run Prometheus and Alertmanager with shipped alert rule examples in
 Phase 4 (`P4-08`); the controller has no built-in notifier.
@@ -101,7 +103,7 @@ The owner's chosen deployment splits the two reachable components:
 
 - The controller host opens no inbound port; `cloudflared` keeps an outbound tunnel. Cloudflare must have gRPC enabled for the hostname, and long-lived netmap streams must be tested through it (PG-07).
 - The relay VPS needs TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 (`initial value`), plus its operator-provisioned certificate. The UDP ports are independently configurable and advertised explicitly.
-- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. Under ADR-049, the origin hop uses mutual TLS, the listener is restricted to the tunnel host or network, and the Cloudflare client-address header is trusted for admission limits only when the tunnel path is mandatory and the header is overwritten by Cloudflare; under ADR-119 and ADR-121, Phase 1 keeps client address headers untrusted and uses machine-identity and global limits until dedicated `cloudflared` client-certificate identity is verified. This does not add an inner encrypted channel (ADR-034).
+- Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. Under ADR-049, the origin hop must use mutual TLS, and the listener must be restricted to the tunnel host or network, and the Cloudflare client-address header is trusted for admission limits only when the tunnel path is mandatory and the header is overwritten by Cloudflare; under ADR-119 and ADR-121, Phase 1 keeps client address headers untrusted and uses machine-identity and global limits until dedicated `cloudflared` client-certificate identity is verified. This does not add an inner encrypted channel (ADR-034).
 - A deployment without Cloudflare (controller with its own public address) stays supported.
 
 ## Controller with several relays

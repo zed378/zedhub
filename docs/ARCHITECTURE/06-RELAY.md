@@ -1,6 +1,6 @@
 # 06 — Relay
 
-**Status:** Specified
+**Status:** Phase 2 design; relay forwarding, STUN and relay fallback are not implemented in Phase 1. Present-tense behavior below is required behavior, not relay-operation evidence.
 
 This document specifies the self-hosted relay's responsibilities, trust boundary, and relationship to direct connectivity. Baseline date: 2026-12-02. It describes the target system, with protocol details owned by the [relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) and execution owned by [Phase 2](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md).
 

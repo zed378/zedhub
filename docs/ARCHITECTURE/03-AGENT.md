@@ -1,8 +1,8 @@
 # 03 — Agent
 
-**Status:** P1 contracts updated through ADR-119; S1 to S4(d) pass in the overlay lab after round 33; S4(e1), S5, S6, S8, and tunnel runs remain pending or incomplete
+**Status:** Phase 1 in progress. The R39 coordinator reports S1?S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 and the real tunnel run not run. ADR-084 origin mTLS and SG-17 remain open.
 
-This document specifies `zedhubd` as the privileged endpoint agent, updated from the 2026-12-02 baseline for `ADR-104` through `ADR-119` and the P1 process contract. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents. `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock`, `hostlinux`, `daemon`) and overlay lab scripts exist, passing unit, `test/abuse`, and overlay lab S1 to S4(d) after round 33; integrated P1 acceptance still requires closing S4(e1) (`ADR-106` caller wiring), completing S5/S6/S8, omitted-`controllerURL` `P1-15` lab verification, and the Cloudflare Tunnel stream check (Hard rule 19).
+This document specifies `zedhubd` as the privileged endpoint agent, updated from the 2026-12-02 baseline for `ADR-104` through `ADR-119` and the P1 process contract. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents. `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock`, `hostlinux`, `daemon`) and overlay lab scripts exist, earlier unit and `test/abuse` evidence and coordinator-reported overlay lab S1?S4 passes by R39; integrated P1 acceptance still requires fixing and rerunning S6 and completing S5/S8, omitted-`controllerURL` `P1-15` lab verification, and the Cloudflare Tunnel stream check (Hard rule 19).
 
 ## Host role
 

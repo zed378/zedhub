@@ -19,9 +19,9 @@ const (
 	// SourceAttributionDirectTCP attributes per-source limits from the direct TCP peer IP
 	// and ignores all forwarded HTTP headers.
 	SourceAttributionDirectTCP
-	// SourceAttributionCloudflareMTLS trusts CF-Connecting-IP ONLY when origin mTLS
-	// authenticated the dedicated cloudflared client certificate and mandatory tunnel
-	// flags are enabled (ADR-049, ADR-084).
+	// SourceAttributionCloudflareMTLS names the planned guarded header mode.
+	// P1 serve refuses this mode: private-CA chaining does not establish a dedicated
+	// cloudflared identity (ADR-084, ADR-119, ADR-121; SG-17 remains open).
 	SourceAttributionCloudflareMTLS
 )
 

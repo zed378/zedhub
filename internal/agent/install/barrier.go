@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"slices"
 	"time"
 
@@ -111,6 +112,8 @@ type Installer struct {
 	activeEarliestKeyEx int64
 	activeOwnAddresses  []netip.Prefix
 	activeLeaseExpires  int64
+	activeSpec          *wg.DeviceSpec
+	activeFilter        admission.FilterPolicy
 }
 
 // NewInstaller validates dependencies and constructs an Installer.
@@ -283,6 +286,14 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	if err != nil {
 		return err
 	}
+	// U233/ADR-029: a running daemon's equal effective view preserves live
+	// echo tuples. Restart, expiry, changed policy or peer binding still clears
+	// them; gate closure, readback and durable commit remain mandatory.
+	preserveLive := i.hasActiveSnapshot && i.gateOpen &&
+		validated.View.PolicyRevision == i.activeRevision && i.activeSpec != nil &&
+		reflect.DeepEqual(spec.Peers, i.activeSpec.Peers) &&
+		slices.Equal(spec.SelfAddresses, i.activeSpec.SelfAddresses) &&
+		reflect.DeepEqual(validated.Filter, i.activeFilter)
 
 	// --- Five-step deny barrier (ADR-055 / ADR-057 / ADR-089) ---
 	abortIfCanceled := func() error {
@@ -330,8 +341,10 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	i.enrolled = true
 
 	// Step 2: Atomically replace static filter sets and flush live sets (gate stays closed).
-	if err := i.filter.ReplaceSets(ctx, validated.Filter); err != nil {
-		return i.detachLocked(ctx, err)
+	if !preserveLive {
+		if err := i.filter.ReplaceSets(ctx, validated.Filter); err != nil {
+			return i.detachLocked(ctx, err)
+		}
 	}
 	if err := abortIfCanceled(); err != nil {
 		return err
@@ -399,6 +412,8 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	i.activeDeadlineMono = deadlineMono
 	i.activeEarliestKeyEx = earliestKeyExp
 	i.activeOwnAddresses = slices.Clone(validated.View.Self.Addresses)
+	i.activeSpec = &spec
+	i.activeFilter = validated.Filter
 	if validated.View.IsSnapshot {
 		i.activeLeaseExpires = validated.View.LeaseExpiresUnixS
 	}

@@ -1,14 +1,11 @@
 # P1-14 tunnel tooling
 
-## Round 38 orchestration draft
+## Round 39 first-stream runner
 
 [`run-p1-14.sh`](run-p1-14.sh) prepares the ordered ADR-119 first-stream
-experiment. **Real execution is currently refused:** the R38 assignment bans
-the public hostname in every file, while ADR-113 requires that origin in
-protected enrollment/identity/installation state. U223 asked for clarification;
-there is no switch that bypasses this conflict. The execution body is retained
-for coordinator review and is not called. No live result or Bash validation is
-claimed by this draft.
+experiment. R39 permits the ADR-113 origin binding in temporary protected agent
+state only. The runner now calls the execution body. No live result or Bash
+validation is claimed here; the coordinator must run the checks below first.
 
 Supply `P114_HOSTNAME` only through the environment, with shell tracing off.
 Only `--dry-run` is accepted as an argument; any other argument, including any
@@ -16,46 +13,63 @@ token value or token-file path, is refused without echo. Root and a nonempty,
 valid hostname are required even for dry run. Dry run prints a fixed plan with
 `<redacted>` in place of the hostname and creates no files or processes other
 than its in-memory Python input validator. It performs no network operations.
-`P114_DURATION` defaults to `5m`; the draft accepts 60 seconds through 24 hours
+`P114_DURATION` defaults to `5m`; the runner accepts 60 seconds through 24 hours
 using integer `s`, `m` or `h` units. The minimum is an initial orchestration
 value to leave time for authentication and both audited grant changes, not an
 acceptance threshold.
 
-After owner clarification, coordinator review and syntax/tests on Linux, the
-prepared execution body also needs:
+After coordinator review and syntax/tests on Linux, execution needs:
 
-- `CERT_DIR` containing the operator-provisioned `controller.pem` and protected
-  `controller.key`, as specified in [ADR119.md](ADR119.md).
+- `P114_CERT_DIR` containing the operator-provisioned `controller.pem`, protected
+  `controller.key`, and public `origin-ca.pem`, as specified in [ADR119.md](ADR119.md).
+  Default: `$HOME/zerohub-lab/tunnel` (the effective root user's HOME under sudo).
 - `P114_BIN_DIR`, an absolute directory containing offline-built
   `zedhub-controller`, `zedhubd`, `zedhub`, `labinject`, `labtls` and
   `zhlab-streamprobe` (default: repository `bin/`). Build `labinject` from
   `./test/lab/overlay/inject`, `labtls` from `./test/lab/overlay/cmd/labtls`,
   and the probe from `./test/lab/tunnel/cmd/streamprobe`.
-- `P114_NAMESPACE`, an exclusively reserved, pre-provisioned `zhlab-...`
-  namespace with DNS and public HTTPS egress. A root-netns alias is refused by
-  namespace inode comparison. This script supplies no Internet topology: no
-  root route, link, firewall or sysctl may be changed to obtain connectivity.
+- By default, `slirp4netns` supplies user-mode public egress in a newly created
+  `zhlab-...` namespace using a `zhlab-egress` TAP and its default DNS forwarder.
+  It does not create root-network links, routes, rules or sysctls. Namespace
+  entry is checked before slirp configuration. Alternatively, `P114_NAMESPACE`
+  selects an exclusively reserved, pre-provisioned `zhlab-...` namespace with
+  DNS/public HTTPS egress. A root-netns alias is refused by inode comparison.
 - Linux/root, nftables 1.1.6, Python 3, OpenSSL 3, iproute2 and coreutils.
   The existing owner-managed cloudflared must already point to the ADR-119
   loopback origin. This script never reads connector configuration or tokens,
   starts/signals cloudflared, or changes its settings.
 
-The draft initializes a fresh database **before** admin bootstrap, provisions
+The runner initializes a fresh database **before** admin bootstrap, provisions
 one synthetic network, then enrolls an observed agent and a stopped synthetic
 grant peer sequentially in that namespace. The second identity supplies a
 valid non-self target for ordinary grant create/revoke; it is not a second
 observed stream. Their private keys stay on the node host. Config omits
 `controllerURL`. Credentials and state use owner-only temporary paths outside
-evidence and are removed on exit. The origin runs only on `127.0.0.1:9999`.
+evidence and are removed on exit. The hostname must never enter repository
+files, logs, shell history or evidence; only protected ephemeral agent state
+may persist it. The origin runs only on `127.0.0.1:9999`.
+
+With binaries and the existing connector prepared, supply the hostname from an
+environment-only operator session, with tracing/history disabled. The following
+uses an already populated variable and does not contain the actual hostname:
+
+```bash
+sudo P114_HOSTNAME="$P114_HOSTNAME" P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh --dry-run
+sudo P114_HOSTNAME="$P114_HOSTNAME" P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh
+```
 
 Only fixed result strings enter the separate `/tmp/zhlab-p114-evidence.*`
 directory. Child output is discarded. Cleanup signals and reaps only owned
-PIDs, removes only the new temporary state directory, and compares root
-network hashes in memory; it never deletes the supplied namespace or certificate
-directory. A namespace remains reserved to this run until the operator checks
+PIDs, removes the new temporary state directory and its own namespace/DNS file,
+and compares root network hashes in memory. It never deletes a supplied
+namespace or the certificate directory. A supplied namespace remains reserved until the operator checks
 that teardown removed the agent's owned objects, including on failure.
 
-**Update receipt is not yet observable in streamprobe.** The draft schedules
+`p1-14: PASS` means the stream window and scoped cleanup completed; `p1-14: FAIL`
+means refusal or failure (exit 1; interrupts retain 130/143). Evidence contains
+allowlisted fixed strings only. PASS does not establish full P1-14 acceptance.
+
+**Update receipt is not yet observable in streamprobe.** The runner schedules
 grant creation and revocation during the observation window, but records
 `update_delivery=not_verified`. The probe currently emits neither initial
 snapshot readiness nor a post-snapshot update receipt. Before this can prove

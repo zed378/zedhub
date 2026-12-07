@@ -1,17 +1,19 @@
 # Zedhub
 
-A self-hosted mesh VPN. Devices behind NAT, CGNAT, home routers, or mobile hotspots join a private network without port forwarding and without a public IP address. Traffic between devices is end-to-end encrypted with WireGuard and goes directly from device to device when NAT traversal succeeds. When it fails, the traffic goes through a relay you host, which forwards ciphertext it cannot read.
+A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where reachable and planned NAT traversal and self-hosted relay fallback in Phase 2.
 
-> **Status: specification only.** The production design is written in [`docs/`](docs/README.md). No code exists yet. The active phase is Phase 0, Foundation (see [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md)).
+> **Status: Phase 1, Core overlay, in progress.** Phase 0 exit was accepted (ADR-063). Controller, Linux agent and CLI code exists. The R39 coordinator reports overlay lab S1–S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 not run. The real Cloudflare Tunnel stream run is outstanding; origin mTLS (ADR-084) and SG-17 remain open. This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
 
-## What it does
+## Intended capabilities
+
+This list describes the target system. Phase 1 implements a limited Linux direct overlay with ping-only grants; NAT traversal and relay are Phase 2, DNS is Phase 3, and the console and routing features are Phase 4. These later capabilities are not available in Phase 1.
 
 - Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
 - Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.
 - Connects devices **directly** where possible: agents discover their public addresses through STUN, exchange candidates through the controller, and punch through NAT with authenticated probes. Router port mapping (UPnP-IGD, NAT-PMP, PCP) is used when the router offers it.
 - Falls back to a **self-hosted relay** when no direct path exists, for example between two symmetric NATs. Relays carry WireGuard ciphertext over UDP or over TLS on TCP 443, so they also work on networks that block UDP.
 - Applies a **default-deny policy**: a device is told about a peer only if it may talk to it, and the receiving agent filters every inbound packet.
-- Gives devices **names** (`<node>.<network>.zh.internal` by default) through a resolver inside the agent.
+- Plans device **names** (`<name>.<network>.zedhub.internal`, ADR-134) through a resolver inside the agent in Phase 3.
 - Adds **subnet routers and exit nodes** in a later phase, each one active only after an administrator approves it.
 
 ## The rendezvous point
@@ -39,17 +41,21 @@ Member devices need no public IP. The controller and at least one relay do need 
    +---------------------------------------------------------------+
 ```
 
-## How a device joins
+## Planned full-system enrollment
+
+The sequence below describes the target system, including future console, interactive login and relay features. In Phase 1, a separately running Linux daemon handles enrollment through the local CLI; the console, interactive login and relay path are not implemented.
 
 1. An administrator creates a pre-auth key in the console or API, or the user signs in interactively through the controller's login page.
-2. `zedhub up` starts the agent, which generates its keys locally and connects outbound to the controller over TLS on port 443.
+2. `zedhub up` asks the running agent to enroll; the agent generates its keys locally and connects outbound to the controller over TLS on port 443.
 3. The agent proves its identity by signing a server challenge with its machine key. If the network requires approval, the device waits as `pending` until an administrator approves it.
 4. The controller assigns stable addresses and streams the **netmap**: the peers this device may reach, their public keys, their endpoint candidates, and the inbound packet filter.
 5. The agent configures WireGuard, starts on the relay path immediately, and upgrades to a direct path when a probe succeeds.
 
-If the controller goes down, established tunnels keep working with the last netmap. New devices, policy changes, and key rotation wait until it returns.
+Established tunnels are required to continue with the last netmap only within the offline lease and key-expiry bounds (ADR-045). Controller-restart continuity is not yet accepted: R39 S6 reports interrupted traffic after reconnect. New devices, policy changes, and key rotation require the controller.
 
-## Components
+## Target components
+
+Roles and platforms below describe the intended system, not shipped platform support. Phase 1 wires only the Linux userspace WireGuard backend (ADR-118). Relay, console, local DNS, NAT traversal, and `netcheck` remain later-phase work.
 
 | Component | Binary | Runs on | Role |
 |---|---|---|---|
@@ -60,7 +66,7 @@ If the controller goes down, established tunnels keep working with the last netm
 | Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
-Everything is written in Go, shipped as static binaries and container images, and deployed with Docker Compose or systemd. The reasons for these choices are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md) (ADR-001 to ADR-020).
+The Go services are intended to ship as binaries and container images managed with Docker Compose or systemd. The planned console uses SvelteKit and TypeScript (ADR-018). Packaging and platform support require release evidence (ADR-133); compilation alone does not establish runtime support. Decisions are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md).
 
 ## Security model in brief
 
@@ -77,16 +83,16 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | Path | Contents | State |
 |---|---|---|
 | [`docs/`](docs/README.md) | The specification: plan, architecture, protocol, API, database, security, authorization, observability, console, DevOps, engineering, testing, performance | Specified |
-| [`TASKS/`](TASKS/README.md) | Task conventions, the progress board, the backlog of open questions and gaps, and six phase files with 66 task cards | No task started |
-| [`MEMORY/`](MEMORY/README.md) | Decision log (20 ADRs), change records, changelog, templates, feature specifications | Baseline 2026-12-02 |
+| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 1 active; see progress board |
+| [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
-| `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Go commands, packages, protocol schemas, console source, deployment files, the network-namespace NAT lab | Not created yet (P0-01) |
+| `cmd/`, `internal/`, `proto/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, deployment assets and lab tooling | Foundation and Phase 1 code exist; capability acceptance remains phase-gated |
 
 ## Roadmap
 
 | Phase | Goal |
 |---|---|
-| P0 Foundation | Go module, CI, cross-platform builds, the NAT lab, protobuf checks, release-signing skeleton |
+| P0 Foundation | Go module, local gates (no CI, ADR-025), cross-platform builds, the NAT lab, protobuf checks, release-signing skeleton |
 | P1 Core overlay | Controller, control protocol, Linux agent, CLI, direct connectivity when one side is reachable |
 | P2 NAT traversal and relay | STUN, hole punching, relay over UDP and TCP/TLS, path upgrade, roaming, `netcheck` |
 | P3 Policy, identity, DNS | Local accounts with TOTP, optional OIDC, admin roles, ACL policy, key expiry, internal DNS, audit API |

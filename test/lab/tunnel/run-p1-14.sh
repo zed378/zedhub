@@ -6,8 +6,10 @@ set +v
 set -Eeuo pipefail
 umask 077
 unset TUNNEL_TOKEN TUNNEL_TOKEN_FILE SSLKEYLOGFILE
+unset HISTFILE BASH_ENV ENV
+ulimit -c 0
 
-fail() { printf '%s\n' 'p1-14: refused or failed; review prerequisites and U223 gaps' >&2; exit 1; }
+fail() { printf '%s\n' 'p1-14: FAIL' >&2; exit 1; }
 dry=0
 # A strict argument allowlist rejects every token value/path without inspecting,
 # opening, or echoing it (AB-21). There are no positional or credential options.
@@ -35,53 +37,56 @@ PY
 if ((dry)); then
   cat <<'PLAN'
 p1-14: dry run; no files or network changes
-1. Verify Linux/root, offline-built binaries, CERT_DIR and an isolated zhlab namespace with public egress.
+1. Verify Linux/root, offline-built binaries and P114_CERT_DIR; create an isolated zhlab namespace with user-mode egress or use P114_NAMESPACE.
 2. Initialize a fresh synthetic DB with labinject init-db; admin bootstrap; create network and protected pre-auth files.
-3. Start only the owned origin on 127.0.0.1:9999 using CERT_DIR; leave the existing connector untouched.
+3. Start only the owned origin on 127.0.0.1:9999 using P114_CERT_DIR; leave the existing connector untouched.
 4. Fetch presented public CA certificates for <redacted>; write agent config without controllerURL.
 5. Enroll the observed agent and a synthetic grant peer in the namespace through <redacted>; stop daemons cleanly.
 6. Run experiment.py observe for P114_DURATION (default 5m); create and revoke an ordinary audited grant during the window.
 7. Record fixed results only; update receipt is pending separate instrumentation.
 8. Stop/reap owned children; remove temporary synthetic state; compare root networking before/after.
-p1-14: real execution blocked pending clarification of required hostname persistence in protected agent state
 PLAN
   exit 0
 fi
 
-# U223 gap: ADR-113 requires persistence of the supplied origin in three state
-# records. The R38 brief prohibits the hostname in ANY file. No opt-in switch
-# silently weakens that instruction. Coordinator must resolve it before wiring
-# the reviewed orchestration below into this entry point.
-fail
+# AB-21: all real-run diagnostics are discarded, including preflight failures.
+exec 3>&1
+exec >/dev/null 2>&1
+trap 'printf "%s\n" "p1-14: FAIL" >&3' EXIT
 
-# Prepared execution body. Deliberately unreachable until the gap above is
-# resolved; keeping it here makes the proposed lab operations reviewable.
+# R39 clarification: ADR-113 origin persistence is allowed only in ephemeral
+# protected agent state, outside the repository and evidence, deleted on exit.
 run_experiment() {
   [[ $(uname -s) == Linux ]] || fail
   local tool ns=${P114_NAMESPACE:-} script_dir repo bin work= evidence= controller_pid= daemon_pid= probe_pid=
+  local net_pid= egress_pid= own_ns=0 own_dns=0 cert_dir
   local node_a node_b network line key cfg sock attempt before= after= node
-  [[ "$ns" =~ ^zhlab-[A-Za-z0-9_-]{1,40}$ ]] || fail
+  [[ -z "$ns" || "$ns" =~ ^zhlab-[A-Za-z0-9_-]{1,40}$ ]] || fail
   script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   repo=$(CDPATH= cd -- "$script_dir/../../.." && pwd)
   bin=${P114_BIN_DIR:-$repo/bin}
-  for tool in ip nft python3 openssl timeout sha256sum cmp mktemp rm stat; do
+  for tool in ip nft python3 openssl timeout sha256sum cmp mktemp rm stat grep sleep mkdir chmod rmdir; do
     command -v "$tool" >/dev/null || fail
   done
   for tool in zedhub-controller zedhubd zedhub labinject labtls zhlab-streamprobe; do
     [[ -x "$bin/$tool" ]] || fail
   done
   bin=$(CDPATH= cd -- "$bin" && pwd)
-  [[ -n ${CERT_DIR:-} && -f "$CERT_DIR/controller.pem" && -f "$CERT_DIR/controller.key" ]] || fail
-  # ADR-119: never create root links/routes/rules to get namespace Internet.
-  # Operator supplies a reviewed, exclusively reserved zhlab namespace. Refuse
-  # an alias for the root namespace even if its name has the right prefix.
-  [[ $(stat -Lc %i /proc/self/ns/net) != $(ip netns exec "$ns" stat -Lc %i /proc/self/ns/net) ]] || fail
-  ulimit -c 0
+  cert_dir=${P114_CERT_DIR:-$HOME/zerohub-lab/tunnel}
+  [[ -f "$cert_dir/controller.pem" && -f "$cert_dir/controller.key" && -f "$cert_dir/origin-ca.pem" ]] || fail
+  if [[ -z "$ns" ]]; then command -v slirp4netns >/dev/null || fail; fi
   # AB-21: child diagnostics go to /dev/null; only literal result strings are
   # retained. Private node keys remain on this node host, outside evidence.
-  exec 3>&1
-  exec >/dev/null 2>&1
-  result() { printf '%s\n' "$1" >> "$evidence/result.txt"; }
+  # BEGIN FIXED EVIDENCE
+  result() {
+    # AB-21: an allowlist prevents future child/input diagnostics entering evidence.
+    case "$1" in
+      root_network_unchanged=true|root_network_unchanged=false|orchestration=completed|orchestration=failed|synthetic_db=initialized|origin=ready|edge_bundle=fetched|agents=enrolled_and_stopped|grant=created|grant=revoked|stream=observed|update_delivery=not_verified|result=PASS|result=FAIL) ;;
+      *) return 1 ;;
+    esac
+    printf '%s\n' "$1" >> "$evidence/result.txt"
+  }
+  # END FIXED EVIDENCE
   root_digest() {
     { ip -4 route show table all && ip -6 route show table all && ip -o link show && nft --stateless list ruleset; } | sha256sum
   }
@@ -94,7 +99,10 @@ run_experiment() {
       sleep 0.05
     done
     if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; rc=1; fi
-    wait "$pid" || rc=1
+    local status=0
+    wait "$pid" || status=$?
+    # P1-14: sleep/slirp terminate by SIGTERM; production daemons exit cleanly.
+    [[ "$status" == 0 || ( "$var" =~ ^(net_pid|egress_pid)$ && "$status" == 143 ) ]] || rc=1
     printf -v "$var" ''
     return "$rc"
   }
@@ -105,17 +113,26 @@ run_experiment() {
     stop_owned probe_pid || rc=1
     stop_owned daemon_pid || rc=1
     stop_owned controller_pid || rc=1
+    stop_owned egress_pid || rc=1
+    stop_owned net_pid || rc=1
+    # ADR-119: only this run's successfully created zhlab objects are removed.
+    if ((own_ns)); then ip netns delete "$ns" || rc=1; fi
+    if ((own_dns)); then rm -f -- "/etc/netns/$ns/resolv.conf"; rmdir -- "/etc/netns/$ns" || rc=1; fi
     if [[ -n "$before" && -n "$evidence" ]]; then
       after=$(root_digest) || rc=1
       if [[ "$before" == "$after" ]]; then result 'root_network_unchanged=true'; else result 'root_network_unchanged=false'; rc=1; fi
     fi
-    # Paths are exclusively mktemp-created constants; never remove CERT_DIR,
+    # Paths are exclusively mktemp-created constants; never remove P114_CERT_DIR,
     # the pre-provisioned namespace, or any connector object (ADR-119).
     if [[ -n "$work" ]]; then rm -rf -- "$work" || rc=1; fi
     if [[ -n "$evidence" ]]; then
-      if ((rc == 0)); then result 'orchestration=completed'; else result 'orchestration=failed'; fi
+      if ((rc == 0)); then
+        result 'orchestration=completed'; result 'result=PASS'
+      else
+        result 'orchestration=failed'; result 'result=FAIL'
+      fi
     fi
-    printf '%s\n' 'p1-14: scoped cleanup finished; inspect fixed result file in /tmp/zhlab-p114-evidence.*' >&3
+    if ((rc == 0)); then printf '%s\n' 'p1-14: PASS' >&3; else printf '%s\n' 'p1-14: FAIL' >&3; fi
     exit "$rc"
   }
   trap cleanup EXIT
@@ -125,6 +142,36 @@ run_experiment() {
   evidence=$(mktemp -d /tmp/zhlab-p114-evidence.XXXXXXXX)
   chmod 700 "$work" "$evidence"
   before=$(root_digest)
+  if [[ -z "$ns" ]]; then
+    # R39: user-mode egress needs no root veth, NAT, route or sysctl changes.
+    ns="zhlab-p114-${work##*.}"
+    ip netns add "$ns"
+    own_ns=1
+    mkdir -m 700 -- "/etc/netns/$ns"
+    own_dns=1
+    printf '%s\n' 'nameserver 10.0.2.3' > "/etc/netns/$ns/resolv.conf"
+    ip netns exec "$ns" sleep 86400 &
+    net_pid=$!
+    # Do not hand slirp a PID until it has entered our namespace: otherwise a
+    # scheduling race could configure the root namespace (shared-VM rule).
+    for ((attempt=0; attempt<100; attempt++)); do
+      kill -0 "$net_pid" || fail
+      if [[ $(stat -Lc %i "/proc/$net_pid/ns/net") == $(stat -Lc %i "/run/netns/$ns") ]]; then break; fi
+      sleep 0.1
+    done
+    ((attempt < 100)) || fail
+    # Initial slirp network/DNS defaults; all interface/route writes occur in ns.
+    slirp4netns --configure --disable-host-loopback --mtu=1500 "$net_pid" zhlab-egress &
+    egress_pid=$!
+    for ((attempt=0; attempt<100; attempt++)); do
+      kill -0 "$egress_pid" || fail
+      if ip -n "$ns" -4 address show dev zhlab-egress | grep -q 'inet '; then break; fi
+      sleep 0.1
+    done
+    ((attempt < 100)) || fail
+  fi
+  # Refuse a supplied alias for the shared root namespace before agent startup.
+  [[ $(stat -Lc %i /proc/self/ns/net) != $(ip netns exec "$ns" stat -Lc %i /proc/self/ns/net) ]] || fail
   mkdir -m 700 "$work/db" "$work/a" "$work/b"
   "$bin/labtls" -mode=pepper -out="$work/pepper"
   # ADR-080: admin commands must not initialize/migrate an empty database.
@@ -145,12 +192,12 @@ run_experiment() {
   done
   result 'synthetic_db=initialized'
   python3 "$script_dir/experiment.py" origin --binary "$bin/zedhub-controller" \
-    --cert-dir "$CERT_DIR" --db "$work/db/controller.db" --pepper-file "$work/pepper" \
+    --cert-dir "$cert_dir" --db "$work/db/controller.db" --pepper-file "$work/pepper" \
     --controller-id controller.zhlab.test &
   controller_pid=$!
   for ((attempt=0; attempt<100; attempt++)); do
     kill -0 "$controller_pid" || fail
-    if timeout --signal=TERM --kill-after=2s 5s "$bin/labtls" -mode=probe -ca="$CERT_DIR/controller.pem" -url=https://127.0.0.1:9999/healthz \
+    if timeout --signal=TERM --kill-after=2s 5s "$bin/labtls" -mode=probe -ca="$cert_dir/origin-ca.pem" -url=https://127.0.0.1:9999/healthz \
       -server-name=controller.zhlab.test -expect-status=200; then break; fi
     sleep 0.1
   done
@@ -208,3 +255,4 @@ PY
   result 'update_delivery=not_verified'
   exit 0
 }
+run_experiment

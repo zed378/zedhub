@@ -22,7 +22,7 @@ Do not set a release performance gate using an invented workload. Record unanswe
 
 | Measure | Definition | Target status |
 |---|---|---|
-| Direct-path setup time | Elapsed monotonic time from starting peer-path discovery with usable peer candidates to a verified direct WireGuard traffic exchange. | `<= 10 s` at p95 (`target`, ADR-126, Q-02 scale; unmeasured, tested in P2 lab). |
+| Direct-path setup time | Elapsed monotonic time from starting peer-path discovery with usable peer candidates to a verified direct WireGuard traffic exchange. | `<= 10 s` at p95 (`target`, ADR-126, Q-02 scale; unmeasured; to be tested in the P2 lab). |
 | First secure traffic time | Elapsed time from initiating peer traffic with an established control session to verified encrypted delivery over either relay or direct path. | Target value unresolved, Q-02. |
 | Relay latency overhead | Difference between matched direct and relayed round-trip observations under the recorded topology and load. | Target value unresolved, Q-02 and Q-03 (added with P2 lab, ADR-126). |
 | Relay resource overhead | Relay CPU, memory, and transport bytes per delivered payload byte for UDP and TLS/TCP separately. | Target value unresolved, Q-02 and Q-03 (added with P2 lab, ADR-126). |

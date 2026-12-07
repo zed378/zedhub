@@ -4,6 +4,8 @@
 
 This index maps the Zedhub baseline specification by subject. `docs/` describes what must be true; [`../TASKS/README.md`](../TASKS/README.md) describes the order and completion of work; [`../MEMORY/README.md`](../MEMORY/README.md) records what was decided and done.
 
+Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phase 1 is in progress. NAT traversal and relay (P2), DNS and account login (P3), console (P4), and the updater and network lock (P5) remain planned. Backup/restore implementation and recovery-drill evidence must be checked separately; no recovery guarantee follows from the runbook. The real Cloudflare Tunnel stream run is outstanding, and origin mTLS compliance (ADR-084) and SG-17 remain open under ADR-119/121. Performance figures labelled `target` or `initial value` are not measurements.
+
 ## Project entry points
 
 | Path | Purpose |

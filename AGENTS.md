@@ -4,7 +4,7 @@ Instructions for any AI coding agent (Claude Code, Codex, and others) and for hu
 
 ## Project summary
 
-This repository builds **Zedhub**, a self-hosted L3 mesh VPN on WireGuard. Member nodes run an agent (`zedhubd`) that makes only outbound connections, so they join without a public IP. A self-hosted controller (`zedhub-controller`) coordinates networks, nodes, public keys, addresses, and policy. Self-hosted relays (`zedhub-relay`) forward ciphertext when NAT traversal cannot build a direct path. Everything is Go.
+This repository builds **Zedhub**, a self-hosted L3 mesh VPN on WireGuard. The design uses an outbound agent (`zedhubd`) and a self-hosted controller (`zedhub-controller`) for networks, nodes, public keys, addresses, and policy. NAT traversal and self-hosted ciphertext relays (`zedhub-relay`) are planned for Phase 2, not available Phase 1 capabilities. Services are Go; the planned console uses SvelteKit and TypeScript (ADR-018).
 
 All engineering, design, and security work is already written in **`docs/`** (map in [`docs/README.md`](docs/README.md)) and is authoritative. **Do not re-derive the architecture, protocol, data model, API shapes, key model, or policy rules. Look them up.** Decisions and their alternatives are in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md) (ADR-001 to ADR-138).
 
@@ -12,13 +12,13 @@ All engineering, design, and security work is already written in **`docs/`** (ma
 
 ## Current state
 
-- Phase 0 foundation code exists (command skeletons, `internal/diag`, `internal/release`, `proto/`, the NAT lab under `test/lab`, harness-level abuse tests under `test/abuse`). There is no runtime overlay yet. Phase 0 exit was accepted on 2026-12-03 (ADR-063). The active phase is **Phase 1, Core overlay** ([`TASKS/PROGRESS.md`](TASKS/PROGRESS.md)); P1 specifications are in `MEMORY/specs/`. The project was renamed from Zerohub to Zedhub (ADR-041).
+- Phase 0 exit was accepted on 2026-12-03 (ADR-063). The active phase is **Phase 1, Core overlay** ([`TASKS/PROGRESS.md`](TASKS/PROGRESS.md)); controller, Linux agent, CLI and overlay lab code exist. The R39 coordinator reports S1–S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 not run. The real tunnel stream run, ADR-084 origin mTLS verification and SG-17 remain outstanding. This evidence does not establish Phase 1 exit or production deployment acceptance. P1 specifications are in `MEMORY/specs/`. The project was renamed from Zerohub to Zedhub (ADR-041).
 - One ADR is still **Proposed**: ADR-019 (network lock). Do not treat it as accepted. Owner decisions of 2026-12-02 are ADR-021 to ADR-041 (see the decisions log for ADR-027 onward); the first set, ADR-021 to ADR-026, is: controller behind Cloudflare Tunnel with the relay on its own VPS, Apache-2.0, cosign keyless signing, no HA for 1.0, **no CI for now** (record local `make` evidence instead and never claim CI results), and the accepted RBAC table and REST conventions.
 - Owner questions Q-01 to Q-13 are answered (Q-12: GitHub Issues, ADR-065). Owner decisions now run to ADR-138. Plan gaps (PG-nn) and security gaps (SG-nn, including SG-17 on the Cloudflare TLS termination) are open in [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md). [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) shows which cards wait on which entry.
 
 ## Setup, build, and test commands
 
-P0-01 repository and command skeletons and the P0-02 Makefile/scripts now exist. These are foundation entry points; there is no runtime overlay, implemented NAT lab, or CI pipeline yet. The development contract is in [`docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md); its baseline wording predates these skeletons.
+P0-01 command entry points and P0-02 Makefile/scripts now include Phase 1 implementation and lab tooling. Local test results have the scope recorded with each run; they do not establish unrun lab or tunnel behavior. There is no CI pipeline (ADR-025). The development contract is in [`docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md).
 
 Use GNU make and Bash (Linux, macOS, or Git Bash/WSL on Windows), with the Go toolchain pinned in `go.mod`. Race-enabled tests also require a supported host and C compiler. Install the pinned development tools with `bash scripts/setup.sh --install`; setup verifies Go rather than installing it.
 

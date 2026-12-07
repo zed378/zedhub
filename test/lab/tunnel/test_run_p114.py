@@ -1,8 +1,9 @@
-"""U223/AB-21: offline entry-point refusal and redacted plan (Linux Bash)."""
+"""U232/AB-21: offline boundaries and fixed-only evidence (Linux Bash)."""
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 
@@ -59,10 +60,37 @@ class RunnerBoundaryTests(unittest.TestCase):
                 self.assertNotIn(b'canary-token', proc.stdout + proc.stderr)
                 self.assert_redacted(proc)
 
-    def test_real_execution_remains_blocked(self):
-        proc = self.invoke()
+    def test_missing_binaries_refused_without_hostname(self):
+        env = os.environ.copy()
+        env.update(P114_HOSTNAME=self.canary, P114_BIN_DIR='/nonexistent/zhlab-binaries')
+        env.pop('BASH_ENV', None)
+        proc = subprocess.run(['bash', str(self.script)], env=env,
+                              capture_output=True, timeout=10, check=False)
         self.assertEqual(proc.returncode, 1)
         self.assert_redacted(proc)
+
+    def test_AB21_fake_evidence_tree_excludes_hostname(self):
+        # Exercise the runner's exact evidence writer without any live process,
+        # namespace, credential or network. A contaminating write must fail closed.
+        source = self.script.read_text(encoding='utf-8')
+        writer = source.split('# BEGIN FIXED EVIDENCE\n', 1)[1].split(
+            '# END FIXED EVIDENCE', 1)[0]
+        with tempfile.TemporaryDirectory(prefix='zhlab-evidence-test-') as folder:
+            env = os.environ.copy()
+            env.update(P114_HOSTNAME=self.canary, EVIDENCE_TEST_DIR=folder)
+            env.pop('BASH_ENV', None)
+            command = ('set -eu\nevidence="$EVIDENCE_TEST_DIR"\n' + writer +
+                       '\nresult "stream=observed"\nresult "update_delivery=not_verified"\n'
+                       'result "$P114_HOSTNAME" && exit 2\n'
+                       'grep -riF -f <(printf "%s\\n" "$P114_HOSTNAME") -- "$evidence" '
+                       '>/dev/null 2>&1 && exit 3\nexit 0\n')
+            proc = subprocess.run(['bash', '-c', command], env=env,
+                                  capture_output=True, timeout=10, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assert_redacted(proc)
+            for path in Path(folder).rglob('*'):
+                if path.is_file():
+                    self.assertNotIn(self.canary.encode(), path.read_bytes())
 
 
 if __name__ == '__main__':

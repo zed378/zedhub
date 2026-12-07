@@ -1,6 +1,6 @@
 # 05 — NAT Traversal
 
-**Status:** Specified
+**Status:** Phase 2 design; NAT traversal and router port mapping are not implemented in Phase 1. Present-tense behavior below is required behavior, not connectivity evidence.
 
 This document specifies how Zedhub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
 

@@ -170,9 +170,8 @@ func TestRuntimeExitObserverRequiresNonblockingCallback(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("observer did not start")
 	}
-	select {
-	case <-done:
+	time.Sleep(2 * budget)
+	if len(done) != 0 {
 		t.Fatal("runtime returned before synchronous observer completed")
-	case <-time.After(2 * budget):
 	}
 }

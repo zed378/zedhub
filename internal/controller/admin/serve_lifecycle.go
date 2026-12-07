@@ -60,7 +60,7 @@ func runController(ctx context.Context, srv controllerServer, publisher controll
 }
 
 func shutdownController(srv controllerServer) error {
-	// PG-36: preserve the existing 5 s implementation value pending owner review.
+	// ADR-121/PG-36: five seconds is the accepted initial shutdown value.
 	// The parent may already be canceled, so cleanup needs a fresh context.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

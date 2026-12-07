@@ -26,9 +26,9 @@ Operational logs from `zedhubd` and `zedhub-controller` write to `stderr` as `sl
 
 ### Agent events (`zedhubd`)
 
-*Status:* Implemented and wired in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`). Linux unit tests (`internal/agent/bootstrap/events_linux_test.go`), `test/abuse/ab_agent_events_test.go`, and overlay lab S1 to S4(d) runs exercise it; in overlay lab S4(e1) failure output, `zedhubd` emitted `phase=recovery event=startup outcome=failure`.
+*Status:* Implemented and wired in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`). Linux unit tests (`internal/agent/bootstrap/events_linux_test.go`, `events_linux_exit_test.go`, `attempt_linux_test.go`), `test/abuse/ab_agent_events_test.go`, and overlay lab runs exercise it; in historical round-33 overlay lab S4(e1) failure output, `zedhubd` emitted `phase=recovery event=startup outcome=failure`, and the R39 coordinator reports S1 to S4 passing (including S4(e1) after `CloseGateOnVersionRefusal` wiring).
 
-On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`, normally `stderr` under systemd/`journald` per `ADR-125`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger`. Every line carries `time` (UTC from host clock, `ADR-125`), `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only (never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters, `AB-21`). Whenever `err != nil` or `event == "apply"`, `emit` also appends `detail` from `eventErrorDetail(err)`. Log rotation and retention belong to `journald` or the service manager, and there is no sensitive diagnostic mode (`ADR-125`).
+On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`, normally `stderr` under systemd/`journald` per `ADR-125`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger` (`ControlAttempt`) and `ExitObserver` (`RuntimeExit`). Every line carries `time` (UTC from host clock, `ADR-125`), `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only (never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters, `AB-21`). Whenever `err != nil` or `event == "apply"`, `emit` also appends `detail` from `eventErrorDetail(err)`. Log rotation and retention belong to `journald` or the service manager, and there is no sensitive diagnostic mode (`ADR-125`).
 
 | `event` | Fields | Allowlisted values and notes |
 |---|---|---|
@@ -36,24 +36,17 @@ On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.
 | `enrollment` | `outcome`, `reason` (plus `detail` on failure) | Covers `PrepareUp` and session binding, including reuse of saved identity (`ADR-105`, `ADR-108`). |
 | `control_state` | `state`, `outcome`, `reason` | Driven by `control.ClientConfig.StateObserver`; `state` is `disconnected`, `dialing`, `authenticating`, `connected`, `backoff`, `tls-error`, `stopped`, or `unknown`; `outcome=success`, `reason=none`. |
 | `control_attempt` | `outcome`, `reason`, `detail` | Failed attempts emit `outcome=failure`; `reason` and `detail` use the same fixed category: `tls_error`, `dial_failed`, `auth_failed`, `version_refused`, `sequence_divergence`, `stream_closed`, `canceled`, or `other`. Classification uses error identity, typed causes and gRPC status codes, never error text. Ambiguous failures use `other`; nil errors emit nothing. |
+| `runtime_exit` | `outcome`, `reason`, `detail` | Emitted via `ExitObserver` (`internal/agent/runtime`) when the supervision loop stops on its own (not on process shutdown). Emits `level=ERROR`, `outcome=failure`, `reason=runtime`, and `detail` set to `control_session_stopped`, `lease_check`, `shutdown_failed`, or `other`; nil errors emit nothing. |
 | `apply` | `outcome`, `reason`, `detail` | Emitted for netmap installation outcomes, `OnIntegrityError`, and installer lease-check / `Down` failures. |
 | `gate` | `state`, `reason` (or `cause`, `outcome`, `reason`, `detail` on isolation failure) | Normal transitions (`INFO`) emit `state` (`open` or `closed`) and `reason` (`startup`, `recovery`, `apply`, `apply_failed`, `integrity`, `lease_expired`, `lease_check_failed`, `down`, or `unknown`); repeated unchanged states are suppressed, and a control disconnect alone never closes or reports closure of a valid offline gate. When `IsolationFailed` is true, emits `ERROR` with `state=unknown`, `cause` set to the trigger reason, `outcome=failure`, `reason=isolation_failed`, and `detail=isolation_failed` (never claiming the kernel gate closed). |
 
-Allowlisted `reason` categories (`eventErrorClass`): `none`, `canceled`, `deadline`, `conflicting_duplicate`, `policy_integrity`, `sequence`, `identity`, `lease_expired`, `isolation_failed`, `filter_unavailable`, `credential`, `enrollment`, `identity_state`, `protected_state`, `binding`, `network_required`, `config`, `ownership`, `shutdown`, `startup`, `resource_exhausted`, `unauthenticated`, `permission_denied`, `unavailable`, `failure`. Arbitrary unmapped errors emit `failure`, and unrecognized phase/reason/state inputs map to `unknown`.
+Allowlisted `reason` categories (`eventErrorClass`): `none`, `canceled`, `deadline`, `conflicting_duplicate`, `policy_integrity`, `sequence`, `identity`, `lease_expired`, `isolation_failed`, `filter_unavailable`, `credential`, `enrollment`, `identity_state`, `protected_state`, `binding`, `network_required`, `config`, `ownership`, `shutdown`, `startup`, `resource_exhausted`, `unauthenticated`, `permission_denied`, `unavailable`, `failure`. Arbitrary unmapped errors emit `failure`, unrecognized phase/reason/state inputs map to `unknown`, and `runtime_exit` emits `reason=runtime`.
 
-Allowlisted `detail` categories (`eventErrorDetail`): `none`, `context_canceled`, `nft_timeout`, `context_deadline`, `nft_outcome_unknown`, `nft_command_failed`, `nft_readback`, `nft_version`, `nft_version_probe`, `wg_outcome_unknown`, `wg_verification`, `wg_isolation`, `isolation_failed`, `filter_unavailable`, `other`.
+Allowlisted `detail` categories (`eventErrorDetail`): `none`, `cause_stream_closed`, `cause_reconnect`, `cause_apply_failed`, `cause_shutdown`, `cause_view_revoked`, `cause_installer_teardown`, `cause_request_canceled`, `context_canceled`, `nft_timeout`, `context_deadline`, `nft_outcome_unknown`, `nft_command_failed`, `nft_readback`, `nft_version`, `nft_version_probe`, `wg_outcome_unknown`, `wg_verification`, `wg_isolation`, `isolation_failed`, `filter_unavailable`, `other`. (`control_attempt` and `runtime_exit` emit their own fixed `detail` sets listed in the table above.)
 
 ### Controller events (`zedhub-controller`)
 
-*Status:* A portable sink and challenge-handler decorator exist in
-`internal/controller/serve/events.go` (`NewEventLogger`, `ObserveChallenge`),
-tested on Linux in `test/abuse/ab_controller_events_test.go` and
-`test/abuse/ab_round31_review_test.go`. Production wiring into
-`zedhub-controller serve` (`internal/controller/admin/admin.go` and
-`cmd/zedhub-controller`) is still missing: `serve.NewEventLogger` has no callers
-outside `test/abuse/`, so live controller event output is not emitted or
-observed yet. This section documents the sink contract, not live controller
-output.
+*Status:* `serve.NewEventLogger` and `ObserveChallenge` (`internal/controller/serve/events.go`) are wired into `cmd/zedhub-controller/main.go`, `internal/controller/admin/admin.go`, and `internal/controller/serve/serve.go` for `start`, `history_epoch`, `listen`, `shutdown`, `challenge_rejected`, and `auth_rejected`, and tested on Linux in `test/abuse/ab_controller_events_test.go`, `test/abuse/ab_log_hygiene_test.go`, and `test/abuse/ab_round31_review_test.go`. `StreamOpen`, `StreamClose`, `Publish`, and enforcing-layer `Rejection` are implemented on `serve.EventLogger` and tested in `test/abuse/`, with production wiring into `transport` and `netmap` still pending (planned).
 
 The sink writes mutex-serialized complete `slog` text lines to an
 operator-owned writer; a nil writer disables output. Each line carries
@@ -65,12 +58,14 @@ configuration paths are included (AB-21).
 
 | `event` | Meaning and fixed categories |
 |---|---|
-| `start` | Startup completion/failure supplied by the process owner. |
-| `listen` | Listener bind result, without an address or path. |
-| `auth_rejected`, `challenge_rejected` | Enforcing-layer `Rejection` accepts exact reasons `rate`, `capacity`, `identity`, `proof`; unknown phases/reasons map to `unknown`. The challenge decorator reports only the available error class and preserves the underlying handler result. |
-| `stream_open` | An actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
-| `stream_close` | One admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
-| `netmap_publish` | Actual enqueue/send outcome; subscription completion must not be labelled publication. |
+| `start` | Startup completion/failure supplied by the process owner (wired in `cmd/zedhub-controller`, `admin`, and `serve`). |
+| `history_epoch` | `ADR-114` durable history-epoch reservation outcome during `serve.Run` (wired in `serve`). |
+| `listen` | Listener bind result, without an address or path (wired in `serve`). |
+| `shutdown` | Controller server/publisher teardown outcome at the end of `serve.Run` (wired in `serve`). |
+| `auth_rejected`, `challenge_rejected` | Wired through `ObserveChallenge` in `serve` (reports the available error class and preserves the handler result). Enforcing-layer `Rejection` accepts exact reasons `rate`, `capacity`, `identity`, `proof` (unknown phases/reasons map to `unknown`), implemented on the sink and planned for production enforcing-layer wiring. |
+| `stream_open` | Planned production wiring (sink implemented): an actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
+| `stream_close` | Planned production wiring (sink implemented): one admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
+| `netmap_publish` | Planned production wiring (sink implemented): actual enqueue/send outcome; subscription completion must not be labelled publication. |
 
 Error classification permits `none`, `canceled`, `deadline`, `eof`,
 `resource_exhausted`, `queue_overflow`, `unauthenticated`, `permission_denied`,

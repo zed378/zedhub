@@ -21,7 +21,6 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 	"github.com/zed378/zedhub/internal/controller/transport"
-	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
@@ -128,8 +127,27 @@ func handleExitError(err error, stderr io.Writer) int {
 	}
 	code := exitCodeForError(err)
 	// AB-21: never echo raw untrusted inputs or secrets in CLI stderr.
-	_, _ = fmt.Fprintf(stderr, "error: %s\n", diag.Redact(err.Error()))
+	_, _ = fmt.Fprintf(stderr, "error: %s\n", safeExitMessage(err))
 	return code
+}
+
+// AB-21: only known sentinel text crosses the CLI diagnostic boundary.
+func safeExitMessage(err error) string {
+	for _, known := range []error{
+		ErrUnsupportedPlatform, ErrPermissionDenied, ErrUnsafeDBStorage,
+		pepper.ErrUnsupportedPlatform, pepper.ErrInvalidFile, pepper.ErrInvalidConfig,
+		store.ErrBusy, store.ErrSchemaUninitialized, store.ErrSchemaTooOld,
+		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
+		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
+		store.ErrPoolExhausted, store.ErrNotFound, cli.ErrInvalidFlag,
+		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
+		ipam.ErrInvalidIPv4Prefix, ipam.ErrInvalidIPv6Prefix,
+	} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return "controller operation failed"
 }
 
 func exitCodeForError(err error) int {

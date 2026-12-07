@@ -113,8 +113,9 @@ continuity within the valid installed lease (`TestAB10_HistoryEpochSurvivesResta
 `TestAB10_StartupReservesOneDurableEpoch`, `TestAB10_HistoryEpochClaimsAreUniqueAndBounded`,
 `TestAB10_AB12_AB13_Netmap_ControllerEpochRestart`,
 `TestAB10_HistoryEpochRestartReceiver`). Overlay lab `s6.sh` asserts this
-contract. The R39 coordinator reports S6 failed with about nine seconds of lost
-probes after reconnect; in-process continuity tests do not establish live
+contract. The R40 coordinator record of the round 39 post-U233 run reports one
+lost probe (`seq=9, rc=6`) during reconnect; S6 still fails its zero-loss assertion.
+In-process continuity tests do not establish live
 WireGuard restart continuity. Restoring a backup
 with a lower counter can leave agents refusing the controller until the counter
 is raised beyond their installed history; startup alone does not prove that a
@@ -124,24 +125,28 @@ P1 CLI checks use canonical node IDs or overlay addresses of visible peers
 for `ping` (ADR-116), implemented and tested with `TestAB12_PeerAddressSelectorPinsProbeAddress`,
 `FuzzResolvePeerSelector`, and `TestAB12_AB21_PingSelectorRefusesNamesWithoutLookupOrEcho`.
 Names and invalid selectors receive a fixed refusal without echoing the selector
-or performing a name lookup. `up --abandon-pending` (ADR-117) is implemented and
-tested in `internal/cli`, `internal/agent/localapi`, `internal/agent/lifecycle`,
-`internal/agent/runtime`, `internal/agent/enrollflow`, `internal/agent/identity`,
-and `test/abuse` (`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`,
-`ab_round31_review_test.go`, `FuzzLocalSocketDecode`), while `daemon`/`bootstrap`
-wiring (`Supervisor` and `prepareAndBind`) and overlay lab execution remain
-pending. `up --controller <domain|https-url>` (ADR-113) is implemented and
-tested in unit, fuzz, and `test/abuse` suites (`ab_cli_controller_flag_test.go`,
-`ab_controller_binding_test.go`, `ab_controller_flag_redirect_test.go`), while
-omitted-`controllerURL` real-controller lab verification remains pending.
+or performing a name lookup. `up --abandon-pending` (ADR-117) is wired through
+`internal/cli`, `internal/agent/localapi`, `internal/agent/lifecycle`,
+`internal/agent/daemon` (`Supervisor` and `ForwardingHandler`),
+`internal/agent/bootstrap` (`prepareAndBind`), `internal/agent/runtime`,
+`internal/agent/enrollflow`, `internal/agent/identity`, and `test/abuse`
+(`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`,
+`ab_round31_review_test.go`, `FuzzLocalSocketDecode`), while overlay lab
+execution remains pending. `up --controller <domain|https-url>` (ADR-113) is
+implemented and tested in unit, fuzz, and `test/abuse` suites
+(`ab_cli_controller_flag_test.go`, `ab_controller_binding_test.go`,
+`ab_controller_flag_redirect_test.go`), while omitted-`controllerURL`
+real-controller lab verification remains pending.
 
-Historical overlay lab status after round 33: `test/lab/overlay/run.sh` passes controller
-serve, S1, S2, S3, and `s4.sh` S4(a) through S4(d); S4(e1) fails because
-`CloseGateOnVersionRefusal` (`ADR-106`) has no caller in `install`/`hostlinux`/`bootstrap`;
-S5, S6, and S8 have not run after S4.
+Historical overlay lab status after round 33: `test/lab/overlay/run.sh` passed controller
+serve, S1, S2, S3, and `s4.sh` S4(a) through S4(d); at round 33, S4(e1) failed because
+`CloseGateOnVersionRefusal` (`ADR-106`) then had no caller in `install`/`hostlinux`/`bootstrap`,
+and S5, S6, and S8 had not run after S4.
 
-This historical status is superseded by the R39 coordinator report: S1–S4
-pass, S6 fails after reconnect with about nine seconds of lost probes, and
+This historical status is superseded by the coordinator evidence recorded in R40
+(with `CloseGateOnVersionRefusal` now wired in `internal/agent/install/barrier.go`
+and `internal/agent/hostlinux/host.go`):
+S1–S4 pass, S6 still fails after U233 with one lost probe (`seq=9, rc=6`), and
 S5/S8 have not run. The real tunnel stream run remains outstanding, and no
 ADR-084 origin mTLS or SG-17 acceptance is claimed.
 

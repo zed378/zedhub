@@ -5,6 +5,7 @@ package admin
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,7 +97,13 @@ func (g *testingHostGuard) LoadPepper(pepperPath, dbDir string) (pepper.Secret, 
 		}
 	}
 	// #nosec G304 -- test-only helper reading test-configured pepper fixture.
-	data, err := os.ReadFile(absP)
+	f, err := os.Open(absP)
+	if err != nil {
+		return pepper.Secret{}, pepper.ErrInvalidFile
+	}
+	defer func() { _ = f.Close() }()
+	// AB-21: even the test guard must not allocate an unbounded secret file.
+	data, err := io.ReadAll(io.LimitReader(f, pepper.Size+1))
 	if err != nil || len(data) != pepper.Size {
 		clear(data)
 		return pepper.Secret{}, pepper.ErrInvalidFile

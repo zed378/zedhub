@@ -128,6 +128,14 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservedAddr := probe.Addr().String()
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var stdout syncEventTextBuffer
 	var stderr bytes.Buffer
 
@@ -139,7 +147,7 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 		serveCode = admin.RunWithOptions(serveCtx, []string{
 			"serve", "--db", dbPath, "--pepper-file", "synthetic-pepper-path",
 			"--tls-cert", certPath, "--tls-key", keyPath,
-			"--controller-id", "controller.test", "--listen", "127.0.0.1:0",
+			"--controller-id", "controller.test", "--listen", reservedAddr,
 			"--source-attribution", "direct-tcp",
 		}, &stdout, &stderr, "test", admin.Options{HostGuard: eventServeHostGuard{
 			HostGuard: admin.NewHostGuardForTesting(func() int { return 0 }), secret: pep,
@@ -150,21 +158,19 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 		<-doneCh
 	}()
 
-	var listenAddr string
+	// The ready line no longer prints the address (log hygiene), so wait for the
+	// fixed text and use the address reserved above.
+	listenAddr := ""
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		txt := stdout.String()
-		if idx := strings.Index(txt, "listening on "); idx >= 0 {
-			rest := txt[idx+len("listening on "):]
-			if sp := strings.IndexByte(rest, ' '); sp > 0 {
-				listenAddr = rest[:sp]
-				break
-			}
+		if strings.Contains(stdout.String(), "listening on configured address") {
+			listenAddr = reservedAddr
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if listenAddr == "" {
-		t.Fatalf("serve did not report ready address; stdout=%q", stdout.String())
+		t.Fatalf("serve did not report ready; stdout=%q", stdout.String())
 	}
 	_, listenPort, splitErr := net.SplitHostPort(listenAddr)
 	if splitErr != nil {

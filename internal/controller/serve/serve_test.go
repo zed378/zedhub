@@ -114,7 +114,7 @@ func TestAB21_RunEmitsLifecycleEventsAndRejectsBadConfig(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("Run() error = %v", err)
 		}
-		if !strings.Contains(stdout.String(), "zedhub-controller listening on 127.0.0.1:") {
+		if stdout.String() != "zedhub-controller listening on configured address (TLS 1.3)\n" {
 			t.Fatalf("missing readiness line in stdout: %q", stdout.String())
 		}
 		for _, want := range []string{

@@ -1,8 +1,8 @@
 # 03 — Agent
 
-**Status:** Phase 1 in progress. The R39 coordinator reports S1?S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 and the real tunnel run not run. ADR-084 origin mTLS and SG-17 remain open.
+**Status:** Phase 1 in progress. The R39 coordinator reports S1 to S4 passing, S6 failing with one lost probe (`seq=9, rc=6`) during reconnect after U233, per the R40 coordinator record, and S5/S8 and the real tunnel run not run. ADR-084 origin mTLS and SG-17 remain open.
 
-This document specifies `zedhubd` as the privileged endpoint agent, updated from the 2026-12-02 baseline for `ADR-104` through `ADR-119` and the P1 process contract. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents. `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock`, `hostlinux`, `daemon`) and overlay lab scripts exist, earlier unit and `test/abuse` evidence and coordinator-reported overlay lab S1?S4 passes by R39; integrated P1 acceptance still requires fixing and rerunning S6 and completing S5/S8, omitted-`controllerURL` `P1-15` lab verification, and the Cloudflare Tunnel stream check (Hard rule 19).
+This document specifies `zedhubd` as the privileged endpoint agent, updated from the 2026-12-02 baseline for `ADR-104` through `ADR-119` and the P1 process contract. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents. `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock`, `hostlinux`, `daemon`) and overlay lab scripts exist, earlier unit and `test/abuse` evidence and coordinator-reported overlay lab S1 to S4 passes by R39; integrated P1 acceptance still requires fixing and rerunning S6 and completing S5/S8, omitted-`controllerURL` `P1-15` lab verification, and the Cloudflare Tunnel stream check (Hard rule 19).
 
 ## Host role
 
@@ -64,7 +64,7 @@ State files inside `stateDir` (root-owned `0600` regular files, no symlink follo
 | File | Contract |
 |---|---|
 | `agent.lock` | Process-lifetime ownership lock (`ADR-111`, implemented in `internal/agent/agentlock` and `internal/agent/bootstrap`): holds no data; acquired via non-blocking exclusive `flock` **first** before any stale dataplane recovery or state mutation and released **last** after overlay teardown and socket close (`TestAB10_AgentLock*`, `TestAB20_AgentLock*`, `TestAB20_AB21_ZedhubdProcess`, and overlay lab S1). A second daemon targeting the same `stateDir` fails closed without touching the directory, interface, or filter. |
-| `enrollment-pending.json` | Pending enrollment binding (`ADR-105`, `ADR-113`): versioned strict JSON written atomically before sending `ENROLL`, holding `client_op_id`, `controller_id`, optional `controller_url`, and `network_id` (never the pre-auth key). Removed after `identity.json` is saved. On retry after restart, the operator must supply the pre-auth key again; `up --abandon-pending` (`ADR-117`) discards an idle pending enrollment only on an unenrolled node (implemented and tested in `cli`/`localapi`/`lifecycle`/`runtime`/`enrollflow`/`identity` and `test/abuse`, with `daemon`/`bootstrap` wiring and lab runs pending), then requires protected pre-auth key input and creates a new client operation ID. |
+| `enrollment-pending.json` | Pending enrollment binding (`ADR-105`, `ADR-113`): versioned strict JSON written atomically before sending `ENROLL`, holding `client_op_id`, `controller_id`, optional `controller_url`, and `network_id` (never the pre-auth key). Removed after `identity.json` is saved. On retry after restart, the operator must supply the pre-auth key again; `up --abandon-pending` (`ADR-117`) discards an idle pending enrollment only on an unenrolled node (wired through `cli`, `localapi`, `lifecycle`, `daemon` `Supervisor`/`ForwardingHandler`, `bootstrap` `prepareAndBind`, `runtime`, `enrollflow`, and `identity`, with unit and `test/abuse` coverage and overlay lab runs pending), then requires protected pre-auth key input and creates a new client operation ID. |
 | `identity.json` | Completed enrollment identity (`ADR-101`, `ADR-113`): versioned strict JSON (`<= 4 KiB`) holding `controller_id`, optional `controller_url`, `network_id`, `node_id`, and `client_op_id`, written atomically after the initial protected installation record (`ADR-108`) and never silently overwritten by a different identity. |
 | Protected installation record | Single versioned HMAC-SHA-256 record under a separate 32-byte node-local key holding the nondecreasing revision floor, pending candidate, and last committed installation with `ADR-088` canonical digests (`ADR-058`, `ADR-089`). Created at successful enrollment before `identity.json` (`ADR-108`); once `identity.json` exists, a missing or corrupt record is always an error. Under `ADR-057`, P1 never reopens traffic from disk after restart; the record supplies the revision floor and diagnostics only. |
 
@@ -72,7 +72,7 @@ State files inside `stateDir` (root-owned `0600` regular files, no symlink follo
 
 ### Process entry and exit contract
 
-`zedhubd` takes optional flags `--config <path>` and `--socket <path>` (`--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`; `--socket` defaults to `/run/zedhub/agent.sock` per `ADR-044`; explicit empty `--config` is usage error exit `2`), while `--version`/`-version` and `--help`/`-h` remain side-effect-free. Process exit codes are:
+`zedhubd` takes optional flags `--config <path>` and `--socket <path>` (`--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`; `--socket` defaults to empty on the flag and resolves to `/run/zedhub/agent.sock` in `localapi.NewServer` per `ADR-044`; explicit empty `--config` or `--socket` is usage error exit `2`), while `--version`/`-version` and `--help`/`-h` remain side-effect-free. Process exit codes are:
 
 | Exit code | Meaning |
 |---|---|
@@ -80,11 +80,11 @@ State files inside `stateDir` (root-owned `0600` regular files, no symlink follo
 | `1` | Startup failure (including `agent.lock` already held, invalid configuration/trust/permissions, or socket bind failure) |
 | `2` | CLI usage error |
 
-Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`) and overlay lab scripts exist, and S1 to S4(d) pass on the lab VM after round 33; integrated acceptance remains pending until S4(e1) (`ADR-106` caller wiring), S5, S6, S8, omitted-`controllerURL` `P1-15`, and tunnel tests pass (Hard rule 19).
+Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`) and overlay lab scripts exist, and S1 to S4 pass on the lab VM as reported by the R39 coordinator (including S4(e1) after `ADR-106` caller wiring in `internal/agent/install/barrier.go` and `internal/agent/hostlinux/host.go`); integrated acceptance remains pending until S5, passing S6, S8, omitted-`controllerURL` `P1-15`, and tunnel tests pass (Hard rule 19).
 
 P1 uses direct UDP only; relay fallback, traversal and roaming rows below describe P2 (planned, not implemented in P1). In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting (`listenPort`, default `51820`). Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
 
-ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration (P1 uses only wireguard-go per ADR-118), and netlink through `golang.org/x/sys` for links, addresses and routes. Under ADR-120 (PG-35), the total budget for one host netlink dump is `256 KiB` and `16,384` headers (`initial value`), failing closed above that ceiling (`AB-05`; code and boundary tests are scheduled separately and are not claimed complete by this specification). nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
+ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration (P1 uses only wireguard-go per ADR-118), and netlink through `golang.org/x/sys` for links, addresses and routes. Under ADR-120 (PG-35), the total budget for one host netlink dump is `256 KiB` and `16,384` headers (`initial value`, set in `internal/agent/wg/netlink_linux.go`, while per-message `parseAttrs` retains `64 KiB`), failing closed above that ceiling (`AB-05`; boundary test verification is tracked separately under PG-35). nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
 
 ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`initial values`). TUN and UDP queues retain documented backend defaults; excess packets drop without fallback. Exact defaults for the pinned backend/host and P1 userspace MTU/drop evidence (ADR-118) must be recorded under PG-14 before completion; no queue size is invented here.
 
@@ -106,7 +106,7 @@ Failed secure setup fails closed; path selection never grants membership or pack
 
 ## Packet and DNS responsibilities
 
-The receiving agent checks every packet against its compiled inbound filter. On Linux, the filter runs after decryption in an agent-owned `inet` nftables table (`zedhub_filter` in production; `zhlab-`-prefixed in the NAT lab) scoped to the configured tunnel `interfaceName` (default `zedhub0`, max `15` bytes, `ADR-104`) on input and forward paths (`ADR-042`, `ADR-055`). P1 tests these policy semantics on wireguard-go TUN only (ADR-118); direct and P2 relayed packets converge on this filter. Policy updates are atomic, and the drop gate remains closed until the ADR-029 deny-barrier installation sequence verifies. Phase 1 supports `nftables 1.1.6` only (`ADR-100`). If the `nftables` version is refused, the agent may run at most one command that closes its own gate (`gate_open`) without opening it or creating/modifying any other object, stays not ready, and reports failure (`ADR-106`; `filter.NFTManager.CloseGateOnVersionRefusal` exists and is tested in `internal/agent/filter`, with no caller in `install`/`hostlinux`/`bootstrap` yet, so overlay lab S4(e1) currently fails); on any other filter/barrier failure, the agent detaches its owned interface and reports `filter_unavailable` (`ADR-055`). The agent manages only its own table and never modifies other nftables tables.
+The receiving agent checks every packet against its compiled inbound filter. On Linux, the filter runs after decryption in an agent-owned `inet` nftables table (`zedhub_filter` in production; `zhlab-`-prefixed in the NAT lab) scoped to the configured tunnel `interfaceName` (default `zedhub0`, max `15` bytes, `ADR-104`) on input and forward paths (`ADR-042`, `ADR-055`). P1 tests these policy semantics on wireguard-go TUN only (ADR-118); direct and P2 relayed packets converge on this filter. Policy updates are atomic, and the drop gate remains closed until the ADR-029 deny-barrier installation sequence verifies. Phase 1 supports `nftables 1.1.6` only (`ADR-100`). If the `nftables` version is refused, the agent may run at most one command that closes its own gate (`gate_open`) without opening it or creating/modifying any other object, stays not ready, and reports failure (`ADR-106`; `filter.NFTManager.CloseGateOnVersionRefusal` is exposed through `internal/agent/hostlinux` and called by `internal/agent/install/barrier.go`, and the R39 coordinator reports S4(e1) passing); on any other filter/barrier failure, the agent detaches its owned interface and reports `filter_unavailable` (`ADR-055`). The agent manages only its own table and never modifies other nftables tables.
 Peer AllowedIPs are exactly the peer's assigned addresses plus approved routes (`/32` and `/128` only in P1).
 P3 introduces the full ACL compiler/filter evidence; P1 must already test peer source-address spoofing (AB-03).
 Any later kernel integration must preserve the same security invariants; remaining integration details are tracked under PG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
@@ -160,9 +160,10 @@ ADR-117 `zedhub up --abandon-pending` is implemented and tested in `internal/cli
 (`Managed.AbandonPending`), `internal/agent/enrollflow` (`Preparer.AbandonPending`),
 `internal/agent/identity` (`FileStore.AbandonPending`), and `test/abuse`
 (`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`, `ab_round31_review_test.go`).
-`internal/agent/daemon` (`Supervisor` / `ForwardingHandler`) and
-`internal/agent/bootstrap` (`prepareAndBind`) do not yet delegate
-`AbandonPending`, and overlay lab execution has not run.
+In round 33 `internal/agent/daemon` and `internal/agent/bootstrap` did not yet
+delegate `AbandonPending`; `daemon` (`Supervisor`, `ForwardingHandler`) and
+`bootstrap` (`prepareAndBind`) now delegate `AbandonPending`, while overlay lab
+execution remains pending.
 
 ADR-113 (`P1-15`) optional `controllerURL` in `agent.json`, additive
 `controller_url` in v1 `identity.json` and `enrollment-pending.json`, CLI
@@ -182,7 +183,9 @@ ADR-114's durable epoch base (`serve.NewNetmapHub` calling `NextHistoryEpoch`
 once per `serve` start, failing closed on error, and `netmap.Hub` emitting
 `history_epoch = (base << 32) + n`) is implemented in `store/sqlite`, `serve`,
 `admin`, and `netmap`, and passes SQLite/serve/netmap/abuse tests (`TestAB10_*`).
-Overlay lab `s6.sh` has not run yet. Restoring a backup can lower the counter:
+Overlay lab `s6.sh` fails its strict zero-loss assertion on reconnect (initially
+about nine seconds in R39, reduced to one lost probe `seq=9, rc=6` after U233
+per the R40 coordinator record). Restoring a backup can lower the counter:
 agents refuse until it is raised beyond their installed history; one startup is
 not necessarily sufficient.
 
@@ -208,9 +211,9 @@ The [test strategy](../TESTING/00-TEST-STRATEGY.md) and [NAT lab](../TESTING/01-
 |---|---|
 | SG-01 | ADR-045 settles lease/key-expiry/clock bounds; ADR-057 requires a fresh authenticated full snapshot after every restart. ADR-058/089/108 require one HMAC-protected versioned floor/pending/committed record (initialized at enrollment before `identity.json`), with ADR-088 canonical SHA-256 digests; missing/corrupt state never resets the floor. Revocation-convergence evidence remains open. |
 | SG-06 | ADR-044 settles path, ownership, modes and peer/group checks; ADR-059 settles the directory-fd, socket lock, stale-socket and inode-matched cleanup sequence; ADR-073 sets root execution and `/var/lib/zedhub/agent`; ADR-109 keeps daemon/socket across `down`. Still open: systemd `RuntimeDirectory` cleanup verification (`PG-15`), full integrated AB-20 evidence, other platform transports (P4), and interface/route/DNS restoration on down, crash, or uninstall. |
-| PG-37 | ADR-106 permits one close-only command on `gate_open` when the nftables version is refused (`!= 1.1.6`, `ADR-100`). `filter.NFTManager.CloseGateOnVersionRefusal` exists and is tested in `internal/agent/filter`, with no caller in `install`/`hostlinux`/`bootstrap` yet (overlay lab S4(e1) fails). |
+| PG-37 | ADR-106 permits one close-only command on `gate_open` when the nftables version is refused (`!= 1.1.6`, `ADR-100`). `filter.NFTManager.CloseGateOnVersionRefusal` is exposed through `internal/agent/hostlinux` and called by `internal/agent/install/barrier.go`, and the R39 coordinator reports S4(e1) passing. |
 | PG-38 | ADR-111 decides `stateDir/agent.lock` taken first and released last; implemented in `internal/agent/agentlock` and `internal/agent/bootstrap` and tested in `ab_agentlock_test.go`, `ab_zedhubd_process_test.go`, and overlay lab S1. |
-| PG-39 | Decided by ADR-116/117: P1 ping accepts canonical node ID or visible-peer overlay address and refuses names (implemented and tested in `internal/agent/adapters`, `ab_ping_selector_test.go`, `FuzzResolvePeerSelector`). `up --abandon-pending` is implemented and tested in `cli`/`localapi`/`lifecycle`/`runtime`/`enrollflow`/`identity` and `test/abuse`, with `daemon`/`bootstrap` wiring and lab evidence pending. |
+| PG-39 | Decided by ADR-116/117: P1 ping accepts canonical node ID or visible-peer overlay address and refuses names (implemented and tested in `internal/agent/adapters`, `ab_ping_selector_test.go`, `FuzzResolvePeerSelector`). `up --abandon-pending` is wired through `cli`/`localapi`/`lifecycle`/`daemon`/`bootstrap`/`runtime`/`enrollflow`/`identity` and tested in `test/abuse`, with overlay lab evidence pending. |
 
 These gaps are tracked in the [backlog](../../TASKS/BACKLOG.md).
 Neither a new timeout value nor a platform privilege mechanism is selected here.

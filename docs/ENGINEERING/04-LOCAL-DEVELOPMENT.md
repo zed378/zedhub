@@ -29,7 +29,7 @@ This document describes the local development entry points, agent process contra
 | `make test-abuse` | Applicable AB-nn security regression scenarios. | Explicit AB-nn-to-test mapping and results. |
 | `make build-all` | Build the supported component OS/architecture matrix. | Artifact matrix with successes and failures. |
 
-These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) and [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md). GNU make, race-enabled tests, and the privileged NAT lab run on the Linux lab host. The lab uses a dedicated or explicitly isolated Linux VM with explicit `nftables` profiles per [ADR-027](../../MEMORY/DECISIONS.md#adr-027--nat-lab-explicit-nftables-profiles-on-a-dedicated-linux-vm). Phase 0 `test/lab/run.sh` is implemented; Phase 1 extends `test/abuse` and adds `test/lab/overlay/` (`run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, `cmd/labtls`) and `test/lab/tunnel/` (`ADR-119`). Per the round 39 coordinator report, `test/lab/overlay/run.sh` passes controller serve and S1 to S4 on the lab VM, fails S6 after controller restart (about 9 s of lost probes before recovering; earlier phases pass), and has not run S5 or S8; S7 stays pending in process only (`ADR-115`), and the real tunnel run remains pending. A suite that does not yet pass a scenario must not report that scenario as passed.
+These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) and [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md). GNU make, race-enabled tests, and the privileged NAT lab run on the Linux lab host. The lab uses a dedicated or explicitly isolated Linux VM with explicit `nftables` profiles per [ADR-027](../../MEMORY/DECISIONS.md#adr-027--nat-lab-explicit-nftables-profiles-on-a-dedicated-linux-vm). Phase 0 `test/lab/run.sh` is implemented; Phase 1 extends `test/abuse` and adds `test/lab/overlay/` (`run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, `cmd/labtls`) and `test/lab/tunnel/` (`ADR-119`). Per the round 39 coordinator report, `test/lab/overlay/run.sh` passes controller serve and S1 to S4 on the lab VM, fails S6 after controller restart (one lost probe (`seq=9, rc=6`) after U233, per the R40 coordinator record; zero-loss assertion still fails), and has not run S5 or S8; S7 stays pending in process only (`ADR-115`), and the real tunnel run remains pending. A suite that does not yet pass a scenario must not report that scenario as passed.
 
 ## Build matrix
 
@@ -85,7 +85,7 @@ Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap
 
 ## Phase 1 contracts and evidence limits
 
-Controller serve and S1 to S4 (`S4(a)` to `S4(e3)`) pass on the lab VM per the round 39 coordinator report; S6 fails after controller restart (about 9 s / nine consecutive `rc=6` probes lost before recovering, while earlier phases pass); S5 and S8 have not run.
+Controller serve and S1 to S4 (`S4(a)` to `S4(e3)`) pass on the lab VM per the round 39 coordinator report; S6 fails after controller restart (one lost probe (`seq=9, rc=6`) after U233, per the R40 coordinator record; zero-loss assertion still fails); S5 and S8 have not run.
 
 ADR-116 ping selector enforcement (`TestAB12_PeerAddressSelectorPinsProbeAddress`,
 `FuzzResolvePeerSelector`, and `TestAB12_AB21_PingSelectorRefusesNamesWithoutLookupOrEcho`)
@@ -141,7 +141,7 @@ boundary.
 - Keep packet captures and logs synthetic and free of keys or user traffic plaintext.
 - Fail with a clear missing-prerequisite result when privileged lab execution is unavailable.
 
-The accepted Phase 0 foundation exit (`test/lab/run.sh`) verifies namespaces behind different NAT types passing a raw UDP test. Phase 1 (`test/lab/overlay/run.sh`, `s4.sh`, `s5.sh`, `s6.sh`) adds a reachable Linux peer and a NATed peer exchanging WireGuard traffic using `zhlab-` interface names (`ADR-104`); per the round 39 coordinator report, S1 to S4 pass on the lab VM, S6 fails after controller restart (about 9 s of lost probes before recovering), S5 and S8 have not run, and S7 stays pending in process only (`ADR-115`). Phase 2 expands to NAT combinations, relay fallback, path upgrades, and roaming. Do not describe unrun or failing Phase 1 or Phase 2 behavior as currently passing.
+The accepted Phase 0 foundation exit (`test/lab/run.sh`) verifies namespaces behind different NAT types passing a raw UDP test. Phase 1 (`test/lab/overlay/run.sh`, `s4.sh`, `s5.sh`, `s6.sh`) adds a reachable Linux peer and a NATed peer exchanging WireGuard traffic using `zhlab-` interface names (`ADR-104`); per the round 39 coordinator report, S1 to S4 pass on the lab VM, S6 fails after controller restart (one lost probe (`seq=9, rc=6`) after U233, per the R40 coordinator record; zero-loss assertion still fails), S5 and S8 have not run, and S7 stays pending in process only (`ADR-115`). Phase 2 expands to NAT combinations, relay fallback, path upgrades, and roaming. Do not describe unrun or failing Phase 1 or Phase 2 behavior as currently passing.
 
 ## Selecting checks for a change
 

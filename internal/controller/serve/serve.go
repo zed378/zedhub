@@ -157,7 +157,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer func() { _ = ln.Close() }()
 
 	if cfg.Stdout != nil {
-		_, _ = fmt.Fprintf(cfg.Stdout, "zedhub-controller listening on %s (TLS 1.3)\n", ln.Addr().String())
+		_, _ = fmt.Fprintln(cfg.Stdout, "zedhub-controller listening on configured address (TLS 1.3)")
 	}
 	events.Start(nil)
 

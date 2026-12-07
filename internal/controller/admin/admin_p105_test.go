@@ -618,6 +618,16 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 	}
 
 	serveOut := &syncLineWriter{}
+	// AB-21: readiness diagnostics no longer disclose the listener address.
+	// Reserve an ephemeral test address before passing it explicitly to serve.
+	reservation, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenAddr := reservation.Addr().String()
+	if err := reservation.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var serveErr syncLineWriter
 	serveCtx, stopServe := context.WithCancel(ctx)
 	doneCh := make(chan int, 1)
@@ -628,27 +638,24 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 			"--pepper-file", pepperPath,
 			"--tls-cert", certPath,
 			"--tls-key", keyPath,
-			"--listen", "127.0.0.1:0",
+			"--listen", listenAddr,
 			"--controller-id", "controller.test",
 		}, serveOut, &serveErr, "dev", opts)
 	}()
 	defer stopServe()
 
-	var listenAddr string
+	ready := false
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		txt := serveOut.String()
-		if idx := strings.Index(txt, "listening on "); idx >= 0 {
-			rest := txt[idx+len("listening on "):]
-			if sp := strings.IndexByte(rest, ' '); sp > 0 {
-				listenAddr = rest[:sp]
-				break
-			}
+		if strings.Contains(txt, "zedhub-controller listening on configured address (TLS 1.3)") {
+			ready = true
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if listenAddr == "" {
-		t.Fatalf("serve did not report listening address; out=%q err=%q", serveOut.String(), serveErr.String())
+	if !ready {
+		t.Fatalf("serve did not report readiness; out=%q err=%q", serveOut.String(), serveErr.String())
 	}
 
 	// Verify /healthz (200) and /api/v1/networks (403).

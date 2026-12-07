@@ -174,30 +174,30 @@ unmodelled conditions.
 
 ### Historical rounds 30 to 33 overlay status and evidence limits
 
-The failure details below describe those earlier runs, not current status. The R39 coordinator reports S1–S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 not run. Full overlay acceptance and the real tunnel stream run remain incomplete.
+The failure details below describe those earlier runs, not current status. The R39 coordinator reports S1–S4 passing, S6 failing with one lost probe (`seq=9, rc=6`) during reconnect after U233, per the R40 coordinator record, and S5/S8 not run. Full overlay acceptance and the real tunnel stream run remain incomplete.
 
-Overlay lab VM evidence after round 33: `test/lab/overlay/run.sh` passes
+Historical overlay lab VM evidence after round 33: `test/lab/overlay/run.sh` passed
 controller TLS 1.3 serve, `S1` enrollment, `S2` netmap visibility, `S3` allowed
 direct WireGuard ping, and `s4.sh` subtests `S4(a)` through `S4(d)` (including
 `S4(c)` stale-revision reply / peer removal after the round 33 containment fix).
-`S4(e1)` fails: with a fake `nft` reporting version `1.0.9` (refused by
-`ADR-100`/`ADR-106`) and a pre-existing open `gate_open` set, `zedhubd` logs
-`phase=recovery event=startup outcome=failure`, exits `1`, and does not open its
-socket, but only calls `nft --version` and never runs the one close-only
-`nft -f -` command required by `ADR-106` (`filter.NFTManager.CloseGateOnVersionRefusal`
-exists and is tested in `internal/agent/filter`, with no caller outside
-`internal/agent/filter`). `S4(e2)`/`S4(e3)`, `S5` (`s5.sh`), `S6` (`s6.sh`), and
-`S8` (`run.sh`) scripts exist in `test/lab/overlay/`, and have not run after
-`S4(e1)` failed. Full `S1`–`S8` P1-13 overlay acceptance remains incomplete.
+At round 33, `S4(e1)` failed: with a fake `nft` reporting version `1.0.9` (refused by
+`ADR-100`/`ADR-106`) and a pre-existing open `gate_open` set, `zedhubd` logged
+`phase=recovery event=startup outcome=failure`, exited `1`, did not open its
+socket, and only called `nft --version` without running the close-only `nft -f -`
+command (`CloseGateOnVersionRefusal` was subsequently wired through
+`internal/agent/hostlinux` and `internal/agent/install/barrier.go`, and the R39
+coordinator reports `S4(e1)` passing). `S4(e2)`/`S4(e3)`, `S5` (`s5.sh`), `S6`
+(`s6.sh`), and `S8` (`run.sh`) scripts exist in `test/lab/overlay/`. Full `S1`–`S8`
+P1-13 overlay acceptance remains incomplete.
 
 Phase 1 uses userspace `wireguard-go` only (ADR-118). There is no kernel
 backend or automatic detection in the P1 daemon contract. Ping selectors are
 canonical node IDs or overlay addresses of visible peers (ADR-116), enforced and
 tested in `internal/agent/adapters` and `test/abuse/ab_ping_selector_test.go`;
 names receive a fixed refusal without echo or lookup (not explicitly exercised
-in `run.sh`/`s4.sh`). `up --abandon-pending` (ADR-117) is implemented and tested
-in `cli`/`localapi`/`lifecycle`/`runtime`/`enrollflow`/`identity` and
-`test/abuse`, with `daemon`/`bootstrap` wiring and overlay lab runs pending.
+in `run.sh`/`s4.sh`). `up --abandon-pending` (ADR-117) is wired across
+`cli`/`localapi`/`lifecycle`/`daemon`/`bootstrap`/`runtime`/`enrollflow`/`identity`
+and tested in unit and `test/abuse` suites, with overlay lab runs pending.
 `up --controller <domain|https-url>` (ADR-113) is implemented and tested in unit,
 fuzz, and `test/abuse` suites; `run.sh` S1 passes `--controller` alongside a
 configured `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller
@@ -214,7 +214,9 @@ results; it cannot claim an S7 lab pass.
 For S6, ADR-114's durable `history_epoch` counter (`(base << 32) + n`) is
 implemented in `store/sqlite`, `serve.NewNetmapHub`, `internal/controller/admin`,
 and `internal/controller/netmap` and passes unit and `test/abuse` tests
-(`TestAB10_*`), while `s6.sh` lab execution has not run yet. A backup that
+(`TestAB10_*`), while `s6.sh` fails its strict zero-loss assertion on reconnect
+(initially about nine seconds in R39, reduced to one lost probe `seq=9, rc=6`
+after U233 per the R40 coordinator record). A backup that
 lowers the base may be refused by agents until the counter exceeds their
 installed history; a single startup does not necessarily repair this.
 
@@ -263,7 +265,7 @@ verified client-certificate support or a replacement ADR.
 - **`S3` allowed direct ping (`run.sh`):** IPv4 (`--count 4`), IPv6 (`--count 4`), and JSON (`--count 2`) `zedhub ping` from A to B via direct WireGuard (`AC-06`).
 - **`S4` (`s4.sh` and `inject/`, sourced by `run.sh`):** `S4(a)` (reverse `B -> A` ping denied, `exit 6`), `S4(b)` (`A -> C` and `C -> A/B` denied, `exit 6`), `S4(c)` (unsolicited/wrong-id/wrong-seq/wrong-family/stale-revision Echo Replies, ICMP errors, IP fragments, TCP/UDP dropped by receiving `nftables` filter), and `S4(d)` (spoofed tunnel source IPs dropped by WireGuard `AllowedIPs`) passed on the lab VM after round 33. The R39 coordinator reports all of S4, including `S4(e1)` (refused `nftables` `1.0.9` close-only gate command, `ADR-106`) and `S4(e2)`/`S4(e3)`, passing; this supersedes the earlier S4(e1) failure.
 - **`S5` revocation (`s5.sh`, sourced by `run.sh`):** grant revocation (`A -> B`, plus partial `A -> B` with `B -> A` active and late `B -> A` Echo Reply drop), `admin node disable`/`enable`/`remove` stream cut and reconnect refusal (`AB-02`/`AB-13`), terminal tombstone checks, and `ADR-031` IP non-reuse with Node E (`s5.sh` exists; not yet run after `S4`).
-- **`S6` controller restart (`s6.sh`, sourced by `run.sh`):** continuous ping across controller restart (`ADR-045` `offline-lease`), `history_epoch` `(base << 32) + n` transition checks (`ADR-114`), and reconnect backoff verification (R39 coordinator: failed; after reconnect and a fresh snapshot with the same policy content, nine consecutive probes returned `rc=6`, about nine seconds of loss, before recovery; cause is not established).
+- **`S6` controller restart (`s6.sh`, sourced by `run.sh`):** continuous ping across controller restart (`ADR-045` `offline-lease`), `history_epoch` `(base << 32) + n` transition checks (`ADR-114`), and reconnect backoff verification (R39 coordinator: failed; after reconnect and a fresh snapshot with the same policy content, the R40 coordinator records one lost probe (`seq=9, rc=6`) after U233, superseding the earlier nine-probe loss; the zero-loss assertion still fails and the cause is not established).
 - **`S8` teardown (`run.sh`):** `zedhub down` preserving `zedhubd` and local socket (`ADR-109`) while removing WireGuard interfaces and `inet zedhub_filter`, preserving NAT fixture tables, clean `SIGTERM` shutdown within the `10 s` (`initial value`, `ADR-098`) budget, and output secret scan (`AB-21`) (R39 coordinator: not run; no teardown pass is claimed).
 
 ### Coverage limits and out-of-scope items

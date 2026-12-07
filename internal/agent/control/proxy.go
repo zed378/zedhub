@@ -291,6 +291,23 @@ func DialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority stri
 	}
 
 	conn := rawConn
+	// ADR-050/AB-10: cancellation must interrupt CONNECT header I/O, not
+	// merely wait for the socket deadline. Join the callback before handoff.
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = rawConn.Close()
+		close(cancelDone)
+	})
+	defer func() {
+		if !stopCancel() {
+			<-cancelDone
+		}
+	}()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = rawConn.SetDeadline(deadline)
+	} else {
+		_ = rawConn.SetDeadline(time.Now().Add(10 * time.Second))
+	}
 	if cfg.ProxyScheme == "https" {
 		tlsConn := tls.Client(rawConn, &tls.Config{
 			MinVersion: tls.VersionTLS13,

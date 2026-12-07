@@ -16,7 +16,7 @@ func TestAB10_AB21_ServeDirectCallerRejectsInvalidIdentity(t *testing.T) {
 			code := admin.RunWithOptions(context.Background(), []string{
 				"serve", "--controller-id=" + identity, "--tls-cert=synthetic-cert", "--tls-key=synthetic-key",
 			}, &out, &diagnostic, "dev", testOpts(0))
-			if code != admin.ExitUsage || !strings.Contains(diagnostic.String(), "controller identity") {
+			if code != admin.ExitUsage || !strings.Contains(diagnostic.String(), "error: invalid input") {
 				t.Fatalf("exit=%d diagnostic=%q", code, diagnostic.String())
 			}
 			if out.Len() != 0 || strings.Contains(diagnostic.String(), "synthetic-cert") {

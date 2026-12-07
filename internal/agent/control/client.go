@@ -9,12 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
@@ -116,13 +112,6 @@ var (
 	ErrCauseViewRevoked       = errors.New("cause_view_revoked")
 	ErrCauseInstallerTeardown = errors.New("cause_installer_teardown")
 	ErrCauseRequestCanceled   = errors.New("cause_request_canceled")
-)
-
-const maxDiagErrorBytes = 256
-
-var (
-	zhpaTokenPattern = regexp.MustCompile(`zhpa_[A-Za-z0-9_-]+`)
-	basicAuthPattern = regexp.MustCompile(`(?i)\bBasic\s+[A-Za-z0-9+/=]+`)
 )
 
 // ClientConfig configures the outbound TLS 1.3 gRPC control client.
@@ -238,12 +227,9 @@ func (c *Client) Status() ClientStatus {
 	return c.status
 }
 
-// String returns a secret-free summary of the client endpoint and state (AB-21).
+// String omits endpoint and dependency-controlled fields (AB-21).
 func (c *Client) String() string {
-	if c == nil || c.endpoint == nil {
-		return diag.Redacted
-	}
-	return fmt.Sprintf("control.Client{origin=%s state=%s}", c.endpoint.Origin, c.Status().State)
+	return diag.Redacted
 }
 
 // GoString returns a secret-free representation of the client (AB-21).
@@ -259,7 +245,6 @@ func (c *Client) LogValue() slog.Value {
 	}
 	st := c.Status()
 	return slog.GroupValue(
-		slog.String("origin", c.endpoint.Origin),
 		slog.String("state", string(st.State)),
 		slog.Int("consecutive_fails", st.ConsecutiveFails),
 	)
@@ -570,7 +555,7 @@ type sanitizedLocalError struct {
 }
 
 func (e *sanitizedLocalError) Error() string {
-	return e.op + ": " + sanitizeDiagText(e.err.Error())
+	return e.op + ": control transport error"
 }
 
 func (e *sanitizedLocalError) GoString() string { return e.Error() }
@@ -600,33 +585,6 @@ func sanitizeTransportError(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, status.Error(st.Code(), "control transport error"))
 	}
 	return &sanitizedLocalError{op: op, err: err}
-}
-
-func sanitizeDiagText(raw string) string {
-	cleaned := diag.Redact(raw)
-	cleaned = zhpaTokenPattern.ReplaceAllString(cleaned, diag.Redacted)
-	cleaned = basicAuthPattern.ReplaceAllString(cleaned, "Basic "+diag.Redacted)
-	growLen := len(cleaned)
-	if growLen > maxDiagErrorBytes {
-		growLen = maxDiagErrorBytes
-	}
-	var b strings.Builder
-	b.Grow(growLen)
-	for _, r := range cleaned {
-		if b.Len() >= maxDiagErrorBytes {
-			break
-		}
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
-			b.WriteByte(' ')
-			continue
-		}
-		rLen := utf8.RuneLen(r)
-		if rLen < 0 || b.Len()+rLen > maxDiagErrorBytes {
-			break
-		}
-		b.WriteRune(r)
-	}
-	return strings.TrimSpace(b.String())
 }
 
 func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {

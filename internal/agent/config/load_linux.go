@@ -37,7 +37,8 @@ func readRootConfig(path string) ([]byte, error) {
 	if path == "" || !filepath.IsAbs(path) {
 		return nil, errors.New("configuration path must be absolute")
 	}
-	fd, err := syscall.Open(filepath.Clean(path), syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	// AB-20: refuse special files without waiting for a FIFO writer before fstat.
+	fd, err := syscall.Open(filepath.Clean(path), syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +69,8 @@ func verifyReferencedFiles(cfg *Config) error {
 }
 
 func verifyRootFile(path string, max int64, exact0600 bool) error {
-	fd, err := syscall.Open(filepath.Clean(path), syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+	// AB-20: referenced paths must not block before regular-file admission.
+	fd, err := syscall.Open(filepath.Clean(path), syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return err
 	}

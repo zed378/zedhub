@@ -906,45 +906,36 @@ run_s7_pending() {
   echo "overlay_s7_lease_expiry_and_skew=pending (ADR-115: shared VM clock must not change; no agent binary clock hook; 24h offline lease, not_after - 5m expiry and backward skew require separate injected-clock receiver/runtime/installer/abuse evidence for P1-14)" >> "$OUTPUT_DIR/result.txt"
 }
 
-run_s8_teardown() {
-  lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_A" > "$OUTPUT_DIR/s8-down-a.log"
-  grep -Fq 'Overlay is down' "$OUTPUT_DIR/s8-down-a.log" || lab_die "S8 zedhub down A did not confirm overlay down"
-  # ADR-109: down removes only the overlay; zedhubd and its local socket stay alive.
-  kill -0 "$DAEMON_A_PID" 2>/dev/null || lab_die "S8 zedhub down A terminated zedhubd (ADR-109)"
-  [[ -S "$SOCK_A" ]] || lab_die "S8 zedhub down A removed local socket (ADR-109)"
-  wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s8-status-a-down.json" present '"state":"down"' "S8 A reports down after zedhub down"
-  grep -Fq '"gateOpen":false' "$OUTPUT_DIR/s8-status-a-down.json" || lab_die "S8 Node A gateOpen remained true after down"
-  grep -Fq '"peers":[]' "$OUTPUT_DIR/s8-status-a-down.json" || lab_die "S8 Node A peers remained non-empty after down"
-  ! lab_ns_exec "$MEMBER_A_NS" ip link show dev zhlab-wga >/dev/null 2>&1 || lab_die "S8 Node A WireGuard interface zhlab-wga remained after down"
-  ! lab_ns_exec "$MEMBER_A_NS" nft list table inet zedhub_filter >/dev/null 2>&1 || lab_die "S8 Node A inet zedhub_filter remained after down"
+# P1-13: all scenarios share bounded, coherent status polling and teardown checks.
+# shellcheck source=s8.sh
+source "$SCRIPT_DIR/s8.sh"
 
-  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_B" > "$OUTPUT_DIR/s8-down-b.log"
-  kill -0 "$DAEMON_B_PID" 2>/dev/null || lab_die "S8 zedhub down B terminated zedhubd (ADR-109)"
-  [[ -S "$SOCK_B" ]] || lab_die "S8 zedhub down B removed local socket (ADR-109)"
-  wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s8-status-b-down.json" present '"state":"down"' "S8 B reports down after zedhub down"
-  ! lab_ns_exec "$REACHABLE_B_NS" ip link show dev zhlab-wgb >/dev/null 2>&1 || lab_die "S8 Node B WireGuard interface zhlab-wgb remained after down"
-  ! lab_ns_exec "$REACHABLE_B_NS" nft list table inet zedhub_filter >/dev/null 2>&1 || lab_die "S8 Node B inet zedhub_filter remained after down"
-
-  lab_ns_exec "$MEMBER_C_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_C" > "$OUTPUT_DIR/s8-down-c.log"
-  kill -0 "$DAEMON_C_PID" 2>/dev/null || lab_die "S8 zedhub down C terminated zedhubd (ADR-109)"
-  [[ -S "$SOCK_C" ]] || lab_die "S8 zedhub down C removed local socket (ADR-109)"
-  wait_for_status_json "$MEMBER_C_NS" "$SOCK_C" "$OUTPUT_DIR/s8-status-c-down.json" present '"state":"down"' "S8 C reports down after zedhub down"
-  ! lab_ns_exec "$MEMBER_C_NS" ip link show dev zhlab-wgc >/dev/null 2>&1 || lab_die "S8 Node C WireGuard interface zhlab-wgc remained after down"
-  ! lab_ns_exec "$MEMBER_C_NS" nft list table inet zedhub_filter >/dev/null 2>&1 || lab_die "S8 Node C inet zedhub_filter remained after down"
-
-  lab_ns_exec "$NAT_A_NS" nft list table ip "zhlab-${RUN_ID}-nat-a" >/dev/null || \
-    lab_die "S8 NAT A table missing after agent teardown"
-
-  if [[ -n "$DAEMON_E_PID" ]]; then
-    lab_ns_exec "$MEMBER_E_NS" "$BIN_DIR/zedhub" down --socket "$SOCK_E" > "$OUTPUT_DIR/s8-down-e.log"
-    stop_daemon_clean DAEMON_E_PID "$SOCK_E" "member-e"
-  fi
-  stop_daemon_clean DAEMON_A_PID "$SOCK_A" "member-a"
-  stop_daemon_clean DAEMON_B_PID "$SOCK_B" "reachable-b"
-  stop_daemon_clean DAEMON_C_PID "$SOCK_C" "member-c"
-  stop_controller
-  assert_no_secrets_in_output
-  echo "overlay_s8_teardown=passed" >> "$OUTPUT_DIR/result.txt"
+# P1-13: only the persistent controller/member daemons may survive a scenario.
+# An S4 fault daemon or S6 probe worker must be reaped before S5/S8 begins.
+assert_scenario_workers_stopped() {
+  local label=$1 ns pid pids existing
+  lab_require_commands timeout
+  existing=$(timeout 2s ip netns list) || lab_die "$label: could not list namespaces"
+  for ns in "${NAMESPACES[@]}"; do
+    [[ "$ns" == "$RUN_TAG-"* ]] || lab_die "$label: namespace outside run ownership"
+    # S4(e) deletes its fault namespaces but retains their cleanup registration.
+    awk -v ns="$ns" '$1 == ns {found=1} END {exit !found}' <<<"$existing" || continue
+    pids=$(timeout 2s ip netns pids "$ns") || lab_die "$label: could not inspect namespace processes"
+    for pid in $pids; do
+      case "$pid" in
+        "$CTRL_PID"|"$DAEMON_A_PID"|"$DAEMON_B_PID"|"$DAEMON_C_PID"|"${DAEMON_E_PID:-}") ;;
+        *) lab_die "$label: earlier scenario left a process alive in $ns (pid=$pid)" ;;
+      esac
+    done
+  done
+  for pid in "${OWNED_PIDS[@]}"; do
+    case "$pid" in
+      "$CTRL_PID"|"$DAEMON_A_PID"|"$DAEMON_B_PID"|"$DAEMON_C_PID"|"${DAEMON_E_PID:-}") ;;
+      *) if kill -0 "$pid" 2>/dev/null; then
+           lab_die "$label: earlier scenario left an owned worker alive (pid=$pid)"
+         fi ;;
+    esac
+  done
 }
 
 if [[ -f "$SCRIPT_DIR/s4.sh" ]]; then
@@ -998,6 +989,7 @@ else
   PENDING_SCENARIOS+=("S6")
 fi
 
+assert_scenario_workers_stopped "before S5"
 if declare -F run_s5_revocation >/dev/null 2>&1; then
   run_s5_revocation
   PASSED_SCENARIOS+=("S5")
@@ -1009,6 +1001,7 @@ fi
 run_s7_pending
 PENDING_SCENARIOS+=("S7")
 
+assert_scenario_workers_stopped "before S8"
 run_s8_teardown
 PASSED_SCENARIOS+=("S8")
 

@@ -216,7 +216,7 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			// ADR-110: checks share the runtime owner instead of blocking a
 			// local request on the installer's lock. Replies have capacity one.
 			open, err := r.cfg.Installer.CheckLease(runCtx)
-			if err != nil {
+			if err != nil && ctx.Err() == nil {
 				result = ErrLeaseCheck
 			}
 			reply <- open && err == nil && runCtx.Err() == nil
@@ -235,7 +235,11 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			// Receiver expiry callbacks close the timed gate. A false result is a
 			// closed offline state, not a reason to stop bounded reconnection.
 			if _, err := r.cfg.Installer.CheckLease(runCtx); err != nil {
-				result = ErrLeaseCheck
+				// ADR-098/109: shutdown can interrupt a lease check after the
+				// pre-check above; expected cancellation is not a runtime fault.
+				if ctx.Err() == nil {
+					result = ErrLeaseCheck
+				}
 				continue
 			}
 			_ = r.cfg.Netmaps.CheckLease(runCtx)
@@ -290,15 +294,18 @@ func (r *Runtime) detachAndDown(ctx context.Context) error {
 	// U138/ADR-109: invoke only after the control writer has stopped, never
 	// synchronously inside a receiver apply callback. New receivers can honor
 	// the shared shutdown deadline; the legacy method remains usable afterward.
+	var result error
 	if source, ok := r.cfg.Netmaps.(interface{ DetachContext(context.Context) error }); ok {
 		if err := source.DetachContext(ctx); err != nil {
-			return ErrShutdown
+			result = ErrShutdown
 		}
 	} else if source, ok := r.cfg.Netmaps.(interface{ Detach() }); ok {
 		source.Detach()
 	}
+	// AB-10/ADR-098: failed volatile cleanup must not bypass host containment.
+	// Attempt Down with the same budget and retain failure even if it succeeds.
 	if err := r.cfg.Installer.Down(ctx); err != nil {
-		return ErrShutdown
+		result = ErrShutdown
 	}
-	return nil
+	return result
 }

@@ -66,3 +66,7 @@ Each target ran for 20 s (`-parallel=2`, sequential, low-load guard). 56 passed.
 ## Addendum: 90 s fuzz run on the lab VM (57 targets)
 
 Same loop as the 20 s run, `-fuzztime=90s`, sequential, load guard below 4, after the `FuzzNetlinkDump` harness fix. All 57 targets passed with no new crashers (rc=0 for every line). This is a longer smoke run, not a coverage claim or a statement about untested inputs.
+
+## Addendum: rounds 42 and 43 (audit rounds) and their Linux gate
+
+Round 42 (defect hunt) and round 43 (abuse coverage plus carry-over from independent agy review) added tests and small fixes across the controller and agent packages (hub revocation high-water, snapshot-first stream start, keepalive idle start, expired-lease duplicates, `closedVerified` invalidation, pinned-endpoint peer config, enrollment expiry overflow, redaction order). Gate on the shared Linux VM at commit e11cdac: `go build ./...` rc=0; `go test -race -count=1 ./...` rc=0; root-run `./test/abuse ./internal/agent/...` rc=0. Overlay lab (S1–S6, S8 passed, S7 explicitly pending per ADR-115): S6 reconnecting phase lost 0 of 12 probes. Not run in this gate: `make check` on the VM (local Windows lint, vet, gitleaks were clean), tunnel runs. A single quiet-VM run is not a stability claim.

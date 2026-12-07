@@ -58,15 +58,22 @@ func TestAB10_NetlinkDumpRejectsFailedDone(t *testing.T) {
 		name    string
 		flags   uint16
 		payload []byte
+		// advertised overrides the header length: buildNetlinkMsg aligns it, which
+		// would turn a one-byte payload into four zero bytes.
+		advertised uint32
 	}{
 		{name: "interrupted", flags: unix.NLM_F_DUMP_INTR},
 		{name: "negative-errno", payload: errPayload},
-		{name: "truncated-errno", payload: []byte{0}},
+		{name: "truncated-errno", payload: []byte{0}, advertised: unix.SizeofNlMsghdr + 1},
 		{name: "positive-errno", payload: []byte{1, 1, 1, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			partial := buildNetlinkMsg(unix.RTM_NEWLINK, unix.NLM_F_MULTI, 7, nil)
-			packet := append(partial, buildNetlinkMsg(unix.NLMSG_DONE, tc.flags, 7, tc.payload)...)
+			done := buildNetlinkMsg(unix.NLMSG_DONE, tc.flags, 7, tc.payload)
+			if tc.advertised != 0 {
+				binary.NativeEndian.PutUint32(done[0:4], tc.advertised)
+			}
+			packet := append(partial, done...)
 			if msgs, done, err := parseNetlinkPackets(packet, 7); err == nil || done || msgs != nil {
 				t.Errorf("failed DONE accepted: messages=%d done=%t err=%v", len(msgs), done, err)
 			}

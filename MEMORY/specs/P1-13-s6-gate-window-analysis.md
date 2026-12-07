@@ -82,3 +82,27 @@ Follow-on doc changes if chosen: owner/coordinator records the explicit choice i
 On the coordinator's Linux VM, instrument monotonic phase boundaries on both agents without keys, addresses or unbounded labels; distinguish userspace call duration from kernel commit bounds. Correlate pending/commit fsync timings, nft acknowledgements/readbacks, WG/netlink work and CLI request/reply/drop evidence. Keep all namespace objects `zhlab-` scoped and root networking untouched. Repeat S6 for IPv4/IPv6 with deliberately varied probe phase; report distribution and worst observed W as measurements, never universal bounds.
 
 Retain deterministic tests for equal epoch, changed authorization/endpoint/peer keys/AllowedIPs, expiry during save/refresh, cancellation, concurrent Down/CheckLease, pending/committed write failures, unknown nft outcome and crash/restart at every durable boundary. Verify zero unauthorized packets under all failures and ADR-057 fresh-snapshot-only restart. Run the required full Linux race/abuse/lab gates before a behavioral change is called complete. The existing event-order regression establishes ordering with fakes, not W, actual nft process count at runtime, or S6 continuity.
+
+## Measured gate window (coordinator, 2026-12-07, lab VM, three full overlay runs)
+
+Method: a VM-only copy of the build (not committed) logged a monotonic-adjacent wall timestamp (`time.Now`, ns) at each barrier boundary of `Installer.Apply`: before `CloseGate`, after it, after the pending save, after `dataplane.Apply`, after `VerifyStaticSets`, after `dataplane.Verify`, after the committed save, before and after `OpenGate`. 54 applies over three runs (agents A, B, C), unloaded VM (load below 1), real `nft`, real WireGuard device, real state store. These are measurements on one host, not bounds.
+
+| Phase (ms) | Ordinary apply (n=48) median / p90 / max | Equal re-apply, `preserveLive` (n=6) median / p90 / max |
+|---|---|---|
+| Upper bound W (before close call to after open call) | 62.7 / 70.3 / 72.7 | 48.3 / 49.2 / 56.4 |
+| Lower bound (after close call to before open call) | 23.8 / 29.7 / 33.2 | 8.9 / 9.1 / 11.9 |
+| `CloseGate` call (3 nft calls) | 21.5 / 27.9 / 29.8 | 24.1 / 25.0 / 27.6 |
+| Pending save | 0.1 / 0.2 / 0.2 | 0.1 / 0.2 / 0.2 |
+| `dataplane.Apply` | 17.0 / 22.2 / 25.8 | 1.2 / 1.4 / 1.5 |
+| `VerifyStaticSets` (1 nft readback) | 6.1 / 7.1 / 7.8 | 6.4 / 6.6 / 8.8 |
+| `dataplane.Verify` | 0.6 / 1.0 / 1.8 | 0.9 / 1.1 / 1.2 |
+| Committed save | 0.1 / 0.2 / 0.6 | 0.1 / 0.2 / 0.2 |
+| `OpenGate` call (3 nft calls) | 14.9 / 17.3 / 18.6 | 15.5 / 16.0 / 16.9 |
+
+Findings:
+- The true closed interval (kernel flush commit to singleton-add commit) lies between the lower and the upper bound: for an equal re-apply roughly 9 to 56 ms, estimated about 25 ms (the lower bound plus the post-flush readback inside `CloseGate` and the pre-add readback inside `OpenGate`, each about 7 ms). Ordinary applies are about 24 to 73 ms. These are tens of milliseconds, not hundreds.
+- Both saves cost about 0.1 ms here (fast storage on this VM); they are not the dominant term. On slower storage the fsync cost can change this.
+- The equal path already removed the largest ordinary-apply cost (`dataplane.Apply`, 17 ms to 1.2 ms). What remains is dominated by the six nft calls (about 36 ms of subprocess time inside close and open) plus one verify readback (6 ms).
+- S6 on these three runs: the zero-loss assertion failed in 2 of 3 runs, one lost probe each. Both agents re-apply at the same moment after a restart, so a request and its reply can meet either agent's closed interval; with a probe roughly every 0.7 s the chance that one probe meets a window of tens of milliseconds on either side is of the order of ten percent per run. This is a plausibility estimate, not an attribution: the lost probe was not matched to a gate timestamp.
+
+Implication for the options: C (shorten the window) can reduce W by cutting redundant nft readbacks or subprocess overhead, but with nft subprocesses it will not reach zero, so it cannot by itself make a zero-loss assertion deterministic. A (loss budget) matches what the system can promise. B (stay open when provably identical) is the only option that can reach zero, at a high proof cost. Nothing here changes the fail-closed behavior; no code was changed.

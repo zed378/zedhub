@@ -423,23 +423,7 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	if err != nil {
 		return err
 	}
-	cfg := peerConfig(dev.Peers, spec.Peers)
-	// U233: clearing an explicit controller endpoint must discard only that
-	// peer's old endpoint; nil on an unpinned peer retains learned roaming.
-	for _, p := range spec.Peers {
-		key := wgtypes.Key(p.PublicKey)
-		if p.Endpoint == nil && m.pinnedEndpoints[key] {
-			for _, old := range dev.Peers {
-				if old.PublicKey == key {
-					cfg.Peers = append([]wgtypes.PeerConfig{{PublicKey: key, Remove: true}}, cfg.Peers...)
-					cfg.Peers = append(cfg.Peers, wgtypes.PeerConfig{
-						PublicKey: key, ReplaceAllowedIPs: true, AllowedIPs: prefixesToIPNets(p.AllowedIPs),
-					})
-					break
-				}
-			}
-		}
-	}
+	cfg := peerConfig(dev.Peers, spec.Peers, m.pinnedEndpoints)
 	if dev.PublicKey != wgtypes.Key(spec.PublicKey) {
 		cfg.PrivateKey = &privKey
 	}

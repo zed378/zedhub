@@ -15,7 +15,7 @@ func TestAB03_AB10_EqualPeersHaveNoMutations(t *testing.T) {
 		{IP: net.ParseIP("100.64.0.2"), Mask: net.CIDRMask(32, 32)},
 		{IP: net.ParseIP("fd00::2"), Mask: net.CIDRMask(128, 128)},
 	}}}
-	cfg := peerConfig(actual, s.Peers)
+	cfg := peerConfig(actual, s.Peers, nil)
 	if cfg.ReplacePeers || len(cfg.Peers) != 0 {
 		t.Fatalf("equal peers rewritten: replace=%v peer mutations=%d", cfg.ReplacePeers, len(cfg.Peers))
 	}
@@ -43,7 +43,7 @@ func TestAB03_PeerChangesStayNarrow(t *testing.T) {
 			case "reordered":
 				s.Peers[0].AllowedIPs[0], s.Peers[0].AllowedIPs[1] = s.Peers[0].AllowedIPs[1], s.Peers[0].AllowedIPs[0]
 			}
-			cfg := peerConfig(actual, s.Peers)
+			cfg := peerConfig(actual, s.Peers, nil)
 			if cfg.ReplacePeers {
 				t.Fatal("whole peer set replaced")
 			}
@@ -90,13 +90,13 @@ func TestAB03_PeerChangesStayNarrow(t *testing.T) {
 func TestAB10_EqualReapplyBackendOperations(t *testing.T) {
 	s := testSpec(t)
 	backend := &peerRecorder{}
-	backend.configure(peerConfig(nil, s.Peers))
+	backend.configure(peerConfig(nil, s.Peers, nil))
 	if backend.added != 1 {
 		t.Fatal("initial peer missing")
 	}
 	backend.peers[0].Endpoint = net.UDPAddrFromAddrPort(netip.MustParseAddrPort("192.0.2.1:51820"))
 	backend.added, backend.removed, backend.endpoints = 0, 0, 0
-	backend.configure(peerConfig(backend.peers, s.Peers))
+	backend.configure(peerConfig(backend.peers, s.Peers, nil))
 	if backend.added != 0 || backend.removed != 0 || backend.endpoints != 0 {
 		t.Fatal("equal apply disturbed live peer")
 	}

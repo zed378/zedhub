@@ -1,0 +1,117 @@
+//go:build linux
+
+package abuse
+
+import (
+	"bytes"
+	"context"
+	"reflect"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zed378/zedhub/internal/agent/bootstrap"
+	agentctl "github.com/zed378/zedhub/internal/agent/control"
+	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
+	"github.com/zed378/zedhub/internal/controlproto"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc"
+)
+
+// AB-13/AB-21/ADR-139: accepted keepalives cannot renew authority or emit
+// per-message daemon events. An exact duplicate after them synchronizes receipt.
+func TestAB26_ControlKeepalive_NoStateChangeOrPerMessageLog(t *testing.T) {
+	pki := newSyntheticPKI(t, "controller.test")
+	fixture := netmapBoundFixture()
+	release := make(chan struct{})
+	flow := &compatKeepaliveFlow{subscribed: make(chan bool, 1)}
+	addr := startCompatServiceServer(t, pki, &compatLegacyServer{flow: flow, script: func(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+		message := &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Netmap{Netmap: fixture}}
+		if err := stream.Send(message); err != nil {
+			return err
+		}
+		select {
+		case <-release:
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		}
+		for i := 0; i < 6; i++ {
+			if err := stream.Send(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}}}); err != nil {
+				return err
+			}
+		}
+		if err := stream.Send(message); err != nil {
+			return err
+		}
+		<-stream.Context().Done()
+		return stream.Context().Err()
+	}})
+	var now atomic.Int64
+	now.Store(1500)
+	clock := func() time.Time { return time.Unix(now.Load(), 0) }
+	applier := &receiverRecordingApplier{}
+	var key [controlproto.WireGuardPublicKeySize]byte
+	for i := range key {
+		key[i] = 1
+	}
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{
+		NetworkID: fixture.GetNetworkId(), NodeID: fixture.GetRecipientNodeId(), SelfNodePubKey: key,
+		InitialRevisionFloor: 1, MonoNow: clock, WallNow: clock, Applier: applier,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	events := bootstrap.NewEventLogger(&output)
+	handler := &keepaliveObservedReceiver{NetmapHandler: receiver, handled: make(chan struct{}), events: events.Apply}
+	client, err := agentctl.NewClient(agentctl.ClientConfig{ControllerURL: "https://" + addr, RootCAs: pki.caPool,
+		Authenticator: newMockAgentAuth(t, fixture.GetNetworkId(), fixture.GetRecipientNodeId()),
+		NetmapHandler: handler, StateObserver: events.Control, AttemptObserver: events.ControlAttempt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- client.DialAndRunOnce(ctx) }()
+	defer func() { cancel(); <-done }()
+	waitHandled := func() {
+		t.Helper()
+		select {
+		case <-handler.handled:
+		case <-ctx.Done():
+			t.Fatal("keepalive receipt barrier deadline")
+		}
+	}
+	waitHandled()
+	before, beforePeers, beforeLogs := receiver.Status(), receiver.AuthorizedPeers(), output.String()
+	now.Store(1600)
+	close(release)
+	waitHandled()
+	if receiver.Status() != before || !reflect.DeepEqual(receiver.AuthorizedPeers(), beforePeers) || len(applier.views) != 1 || len(applier.errors) != 0 {
+		t.Fatal("keepalive changed receiver authority or installation")
+	}
+	// The duplicate generates one existing apply event; six keepalives add none.
+	if got := bytes.Count(output.Bytes(), []byte("\n")) - bytes.Count([]byte(beforeLogs), []byte("\n")); got != 1 {
+		t.Fatalf("events after keepalives and duplicate = %d, want one duplicate event", got)
+	}
+	now.Store(2000)
+	if receiver.CheckLease(ctx) || !receiver.Status().LeaseExpired || len(applier.errors) != 1 {
+		t.Fatal("keepalive extended the original lease")
+	}
+}
+
+type keepaliveObservedReceiver struct {
+	agentctl.NetmapHandler
+	handled chan struct{}
+	events  func(error)
+}
+
+func (h *keepaliveObservedReceiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelope) error {
+	err := h.NetmapHandler.HandleNetmap(ctx, env)
+	h.events(err)
+	select {
+	case h.handled <- struct{}{}:
+	case <-ctx.Done():
+	}
+	return err
+}

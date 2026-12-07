@@ -82,6 +82,45 @@ func TestKeepaliveQueueFullSkipsWithoutClosing(t *testing.T) {
 	}
 }
 
+// AB-05/ADR-139: a skipped keepalive cannot evict authority-bearing queued data.
+func TestAB26_KeepaliveFullQueuePreservesNetmapAndRecovers(t *testing.T) {
+	clock := newFakeClock()
+	q := newSubscriberQueue(1, controlproto.MaxSubscriberQueueBytes)
+	defer q.Close()
+	idle := newSendIdleTracker(clock.Now)
+	idle.Mark()
+	env := &controlv1.NetmapEnvelope{
+		ProtocolMajor: 1, NetworkId: "11111111-1111-4111-8111-111111111111",
+		RecipientNodeId: "22222222-2222-4222-8222-222222222222",
+		HistoryEpoch:    1, Seq: 1, PolicyRevision: 1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{
+			Self: &controlv1.SelfNode{
+				NodeId: "22222222-2222-4222-8222-222222222222", NetworkId: "11111111-1111-4111-8111-111111111111",
+				LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+				NodePublicKey:  make([]byte, 32), Addresses: []string{"100.64.0.1/32"},
+			},
+		}},
+	}
+	if err := q.Enqueue(env); err != nil {
+		t.Fatalf("fill queue: %v", err)
+	}
+	clock.Advance(controlproto.KeepaliveInterval)
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+		t.Fatal("full queue admitted keepalive")
+	}
+	got, ok := q.Dequeue(t.Context())
+	if !ok || got.GetNetmap() != env {
+		t.Fatal("skipped keepalive evicted existing message")
+	}
+	if !maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+		t.Fatal("skipped keepalive closed queue or reset idle interval")
+	}
+	got, ok = q.Dequeue(t.Context())
+	if !ok || got.GetKeepalive() == nil {
+		t.Fatal("queue did not recover after draining")
+	}
+}
+
 func TestKeepaliveNetmapSendResetsIdleClock(t *testing.T) {
 	clock := newFakeClock()
 	idle := newSendIdleTracker(clock.Now)

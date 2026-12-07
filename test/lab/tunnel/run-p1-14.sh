@@ -59,7 +59,7 @@ P114_VERIFY=${P114_VERIFY:-0} (set to 1 to wait for snapshot and update receipt 
 5. Enroll the observed agent and a synthetic grant peer in the namespace through <redacted>; stop daemons cleanly.
 6. Run experiment.py observe for P114_DURATION (default 5m); normal mode creates and revokes an ordinary audited grant during the window.
 7. With P114_IDLE=1, create/revoke that grant before observation and leave the stream idle for the window; record idle_window=true.
-8. Record fixed results only; update receipt is pending separate instrumentation.
+8. Record fixed results only; P114_VERIFY=1 requires snapshot and grant create/revoke receipt signals for update_delivery=verified; otherwise update_delivery=not_verified.
 9. Stop/reap owned children; remove temporary synthetic state; compare root networking before/after.
 PLAN
   exit 0
@@ -281,9 +281,7 @@ PY
   }
   # Without P114_VERIFY the fixed delays below are timing values only, not
   # delivery evidence (update_delivery=not_verified).
-  if ((idle)); then
-    result 'idle_window=true'
-  elif ((verify)); then
+  if ((verify)); then
     wait_signals 1 || fail
     [[ $(head -n1 "$work/signal") == snapshot ]] || fail
     result 'snapshot_received=true'
@@ -294,7 +292,7 @@ PY
     result 'grant=revoked'
     wait_signals 3 || fail
     result 'update_delivery=verified'
-  else
+  elif ((idle == 0)); then
     sleep 20
     kill -0 "$probe_pid" || fail
     admin grant create --network "$network" --source "$node_a" --dest "$node_b"
@@ -306,6 +304,7 @@ PY
   fi
   wait "$probe_pid" || { probe_pid=; fail; }
   probe_pid=
+  if ((idle)); then result 'idle_window=true'; fi
   result 'stream=observed'
   ((verify)) || result 'update_delivery=not_verified'
   exit 0

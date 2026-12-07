@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -95,12 +96,81 @@ func TestAB21RedactQuotedCredentialAssignments(t *testing.T) {
 				t.Fatal("quoted credential assignment was not detected")
 			}
 			got := Redact(input)
-			if strings.Contains(got, "fixture-") {
+			if strings.Contains(got, "tail") {
 				t.Fatal("quoted diagnostic retained credential bytes")
 			}
 			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
 				t.Fatalf("redacted quoted diagnostic rejected: %v", err)
 			}
 		})
+	}
+}
+
+func TestAB21ScannerRejectsCredentialWithRedactedPrefix(t *testing.T) {
+	for _, input := range []string{
+		`token=[REDACTED]fixture-tail`,
+		`token="[REDACTED]fixture-tail"`,
+		`password='[REDACTED]fixture-tail'`,
+	} {
+		t.Run(input[:strings.IndexByte(input, '=')], func(t *testing.T) {
+			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+				t.Fatal("credential with bytes after redaction marker was accepted")
+			} else if strings.Contains(err.Error(), "fixture-tail") {
+				t.Fatal("scanner error exposed credential bytes")
+			}
+		})
+	}
+	for _, input := range []string{
+		`token=[REDACTED]`, `token="[REDACTED]"`, `password='[REDACTED]'`,
+		`token=[REDACTED], outcome=failure`,
+	} {
+		if err := ScanForSecretPatterns(strings.NewReader(input)); err != nil {
+			t.Fatalf("exact redaction marker rejected: %v", err)
+		}
+	}
+}
+
+func TestAB21RedactPrivateKeyBlocks(t *testing.T) {
+	for _, kind := range []string{"", "RSA ", "EC ", "OPENSSH "} {
+		t.Run(kind, func(t *testing.T) {
+			input := "before\n-----BEGIN " + kind + "PRIVATE KEY-----\nfixture-key-body\n-----END " + kind + "PRIVATE KEY-----\nafter"
+			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+				t.Fatal("private key block was not detected")
+			} else if strings.Contains(err.Error(), "fixture-key-body") {
+				t.Fatal("scanner error exposed private key body")
+			}
+			got := Redact(input)
+			if got != "before\n[REDACTED]\nafter" {
+				t.Fatal("private key block was not completely redacted")
+			}
+			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+				t.Fatalf("redacted private key block rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestAB21ScannerSizeLimit(t *testing.T) {
+	if err := ScanForSecretPatterns(strings.NewReader(strings.Repeat("x", maxDiagnosticBytes))); err != nil {
+		t.Fatalf("boundary-sized safe output rejected: %v", err)
+	}
+	if err := ScanForSecretPatterns(strings.NewReader(strings.Repeat("x", maxDiagnosticBytes+1))); err == nil {
+		t.Fatal("oversized output accepted")
+	}
+}
+
+type diagnosticFailingReader struct{}
+
+func (diagnosticFailingReader) Read([]byte) (int, error) {
+	return 0, errors.New("fixture-reader-secret")
+}
+
+func TestAB21ScannerReadFailureHidesCause(t *testing.T) {
+	err := ScanForSecretPatterns(diagnosticFailingReader{})
+	if err == nil {
+		t.Fatal("failed diagnostic read accepted")
+	}
+	if strings.Contains(err.Error(), "fixture-reader-secret") {
+		t.Fatal("reader error exposed credential bytes")
 	}
 }

@@ -12,15 +12,17 @@ class RunnerBoundaryTests(unittest.TestCase):
     script = Path(__file__).with_name('run-p1-14.sh')
     canary = 'hostname-canary.example.test'
 
-    def invoke(self, args=(), host=canary, duration='5m', idle=None):
+    def invoke(self, args=(), host=canary, duration='5m', idle=None, verify=None):
         env = os.environ.copy()
-        for name in ('P114_HOSTNAME', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'):
+        for name in ('P114_HOSTNAME', 'P114_IDLE', 'P114_VERIFY', 'BASH_ENV', 'ENV', 'SHELLOPTS', 'BASHOPTS'):
             env.pop(name, None)
         if host is not None:
             env['P114_HOSTNAME'] = host
         env['P114_DURATION'] = duration
         if idle is not None:
             env['P114_IDLE'] = idle
+        if verify is not None:
+            env['P114_VERIFY'] = verify
         return subprocess.run(['bash', str(self.script), *args], env=env,
                               capture_output=True, timeout=10, check=False)
 
@@ -85,6 +87,44 @@ class RunnerBoundaryTests(unittest.TestCase):
                               capture_output=True, timeout=10, check=False)
         self.assertEqual(proc.returncode, 1)
         self.assert_redacted(proc)
+
+    def test_verify_mode_plan(self):
+        proc = self.invoke(['--dry-run'], verify='1')
+        self.assert_redacted(proc)
+        if os.geteuid() == 0:
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(b'update_delivery=verified', proc.stdout)
+        else:
+            self.assertEqual(proc.returncode, 1)
+
+    def test_verify_and_idle_are_mutually_exclusive(self):
+        proc = self.invoke(['--dry-run'], idle='1', verify='1')
+        self.assertEqual(proc.returncode, 1)
+        self.assert_redacted(proc)
+
+    def test_verify_invalid_values_refused(self):
+        for value in ('true', '2', 'yes', 'canary-token'):
+            with self.subTest(value=value):
+                proc = self.invoke(['--dry-run'], verify=value)
+                self.assertEqual(proc.returncode, 1)
+                self.assertNotIn(b'canary-token', proc.stdout + proc.stderr)
+                self.assert_redacted(proc)
+
+    def test_idle_evidence_requires_successful_probe(self):
+        # P1-14/AB-21: execute the exact runner tail with a controlled child.
+        source = self.script.read_text(encoding='utf-8')
+        tail = source.split('  # Without P114_VERIFY', 1)[1].split('\n}\nrun_experiment', 1)[0]
+        tail = tail[tail.index('\n'):]
+        for status in (0, 1):
+            with self.subTest(status=status):
+                command = ('set -eu\nfail() { exit 1; }\n'
+                           'result() { printf "%s\\n" "$1"; }\n'
+                           'idle=1\nverify=0\n' +
+                           f'(exit {status}) &\nprobe_pid=$!\n' + tail)
+                proc = subprocess.run(['bash', '-c', command], capture_output=True,
+                                      timeout=10, check=False)
+                self.assertEqual(proc.returncode, status, proc.stderr)
+                self.assertEqual(b'idle_window=true' in proc.stdout, status == 0)
 
     def test_AB21_fake_evidence_tree_excludes_hostname(self):
         # Exercise the runner's exact evidence writer without any live process,

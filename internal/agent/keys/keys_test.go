@@ -36,6 +36,35 @@ func TestGenerateAndSignChallenge(t *testing.T) {
 	}
 }
 
+// AB-02: a proof authenticates only its machine key and exact challenge bytes;
+// freshness and cross-session replay are enforced by the challenge service.
+func TestAB02_MachineProofRejectsWrongKeyAndTampering(t *testing.T) {
+	identity, err := Generate()
+	if err != nil {
+		t.Fatal("generate synthetic identity")
+	}
+	other, err := Generate()
+	if err != nil {
+		t.Fatal("generate other synthetic identity")
+	}
+	challenge := []byte("synthetic challenge")
+	signature := identity.SignChallenge(challenge)
+	public, otherPublic := identity.PublicKeys(), other.PublicKeys()
+	if !ed25519.Verify(public.Machine[:], challenge, signature) {
+		t.Fatal("unmodified proof rejected")
+	}
+	if ed25519.Verify(otherPublic.Machine[:], challenge, signature) {
+		t.Fatal("proof authenticated another machine")
+	}
+	if ed25519.Verify(public.Machine[:], []byte("modified challenge"), signature) {
+		t.Fatal("proof authenticated a modified challenge")
+	}
+	signature[0] ^= 1
+	if ed25519.Verify(public.Machine[:], challenge, signature) {
+		t.Fatal("modified proof authenticated")
+	}
+}
+
 // AB-21 covers copied values as well as the pointer returned by Generate.
 func TestIdentityValueFormattingRedactsPrivateMaterial(t *testing.T) {
 	identity, err := Generate()

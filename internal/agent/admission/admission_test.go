@@ -1,6 +1,7 @@
 package admission
 
 import (
+	"errors"
 	"math"
 	"net/netip"
 	"testing"
@@ -67,6 +68,65 @@ func TestAB04AdmissionRejectsMalformedViews(t *testing.T) {
 			mutate(&v)
 			if _, err := ValidateView(v, l); err == nil {
 				t.Fatal("malformed view accepted")
+			}
+		})
+	}
+}
+
+// ADR-029/068: valid addresses and keys cannot give non-active nodes overlay
+// authority, including pending enrollment (AB-01) and expired keys (AB-13).
+func TestAB01_AB12_AB13AdmissionRejectsInactiveNodes(t *testing.T) {
+	for _, node := range []string{"self", "peer"} {
+		t.Run(node, func(t *testing.T) {
+			for _, state := range []NodeLifecycleState{LifecycleUnspecified, LifecyclePending, LifecycleExpired, LifecycleDisabled, LifecycleRemoved} {
+				v, local := candidate()
+				if _, err := ValidateView(v, local); err != nil {
+					t.Fatal(err)
+				}
+				if node == "self" {
+					v.Self.LifecycleState = state
+				} else {
+					v.Peers[0].LifecycleState = state
+					v.Peers[0].MayInitiateEcho = true
+				}
+				plan, err := ValidateView(v, local)
+				if !errors.Is(err, ErrInvalidView) || plan != nil {
+					t.Fatalf("%s state %d produced an admission plan or wrong error: %v", node, state, err)
+				}
+			}
+		})
+	}
+}
+
+// ADR-010/029/055: an otherwise valid view cannot cross the authenticated
+// recipient boundary or bind a grant to an unknown peer or another IPv6 source.
+func TestAB11_AB12_AB15AdmissionRejectsCrossIdentityView(t *testing.T) {
+	for name, mutate := range map[string]func(*View){
+		"network":      func(v *View) { v.NetworkID = "44444444-4444-4444-8444-444444444444" },
+		"recipient":    func(v *View) { v.RecipientNodeID = v.Peers[0].NodeID },
+		"self-network": func(v *View) { v.Self.NetworkID = "44444444-4444-4444-8444-444444444444" },
+		"self-node":    func(v *View) { v.Self.NodeID = v.Peers[0].NodeID },
+		"self-key":     func(v *View) { v.Self.NodePublicKey = [32]byte{3} },
+		"grant-peer": func(v *View) {
+			v.InboundGrants = []InboundGrant{{GrantID: "grant", SourceNodeID: "44444444-4444-4444-8444-444444444444", SourceIPs: []netip.Prefix{netip.MustParsePrefix("fd00::2/128")}}}
+		},
+		"grant-ipv6": func(v *View) {
+			v.InboundGrants = []InboundGrant{{GrantID: "grant", SourceNodeID: v.Peers[0].NodeID, SourceIPs: []netip.Prefix{netip.MustParsePrefix("fd00::9/128")}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, local := candidate()
+			if _, err := ValidateView(v, local); err != nil {
+				t.Fatal(err)
+			}
+			mutate(&v)
+			plan, err := ValidateView(v, local)
+			want := ErrInvalidView
+			if name == "grant-peer" || name == "grant-ipv6" {
+				want = ErrInvalidGrant
+			}
+			if !errors.Is(err, want) || plan != nil {
+				t.Fatalf("cross-identity view produced an admission plan or wrong error: %v", err)
 			}
 		})
 	}

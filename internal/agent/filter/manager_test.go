@@ -576,3 +576,57 @@ func TestAB10_AB11_OpenGateShortcutVoidedByFailedVerification(t *testing.T) {
 		})
 	}
 }
+
+// ADR-055 / AB-10: even a failure before the first ruleset write invalidates
+// earlier verification; a later open must reject the damaged table before writing.
+func TestAB10_OpenGateShortcutVoidedByFailedOperation(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		run  func(*nftManager) error
+		want error
+	}{
+		{"ensure", func(m *nftManager) error { return m.EnsureClosedTable(ctx, true) }, ErrReadbackMismatch},
+		{"close", func(m *nftManager) error { return m.CloseGate(ctx) }, ErrReadbackMismatch},
+		{"flush", func(m *nftManager) error { return m.FlushLiveSets(ctx) }, ErrReadbackMismatch},
+		{"replace", func(m *nftManager) error { return m.ReplaceSets(ctx, fixturePolicy()) }, ErrReadbackMismatch},
+		{"delete", func(m *nftManager) error { return m.DeleteTable(ctx) }, ErrReadbackMismatch},
+		{"refusal-close", func(m *nftManager) error { return m.CloseGateOnVersionRefusal(ctx) }, ErrTransactionFailed},
+		{"invalid-open", func(m *nftManager) error { return m.OpenGate(ctx, MaxGateTimeout+time.Second) }, ErrTransactionFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, dir := testNFTManager(t, "closed")
+			if err := m.EnsureClosedTable(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.VerifyStaticSets(ctx, admission.FilterPolicy{}, ""); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "state")
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := helperCalls(t, dir)
+			if err := tc.run(m); !errors.Is(err, tc.want) {
+				t.Fatalf("failed %s: %v, want %v", tc.name, err, tc.want)
+			}
+			if strings.Contains(strings.TrimPrefix(helperCalls(t, dir), before), "-f -") {
+				t.Fatal("failed operation wrote to the damaged table")
+			}
+			before = helperCalls(t, dir)
+			if err := m.OpenGate(ctx, 30*time.Second); !errors.Is(err, ErrReadbackMismatch) {
+				t.Errorf("open after failed %s: %v, want readback mismatch", tc.name, err)
+			}
+			if strings.Contains(strings.TrimPrefix(helperCalls(t, dir), before), "-f -") {
+				t.Fatal("failed operation was followed by a gate-open transaction")
+			}
+			state, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(state) != "{" {
+				t.Fatal("open replaced damaged table state instead of refusing")
+			}
+		})
+	}
+}

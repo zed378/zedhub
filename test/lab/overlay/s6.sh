@@ -303,14 +303,14 @@ run_s6_controller_restart() {
   s6_stop_ping_worker s6_ping_pid "$ping_stop"
 
   pre_total=$(awk '$2=="phase=pre_restart" {c++} END {print c+0}' "$ping_log")
-  pre_ok=$(awk '$2=="phase=pre_restart" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  pre_ok=$(awk '$2=="phase=pre_restart" && $3=="rc=0" && $4=="transmitted=1" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
   down_total=$(awk '$2=="phase=controller_down" {c++} END {print c+0}' "$ping_log")
-  down_ok=$(awk '$2=="phase=controller_down" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  down_ok=$(awk '$2=="phase=controller_down" && $3=="rc=0" && $4=="transmitted=1" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
   reconn_total=$(awk '$2=="phase=reconnecting" {c++} END {print c+0}' "$ping_log")
-  reconn_ok=$(awk '$2=="phase=reconnecting" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  reconn_ok=$(awk '$2=="phase=reconnecting" && $3=="rc=0" && $4=="transmitted=1" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
   reconn_lost=$((reconn_total - reconn_ok))
   post_total=$(awk '$2=="phase=post_restart" {c++} END {print c+0}' "$ping_log")
-  post_ok=$(awk '$2=="phase=post_restart" && $3=="rc=0" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
+  post_ok=$(awk '$2=="phase=post_restart" && $3=="rc=0" && $4=="transmitted=1" && $5=="received=1" {c++} END {print c+0}' "$ping_log")
 
   {
     echo "# Observed S6 continuous ping measurements (not performance SLAs per Hard rule 14 / PG-05)"
@@ -326,7 +326,7 @@ run_s6_controller_restart() {
     lab_die "S6 controller_down ping loss observed during offline lease ($down_ok/$down_total, AC-07)"
   # ADR-140 (initial value): the reconnecting phase may lose at most one probe,
   # never two in a row, because the ADR-055 gate closes briefly during apply.
-  reconn_max_run=$(awk '$2=="phase=reconnecting" { if ($3=="rc=0" && $5=="received=1") run=0; else { run++; if (run>max) max=run } } END {print max+0}' "$ping_log")
+  reconn_max_run=$(awk '$2=="phase=reconnecting" { if ($3=="rc=0" && $4=="transmitted=1" && $5=="received=1") run=0; else { run++; if (run>max) max=run } } END {print max+0}' "$ping_log")
   echo "reconnecting_max_consecutive_lost=$reconn_max_run" >> "$OUTPUT_DIR/s6-ping-summary.txt"
   (( reconn_lost <= 1 && reconn_max_run <= 1 )) || \
     lab_die "S6 reconnecting ping lost $reconn_lost probes, $reconn_max_run in a row (ADR-140 budget: at most 1, never consecutive)"

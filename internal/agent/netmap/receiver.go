@@ -337,9 +337,15 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 		return err
 	}
 
-	// Exact duplicate (epoch, seq, envelope digest) is a safe no-op (ADR-030).
+	// ADR-030 duplicates remain no-ops only while the ADR-045 lease is valid (AB-13).
 	if r.hasInstalled && env.GetHistoryEpoch() == r.installedEpoch && env.GetSeq() == r.installedSeq {
 		if envDigest == r.installedEnvDigest {
+			if r.leaseExpired || !r.monoNow().Before(r.monoDeadline) {
+				r.leaseExpired = true
+				r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
+				r.updateStatusLocked()
+				return ErrLeaseExpired
+			}
 			return nil
 		}
 		r.applier.OnIntegrityError(ctx, ErrConflictingDuplicate)

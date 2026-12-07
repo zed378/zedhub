@@ -35,7 +35,8 @@ type observation struct {
 	count                uint64
 	// signal receives one fixed word per accepted netmap so an operator can
 	// tell snapshot and update receipt apart (P1-14). It carries no content.
-	signal io.Writer
+	signal  io.Writer
+	onFirst func()
 }
 
 // maxSignals bounds the signal file (initial value).
@@ -54,6 +55,9 @@ func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelop
 			return errProbe
 		}
 		o.first = time.Now()
+		if o.onFirst != nil {
+			o.onFirst()
+		}
 	} else if e.GetHistoryEpoch() != o.epoch || e.GetSeq() <= o.seq || e.GetPolicyRevision() < o.revision {
 		return errProbe
 	}
@@ -143,10 +147,19 @@ func run(ctx context.Context, args []string) error {
 	}
 	// ADR-046 bounds authentication separately. Extra time permits a full
 	// requested observation after the first snapshot, not just after dial.
-	bounded, cancel := context.WithTimeout(ctx, *duration+controlproto.AuthHandshakeDeadline+time.Second)
-	defer cancel()
-	err = client.DialAndRunOnce(bounded)
-	if ctx.Err() != nil || !errors.Is(bounded.Err(), context.DeadlineExceeded) || err == nil || o.count == 0 || time.Since(o.first) < *duration {
+	return observeStream(ctx, *duration, *duration+controlproto.AuthHandshakeDeadline+time.Second, o, client.DialAndRunOnce)
+}
+
+func observeStream(ctx context.Context, duration, startupTimeout time.Duration, o *observation, connect func(context.Context) error) error {
+	bounded, cancel := context.WithCancelCause(ctx)
+	defer cancel(context.Canceled)
+	// P1-14: bound startup separately, then observe a full window from the first
+	// accepted snapshot. A slow healthy handshake cannot consume that window.
+	timer := time.AfterFunc(startupTimeout, func() { cancel(context.DeadlineExceeded) })
+	defer timer.Stop()
+	o.onFirst = func() { timer.Reset(duration) }
+	err := connect(bounded)
+	if ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.count == 0 || time.Since(o.first) < duration {
 		return errProbe
 	}
 	return nil

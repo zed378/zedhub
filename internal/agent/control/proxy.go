@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/diag"
 )
@@ -166,7 +167,7 @@ type proxyFileConfig struct {
 // accepts duplicate and case-insensitive struct fields (ADR-093, AB-04).
 func parseProxyFile(data []byte) (proxyFileConfig, error) {
 	var cfg proxyFileConfig
-	if len(data) == 0 || len(data) > maxProxyConfigBytes {
+	if len(data) == 0 || len(data) > maxProxyConfigBytes || !utf8.Valid(data) {
 		return cfg, ErrInvalidProxyConfig
 	}
 	d := json.NewDecoder(bytes.NewReader(data))

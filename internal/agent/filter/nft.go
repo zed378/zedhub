@@ -29,7 +29,7 @@ type nftManager struct {
 	owned                 bool
 	unknown               bool
 	// closedVerified is set only by a successful VerifyStaticSets that found the
-	// gate empty and is cleared by every ruleset write. OpenGate may then skip its
+	// gate empty and is cleared by every later mutation attempt. OpenGate may skip its
 	// own pre-open readback, which would repeat that check (ADR-140 option C
 	// shortens the closed window). The post-open readback still runs (ADR-055).
 	closedVerified bool
@@ -75,6 +75,7 @@ func (m *nftManager) TableName() string {
 func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closedVerified = false
 
 	if m.unknown {
 		return ErrTransactionUnknownOutcome
@@ -144,6 +145,7 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 func (m *nftManager) CloseGate(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closedVerified = false
 
 	if _, err := m.requireOwnedLocked(ctx, false); err != nil {
 		return err
@@ -158,6 +160,7 @@ func (m *nftManager) CloseGate(ctx context.Context) error {
 func (m *nftManager) CloseGateOnVersionRefusal(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closedVerified = false
 	if m.refusalCloseAttempted {
 		return m.refusalCloseErr
 	}
@@ -199,6 +202,7 @@ func (m *nftManager) closeGateLocked(ctx context.Context) error {
 func (m *nftManager) FlushLiveSets(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closedVerified = false
 
 	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
 		return err
@@ -215,6 +219,7 @@ func (m *nftManager) FlushLiveSets(ctx context.Context) error {
 func (m *nftManager) ReplaceSets(ctx context.Context, policy admission.FilterPolicy) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closedVerified = false
 
 	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
 		return err
@@ -253,6 +258,9 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// ADR-055 / AB-10: consume verification even when validation fails before a write.
+	skipReadback := m.closedVerified && m.owned && !m.unknown
+	m.closedVerified = false
 
 	// Reject an invalid lifetime before any nft process runs (ADR-045, AB-10).
 	script, err := RenderOpenGate(m.table, m.ifname, ttl)
@@ -260,8 +268,7 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 		return err
 	}
 	// The shortcut needs the verification to come from this same manager with
-	// no write since; otherwise read the gate back first as before.
-	skipReadback := m.closedVerified && m.owned && !m.unknown
+	// no intervening mutation attempt; otherwise read the gate back first as before.
 	if !skipReadback {
 		if _, err := m.requireOwnedLocked(ctx, true); err != nil {
 			return err
@@ -299,6 +306,7 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 func (m *nftManager) DeleteTable(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.closedVerified = false
 
 	if m.unknown {
 		return ErrTransactionUnknownOutcome

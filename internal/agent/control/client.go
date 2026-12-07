@@ -62,6 +62,7 @@ var ErrClientAlreadyRunning = errors.New("agent control: client already running"
 
 var errControlStreamClosed = errors.New("control stream closed by controller")
 var errKeepaliveProtocolViolation = errors.New("keepalive protocol violation")
+var errKeepaliveRateCap = errors.New("keepalive rate cap exceeded")
 
 type keepaliveState struct{ received []time.Time }
 
@@ -76,7 +77,7 @@ func (s *keepaliveState) accept(subscriptionReady bool, now time.Time) error {
 	}
 	s.received = append(s.received[:0], s.received[first:]...)
 	if len(s.received) >= controlproto.KeepaliveAgentMaxPerMinute {
-		return errKeepaliveProtocolViolation
+		return errKeepaliveRateCap
 	}
 	s.received = append(s.received, now)
 	return nil
@@ -87,6 +88,9 @@ func (s *keepaliveState) accept(subscriptionReady bool, now time.Time) error {
 func AttemptCategory(err error) string {
 	if errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
 		return "canceled"
+	}
+	if errors.Is(err, errKeepaliveRateCap) {
+		return "keepalive_cap"
 	}
 	if errors.Is(err, controlproto.ErrUnsupportedVersion) {
 		return "version_refused"

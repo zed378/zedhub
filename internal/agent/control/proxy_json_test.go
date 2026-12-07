@@ -2,9 +2,24 @@ package control
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 )
+
+func TestAB04_ProxyJSONRejectsInvalidUTF8(t *testing.T) {
+	for _, input := range []string{
+		"{\"url\":\"http://proxy.\xffexample\"}",
+		"{\"url\":\"http://proxy.example\",\"credentialsFile\":\"/etc/\xffcreds\"}",
+	} {
+		if _, err := parseProxyFile([]byte(input)); !errors.Is(err, ErrInvalidProxyConfig) {
+			t.Fatalf("invalid UTF-8 proxy file: got %v, want ErrInvalidProxyConfig", err)
+		}
+		if cfg, err := ParseProxyConfig([]byte(input), nil); cfg != nil || !errors.Is(err, ErrInvalidProxyConfig) {
+			t.Fatalf("invalid UTF-8 returned proxy configuration: cfg=%v err=%v", cfg, err)
+		}
+	}
+}
 
 func TestAB04_ProxyJSONContract(t *testing.T) {
 	creds, err := ParseProxyCredentials([]byte("agent:synthetic:password\n"))

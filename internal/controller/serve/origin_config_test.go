@@ -23,10 +23,14 @@ func TestAB10_RunRejectsUnsafeOriginConfiguration(t *testing.T) {
 		name string
 		edit func(*Config)
 	}{
+		{"missing client CA", func(c *Config) { c.OriginClientCAs = nil }},
 		{"missing source restriction", func(c *Config) { c.AllowedTunnelCIDRs = nil }},
 		{"invalid source restriction", func(c *Config) { c.AllowedTunnelCIDRs = []netip.Prefix{{}} }},
 		{"unrestricted source", func(c *Config) { c.AllowedTunnelCIDRs = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")} }},
+		{"unrestricted IPv6 source", func(c *Config) { c.AllowedTunnelCIDRs = []netip.Prefix{netip.MustParsePrefix("::/0")} }},
 		{"wildcard listener", func(c *Config) { c.ListenAddr = "0.0.0.0:0" }},
+		{"public listener", func(c *Config) { c.ListenAddr = "203.0.113.1:0" }},
+		{"IPv6 wildcard listener", func(c *Config) { c.ListenAddr = "[::]:0" }},
 		{"optional tunnel", func(c *Config) { c.MandatoryTunnelPath = false }},
 		{"direct source attribution", func(c *Config) { c.SourceAttribution = transport.SourceAttributionDirectTCP }},
 		{"unverified header attribution", func(c *Config) { c.CloudflareOverwritesIP = true }},

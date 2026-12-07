@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/controlproto"
 )
@@ -258,6 +259,11 @@ func decodePayload(data []byte, dst any) error {
 // rejectDuplicateJSONFields rejects repeated object keys, including nested
 // payloads. encoding/json otherwise accepts the last value silently.
 func rejectDuplicateJSONFields(data []byte) error {
+	// AB-04/AB-21: encoding/json repairs malformed UTF-8 in strings; reject
+	// it before decoding so local requests retain their exact input bytes.
+	if !utf8.Valid(data) {
+		return ErrInvalidRequest
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := consumeJSONValue(dec); err != nil {
 		return err

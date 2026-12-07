@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"strings"
 )
 
 const (
@@ -16,7 +15,7 @@ const (
 )
 
 var (
-	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;\}\]]+)`)
+	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)("(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|\[REDACTED\][^\s,;\}\]]*|[^\s,;\}\]]+)`)
 	bearerCredential     = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+`)
 	syntheticSecret      = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)
 	privateKeyBlock      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
@@ -65,9 +64,13 @@ func ScanForSecretPatterns(output io.Reader) error {
 func unredactedAssignments(text string) int {
 	count := 0
 	for _, m := range credentialAssignment.FindAllStringSubmatchIndex(text, -1) {
-		// The unquoted value class stops before ']', so a redacted value is
-		// captured as the marker without its closing bracket.
-		if !strings.HasPrefix(text[m[3]:], Redacted) {
+		// AB-21: only the complete marker is safe; a marker prefix must not
+		// hide credential bytes appended by an induced diagnostic.
+		value := text[m[4]:m[5]]
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+			value = value[1 : len(value)-1]
+		}
+		if value != Redacted {
 			count++
 		}
 	}

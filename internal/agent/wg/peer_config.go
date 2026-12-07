@@ -9,7 +9,7 @@ import (
 )
 
 // peerConfig builds the wgctrl boundary configuration for P1-09.
-func peerConfig(actual []wgtypes.Peer, wanted []admission.WireGuardPeer) wgtypes.Config {
+func peerConfig(actual []wgtypes.Peer, wanted []admission.WireGuardPeer, pinnedEndpoints map[wgtypes.Key]bool) wgtypes.Config {
 	// ADR-029/055, U233: removing all peers destroys live sessions. Reconcile
 	// only changed fields; an unspecified endpoint preserves authenticated roaming.
 	cfg := wgtypes.Config{}
@@ -33,6 +33,12 @@ func peerConfig(actual []wgtypes.Peer, wanted []admission.WireGuardPeer) wgtypes
 			pc.AllowedIPs = append(pc.AllowedIPs, net.IPNet{IP: net.IP(prefix.Addr().AsSlice()), Mask: net.CIDRMask(prefix.Bits(), prefix.Addr().BitLen())})
 		}
 		got, exists := byKey[pc.PublicKey]
+		// ADR-055 / U233: nil cannot clear a pinned endpoint through wgctrl.
+		// Remove then build one complete replacement, including changed addresses.
+		if exists && p.Endpoint == nil && pinnedEndpoints[pc.PublicKey] {
+			cfg.Peers = append(cfg.Peers, wgtypes.PeerConfig{PublicKey: pc.PublicKey, Remove: true})
+			exists = false
+		}
 		if exists {
 			if sameAllowedIPs(got.AllowedIPs, p.AllowedIPs) {
 				pc.ReplaceAllowedIPs = false

@@ -398,7 +398,7 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	finalNowWall := i.clock.NowWall().UTC().Unix()
 	ttl := admission.ComputeGateTTL(deadlineMono, finalNowMono, earliestKeyExp, finalNowWall)
 	if ttl <= 0 {
-		return ErrLeaseExpired
+		return i.rejectLocked(ctx, ErrLeaseExpired)
 	}
 	if err := i.filter.OpenGate(ctx, ttl); err != nil {
 		return i.detachLocked(ctx, err)

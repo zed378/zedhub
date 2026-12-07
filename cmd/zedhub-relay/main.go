@@ -13,7 +13,8 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("zedhub-relay", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	// AB-21: flag errors may contain credentials misplaced in names or values.
+	flags.SetOutput(io.Discard)
 	version := flags.Bool("version", false, "print version and exit")
 	var help bool
 	flags.BoolVar(&help, "help", false, "print help and exit")
@@ -25,6 +26,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	// P0-01 provides executable scaffolding without opening network listeners.
 	if err := flags.Parse(args); err != nil {
+		_, _ = fmt.Fprintln(stderr, "zedhub-relay: invalid arguments")
 		return 2
 	}
 	if flags.NArg() != 0 {

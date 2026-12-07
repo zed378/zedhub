@@ -319,7 +319,7 @@ run_s5_revocation() {
       reenable_ok=1
       break
     fi
-    sleep 10
+    if ((reenable_try < 8)); then sleep 10; fi
   done
   (( reenable_ok == 1 )) || lab_die "S5 re-enabled B did not reconnect within the ADR-040 attempt lifetime"
   s5_wait_connected_view "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s5-reenable-status-a.json" present "\"nodeID\":\"$NODE_B_ID\"" "S5 A sees re-enabled B"

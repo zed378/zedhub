@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestFrameBoundsAndStrictJSON(t *testing.T) {
@@ -117,6 +118,7 @@ func TestADR099PingRequestFamilyDefaultsAndValidates(t *testing.T) {
 }
 
 func FuzzLocalSocketDecode(f *testing.F) {
+	f.Add([]byte("{\"version\":1,\"method\":\"ping\",\"payload\":{\"target\":\"\xff\"}}"))
 	f.Add([]byte(`{"version":1,"method":"up","payload":{"abandon_pending":true}}`))
 	f.Add([]byte(`{"version":1,"method":"up","payload":{"abandon_pending":"true"}}`))
 	f.Add([]byte(`{"version":1,"method":"up","payload":{"network":"11111111-2222-4333-8444-555555555555"}}`))
@@ -124,7 +126,17 @@ func FuzzLocalSocketDecode(f *testing.F) {
 	f.Add([]byte(`{"version":1,"method":"status","payload":{}}`))
 	f.Add([]byte{0, 0, 0, 0})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		_, _ = DecodeRequest(data)
+		req, err := DecodeRequest(data)
+		if len(data) == 0 || len(data) > MaxRequestBytes {
+			if !errors.Is(err, ErrFrameTooLarge) {
+				t.Fatal("request size limit bypassed")
+			}
+		} else if !utf8.Valid(data) && err != ErrInvalidRequest {
+			t.Fatal("malformed UTF-8 was not rejected with a fixed error")
+		}
+		if err != nil && (req.Version != 0 || req.Method != "" || req.Payload != nil) {
+			t.Fatal("rejected request retained decoded data")
+		}
 		if len(data) <= MaxRequestBytes {
 			var framed bytes.Buffer
 			var hdr [4]byte

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +38,8 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 					Certificates:     []tls.Certificate{pki.serverCert},
 					ChallengeHandler: newMockChallengeHandler(""), NetmapStreamer: flow,
 				})
-				addr = ln.Addr().String()
+				_, upstream := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test")
+				addr = startCompatServiceServer(t, pki, &compatObservedController{upstream: upstream, received: &flow.keepalives})
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), controlproto.KeepaliveInterval+15*time.Second)
 			defer cancel()
@@ -75,6 +77,9 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 			case <-timer.C:
 			case <-ctx.Done():
 				t.Fatal("idle interval deadline")
+			}
+			if got := flow.keepalives.Load(); (!legacy && got == 0) || (legacy && got != 0) {
+				t.Fatalf("idle keepalive frames = %d, legacy=%v", got, legacy)
 			}
 			close(flow.release)
 			compatReceiveEnvelope(t, ctx, handler.ch, 2)
@@ -183,6 +188,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 type compatKeepaliveFlow struct {
 	release    chan struct{}
 	subscribed chan bool
+	keepalives atomic.Int64
 }
 
 // Use the production receiver's subscription builder while recording delivery
@@ -246,7 +252,8 @@ func compatCheckEnvelope(t *testing.T, env *controlv1.NetmapEnvelope, seq uint64
 
 type compatLegacyServer struct {
 	controlv1.UnimplementedControlServiceServer
-	flow *compatKeepaliveFlow
+	flow   *compatKeepaliveFlow
+	script func(grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error
 }
 
 func (s *compatLegacyServer) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
@@ -276,6 +283,9 @@ func (s *compatLegacyServer) Connect(stream grpc.BidiStreamingServer[controlv1.A
 		return err
 	}
 	s.flow.subscribed <- req.GetNetmapRequest().GetAcceptsKeepalive()
+	if s.script != nil {
+		return s.script(stream)
+	}
 	// ADR-139: legacy semantics ignore the flag and never send a keepalive.
 	return s.flow.send(stream.Context(), abCtrlNetUUID, abCtrlNodeUUID, func(env *controlv1.NetmapEnvelope) error {
 		return stream.Send(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Netmap{Netmap: env}})
@@ -283,6 +293,10 @@ func (s *compatLegacyServer) Connect(stream grpc.BidiStreamingServer[controlv1.A
 }
 
 func startCompatLegacyServer(t *testing.T, pki abPKI, flow *compatKeepaliveFlow) string {
+	return startCompatServiceServer(t, pki, &compatLegacyServer{flow: flow})
+}
+
+func startCompatServiceServer(t *testing.T, pki abPKI, service controlv1.ControlServiceServer) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -293,9 +307,56 @@ func startCompatLegacyServer(t *testing.T, pki abPKI, flow *compatKeepaliveFlow)
 		grpc.MaxRecvMsgSize(controlproto.MaxControlMessageBytes),
 		grpc.MaxSendMsgSize(controlproto.MaxControlMessageBytes),
 	)
-	controlv1.RegisterControlServiceServer(srv, &compatLegacyServer{flow: flow})
+	controlv1.RegisterControlServiceServer(srv, service)
 	done := make(chan struct{})
 	go func() { defer close(done); _ = srv.Serve(ln) }()
 	t.Cleanup(func() { srv.Stop(); <-done })
 	return ln.Addr().String()
+}
+
+// ADR-139: this test boundary forwards the real controller's frames to the real
+// agent, so observing a keepalive cannot be satisfied by a fake-generated one.
+type compatObservedController struct {
+	controlv1.UnimplementedControlServiceServer
+	upstream controlv1.ControlServiceClient
+	received *atomic.Int64
+}
+
+func (s *compatObservedController) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+	up, err := s.upstream.Connect(stream.Context())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = up.CloseSend() }()
+	// Hello, challenge, proof and subscription are the only client messages.
+	for i := 0; i < 4; i++ {
+		req, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		if err := up.Send(req); err != nil {
+			return err
+		}
+		if i < 3 {
+			msg, err := up.Recv()
+			if err != nil {
+				return err
+			}
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+		}
+	}
+	for {
+		msg, err := up.Recv()
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(msg); err != nil {
+			return err
+		}
+		if msg.GetKeepalive() != nil {
+			s.received.Add(1)
+		}
+	}
 }

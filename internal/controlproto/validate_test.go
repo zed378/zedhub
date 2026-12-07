@@ -428,6 +428,37 @@ func TestKeepaliveAndSubscribeWireBounds(t *testing.T) {
 	}
 }
 
+// AB-04, ADR-139: malformed keepalives must fail at both decoder entry points;
+// a fuzz seed alone does not assert rejection of these particular wire forms.
+func TestAB04KeepaliveRejectsMalformedWire(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"duplicate_keepalive", []byte{0x32, 0x00, 0x32, 0x00}},
+		{"keepalive_then_hello", []byte{0x32, 0x00, 0x0a, 0x02, 0x08, 0x01}},
+		{"hello_then_keepalive", []byte{0x0a, 0x02, 0x08, 0x01, 0x32, 0x00}},
+		{"unknown_payload_field", []byte{0x32, 0x02, 0x08, 0x01}},
+		{"truncated_length", []byte{0x32, 0x80}},
+		{"truncated_payload", []byte{0x32, 0x02, 0x08}},
+		{"wrong_wire_type", []byte{0x30, 0x00}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if msg, err := DecodeControllerMessage(tc.raw); !errors.Is(err, ErrMalformedMessage) || msg != nil {
+				t.Fatal("malformed keepalive exposed a decoded controller message")
+			}
+			var target controlv1.ControllerMessage
+			buffers := mem.BufferSlice{mem.SliceBuffer(tc.raw[:1]), mem.SliceBuffer(tc.raw[1:])}
+			if err := (BoundedCodec{}).Unmarshal(buffers, &target); !errors.Is(err, ErrMalformedMessage) {
+				t.Fatalf("codec accepted malformed keepalive: %v", err)
+			}
+			if target.Payload != nil {
+				t.Fatal("malformed keepalive populated codec target")
+			}
+		})
+	}
+}
+
 func FuzzDecodeNetmapEnvelope(f *testing.F) {
 	snapRaw, _ := proto.Marshal(&controlv1.NetmapEnvelope{
 		ProtocolMajor:   1,

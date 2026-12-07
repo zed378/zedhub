@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified — baseline dated 2026-12-02.
+**Status:** Specified: baseline dated 2026-12-02; updated 2026-12-07 through round 37.
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -8,6 +8,11 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-07 | P1-05 to P1-14 | [Rounds 34 and 35](records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md) | ADR-106 close-only wired, `--abandon-pending` through daemon, S1 to S4(e1) pass, S4(e2) fails; S5, S6, S8 not run |
+| 2026-12-07 | P1-08 to P1-15 | [Rounds 30 to 33](records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md) | Durable `history_epoch`, `--controller`, `--abandon-pending`, ping selector, containment, lab VM gates; tunnel not run |
+| 2026-12-06 | P1-08 to P1-15 | [First overlay lab run (round 29)](records/2026-12-06-P1-round29-overlay-s1-s3.md) | Real `zedhubd` and controller pass S1 to S3 on lab VM; S4 to S8 not passing; ADR-113 and P1-15 recorded |
+| 2026-12-06 | P1-10 to P1-13 | [zedhubd process bootstrap (round 28)](records/2026-12-06-P1-round28-zedhubd-bootstrap.md) | `agent.lock`, bootstrap, `hostlinux`, systemd unit, lab VM gates; no overlay S1 to S8 run |
+| 2026-12-06 | P1-02 to P1-12 | [Bootstrap wiring parts (round 27)](records/2026-12-06-P1-round27-bootstrap-wiring-parts.md) | Enrollment preparer, `interfaceName`, ADR-106/107 seams, lab VM gates; `zedhubd` not wired |
 | 2026-12-04 | P1-02 to P1-12 | [Bootstrap seams](records/2026-12-04-P1-round25-bootstrap-seams.md) | Lab VM gates, packet tests, 6 fuzz targets; no card closed |
 | 2026-12-04 | P1-05 to P1-13 | [Daemon bootstrap parts](records/2026-12-04-P1-round24-bootstrap-parts.md) | Lab VM gates, packet tests, 27 fuzz targets; no card closed |
 | 2026-12-04 | P1-01 to P1-13 | [Wiring and review round](records/2026-12-04-P1-round23-wiring-review.md) | Lab VM gates, WireGuard and nft packet tests, fuzzing; no card closed |
@@ -31,6 +36,15 @@ This index provides one entry per completed change record so a reader can find w
 | 2026-12-02 | P0-02 | [Repeatable local developer commands](records/2026-12-02-P0-02-local-dev-commands.md) | `Makefile` and `scripts/*.sh`/`ps1` created and syntax/failure-verified; GNU `make` and `.tools/bin` pinned tools not yet installed |
 | 2026-12-02 | P0-01 | [Repository and component skeletons](records/2026-12-02-P0-01-repository-skeletons.md) | `go.mod` (Go 1.26.5), `.gitignore`, 4 command skeletons, `internal/` packages, and placeholder dirs created; `go test`/`go vet`/`go build` pass |
 | 2026-12-02 | DOC (baseline) | [Baseline specification](records/2026-12-02-DOC-baseline-specification.md) | Whole specification drafted by 14 Codex lanes and reviewed; gap IDs consolidated, RBAC and API routes proposed; no code |
+
+## Feature specifications (post-baseline)
+
+New task specifications added after the 2026-12-02 baseline (a specification defines target design only and does not claim implementation or verification):
+
+| Date | Task | Specification | Status |
+|---|---|---|---|
+| 2026-12-07 | P1-01b | [Controller backup and restore](specs/P1-01b-backup-restore.md) | Specified, needs owner decision on section 22 contracts (PG-22, SG-05, PG-12); no implementation or restore drill |
+| 2026-12-06 | P1-15 | [zedhub up --controller <domain>](specs/P1-15-controller-flag.md) | Specified (reconciled for rounds 30 to 33); unit and abuse tests exist, omitted-`controllerURL` lab run pending |
 
 ## Maintenance
 

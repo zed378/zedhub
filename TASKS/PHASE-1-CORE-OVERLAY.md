@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 and P1-15 are in `MEMORY/specs/`; P1-01 to P1-07 are implemented and in REVIEW; P1-08 to P1-13 and P1-15 are WIP (S1 to S4(d) passed in the overlay lab after round 33; S4(e1) fails on uncalled ADR-106 close-only gate handling; S5, S6, S8 have not run; S7 is covered in process only per ADR-115); P1-14 stays TODO.
+**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 and P1-15 are in `MEMORY/specs/`, and `P1-01b-backup-restore.md` is specified needing owner decisions on section 22 contracts. P1-01 to P1-07 are implemented and in REVIEW. P1-08 to P1-13 and P1-15 are WIP: on the latest shared-VM overlay runs, S1 to S4 (`S4(a)` through `S4(e3)`, including `S4(c)` and `S4(e2)`) pass once scripts wait for the installation barrier to finish; S6 failed on a script assumption and is being rerun; S5 and S8 have not run; S7 stays pending in `result.txt` and is covered in process only per ADR-115; the `test/lab/tunnel/` stream run (ADR-119) has not run; R36 and R37 Linux `-race` gates and `ExitObserver` tests remain pending. P1-14 stays TODO.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 
@@ -19,6 +19,26 @@ P0 must meet its [foundation exit](PHASE-0-FOUNDATION.md) before any card enters
 
 P2 starts only after P1's exit review is accepted. A reachable controller is required for enrollment and coordination; members need no public IP. The controller and at least one relay must ultimately be reachable by all members, as described in [deployment topologies](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md); relay implementation belongs to P2.
 
+## Verification state: lab VM versus in process
+
+The table below separates what has been observed on the shared Linux lab VM from what is established only in process or remains unrun (no CI exists per ADR-025).
+
+| Area / scenario | Lab VM state | In-process state | Remaining gap |
+|---|---|---|---|
+| Rounds 30 to 35 VM gates (`make check`, `make test -race`, `sudo make test-abuse`, `make build-all`, `test/lab/run.sh`) | Passed through round 35 (`1807 pass`, `47 skip`, `0 fail` at round 35; `nft` 31 / matrix 61; `wg` 3; root hash unchanged) | Covered | Rounds 36 and 37 changes have not yet run full Linux `-race` / root-and-user `make` gates on the lab VM |
+| S1: Enrollment & retry (`run.sh`) | Passed on lab VM (with `controllerURL` set in `agent.json`) | Unit, fuzz, and `ab_controller_flag_*` tests exist (`U205` pending Linux run) | Omitted-`controllerURL` real-controller lab run (`P1-15`); `--abandon-pending` lab check |
+| S2: Netmap delivery & minimal visibility (`run.sh`) | Passed on lab VM | Unit and `TestAB12_*` tests pass | None for S2 itself |
+| S3: Direct IPv4/IPv6 WireGuard ping (`run.sh`, `wireguard-go` only per ADR-118) | Passed on lab VM | Unit and `wg` packet tests pass; `U206` socket selector test pending Linux run | `U206` root and ordinary-user Linux socket run |
+| S4(a) to S4(d): Denied ping, protocol, fragment, stale reply, spoof (`s4.sh`) | Passed on lab VM | `nft` matrix and `ab_filter_echo_injection_test.go` exist | None for S4(a) to S4(d) |
+| S4(e1): Refused nftables version close-only (`s4.sh`, ADR-106) | Passed on lab VM after `U199` wiring | `ab_nft_version_refusal_close_test.go` exists (`U199` Linux execution pending) | None for S4(e1) |
+| S4(e2), S4(e3): Barrier failure & `policy_revision` integrity (`s4.sh`) | Passed on lab VM once scripts wait for the installation barrier to finish | `ab_barrier_failure_isolation_test.go`, `ab_policy_revision_integrity_test.go`, `hostlinux/barrier_failure_linux_test.go` exist (Linux `-race` pending) | Run R36/R37 Linux `-race` tests |
+| S5: Grant & node revocation (`s5.sh`) | Not yet run on lab VM | Unit and `TestAB11_*` / `TestAB12_*` / `ab_revocation_flow_test.go` tests exist | Execute `s5.sh` on the lab VM |
+| S6: Controller restart & `history_epoch` (`s6.sh`, ADR-114) | Failed on a script assumption (ungranted node holds older policy revision until fresh snapshot); being rerun (`s6.sh` updated in `b4d2b0f`) | `ab_history_epoch_*`, `ab_epoch_restart_test.go`, `U208` exhaustion/hard-kill WAL tests exist (R36 Linux `-race` pending) | Complete `s6.sh` lab VM rerun and R36 Linux `-race` checks |
+| S7: Outage beyond lease, key expiry & backward clock (`ADR-115`) | `pending` in `result.txt` by design (shared VM clock must not change) | Covered in process with injected clocks (`TestAB13_*` across `receiver`, `runtime`, `install`, `adapters`, `test/abuse`) | Retain named in-process evidence for `P1-14`; never report as a lab pass |
+| S8: Teardown & interruption cleanup (`run.sh`) | Not yet run on lab VM (P0 `interrupt-test.sh` passed at P0) | `down`, `SIGTERM`, and socket teardown unit/`test/abuse` tests exist | Execute `S8` on the lab VM |
+| Tunnel stream experiment (`test/lab/tunnel/`, `P1-14`, `ADR-119`) | Not yet run against a real Cloudflare Tunnel | Offline Python unit/randomized checks, `streamprobe` tests, `FuzzStreamObservation` (30 s native), dry-run checks exist | Run real tunnel stream test; `SG-17` and origin mTLS (`ADR-084`) remain open |
+| Rounds 36 and 37 code (`U203`, `U208`, `U212` to `U215`, `U219` to `U221`) & `ExitObserver` | Not yet run in full VM `make` gates | Partial Windows/cross-compile/30 s fuzz checks passed (`U214`, `U213`, `U221`, `U203`); `ExitObserver` / `RuntimeExit` added without tests | Add `ExitObserver` tests; run Linux `-race`, root/ordinary-user `test-abuse`, `FuzzAgentEventFields`, and full VM gates |
+
 ## Decisions and prerequisite specifications
 
 | Reference or gap | Required handling |
@@ -35,11 +55,11 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; `make check/test/test-abuse/build-all` passed on the lab VM (2026-12-03 record); `test-lab` passed 2026-12-03 on a tree that includes it |
+| **Status** | REVIEW: SQLite repository and atomic audit implemented; `make check/test/test-abuse/build-all` and `test-lab` passed on the lab VM (2026-12-03 record). U211 added `ab_admin_serve_race_test.go` (intermittent `ErrSchemaUninitialized` during `serve` not reproduced; Linux execution pending). `MEMORY/specs/P1-01b-backup-restore.md` specified (U216, needs owner decision on section 22 contracts; no implementation or restore drill) |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10 |
-| **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-01-repository-and-audit.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, ADR-024, ADR-029, ADR-036, ADR-037, ADR-051, ADR-053, ADR-061, ADR-062, [Backlog](BACKLOG.md) Q-04 and Q-11 |
-| **Waits on** | PG-12, SG-05 |
+| **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-01-repository-and-audit.md), [Backup/restore specification](../MEMORY/specs/P1-01b-backup-restore.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, ADR-024, ADR-029, ADR-036, ADR-037, ADR-051, ADR-053, ADR-061, ADR-062, ADR-122, ADR-123, [Backlog](BACKLOG.md) Q-04, Q-11, PG-21, PG-22 |
+| **Waits on** | PG-12, SG-05 (P1-01b spec waits on PG-22) |
 | **Specification required** | Yes — schema, migrations, and state changes |
 | **Surface** | db, controller |
 
@@ -75,7 +95,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; lab VM gates passed (2026-12-03 round 17 record); the daemon poller test waits for P1-08 |
+| **Status** | REVIEW: implemented; lab VM gates passed (2026-12-03 round 17 record); U220 added `admin_surface_test.go` and `ab_admin_surface_test.go` (Linux execution pending); the daemon poller test waits for P1-08 |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 |
 | **References** | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md), [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [Specification](../MEMORY/specs/P1-03-bootstrap-admin.md), [ADRs](../MEMORY/DECISIONS.md) ADR-026, ADR-035, ADR-053 |
@@ -115,7 +135,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; lab VM gates passed (2026-12-03 round 18 record); default node naming resolved (ADR-095, ADR-096); `ADR-117` pending abandonment implemented and tested in `enrollflow`/`identity` and `test/abuse`, pending `daemon`/`bootstrap` wiring and lab run |
+| **Status** | REVIEW: implemented; lab VM gates passed (2026-12-03 round 18 record); default node naming resolved (ADR-095, ADR-096); `ADR-117` pending abandonment wired through CLI, socket, `daemon`, `bootstrap`, `enrollflow`, and `identity` (`U201`) and tested in `test/abuse` (`ab_abandon_daemon_test.go`), pending lab verification; `U220` credential audit-rollback tests pending Linux run |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-03, P1-04 |
 | **References** | [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [Specification](../MEMORY/specs/P1-05-enrollment.md), [ADRs](../MEMORY/DECISIONS.md) ADR-032, ADR-034, ADR-048, ADR-049, ADR-053, ADR-054, ADR-061, ADR-062 |
@@ -135,11 +155,11 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | REVIEW — transport implemented; lab VM gates and 60 s fuzz runs passed (2026-12-03 round 17 record); `serve.EventLogger` exists and passes `test/abuse` (`ab_controller_events_test.go`) without production wiring in `zedhub-controller serve`; the tunnel test (P1-14, ADR-085, ADR-119) has not run |
+| **Status** | REVIEW: transport implemented; lab VM gates and 60 s fuzz runs passed (2026-12-03 round 17 record); U203 wired `serve.Run` and `EventLogger` into live `admin.runServe`; U215 added `64 KiB` cert/CA/key bounds (ADR-121) and removed legacy forwarded-header attribution (`source.go`); U203/U215 Linux `-race` runs and the tunnel test (P1-14, ADR-085, ADR-119) have not run |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10, P1-02 |
-| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060 |
-| **Waits on** | PG-07, PG-08, PG-11, PG-19, SG-03, SG-17 |
+| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060, ADR-121 |
+| **Waits on** | PG-07, PG-08, PG-11, PG-19, PG-36 (`cloudflared` identity check at P1-14), SG-03, SG-17 |
 | **Specification required** | Yes — network protocol and TLS trust |
 | **Surface** | protocol, controller, agent |
 
@@ -175,7 +195,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — netmap delivery, outbox poll recovery (ADR-103), and the durable `history_epoch` counter (ADR-114, `(base << 32) + n`) pass unit and `test/abuse` tests (`TestAB10_*`); overlay lab S1 to S3 passed; S6 controller-restart lab verification has not run because S4(e1) fails first |
+| **Status** | WIP: netmap delivery, outbox poll recovery (ADR-103), durable `history_epoch` counter (ADR-114, `(base << 32) + n`), `MaxUint32` base exhaustion and WAL hard-kill durability tests (U208), policy-revision integrity test (U204), and apply cancellation causes (U213) are in place; overlay lab S1 to S4 pass; S6 failed on a script assumption and is being rerun (`s6.sh` updated in `b4d2b0f`); R36/R37 Linux `-race` runs remain pending |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
 | **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
@@ -195,10 +215,10 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — userspace `wireguard-go` only (ADR-118), deny barrier, and narrow `AllowedIPs` pass unit, `test/abuse`, and overlay lab S2 to S4(d) (including S4(c) peer removal after round 33 containment fix); `CloseGateOnVersionRefusal` (ADR-106) exists and is tested in `internal/agent/filter`, with no caller in `install`/`hostlinux`/`bootstrap` yet (S4(e1) fails); S5 lab verification has not run |
+| **Status** | WIP: userspace `wireguard-go` only (ADR-118), deny barrier, narrow `AllowedIPs`, `CloseGateOnVersionRefusal` wiring (`ADR-106`, U199), `256 KiB` / `16,384`-header netlink dump ceiling (`ADR-120`, U212), and apply cancellation causes (U213) are in place; overlay lab S1 to S4 (`S4(a)` through `S4(e3)`) pass once scripts wait for the installation barrier to finish; S5 lab run and R36/R37 Linux `-race` runs remain pending |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
-| **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062 |
+| **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062, ADR-106, ADR-118, ADR-120 |
 | **Waits on** | PG-09, PG-14, SG-13, SG-14, SG-16 |
 | **Specification required** | Yes — packet authorization and privileged tunnel configuration |
 | **Surface** | controller, agent |
@@ -215,10 +235,10 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock` per ADR-111, `hostlinux`, `daemon`, `EventLogger` with `detail=` field) passes unit, `test/abuse`, and overlay lab S1 to S4(d); S4(e1) fails because `CloseGateOnVersionRefusal` (ADR-106) is not called on refused nftables version; `bootstrap.prepareAndBind` and `daemon` do not yet wire `AbandonPending` (ADR-117); S5, S6, S8 lab runs have not completed and S7 is in process only (ADR-115) |
+| **Status** | WIP: `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock` per ADR-111, `hostlinux`, `daemon`, `EventLogger` with `detail=` categories), `CloseGateOnVersionRefusal` wiring (`ADR-106`, U199), `up --abandon-pending` wiring (`ADR-117`, U201), `256 KiB` / `16,384`-header netlink dump ceiling (`ADR-120`, U212), and sanitized apply cancellation causes (U213) are in place; `runtime.Config.ExitObserver` and `EventLogger.RuntimeExit` were added without tests; overlay lab S1 to S4 pass with barrier-aware waits; S5, S6 (rerun), S8, `--abandon-pending` lab runs, and R36/R37 Linux `-race` runs remain pending; S7 is in process only (ADR-115) |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-06, P1-08, P1-09 |
-| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058 |
+| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058, ADR-106, ADR-111, ADR-112, ADR-115, ADR-117, ADR-120 |
 | **Waits on** | PG-09, PG-14, SG-01, SG-16 |
 | **Specification required** | Yes — agent state, keys, and network changes |
 | **Surface** | agent, lab |
@@ -235,7 +255,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — local socket, `SO_PEERCRED` checks, `UpRequest.AbandonPending` (`abandon_pending` field and `FuzzLocalSocketDecode`), `Handler.up` (`PendingAbandoner`), `ADR-099` `status`/`ping` schemas, and `ResolvePeer` ID/address selectors (ADR-116) pass unit, fuzz, `test/abuse`, and overlay lab S1 to S4(d); `daemon`/`bootstrap` `AbandonPending` wiring and S5, S6, S8 lab verification remain pending |
+| **Status** | WIP: local socket, `SO_PEERCRED`, `UpRequest.AbandonPending` (`U201`), `FuzzLocalSocketDecode`, `FuzzLocalUpEnvelope` (`U214`), `ADR-099` `status`/`ping` schemas, `ResolvePeer` ID/address selectors (`ADR-116`), and socket selector/contract tests (`U206`, `U219`) are in place; overlay lab S1 to S4 pass; `U206`/`U219` Linux root/ordinary-user socket runs, Linux `FuzzAgentEventFields`, and S5, S6, S8 lab runs remain pending |
 | **Size** | M (estimate) |
 | **Depends on** | P1-10 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-11-local-socket.md), [ADRs](../MEMORY/DECISIONS.md) ADR-044, ADR-053, ADR-059 |
@@ -255,7 +275,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — CLI `up` (`--network`, `--controller`, `--abandon-pending`), `down`, `status`, and `ping` (canonical node ID or visible-peer overlay address per ADR-116) pass unit, fuzz, `test/abuse`, and overlay lab S1 to S4(d); `daemon`/`bootstrap` `AbandonPending` wiring, hidden TTY prompt (`PG-33`), and S5, S6, S8 lab runs remain pending |
+| **Status** | WIP: CLI `up` (`--network`, `--controller`, `--abandon-pending`), `down`, `status`, `ping` (ID or overlay address per ADR-116), and `output.go` inactive-node exit `5` fix (U219) are in place; overlay lab S1 to S4 pass; `--abandon-pending` lab check, `U206`/`U219` Linux socket runs, hidden TTY prompt (`PG-33`), and S5, S6, S8 lab runs remain pending |
 | **Size** | M (estimate) |
 | **Depends on** | P1-11 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-043, ADR-053, ADR-059 |
@@ -275,7 +295,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — `test/abuse` P1 suites and `test/lab/overlay/` scripts (`run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, `cmd/labtls`) exist; controller serve, S1, S2, S3, and S4(a) to S4(d) passed on the lab VM after round 33; S4(e1) fails on uncalled ADR-106 close-only gate handling; S5, S6, S8 have not run; S7 stays pending in `result.txt` and is covered in process only (`ADR-115`, `TestAB13_*`); `test/lab/tunnel/` tooling exists (ADR-119) and has not run |
+| **Status** | WIP: `test/abuse` P1 suites (including R36/R37 additions) and `test/lab/overlay/` scripts exist; controller serve and S1 to S4 (`S4(a)` through `S4(e3)`, including `S4(c)` and `S4(e2)`) pass on the shared lab VM once scripts wait for the installation barrier to finish; S6 failed on a script assumption and is being rerun (`s6.sh` updated in `b4d2b0f`); S5 and S8 have not run; S7 stays pending in `result.txt` and is covered in process only (`ADR-115`, `TestAB13_*`); `test/lab/tunnel/` (`ADR-119`) has not run; R36/R37 Linux `-race` and root/ordinary-user `make test-abuse` runs remain pending |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 through P1-12 |
 | **References** | [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
@@ -295,10 +315,10 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 | | |
 |---|---|
-| **Status** | WIP — `--controller <domain|https-url>` normalization, optional `controllerURL` in `agent.json`, additive `controller_url` in `enrollment-pending.json` and `identity.json`, `ResolveControllerURL`, and `AB-01`/`AB-21` unit/fuzz/abuse tests are implemented; overlay lab S1 passes `--controller` alongside configured `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller lab verification remains pending |
+| **Status** | WIP: `--controller <domain|https-url>` normalization, optional `controllerURL` in `agent.json`, additive `controller_url` in `enrollment-pending.json` and `identity.json`, `ResolveControllerURL`, active-session controller-only override validation in `managed.go` (U221), and `AB-01`/`AB-21` unit, fuzz, and `test/abuse` tests (`ab_controller_flag_restart_test.go`, `u221_binding_test.go`) are implemented; overlay lab S1 passes `--controller` alongside configured `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller lab verification and U205/U221 Linux `-race` runs remain pending |
 | **Size** | S (estimate) |
 | **Depends on** | P1-05, P1-12 |
-| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Enrollment](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-021, ADR-107, ADR-113 |
+| **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Enrollment](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-15-controller-flag.md), [CLI specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-021, ADR-107, ADR-113 |
 | **Waits on** | — (PG-40 resolved, ADR-113) |
 | **Specification required** | Yes — touches enrollment (amend P1-05 and P1-12) |
 | **Surface** | cli, agent |

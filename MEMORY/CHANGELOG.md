@@ -173,3 +173,13 @@ Evidence: [round 30 to 33 record](records/2026-12-07-P1-rounds30-33-epoch-contro
 - Overlay lab S1 to S4(e1) pass; S4(e2) open; S5, S6, S8 not run; real tunnel test not run.
 
 Evidence: [round 34 and 35 record](records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md).
+
+## 2026-12-07: Rounds 36 and 37, and round 38 lab findings
+
+- A58 reconciled ADR-120 through ADR-138 across 25 `docs/` files and `TASKS/BACKLOG.md`. U216 authored `MEMORY/specs/P1-01b-backup-restore.md` (needs owner decision on section 22 contracts; no implementation or restore drill).
+- U203 wired `serve.Run` and `EventLogger` into `admin.runServe` for live `zedhub-controller serve` logs. U215 added `64 KiB` cert, CA, and companion-key file limits (ADR-121) and removed the forwarded-header source-attribution branch. U208 tightened `history_epoch` `MaxUint32` base exhaustion and added WAL hard-kill durability tests.
+- U212 raised netlink dump ceilings to `256 KiB` and `16,384` headers (`initial value`, ADR-120). U213 added sanitized apply cancellation causes (`ErrCause*`). U214 added `FuzzLocalUpEnvelope` and `FuzzStreamObservation`, passing 30 s offline runs on all 11 runnable native Go fuzz targets (`FuzzAgentEventFields` is Linux-only and not yet run).
+- U219 fixed `zedhub up` text output to preserve exit `5` for inactive nodes. U221 fixed active-session controller-only override checks in `internal/agent/runtime/managed.go`. R36 and R37 units also added `test/abuse` and admin surface tests (`U202`, `U204` to `U206`, `U210`, `U211`, `U220`), with Linux `-race` and root/ordinary-user validation pending. `runtime.Config.ExitObserver` and `EventLogger.RuntimeExit` (`runtime_exit`) were added without tests.
+- Shared lab VM overlay runs: S1 to S4 (`S4(a)` through `S4(e3)`, including `S4(c)` and `S4(e2)`) pass once scripts wait for the installation barrier to finish. S6 failed on a script assumption (an ungranted node holds an older policy revision until the fresh snapshot) and is being rerun (`s6.sh` updated). S5 and S8 have not run; S7 stays `pending` in `result.txt` and in process only (ADR-115); real Cloudflare Tunnel testing (`test/lab/tunnel/`, ADR-119) has not run.
+
+Evidence: commits `9b3ca4d` and `b4d2b0f`; `.codex-runs/R36/` and `.codex-runs/R37/` reports (no R36/R37 Linux `-race` full suite recorded yet).

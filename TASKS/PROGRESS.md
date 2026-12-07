@@ -6,6 +6,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > Owner answers, 2026-12-02: Q-01 to Q-11 and Q-13 answered, Q-12 partly (no CI for now; tracker open), PG-02 accepted. See [`BACKLOG.md`](BACKLOG.md) and ADR-021 to ADR-034. P0 exit evidence is recorded local/VM runs, not CI (ADR-025); do not claim CI results.
 
+> State on 2026-12-07 (through round 37 / round 38 brief): Owner decisions run to ADR-138 (`PG-21`, `PG-35`, `PG-36` limits, `PG-37` to `PG-40` decided or directed; `P1-01b` specified). Rounds 30 to 35 lab VM gates passed; on the latest shared-VM overlay runs, S1 to S4 (`S4(a)` to `S4(e3)`) pass once lab scripts wait for the installation barrier to finish. S6 failed on a script assumption and is being rerun; S5, S8, and the `test/lab/tunnel/` run have not run; S7 stays in process only (ADR-115); R36/R37 Linux `-race` full-suite runs and `ExitObserver` tests remain pending.
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
@@ -39,21 +41,21 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 | REVIEW |
+| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 (P1-01b spec waits on PG-22) | REVIEW |
 | P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | REVIEW |
-| P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | REVIEW |
+| P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 (U220 Linux runs) | REVIEW |
 | P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 | REVIEW |
-| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-08, PG-18, PG-39 (`--abandon-pending` daemon wiring), SG-15, SG-17 | REVIEW |
-| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, PG-11, PG-19, SG-03, SG-17 | REVIEW |
+| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-08, PG-18, PG-39 (`--abandon-pending` lab check), SG-15, SG-17 | REVIEW |
+| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, PG-11, PG-19, PG-36 (`cloudflared` identity check at P1-14), SG-03, SG-17 | REVIEW |
 | P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | PG-08, SG-02, SG-03, SG-17 | REVIEW |
-| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-03, SG-16 | WIP |
-| P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, PG-09, PG-14, PG-37 (ADR-106 caller wiring), SG-13, SG-14, SG-16 | WIP |
-| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, PG-37 (ADR-106 caller wiring), PG-39 (`--abandon-pending` bootstrap wiring), SG-01, SG-16 | WIP |
-| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06, PG-39 (`--abandon-pending` daemon wiring) | WIP |
-| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-33 (hidden TTY prompt), PG-39 (`--abandon-pending` lab check) | WIP |
-| P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | S4(e1) ADR-106 failure; S5, S6, S8 lab runs; open items of P1-01 to P1-12 | WIP |
-| P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | Omitted-`controllerURL` real-controller lab run (PG-40 resolved, ADR-113) | WIP |
-| P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence, P1-15 lab evidence, ADR-085 / ADR-119 tunnel stream run | TODO |
+| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-03, SG-16 (S6 lab rerun; U204/U208/U213 Linux `-race` runs) | WIP |
+| P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, PG-09, PG-14, SG-13, SG-14, SG-16 (S5 lab run; U212/U213 Linux `-race` runs) | WIP |
+| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, PG-39 (`--abandon-pending` lab check), SG-01, SG-16 (ExitObserver tests; S5, S6, S8 lab runs; U212/U213/U221 Linux `-race` runs) | WIP |
+| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06, PG-39 (`--abandon-pending` lab check; U206/U219 Linux socket runs; S5, S6, S8 lab runs) | WIP |
+| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-33 (hidden TTY prompt), PG-39 (`--abandon-pending` lab check; U206/U219 Linux socket runs; S5, S6, S8 lab runs) | WIP |
+| P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | S5, S6 (rerun), S8 lab runs; R36/R37 Linux `-race` and root/non-root abuse runs; open items of P1-01 to P1-12 | WIP |
+| P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | Omitted-`controllerURL` real-controller lab run; U205/U221 Linux `-race` runs (PG-40 resolved, ADR-113) | WIP |
+| P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence, P1-15 lab evidence, ADR-085 / ADR-119 tunnel stream run, SG-17 | TODO |
 
 ## P2 — NAT traversal and relay
 

@@ -311,7 +311,7 @@ run_s5_revocation() {
   [[ $rc -eq 6 ]] || lab_die "S5 ping to removed B expected exit 6, got $rc"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-remove-status-b.json" present '"controllerConnected":false' "S5 removed B control stream disconnected"
-  wait_for_log_after_line "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 removed B stream cut"
+  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 removed B stream cut"
   s5_assert_reconnect_refused removed
 
   # Terminal tombstone checks: removed node cannot be re-enabled or targeted by grants.

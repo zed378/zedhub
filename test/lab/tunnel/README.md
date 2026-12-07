@@ -1,5 +1,75 @@
 # P1-14 tunnel tooling
 
+## Round 38 orchestration draft
+
+[`run-p1-14.sh`](run-p1-14.sh) prepares the ordered ADR-119 first-stream
+experiment. **Real execution is currently refused:** the R38 assignment bans
+the public hostname in every file, while ADR-113 requires that origin in
+protected enrollment/identity/installation state. U223 asked for clarification;
+there is no switch that bypasses this conflict. The execution body is retained
+for coordinator review and is not called. No live result or Bash validation is
+claimed by this draft.
+
+Supply `P114_HOSTNAME` only through the environment, with shell tracing off.
+Only `--dry-run` is accepted as an argument; any other argument, including any
+token value or token-file path, is refused without echo. Root and a nonempty,
+valid hostname are required even for dry run. Dry run prints a fixed plan with
+`<redacted>` in place of the hostname and creates no files or processes other
+than its in-memory Python input validator. It performs no network operations.
+`P114_DURATION` defaults to `5m`; the draft accepts 60 seconds through 24 hours
+using integer `s`, `m` or `h` units. The minimum is an initial orchestration
+value to leave time for authentication and both audited grant changes, not an
+acceptance threshold.
+
+After owner clarification, coordinator review and syntax/tests on Linux, the
+prepared execution body also needs:
+
+- `CERT_DIR` containing the operator-provisioned `controller.pem` and protected
+  `controller.key`, as specified in [ADR119.md](ADR119.md).
+- `P114_BIN_DIR`, an absolute directory containing offline-built
+  `zedhub-controller`, `zedhubd`, `zedhub`, `labinject`, `labtls` and
+  `zhlab-streamprobe` (default: repository `bin/`). Build `labinject` from
+  `./test/lab/overlay/inject`, `labtls` from `./test/lab/overlay/cmd/labtls`,
+  and the probe from `./test/lab/tunnel/cmd/streamprobe`.
+- `P114_NAMESPACE`, an exclusively reserved, pre-provisioned `zhlab-...`
+  namespace with DNS and public HTTPS egress. A root-netns alias is refused by
+  namespace inode comparison. This script supplies no Internet topology: no
+  root route, link, firewall or sysctl may be changed to obtain connectivity.
+- Linux/root, nftables 1.1.6, Python 3, OpenSSL 3, iproute2 and coreutils.
+  The existing owner-managed cloudflared must already point to the ADR-119
+  loopback origin. This script never reads connector configuration or tokens,
+  starts/signals cloudflared, or changes its settings.
+
+The draft initializes a fresh database **before** admin bootstrap, provisions
+one synthetic network, then enrolls an observed agent and a stopped synthetic
+grant peer sequentially in that namespace. The second identity supplies a
+valid non-self target for ordinary grant create/revoke; it is not a second
+observed stream. Their private keys stay on the node host. Config omits
+`controllerURL`. Credentials and state use owner-only temporary paths outside
+evidence and are removed on exit. The origin runs only on `127.0.0.1:9999`.
+
+Only fixed result strings enter the separate `/tmp/zhlab-p114-evidence.*`
+directory. Child output is discarded. Cleanup signals and reaps only owned
+PIDs, removes only the new temporary state directory, and compares root
+network hashes in memory; it never deletes the supplied namespace or certificate
+directory. A namespace remains reserved to this run until the operator checks
+that teardown removed the agent's owned objects, including on failure.
+
+**Update receipt is not yet observable in streamprobe.** The draft schedules
+grant creation and revocation during the observation window, but records
+`update_delivery=not_verified`. The probe currently emits neither initial
+snapshot readiness nor a post-snapshot update receipt. Before this can prove
+update delivery, its owning unit must provide bounded fixed readiness/update
+signals, then this runner must wait for those signals instead of elapsed-time
+delays. A completed stream window alone cannot close P1-14 or SG-17.
+
+Coordinator checks (not run on the Windows sandbox, where Bash cannot start):
+
+```bash
+bash -n test/lab/tunnel/run-p1-14.sh
+python3 -m unittest discover -s test/lab/tunnel -p test_run_p114.py
+```
+
 **Round 31 / ADR-119:** use [the first-stream experiment](ADR119.md) for the
 loopback-only `127.0.0.1:9999` test without origin mTLS. It uses the existing
 cloudflared process and never handles its token. SG-17 stays open. The older

@@ -94,7 +94,8 @@ func FuzzNetlinkDump(f *testing.F) {
 		reads := 0
 		_, _ = readNetlinkDump(context.Background(), 7, true, func(buf []byte) (int, error) {
 			reads++
-			if reads > 4097 {
+			// Each read counts at least one header, so the message cap (AB-04) bounds reads.
+			if reads > netlinkMaxMessages+1 {
 				t.Fatal("unbounded dump")
 			}
 			return copy(buf, raw), nil

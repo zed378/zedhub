@@ -58,3 +58,7 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 
 ## Addendum: update delivery verified again on the final tree (P1-14)
 - `P114_VERIFY=1 P114_DURATION=2m` through the real tunnel on `main` after the VM reboot: snapshot received, the grant create and the revoke each produced a netmap update, `update_delivery=verified`, `result=PASS`, root network unchanged, no hostname in the evidence, no leftover namespace. Second PASS. VM load was about 5.9 at the start (other tenants). Transport evidence only; ADR-084 and SG-17 stay open.
+
+## Addendum: fuzz run on the lab VM (57 targets)
+
+Each target ran for 20 s (`-parallel=2`, sequential, low-load guard). 56 passed. `FuzzNetlinkDump` failed: the harness allowed 4097 reads, but the code is bounded by the 256 KiB byte cap and the message cap (`netlinkMaxMessages` = 16384), so a 20-byte input legitimately takes more reads. The code was not changed; the harness bound now follows `netlinkMaxMessages` (AB-04) and the crasher is kept as a seed. The target then passed another 20 s run. This is a short smoke run, not a coverage claim.

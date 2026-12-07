@@ -172,7 +172,9 @@ unmodelled conditions.
 
 ## Phase 1 overlay lab (`test/lab/overlay/`)
 
-### Rounds 30 to 33 overlay status and evidence limits
+### Historical rounds 30 to 33 overlay status and evidence limits
+
+The failure details below describe those earlier runs, not current status. The R39 coordinator reports S1–S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 not run. Full overlay acceptance and the real tunnel stream run remain incomplete.
 
 Overlay lab VM evidence after round 33: `test/lab/overlay/run.sh` passes
 controller TLS 1.3 serve, `S1` enrollment, `S2` netmap visibility, `S3` allowed

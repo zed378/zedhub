@@ -18,7 +18,7 @@ This list describes the target system. Phase 1 implements a limited Linux direct
 
 ## The rendezvous point
 
-Member devices need no public IP. The controller and at least one relay do need to be reachable from every device, because that is where devices find each other. The reference deployment (ADR-021) puts the controller behind a Cloudflare Tunnel, so its host has no open inbound port, and runs the relay with STUN on its own small VPS, because STUN must see real UDP source addresses. A controller with its own public address also works; Zedhub does not depend on Cloudflare.
+In the target system, member devices need no public IP. The controller and at least one relay must be reachable from every device. The reference design (ADR-021) puts the controller behind a Cloudflare Tunnel with no public inbound origin port and the relay with STUN on its own VPS, because STUN must see real UDP source addresses. A controller with its own public address is an alternative specified topology; Zedhub does not require Cloudflare. The real tunnel stream run is still outstanding (ADR-085/119), and the design does not establish ADR-084 origin mTLS compliance or trusted source attribution (SG-17).
 
 ```text
        laptop (home NAT)                      server (office, CGNAT)
@@ -62,7 +62,7 @@ Roles and platforms below describe the intended system, not shipped platform sup
 | Controller | `zedhub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
 | Relay | `zedhub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
 | Agent | `zedhubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
-| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <peer>`, `netcheck` through a local socket restricted to administrators |
+| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id|overlay-address>` (`<peer>` name planned for Phase 3 DNS), `netcheck` (planned for Phase 2) through a local socket restricted to administrators |
 | Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
@@ -86,7 +86,7 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 1 active; see progress board |
 | [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
-| `cmd/`, `internal/`, `proto/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, deployment assets and lab tooling | Foundation and Phase 1 code exist; capability acceptance remains phase-gated |
+| `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, console placeholder, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`console/` and `pkg/` are placeholders); capability acceptance remains phase-gated |
 
 ## Roadmap
 
@@ -109,4 +109,4 @@ A phase starts only after the previous one meets its exit criteria ([`docs/PLAN/
 
 ## License
 
-Apache-2.0 ([ADR-022](MEMORY/DECISIONS.md)). The `LICENSE` file is added before the first public release.
+Apache-2.0 ([LICENSE](LICENSE), [ADR-022](MEMORY/DECISIONS.md)).

@@ -5,7 +5,6 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -476,16 +475,4 @@ func (s netmapSlot) DetachContext(ctx context.Context) error {
 	}
 	v.views.Detach()
 	return v.receiver.DetachContext(ctx)
-}
-
-// attemptLogger reports why a control connect attempt ended. The control client
-// sanitizes the error text already (AB-21); emit only a category here so local
-// dependency text and peer addresses cannot leak. Nil disables the report.
-func attemptLogger(w io.Writer) func(error) {
-	if w == nil {
-		return nil
-	}
-	return func(err error) {
-		_, _ = fmt.Fprintf(w, "zedhubd: control attempt ended: %s\n", eventErrorClass(err))
-	}
 }

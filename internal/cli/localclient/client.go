@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -20,6 +21,20 @@ const (
 
 var ErrProtocol = errors.New("invalid local daemon response or protocol version")
 
+// AB-21: preserve error classification without formatting dependency paths or text.
+type diagnosticError struct{ cause error }
+
+func (*diagnosticError) Error() string                { return "local socket operation failed" }
+func (e *diagnosticError) Unwrap() error              { return e.cause }
+func (e *diagnosticError) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, e.Error()) }
+
+func safeDiagnostic(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &diagnosticError{cause: err}
+}
+
 // RemoteError retains only a machine code, never an untrusted daemon diagnostic (AB-21).
 type RemoteError struct{ Code string }
 
@@ -31,6 +46,7 @@ type Client struct {
 
 // Call opens one AF_UNIX connection with no alternative transport (ADR-044).
 func (c Client) Call(ctx context.Context, socket, method string, payload any) (result json.RawMessage, err error) {
+	defer func() { err = safeDiagnostic(err) }()
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -136,7 +152,8 @@ func Decode(b []byte, dst any) error {
 }
 
 // ReadResponse validates the length before allocation (P1-11, AB-04).
-func ReadResponse(r io.Reader) (json.RawMessage, error) {
+func ReadResponse(r io.Reader) (result json.RawMessage, err error) {
+	defer func() { err = safeDiagnostic(err) }()
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return nil, err

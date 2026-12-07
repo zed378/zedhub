@@ -95,6 +95,26 @@ func (e *EventLogger) Control(s control.ClientStatus) {
 	e.emit("control_state", nil, "state", string(state))
 }
 
+// ControlAttempt replaces free-form attempt diagnostics with fixed fields (AB-21).
+func (e *EventLogger) ControlAttempt(err error) {
+	if e == nil || err == nil {
+		return
+	}
+	category := control.AttemptCategory(err)
+	if errors.Is(err, agentnetmap.ErrSequenceDivergence) {
+		category = "sequence_divergence"
+	}
+	e.logger.Error("agent event", "event", "control_attempt", "outcome", "failure", "reason", category, "detail", category)
+}
+
+// attemptLogger shares the structured event sink and never formats errors (AB-21).
+func attemptLogger(w io.Writer) func(error) {
+	if w == nil {
+		return nil
+	}
+	return NewEventLogger(w).ControlAttempt
+}
+
 // RuntimeExit names why the overlay supervision loop stopped on its own, so a
 // lab can tell a lost control session from a lease failure (AB-21). Only fixed
 // categories are written, never error text.

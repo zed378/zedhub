@@ -20,7 +20,7 @@ func NewNetmapHub(ctx context.Context, cfg netmap.HubConfig) (*netmap.Hub, error
 		return nil, fmt.Errorf("reserve controller history epoch: %w", store.ErrStorage)
 	}
 	cfg.HistoryEpoch = base
-	hub, err := netmap.NewHub(cfg)
+	hub, err := netmap.NewHubContext(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("build controller netmap hub: %w", store.ErrStorage)
 	}

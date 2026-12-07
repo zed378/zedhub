@@ -1,6 +1,6 @@
 # 09 — Enrollment and node lifecycle
 
-**Status:** Specified, reconciled for rounds 30 to 33. Unit and `test/abuse` suites pass for `up --controller`, `up --abandon-pending` (up to `runtime`/`enrollflow`/`identity`), and ping selector refusal; `daemon`/`bootstrap` wiring for `--abandon-pending`, omitted-`controllerURL` real-controller lab verification, and full S4(e1)/S5/S6/S8 lab completion remain pending.
+**Status:** Phase 1 implementation in progress. Earlier unit and `test/abuse` evidence covers `up --controller`, `up --abandon-pending` (up to `runtime`/`enrollflow`/`identity`), and ping selector refusal; it does not establish complete enrollment acceptance. The R39 coordinator reports S1–S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 and the real tunnel run not run. Omitted-`controllerURL` real-controller lab verification and end-to-end `--abandon-pending` evidence still require their own records.
 
 This document specifies how a device joins a network, which lifecycle states describe its membership, and how keys and administrative decisions constrain access. Baseline date: 2026-12-02. Wire details belong to the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md); persistence belongs to the [data model](../DATABASE/00-DATA-MODEL.md).
 

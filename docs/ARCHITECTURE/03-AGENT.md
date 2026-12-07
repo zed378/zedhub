@@ -141,7 +141,9 @@ Logs, errors, metrics, and test output must omit private keys, pre-auth keys, AP
 Under ADR-125, `zedhubd` logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps, relying on `journald` or the service manager for rotation and retention, with no sensitive diagnostic mode. Under ADR-124, agent Prometheus text metrics (`zedhub_*` names, bounded category labels only) are exposed solely through a root-protected local path (not implemented until the metrics catalog work lands). Under ADR-132 (PG-06, Phase 5), the planned updater fetches a manifest and binary, verifies the cosign keyless signature (ADR-023, ADR-064) and cryptographic hash before installing, refuses lower versions, installs atomically, and rolls back to the previous version if the new binary fails to start (unimplemented in P1).
 Diagnostic output must respect peer visibility minimization.
 
-## Rounds 30 to 33 contracts and evidence limits
+## Historical rounds 30 to 33 contracts and evidence limits
+
+The run and wiring descriptions in this section record that earlier state. The R39 status at the top supersedes its S4(e1) failure and unrun-S6 statements; it does not supply new evidence for unrelated CLI or tunnel cases.
 
 Controller serve, S1, S2, S3, and S4(a) to S4(d) pass on the lab VM after
 round 33; S4(e1) fails because `CloseGateOnVersionRefusal` (`ADR-106`) has no

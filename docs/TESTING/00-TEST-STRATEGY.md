@@ -113,7 +113,9 @@ continuity within the valid installed lease (`TestAB10_HistoryEpochSurvivesResta
 `TestAB10_StartupReservesOneDurableEpoch`, `TestAB10_HistoryEpochClaimsAreUniqueAndBounded`,
 `TestAB10_AB12_AB13_Netmap_ControllerEpochRestart`,
 `TestAB10_HistoryEpochRestartReceiver`). Overlay lab `s6.sh` asserts this
-contract, and has not run yet because S4(e1) fails before S6. Restoring a backup
+contract. The R39 coordinator reports S6 failed with about nine seconds of lost
+probes after reconnect; in-process continuity tests do not establish live
+WireGuard restart continuity. Restoring a backup
 with a lower counter can leave agents refusing the controller until the counter
 is raised beyond their installed history; startup alone does not prove that a
 restored counter is high enough.
@@ -133,10 +135,15 @@ tested in unit, fuzz, and `test/abuse` suites (`ab_cli_controller_flag_test.go`,
 `ab_controller_binding_test.go`, `ab_controller_flag_redirect_test.go`), while
 omitted-`controllerURL` real-controller lab verification remains pending.
 
-Overlay lab status after round 33: `test/lab/overlay/run.sh` passes controller
+Historical overlay lab status after round 33: `test/lab/overlay/run.sh` passes controller
 serve, S1, S2, S3, and `s4.sh` S4(a) through S4(d); S4(e1) fails because
 `CloseGateOnVersionRefusal` (`ADR-106`) has no caller in `install`/`hostlinux`/`bootstrap`;
 S5, S6, and S8 have not run after S4.
+
+This historical status is superseded by the R39 coordinator report: S1–S4
+pass, S6 fails after reconnect with about nine seconds of lost probes, and
+S5/S8 have not run. The real tunnel stream run remains outstanding, and no
+ADR-084 origin mTLS or SG-17 acceptance is claimed.
 
 The first real Cloudflare Tunnel experiment tooling under `test/lab/tunnel/`
 follows ADR-119: test origin `127.0.0.1:9999`, TLS 1.3 with an operator private

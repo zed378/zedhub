@@ -76,7 +76,7 @@ s5_assert_reconnect_refused() {
   # The 3s client deadline is shorter than ADR-110's 60s readiness deadline.
   [[ $rc -eq 4 || $rc -eq 7 ]] || lab_die "S5 $label B up expected NOT_CONNECTED/deadline, got $rc"
   wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$start_line" \
-    'zedhubd: control attempt ended: permission_denied' "S5 $label B fresh authentication refused"
+    'event=control_attempt outcome=failure reason=auth_failed detail=auth_failed' "S5 $label B fresh authentication refused"
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-${label}-up-status-b.json" \
     present '"controllerConnected":false' "S5 $label B remains disconnected"
   grep -Fq '"gateOpen":false' "$OUTPUT_DIR/s5-${label}-up-status-b.json" || lab_die "S5 $label B reopened gate"
@@ -282,7 +282,7 @@ run_s5_revocation() {
   [[ $rc -eq 6 ]] || lab_die "S5 ping to disabled B expected exit 6, got $rc"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-disable-status-b.json" present '"controllerConnected":false' "S5 disabled B control stream disconnected"
-  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 disabled B stream cut"
+  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'event=control_attempt outcome=failure reason=auth_failed detail=auth_failed' "S5 disabled B stream cut"
   s5_assert_reconnect_refused disabled
 
   # Exercise disabled -> active recovery, then terminal active -> removed tombstone.
@@ -311,7 +311,7 @@ run_s5_revocation() {
   [[ $rc -eq 6 ]] || lab_die "S5 ping to removed B expected exit 6, got $rc"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-remove-status-b.json" present '"controllerConnected":false' "S5 removed B control stream disconnected"
-  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'zedhubd: control attempt ended: permission_denied' "S5 removed B stream cut"
+  wait_for_log_after_line "$REACHABLE_B_NS" "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines" 'event=control_attempt outcome=failure reason=auth_failed detail=auth_failed' "S5 removed B stream cut"
   s5_assert_reconnect_refused removed
 
   # Terminal tombstone checks: removed node cannot be re-enabled or targeted by grants.

@@ -141,6 +141,8 @@ run_experiment() {
   work=$(mktemp -d /tmp/zhlab-p114-state.XXXXXXXX)
   evidence=$(mktemp -d /tmp/zhlab-p114-evidence.XXXXXXXX)
   chmod 700 "$work" "$evidence"
+  # AB-21: helper certificate spools also stay under the disposable run owner.
+  export TMPDIR="$work"
   before=$(root_digest)
   if [[ -z "$ns" ]]; then
     # R39: user-mode egress needs no root veth, NAT, route or sysctl changes.
@@ -173,9 +175,9 @@ run_experiment() {
   # Refuse a supplied alias for the shared root namespace before agent startup.
   [[ $(stat -Lc %i /proc/self/ns/net) != $(ip netns exec "$ns" stat -Lc %i /proc/self/ns/net) ]] || fail
   mkdir -m 700 "$work/db" "$work/a" "$work/b"
-  "$bin/labtls" -mode=pepper -out="$work/pepper"
+  timeout --signal=TERM --kill-after=2s 20s "$bin/labtls" -mode=pepper -out="$work/pepper"
   # ADR-080: admin commands must not initialize/migrate an empty database.
-  "$bin/labinject" -mode=init-db -db="$work/db/controller.db"
+  timeout --signal=TERM --kill-after=2s 20s "$bin/labinject" -mode=init-db -db="$work/db/controller.db"
   admin() { timeout --signal=TERM --kill-after=2s 20s "$bin/zedhub-controller" admin "$@" --db "$work/db/controller.db"; }
   admin bootstrap --pepper-file "$work/pepper"
   line=$(admin network create --pepper-file "$work/pepper" --name net1 --ipv4-prefix 100.64.10.0/24)

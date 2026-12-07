@@ -1,6 +1,6 @@
 # 02 — Backup and Restore
 
-**Status:** Specified: ADR-122 and ADR-123 direction accepted; P1 backup/restore spec and P5 drill pending
+**Status:** Specified: ADR-122 and ADR-123 direction accepted; P1-01b spec drafted (section 22 items open); implementation and P5 drill pending
 
 This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite in WAL mode is the accepted 1.0 backend under ADR-004; ADR-024 excludes HA and PostgreSQL from 1.0. Under ADR-037, the live database must be on an operator-managed full-volume-encrypted filesystem, and every backup must be encrypted with a separate offline operator-held key. The schema uses embedded Goose migrations applied before serving under a migration lock (ADR-036); P1 schema and SQLite settings follow ADR-061.
 
@@ -37,7 +37,7 @@ keys. Controller recovery must never ask members to upload private keys.
 | Backend | Required backup property | Invalid shortcut |
 |---|---|---|
 | SQLite WAL | Transactionally consistent snapshot through a supported SQLite backup mechanism or controlled shutdown | Copying only the live main database file while WAL writes continue |
-| PostgreSQL, if selected | Consistent snapshot with documented database/version recovery requirements | Assuming a file copy of a running database is sufficient |
+| PostgreSQL (excluded from 1.0 by ADR-024; P5-01 dropped) | Consistent snapshot with documented database/version recovery requirements | Assuming a file copy of a running database is sufficient |
 | Configuration and keys | Snapshot manifest ties state to schema, application version and key identifiers | Keeping an unlabelled archive with unknown key dependencies |
 
 Every backup is encrypted with a separate offline operator-held key (ADR-037).
@@ -49,7 +49,7 @@ Under ADR-122 (PG-21), the 1.0 recovery objectives are a `24 h` RPO (daily
 consistent SQLite online backup) and a `4 h` RTO; both are `target` values, not
 measured guarantees, and real RPO/RTO values are measured during the required
 restore drill before Phase 5 (ADR-123). Exact tooling, destination, and retention
-are specified in the P1 backup/restore specification and P5 acceptance.
+are specified in the [P1-01b specification](../../MEMORY/specs/P1-01b-backup-restore.md) and P5 acceptance.
 Q-10 covers audit/log retention; it does not by itself choose backup retention.
 Off-host recovery needs explicit operator provisioning; no SaaS dependency
 is introduced by this specification.

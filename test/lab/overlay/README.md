@@ -19,20 +19,20 @@ S6 (`s6.sh` for controller restart, `offline-lease`, `history_epoch`
 cleanup/interruption checks are implemented against the process contract.
 
 The paragraph above describes harness coverage, not a passing full suite run.
-The round 38 coordinator brief reports the following VM results. These are
+The round 39 coordinator brief reports the following VM results. These are
 reported prior runs, not a new execution by the README reviewer. Earlier
 S4(c)/S4(e2) cancellation failures came from the harness reading transient
 state and cleaning up while the installation barrier was still running
 (ADR-055); they do not describe the latest reported results.
 
-| Scenario | Coverage | VM evidence at round 38 |
+| Scenario | Coverage | VM evidence at round 39 |
 |---|---|---|
 | S1 | Enrollment, distinct identities, down/re-up | Pass reported |
 | S2 | Snapshot delivery, minimal visibility, narrow routes | Pass reported |
 | S3 | Allowed direct WireGuard IPv4/IPv6 echo | Pass reported |
 | S4 | Denied traffic, spoof/fragment rejection, barrier/revision failures | Pass reported, including S4(c), S4(e1), S4(e2), S4(e3) |
 | S5 | Grant/node revocation, reconnect refusal, IP non-reuse | Not run; acceptance pending |
-| S6 | Controller restart, epoch transition, offline-lease traffic | No passing result; prior script revision assumption failed, rerun pending |
+| S6 | Controller restart, epoch transition, offline-lease traffic | Fails after controller restart: continuous ping loses about 9 s (nine consecutive `rc=6` probes) after reconnect/re-apply, then recovers; earlier phases pass |
 | S7 | Lease/key expiry and backward-clock restart | In-process coverage only; lab remains pending (ADR-115) |
 | S8 | Down, teardown, preservation of unrelated state | Not run; acceptance pending |
 

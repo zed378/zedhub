@@ -28,7 +28,7 @@ Member A ---> relay: WireGuard ciphertext ---> Member B
 |---|---|---|
 | Controller | `zedhub-controller`, Linux amd64/arm64; shared HTTPS endpoint for gRPC service routes and REST/console paths | Single coordination authority; TCP 443 (`initial value`) binds one public address |
 | Relay | `zedhub-relay`, Linux amd64/arm64 | TCP 443 (`initial value`) binds a separate address; failure affects relay paths |
-| Store | SQLite WAL default proposed by ADR-004 | Q-04 must confirm storage choice |
+| Store | SQLite WAL accepted by ADR-004 and Q-04 | Single controller with backup/restore; HA and PostgreSQL excluded from 1.0 (ADR-024) |
 | Packaging | Static binaries and container images | Reference service management is Compose or systemd |
 | TLS | Operator-provisioned certificates | Certificate issuance and renewal are operator responsibilities |
 | Agents | `zedhubd` on member hosts | Root/SYSTEM privileges require protected local control access |
@@ -97,7 +97,7 @@ The owner's chosen deployment splits the two reachable components:
            v                             |
  +-------------------+                   |
  | controller host   |  no inbound port  |
- | zedhub-controller|-------------------+ (relay map points nodes at the VPS)
+ | zedhub-controller |-------------------+ (relay map points nodes at the VPS)
  +-------------------+
 ```
 
@@ -130,11 +130,12 @@ host size. First-installation scale remains Q-02.
 
 ## HA is a later option
 
-PostgreSQL and HA controller work belong to Phase 5, conditional on Q-04 and
-Q-11. No baseline active-active guarantee follows from choosing PostgreSQL.
-Leadership, stream ownership, migrations and routing of control sessions need
-an approved design before an HA deployment can be documented as supported.
-These details are open gap PG-20 in the [backlog](../../TASKS/BACKLOG.md).
+PostgreSQL and HA controller work (`P5-01`, `P5-02`) were dropped for 1.0 by
+Q-04, Q-11, and ADR-024. Any future post-1.0 HA option has no baseline
+active-active guarantee. Leadership, stream ownership, migrations and routing
+of control sessions need an approved design before an HA deployment can be
+documented as supported. These details are open gap PG-20 in the
+[backlog](../../TASKS/BACKLOG.md).
 
 Controller loss leaves established tunnels using the last netmap, subject to
 local key expiry and enforcement. It prevents fresh authoritative changes.

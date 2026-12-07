@@ -12,7 +12,7 @@ This document describes the local development entry points, agent process contra
 | Contract tools | `buf` v1.47.2, `protoc-gen-go` v1.36.12, `protoc-gen-go-grpc` v1.6.2 (`ADR-086`). |
 | Static analysis | `golangci-lint` v2.15.0, `staticcheck` v0.8.2, `gosec` v2.30.0 (with `-exclude-generated`), `govulncheck` v1.8.0, `gitleaks` v8.28.0 (`ADR-053`). |
 | NAT lab host | Linux with network namespaces and `nftables 1.1.6` (`ADR-100`); controlled privilege for `zhlab-`-scoped lab setup. |
-| Console tools | Follow ADR-018 after stack confirmation in Q-07; no frontend version chosen here. |
+| Console tools | ADR-018 accepted (Q-07: SvelteKit static SPA, TypeScript strict); console implementation and toolchain pin remain Phase 4 (`P4-02`). |
 | CI | No CI for now; record local command evidence per [ADR-025](../../MEMORY/DECISIONS.md#adr-025--no-ci-for-now). |
 | Signing | Foundation supplies a release-signing skeleton; custody is Q-13. |
 
@@ -29,7 +29,7 @@ This document describes the local development entry points, agent process contra
 | `make test-abuse` | Applicable AB-nn security regression scenarios. | Explicit AB-nn-to-test mapping and results. |
 | `make build-all` | Build the supported component OS/architecture matrix. | Artifact matrix with successes and failures. |
 
-These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) and [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md). GNU make, race-enabled tests, and the privileged NAT lab run on the Linux lab host. The lab uses a dedicated or explicitly isolated Linux VM with explicit `nftables` profiles per [ADR-027](../../MEMORY/DECISIONS.md#adr-027--nat-lab-explicit-nftables-profiles-on-a-dedicated-linux-vm). Phase 0 `test/lab/run.sh` is implemented; Phase 1 extends `test/abuse` and adds `test/lab/overlay/` (`run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, `cmd/labtls`). After round 33, `test/lab/overlay/run.sh` passes controller serve, S1, S2, S3, and S4(a) to S4(d) on the lab VM, fails at S4(e1) (`ADR-106`), and has not run S5, S6, or S8; S7 stays pending in process only (`ADR-115`). A suite that does not yet pass a scenario must not report that scenario as passed.
+These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) and [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md). GNU make, race-enabled tests, and the privileged NAT lab run on the Linux lab host. The lab uses a dedicated or explicitly isolated Linux VM with explicit `nftables` profiles per [ADR-027](../../MEMORY/DECISIONS.md#adr-027--nat-lab-explicit-nftables-profiles-on-a-dedicated-linux-vm). Phase 0 `test/lab/run.sh` is implemented; Phase 1 extends `test/abuse` and adds `test/lab/overlay/` (`run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, `cmd/labtls`) and `test/lab/tunnel/` (`ADR-119`). Per the round 39 coordinator report, `test/lab/overlay/run.sh` passes controller serve and S1 to S4 on the lab VM, fails S6 after controller restart (about 9 s of lost probes before recovering; earlier phases pass), and has not run S5 or S8; S7 stays pending in process only (`ADR-115`), and the real tunnel run remains pending. A suite that does not yet pass a scenario must not report that scenario as passed.
 
 ## Build matrix
 
@@ -67,26 +67,25 @@ Agent control uses outbound gRPC over TLS 1.3 on port 443. Relay forwarding supp
 
 ## Local agent invocation contract
 
-Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`) and overlay lab scripts exist, and S1 to S4(d) pass on the lab VM after round 33; end-to-end P1 acceptance remains incomplete until S4(e1), S5, S6, S8, omitted-`controllerURL` `P1-15`, and tunnel tests pass (Hard rule 19).
+Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`) and overlay lab scripts exist, and S1 to S4 pass on the lab VM per the round 39 coordinator report; end-to-end P1 acceptance remains incomplete until S5, S6, S8, omitted-`controllerURL` `P1-15`, and tunnel tests pass (Hard rule 19).
 
-- **Daemon invocation and exit codes (`zedhubd`):** `zedhubd --config <path> --socket <path>` (both flags optional; `--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`, explicit empty `--config` is usage error exit `2`; `--socket` defaults to `/run/zedhub/agent.sock` per `ADR-044`; `--version`/`-version` and `--help`/`-h` remain side-effect-free). Clean shutdown on `SIGINT`/`SIGTERM` exits `0` within the `10 s` (`initial value`, `ADR-098`) shutdown deadline; startup failure exits `1`; CLI usage errors exit `2`.
+- **Daemon invocation and exit codes (`zedhubd`):** `zedhubd --config <path> --socket <path>` (both flags optional; `--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`, explicit empty `--config` or `--socket` is usage error exit `2`; `--socket` defaults to `/run/zedhub/agent.sock` per `ADR-044`; `--version`/`-version` and `--help`/`-h` remain side-effect-free). Clean shutdown on `SIGINT`/`SIGTERM` exits `0` within the `10 s` (`initial value`, `ADR-098`) shutdown deadline; startup failure exits `1`; CLI usage errors exit `2`.
 - **Configuration, state directory, and isolation (`ADR-097`, `ADR-104`, `ADR-111`):**
   - The strict JSON (`<= 4 KiB`) configuration supports `controllerURL`, `controllerID`, `caFile` (`ADR-102` PEM bundle `<= 64 KiB`), optional `proxyFile` (`ADR-093`), `stateDir` (default `/var/lib/zedhub/agent`, `0700` root-owned per `ADR-073`), `operatorGroup`, `listenPort` (default `51820`), and optional `interfaceName` (default `zedhub0`, max `15` bytes, `ADR-104`).
   - Before any recovery or dataplane mutation, `zedhubd` takes an exclusive non-blocking `flock` on `stateDir/agent.lock` (`0600`, root-owned, no data) and releases it last, after overlay teardown and socket close (`ADR-111`). A second daemon on the same `stateDir` exits `1` without altering state.
   - Running multiple local agent instances on one host (for tests or lab topologies) requires distinct `stateDir`, `interfaceName`, and `--socket` paths (`ADR-104`, `ADR-111`).
-  - State files inside `stateDir`: keys (`ADR-038`), `enrollment-pending.json` (`ADR-105`, holds `client_op_id`, `controller_url` when bound per `ADR-113`, and binding before `ENROLL`, never holds the pre-auth key, removed after `identity.json` is saved; `up --abandon-pending` discards an idle pending enrollment only on an unenrolled node per `ADR-117`, implemented and tested in `cli`/`localapi`/`lifecycle`/`runtime`/`enrollflow`/`identity` and `test/abuse`, with `daemon`/`bootstrap` wiring and lab execution pending), `identity.json` (`ADR-101`, `ADR-113`), and the HMAC-protected installation record (`ADR-058`, `ADR-089`, created at enrollment before `identity.json` per `ADR-108`).
-- **Linux `nftables` version (`ADR-100`, `ADR-106`):** Phase 1 supports `nftables 1.1.6` only. On an unsupported version, `zedhubd` may issue at most one close-only command on its own `gate_open` set, creates/changes no other object, and remains not ready (`filter.NFTManager.CloseGateOnVersionRefusal` exists and is tested in `internal/agent/filter`, with no caller in `install`/`hostlinux`/`bootstrap` yet, so S4(e1) fails).
+  - State files inside `stateDir`: keys (`ADR-038`), `enrollment-pending.json` (`ADR-105`, holds `client_op_id`, `controller_url` when bound per `ADR-113`, and binding before `ENROLL`, never holds the pre-auth key, removed after `identity.json` is saved; `up --abandon-pending` discards an idle pending enrollment only on an unenrolled node per `ADR-117`, implemented and wired through `cli`/`localapi`/`lifecycle`/`runtime`/`enrollflow`/`identity`/`daemon`/`bootstrap` and tested in `test/abuse`, with overlay lab execution pending), `identity.json` (`ADR-101`, `ADR-113`), and the HMAC-protected installation record (`ADR-058`, `ADR-089`, created at enrollment before `identity.json` per `ADR-108`).
+- **Linux `nftables` version (`ADR-100`, `ADR-106`):** Phase 1 supports `nftables 1.1.6` only. On an unsupported version, `zedhubd` may issue at most one close-only command on its own `gate_open` set, creates/changes no other object, and remains not ready (wired through `hostlinux` and `install.Installer.refuseVersionLocked`; `S4(e1)` passes on the lab VM).
 - **Operator CLI (`zedhub`):**
+  - Global options: `--socket <path>` (default `/run/zedhub/agent.sock`), `--timeout <duration>` (`<= 60s`; defaults to `60s` for `up`/`ping` and `10s` for `down`/`status`), and `--json`.
   - First enrollment uses `zedhub up [--controller <domain|https-url>] [--abandon-pending] --network <uuid> --preauth-key-file <path> | --preauth-key-stdin` (`ADR-107`; hidden TTY prompt remains OPEN in `PG-33`; `--controller` domain normalization and binding are implemented in `cli`/`config`/`identity`/`enrollflow`/`bootstrap` and tested in unit/fuzz/abuse suites, while omitted-`controllerURL` real-controller lab evidence remains pending). After enrollment, `identity.json` supplies the network ID and bound controller address, and a differing `--network` (`ADR-107`) or `--controller` (`ADR-113`) is refused.
   - `zedhub up` exits `0` only once the first netmap is installed and the packet gate is open (`ADR-110`, `60 s` `initial value` deadline); on timeout it returns `NOT_CONNECTED` (exit `4`) while `zedhubd` continues trying.
   - `zedhub down` removes only the overlay and leaves `zedhubd` and `/run/zedhub/agent.sock` running (`ADR-109`). `down` is not persisted across daemon restarts; an enrolled daemon connects automatically at start (`ADR-109`).
-  - `zedhub status` (`ADR-099`) shows sanitized state and authorized visible peers only; `zedhub ping <peer>` (`ADR-099`) accepts `--ipv4` (default) or `--ipv6` and accepts canonical node ID or visible-peer overlay address (names deferred to P3 DNS by `ADR-116`).
+  - `zedhub status` (`ADR-099`) shows sanitized state and authorized visible peers only; `zedhub ping <node-id|overlay-address>` (`ADR-099`) accepts `--ipv4` (default) or `--ipv6`, `--count 1..20` (default `4`), and `--probe-timeout 100ms..10s` (default `2s`), and accepts canonical node ID or visible-peer overlay address (names deferred to P3 DNS by `ADR-116`). `zedhub netcheck` is planned for Phase 2 and returns exit `2` in Phase 1.
 
-## Rounds 30 to 33 contracts and evidence limits
+## Phase 1 contracts and evidence limits
 
-Controller serve, S1, S2, S3, and S4(a) to S4(d) pass on the lab VM after
-round 33; S4(e1) fails because `CloseGateOnVersionRefusal` (`ADR-106`) has no
-caller outside `internal/agent/filter`; S5, S6, and S8 have not run after S4.
+Controller serve and S1 to S4 (`S4(a)` to `S4(e3)`) pass on the lab VM per the round 39 coordinator report; S6 fails after controller restart (about 9 s / nine consecutive `rc=6` probes lost before recovering, while earlier phases pass); S5 and S8 have not run.
 
 ADR-116 ping selector enforcement (`TestAB12_PeerAddressSelectorPinsProbeAddress`,
 `FuzzResolvePeerSelector`, and `TestAB12_AB21_PingSelectorRefusesNamesWithoutLookupOrEcho`)
@@ -97,11 +96,11 @@ ADR-117 `zedhub up --abandon-pending` is implemented and tested in `internal/cli
 `internal/agent/localapi` (`abandon_pending` boolean and `FuzzLocalSocketDecode`),
 `internal/agent/lifecycle` (`PendingAbandoner`), `internal/agent/runtime`
 (`Managed.AbandonPending`), `internal/agent/enrollflow` (`Preparer.AbandonPending`),
-`internal/agent/identity` (`FileStore.AbandonPending`), and `test/abuse`
-(`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`, `ab_round31_review_test.go`).
-`internal/agent/daemon` (`Supervisor` / `ForwardingHandler`) and
-`internal/agent/bootstrap` (`prepareAndBind`) do not yet delegate
-`AbandonPending`, and overlay lab execution has not run.
+`internal/agent/identity` (`FileStore.AbandonPending`), `internal/agent/daemon`
+(`Supervisor.AbandonPending` / `ForwardingHandler`), `internal/agent/bootstrap`
+(`prepareAndBind.AbandonPending`), and `test/abuse` (`ab_abandon_cli_test.go`,
+`ab_abandon_pending_test.go`, `ab_round31_review_test.go`). Overlay lab execution
+has not run.
 
 ADR-113 (`P1-15`) optional `controllerURL` in `agent.json`, additive
 `controller_url` in v1 `identity.json` and `enrollment-pending.json`, CLI
@@ -142,7 +141,7 @@ boundary.
 - Keep packet captures and logs synthetic and free of keys or user traffic plaintext.
 - Fail with a clear missing-prerequisite result when privileged lab execution is unavailable.
 
-The accepted Phase 0 foundation exit (`test/lab/run.sh`) verifies namespaces behind different NAT types passing a raw UDP test. Phase 1 (`test/lab/overlay/run.sh`, `s4.sh`, `s5.sh`, `s6.sh`) adds a reachable Linux peer and a NATed peer exchanging WireGuard traffic using `zhlab-` interface names (`ADR-104`); after round 33, S1 to S4(d) pass on the lab VM, S4(e1) fails on `ADR-106`, S5/S6/S8 have not run after S4, and S7 stays pending in process only (`ADR-115`). Phase 2 expands to NAT combinations, relay fallback, path upgrades, and roaming. Do not describe unrun or failing Phase 1 or Phase 2 behavior as currently passing.
+The accepted Phase 0 foundation exit (`test/lab/run.sh`) verifies namespaces behind different NAT types passing a raw UDP test. Phase 1 (`test/lab/overlay/run.sh`, `s4.sh`, `s5.sh`, `s6.sh`) adds a reachable Linux peer and a NATed peer exchanging WireGuard traffic using `zhlab-` interface names (`ADR-104`); per the round 39 coordinator report, S1 to S4 pass on the lab VM, S6 fails after controller restart (about 9 s of lost probes before recovering), S5 and S8 have not run, and S7 stays pending in process only (`ADR-115`). Phase 2 expands to NAT combinations, relay fallback, path upgrades, and roaming. Do not describe unrun or failing Phase 1 or Phase 2 behavior as currently passing.
 
 ## Selecting checks for a change
 

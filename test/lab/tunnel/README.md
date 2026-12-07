@@ -183,14 +183,16 @@ GOTOOLCHAIN=local GOPROXY=off go test -race -count=1 -timeout=60s ./test/lab/tun
 ```
 
 Enroll a synthetic test agent through the public tunnel hostname using the
-normal approved CLI flow. Its config must explicitly contain `controllerURL`
-set to that HTTPS hostname, the exact controller identity, and an ADR-102 CA
-bundle validating the **public edge** certificate (not merely the private
-origin CA). Its stored binding must be for this same address. Do not reuse an
-identity bound to another origin. Stop that test daemon cleanly before running
-the probe: it acquires `agent.lock` and refuses a live daemon sharing its state.
-Run it on the node host where those private keys were generated; never copy
-them to the controller. Confirm teardown left no overlay gate open.
+normal approved CLI flow (`zedhub up --controller <hostname>`). Its config must
+contain the exact controller identity and an ADR-102 CA bundle validating the
+**public edge** certificate (not merely the private origin CA); `controllerURL`
+may be omitted in `agent.json` when enrolling via `--controller`, or set
+explicitly to that same HTTPS origin. Its stored binding must be for this same
+address. Do not reuse an identity bound to another origin. Stop that test
+daemon cleanly before running the probe: it acquires `agent.lock` and refuses
+a live daemon sharing its state. Run it on the node host where those private
+keys were generated; never copy them to the controller. Confirm teardown left
+no overlay gate open.
 
 ```bash
 # Example observation only; 30m is an operator-selected initial duration,

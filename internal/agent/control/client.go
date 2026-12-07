@@ -64,6 +64,48 @@ type ClientStatus struct {
 // concurrently on a Client that already owns an active stream or reconnect loop (AB-05).
 var ErrClientAlreadyRunning = errors.New("agent control: client already running")
 
+var errControlStreamClosed = errors.New("control stream closed by controller")
+
+// AttemptCategory returns a fixed diagnostic category for AB-21 observers.
+// It never matches dependency text, including opaque gRPC dial failures.
+func AttemptCategory(err error) string {
+	if errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
+		return "canceled"
+	}
+	if errors.Is(err, controlproto.ErrUnsupportedVersion) {
+		return "version_refused"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, errControlStreamClosed) {
+		return "stream_closed"
+	}
+	var verification *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalidCertificate x509.CertificateInvalidError
+	var record tls.RecordHeaderError
+	if errors.As(err, &verification) || errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalidCertificate) || errors.As(err, &record) {
+		return "tls_error"
+	}
+	switch status.Code(err) {
+	case codes.Unauthenticated, codes.PermissionDenied:
+		return "auth_failed"
+	case codes.Unavailable:
+		return "dial_failed"
+	}
+	if errors.Is(err, ErrProxyConnectFailed) {
+		return "dial_failed"
+	}
+	var local *sanitizedLocalError
+	if errors.As(err, &local) && local.op == "dial control" {
+		return "dial_failed"
+	}
+	var network *net.OpError
+	if errors.As(err, &network) && network.Op == "dial" {
+		return "dial_failed"
+	}
+	return "other"
+}
+
 // Fixed cancellation causes identify lifetime owners without dependency text
 // or protocol data in apply diagnostics (P1-10, AB-21).
 var (
@@ -387,7 +429,7 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		msg, err := stream.Recv()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return healthy, errors.New("control stream closed by controller")
+				return healthy, errControlStreamClosed
 			}
 			return healthy, sanitizeTransportError("receive netmap", err)
 		}

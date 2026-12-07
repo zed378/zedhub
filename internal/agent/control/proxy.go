@@ -129,15 +129,16 @@ type ProxyConfig struct {
 
 // String returns a credential-free summary of ProxyConfig (AB-21).
 func (c ProxyConfig) String() string {
-	return fmt.Sprintf("ProxyConfig{addr=%s auth=%s}", c.ProxyAddr, c.AuthScheme.String())
+	return diag.Redacted
 }
+
+// AB-21: all formatting verbs must hide endpoints and credential file paths.
+func (c ProxyConfig) GoString() string           { return diag.Redacted }
+func (c ProxyConfig) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
 
 // LogValue returns a credential-free slog attribute group (AB-21).
 func (c ProxyConfig) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.String("proxy_addr", c.ProxyAddr),
-		slog.String("auth_scheme", c.AuthScheme.String()),
-	)
+	return slog.StringValue(diag.Redacted)
 }
 
 // ParseProxyCredentials accepts one bounded user:password line (ADR-093).

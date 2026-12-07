@@ -92,7 +92,15 @@ type subscriberState struct {
 }
 
 // NewHub constructs a fail-closed controller netmap Hub.
+// Call NewHubContext for process-owned startup (ADR-114); this compatibility
+// entry point has no caller cancellation or deadline.
 func NewHub(cfg HubConfig) (*Hub, error) {
+	return NewHubContext(context.Background(), cfg)
+}
+
+// NewHubContext keeps initial repository reads under the startup owner's
+// cancellation and deadline, just like epoch reservation (ADR-114).
+func NewHubContext(ctx context.Context, cfg HubConfig) (*Hub, error) {
 	if cfg.Repo == nil {
 		return nil, errors.New("controller netmap: repository required")
 	}
@@ -125,7 +133,7 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		historyEpoch: epoch,
 		subs:         make(map[store.ID]*subscriberState),
 	}
-	if err := h.ensureInitialCommitPos(context.Background()); err != nil {
+	if err := h.ensureInitialCommitPos(ctx); err != nil {
 		return nil, err
 	}
 	return h, nil

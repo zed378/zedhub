@@ -34,10 +34,11 @@ type Manager struct {
 	port    int
 	owned   bool
 
-	nl       *netlinkClient
-	wgClient wgControl
-	ctx      context.Context
-	op       operation
+	nl              *netlinkClient
+	wgClient        wgControl
+	ctx             context.Context
+	op              operation
+	pinnedEndpoints map[wgtypes.Key]bool
 
 	// Userspace wireguard-go ownership (nil for BackendKernel).
 	tunDev     tun.Device
@@ -418,33 +419,42 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	}
 	defer clear(privKey[:])
 
-	peersCfg := make([]wgtypes.PeerConfig, 0, len(spec.Peers))
-	for _, p := range spec.Peers {
-		pubKey, kErr := wgtypes.NewKey(p.PublicKey[:])
-		if kErr != nil {
-			return fmt.Errorf("%w: invalid peer key", ErrInvalidConfig)
-		}
-		allowedNets := prefixesToIPNets(p.AllowedIPs)
-		var ep *net.UDPAddr
-		if p.Endpoint != nil {
-			ep = net.UDPAddrFromAddrPort(*p.Endpoint)
-		}
-		peersCfg = append(peersCfg, wgtypes.PeerConfig{
-			PublicKey:         pubKey,
-			Endpoint:          ep,
-			ReplaceAllowedIPs: true,
-			AllowedIPs:        allowedNets,
-		})
+	dev, err := m.wgDeviceLocked()
+	if err != nil {
+		return err
 	}
-
-	listenPort := spec.ListenPort
-	if err := m.wgConfigureLocked(wgtypes.Config{
-		PrivateKey:   &privKey,
-		ListenPort:   &listenPort,
-		ReplacePeers: true,
-		Peers:        peersCfg,
-	}); err != nil {
-		return fmt.Errorf("wgctrl configure %s: %w", m.ifname, err)
+	cfg := peerConfig(dev.Peers, spec.Peers)
+	// U233: clearing an explicit controller endpoint must discard only that
+	// peer's old endpoint; nil on an unpinned peer retains learned roaming.
+	for _, p := range spec.Peers {
+		key := wgtypes.Key(p.PublicKey)
+		if p.Endpoint == nil && m.pinnedEndpoints[key] {
+			for _, old := range dev.Peers {
+				if old.PublicKey == key {
+					cfg.Peers = append([]wgtypes.PeerConfig{{PublicKey: key, Remove: true}}, cfg.Peers...)
+					cfg.Peers = append(cfg.Peers, wgtypes.PeerConfig{
+						PublicKey: key, ReplaceAllowedIPs: true, AllowedIPs: prefixesToIPNets(p.AllowedIPs),
+					})
+					break
+				}
+			}
+		}
+	}
+	if dev.PublicKey != wgtypes.Key(spec.PublicKey) {
+		cfg.PrivateKey = &privKey
+	}
+	// U233: port zero requests initial allocation, not a new socket on reapply.
+	if (spec.ListenPort > 0 && dev.ListenPort != spec.ListenPort) || dev.ListenPort == 0 {
+		cfg.ListenPort = &spec.ListenPort
+	}
+	if cfg.PrivateKey != nil || cfg.ListenPort != nil || len(cfg.Peers) > 0 {
+		if err := m.wgConfigureLocked(cfg); err != nil {
+			return fmt.Errorf("wgctrl configure %s: %w", m.ifname, err)
+		}
+	}
+	m.pinnedEndpoints = make(map[wgtypes.Key]bool, len(spec.Peers))
+	for _, p := range spec.Peers {
+		m.pinnedEndpoints[wgtypes.Key(p.PublicKey)] = p.Endpoint != nil
 	}
 
 	if err := m.reconcileAddrsLocked(info.Index, spec.SelfAddresses); err != nil {

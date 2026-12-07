@@ -17,3 +17,8 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 - P1-14 real Cloudflare Tunnel run not executed. ADR-084 origin mTLS and SG-17 stay open.
 - Backup (P1-01b) blocked on SG-05 / PG-22: encrypted artifact format and size/time budgets.
 - ADR-019 stays Proposed.
+
+## Addendum: full overlay lab runs after the round 40 gate (VM)
+- Six full runs. S5 and S8 passed in every run that reached them (4 of 4 after the fix below). One S5 failure was a script timing issue, not a product defect: ADR-040 keeps consumed attempts counted for up to 60 s (4 per machine, `initial value`), so reconnect loops while a node is disabled make the controller refuse that node for up to a minute after re-enable (`challenge_rejected reason=resource_exhausted`). `s5.sh` now retries `up` for up to about 80 s. Owner note: the effect on real re-enable latency is a consequence of the ADR-040 initial values.
+- S6 passed in 4 of 6 runs and lost one probe in 2 of 6 (zero-loss assertion fails). Still not stable; still waits on the owner decision about the apply gate window.
+- S7 pending (ADR-115).

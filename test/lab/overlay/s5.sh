@@ -308,8 +308,20 @@ run_s5_revocation() {
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node enable "$NODE_B_ID" \
     --db "$CTRL_DB_PATH" --network net1 > "$OUTPUT_DIR/s5-node-enable-b.log"
   grep -Fq 'state=active' "$OUTPUT_DIR/s5-node-enable-b.log" || lab_die "S5 node enable B did not report state=active"
-  lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_B" --json > "$OUTPUT_DIR/s5-reenable-up-b.json"
-  grep -Fq '"state":"connected"' "$OUTPUT_DIR/s5-reenable-up-b.json" || lab_die "S5 re-enabled B did not reconnect"
+  # ADR-040: consumed attempts stay counted for up to 60 s (4 per machine,
+  # initial value), so reconnect loops while B was disabled can make the
+  # controller refuse B's first attempts after re-enable. Retry within a bound
+  # longer than the attempt lifetime instead of reading one result.
+  local reenable_ok=0 reenable_try
+  for reenable_try in $(seq 1 8); do
+    if lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_B" --json > "$OUTPUT_DIR/s5-reenable-up-b.json" 2>/dev/null &&
+      grep -Fq '"state":"connected"' "$OUTPUT_DIR/s5-reenable-up-b.json"; then
+      reenable_ok=1
+      break
+    fi
+    sleep 10
+  done
+  (( reenable_ok == 1 )) || lab_die "S5 re-enabled B did not reconnect within the ADR-040 attempt lifetime"
   s5_wait_connected_view "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s5-reenable-status-a.json" present "\"nodeID\":\"$NODE_B_ID\"" "S5 A sees re-enabled B"
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --ipv4 --count 2 "$NODE_B_ID" \
     > "$OUTPUT_DIR/s5-reenable-ping.log"

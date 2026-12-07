@@ -87,7 +87,9 @@ that teardown removed the agent's owned objects, including on failure.
 means refusal or failure (exit 1; interrupts retain 130/143). Evidence contains
 allowlisted fixed strings only. PASS does not establish full P1-14 acceptance.
 
-**Update receipt is not yet observable in streamprobe.** The runner schedules
+**Update receipt:** with `P114_VERIFY=1` the probe writes `snapshot` and `update` words to a protected signal file and the runner waits on them (`update_delivery=verified`); without it the result stays `update_delivery=not_verified`. The next paragraph describes the earlier state and is kept for the history.
+
+**Update receipt was not observable in streamprobe (earlier state).** The runner schedules
 grant creation and revocation during the observation window, but records
 `update_delivery=not_verified`. The probe currently emits neither initial
 snapshot readiness nor a post-snapshot update receipt. Before this can prove

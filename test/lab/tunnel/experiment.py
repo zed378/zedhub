@@ -43,6 +43,7 @@ def parser():
     observe.add_argument("--binary", default="zhlab-streamprobe")
     observe.add_argument("--config", required=True)
     observe.add_argument("--duration", required=True)
+    observe.add_argument("--signal-file")
     for action in (origin, bundle, enroll, observe):
         action.add_argument("--dry-run", action="store_true")
     return root
@@ -78,7 +79,10 @@ def command(opts):
     if opts.action == "observe":
         if not re.fullmatch(r"[1-9][0-9]{0,4}[smh]", opts.duration):
             raise Failure()
-        return [opts.binary, "--config", opts.config, "--duration", opts.duration]
+        argv = [opts.binary, "--config", opts.config, "--duration", opts.duration]
+        if opts.signal_file:
+            argv += ["--signal-file", opts.signal_file]
+        return argv
     hostname(opts.hostname)
     return None
 

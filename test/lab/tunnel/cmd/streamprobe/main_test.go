@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -39,5 +40,32 @@ func TestObservationRefusesRegression(t *testing.T) {
 	}
 	if err := o.HandleNetmap(context.Background(), e); err == nil {
 		t.Fatal("repeated sequence accepted")
+	}
+}
+
+// P1-14: the signal file tells snapshot from update receipt and is bounded.
+func TestObservationSignalsSnapshotThenUpdates(t *testing.T) {
+	var sink strings.Builder
+	o := observation{network: "network", node: "node", signal: &sink}
+	snap := &controlv1.NetmapEnvelope{NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1, PolicyRevision: 1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}}}
+	if err := o.HandleNetmap(context.Background(), snap); err != nil {
+		t.Fatal(err)
+	}
+	for seq := uint64(2); seq < 200; seq++ {
+		delta := &controlv1.NetmapEnvelope{NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: seq, PolicyRevision: seq,
+			Payload: &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{}}}
+		if err := o.HandleNetmap(context.Background(), delta); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(sink.String()), "\n")
+	if lines[0] != "snapshot" || len(lines) != maxSignals {
+		t.Fatalf("first=%q lines=%d, want snapshot and %d lines", lines[0], len(lines), maxSignals)
+	}
+	for _, l := range lines[1:] {
+		if l != "update" {
+			t.Fatalf("unexpected word %q", l)
+		}
 	}
 }

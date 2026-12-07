@@ -26,6 +26,13 @@ case ${P114_IDLE:-0} in
   1) idle=1 ;;
   *) fail ;;
 esac
+verify=0
+case ${P114_VERIFY:-0} in
+  0) ;;
+  1) verify=1 ;;
+  *) fail ;;
+esac
+((idle == 0 || verify == 0)) || fail
 # Validate in memory; neither public hostname nor normalized origin is emitted.
 python3 - "$duration" <<'PY' || fail
 import os, re, sys
@@ -44,6 +51,7 @@ if ((dry)); then
   cat <<'PLAN'
 p1-14: dry run; no files or network changes
 P114_IDLE=${P114_IDLE:-0} (set to 1 for the five-minute idle keepalive window)
+P114_VERIFY=${P114_VERIFY:-0} (set to 1 to wait for snapshot and update receipt signals from the probe; not with P114_IDLE)
 1. Verify Linux/root, offline-built binaries and P114_CERT_DIR; create an isolated zhlab namespace with user-mode egress or use P114_NAMESPACE.
 2. Initialize a fresh synthetic DB with labinject init-db; admin bootstrap; create network and protected pre-auth files.
 3. Start only the owned origin on 127.0.0.1:9999 using P114_CERT_DIR; leave the existing connector untouched.
@@ -89,7 +97,7 @@ run_experiment() {
   result() {
     # AB-21: an allowlist prevents future child/input diagnostics entering evidence.
     case "$1" in
-      root_network_unchanged=true|root_network_unchanged=false|orchestration=completed|orchestration=failed|synthetic_db=initialized|origin=ready|edge_bundle=fetched|agents=enrolled_and_stopped|grant=created|grant=revoked|stream=observed|idle_window=true|update_delivery=not_verified|result=PASS|result=FAIL) ;;
+      root_network_unchanged=true|root_network_unchanged=false|orchestration=completed|orchestration=failed|synthetic_db=initialized|origin=ready|edge_bundle=fetched|agents=enrolled_and_stopped|grant=created|grant=revoked|stream=observed|idle_window=true|snapshot_received=true|update_delivery=verified|update_delivery=not_verified|result=PASS|result=FAIL) ;;
       *) return 1 ;;
     esac
     printf '%s\n' "$1" >> "$evidence/result.txt"
@@ -254,13 +262,38 @@ PY
     admin grant revoke --network "$network" --source "$node_a" --dest "$node_b"
     result 'grant=revoked'
   fi
+  local signal_args=()
+  ((verify)) && signal_args=(--signal-file "$work/signal")
   ip netns exec "$ns" python3 "$script_dir/experiment.py" observe --binary "$bin/zhlab-streamprobe" \
-    --config "$work/a/agent.json" --duration "$duration" &
+    --config "$work/a/agent.json" --duration "$duration" "${signal_args[@]}" &
   probe_pid=$!
-  # Initial timing values, not delivery evidence. The current probe has no
-  # snapshot/update receipt channel; see U223 Changes needed elsewhere.
+  # P1-14 verify mode: wait for receipt signals from the probe instead of fixed
+  # delays. Each wait is bounded; a missing signal fails the run.
+  signals() { local n=0; [[ -f "$work/signal" ]] && n=$(wc -l < "$work/signal"); echo "${n// /}"; }
+  wait_signals() {
+    local want=$1 i
+    for ((i=0; i<150; i++)); do
+      kill -0 "$probe_pid" 2>/dev/null || return 1
+      (( $(signals) >= want )) && return 0
+      sleep 0.1
+    done
+    return 1
+  }
+  # Without P114_VERIFY the fixed delays below are timing values only, not
+  # delivery evidence (update_delivery=not_verified).
   if ((idle)); then
     result 'idle_window=true'
+  elif ((verify)); then
+    wait_signals 1 || fail
+    [[ $(head -n1 "$work/signal") == snapshot ]] || fail
+    result 'snapshot_received=true'
+    admin grant create --network "$network" --source "$node_a" --dest "$node_b"
+    result 'grant=created'
+    wait_signals 2 || fail
+    admin grant revoke --network "$network" --source "$node_a" --dest "$node_b"
+    result 'grant=revoked'
+    wait_signals 3 || fail
+    result 'update_delivery=verified'
   else
     sleep 20
     kill -0 "$probe_pid" || fail
@@ -274,7 +307,7 @@ PY
   wait "$probe_pid" || { probe_pid=; fail; }
   probe_pid=
   result 'stream=observed'
-  result 'update_delivery=not_verified'
+  ((verify)) || result 'update_delivery=not_verified'
   exit 0
 }
 run_experiment

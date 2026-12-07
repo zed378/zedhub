@@ -33,7 +33,13 @@ type observation struct {
 	first                time.Time
 	epoch, seq, revision uint64
 	count                uint64
+	// signal receives one fixed word per accepted netmap so an operator can
+	// tell snapshot and update receipt apart (P1-14). It carries no content.
+	signal io.Writer
 }
+
+// maxSignals bounds the signal file (initial value).
+const maxSignals = 64
 
 func (*observation) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
 	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor, AcceptsKeepalive: true}, nil
@@ -53,6 +59,15 @@ func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelop
 	}
 	o.epoch, o.seq, o.revision = e.GetHistoryEpoch(), e.GetSeq(), e.GetPolicyRevision()
 	o.count++
+	if o.signal != nil && o.count <= maxSignals {
+		word := "update\n"
+		if o.count == 1 {
+			word = "snapshot\n"
+		}
+		if _, err := io.WriteString(o.signal, word); err != nil {
+			return errProbe
+		}
+	}
 	return nil
 }
 
@@ -61,6 +76,7 @@ func run(ctx context.Context, args []string) error {
 	fs.SetOutput(io.Discard) // AB-21: never echo arbitrary flag values or paths.
 	path := fs.String("config", "", "existing test agent configuration")
 	duration := fs.Duration("duration", 0, "operator-selected observation duration")
+	signalPath := fs.String("signal-file", "", "optional new file that receives one fixed word per accepted netmap")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *path == "" || *duration < time.Second || *duration > 24*time.Hour {
 		return errProbe
 	}
@@ -112,6 +128,15 @@ func run(ctx context.Context, args []string) error {
 		return errProbe
 	}
 	o := &observation{network: record.NetworkID, node: record.NodeID}
+	if *signalPath != "" {
+		// O_EXCL and 0600: never follow or reuse an existing path.
+		f, openErr := os.OpenFile(*signalPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if openErr != nil {
+			return errProbe
+		}
+		defer func() { _ = f.Close() }()
+		o.signal = f
+	}
 	client, err := control.NewClient(control.ClientConfig{ControllerURL: record.ControllerURL, RootCAs: roots, Proxy: proxy, Authenticator: auth, NetmapHandler: o})
 	if err != nil {
 		return errProbe

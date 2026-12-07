@@ -260,6 +260,11 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		validated.View.Seq == i.activeSeq &&
 		validated.View.PolicyRevision == i.activeRevision &&
 		validated.View.EnvelopeDigest == i.activeEnvDigest {
+		// ADR-045 / AB-13: idempotence never renews or bypasses the
+		// installed monotonic cutoff before the next periodic lease check.
+		if admission.ComputeGateTTL(i.activeDeadlineMono, nowMono, i.activeEarliestKeyEx, nowWallSec) <= 0 {
+			return i.rejectLocked(ctx, ErrLeaseExpired)
+		}
 		return nil
 	}
 

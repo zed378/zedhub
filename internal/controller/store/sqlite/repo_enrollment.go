@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -142,6 +143,10 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 		allocID, err := store.NewID()
 		if err != nil {
 			return err
+		}
+		// ADR-061 stores timestamps as signed seconds; never commit a wrapped key expiry (AB-13).
+		if params.NowUnix > math.MaxInt64-net.NodeKeyLifetimeS {
+			return fmt.Errorf("%w: node key expiry exceeds timestamp range", store.ErrInvalidInput)
 		}
 		keyExpiresAt := params.NowUnix + net.NodeKeyLifetimeS
 

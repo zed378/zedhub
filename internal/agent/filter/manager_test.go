@@ -534,3 +534,45 @@ func TestAB10_OpenGateReadsBackAgainAfterClose(t *testing.T) {
 		t.Fatalf("readbacks after an intermediate close = %d, want 2", got)
 	}
 }
+
+// AB-10/AB-11: a failed verification supersedes an earlier successful one;
+// ADR-055 must not permit a later open to skip the newly failed readback.
+func TestAB10_AB11_OpenGateShortcutVoidedByFailedVerification(t *testing.T) {
+	for _, state := range []string{"absent", "malformed", "open"} {
+		t.Run(state, func(t *testing.T) {
+			m, dir := testNFTManager(t, "")
+			ctx := context.Background()
+			if err := m.EnsureClosedTable(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.VerifyStaticSets(ctx, admission.FilterPolicy{}, ""); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "state")
+			switch state {
+			case "absent":
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			case "malformed":
+				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "open":
+				if err := os.WriteFile(path, readFixture(t, "open"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := m.VerifyStaticSets(ctx, admission.FilterPolicy{}, ""); !errors.Is(err, ErrReadbackMismatch) {
+				t.Fatalf("verification of %s state: %v", state, err)
+			}
+			before := helperCalls(t, dir)
+			if err := m.OpenGate(ctx, 30*time.Second); !errors.Is(err, ErrReadbackMismatch) {
+				t.Errorf("open after failed %s verification: %v", state, err)
+			}
+			if strings.Contains(strings.TrimPrefix(helperCalls(t, dir), before), "-f -") {
+				t.Fatal("failed verification was followed by a gate-open transaction")
+			}
+		})
+	}
+}

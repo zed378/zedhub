@@ -62,3 +62,7 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 ## Addendum: fuzz run on the lab VM (57 targets)
 
 Each target ran for 20 s (`-parallel=2`, sequential, low-load guard). 56 passed. `FuzzNetlinkDump` failed: the harness allowed 4097 reads, but the code is bounded by the 256 KiB byte cap and the message cap (`netlinkMaxMessages` = 16384), so a 20-byte input legitimately takes more reads. The code was not changed; the harness bound now follows `netlinkMaxMessages` (AB-04) and the crasher is kept as a seed. The target then passed another 20 s run. This is a short smoke run, not a coverage claim.
+
+## Addendum: 90 s fuzz run on the lab VM (57 targets)
+
+Same loop as the 20 s run, `-fuzztime=90s`, sequential, load guard below 4, after the `FuzzNetlinkDump` harness fix. All 57 targets passed with no new crashers (rc=0 for every line). This is a longer smoke run, not a coverage claim or a statement about untested inputs.

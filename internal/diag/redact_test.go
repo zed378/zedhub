@@ -67,3 +67,40 @@ func TestScanForSecretPatternsAcceptsRedactedOutput(t *testing.T) {
 		t.Fatal("value without the exact marker was accepted")
 	}
 }
+
+func TestAB21RedactAuthorizationBearer(t *testing.T) {
+	const value = "fixture-bearer-credential"
+	for _, field := range []string{"Authorization: Bearer ", "authorization=Bearer "} {
+		t.Run(field, func(t *testing.T) {
+			got := Redact(field + value)
+			if strings.Contains(got, value) {
+				t.Fatal("authorization diagnostic retained the bearer credential")
+			}
+			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+				t.Fatalf("redacted authorization rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestAB21RedactQuotedCredentialAssignments(t *testing.T) {
+	for _, input := range []string{
+		`{"password":"fx-tail"}`,
+		`{"api_token": "fx-tail"}`,
+		`password="fx\"-tail"`,
+		`password='fx\'-tail'`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+				t.Fatal("quoted credential assignment was not detected")
+			}
+			got := Redact(input)
+			if strings.Contains(got, "fixture-") {
+				t.Fatal("quoted diagnostic retained credential bytes")
+			}
+			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+				t.Fatalf("redacted quoted diagnostic rejected: %v", err)
+			}
+		})
+	}
+}

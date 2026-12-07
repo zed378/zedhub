@@ -465,7 +465,13 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	if err != nil {
 		return err
 	}
-	sub.highWaterCommitPos = max(ev.CommitPos, snapInput.HighWaterCommitPos)
+	rev := snapInput.PolicyRevision
+	if rev < sub.policyRevision {
+		return status.Error(codes.Internal, "policy revision regression")
+	}
+	// ADR-051/067: a read-ahead snapshot must not skip queued revocations
+	// of this stream, even if membership has since become active again.
+	sub.highWaterCommitPos = ev.CommitPos
 
 	delta := compileDelta(sub.lastView, nextSnap)
 	if delta == nil {
@@ -479,10 +485,6 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	}
 
 	nextSeq := sub.seq + 1
-	rev := snapInput.PolicyRevision
-	if rev < sub.policyRevision {
-		return status.Error(codes.Internal, "policy revision regression")
-	}
 	if rev == sub.policyRevision {
 		prevAuth, errPrev := netmapdigest.AuthorizationDigest(sub.lastView)
 		nextAuth, errNext := netmapdigest.AuthorizationDigest(nextSnap)

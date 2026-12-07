@@ -16,7 +16,7 @@ const (
 )
 
 var (
-	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;\}\]]+)`)
+	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s,;\}\]]+)`)
 	bearerCredential     = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+`)
 	syntheticSecret      = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)
 	privateKeyBlock      = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
@@ -28,8 +28,9 @@ var (
 // structures because no general string filter can recognize every secret form.
 func Redact(diagnostic string) string {
 	redacted := privateKeyBlock.ReplaceAllString(diagnostic, Redacted)
-	redacted = credentialAssignment.ReplaceAllString(redacted, "${1}"+Redacted)
+	// AB-21: scrub the full bearer value before an assignment can consume its prefix.
 	redacted = bearerCredential.ReplaceAllString(redacted, "${1}"+Redacted)
+	redacted = credentialAssignment.ReplaceAllString(redacted, "${1}"+Redacted)
 	return syntheticSecret.ReplaceAllString(redacted, Redacted)
 }
 

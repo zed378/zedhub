@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -42,7 +43,7 @@ type Config struct {
 // Parse decodes a bounded strict JSON configuration. Values are never included
 // in errors because paths can point at credential-bearing files (AB-21).
 func Parse(data []byte) (*Config, error) {
-	if len(data) == 0 || len(data) > maxConfigBytes {
+	if len(data) == 0 || len(data) > maxConfigBytes || !utf8.Valid(data) {
 		return nil, ErrInvalidConfig
 	}
 	d := json.NewDecoder(bytes.NewReader(data))

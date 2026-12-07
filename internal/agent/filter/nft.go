@@ -232,6 +232,8 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// ADR-055 / AB-10: a failed verification supersedes any earlier success.
+	m.closedVerified = false
 	snap, exists, err := m.readbackLocked(ctx)
 	if err != nil {
 		return nil, err

@@ -9,9 +9,10 @@ import (
 // sendIdleTracker records the last message queued for a stream. It is shared by
 // the netmap producer and the stream-owned keepalive timer.
 type sendIdleTracker struct {
-	mu   sync.Mutex
-	now  func() time.Time
-	last time.Time
+	mu      sync.Mutex
+	now     func() time.Time
+	last    time.Time
+	started bool
 }
 
 func newSendIdleTracker(now func() time.Time) *sendIdleTracker {
@@ -24,11 +25,17 @@ func newSendIdleTracker(now func() time.Time) *sendIdleTracker {
 func (t *sendIdleTracker) Mark() {
 	t.mu.Lock()
 	t.last = t.now()
+	t.started = true
 	t.mu.Unlock()
 }
 
 func (t *sendIdleTracker) IdleFor(now time.Time) time.Duration {
 	t.mu.Lock()
+	// ADR-139: the FIFO must contain the initial snapshot before any keepalive.
+	if !t.started {
+		t.mu.Unlock()
+		return 0
+	}
 	last := t.last
 	t.mu.Unlock()
 	return now.Sub(last)

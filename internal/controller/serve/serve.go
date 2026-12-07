@@ -97,6 +97,24 @@ func Run(ctx context.Context, cfg Config) error {
 	if listenAddr == "" {
 		listenAddr = defaultListenAddr
 	}
+	if cfg.OriginMTLS {
+		// ADR-049/121, AB-10: callers may bypass CLI validation. Refuse an
+		// unrestricted origin before reserving history or opening a listener.
+		addr, addrErr := netip.ParseAddrPort(listenAddr)
+		valid := addrErr == nil && !addr.Addr().IsUnspecified() &&
+			(addr.Addr().IsLoopback() || addr.Addr().IsPrivate()) &&
+			cfg.OriginClientCAs != nil && len(cfg.AllowedTunnelCIDRs) > 0 &&
+			cfg.MandatoryTunnelPath && !cfg.CloudflareOverwritesIP &&
+			cfg.SourceAttribution == transport.SourceAttributionNone
+		for _, prefix := range cfg.AllowedTunnelCIDRs {
+			valid = valid && prefix.IsValid() && prefix.Bits() > 0
+		}
+		if !valid {
+			err := fmt.Errorf("%w: invalid origin configuration", store.ErrInvalidInput)
+			events.Start(err)
+			return err
+		}
+	}
 
 	challengeHandler, err := challenge.NewHandler(challenge.HandlerConfig{
 		ControllerID: cfg.ControllerID,

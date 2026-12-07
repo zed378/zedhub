@@ -455,6 +455,11 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		if env == nil {
 			return healthy, errors.New("unexpected non-netmap message after authentication")
 		}
+		// ADR-030: every stream starts with a full snapshot; retained state
+		// from a preceding stream never authorizes resumable delta replay.
+		if !subscriptionReady && env.GetSnapshot() == nil {
+			return healthy, errors.New("initial netmap must be a snapshot")
+		}
 		if err := c.cfg.NetmapHandler.HandleNetmap(streamCtx, env); err != nil {
 			streamCause = ErrCauseApplyFailed
 			return healthy, sanitizeTransportError("handle netmap", err)

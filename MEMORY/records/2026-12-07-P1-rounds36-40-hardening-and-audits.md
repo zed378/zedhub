@@ -46,3 +46,6 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 ## Addendum: S6 budget (ADR-140, option A)
 - Owner chose option A and a budget of at most one lost probe, never two in a row, in the `reconnecting` phase (zero loss in the other phases). `s6.sh` asserts it (`reconnecting_max_consecutive_lost` is recorded in `s6-ping-summary.txt`); P1-13 section 05 wording updated; ADR-140 added.
 - Five full overlay runs with the new assertion: all passed. Reconnect-phase loss was 0 probes in two runs and 1 probe (never consecutive) in three runs, so the budget is used regularly, consistent with the measured gate window. The budget is an `initial value` and does not guarantee zero packet loss.
+
+## Addendum: ADR-140 option C (shorter gate window)
+- `OpenGate` skips its pre-open readback right after a successful empty-gate `VerifyStaticSets` with no write in between. Measured saving about 6 ms per apply (`OpenGate` call 14.9 to 9.1 ms), estimated closed interval of an equal re-apply about 25 to 19 ms. Not zero and not a behavior change for any other path. Gate on the VM: all parts passed except two timing failures during a load spike (`TestAB10_ManagerRejectsAlteredOwnedTable` subtest `close`, `TestAB05_ControlTransport_StreamAndQueueLimits`), both passing on rerun with normal load.

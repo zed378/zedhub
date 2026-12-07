@@ -106,3 +106,18 @@ Findings:
 - S6 on these three runs: the zero-loss assertion failed in 2 of 3 runs, one lost probe each. Both agents re-apply at the same moment after a restart, so a request and its reply can meet either agent's closed interval; with a probe roughly every 0.7 s the chance that one probe meets a window of tens of milliseconds on either side is of the order of ten percent per run. This is a plausibility estimate, not an attribution: the lost probe was not matched to a gate timestamp.
 
 Implication for the options: C (shorten the window) can reduce W by cutting redundant nft readbacks or subprocess overhead, but with nft subprocesses it will not reach zero, so it cannot by itself make a zero-loss assertion deterministic. A (loss budget) matches what the system can promise. B (stay open when provably identical) is the only option that can reach zero, at a high proof cost. Nothing here changes the fail-closed behavior; no code was changed.
+
+## Option C applied (coordinator, 2026-12-07): one redundant readback removed
+
+Change: `nftManager.OpenGate` no longer reads the table back just before adding the gate singleton when the immediately preceding filter operation in this manager was a successful `VerifyStaticSets` that found the gate empty and no ruleset write happened since (`closedVerified`, cleared by every write, including a failed one). The post-open readback and the close-side readbacks are unchanged, the barrier order (ADR-055) is unchanged, and any other open still reads back first. Tests: `TestAB10_OpenGateSkipsRedundantReadbackAfterVerify`, `TestAB10_OpenGateShortcutVoidedByIntermediateWrite`, `TestAB10_OpenGateReadsBackAgainAfterClose` (fake nft process, count of `-j` readbacks).
+
+Measured again with the same VM-only instrumentation (77 ordinary and 6 equal applies over three runs; the VM had load from other tenants in this series, so single outliers up to 1.7 s appeared in the `CloseGate` call and are not attributable to this change):
+
+| Phase (ms, median) | Before | After |
+|---|---|---|
+| `OpenGate` call, ordinary apply | 14.9 | 9.1 |
+| `OpenGate` call, equal re-apply | 15.5 | 9.3 |
+| Equal re-apply, upper bound W (median / max) | 48.3 / 56.4 | 41.9 / 59.5 |
+| Equal re-apply, lower bound | 8.9 | 8.6 |
+
+The saving is about 6 ms per apply, which is one nft subprocess call inside the closed interval. The lower bound does not show it because it excludes the internals of `OpenGate`; the estimated true closed interval of an equal re-apply drops from about 25 ms to about 19 ms. This is a small gain (roughly a fifth to a quarter of the estimate), well inside the run-to-run noise of the upper bound, and it cannot make the interval zero while the gate is changed through `nft` subprocesses. Further reductions need a different backend (direct netlink) or option B, each needing its own decision. ADR-140's budget stays as is.

@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-07: Rounds 36 to 40, hardening and audits
+
+- Controller serve limits, runtime exit and control-attempt events, equal re-apply keeps live peers, audits (logs, goroutines, context, read bounds), fuzz seeds and abuse tests. Gate green on the lab VM. S6 still loses one probe; S5, S8 and the tunnel run are not done; backup is blocked on owner decisions.
+
+Evidence: [rounds 36 to 40 record](records/2026-12-07-P1-rounds36-40-hardening-and-audits.md).
+
 ## 2026-12-06: First overlay lab run
 
 - The real `zedhubd` and controller enroll three nodes, deliver the netmap and pass an IPv4 and IPv6 WireGuard ping in the lab (S1 to S3). Three defects found by the run were fixed. S4 to S8 are not passing yet. ADR-113 and P1-15 recorded.

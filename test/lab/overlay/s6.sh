@@ -190,7 +190,7 @@ run_s6_controller_restart() {
   local ping_phase="$OUTPUT_DIR/s6-ping-phase.txt"
   local ping_stop="$OUTPUT_DIR/s6-ping.stop"
   local s6_ping_pid=""
-  local pre_total pre_ok down_total down_ok reconn_total reconn_ok reconn_lost post_total post_ok
+  local pre_total pre_ok down_total down_ok reconn_total reconn_ok reconn_lost reconn_max_run post_total post_ok
 
   # Precondition check: A <-> B must be active and connected before stopping controller.
   s6_wait_for_status_needles "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s6-pre-status-a.json" 75 \
@@ -324,9 +324,12 @@ run_s6_controller_restart() {
     lab_die "S6 pre_restart ping loss observed ($pre_ok/$pre_total)"
   (( down_total >= 3 && down_ok == down_total )) || \
     lab_die "S6 controller_down ping loss observed during offline lease ($down_ok/$down_total, AC-07)"
-  # P1-13 section 05 requires uninterrupted traffic; no loss budget is decided.
-  (( reconn_lost == 0 )) || \
-    lab_die "S6 reconnecting ping lost $reconn_lost probes (P1-13 uninterrupted traffic assertion)"
+  # ADR-140 (initial value): the reconnecting phase may lose at most one probe,
+  # never two in a row, because the ADR-055 gate closes briefly during apply.
+  reconn_max_run=$(awk '$2=="phase=reconnecting" { if ($3=="rc=0" && $5=="received=1") run=0; else { run++; if (run>max) max=run } } END {print max+0}' "$ping_log")
+  echo "reconnecting_max_consecutive_lost=$reconn_max_run" >> "$OUTPUT_DIR/s6-ping-summary.txt"
+  (( reconn_lost <= 1 && reconn_max_run <= 1 )) || \
+    lab_die "S6 reconnecting ping lost $reconn_lost probes, $reconn_max_run in a row (ADR-140 budget: at most 1, never consecutive)"
   (( post_total >= 4 && post_ok == post_total )) || \
     lab_die "S6 post_restart ping loss observed ($post_ok/$post_total)"
 

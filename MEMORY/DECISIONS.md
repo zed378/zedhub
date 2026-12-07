@@ -2543,3 +2543,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: (1) Application-level opt-in keepalive (chosen); (2) negotiate protocol 1.1, rejected because it changes transcript binding and golden vectors; (3) document reconnect after roughly two idle minutes, leaving the observed tunnel interruption; (4) raise Cloudflare edge settings, tested without effect.
 
 **Consequences**: `P1-16` implements the message and bounds with parser size-limit/fuzz coverage and abuse tests. Tunnel acceptance remains pending: report status as “implemented in P1-16, awaiting tunnel re-run” until a five-minute idle tunnel run passes. This does not establish ADR-084 origin mTLS compliance or close SG-17.
+
+## ADR-140 — S6 reconnect loss budget: one probe, never two in a row (S6, ADR-055)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-07 |
+| Status | Accepted |
+| Task | P1-13 (S6) |
+| Decision maker | Product owner (option A of the S6 gate-window analysis) |
+
+**Context**: ADR-055 closes the gate during every non-duplicate apply, including a fresh snapshot after a controller restart whose content equals the installed plan. Measured on the lab VM (54 applies, three runs, `MEMORY/specs/P1-13-s6-gate-window-analysis.md`) the closed interval is tens of milliseconds (equal re-apply roughly 9 to 56 ms, ordinary apply 24 to 73 ms). Both agents re-apply together after a restart, so an established ping can lose one probe. S6 asserted zero loss and failed in about one run in three to one in six. P1-13 section 05 said "uninterrupted" without a budget.
+
+**Decision**: Keep the fail-closed barrier unchanged. S6 accepts at most **one** lost probe in the `reconnecting` phase and never two consecutive lost probes. The `pre_restart`, `controller_down` and `post_restart` phases stay at zero loss. The budget of one probe is an `initial value` (hard rule 14): it comes from the measurement above, not from a service level, and is revisited if the barrier changes (for example if the window is shortened, option C, or an identical plan may stay open, option B, each of which needs its own decision).
+
+**Alternatives considered**: B, keep the gate open for a provably identical plan (only way to reach zero, highest proof cost, touches hard rules 3 to 6); C, shorten the window by removing redundant `nft` calls (cannot reach zero with `nft` subprocesses, kept as a later optimization); a looser budget of two probes (rejected: could hide a small regression).
+
+**Consequences**: The S6 assertion in `test/lab/overlay/s6.sh` and the S6 wording in P1-13 section 05 follow this budget. It is not a packet-layer guarantee: a lost CLI probe is not matched to a gate timestamp. The measurements remain observations (hard rule 14). ADR-055 is unchanged.

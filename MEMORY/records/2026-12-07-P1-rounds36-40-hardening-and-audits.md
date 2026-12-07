@@ -42,3 +42,7 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 
 ## Addendum: S6 stability on the keepalive build (VM, no other load)
 - Six full overlay runs on the commit with ADR-139: S6 passed in 5 of 6 and lost one probe in 1 of 6 (`reconnecting ping lost 1 probes`, the zero-loss assertion). S5 and S8 passed in every run that reached them. Across all builds since round 39 the single-probe loss has appeared in about one run in three to one in six. It is intermittent, consistent with the ADR-055 gate closing during apply (not proven in these runs). S6 is not stable and the zero-loss assertion stays an owner decision (loss budget or the gate window; analysis in `MEMORY/specs/P1-13-s6-gate-window-analysis.md`).
+
+## Addendum: S6 budget (ADR-140, option A)
+- Owner chose option A and a budget of at most one lost probe, never two in a row, in the `reconnecting` phase (zero loss in the other phases). `s6.sh` asserts it (`reconnecting_max_consecutive_lost` is recorded in `s6-ping-summary.txt`); P1-13 section 05 wording updated; ADR-140 added.
+- Five full overlay runs with the new assertion: all passed. Reconnect-phase loss was 0 probes in two runs and 1 probe (never consecutive) in three runs, so the budget is used regularly, consistent with the measured gate window. The budget is an `initial value` and does not guarantee zero packet loss.

@@ -55,3 +55,6 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 
 ## Addendum: idle tunnel run repeated on the final tree (P1-14)
 - After the VM reboot, `P114_IDLE=1 P114_DURATION=5m` through the real tunnel on the then-current `main` (keepalive build): `p1-14: PASS`, `idle_window=true`, `stream=observed`, root network unchanged, no leftover namespace. Second PASS of this scenario (the same window failed at about 150 s in five runs before ADR-139). Transport evidence only; ADR-084 and SG-17 stay open.
+
+## Addendum: update delivery verified again on the final tree (P1-14)
+- `P114_VERIFY=1 P114_DURATION=2m` through the real tunnel on `main` after the VM reboot: snapshot received, the grant create and the revoke each produced a netmap update, `update_delivery=verified`, `result=PASS`, root network unchanged, no hostname in the evidence, no leftover namespace. Second PASS. VM load was about 5.9 at the start (other tenants). Transport evidence only; ADR-084 and SG-17 stay open.

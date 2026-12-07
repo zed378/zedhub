@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,84 @@ import (
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
+
+type blockingSignalWriter struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (w *blockingSignalWriter) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.release
+	return len(p), nil
+}
+
+// P1-14: blocked signal delivery must not consume the observation window.
+func TestObservationStartsOnlyAfterSnapshotSignal(t *testing.T) {
+	writer := &blockingSignalWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	started := make(chan uint64, 1)
+	o := &observation{network: "network", node: "node", signal: writer}
+	o.onFirst = func() { started <- o.count }
+	done := make(chan error, 1)
+	go func() {
+		done <- o.HandleNetmap(context.Background(), &controlv1.NetmapEnvelope{
+			NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1,
+			Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
+		})
+	}()
+	<-writer.entered
+	select {
+	case <-started:
+		t.Error("observation started before snapshot signal completed")
+	default:
+	}
+	released := time.Now()
+	close(writer.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case count := <-started:
+		if count != 1 {
+			t.Fatalf("observation started with count %d, want 1", count)
+		}
+	default:
+		if !t.Failed() {
+			t.Fatal("observation did not start after signal delivery")
+		}
+	}
+	if o.first.Before(released) {
+		t.Error("observation timestamp predates signal delivery")
+	}
+}
+
+type failedSignalWriter struct{}
+
+func (failedSignalWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// P1-14/AB-21: a failed signal write is not a successful first observation.
+func TestObservationFailedSignalDoesNotStartWindow(t *testing.T) {
+	started := false
+	o := &observation{network: "network", node: "node", signal: failedSignalWriter{}, onFirst: func() { started = true }}
+	envelope := &controlv1.NetmapEnvelope{
+		NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
+	}
+	err := o.HandleNetmap(context.Background(), envelope)
+	if err == nil || started || !o.first.IsZero() {
+		t.Fatal("failed snapshot signal started observation")
+	}
+	// P1-14: a failed signal arriving after the startup deadline must not turn
+	// a zero first-observation timestamp into an apparently complete window.
+	o = &observation{network: "network", node: "node", signal: failedSignalWriter{}}
+	err = observeStream(context.Background(), time.Second, time.Millisecond, o, func(ctx context.Context) error {
+		<-ctx.Done()
+		return o.HandleNetmap(ctx, envelope)
+	})
+	if err == nil {
+		t.Fatal("failed signal after startup timeout accepted as a complete observation")
+	}
+}
 
 // P1-14: a late healthy snapshot still requires the entire observation window.
 func TestObservationSlowHandshakeGetsFullWindow(t *testing.T) {
@@ -97,11 +176,15 @@ func TestObservationSignalsSnapshotThenUpdates(t *testing.T) {
 	if err := o.HandleNetmap(context.Background(), snap); err != nil {
 		t.Fatal(err)
 	}
-	for seq := uint64(2); seq < 200; seq++ {
+	for seq := uint64(2); seq <= 65; seq++ {
 		delta := &controlv1.NetmapEnvelope{NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: seq, PolicyRevision: seq,
 			Payload: &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{}}}
 		if err := o.HandleNetmap(context.Background(), delta); err != nil {
 			t.Fatal(err)
+		}
+		// P1-14: exactly 64 signals fit; the 65th netmap must still be counted.
+		if seq >= 64 && (strings.Count(sink.String(), "\n") != 64 || o.count != seq) {
+			t.Fatalf("at netmap %d: signals=%d count=%d", seq, strings.Count(sink.String(), "\n"), o.count)
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(sink.String()), "\n")

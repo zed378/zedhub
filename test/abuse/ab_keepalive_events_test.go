@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestAB26_ControlKeepalive_NoStateChangeOrPerMessageLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var output bytes.Buffer
+	var output keepaliveEventBuffer
 	events := bootstrap.NewEventLogger(&output)
 	handler := &keepaliveObservedReceiver{NetmapHandler: receiver, handled: make(chan struct{}), events: events.Apply}
 	client, err := agentctl.NewClient(agentctl.ClientConfig{ControllerURL: "https://" + addr, RootCAs: pki.caPool,
@@ -71,8 +72,8 @@ func TestAB26_ControlKeepalive_NoStateChangeOrPerMessageLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	done := make(chan error, 1)
-	go func() { done <- client.DialAndRunOnce(ctx) }()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = client.DialAndRunOnce(ctx) }()
 	defer func() { cancel(); <-done }()
 	waitHandled := func() {
 		t.Helper()
@@ -87,17 +88,40 @@ func TestAB26_ControlKeepalive_NoStateChangeOrPerMessageLog(t *testing.T) {
 	now.Store(1600)
 	close(release)
 	waitHandled()
-	if receiver.Status() != before || !reflect.DeepEqual(receiver.AuthorizedPeers(), beforePeers) || len(applier.views) != 1 || len(applier.errors) != 0 {
+	after, afterPeers, afterLogs := receiver.Status(), receiver.AuthorizedPeers(), output.String()
+	// AB-21: control teardown can still log after the receipt barrier; join the
+	// client before inspecting the applier, and snapshot logs under their lock.
+	cancel()
+	<-done
+	if after != before || !reflect.DeepEqual(afterPeers, beforePeers) || len(applier.views) != 1 || len(applier.errors) != 0 {
 		t.Fatal("keepalive changed receiver authority or installation")
 	}
 	// The duplicate generates one existing apply event; six keepalives add none.
-	if got := bytes.Count(output.Bytes(), []byte("\n")) - bytes.Count([]byte(beforeLogs), []byte("\n")); got != 1 {
+	if got := bytes.Count([]byte(afterLogs), []byte("\n")) - bytes.Count([]byte(beforeLogs), []byte("\n")); got != 1 {
 		t.Fatalf("events after keepalives and duplicate = %d, want one duplicate event", got)
 	}
 	now.Store(2000)
-	if receiver.CheckLease(ctx) || !receiver.Status().LeaseExpired || len(applier.errors) != 1 {
+	if receiver.CheckLease(context.Background()) || !receiver.Status().LeaseExpired || len(applier.errors) != 1 {
 		t.Fatal("keepalive extended the original lease")
 	}
+}
+
+// AB-21: event delivery and the test's evidence snapshots have different owners.
+type keepaliveEventBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *keepaliveEventBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *keepaliveEventBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
 }
 
 type keepaliveObservedReceiver struct {

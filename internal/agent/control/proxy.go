@@ -391,6 +391,16 @@ func ParseHTTPConnectResponse(r io.Reader) error {
 	return nil
 }
 
+func readProxyFile(r io.Reader, maxBytes int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil || int64(len(data)) > maxBytes {
+		// AB-21: partial or growing credential files must not leave discarded bytes.
+		clear(data)
+		return nil, errors.New("read proxy file")
+	}
+	return data, nil
+}
+
 func readHTTPHeaderBlock(r io.Reader, limit int) ([]byte, error) {
 	buf := make([]byte, 0, 256)
 	var one [1]byte

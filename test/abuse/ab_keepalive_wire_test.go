@@ -124,9 +124,3 @@ func TestAB26_ControlKeepalive_UnknownFieldsFromWire(t *testing.T) {
 		})
 	}
 }
-
-func TestAB26_ControlKeepalive_OptInIdleQueueAndDeadline(t *testing.T) {
-	// P1-16: public transport configuration has no timer or blocked-send seam;
-	// real-time idle waits cannot establish deterministic queue/deadline coverage.
-	t.Skip("not run: requires controller transport timer and blocked-send seams; opt-in compatibility is covered by TestAB10_KeepaliveCompatibilityMatrix")
-}

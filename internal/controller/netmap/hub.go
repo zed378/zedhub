@@ -423,6 +423,14 @@ func (h *Hub) dispatchEvent(ctx context.Context, ev store.OutboxEvent) {
 }
 
 func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberState, ev store.OutboxEvent) error {
+	h.subsMu.Lock()
+	current := h.subs[sub.nodeID]
+	h.subsMu.Unlock()
+	// ADR-051/067: a captured dispatch target cannot act on a replacement
+	// whose fresh snapshot may already cover this event and later commits.
+	if current != nil && current != sub {
+		return status.Error(codes.Canceled, "netmap subscription replaced")
+	}
 	if ev.CommitPos <= sub.highWaterCommitPos {
 		return nil
 	}
@@ -432,9 +440,7 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	if ev.ScopeNodeID != nil && *ev.ScopeNodeID == sub.nodeID &&
 		(ev.ChangeKind == "node.state.disabled" || ev.ChangeKind == "node.state.removed" || ev.ChangeKind == "node.state.expired") {
 		sub.highWaterCommitPos = ev.CommitPos
-		if h.registry != nil {
-			h.registry.RevokeNodeStream(sub.nodeID.String())
-		}
+		h.revokeSubscriber(sub)
 		return status.Error(codes.PermissionDenied, "node membership revoked")
 	}
 
@@ -442,9 +448,7 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	if err != nil {
 		if errors.Is(err, store.ErrInvalidTransition) || errors.Is(err, store.ErrNotFound) {
 			sub.highWaterCommitPos = ev.CommitPos
-			if h.registry != nil {
-				h.registry.RevokeNodeStream(sub.nodeID.String())
-			}
+			h.revokeSubscriber(sub)
 			return status.Error(codes.PermissionDenied, "node membership is not active")
 		}
 		return mapStoreNetmapError(err)
@@ -459,9 +463,7 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 		snapInput.Recipient.ActiveKey.ExpiresAt <= expiryMargin ||
 		snapInput.Recipient.ActiveKey.ExpiresAt-expiryMargin <= nowUnix {
 		sub.highWaterCommitPos = ev.CommitPos
-		if h.registry != nil {
-			h.registry.RevokeNodeStream(sub.nodeID.String())
-		}
+		h.revokeSubscriber(sub)
 		return status.Error(codes.PermissionDenied, "node membership inactive or key expired")
 	}
 
@@ -526,6 +528,19 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	sub.policyRevision = rev
 	sub.lastView = nextSnap
 	return nil
+}
+
+func (h *Hub) revokeSubscriber(sub *subscriberState) {
+	if h.registry == nil {
+		return
+	}
+	h.subsMu.Lock()
+	defer h.subsMu.Unlock()
+	// ADR-067 / AB-13: registration cannot replace this subscriber between
+	// the currency check and cancellation of its transport stream.
+	if h.subs[sub.nodeID] == sub {
+		h.registry.RevokeNodeStream(sub.nodeID.String())
+	}
 }
 
 func (h *Hub) currentEpoch() uint64 {

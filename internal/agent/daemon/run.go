@@ -27,15 +27,22 @@ func Run(ctx context.Context, cfg agentruntime.Config, socket Socket) (result er
 		return ErrSocket
 	}
 	attempted := false
+	joined := make(chan struct{})
 	defer func() {
-		if attempted && socket.Close() != nil {
-			result = errors.Join(result, ErrSocket)
+		select {
+		case <-joined:
+			if attempted && socket.Close() != nil {
+				result = errors.Join(result, ErrSocket)
+			}
+		default:
+			// ADR-098/111, AB-05: retain socket ownership when the runtime's
+			// join budget expires; a child may still be using the socket.
 		}
 	}()
 	if cfg.Control == nil {
 		return agentruntime.ErrInvalidConfig
 	}
-	cfg.Control = socketSession{socket: socket, control: cfg.Control, attempted: &attempted}
+	cfg.Control = socketSession{socket: socket, control: cfg.Control, attempted: &attempted, joined: joined}
 	r, err := agentruntime.New(cfg)
 	if err != nil {
 		return agentruntime.ErrInvalidConfig
@@ -47,9 +54,11 @@ type socketSession struct {
 	socket    Socket
 	control   agentruntime.ControlSession
 	attempted *bool
+	joined    chan struct{}
 }
 
 func (s socketSession) Run(ctx context.Context) error {
+	defer close(s.joined)
 	*s.attempted = true
 	if err := s.socket.Listen(); err != nil {
 		return ErrSocket

@@ -2,10 +2,61 @@ package wg
 
 import (
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
+
+// AB-04/21: accepting the exact diagnostic ceiling must not also accept its
+// first extra byte, even when both responses are otherwise well formed.
+func TestAB04_AB21_HandshakeUAPIByteBoundary(t *testing.T) {
+	for _, size := range []int{64 << 10, (64 << 10) + 1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			const prefix, suffix = "private_key=", "\nerrno=0\n\n"
+			raw := []byte(prefix + strings.Repeat("x", size-len(prefix)-len(suffix)) + suffix)
+			got, err := parseHandshakeUAPI(raw)
+			if size == 64<<10 {
+				if err != nil || len(got) != 0 {
+					t.Fatalf("exact byte limit rejected: %v", err)
+				}
+			} else if err == nil || got != nil {
+				t.Fatal("one byte over diagnostic limit accepted")
+			}
+		})
+	}
+}
+
+// ADR-046/AB-04: distinguish a peer-count refusal from duplicate-key or byte
+// refusals by supplying unique peers well below the diagnostic byte ceiling.
+func TestAB04_HandshakeUAPIPeerBoundary(t *testing.T) {
+	for _, count := range []int{49, 50} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			var input strings.Builder
+			for n := 1; n <= count; n++ {
+				var key [KeySize]byte
+				key[0] = byte(n)
+				fmt.Fprintf(&input, "public_key=%x\nlast_handshake_time_sec=%d\n", key, n)
+			}
+			input.WriteString("errno=0\n\n")
+			got, err := parseHandshakeUAPI([]byte(input.String()))
+			if count == 49 {
+				if err != nil || len(got) != 49 {
+					t.Fatalf("exact peer limit: count=%d err=%v", len(got), err)
+				}
+				for n := 1; n <= count; n++ {
+					var key [KeySize]byte
+					key[0] = byte(n)
+					if !got[key].Equal(time.Unix(int64(n), 0)) {
+						t.Fatal("handshake missing or assigned to the wrong peer")
+					}
+				}
+			} else if err == nil || got != nil {
+				t.Fatal("fiftieth peer accepted")
+			}
+		})
+	}
+}
 
 func TestAB21_HandshakeUAPI(t *testing.T) {
 	var key [KeySize]byte

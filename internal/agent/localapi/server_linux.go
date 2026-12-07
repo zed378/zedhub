@@ -321,6 +321,7 @@ func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
 			resp = ErrorResponse("UNIMPLEMENTED", "operation is not implemented")
 		}
 		if b, e := EncodeResponse(resp); e == nil {
+			_ = conn.SetWriteDeadline(time.Now().Add(s.cfg.ReadDeadline))
 			_ = WriteFrame(conn, b, MaxResponseBytes)
 		}
 		return

@@ -54,10 +54,6 @@ func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelop
 		if e.GetSnapshot() == nil {
 			return errProbe
 		}
-		o.first = time.Now()
-		if o.onFirst != nil {
-			o.onFirst()
-		}
 	} else if e.GetHistoryEpoch() != o.epoch || e.GetSeq() <= o.seq || e.GetPolicyRevision() < o.revision {
 		return errProbe
 	}
@@ -70,6 +66,14 @@ func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelop
 		}
 		if _, err := io.WriteString(o.signal, word); err != nil {
 			return errProbe
+		}
+	}
+	// P1-14: the complete observation window starts only once the snapshot is
+	// counted and its receipt signal has been delivered successfully.
+	if o.count == 1 {
+		o.first = time.Now()
+		if o.onFirst != nil {
+			o.onFirst()
 		}
 	}
 	return nil
@@ -159,7 +163,7 @@ func observeStream(ctx context.Context, duration, startupTimeout time.Duration, 
 	defer timer.Stop()
 	o.onFirst = func() { timer.Reset(duration) }
 	err := connect(bounded)
-	if ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.count == 0 || time.Since(o.first) < duration {
+	if ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.count == 0 || o.first.IsZero() || time.Since(o.first) < duration {
 		return errProbe
 	}
 	return nil

@@ -29,7 +29,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pki := newSyntheticPKI(t, "controller.test")
-			flow := &compatKeepaliveFlow{release: make(chan struct{}), subscribed: make(chan bool, 1)}
+			flow := &compatKeepaliveFlow{release: make(chan struct{}), subscribed: make(chan bool, 1), observed: make(chan struct{}, 1)}
 			var addr string
 			if legacy {
 				addr = startCompatLegacyServer(t, pki, flow)
@@ -39,7 +39,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 					ChallengeHandler: newMockChallengeHandler(""), NetmapStreamer: flow,
 				})
 				_, upstream := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test")
-				addr = startCompatServiceServer(t, pki, &compatObservedController{upstream: upstream, received: &flow.keepalives})
+				addr = startCompatServiceServer(t, pki, &compatObservedController{upstream: upstream, received: &flow.keepalives, observed: flow.observed})
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), controlproto.KeepaliveInterval+15*time.Second)
 			defer cancel()
@@ -71,12 +71,20 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 				t.Fatal("subscription deadline")
 			}
 			compatReceiveEnvelope(t, ctx, handler.ch, 1)
-			timer := time.NewTimer(controlproto.KeepaliveInterval + time.Second)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				t.Fatal("idle interval deadline")
+			if legacy {
+				timer := time.NewTimer(controlproto.KeepaliveInterval)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					t.Fatal("idle interval deadline")
+				}
+			} else {
+				select {
+				case <-flow.observed:
+				case <-ctx.Done():
+					t.Fatal("keepalive observation deadline")
+				}
 			}
 			if got := flow.keepalives.Load(); (!legacy && got == 0) || (legacy && got != 0) {
 				t.Fatalf("idle keepalive frames = %d, legacy=%v", got, legacy)
@@ -116,27 +124,25 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			compatCheckEnvelope(t, first.GetNetmap(), 1)
-			timer := time.NewTimer(controlproto.KeepaliveInterval + time.Second)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-			case <-ctx.Done():
-				t.Fatal("idle interval deadline")
+			if accepts {
+				idle, err := stream.Recv()
+				if err != nil || idle.GetKeepalive() == nil {
+					t.Fatalf("opted-in idle keepalive = %v, %v", idle, err)
+				}
+			} else {
+				timer := time.NewTimer(controlproto.KeepaliveInterval)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					t.Fatal("idle interval deadline")
+				}
 			}
 			close(flow.release)
 			// A wrongly queued keepalive precedes this delta and fails this assertion.
 			second, err := stream.Recv()
 			if err != nil {
 				t.Fatal(err)
-			}
-			if accepts {
-				if second.GetKeepalive() == nil {
-					t.Fatal("opted-in idle stream received no keepalive")
-				}
-				second, err = stream.Recv()
-				if err != nil {
-					t.Fatal(err)
-				}
 			}
 			if second.GetKeepalive() != nil {
 				t.Fatal("old-style agent received keepalive")
@@ -189,6 +195,27 @@ type compatKeepaliveFlow struct {
 	release    chan struct{}
 	subscribed chan bool
 	keepalives atomic.Int64
+	observed   chan struct{}
+}
+
+// AB-26: test fixture backpressure must stop with its stream, not stall teardown.
+func TestAB26_KeepaliveFixtureSubscriptionCancellation(t *testing.T) {
+	flow := &compatKeepaliveFlow{subscribed: make(chan bool, 1)}
+	flow.subscribed <- false
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- flow.StreamNetmap(ctx, &transport.AuthenticatedSession{}, nil, nil)
+	}()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("cancelled subscription = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("subscription notification ignored cancellation")
+	}
 }
 
 // Use the production receiver's subscription builder while recording delivery
@@ -203,8 +230,23 @@ func (n *compatAgentNetmap) BuildSubscribeRequest(ctx context.Context, version c
 }
 
 func (f *compatKeepaliveFlow) StreamNetmap(ctx context.Context, session *transport.AuthenticatedSession, req *controlv1.SubscribeNetmapRequest, sender *transport.SubscriberSender) error {
-	f.subscribed <- req.GetAcceptsKeepalive()
+	if err := f.notifySubscription(ctx, req.GetAcceptsKeepalive()); err != nil {
+		return err
+	}
 	return f.send(ctx, session.NetworkID, session.NodeID, sender.Send)
+}
+
+// AB-26: a full receipt channel must not keep a cancelled test stream alive.
+func (f *compatKeepaliveFlow) notifySubscription(ctx context.Context, accepts bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case f.subscribed <- accepts:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (f *compatKeepaliveFlow) send(ctx context.Context, network, node string, send func(*controlv1.NetmapEnvelope) error) error {
@@ -282,7 +324,9 @@ func (s *compatLegacyServer) Connect(stream grpc.BidiStreamingServer[controlv1.A
 	if err != nil {
 		return err
 	}
-	s.flow.subscribed <- req.GetNetmapRequest().GetAcceptsKeepalive()
+	if err := s.flow.notifySubscription(stream.Context(), req.GetNetmapRequest().GetAcceptsKeepalive()); err != nil {
+		return err
+	}
 	if s.script != nil {
 		return s.script(stream)
 	}
@@ -320,6 +364,7 @@ type compatObservedController struct {
 	controlv1.UnimplementedControlServiceServer
 	upstream controlv1.ControlServiceClient
 	received *atomic.Int64
+	observed chan<- struct{}
 }
 
 func (s *compatObservedController) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
@@ -352,11 +397,18 @@ func (s *compatObservedController) Connect(stream grpc.BidiStreamingServer[contr
 		if err != nil {
 			return err
 		}
+		if msg.GetKeepalive() != nil {
+			s.received.Add(1)
+		}
 		if err := stream.Send(msg); err != nil {
 			return err
 		}
-		if msg.GetKeepalive() != nil {
-			s.received.Add(1)
+		if msg.GetKeepalive() != nil && s.observed != nil {
+			select {
+			case s.observed <- struct{}{}:
+			case <-stream.Context().Done():
+				return stream.Context().Err()
+			}
 		}
 	}
 }

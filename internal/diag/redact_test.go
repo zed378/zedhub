@@ -159,6 +159,36 @@ func TestAB21ScannerSizeLimit(t *testing.T) {
 	}
 }
 
+func TestAB21RedactSizeLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "at limit",
+			input: strings.Repeat("x", maxDiagnosticBytes),
+			want:  strings.Repeat("x", maxDiagnosticBytes),
+		},
+		{
+			name:  "over limit",
+			input: strings.Repeat("x", maxDiagnosticBytes+1),
+			want:  Redacted,
+		},
+		{
+			name:  "private key spans limit",
+			input: "-----BEGIN " + "PRIVATE KEY-----\n" + strings.Repeat("x", maxDiagnosticBytes) + "\n-----END " + "PRIVATE KEY-----",
+			want:  Redacted,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Redact(tc.input); got != tc.want {
+				t.Fatalf("redaction output length = %d, want %d", len(got), len(tc.want))
+			}
+		})
+	}
+}
+
 type diagnosticFailingReader struct{}
 
 func (diagnosticFailingReader) Read([]byte) (int, error) {

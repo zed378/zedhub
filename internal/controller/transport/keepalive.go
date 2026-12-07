@@ -42,6 +42,10 @@ func (t *sendIdleTracker) IdleFor(now time.Time) time.Duration {
 }
 
 func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTracker, interval time.Duration) {
+	// ADR-139/AB-26: a nonpositive interval cannot create a busy timer loop.
+	if interval <= 0 {
+		return
+	}
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	for {
@@ -49,15 +53,26 @@ func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTra
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			now := idle.now()
-			if elapsed := idle.IdleFor(now); elapsed < interval {
-				// ADR-139: netmap activity restarts the idle deadline, not a
-				// full polling interval after this timer tick.
-				timer.Reset(interval - elapsed)
-				continue
+			for {
+				now := idle.now()
+				if elapsed := idle.IdleFor(now); elapsed < interval {
+					// ADR-139: netmap activity restarts the idle deadline, not a
+					// full polling interval after this timer tick.
+					timer.Reset(interval - elapsed)
+					break
+				}
+				if maybeQueueKeepalive(queue, idle, now, interval) {
+					timer.Reset(interval)
+					break
+				}
+				// ADR-139: a queued netmap owns queue capacity. Wait for queue
+				// activity rather than polling at another full keepalive interval.
+				select {
+				case <-ctx.Done():
+					return
+				case <-queue.changed:
+				}
 			}
-			maybeQueueKeepalive(queue, idle, now, interval)
-			timer.Reset(interval)
 		}
 	}
 }

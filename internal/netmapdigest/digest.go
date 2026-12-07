@@ -239,6 +239,17 @@ func appendSortedPeers(dst []byte, peers []*controlv1.PeerView, includeEndpoints
 		if len(p.GetEndpoints()) > controlproto.MaxEndpointsPerPeer {
 			return nil, fmt.Errorf("%w: peer endpoints exceed bound", ErrInvalidInput)
 		}
+		// ADR-090 / AB-04: bound field bytes before sorting or encoding them.
+		for _, cidr := range p.GetAllowedIps() {
+			if len(cidr) > controlproto.MaxCIDRStringBytes {
+				return nil, fmt.Errorf("%w: peer allowed_ip exceeds bound", ErrInvalidInput)
+			}
+		}
+		for _, endpoint := range p.GetEndpoints() {
+			if len(endpoint) > controlproto.MaxEndpointStringBytes {
+				return nil, fmt.Errorf("%w: peer endpoint exceeds bound", ErrInvalidInput)
+			}
+		}
 	}
 	slices.SortFunc(sorted, func(a, b *controlv1.PeerView) int {
 		return strings.Compare(a.GetNodeId(), b.GetNodeId())
@@ -290,6 +301,12 @@ func appendSortedGrants(dst []byte, grants []*controlv1.InboundEchoGrant) ([]byt
 		}
 		if len(g.GetSourceIps()) > controlproto.MaxSourceIPsPerGrant {
 			return nil, fmt.Errorf("%w: grant source_ips exceed bound", ErrInvalidInput)
+		}
+		// ADR-090 / AB-04: grant strings have the same bounded CIDR encoding.
+		for _, cidr := range g.GetSourceIps() {
+			if len(cidr) > controlproto.MaxCIDRStringBytes {
+				return nil, fmt.Errorf("%w: grant source_ip exceeds bound", ErrInvalidInput)
+			}
 		}
 	}
 	slices.SortFunc(sorted, func(a, b *controlv1.InboundEchoGrant) int {

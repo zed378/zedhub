@@ -130,9 +130,39 @@ type Receiver struct {
 	leaseExpired        bool
 	peersAvailable      bool
 	peerDeadline        time.Time
+	expiredView         *viewReplayFence
 
 	statusMu sync.RWMutex
 	status   StatusSnapshot
+}
+
+// ADR-030/051: expiration releases view data, but not the replay fences that
+// prevent older histories or changed policy at the same revision (AB-10/13).
+type viewReplayFence struct {
+	epoch, seq, revision  uint64
+	envDigest, authDigest [32]byte
+}
+
+func (r *Receiver) replayFenceLocked() *viewReplayFence {
+	if !r.hasInstalled {
+		return r.expiredView
+	}
+	return &viewReplayFence{r.installedEpoch, r.installedSeq, r.installedRevision, r.installedEnvDigest, r.installedAuthDigest}
+}
+
+func (r *Receiver) clearInstalledLocked() {
+	r.hasInstalled, r.peersAvailable = false, false
+	r.installedView, r.sourceSnapshot = nil, nil
+	r.installedEpoch, r.installedSeq, r.installedRevision = 0, 0, 0
+	r.installedEnvDigest, r.installedAuthDigest = [32]byte{}, [32]byte{}
+	r.leaseIssuedUnixS, r.leaseExpiresUnixS = 0, 0
+	r.monoDeadline, r.peerDeadline = time.Time{}, time.Time{}
+}
+
+func (r *Receiver) expireInstalledLocked() {
+	r.expiredView = r.replayFenceLocked()
+	r.clearInstalledLocked()
+	r.leaseExpired = true
 }
 
 var _ control.NetmapHandler = (*Receiver)(nil)
@@ -265,12 +295,8 @@ func (r *Receiver) DetachContext(ctx context.Context) error {
 		return err
 	}
 	defer r.applyMu.Unlock()
-	r.hasInstalled, r.peersAvailable = false, false
-	r.installedView, r.sourceSnapshot = nil, nil
-	r.installedEpoch, r.installedSeq, r.installedRevision = 0, 0, 0
-	r.installedEnvDigest, r.installedAuthDigest = [32]byte{}, [32]byte{}
-	r.leaseIssuedUnixS, r.leaseExpiresUnixS = 0, 0
-	r.monoDeadline, r.peerDeadline = time.Time{}, time.Time{}
+	r.clearInstalledLocked()
+	r.expiredView = nil
 	r.leaseExpired = false
 	r.updateStatusLocked()
 	return nil
@@ -338,10 +364,10 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 	}
 
 	// ADR-030 duplicates remain no-ops only while the ADR-045 lease is valid (AB-13).
-	if r.hasInstalled && env.GetHistoryEpoch() == r.installedEpoch && env.GetSeq() == r.installedSeq {
-		if envDigest == r.installedEnvDigest {
+	if fence := r.replayFenceLocked(); fence != nil && env.GetHistoryEpoch() == fence.epoch && env.GetSeq() == fence.seq {
+		if envDigest == fence.envDigest {
 			if r.leaseExpired || !r.monoNow().Before(r.monoDeadline) {
-				r.leaseExpired = true
+				r.expireInstalledLocked()
 				r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 				r.updateStatusLocked()
 				return ErrLeaseExpired
@@ -372,7 +398,8 @@ func (r *Receiver) handleSnapshotLocked(
 	// A fresh snapshot may reset sequencing only when the controller starts a
 	// new history epoch; within one epoch, accepting an older sequence rolls the
 	// installed view back (ADR-030, AB-10).
-	if r.hasInstalled && env.GetHistoryEpoch() == r.installedEpoch && env.GetSeq() < r.installedSeq {
+	fence := r.replayFenceLocked()
+	if fence != nil && env.GetHistoryEpoch() == fence.epoch && env.GetSeq() < fence.seq {
 		return fmt.Errorf("%w: snapshot sequence regressed", ErrSequenceDivergence)
 	}
 	if !bytes.Equal(snap.GetSelf().GetNodePublicKey(), r.selfNodePubKey[:]) {
@@ -383,7 +410,7 @@ func (r *Receiver) handleSnapshotLocked(
 		return ErrPolicyRevisionConflict
 	}
 	// A higher revision never makes an older history epoch current (ADR-030, AB-10).
-	if r.hasInstalled && env.GetHistoryEpoch() < r.installedEpoch {
+	if fence != nil && env.GetHistoryEpoch() < fence.epoch {
 		return fmt.Errorf("%w: snapshot history_epoch regressed", ErrSequenceDivergence)
 	}
 
@@ -391,7 +418,7 @@ func (r *Receiver) handleSnapshotLocked(
 	if err != nil {
 		return err
 	}
-	if r.hasInstalled && env.GetPolicyRevision() == r.installedRevision && authDigest != r.installedAuthDigest {
+	if fence != nil && env.GetPolicyRevision() == fence.revision && authDigest != fence.authDigest {
 		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
 		return ErrPolicyRevisionConflict
 	}
@@ -449,6 +476,7 @@ func (r *Receiver) handleSnapshotLocked(
 	r.leaseExpiresUnixS = env.GetLeaseExpiresUnixS()
 	r.monoDeadline = monoDeadline
 	r.leaseExpired = false
+	r.expiredView = nil
 	r.updatePeerDeadlineLocked(monoNow, wallNow, true)
 	_ = expectedNodeID
 	r.updateStatusLocked()
@@ -481,7 +509,7 @@ func (r *Receiver) handleDeltaLocked(
 
 	monoNow := r.monoNow()
 	if r.leaseExpired || !monoNow.Before(r.monoDeadline) {
-		r.leaseExpired = true
+		r.expireInstalledLocked()
 		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 		r.updateStatusLocked()
 		return ErrLeaseExpired
@@ -505,7 +533,7 @@ func (r *Receiver) handleDeltaLocked(
 	wallNow := r.wallNow().UTC().Unix()
 	keyRem := remainingKeyLease(candidate.GetSelf().GetNodeKeyExpiresUnixS(), wallNow)
 	if keyRem <= 0 {
-		r.leaseExpired = true
+		r.expireInstalledLocked()
 		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 		r.updateStatusLocked()
 		return ErrLeaseExpired
@@ -561,7 +589,7 @@ func (r *Receiver) CheckLease(ctx context.Context) bool {
 	if r.monoNow().Before(r.monoDeadline) {
 		return true
 	}
-	r.leaseExpired = true
+	r.expireInstalledLocked()
 	r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 	r.updateStatusLocked()
 	if r.onLeaseExpired != nil {

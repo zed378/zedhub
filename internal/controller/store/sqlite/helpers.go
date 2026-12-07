@@ -140,6 +140,11 @@ func encodeTimeIDCursor(ts int64, id store.ID) string {
 }
 
 func decodeTimeIDCursor(cursor string) (int64, store.ID, error) {
+	// P1-01/ADR-062: an issued cursor contains at most 20 signed decimal
+	// timestamp bytes, a colon and a canonical UUID; bound allocation first.
+	if len(cursor) > base64.RawURLEncoding.EncodedLen(20+1+store.CanonicalIDLength) {
+		return 0, store.ID{}, fmt.Errorf("%w: invalid pagination cursor", store.ErrInvalidInput)
+	}
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
 		return 0, store.ID{}, fmt.Errorf("%w: invalid pagination cursor", store.ErrInvalidInput)

@@ -26,6 +26,11 @@ var (
 // diagnostic is displayed. Callers must still avoid serializing secret-bearing
 // structures because no general string filter can recognize every secret form.
 func Redact(diagnostic string) string {
+	// AB-21: bound regex work by the scan budget; discard oversized input as a
+	// whole so truncation cannot expose part of a credential or private-key block.
+	if len(diagnostic) > maxDiagnosticBytes {
+		return Redacted
+	}
 	redacted := privateKeyBlock.ReplaceAllString(diagnostic, Redacted)
 	// AB-21: scrub the full bearer value before an assignment can consume its prefix.
 	redacted = bearerCredential.ReplaceAllString(redacted, "${1}"+Redacted)

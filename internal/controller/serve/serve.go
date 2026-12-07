@@ -232,7 +232,7 @@ func runLifecycle(ctx context.Context, srv controllerServer, publisher controlle
 	if serverErr != nil {
 		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
 	}
-	if publisherErr != nil && !errors.Is(publisherErr, runCtx.Err()) {
+	if publisherErr != nil && !errors.Is(publisherErr, ctx.Err()) {
 		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
 	}
 	return errors.Join(append(failures, shutdownErr)...)

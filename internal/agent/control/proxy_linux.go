@@ -5,7 +5,6 @@ package control
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,11 +90,7 @@ func readVerifiedFile(path string, expectedUID uint32, maxBytes int64, exact0600
 		return nil, errors.New("proxy file size out of bounds")
 	}
 
-	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
-	if err != nil || int64(len(data)) > maxBytes {
-		return nil, errors.New("read proxy file")
-	}
-	return data, nil
+	return readProxyFile(file, maxBytes)
 }
 
 func openVerifiedParentDir(dir string, expectedUID uint32) (int, error) {

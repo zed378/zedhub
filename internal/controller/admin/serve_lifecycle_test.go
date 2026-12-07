@@ -37,16 +37,54 @@ func (s *lifecycleServer) Shutdown(ctx context.Context) error {
 
 type lifecyclePublisher struct {
 	fail   bool
+	result error
 	joined chan struct{}
 }
 
 func (p *lifecyclePublisher) Run(ctx context.Context) error {
 	defer close(p.joined)
+	if p.result != nil {
+		return p.result
+	}
 	if p.fail {
 		return errors.New("synthetic-secret-publisher")
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+func TestAB10_AB21_ControllerReportsPublisherCancellationBeforeShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result error
+	}{
+		{name: "canceled", result: context.Canceled},
+		{name: "joined failure", result: errors.Join(context.Canceled, errors.New("synthetic-secret-publisher"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			srv := &lifecycleServer{joined: make(chan struct{})}
+			pub := &lifecyclePublisher{result: tc.result, joined: make(chan struct{})}
+			err := runController(ctx, srv, pub, nil)
+			if !errors.Is(err, store.ErrStorage) || !strings.Contains(err.Error(), "publisher") {
+				t.Fatalf("missing classified publisher failure: %v", err)
+			}
+			if strings.Contains(err.Error(), "synthetic-secret") {
+				t.Fatal("raw dependency error escaped")
+			}
+			if !srv.shutdown {
+				t.Fatal("server was not shut down")
+			}
+			for _, done := range []chan struct{}{srv.joined, pub.joined} {
+				select {
+				case <-done:
+				default:
+					t.Fatal("worker was not joined")
+				}
+			}
+		})
+	}
 }
 
 func TestAB10_AB21_ControllerServeLifetime(t *testing.T) {

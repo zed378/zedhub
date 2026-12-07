@@ -490,9 +490,11 @@ func (c *Client) performHelloAndAuth(
 
 	select {
 	case <-hsCtx.Done():
-		_ = stream.CloseSend()
+		// ADR-046/067: cancellation releases a blocked Send; join its owner
+		// before CloseSend, which gRPC forbids concurrently with Send (AB-05).
 		cancelStream()
 		<-done
+		_ = stream.CloseSend()
 		return controlproto.ProtocolVersion{}, hsCtx.Err()
 	case res := <-done:
 		return res.ver, res.err

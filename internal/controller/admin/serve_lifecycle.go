@@ -38,6 +38,9 @@ func runController(ctx context.Context, srv controllerServer, publisher controll
 	case publisherErr = <-publisherDone:
 		publisherDone = nil
 	}
+	// P1-06/P1-08: an early publisher exit is expected only if the parent
+	// stopped it; our later teardown must not hide an independent failure.
+	publisherStopErr := ctx.Err()
 	cancel()
 	shutdownErr := shutdownController(srv)
 	if serverDone != nil {
@@ -45,6 +48,7 @@ func runController(ctx context.Context, srv controllerServer, publisher controll
 	}
 	if publisherDone != nil {
 		publisherErr = <-publisherDone
+		publisherStopErr = runCtx.Err()
 	}
 
 	// AB-21: dependency errors can contain credentials or raw netmap data.
@@ -53,7 +57,7 @@ func runController(ctx context.Context, srv controllerServer, publisher controll
 	if serverErr != nil {
 		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
 	}
-	if publisherErr != nil && !errors.Is(publisherErr, runCtx.Err()) {
+	if publisherErr != nil && !errors.Is(publisherErr, publisherStopErr) {
 		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
 	}
 	return errors.Join(append(failures, shutdownErr)...)

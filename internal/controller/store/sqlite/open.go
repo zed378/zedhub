@@ -299,11 +299,19 @@ func (s *Store) Close() error {
 func (s *Store) withWriteTx(ctx context.Context, op string, fn func(tx *sql.Tx) error) error {
 	// P1-01: a queued request must be cancellable without waiting for another
 	// transaction's disk I/O; retain ADR-069's single-writer serialization.
+	if err := ctx.Err(); err != nil {
+		return mapSQLiteError(op, err)
+	}
 	select {
 	case s.writeGate <- struct{}{}:
 		defer func() { <-s.writeGate }()
 	case <-ctx.Done():
 		return mapSQLiteError(op, ctx.Err())
+	}
+	// P1-01/AB-21: select may acquire a ready gate after cancellation; do not
+	// begin database work or mask cancellation with a pool shutdown error.
+	if err := ctx.Err(); err != nil {
+		return mapSQLiteError(op, err)
 	}
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: false})

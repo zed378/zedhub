@@ -165,6 +165,23 @@ func (r *StreamRegistry) RevokeNodeStream(nodeID string) bool {
 	return ok
 }
 
+// RevokeStream cancels only the named stream, so stale subscriber work cannot
+// revoke a replacement stream for the same node (ADR-048, ADR-067, AB-13).
+func (r *StreamRegistry) RevokeStream(nodeID string, streamID uint64) bool {
+	r.mu.Lock()
+	entry, ok := r.byNode[nodeID]
+	if ok && entry.streamID == streamID {
+		delete(r.byNode, nodeID)
+	} else {
+		ok = false
+	}
+	r.mu.Unlock()
+	if ok && entry.cancel != nil {
+		entry.cancel()
+	}
+	return ok
+}
+
 // RevokeAll cancels all bound node streams (used during shutdown).
 func (r *StreamRegistry) RevokeAll() {
 	r.mu.Lock()
@@ -194,6 +211,7 @@ type subscriberQueue struct {
 	entries     []queuedEnvelope
 	queuedBytes int
 	closed      bool
+	changed     chan struct{}
 }
 
 func (q *subscriberQueue) enqueueMessage(msg *controlv1.ControllerMessage, overflowCloses bool) (bool, error) {
@@ -226,6 +244,7 @@ func (q *subscriberQueue) enqueueMessage(msg *controlv1.ControllerMessage, overf
 	q.entries = append(q.entries, queuedEnvelope{msg: msg, wireSize: wireSize})
 	q.queuedBytes += wireSize
 	q.cond.Signal()
+	q.notifyChangedLocked()
 	return true, nil
 }
 
@@ -233,6 +252,7 @@ func newSubscriberQueue(maxEntries, maxBytes int) *subscriberQueue {
 	q := &subscriberQueue{
 		maxEntries: maxEntries,
 		maxBytes:   maxBytes,
+		changed:    make(chan struct{}, 1),
 	}
 	q.cond = sync.NewCond(&q.mu)
 	return q
@@ -266,6 +286,14 @@ func (q *subscriberQueue) EnqueueKeepalive() (bool, error) {
 func (q *subscriberQueue) Dequeue(ctx context.Context) (*controlv1.ControllerMessage, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	// ADR-046/AB-05: cancellation must release an idle writer even when no
+	// producer will enqueue another message or close the queue.
+	stop := context.AfterFunc(ctx, func() {
+		q.mu.Lock()
+		q.cond.Broadcast()
+		q.mu.Unlock()
+	})
+	defer stop()
 	for len(q.entries) == 0 && !q.closed && ctx.Err() == nil {
 		q.cond.Wait()
 	}
@@ -279,6 +307,7 @@ func (q *subscriberQueue) Dequeue(ctx context.Context) (*controlv1.ControllerMes
 		q.entries = nil
 	}
 	q.queuedBytes -= item.wireSize
+	q.notifyChangedLocked()
 	return item.msg, true
 }
 
@@ -288,7 +317,15 @@ func (q *subscriberQueue) Close() {
 	q.queuedBytes = 0
 	q.closed = true
 	q.cond.Broadcast()
+	q.notifyChangedLocked()
 	q.mu.Unlock()
+}
+
+func (q *subscriberQueue) notifyChangedLocked() {
+	select {
+	case q.changed <- struct{}{}:
+	default:
+	}
 }
 
 // SubscriberSender exposes bounded outbound netmap queueing to P1-08 (ADR-046).

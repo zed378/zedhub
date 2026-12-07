@@ -23,7 +23,13 @@ func ReadTLSFile(path string) ([]byte, error) {
 		return nil, store.ErrInvalidInput
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxTLSFileBytes+1))
+	return finishTLSRead(b, err)
+}
+
+func finishTLSRead(b []byte, err error) ([]byte, error) {
 	if err != nil || len(b) > maxTLSFileBytes {
+		// AB-21: a rejected input may contain a private TLS key.
+		clear(b)
 		return nil, store.ErrInvalidInput
 	}
 	return b, nil

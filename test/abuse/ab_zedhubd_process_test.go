@@ -79,9 +79,6 @@ func TestAB20_AB21_ZedhubdProcess(t *testing.T) {
 	childOut := &zedhubdProcessOutput{}
 	cmd.Stdout, cmd.Stderr = childOut, childOut
 	err = cmd.Run()
-	if err == nil && childOut.total <= 64<<10 && strings.Contains(childOut.buf.String(), "--- SKIP:") && strings.Contains(childOut.buf.String(), "R28 bootstrap stub") {
-		t.Skip("R28 bootstrap stub: unprivileged process contract awaits U157/U160")
-	}
 	if err != nil || !strings.Contains(childOut.buf.String(), "--- PASS: TestZedhubdUnprivilegedProcess") || childOut.total > 64<<10 {
 		t.Fatalf("unprivileged process suite failed: %v (output withheld)", err)
 	}
@@ -191,7 +188,6 @@ func zedhubdProcessLifetime(t *testing.T, binary string) {
 				joined = true
 				deadline.Stop()
 				tick.Stop()
-				zedhubdProcessSkipStub(t, stdout.buf.String()+stderr.buf.String(), cmd.ProcessState.ExitCode())
 				t.Fatalf("daemon exited before listening: %v (output withheld)", err)
 			case <-deadline.C:
 				tick.Stop()
@@ -301,16 +297,8 @@ func zedhubdProcessRun(t *testing.T, binary string, args ...string) (string, str
 	return stdout.buf.String(), stderr.buf.String(), cmd.ProcessState.ExitCode()
 }
 
-func zedhubdProcessSkipStub(t *testing.T, output string, code int) {
-	t.Helper()
-	if code == 1 && strings.TrimSpace(output) == "zedhubd: daemon startup unavailable: identity configuration and node-key handoff are incomplete" {
-		t.Skip("R28 bootstrap stub: process contract awaits U157/U160")
-	}
-}
-
 func zedhubdProcessCheckFailure(t *testing.T, stdout, stderr string, code, want int) {
 	t.Helper()
-	zedhubdProcessSkipStub(t, stdout+stderr, code)
 	zedhubdProcessCheckOutput(t, stdout, stderr)
 	if code != want || stdout != "" || strings.TrimSpace(stderr) == "" {
 		t.Fatalf("exit/stdout/stderr contract violated: code=%d want=%d stdoutBytes=%d stderrBytes=%d", code, want, len(stdout), len(stderr))

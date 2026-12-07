@@ -49,6 +49,46 @@ func TestAB10_NetlinkCanceledDump(t *testing.T) {
 	}
 }
 
+// P1-09 / AB-03 / AB-10: incomplete kernel dumps cannot authorize device state.
+func TestAB10_NetlinkDumpRejectsFailedDone(t *testing.T) {
+	negativeErrno := -int32(unix.EINTR)
+	errPayload := make([]byte, 4)
+	binary.NativeEndian.PutUint32(errPayload, uint32(negativeErrno))
+	for _, tc := range []struct {
+		name    string
+		flags   uint16
+		payload []byte
+	}{
+		{name: "interrupted", flags: unix.NLM_F_DUMP_INTR},
+		{name: "negative-errno", payload: errPayload},
+		{name: "truncated-errno", payload: []byte{0}},
+		{name: "positive-errno", payload: []byte{1, 1, 1, 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			partial := buildNetlinkMsg(unix.RTM_NEWLINK, unix.NLM_F_MULTI, 7, nil)
+			packet := append(partial, buildNetlinkMsg(unix.NLMSG_DONE, tc.flags, 7, tc.payload)...)
+			if msgs, done, err := parseNetlinkPackets(packet, 7); err == nil || done || msgs != nil {
+				t.Errorf("failed DONE accepted: messages=%d done=%t err=%v", len(msgs), done, err)
+			}
+			msgs, err := readNetlinkDump(context.Background(), 7, true, func(buf []byte) (int, error) {
+				return copy(buf, packet), nil
+			})
+			if err == nil || msgs != nil {
+				t.Errorf("failed dump returned partial state: messages=%d err=%v", len(msgs), err)
+			}
+		})
+	}
+}
+
+func TestNetlinkDoneAllowsZeroStatus(t *testing.T) {
+	for _, payload := range [][]byte{nil, make([]byte, 4)} {
+		packet := buildNetlinkMsg(unix.NLMSG_DONE, 0, 7, payload)
+		if _, done, err := parseNetlinkPackets(packet, 7); err != nil || !done {
+			t.Fatalf("successful DONE rejected: done=%t err=%v", done, err)
+		}
+	}
+}
+
 func TestAB04_NetlinkParserOversize(t *testing.T) {
 	if _, _, err := parseNetlinkPackets(make([]byte, (256<<10)+1), 7); err == nil {
 		t.Fatal("oversized packet accepted")

@@ -452,8 +452,12 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 
 	now := h.now().UTC()
 	nowUnix := now.Unix()
+	// ADR-045 / AB-13: subtract the margin from a positive expiry so an
+	// extreme wall clock cannot wrap the cutoff and preserve expired authority.
+	expiryMargin := int64(DefaultKeyExpiryMargin / time.Second)
 	if snapInput.Recipient.Node.State != store.NodeStateActive ||
-		snapInput.Recipient.ActiveKey.ExpiresAt <= nowUnix+int64(DefaultKeyExpiryMargin/time.Second) {
+		snapInput.Recipient.ActiveKey.ExpiresAt <= expiryMargin ||
+		snapInput.Recipient.ActiveKey.ExpiresAt-expiryMargin <= nowUnix {
 		sub.highWaterCommitPos = ev.CommitPos
 		if h.registry != nil {
 			h.registry.RevokeNodeStream(sub.nodeID.String())
@@ -475,6 +479,9 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 
 	delta := compileDelta(sub.lastView, nextSnap)
 	if delta == nil {
+		// ADR-051: unchanged content still establishes the committed revision
+		// floor for later regression and same-revision authorization checks.
+		sub.policyRevision = rev
 		return nil
 	}
 

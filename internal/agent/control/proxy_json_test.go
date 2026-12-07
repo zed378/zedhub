@@ -21,6 +21,49 @@ func TestAB04_ProxyJSONRejectsInvalidUTF8(t *testing.T) {
 	}
 }
 
+func TestAB04_ProxyJSONRejectsReplacementCharacters(t *testing.T) {
+	creds, err := NewBasicProxyCredentials("agent", "synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"url_high_surrogate", `{"url":"http://proxy.\ud800example"}`},
+		{"url_low_surrogate", `{"url":"http://proxy.\udfffexample"}`},
+		{"url_escaped_replacement", `{"url":"http://proxy.\ufffdexample"}`},
+		{"url_literal_replacement", `{"url":"http://proxy.�example"}`},
+		{"path_high_surrogate", `{"url":"http://proxy.example","credentialsFile":"/etc/\ud800creds"}`},
+		{"path_low_surrogate", `{"url":"http://proxy.example","credentialsFile":"/etc/\udfffcreds"}`},
+		{"path_escaped_replacement", `{"url":"http://proxy.example","credentialsFile":"/etc/\ufffdcreds"}`},
+		{"path_literal_replacement", `{"url":"http://proxy.example","credentialsFile":"/etc/�creds"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseProxyFile([]byte(tc.input)); !errors.Is(err, ErrInvalidProxyConfig) {
+				t.Fatalf("proxy file error = %v, want ErrInvalidProxyConfig", err)
+			}
+			var supplied *ProxyCredentials
+			if strings.Contains(tc.input, "credentialsFile") {
+				supplied = creds
+			}
+			if cfg, err := ParseProxyConfig([]byte(tc.input), supplied); cfg != nil || !errors.Is(err, ErrInvalidProxyConfig) {
+				t.Fatalf("proxy config = %v, error = %v, want nil and ErrInvalidProxyConfig", cfg, err)
+			}
+		})
+	}
+}
+
+func TestAB04_ProxyJSONPreservesValidSurrogatePairs(t *testing.T) {
+	cfg, err := parseProxyFile([]byte(`{"url":"http://proxy.example","credentialsFile":"/etc/\ud83d\ude00creds"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.credentialsFile != "/etc/😀creds" {
+		t.Fatal("valid surrogate pair changed")
+	}
+}
+
 func TestAB04_ProxyJSONContract(t *testing.T) {
 	creds, err := ParseProxyCredentials([]byte("agent:synthetic:password\n"))
 	if err != nil {

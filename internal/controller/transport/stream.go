@@ -209,6 +209,10 @@ func (q *subscriberQueue) enqueueMessage(msg *controlv1.ControllerMessage, overf
 	if q.closed {
 		return false, context.Canceled
 	}
+	// ADR-139: keepalives must not consume spare capacity behind pending netmaps.
+	if !overflowCloses && len(q.entries) > 0 {
+		return false, nil
+	}
 	if len(q.entries)+1 > q.maxEntries || q.queuedBytes+wireSize > q.maxBytes {
 		if !overflowCloses {
 			return false, nil

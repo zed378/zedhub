@@ -41,7 +41,7 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 			NetmapHandler: netmap,
 		})
 		if err != nil {
-			return
+			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -62,62 +62,61 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 		}),
 		ReadHeaderTimeout: time.Second,
 	}
-	go func() { _ = plainSrv.Serve(plainLn) }()
-	defer func() { _ = plainSrv.Close() }()
+	plainDone := make(chan struct{})
+	go func() { defer close(plainDone); _ = plainSrv.Serve(plainLn) }()
+	defer func() { _ = plainSrv.Close(); <-plainDone }()
 	runFailingAgentOnce(t, "https://"+plainLn.Addr().String())
 
-	// (b) TLS 1.2 max-version server: must fail closed.
-	tls12Ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tls12Ln.Close() }()
-	go func() {
-		for {
-			c, aErr := tls12Ln.Accept()
-			if aErr != nil {
-				return
-			}
-			go func(raw net.Conn) {
-				defer func() { _ = raw.Close() }()
-				tc := tls.Server(raw, &tls.Config{
-					MinVersion:   tls.VersionTLS12,
-					MaxVersion:   tls.VersionTLS12,
-					Certificates: []tls.Certificate{pki.serverCert},
-					NextProtos:   []string{"h2"},
-				})
-				_ = tc.Handshake()
-			}(c)
-		}
-	}()
-	runFailingAgentOnce(t, "https://controller.test:"+portOf(t, tls12Ln.Addr().String()))
-
-	// (c) Expired cert, (d) Wrong-hostname SAN cert, (e) Untrusted CA cert.
-	for name, cert := range map[string]tls.Certificate{
-		"expired":   pki.expiredCert,
-		"wronghost": pki.wrongHost,
-		"untrusted": pki.untrusted,
+	// AB-10: observe the TLS rejection at the listener, so DNS or client
+	// construction failures cannot satisfy these security assertions.
+	for name, test := range map[string]struct {
+		cert       tls.Certificate
+		maxVersion uint16
+	}{
+		"tls12":     {pki.serverCert, tls.VersionTLS12},
+		"expired":   {pki.expiredCert, tls.VersionTLS13},
+		"wronghost": {pki.wrongHost, tls.VersionTLS13},
+		"untrusted": {pki.untrusted, tls.VersionTLS13},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, ln := startABServer(t, transport.ServerConfig{
-				Certificates:     []tls.Certificate{cert},
-				ChallengeHandler: newMockChallengeHandler(abCtrlNodeUUID),
-				NetmapStreamer:   &mockNetmapStreamer{},
-			})
-			cli, err := agentctl.NewClient(agentctl.ClientConfig{
-				ControllerURL: "https://controller.test:" + portOf(t, ln.Addr().String()),
-				RootCAs:       pki.caPool,
-				DialTimeout:   time.Second,
-				Authenticator: auth,
-				NetmapHandler: &mockAgentNetmap{},
-			})
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if err := cli.DialAndRunOnce(ctx); err == nil {
-				t.Fatalf("expected TLS rejection for %s cert", name)
+			done := make(chan struct{})
+			handshake := make(chan error, 1)
+			go func() {
+				defer close(done)
+				raw, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = raw.Close() }()
+				_ = raw.SetDeadline(time.Now().Add(2 * time.Second))
+				tc := tls.Server(raw, &tls.Config{
+					MinVersion: tls.VersionTLS12, MaxVersion: test.maxVersion,
+					Certificates: []tls.Certificate{test.cert}, NextProtos: []string{"h2"},
+				})
+				handshake <- tc.Handshake()
+			}()
+			t.Cleanup(func() { _ = ln.Close(); <-done })
+			runFailingAgentOnce(t, "https://"+ln.Addr().String())
+			_ = ln.Close()
+			<-done
+			select {
+			case err := <-handshake:
+				if err == nil {
+					t.Fatal("agent completed a forbidden TLS handshake")
+				}
+				var networkError net.Error
+				if errors.As(err, &networkError) && networkError.Timeout() {
+					t.Fatal("TLS handshake timed out instead of rejecting the peer")
+				}
+				if !strings.Contains(err.Error(), "tls:") {
+					t.Fatal("connection failed without a TLS rejection")
+				}
+			default:
+				t.Fatal("listener did not observe a TLS rejection; DNS failure is not evidence")
 			}
 		})
 	}

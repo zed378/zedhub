@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"sync"
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/identity"
@@ -115,7 +114,7 @@ type Preparer struct {
 	protectedRecord  ProtectedRecordInitializer
 	enroll           EnrollFunc
 	newClientOpID    func() ([]byte, error)
-	mu               sync.Mutex
+	operation        chan struct{}
 }
 
 // String redacts preparer state in ordinary formatting (AB-21).
@@ -171,6 +170,7 @@ func New(cfg Config) (*Preparer, error) {
 		protectedRecord:  cfg.ProtectedRecord,
 		enroll:           enrollFn,
 		newClientOpID:    opIDFn,
+		operation:        make(chan struct{}, 1),
 	}, nil
 }
 
@@ -203,8 +203,14 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 		}
 	}
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	// ADR-105/117: own the pending-to-identity publication sequence, while
+	// queued callers can cancel and clear their credentials (ADR-098, AB-21).
+	select {
+	case p.operation <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-p.operation }()
 
 	if err := ctx.Err(); err != nil {
 		return err

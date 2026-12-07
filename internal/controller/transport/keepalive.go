@@ -49,7 +49,14 @@ func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTra
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			maybeQueueKeepalive(queue, idle, idle.now(), interval)
+			now := idle.now()
+			if elapsed := idle.IdleFor(now); elapsed < interval {
+				// ADR-139: netmap activity restarts the idle deadline, not a
+				// full polling interval after this timer tick.
+				timer.Reset(interval - elapsed)
+				continue
+			}
+			maybeQueueKeepalive(queue, idle, now, interval)
 			timer.Reset(interval)
 		}
 	}

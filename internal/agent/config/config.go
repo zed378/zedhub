@@ -183,7 +183,8 @@ func requiredString(raw json.RawMessage) (string, error) {
 		return "", ErrInvalidConfig
 	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil || s == "" || strings.IndexByte(s, 0) >= 0 {
+	// AB-04/AB-21: JSON repairs unpaired surrogate escapes to RuneError.
+	if err := json.Unmarshal(raw, &s); err != nil || s == "" || strings.IndexByte(s, 0) >= 0 || strings.ContainsRune(s, utf8.RuneError) {
 		return "", ErrInvalidConfig
 	}
 	return s, nil

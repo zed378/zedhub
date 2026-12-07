@@ -41,7 +41,7 @@ func TestAB04_LocalPingUTF8Validation(t *testing.T) {
 			t.Fatalf("malformed UTF-8 ping not rejected with empty result: %v", err)
 		}
 	}
-	for _, target := range []string{"peer", "peer-\u00e9", "peer-\ufffd"} {
+	for _, target := range []string{"peer", "peer-\u00e9", "peer-\U0001f600"} {
 		body := []byte(`{"target":"` + target + `"}`)
 		req, err := DecodePingRequest(body)
 		if err != nil || req.Target != target {

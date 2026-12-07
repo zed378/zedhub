@@ -39,8 +39,8 @@ type Config struct {
 
 // Store implements store.Repository backed by SQLite in WAL mode (ADR-004, ADR-061, ADR-066).
 type Store struct {
-	db      *sql.DB
-	writeMu sync.Mutex
+	db        *sql.DB
+	writeGate chan struct{}
 
 	// Test-only fault hook (always nil in production builds).
 	faultMu   sync.Mutex
@@ -161,7 +161,7 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS, mig
 		return nil, checkErr
 	}
 
-	return &Store{db: db}, nil
+	return &Store{db: db, writeGate: make(chan struct{}, 1)}, nil
 }
 
 // configureAndVerifyConnection enforces and verifies all four ADR-061 settings on every
@@ -297,8 +297,14 @@ func (s *Store) Close() error {
 // withWriteTx executes fn inside a serialized BEGIN IMMEDIATE transaction.
 // Every state-changing repository method runs through this boundary.
 func (s *Store) withWriteTx(ctx context.Context, op string, fn func(tx *sql.Tx) error) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	// P1-01: a queued request must be cancellable without waiting for another
+	// transaction's disk I/O; retain ADR-069's single-writer serialization.
+	select {
+	case s.writeGate <- struct{}{}:
+		defer func() { <-s.writeGate }()
+	case <-ctx.Done():
+		return mapSQLiteError(op, ctx.Err())
+	}
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: false})
 	if err != nil {

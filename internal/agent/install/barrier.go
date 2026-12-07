@@ -253,8 +253,8 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		return err
 	}
 
-	// Duplicate exact snapshot/delta when already applied and gate is open -> no-op.
-	if i.hasActiveSnapshot && i.gateOpen &&
+	// ADR-045 / AB-13: a closed gate does not renew a duplicate's cutoff.
+	if i.hasActiveSnapshot &&
 		(i.lastRecord == nil || !i.lastRecord.Pending) &&
 		validated.View.HistoryEpoch == i.activeEpoch &&
 		validated.View.Seq == i.activeSeq &&
@@ -265,7 +265,9 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		if admission.ComputeGateTTL(i.activeDeadlineMono, nowMono, i.activeEarliestKeyEx, nowWallSec) <= 0 {
 			return i.rejectLocked(ctx, ErrLeaseExpired)
 		}
-		return nil
+		if i.gateOpen {
+			return nil
+		}
 	}
 
 	var deadlineMono time.Time
@@ -398,6 +400,7 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	finalNowWall := i.clock.NowWall().UTC().Unix()
 	ttl := admission.ComputeGateTTL(deadlineMono, finalNowMono, earliestKeyExp, finalNowWall)
 	if ttl <= 0 {
+		i.clearActiveSnapshotLocked()
 		return i.rejectLocked(ctx, ErrLeaseExpired)
 	}
 	if err := i.filter.OpenGate(ctx, ttl); err != nil {
@@ -582,6 +585,23 @@ func (i *Installer) checkRevisionAndSequenceLocked(ctx context.Context, validate
 	}
 	// ADR-057: restart stays closed until this fresh authenticated snapshot.
 	return nil
+}
+
+func (i *Installer) clearActiveSnapshotLocked() {
+	// ADR-055/057: an expired final gate-open step has already replaced host
+	// state and committed a different view. Only a fresh snapshot can recover it.
+	i.hasActiveSnapshot = false
+	i.activeEpoch = 0
+	i.activeSeq = 0
+	i.activeRevision = 0
+	i.activeAuthDigest = [32]byte{}
+	i.activeEnvDigest = [32]byte{}
+	i.activeDeadlineMono = time.Time{}
+	i.activeEarliestKeyEx = 0
+	i.activeOwnAddresses = nil
+	i.activeLeaseExpires = 0
+	i.activeSpec = nil
+	i.activeFilter = admission.FilterPolicy{}
 }
 
 func (i *Installer) rejectLocked(ctx context.Context, reason error) error {

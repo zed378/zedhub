@@ -97,6 +97,14 @@ func Run(ctx context.Context, cfg Config) error {
 	if listenAddr == "" {
 		listenAddr = defaultListenAddr
 	}
+	// ADR-084/121, AB-10: reject inconsistent direct-origin settings before
+	// reserving history; private-CA chaining cannot authorize source headers.
+	if (cfg.SourceAttribution != transport.SourceAttributionNone && cfg.SourceAttribution != transport.SourceAttributionDirectTCP) ||
+		(!cfg.OriginMTLS && (cfg.MandatoryTunnelPath || cfg.CloudflareOverwritesIP || cfg.OriginClientCAs != nil || len(cfg.AllowedTunnelCIDRs) > 0)) {
+		err := fmt.Errorf("%w: invalid origin configuration", store.ErrInvalidInput)
+		events.Start(err)
+		return err
+	}
 	if cfg.OriginMTLS {
 		// ADR-049/121, AB-10: callers may bypass CLI validation. Refuse an
 		// unrestricted origin before reserving history or opening a listener.

@@ -16,6 +16,47 @@ import (
 	"github.com/zed378/zedhub/internal/controller/transport"
 )
 
+type originValidationRepository struct {
+	store.Repository
+	epochRequested bool
+}
+
+func (r *originValidationRepository) NextHistoryEpoch(context.Context) (uint64, error) {
+	r.epochRequested = true
+	return 0, store.ErrStorage
+}
+
+// AB-10: ADR-084/121 apply before durable startup even without origin mTLS.
+func TestAB10_RunRejectsInconsistentDirectOriginBeforeHistory(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		edit func(*Config)
+	}{
+		{"header attribution", func(c *Config) { c.SourceAttribution = transport.SourceAttributionCloudflareMTLS }},
+		{"unknown attribution", func(c *Config) { c.SourceAttribution = transport.SourceAttributionMode(255) }},
+		{"mandatory tunnel", func(c *Config) { c.MandatoryTunnelPath = true }},
+		{"header overwrite", func(c *Config) { c.CloudflareOverwritesIP = true }},
+		{"client CA", func(c *Config) { c.OriginClientCAs = x509.NewCertPool() }},
+		{"tunnel CIDRs", func(c *Config) { c.AllowedTunnelCIDRs = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")} }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &originValidationRepository{}
+			cfg := Config{
+				ControllerID: "controller.test", Repo: repo,
+				Pepper:       pepper.FromBytes([pepper.Size]byte{1}),
+				Certificates: []tls.Certificate{{}},
+			}
+			tt.edit(&cfg)
+			if err := Run(t.Context(), cfg); !errors.Is(err, store.ErrInvalidInput) {
+				t.Errorf("inconsistent origin error = %v, want invalid input", err)
+			}
+			if repo.epochRequested {
+				t.Error("inconsistent origin reached history reservation")
+			}
+		})
+	}
+}
+
 // AB-10: ADR-049 origin restrictions must hold when Run is called without the CLI.
 func TestAB10_RunRejectsUnsafeOriginConfiguration(t *testing.T) {
 	cert := testServeCertificate(t)

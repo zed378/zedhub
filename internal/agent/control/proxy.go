@@ -191,7 +191,9 @@ func parseProxyFile(data []byte) (proxyFileConfig, error) {
 			return cfg, ErrInvalidProxyConfig
 		}
 		var value string
-		if err := json.Unmarshal(raw, &value); err != nil || value == "" || hasControlOrCRLF(value) {
+		// ADR-093/AB-04: JSON decoding replaces unpaired UTF-16 surrogates
+		// with RuneError even when the source bytes are valid UTF-8.
+		if err := json.Unmarshal(raw, &value); err != nil || value == "" || strings.ContainsRune(value, utf8.RuneError) || hasControlOrCRLF(value) {
 			return cfg, ErrInvalidProxyConfig
 		}
 		if key == "url" {

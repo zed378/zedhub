@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
@@ -17,7 +16,7 @@ import (
 
 // nftManager executes atomic nft -f transactions and nft -j readback checks.
 type nftManager struct {
-	mu                    sync.Mutex
+	operation             chan struct{}
 	table                 string
 	ifname                string
 	timeout               time.Duration
@@ -58,10 +57,11 @@ func newNFTManager(cfg Config) (*nftManager, error) {
 		nftBin = "nft"
 	}
 	return &nftManager{
-		table:   table,
-		ifname:  cfg.InterfaceName,
-		timeout: timeout,
-		nftBin:  nftBin,
+		operation: make(chan struct{}, 1),
+		table:     table,
+		ifname:    cfg.InterfaceName,
+		timeout:   timeout,
+		nftBin:    nftBin,
 	}, nil
 }
 
@@ -70,11 +70,34 @@ func (m *nftManager) TableName() string {
 	return m.table
 }
 
+// ADR-055 requires one writer through acknowledgement and readback. Make the
+// ownership wait cancellable too, so shutdown need not wait for another
+// caller's subprocess deadline (AB-05, ADR-098).
+func (m *nftManager) acquireOperation(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%w: %w", ErrTransactionFailed, err)
+	}
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ErrTransactionFailed, ctx.Err())
+	case m.operation <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			m.releaseOperation()
+			return fmt.Errorf("%w: %w", ErrTransactionFailed, err)
+		}
+		return nil
+	}
+}
+
+func (m *nftManager) releaseOperation() { <-m.operation }
+
 // EnsureClosedTable checks for an existing owned table or creates the closed
 // ADR-055/056 ruleset before link-up, failing on unknown name collisions.
 func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned bool) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	m.closedVerified = false
 
 	if m.unknown {
@@ -143,8 +166,10 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 
 // CloseGate flushes gate_open and verifies by readback that it is empty.
 func (m *nftManager) CloseGate(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	m.closedVerified = false
 
 	if _, err := m.requireOwnedLocked(ctx, false); err != nil {
@@ -158,8 +183,10 @@ func (m *nftManager) CloseGate(ctx context.Context) error {
 // adoption is intentionally unavailable on a refused version (ADR-055/057).
 // Success acknowledges the flush, not readiness or support for this nft version.
 func (m *nftManager) CloseGateOnVersionRefusal(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	m.closedVerified = false
 	if m.refusalCloseAttempted {
 		return m.refusalCloseErr
@@ -200,8 +227,10 @@ func (m *nftManager) closeGateLocked(ctx context.Context) error {
 
 // FlushLiveSets clears both live4 and live6 dynamic sets.
 func (m *nftManager) FlushLiveSets(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	m.closedVerified = false
 
 	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
@@ -217,8 +246,10 @@ func (m *nftManager) FlushLiveSets(ctx context.Context) error {
 // ReplaceSets atomically replaces all static sets and clears live sets while
 // keeping gate_open empty.
 func (m *nftManager) ReplaceSets(ctx context.Context, policy admission.FilterPolicy) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	m.closedVerified = false
 
 	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
@@ -234,8 +265,10 @@ func (m *nftManager) ReplaceSets(ctx context.Context, policy admission.FilterPol
 // VerifyStaticSets reads back the table from the kernel and verifies exact
 // set contents and gate_open membership.
 func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.FilterPolicy, gateOpenIF string) (*TableSnapshot, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return nil, err
+	}
+	defer m.releaseOperation()
 
 	// ADR-055 / AB-10: a failed verification supersedes any earlier success.
 	m.closedVerified = false
@@ -256,8 +289,10 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 // OpenGate adds the timed singleton interface name to gate_open and verifies
 // by readback that it is present.
 func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	// ADR-055 / AB-10: consume verification even when validation fails before a write.
 	skipReadback := m.closedVerified && m.owned && !m.unknown
 	m.closedVerified = false
@@ -304,8 +339,10 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 // DeleteTable deletes only the verified, closed owned table. The caller must
 // first prove that its owned interface and routes are absent (ADR-055/057).
 func (m *nftManager) DeleteTable(ctx context.Context) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if err := m.acquireOperation(ctx); err != nil {
+		return err
+	}
+	defer m.releaseOperation()
 	m.closedVerified = false
 
 	if m.unknown {

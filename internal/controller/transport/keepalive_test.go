@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -35,13 +36,13 @@ func TestAB26_KeepaliveWaitsForInitialNetmap(t *testing.T) {
 	if err := sender.Send(env); err != nil {
 		t.Fatal(err)
 	}
-	clock.Advance(controlproto.KeepaliveInterval)
-	if !maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
-		t.Fatal("idle stream did not queue keepalive after initial netmap")
-	}
 	first, ok := q.Dequeue(t.Context())
 	if !ok || first.GetNetmap().GetSnapshot() == nil {
 		t.Fatal("first subscription response was not a snapshot")
+	}
+	clock.Advance(controlproto.KeepaliveInterval)
+	if !maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+		t.Fatal("idle stream did not queue keepalive after initial netmap")
 	}
 	second, ok := q.Dequeue(t.Context())
 	if !ok || second.GetKeepalive() == nil {
@@ -128,6 +129,95 @@ func TestKeepaliveNetmapSendResetsIdleClock(t *testing.T) {
 	idle.Mark()
 	if idle.IdleFor(clock.Now()) != 0 {
 		t.Fatal("netmap activity did not reset send idle clock")
+	}
+}
+
+// ADR-139: a netmap sent between timer ticks starts a new idle deadline, rather
+// than delaying liveness until the second full polling interval.
+func TestAB26_KeepaliveLoopUsesRemainingIdleTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		q := newSubscriberQueue(2, controlproto.MaxSubscriberQueueBytes)
+		defer q.Close()
+		idle := newSendIdleTracker(time.Now)
+		idle.Mark()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		synctest.Wait()
+
+		advance := func(d time.Duration) {
+			timer := time.NewTimer(d)
+			defer timer.Stop()
+			<-timer.C
+			synctest.Wait()
+		}
+		advance(time.Second)
+		idle.Mark()
+		advance(29 * time.Second)
+		q.mu.Lock()
+		pending := len(q.entries)
+		q.mu.Unlock()
+		if pending != 0 {
+			t.Fatal("keepalive queued before the netmap's idle deadline")
+		}
+		advance(time.Second)
+		q.mu.Lock()
+		pending = len(q.entries)
+		q.mu.Unlock()
+		if pending != 1 {
+			t.Fatal("keepalive missing at 30 seconds after the netmap send")
+		}
+		msg, ok := q.Dequeue(ctx)
+		if !ok || msg.GetKeepalive() == nil {
+			t.Fatal("idle deadline did not produce a keepalive")
+		}
+	})
+}
+
+// AB-05/ADR-139: pending authority-bearing data must retain the last queue slot.
+func TestAB26_KeepaliveSkipsPendingNetmapWithSpareCapacity(t *testing.T) {
+	clock := newFakeClock()
+	q := newSubscriberQueue(2, controlproto.MaxSubscriberQueueBytes)
+	defer q.Close()
+	idle := newSendIdleTracker(clock.Now)
+	idle.Mark()
+	env := &controlv1.NetmapEnvelope{
+		ProtocolMajor: 1, NetworkId: "11111111-1111-4111-8111-111111111111",
+		RecipientNodeId: "22222222-2222-4222-8222-222222222222",
+		HistoryEpoch:    1, Seq: 1, PolicyRevision: 1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{
+			Self: &controlv1.SelfNode{
+				NodeId: "22222222-2222-4222-8222-222222222222", NetworkId: "11111111-1111-4111-8111-111111111111",
+				LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+				NodePublicKey:  make([]byte, 32), Addresses: []string{"100.64.0.1/32"},
+			},
+		}},
+	}
+	if err := q.Enqueue(env); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(controlproto.KeepaliveInterval)
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+		t.Error("keepalive consumed capacity behind a pending netmap")
+	}
+	if err := q.Enqueue(env); err != nil {
+		t.Fatalf("next netmap lost reserved queue capacity: %v", err)
+	}
+	for range 2 {
+		msg, ok := q.Dequeue(t.Context())
+		if !ok || msg.GetNetmap() != env {
+			t.Fatal("pending netmaps were displaced")
+		}
+	}
+	if idle.IdleFor(clock.Now()) != controlproto.KeepaliveInterval {
+		t.Fatal("skipped keepalive reset the idle deadline")
 	}
 }
 

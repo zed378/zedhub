@@ -120,6 +120,8 @@ func TestParseRejectsInvalidControllerAndPaths(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
+	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca-\ud800.pem"}`))
+	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca-\ud83d\ude00.pem"}`))
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca"}`))
 	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","interfaceName":"zhlab-agent0"}`))
 	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","interfaceName":null}`))

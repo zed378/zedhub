@@ -280,6 +280,10 @@ func consumeJSONValue(dec *json.Decoder) error {
 	if err != nil {
 		return err
 	}
+	// AB-04/AB-21: JSON repairs unpaired surrogate escapes to RuneError.
+	if s, ok := tok.(string); ok && strings.ContainsRune(s, utf8.RuneError) {
+		return ErrInvalidRequest
+	}
 	if d, ok := tok.(json.Delim); ok {
 		switch d {
 		case '{':
@@ -287,7 +291,7 @@ func consumeJSONValue(dec *json.Decoder) error {
 			for dec.More() {
 				token, err := dec.Token()
 				key, ok := token.(string)
-				if err != nil || !ok {
+				if err != nil || !ok || strings.ContainsRune(key, utf8.RuneError) {
 					return errors.New("invalid object key")
 				}
 				if _, exists := seen[key]; exists {

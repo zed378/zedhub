@@ -24,10 +24,12 @@ func (p *Preparer) AbandonPending(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !p.mu.TryLock() {
+	select {
+	case p.operation <- struct{}{}:
+	default:
 		return codedError{sentinel: ErrEnrollmentBusy, code: "INVALID_ARGUMENT"}
 	}
-	defer p.mu.Unlock()
+	defer func() { <-p.operation }()
 	_, err := p.identityStore.Load(ctx, p.controllerID)
 	if err == nil {
 		return codedError{sentinel: ErrAlreadyEnrolled, code: "INVALID_ARGUMENT"}

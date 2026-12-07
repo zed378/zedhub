@@ -737,6 +737,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	if err := serve.ValidateControllerIdentity(controllerID); err != nil {
 		return fmt.Errorf("%w: invalid controller identity", store.ErrInvalidInput)
 	}
+	if strings.TrimSpace(pepperPath) == "" {
+		return pepper.ErrInvalidConfig
+	}
+	// ADR-049/084, AB-10: direct admin callers must reject inconsistent
+	// origin settings before preparing storage or applying migrations.
+	if err := serve.ValidateArgs(args); err != nil {
+		return fmt.Errorf("%w: invalid serve configuration", store.ErrInvalidInput)
+	}
 
 	var srcAttr transport.SourceAttributionMode
 	switch strings.ToLower(strings.TrimSpace(sourceAttrStr)) {

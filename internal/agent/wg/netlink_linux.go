@@ -270,6 +270,23 @@ func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, e
 			continue
 		}
 		if hdr.Type == unix.NLMSG_DONE {
+			// P1-09 / AB-03 / AB-10: interrupted or failed dumps cannot
+			// establish the complete device, address or route state.
+			if hdr.Flags&unix.NLM_F_DUMP_INTR != 0 {
+				return nil, false, errors.New("netlink: interrupted dump")
+			}
+			if len(payload) != 0 {
+				if len(payload) < 4 {
+					return nil, false, errors.New("netlink: truncated done payload")
+				}
+				errCode := int32(binary.NativeEndian.Uint32(payload[:4])) // #nosec G115 -- Linux netlink errno is signed int32
+				if errCode > 0 {
+					return nil, false, errors.New("netlink: invalid done error code")
+				}
+				if errCode < 0 {
+					return nil, false, unix.Errno(-int64(errCode)) // #nosec G115 -- negated int32 errno fits uintptr on supported Linux targets
+				}
+			}
 			// Nothing may follow the terminating message; a suffix would be
 			// dropped without ever being parsed (AB-04).
 			if offset != len(raw) {

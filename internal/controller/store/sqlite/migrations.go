@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -34,14 +33,14 @@ var requiredApplicationTables = []string{
 	"installation",
 }
 
-// fileMigrationLocker implements goose/lock.Locker using an in-process mutex plus
+// fileMigrationLocker implements goose/lock.Locker using an in-process gate plus
 // an OS advisory file lock on <dbPath>.migrate.lock so concurrent processes serialize
 // startup migrations without adding unapproved tables to the SQLite schema (ADR-036).
 type fileMigrationLocker struct {
 	lockPath string
 	timeout  time.Duration
 
-	mu   sync.Mutex
+	gate chan struct{}
 	file *os.File
 }
 
@@ -54,30 +53,46 @@ func newFileMigrationLocker(dbPath string, timeout time.Duration) *fileMigration
 	return &fileMigrationLocker{
 		lockPath: dbPath + ".migrate.lock",
 		timeout:  timeout,
+		gate:     make(chan struct{}, 1),
 	}
 }
 
 func (l *fileMigrationLocker) Lock(ctx context.Context, _ *sql.DB) error {
-	l.mu.Lock()
+	// P1-01/ADR-036: cancellation also bounds the wait for a local owner, and
+	// must be checked before creating files or acquiring an available OS lock.
+	select {
+	case l.gate <- struct{}{}:
+	case <-ctx.Done():
+		return errors.Join(store.ErrMigrationLock, ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		<-l.gate
+		return errors.Join(store.ErrMigrationLock, err)
+	}
 
 	if err := os.MkdirAll(filepath.Dir(l.lockPath), 0o700); err != nil {
-		l.mu.Unlock()
+		<-l.gate
 		return fmt.Errorf("create lock dir: %w", store.ErrMigrationLock)
 	}
 
 	// #nosec G304 -- lockPath is derived strictly from the operator-configured DB path.
 	f, err := os.OpenFile(l.lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		l.mu.Unlock()
+		<-l.gate
 		return fmt.Errorf("open migration lock: %w", store.ErrMigrationLock)
 	}
 
 	deadline := time.Now().Add(l.timeout)
 	for {
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			<-l.gate
+			return errors.Join(store.ErrMigrationLock, err)
+		}
 		acquired, lockErr := tryFlock(f)
 		if lockErr != nil {
 			_ = f.Close()
-			l.mu.Unlock()
+			<-l.gate
 			return fmt.Errorf("acquire migration lock: %w", store.ErrMigrationLock)
 		}
 		if acquired {
@@ -86,12 +101,12 @@ func (l *fileMigrationLocker) Lock(ctx context.Context, _ *sql.DB) error {
 		}
 		if err := ctx.Err(); err != nil {
 			_ = f.Close()
-			l.mu.Unlock()
+			<-l.gate
 			return errors.Join(store.ErrMigrationLock, err)
 		}
 		if time.Now().After(deadline) {
 			_ = f.Close()
-			l.mu.Unlock()
+			<-l.gate
 			return store.ErrMigrationLock
 		}
 		timer := time.NewTimer(25 * time.Millisecond)
@@ -99,7 +114,7 @@ func (l *fileMigrationLocker) Lock(ctx context.Context, _ *sql.DB) error {
 		case <-ctx.Done():
 			timer.Stop()
 			_ = f.Close()
-			l.mu.Unlock()
+			<-l.gate
 			return errors.Join(store.ErrMigrationLock, ctx.Err())
 		case <-timer.C:
 		}
@@ -116,7 +131,7 @@ func (l *fileMigrationLocker) Unlock(_ context.Context, _ *sql.DB) error {
 			err = closeErr
 		}
 	}
-	l.mu.Unlock()
+	<-l.gate
 	return err
 }
 

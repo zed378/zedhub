@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"errors"
+
+	"github.com/zed378/zedhub/internal/agent/control"
 )
 
 // PendingAbandoner is optional so existing enrolled-only preparers remain
@@ -19,7 +21,7 @@ func (abandonError) LocalErrorCode() string { return "INVALID_ARGUMENT" }
 
 // AbandonPending serializes with Up before delegating to the enrollment owner.
 // No connection or cleanup worker may be replaced by this request (ADR-117).
-func (m *Managed) AbandonPending(ctx context.Context) error {
+func (m *Managed) AbandonPending(ctx context.Context) (result error) {
 	if m == nil || ctx == nil {
 		return ErrInvalidConfig
 	}
@@ -30,17 +32,30 @@ func (m *Managed) AbandonPending(ctx context.Context) error {
 		return err
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if op := m.current; op != nil {
 		select {
 		case <-op.done:
 		default:
+			m.mu.Unlock()
 			return abandonError{}
 		}
 	}
 	preparer, ok := m.prepare.(PendingAbandoner)
 	if !ok {
+		m.mu.Unlock()
 		return abandonError{}
 	}
-	return preparer.AbandonPending(ctx)
+	// ADR-117/AB-05: reserve the operation before releasing the lifecycle
+	// mutex. Storage I/O must not prevent Down from cancelling and joining it.
+	runCtx, cancel := context.WithCancelCause(m.parent)
+	op := &managedRun{cancel: cancel, done: make(chan struct{}), starting: true}
+	m.current = op
+	m.mu.Unlock()
+	stop := context.AfterFunc(ctx, func() { cancel(control.ErrCauseRequestCanceled) })
+	defer func() {
+		stop()
+		cancel(control.ErrCauseShutdown)
+		m.finish(op, result)
+	}()
+	return preparer.AbandonPending(runCtx)
 }

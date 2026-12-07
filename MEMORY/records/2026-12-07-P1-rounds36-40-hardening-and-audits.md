@@ -52,3 +52,6 @@ Gate: check, race tests (2125 pass, 47 skip, 0 fail), build, abuse as root, `tes
 
 ## Addendum: S6 series on the option C build (after a VM hard reboot)
 - A first series was lost when the shared VM ran out of memory and was rebooted (the cause was not established; the S6 numbers of that series are unrecoverable). Repeated on the rebooted VM with a load guard (a run starts only below load 3; load stayed between 1.1 and 1.8): five full overlay runs, all passed. Reconnect-phase loss was 0 in all five (6 to 14 probes per run), so the ADR-140 budget was not used. The earlier series on the previous build used the one-probe budget in 3 of 5 runs. Five runs cannot show that the roughly 6 ms saved by option C caused the difference; the VM was also much quieter. The ADR-140 budget stays.
+
+## Addendum: idle tunnel run repeated on the final tree (P1-14)
+- After the VM reboot, `P114_IDLE=1 P114_DURATION=5m` through the real tunnel on the then-current `main` (keepalive build): `p1-14: PASS`, `idle_window=true`, `stream=observed`, root network unchanged, no leftover namespace. Second PASS of this scenario (the same window failed at about 150 s in five runs before ADR-139). Transport evidence only; ADR-084 and SG-17 stay open.

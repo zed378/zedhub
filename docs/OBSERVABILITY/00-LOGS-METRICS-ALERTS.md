@@ -66,6 +66,7 @@ configuration paths are included (AB-21).
 | `stream_open` | Planned production wiring (sink implemented): an actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
 | `stream_close` | Planned production wiring (sink implemented): one admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
 | `netmap_publish` | Planned production wiring (sink implemented): actual enqueue/send outcome; subscription completion must not be labelled publication. |
+| `transport_error` | HTTP/TLS server error log of the controller listener (ADR-146): fixed `outcome=failure reason=failure`, never the raw error text (AB-21, ADR-125). |
 
 Error classification permits `none`, `canceled`, `deadline`, `eof`,
 `resource_exhausted`, `queue_overflow`, `unauthenticated`, `permission_denied`,

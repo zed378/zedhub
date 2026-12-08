@@ -2560,3 +2560,122 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: B, keep the gate open for a provably identical plan (only way to reach zero, highest proof cost, touches hard rules 3 to 6); C, shorten the window by removing redundant `nft` calls (cannot reach zero with `nft` subprocesses, kept as a later optimization); a looser budget of two probes (rejected: could hide a small regression).
 
 **Consequences**: The S6 assertion in `test/lab/overlay/s6.sh` and the S6 wording in P1-13 section 05 follow this budget. It is not a packet-layer guarantee: a lost CLI probe is not matched to a gate timestamp. The measurements remain observations (hard rule 14). ADR-055 is unchanged.
+
+## ADR-141 — Bounds for maintenance, file reads, scanning, UAPI and flock waits
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-13 (rounds 45–46 findings) |
+| Decision maker | Product owner |
+
+**Context**: Rounds 45 and 46 found unbounded work without a documented limit: the maintenance prune batch (ADR-061 only says short bounded transactions), the cross-network ULA prefix collection, regular-file reads of TLS material, the diagnostic secret scanner reader, concurrent UAPI connections, and blocking `flock` waits on agent state and key files (hard rule 9).
+
+**Decision**: Initial values (hard rule 14), all changeable by a later ADR after measurement: (1) prune at most 1000 rows per batch, repeated in separate short transactions; (2) `collectAllULAPrefixes` fails with a clear error above 4096 networks; (3) `serve.ReadTLSFile` reads in a goroutine with a 10 s deadline and fails closed at start; (4) `diag.ScanForSecretPatterns` takes a `context.Context` and the caller sets the deadline (5 s initial value); (5) the agent UAPI socket accepts at most 8 concurrent connections and refuses the rest; (6) agent state and key `flock` waits are bounded to 5 s with non-blocking retries, then fail closed with a fixed error.
+
+**Alternatives considered**: Larger or smaller batches, paged queries without a cap, documentation-only contracts, fail-fast flock, and unbounded UAPI (the socket is root-only, but hard rule 9 still asks for limits).
+
+**Consequences**: Each limit needs a test at the boundary and one above it. The numbers are `initial value`, not measurements.
+
+## ADR-142 — Age-based retention for removed-node tombstones, address reservations kept
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-01 (data model) |
+| Decision maker | Product owner |
+
+**Context**: P1 removal keeps the node tombstone and its address rows for the installation lifetime (data model, ADR-031), so enrollment work grows with lifetime rows.
+
+**Decision**: Tombstone detail (machine key reference, name and other non-address columns) older than 90 days (`initial value`) is pruned by maintenance. The address reservation row (node id, network, IPv4 and IPv6 address) is kept indefinitely so ADR-031 and ADR-050 still hold: addresses of removed nodes are not reused in P1. Audit events are not pruned by this ADR.
+
+**Alternatives considered**: A per-network count cap that blocks enrollment, deferral to Phase 5, and releasing the address after 90 days (rejected: it contradicts ADR-031 and AB-03 until a reuse rule exists).
+
+**Consequences**: Needs an update of `docs/DATABASE/00-DATA-MODEL.md` and the P1-01 specification, with a repository test that prune keeps the reservation and removes only old detail. Until that lands, the lifetime retention rule stays in force.
+
+## ADR-143 — Separate abandonment status instead of Starting during AbandonPending
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-10, P1-12 (ADR-099, ADR-117) |
+| Decision maker | Product owner |
+
+**Context**: While `--abandon-pending` is processed the runtime reports `Starting=true`, so an operator sees a start in progress while the agent is being released.
+
+**Decision**: The runtime and the local socket `status` response report a distinct `abandoning` state during AbandonPending, and `Starting` is false in that state. The state is part of the ADR-099 response contract and is added as an optional field, so the local API stays backward compatible within its version.
+
+**Alternatives considered**: Keep `Starting=true`, or defer to Phase 2.
+
+**Consequences**: P1-12 section 05 and the P1-10 status mapping are amended, and the CLI renders the new state. Tests cover status during AbandonPending and the transition out of it.
+
+## ADR-144 — Stream join through RPC context cancellation; stream-scoped and node-scoped revoke
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-06, P1-08 |
+| Decision maker | Product owner |
+
+**Context**: Forcing a join of `sendWithDeadline` and `startStreamReader` can deadlock because gRPC `ServerStream` has no per-call cancel. The hub also has both node-id revoke and `RevokeStream(nodeID, streamID)` (rounds 45 and 46).
+
+**Decision**: The stream handler cancels the RPC context so `Send` and `Recv` return, then joins its goroutines with a bounded wait. A goroutine that does not return in time is reported as a failure and counted, never waited on forever. Revoking a node closes every stream of that node, and `RevokeStream` closes exactly one stream. Both stay.
+
+**Alternatives considered**: Orphaned goroutines (breaks the rule that every goroutine has an owner), a stream adapter with per-call cancel (larger change), node-id-only revoke, and stream-only revoke.
+
+**Consequences**: Tests cover a stuck `Send`, a stuck `Recv`, and revoke of a replaced stream not closing the new one.
+
+## ADR-145 — Shutdown uses two bounded budgets: control join, then containment
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-10 (ADR-098) |
+| Decision maker | Product owner |
+
+**Context**: ADR-098 and P1-10 section 10 describe one shared initial shutdown budget. The runtime starts a second full `ShutdownTimeout` for teardown after the control join exhausted the first, and reusing the expired context can stop `Installer.Down` from taking its lock and closing the gate.
+
+**Decision**: Keep the second budget as deliberate containment. Shutdown has two budgets: the control join (`ShutdownTimeout`, 10 s initial value) and the teardown containment (one more `ShutdownTimeout`). The total is bounded by twice the value and no third wait exists. The gate is closed before either wait starts.
+
+**Alternatives considered**: One shared budget with a reserved share for `Down`, and a pure single budget (rejected: it can leave the gate open).
+
+**Consequences**: ADR-098 is read as superseded for the total duration only; P1-10 section 10 and the runtime comment are amended, and a test pins the two-budget total.
+
+## ADR-146 — Register `transport_error` log event and AB-26
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-06, P1-13, P1-16 |
+| Decision maker | Product owner |
+
+**Context**: The controller emits `event=transport_error` (HTTP server error log) that is not in the observability catalog, and `TestAB26_*` exist while AB-26 is not in the abuse-case catalog or in `scripts/test-abuse.sh`.
+
+**Decision**: Add `transport_error` with the fixed fields `outcome=failure reason=failure` to the controller event catalog in `docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md`; the event never carries the raw error (AB-21, ADR-125). Register AB-26 (opt-in keepalive, idle queue and deadline, ADR-139) in `docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md` and widen the `scripts/test-abuse.sh` pattern to AB-20 to AB-26. The owner approves this deliberate edit of `docs/SECURITY/` (hard rule 15).
+
+**Alternatives considered**: Remapping the tests to existing AB numbers, or routing the event through `auth_rejected`.
+
+**Consequences**: `MEMORY/specs/P1-16-netmap-keepalive.md` cites the real test names.
+
+## ADR-147 — Phase 1 exit scoping: tunnel run by the operator, origin mTLS and TTY prompt deferred
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-14 |
+| Decision maker | Product owner |
+
+**Context**: Phase 1 exit needs the ADR-085 real tunnel stream run, while ADR-084 origin mTLS (SG-17) and the hidden pre-auth key prompt (PG-33) are open.
+
+**Decision**: (1) The real Cloudflare Tunnel stream run (ADR-119, `test/lab/tunnel/run-p1-14.sh`) is executed by the operator in their own session; the hostname stays in the environment and never enters the repository, logs or evidence, and the coordinator records only the fixed sanitized result. (2) ADR-084 origin client-certificate verification and SG-17 are deferred to Phase 5 release acceptance; Phase 1 evidence makes no origin-authentication or `CF-Connecting-IP` claim. (3) The hidden TTY pre-auth key prompt (PG-33) is deferred to Phase 4; Phase 1 supports `--preauth-key-file` and `--preauth-key-stdin` only. S7 stays in-process only (ADR-115).
+
+**Alternatives considered**: The coordinator runs the tunnel script, a replacement origin design, an immediate TTY prompt, and removing the prompt from scope.
+
+**Consequences**: P1-14 cannot be accepted until the operator run is recorded. P1-12 and the BACKLOG entries for PG-33 and SG-17 are updated to match. The deferral is not a claim that either works.

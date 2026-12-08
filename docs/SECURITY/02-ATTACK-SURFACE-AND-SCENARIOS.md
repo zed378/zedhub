@@ -6,7 +6,7 @@ This catalog defines mandatory security abuse cases for Zedhub. Read it before w
 
 ## 1. Catalog conventions
 
-AB-01..AB-25 are fixed cross-document identifiers.
+AB-01..AB-26 are fixed cross-document identifiers.
 Likelihood is a qualitative estimate, not an incident rate.
 Impact describes a successful attack before the specified mitigation.
 Detection rules are defined in [SECURITY/04](04-DETECTION-AND-INCIDENT-RESPONSE.md).
@@ -353,6 +353,19 @@ Use synthetic credentials and traffic; never include real secrets or user data i
 | Detection | DET-07: failed password/TOTP patterns and unusual success after failures |
 | Test | Wrong passwords/codes, repeated accepted code and distributed attempts cannot bypass the defined controls; no session before required factors; exercise legitimate recovery without silent factor removal |
 | Phase / references | P3; [identity](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md), [RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) |
+
+### AB-26 — Idle control stream keepalive abuse
+
+| Field | Specification |
+|---|---|
+| Asset / actor | Controller stream and queue capacity; authenticated or unauthenticated peer on the control channel |
+| Scenario | Send or withhold keepalives to hold idle streams open, fill the send queue with keepalives, or negotiate keepalive on a stream that did not opt in |
+| Impact | Resource exhaustion, a stalled subscriber that never times out, or an unexpected message on a stream that cannot parse it |
+| Likelihood | Estimate: a keepalive is a cheap message sent on every idle stream |
+| Mitigation | Opt-in only after proof (`accepts_keepalive`, ADR-139); keepalive bounded by the queue limits and the write deadline; no keepalive before authentication; no protocol version change |
+| Detection | `stream_close` outcome and reason, `queue_overflow` counts |
+| Test | A stream that did not opt in never receives a keepalive; an idle opted-in stream receives them within the interval; a slow subscriber hits the write deadline and the queue bound; oversized or malformed keepalive input is rejected before allocation |
+| Phase / references | P1; [ADR-139](../../MEMORY/DECISIONS.md), [P1-16](../../MEMORY/specs/P1-16-netmap-keepalive.md), ADR-146 |
 
 ## 4. Completion evidence
 

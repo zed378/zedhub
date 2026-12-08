@@ -176,6 +176,10 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 	}
 }
 
+// upStatusPollInterval bounds how often up rechecks status after activation
+// (initial value, R59 lab finding).
+const upStatusPollInterval = 50 * time.Millisecond
+
 func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {
 	var request localapi.UpRequest
 	if err := decodePayload(raw, &request); err != nil || len(request.ControllerURL) > localapi.MaxControllerURLBytes || len(request.PreauthKey) > localapi.MaxPreauthKeyBytes {
@@ -198,16 +202,32 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 	}
 	// ADR-099/P1-12: report the observed runtime state, not an invented "up"
 	// state that the CLI cannot interpret as successful activation.
-	result := upResult{State: "connecting"}
-	if h.deps.Status != nil {
+	if h.deps.Status == nil {
+		return success(upResult{State: "connecting"})
+	}
+	// ADR-110: Runtime.Up returns once the packet gate is open, but the status
+	// view is published just after the gate opens. Wait, bounded by the request
+	// deadline, only while status still says "connecting"; any other state is
+	// reported at once so disabled/expired/removed keep their exit codes.
+	ticker := time.NewTicker(upStatusPollInterval)
+	defer ticker.Stop()
+	for {
 		status, err := h.deps.Status.Status(ctx)
-		if err != nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return failure("NOT_CONNECTED"), nil
+		}
+		if err != nil {
 			return operationFailure(ctx, err), nil
 		}
-		result.State = status.State
-		result.NodeID, result.NetworkID, result.Addresses = status.NodeID, status.NetworkID, append([]string(nil), status.Addresses...)
+		if status.State != "connecting" {
+			return success(upResult{State: status.State, NodeID: status.NodeID, NetworkID: status.NetworkID, Addresses: append([]string(nil), status.Addresses...)})
+		}
+		select {
+		case <-ctx.Done():
+			return failure("NOT_CONNECTED"), nil
+		case <-ticker.C:
+		}
 	}
-	return success(result)
 }
 
 func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {

@@ -679,6 +679,23 @@ func testAddressUniquenessAndNoReuseAfterRemoval(t *testing.T, factory Factory) 
 	}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("re-enrolling removed machine_pubkey err = %v, want ErrConflict", err)
 	}
+
+	// ADR-142 / AB-03: pruning terminal detail must not release either address.
+	if _, err := repo.PruneRemovedNodes(ctx, now+store.RemovedNodeRetentionSeconds+4, store.MaxMaintenanceBatchRows); err != nil {
+		t.Fatalf("PruneRemovedNodes: %v", err)
+	}
+	if _, err := repo.GetNode(ctx, netID, n1ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("pruned detail error = %v, want ErrNotFound", err)
+	}
+	// Even an enrollment caller with an earlier clock cannot reuse a reservation.
+	if _, err := repo.EnrollNode(ctx, store.EnrollNodeParams{
+		NetworkID: netID, ClientOpID: []byte("ipam-pruned-reuse"),
+		MachinePubKey: randomBytes32(t), NodePubKey: randomBytes32(t), NodeName: "pruned-reuse",
+		PresentedToken: token, Pepper: pepper, StaticIPv4: &ip4, StaticIPv6: &ip6,
+		NowUnix: now + 7, Audit: newAudit("node.enroll", "node", nil, now+7),
+	}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("reusing pruned node address error = %v, want ErrConflict", err)
+	}
 }
 
 func testEchoGrantsConstraintsAndAtomicity(t *testing.T, factory Factory) {

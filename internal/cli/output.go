@@ -43,6 +43,7 @@ type peerResult struct {
 
 type statusResult struct {
 	State               string       `json:"state"`
+	Abandoning          bool         `json:"abandoning,omitempty"`
 	ControllerConnected bool         `json:"controllerConnected"`
 	NodeID              string       `json:"nodeID"`
 	NetworkID           string       `json:"networkID"`
@@ -54,6 +55,7 @@ type statusResult struct {
 
 type statusWire struct {
 	State               *string       `json:"state"`
+	Abandoning          *bool         `json:"abandoning,omitempty"`
 	ControllerConnected *bool         `json:"controllerConnected"`
 	NodeID              *string       `json:"nodeID"`
 	NetworkID           *string       `json:"networkID"`
@@ -165,6 +167,9 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 		return statusResult{}, false
 	}
 	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: append([]string{}, (*wire.Addresses)...), GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: append([]peerResult{}, (*wire.Peers)...)}
+	if wire.Abandoning != nil {
+		s.Abandoning = *wire.Abandoning
+	}
 	for i := range s.Peers {
 		s.Peers[i].Addresses = append([]string{}, s.Peers[i].Addresses...)
 	}
@@ -173,7 +178,7 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 
 func validState(state string) bool {
 	switch state {
-	case "disabled", "expired", "removed", "down", "connecting", "connected", "offline-lease", "gate-closed":
+	case "disabled", "expired", "removed", "down", "connecting", "connected", "offline-lease", "gate-closed", "abandoning":
 		return true
 	default:
 		return false

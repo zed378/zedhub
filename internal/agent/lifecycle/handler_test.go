@@ -121,6 +121,21 @@ func TestAB12_StatusOnlyReturnsSanitizedVisibleState(t *testing.T) {
 	}
 }
 
+func TestADR143_StatusPreservesAbandoningState(t *testing.T) {
+	h, err := New(Dependencies{Status: fakeStatus{value: Status{State: "abandoning", Abandoning: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := h.Handle(context.Background(), request("status", struct{}{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := payload(t, resp)
+	if got["state"] != "abandoning" || got["abandoning"] != true {
+		t.Fatalf("status=%v, want abandoning state and flag", got)
+	}
+}
+
 func TestAB12_PingRequiresOpenGateAndExplicitEchoGrant(t *testing.T) {
 	p := &fakePinger{results: []ping.Result{{Status: ping.StatusOK, RTT: 250 * time.Microsecond}, {Status: ping.StatusTimeout}}}
 	peer := Peer{NodeID: "peer", Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::9")}, Active: true, MayInitiateEcho: true}

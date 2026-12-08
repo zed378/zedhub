@@ -180,6 +180,19 @@ func TestADR099_CLIStatusAndPingJSONFields(t *testing.T) {
 		}
 	})
 
+	t.Run("abandoning", func(t *testing.T) {
+		var out, errout bytes.Buffer
+		r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
+			return json.RawMessage(`{"state":"abandoning","abandoning":true,"controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`), nil
+		})}
+		if code := r.Run(context.Background(), []string{"status"}); code != 0 {
+			t.Fatalf("status=%d stderr=%s", code, errout.String())
+		}
+		if !strings.Contains(out.String(), "State: abandoning") {
+			t.Fatalf("status output=%q", out.String())
+		}
+	})
+
 	t.Run("ping", func(t *testing.T) {
 		var out, errout bytes.Buffer
 		r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {

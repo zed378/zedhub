@@ -85,7 +85,10 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 	}
 	r := a.cfg.Runtime.Snapshot()
 	s := lifecycle.Status{State: "down", NodeID: a.cfg.NodeID, NetworkID: a.cfg.NetworkID, Addresses: []string{}, Peers: []lifecycle.StatusPeer{}}
-	if (r.Running || r.Starting) && !r.Stopping {
+	if r.Abandoning {
+		s.State = "abandoning"
+		s.Abandoning = true
+	} else if (r.Running || r.Starting) && !r.Stopping {
 		s.State = "connecting"
 	}
 	if r.Running && !r.Stopping {
@@ -115,6 +118,11 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 		}
 	}
 	rAfter := a.cfg.Runtime.Snapshot()
+	if rAfter.Abandoning {
+		s.State = "abandoning"
+		s.Abandoning = true
+		return s, nil
+	}
 	if !rAfter.Running || rAfter.Starting || rAfter.Stopping {
 		if (!rAfter.Running && !rAfter.Starting) || rAfter.Stopping {
 			s.State = "down"

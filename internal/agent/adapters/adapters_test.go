@@ -27,6 +27,20 @@ type runtimeSource struct{ state agentruntime.RuntimeStatus }
 
 func (s *runtimeSource) Snapshot() agentruntime.RuntimeStatus { return s.state }
 
+func TestADR143_StatusAbandoningAndDown(t *testing.T) {
+	a, _, r, _, _ := fixture(t)
+	r.state = agentruntime.RuntimeStatus{Abandoning: true}
+	st, err := a.Status(t.Context())
+	if err != nil || st.State != "abandoning" || !st.Abandoning || st.GateOpen || st.ControllerConnected || len(st.Peers) != 0 {
+		t.Fatalf("abandoning: %+v, %v", st, err)
+	}
+	r.state = agentruntime.RuntimeStatus{}
+	st, err = a.Status(t.Context())
+	if err != nil || st.State != "down" || st.Abandoning {
+		t.Fatalf("completed: %+v, %v", st, err)
+	}
+}
+
 type controlSource struct{ state control.ClientState }
 
 func (s *controlSource) Status() control.ClientStatus { return control.ClientStatus{State: s.state} }

@@ -128,6 +128,35 @@ Matches [P1-13 Section 08](../../../MEMORY/specs/P1-13-integration-and-abuse-sui
 
 ## Linux VM commands
 
+`--output DIR` selects the evidence directory. Before creating any namespace
+(including with `ZHLAB_PREFLIGHT_ONLY=1`), the runner refuses an existing output
+directory or existing `agent-a`, `agent-b`, `agent-c`, or `agent-e` child that
+is not a directory owned by UID 0 or has group/other write bits (`mode & 0022`).
+Agent children must not be symlinks. Output aliases are resolved as with the
+runner's `cd -P` before checking. Missing directories are created as root with
+mode `0700`; existing unsafe ownership or permissions are not repaired.
+Refusal exits nonzero with the single fixed diagnostic:
+
+```text
+test-lab: unsafe output directory: socket directory and parent must be root-owned directories without group/other write (ADR-044, ADR-059)
+```
+
+This matches `internal/agent/localapi/server_linux.go` (`openSocketDirectory`
+and `verifyDirectory`): it checks the socket directory and its immediate
+parent, which are the agent child and output directory in this harness.
+It does **not** require every higher ancestor to be root-owned or non-writable.
+The default root-created `mktemp` directory under `${TMPDIR:-/tmp}` therefore
+continues to satisfy the check even when `/tmp` is mode `1777`. A directory
+under a user's home fails this check if the output directory itself is still
+owned by that user; `sudo` does not change an existing directory's owner.
+
+Linux regression checks must cover foreign-owned and group/other-writable
+output directories, unsafe existing agent children (including symlinks),
+a missing nested output path, and the default mktemp path. For refusal cases,
+compare `ip netns list` before/after and require the fixed diagnostic without
+namespace creation. Shell syntax, ShellCheck and live Linux results remain
+separate validation evidence.
+
 ```bash
 # Missing-tool negative preflight checks:
 bash test/lab/overlay/negative-test.sh

@@ -80,6 +80,17 @@ All nftables operations and forwarding sysctls run inside owned namespaces.
 The script never flushes the host firewall or invokes iptables.
 Missing Linux/root/`ip`/`nft`/`go` prerequisites fail visibly.
 
+The separate [Phase 1 overlay runner](overlay/README.md#linux-vm-commands)
+validates `--output DIR` before creating namespaces: the resolved output
+directory and any existing `agent-{a,b,c,e}` socket directories must be
+UID-0-owned directories with no group/other write bits (`mode & 0022 == 0`),
+and agent children must not be symlinks (ADR-044, ADR-059). Missing directories
+are created privately as root. This is the socket-directory/immediate-parent
+check, not an ownership/mode check of every higher ancestor; the default
+root-created mktemp directory under `/tmp` remains allowed. Refusal uses one
+fixed `unsafe output directory` diagnostic. These overlay rules do not change
+the synthetic NAT runner's output handling above.
+
 Evidence contains the run id, kernel/nft versions, root IPv4/IPv6 route snapshots,
 namespace inventory and cleanup summary, profile manifest, probe/readiness logs,
 per-profile rules, artifact provenance and result status. `artifacts.txt` states

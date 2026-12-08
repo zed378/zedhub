@@ -50,6 +50,37 @@ lab_require_commands ip nft go sha256sum cmp awk grep rm python3 od tr
 [[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 [[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
 
+validate_output_directory() {
+  # ADR-044/ADR-059: OUTPUT_DIR is the socket parent; agent-* is the
+  # socket directory. localapi verifies these two levels, not all ancestors
+  # (in particular, the default mktemp directory may live under /tmp).
+  python3 - "$1" 2>/dev/null <<'PY' || lab_die "unsafe output directory: socket directory and parent must be root-owned directories without group/other write (ADR-044, ADR-059)"
+import os
+import stat
+import sys
+
+try:
+    # Match the runner's cd -P before constructing daemon socket paths.
+    output = os.path.realpath(sys.argv[1])
+    for path in [output] + [os.path.join(output, "agent-" + node) for node in "abce"]:
+        try:
+            metadata = os.stat(path, follow_symlinks=False)
+        except FileNotFoundError:
+            # Missing directories will be created as root with mode 0700.
+            continue
+        if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0
+                or metadata.st_mode & 0o022):
+            sys.exit(1)
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
+
+# P1-13: refuse incompatible evidence paths before even a preflight namespace.
+if [[ -n "$OUTPUT_DIR" && -z "$CLEANUP_ID" ]]; then
+  validate_output_directory "$OUTPUT_DIR"
+fi
+
 if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
   preflight_ns="zhlab-ovl-preflight-$$"
   lab_ns_exists "$preflight_ns" && lab_die "preflight namespace already exists: $preflight_ns"
@@ -95,8 +126,9 @@ MEMBER_C_NS="$RUN_TAG-member-c"
 if [[ -z "$OUTPUT_DIR" ]]; then
   OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zhlab-ovl-$RUN_ID.XXXXXX")
 else
-  mkdir -p -- "$OUTPUT_DIR"
+  (umask 077; mkdir -p -- "$OUTPUT_DIR")
 fi
+validate_output_directory "$OUTPUT_DIR"
 chmod 700 "$OUTPUT_DIR"
 OUTPUT_DIR=$(cd -P -- "$OUTPUT_DIR" && pwd)
 

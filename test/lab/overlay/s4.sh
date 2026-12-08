@@ -16,7 +16,7 @@ s4_extract_ips() {
 s4_json_uint() {
   local json_text=$1 field=$2 pat
   pat="\"$field\":([0-9]+)"
-  [[ $json_text =~ $pat ]] || lab_die "S4: missing uint field $field in JSON: $json_text"
+  [[ $json_text =~ $pat ]] || lab_die "S4: missing uint field in JSON"
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
@@ -33,7 +33,7 @@ s4_expect_ping_exit6() {
   rc=$?
   set -e
   printf '%s\n' "$out" > "$log_file"
-  [[ $rc -eq 6 ]] || lab_die "$label: expected zedhub ping exit 6, got $rc ($out)"
+  [[ $rc -eq 6 ]] || lab_die "S4: expected zedhub ping exit 6"
 }
 
 s4_wait_for_counter_inc() {
@@ -51,7 +51,7 @@ s4_wait_for_counter_inc() {
     fi
     sleep 0.05
   done
-  lab_die "$label: timed out waiting for $field > $before_val (last=$cur_json)"
+  lab_die "S4: timed out waiting for drop counter increase"
 }
 
 s4_wait_for_accept_inc() {
@@ -65,7 +65,7 @@ s4_wait_for_accept_inc() {
     fi
     sleep 0.05
   done
-  lab_die "$label: timed out waiting for $accept_field > $before_accept (last=$cur_json)"
+  lab_die "S4: timed out waiting for accept counter increase"
 }
 
 s4_inject_expect_drop() {
@@ -117,7 +117,7 @@ s4_setup_ctrl_db() {
   printf '%s\n' "$net_line" > "${log_prefix}-network.log"
   [[ $net_line =~ $network_pattern ]] || {
     umask "$old_umask"
-    lab_die "S4(e): could not parse network UUID from $net_line"
+    lab_die "S4(e): could not parse network UUID"
   }
   S4E_NET_ID=${BASH_REMATCH[1]}
   key_line=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin preauth-key create \
@@ -235,7 +235,7 @@ EOF
   lab_ns_exec "$s4e_ns" "$real_nft" list table inet zhlab_unrelated > "$ver_dir/unrelated-after.txt"
   local e1_nft_after e1_gate_drops_before e1_gate_drops_after e1_acc_before e1_acc_after
   e1_nft_after=$(s4_nft_status "$s4e_ns" zhlab-wg4a)
-  grep -Fq '"gate_open":[]' <<<"$e1_nft_after" || lab_die "S4(e1) gate_open was not closed ($e1_nft_after)"
+  grep -Fq '"gate_open":[]' <<<"$e1_nft_after" || lab_die "S4(e1) gate_open was not closed"
 
   # Prove closed gate drops traffic when interface exists.
   lab_ns_exec "$s4e_ns" ip link add zhlab-wg4a type veth peer name zhlab-wg4p
@@ -327,7 +327,7 @@ EOF
     grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || break
     sleep 0.05
   done
-  ! grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || lab_die "S4(e2) zhlab-wg4b remained UP after Isolate ($e2_link_out)"
+  ! grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || lab_die "S4(e2) zhlab-wg4b remained UP after Isolate"
 
   stop_daemon_clean bar_daemon_pid "$bar_sock" "s4e-bar"
   s4_stop_pid "$bar_ctrl_pid"
@@ -496,7 +496,7 @@ run_s4_ping_denied() {
   local a_live_snap a_live4 a_acc_before a_drop_before
   a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
   a_live4=$(s4_json_uint "$a_live_snap" live4)
-  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record outbound Echo Request ($a_live_snap)"
+  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record outbound Echo Request"
 
   # Wrong ID (16721 != 16720)
   a_drop_before=$(s4_json_uint "$a_live_snap" echo_in_drops)
@@ -541,7 +541,7 @@ run_s4_ping_denied() {
   s4_wait_for_accept_inc "$MEMBER_A_NS" zhlab-wga echo_in_accepts "$a_acc_before" "S4(c) pre-barrier live reply (16736/1)"
   a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
   a_live4=$(s4_json_uint "$a_live_snap" live4)
-  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record pre-barrier tuple 16736/1 ($a_live_snap)"
+  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record pre-barrier tuple 16736/1"
 
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_C_ID" \
@@ -553,9 +553,9 @@ run_s4_ping_denied() {
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s4c-status-b-with-c.json" present '"gateOpen":true' "S4(c) B gateOpen after A->C grant"
   a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
   grep -Fq '"gate_open":["zhlab-wga"]' <<<"$a_live_snap" || \
-    lab_die "S4(c) A nft gate_open not open after A->C grant ($a_live_snap)"
+    lab_die "S4(c) A nft gate_open not open after A->C grant"
   a_live4=$(s4_json_uint "$a_live_snap" live4)
-  (( a_live4 == 0 )) || lab_die "S4(c) A live4 was not flushed across policy_revision barrier ($a_live_snap)"
+  (( a_live4 == 0 )) || lab_die "S4(c) A live4 was not flushed across policy_revision barrier"
 
   # Re-establish A<->B WireGuard session and B's learned return endpoint using a
   # distinct tuple (16737/1) so the stale tuple (16736/1) stays absent from live4.
@@ -565,7 +565,7 @@ run_s4_ping_denied() {
   s4_wait_for_accept_inc "$MEMBER_A_NS" zhlab-wga echo_in_accepts "$a_acc_before" "S4(c) post-barrier WireGuard prime (16737/1)"
   a_live_snap=$(s4_nft_status "$MEMBER_A_NS" zhlab-wga)
   a_live4=$(s4_json_uint "$a_live_snap" live4)
-  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record post-barrier prime tuple 16737/1 ($a_live_snap)"
+  (( a_live4 >= 1 )) || lab_die "S4(c) A live4 did not record post-barrier prime tuple 16737/1"
   a_acc_before=$(s4_json_uint "$a_live_snap" echo_in_accepts)
   lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/labinject" -mode=send-tun \
     -ifname=zhlab-wgb -src="$b_v4" -dst="$a_v4" -kind=echo-rep -id=16737 -seq=1
@@ -616,14 +616,14 @@ run_s4_ping_denied() {
   spoof_cnt=$(s4_json_uint "$obs_json" overlay_spoof_matches)
   ovl_v4=$(s4_json_uint "$obs_json" overlay_ingress_v4)
   ovl_v6=$(s4_json_uint "$obs_json" overlay_ingress_v6)
-  (( tx_cnt >= 4 )) || lab_die "S4(d) expected >= 4 encrypted WireGuard transport packets on underlay ($obs_json)"
+  (( tx_cnt >= 4 )) || lab_die "S4(d) expected >= 4 encrypted WireGuard transport packets on underlay"
   (( spoof_cnt == 0 && ovl_v4 == 0 && ovl_v6 == 0 )) || \
-    lab_die "S4(d) spoofed inner packet leaked past WireGuard AllowedIPs onto zhlab-wgb ($obs_json)"
+    lab_die "S4(d) spoofed inner packet leaked past WireGuard AllowedIPs onto zhlab-wgb"
   b_nft_after=$(s4_nft_status "$REACHABLE_B_NS" zhlab-wgb)
   local fld
   for fld in pre_frag_drops in_filter_drops echo_in_drops echo_in_accepts; do
     if (( $(s4_json_uint "$b_nft_before" "$fld") != $(s4_json_uint "$b_nft_after" "$fld") )); then
-      lab_die "S4(d) B nftables counter $fld changed during spoof burst (before=$b_nft_before after=$b_nft_after)"
+      lab_die "S4(d) B nftables counter changed during spoof burst"
     fi
   done
 

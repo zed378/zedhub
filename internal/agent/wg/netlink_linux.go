@@ -198,9 +198,18 @@ func waitNetlink(ctx context.Context, fd int, events int16) error {
 	}
 }
 
-func readNetlinkDump(ctx context.Context, seq uint32, isDump bool, receive func([]byte) (int, error)) ([]parsedNLMsg, error) {
+func readNetlinkDump(ctx context.Context, seq uint32, isDump bool, receive func([]byte) (int, error)) (result []parsedNLMsg, resultErr error) {
 	var out []parsedNLMsg
 	buf := make([]byte, netlinkMaxBytes)
+	defer clear(buf)
+	defer func() {
+		// AB-21: an incomplete dump has no caller to clear its copied data.
+		if resultErr != nil {
+			for _, msg := range out {
+				clear(msg.data)
+			}
+		}
+	}()
 	bytesRead, messages := 0, 0
 	for {
 		if err := ctx.Err(); err != nil {
@@ -241,11 +250,19 @@ func readNetlinkDump(ctx context.Context, seq uint32, isDump bool, receive func(
 	}
 }
 
-func parseNetlinkPackets(raw []byte, expectedSeq uint32) ([]parsedNLMsg, bool, error) {
+func parseNetlinkPackets(raw []byte, expectedSeq uint32) (result []parsedNLMsg, done bool, resultErr error) {
 	if len(raw) > netlinkMaxBytes {
 		return nil, false, errors.New("netlink: datagram byte limit exceeded")
 	}
 	var out []parsedNLMsg
+	defer func() {
+		// AB-21: reject the whole datagram without retaining earlier payloads.
+		if resultErr != nil {
+			for _, msg := range out {
+				clear(msg.data)
+			}
+		}
+	}()
 	offset := 0
 	for offset+unix.SizeofNlMsghdr <= len(raw) {
 		hdr := unix.NlMsghdr{

@@ -552,7 +552,7 @@ func TestAB21_Runtime_NoSecretsInErrorsAcrossLifecycleFailures(t *testing.T) {
 			t.Fatal("expected error, got nil")
 		}
 		if scanErr := diag.ScanForSecretPatterns(strings.NewReader(err.Error())); scanErr != nil {
-			t.Fatalf("error leaked secret (%v): %v", scanErr, err)
+			t.Fatal("error leaked secret")
 		}
 	}
 

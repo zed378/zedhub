@@ -5,6 +5,48 @@ import (
 	"testing"
 )
 
+// AB-21: collection can stop inside a quoted credential, including after an escape.
+func TestAB21RedactTruncatedQuotedCredential(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"double quote", `password="fixture prefix tail`},
+		{"single quote", `password='fixture prefix tail`},
+		{"json", `{"api_token":"fixture, prefix; tail`},
+		{"escaped quote", `password="fixture\" prefix tail`},
+		{"trailing escape", `password="fixture prefix tail\`},
+		{"newline", "password=\"fixture\nprefix tail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Redact(tc.input)
+			if strings.Contains(got, "fixture") || strings.Contains(got, "prefix") || strings.Contains(got, "tail") {
+				t.Fatal("truncated quoted credential reached diagnostic output")
+			}
+			if !strings.Contains(got, Redacted) {
+				t.Fatal("truncated quoted credential was not marked as redacted")
+			}
+			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+				t.Fatal("redacted truncated credential rejected")
+			}
+		})
+	}
+}
+
+// AB-21: a whitespace boundary after the marker must not hide a truncated secret.
+func TestAB21ScannerRejectsTruncatedQuotedRedactedPrefix(t *testing.T) {
+	for _, input := range []string{
+		`password="[REDACTED] fixture tail`,
+		`password='[REDACTED] fixture tail`,
+	} {
+		if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+			t.Fatal("truncated quoted credential with redacted prefix bypassed scanner")
+		} else if strings.Contains(err.Error(), "fixture") || strings.Contains(err.Error(), "tail") {
+			t.Fatal("scanner error exposed truncated credential bytes")
+		}
+	}
+}
+
 // AB-21: truncated error or panic output must not expose a partial PEM key.
 func TestAB21RedactTruncatedPrivateKey(t *testing.T) {
 	for _, kind := range []string{"", "RSA ", "EC ", "OPENSSH "} {

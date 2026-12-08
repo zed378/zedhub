@@ -1470,11 +1470,11 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 		pepRawB64,
 	} {
 		if secret != "" && strings.Contains(telemetry, secret) {
-			t.Fatalf("telemetry leaked secret fragment %q", secret)
+			t.Fatal("telemetry leaked secret fragment")
 		}
 	}
 	if err := diag.ScanForSecretPatterns(strings.NewReader(telemetry)); err != nil {
-		t.Fatalf("diag.ScanForSecretPatterns flagged telemetry: %v", err)
+		t.Fatal("diag.ScanForSecretPatterns flagged telemetry")
 	}
 
 	// 3. Inspect persisted SQLite database and audit rows for plaintext secrets or pepper.
@@ -1485,10 +1485,10 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 	for _, ev := range audits.Items {
 		rowText := ev.Actor + " " + ev.Action + " " + ev.MetadataJSON
 		if strings.Contains(rowText, wire) || strings.Contains(rowText, "zhpa_") || strings.Contains(rowText, pepHex) {
-			t.Fatalf("audit event leaked secret: %+v", ev)
+			t.Fatal("audit event leaked secret")
 		}
 		if err := diag.ScanForSecretPatterns(strings.NewReader(rowText)); err != nil {
-			t.Fatalf("audit event failed diag scan: %v", err)
+			t.Fatal("audit event failed diag scan")
 		}
 	}
 
@@ -1509,7 +1509,7 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 		[]byte(pepRawB64),
 	} {
 		if len(forbidden) > 0 && bytes.Contains(rawBytes, forbidden) {
-			t.Fatalf("SQLite database file contained plaintext secret/pepper bytes (%q)", string(forbidden))
+			t.Fatal("SQLite database file contained plaintext secret/pepper bytes")
 		}
 	}
 }
@@ -1526,12 +1526,12 @@ func TestAB21_IPAM_ErrorsRedactInputAndPassDiagScan(t *testing.T) {
 		if _, err := ipam.ValidateIPv4Prefix(c); err != nil {
 			errs = append(errs, err)
 		} else {
-			t.Fatalf("ValidateIPv4Prefix accepted canary %q", c)
+			t.Fatal("ValidateIPv4Prefix accepted canary")
 		}
 		if _, err := ipam.ValidateIPv6ULAPrefix(c); err != nil {
 			errs = append(errs, err)
 		} else {
-			t.Fatalf("ValidateIPv6ULAPrefix accepted canary %q", c)
+			t.Fatal("ValidateIPv6ULAPrefix accepted canary")
 		}
 		if _, _, err := ipam.AllocateLowestFree(c, "fd11:2233:4455::/48", nil, nil); err != nil {
 			errs = append(errs, err)
@@ -1541,18 +1541,18 @@ func TestAB21_IPAM_ErrorsRedactInputAndPassDiagScan(t *testing.T) {
 		errs = append(errs, err)
 	}
 	if !errors.Is(errs[0], ipam.ErrInvalidIPv4Prefix) || !errors.Is(errs[1], ipam.ErrInvalidIPv6Prefix) {
-		t.Fatalf("unexpected sentinel errors: %v / %v", errs[0], errs[1])
+		t.Fatal("unexpected IPAM sentinel errors")
 	}
 
 	for _, e := range errs {
 		msg := e.Error()
 		for _, c := range canaries {
 			if strings.Contains(msg, c) || strings.Contains(msg, "SYNTHETIC_SECRET_") || strings.Contains(msg, "zhpa_") {
-				t.Fatalf("IPAM error leaked canary input: %q", msg)
+				t.Fatal("IPAM error leaked canary input")
 			}
 		}
 		if err := diag.ScanForSecretPatterns(strings.NewReader(msg)); err != nil {
-			t.Fatalf("IPAM error failed diag scan: %v", err)
+			t.Fatal("IPAM error failed diag scan")
 		}
 	}
 }

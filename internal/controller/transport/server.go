@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -39,6 +40,8 @@ type ServerConfig struct {
 	NetmapStreamer   NetmapStreamer
 	RESTHandler      http.Handler
 	HealthCheck      func(context.Context) error
+	// ErrorLogWriter receives fixed-category HTTP diagnostics; nil disables output (AB-21).
+	ErrorLogWriter io.Writer
 
 	HandshakeDeadline time.Duration // Defaults to 15s (ADR-046)
 	WriteDeadline     time.Duration // Defaults to 5s (ADR-046)
@@ -143,15 +146,18 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ConnState:         s.onConnState,
-		ErrorLog:          newHTTPErrorLog(),
+		ErrorLog:          newHTTPErrorLog(cfg.ErrorLogWriter),
 	}
 	return s, nil
 }
 
-// AB-21/ADR-125: net/http logs TLS errors and recovered panics outside the
-// controller event sink. Replace their raw text with one fixed category.
-func newHTTPErrorLog() *log.Logger {
-	handler := slog.NewTextHandler(log.Writer(), &slog.HandlerOptions{
+// AB-21/ADR-125: route implicit TLS/panic diagnostics to the controller's
+// configured destination, replacing raw dependency text with one fixed category.
+func newHTTPErrorLog(w io.Writer) *log.Logger {
+	if w == nil {
+		w = io.Discard
+	}
+	handler := slog.NewTextHandler(w, &slog.HandlerOptions{
 		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
 			if len(groups) == 0 && attr.Key == slog.TimeKey {
 				return slog.Time(slog.TimeKey, attr.Value.Time().UTC())

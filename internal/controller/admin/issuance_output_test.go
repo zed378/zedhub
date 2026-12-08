@@ -15,6 +15,7 @@ import (
 
 type rejectedKeyOutput struct {
 	partial bool
+	noError bool
 	payload string
 }
 
@@ -24,18 +25,25 @@ func (w *rejectedKeyOutput) Write(p []byte) (int, error) {
 	if w.partial {
 		n = len(p) / 2
 	}
+	if w.noError {
+		return n, nil
+	}
 	return n, errors.New(string(p))
 }
 
 // P1-05/AB-21: failure to deliver the one-time secret must not report success
 // or repeat the secret through a writer's untrusted error message.
 func TestAB21_PreAuthIssuanceOutputFailure(t *testing.T) {
-	for _, partial := range []bool{false, true} {
-		name := "rejected"
-		if partial {
-			name = "partial"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		partial, noError bool
+	}{
+		{name: "rejected"},
+		{name: "partial", partial: true},
+		{name: "zero without error", noError: true},
+		{name: "short without error", partial: true, noError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			dbPath := initTestDB(t)
 			opts := testOpts(0)
@@ -49,7 +57,7 @@ func TestAB21_PreAuthIssuanceOutputFailure(t *testing.T) {
 					t.Fatalf("setup exit=%d", code)
 				}
 			}
-			output := &rejectedKeyOutput{partial: partial}
+			output := &rejectedKeyOutput{partial: tc.partial, noError: tc.noError}
 			code := admin.RunWithOptions(ctx, []string{
 				"admin", "preauth-key", "create", "--db", dbPath,
 				"--network", "issuance", "--pepper-file", pepperPath,

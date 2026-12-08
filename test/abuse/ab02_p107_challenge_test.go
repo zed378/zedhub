@@ -532,7 +532,7 @@ func TestAB21_P107_DiagnosticRedaction_PrivateKeyAndTokenExcluded(t *testing.T) 
 		ControllerId: "wrong.controller.test",
 	})
 	if signErr == nil || strings.Contains(signErr.Error(), raw) || strings.Contains(signErr.Error(), "zhpa_") {
-		t.Fatalf("signErr unexpectedly nil or leaked secret: %v", signErr)
+		t.Fatal("signErr unexpectedly nil or leaked secret")
 	}
 }
 

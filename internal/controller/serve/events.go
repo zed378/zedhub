@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 
 	"github.com/zed378/zedhub/internal/controller/transport"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
@@ -14,7 +15,22 @@ import (
 
 // EventLogger accepts only bounded categories, never request data or error text
 // (AB-21). It creates no worker; the operator owns the destination (PG-29).
-type EventLogger struct{ logger *slog.Logger }
+type EventLogger struct {
+	logger      *slog.Logger
+	destination io.Writer
+}
+
+// ADR-125/AB-21: all handlers share the same lock when writing a complete line.
+type eventDestination struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (w *eventDestination) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.w.Write(p)
+}
 
 // NewEventLogger serializes complete lines through slog's handler (AB-21).
 // A nil destination disables output without changing controller behavior.
@@ -22,7 +38,16 @@ func NewEventLogger(w io.Writer) *EventLogger {
 	if w == nil {
 		w = io.Discard
 	}
-	return &EventLogger{logger: slog.New(slog.NewTextHandler(w, nil)).With("component", "zedhub-controller")}
+	destination := &eventDestination{w: w}
+	handler := slog.NewTextHandler(destination, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, attr slog.Attr) slog.Attr {
+			if len(groups) == 0 && attr.Key == slog.TimeKey {
+				return slog.Time(slog.TimeKey, attr.Value.Time().UTC())
+			}
+			return attr
+		},
+	})
+	return &EventLogger{logger: slog.New(handler).With("component", "zedhub-controller"), destination: destination}
 }
 
 func (e *EventLogger) emit(event, reason string, failed bool) {

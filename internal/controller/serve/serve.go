@@ -166,6 +166,7 @@ func Run(ctx context.Context, cfg Config) error {
 		NetmapStreamer:         hub,
 		RESTHandler:            restHandler,
 		HealthCheck:            cfg.Repo.Ping,
+		ErrorLogWriter:         events.destination,
 	})
 	if err != nil {
 		wrapped := fmt.Errorf("build controller transport: %w", store.ErrInvalidInput)
@@ -217,6 +218,9 @@ func runLifecycle(ctx context.Context, srv controllerServer, publisher controlle
 	case publisherErr = <-publisherDone:
 		publisherDone = nil
 	}
+	// P1-06/P1-08: classify an early publisher exit before our teardown or a
+	// later parent cancellation can hide an independent worker failure.
+	publisherStopErr := ctx.Err()
 	cancel()
 	shutdownErr := shutdownServer(srv)
 	if serverDone != nil {
@@ -224,6 +228,7 @@ func runLifecycle(ctx context.Context, srv controllerServer, publisher controlle
 	}
 	if publisherDone != nil {
 		publisherErr = <-publisherDone
+		publisherStopErr = runCtx.Err()
 	}
 
 	// AB-21: dependency errors can contain credentials or raw netmap data.
@@ -232,7 +237,7 @@ func runLifecycle(ctx context.Context, srv controllerServer, publisher controlle
 	if serverErr != nil {
 		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
 	}
-	if publisherErr != nil && !errors.Is(publisherErr, ctx.Err()) {
+	if publisherErr != nil && !errors.Is(publisherErr, publisherStopErr) {
 		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
 	}
 	return errors.Join(append(failures, shutdownErr)...)

@@ -133,6 +133,16 @@ func nftHelper(dir string) int {
 	if err = os.WriteFile(state, b, 0600); err != nil {
 		return 2
 	}
+	// AB-10: a committed gate-open can fail acknowledgement through bounded
+	// output handling even though the child has exited and been reaped.
+	if strings.Contains(script, "add element") && strings.Contains(script, "gate_open") {
+		switch string(mode) {
+		case "open-stdout-overflow":
+			_, _ = os.Stdout.Write(bytes.Repeat([]byte("x"), MaxNFTReadbackBytes+1))
+		case "open-stderr-overflow":
+			_, _ = os.Stderr.Write(bytes.Repeat([]byte("x"), 8193))
+		}
+	}
 	return 0
 }
 

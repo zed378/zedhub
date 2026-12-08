@@ -15,7 +15,9 @@ const (
 )
 
 var (
-	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)("(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|\[REDACTED\][^\s,;\}\]]*|[^\s,;\}\]]+)`)
+	// AB-21: an interrupted quoted value extends through the end of the diagnostic,
+	// including whitespace and a trailing escape; never fall back to its first word.
+	credentialAssignment = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])*(?:"|\\?\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?\z)|\[REDACTED\][^\s,;\}\]]*|[^\s,;\}\]]+)`)
 	bearerCredential     = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+`)
 	syntheticSecret      = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)
 	// AB-21: diagnostics may truncate a PEM block before its closing marker.

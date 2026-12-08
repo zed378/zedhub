@@ -105,11 +105,13 @@ func validPreauth(b []byte) bool {
 }
 
 func readSecret(r io.Reader, oneLine bool) ([]byte, error) {
+	// AB-21: one bounded allocation lets every read buffer be cleared, including
+	// partial reads and over-limit input, without abandoned io.ReadAll buffers.
+	var input [maxSecretInput + 1]byte
+	defer clear(input[:])
 	var b []byte
 	var err error
 	if oneLine {
-		var input [maxSecretInput + 1]byte
-		defer clear(input[:])
 		n := 0
 		for n < len(input) {
 			var read int
@@ -130,9 +132,26 @@ func readSecret(r io.Reader, oneLine bool) ([]byte, error) {
 				break
 			}
 		}
-		b = bytes.Clone(input[:n])
+		b = input[:n]
 	} else {
-		b, err = io.ReadAll(io.LimitReader(r, maxSecretInput+1))
+		n := 0
+		for n < len(input) {
+			var read int
+			read, err = r.Read(input[n:])
+			n += read
+			if errors.Is(err, io.EOF) {
+				err = nil
+				break
+			}
+			if err != nil {
+				break
+			}
+			if read == 0 {
+				err = io.ErrNoProgress
+				break
+			}
+		}
+		b = input[:n]
 	}
 	if err != nil || len(b) > maxSecretInput {
 		clear(b)

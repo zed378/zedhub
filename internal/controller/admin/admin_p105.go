@@ -136,16 +136,19 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	}
 
 	// Secret key material is printed once to stdout on creation and never stored or logged (Hard rule 1).
-	_, err = fmt.Fprintf(stdout, "credential_id=%s network_id=%s reusable=%t expires_at=%s key=%s\n",
+	output := fmt.Appendf(nil, "credential_id=%s network_id=%s reusable=%t expires_at=%s key=%s\n",
 		cred.CredentialID.String(),
 		cred.NetworkID.String(),
 		cred.Reusable,
 		time.Unix(cred.ExpiresAt, 0).UTC().Format(time.RFC3339),
 		wireStr,
 	)
-	if err != nil {
+	defer clear(output)
+	n, err := stdout.Write(output)
+	if err != nil || n != len(output) {
 		// P1-05/AB-21: issuance has committed, but failed one-time delivery is
-		// not success; a writer error may itself contain the credential.
+		// not success, even for a short write without an error. Never retry or
+		// expose a writer error, which may itself contain the credential.
 		return fmt.Errorf("write pre-auth key: %w", store.ErrStorage)
 	}
 	return nil

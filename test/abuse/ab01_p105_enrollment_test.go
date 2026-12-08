@@ -432,10 +432,10 @@ func TestAB04_P105_PreAuthKey_MalformedOversizedParserBounded(t *testing.T) {
 	for _, in := range inputs {
 		_, err := preauthkey.Parse(in)
 		if !errors.Is(err, preauthkey.ErrInvalid) {
-			t.Fatalf("Parse(%d bytes) err = %v, want ErrInvalid", len(in), err)
+			t.Fatalf("Parse(%d bytes) did not return ErrInvalid", len(in))
 		}
 		if strings.Contains(err.Error(), "zhpa_") || strings.Contains(err.Error(), "badprefix_") {
-			t.Fatalf("Parse error echoed input token: %q", err.Error())
+			t.Fatal("Parse error echoed input token")
 		}
 	}
 }
@@ -447,7 +447,7 @@ func TestAB21_P105_PreAuthKey_UnprintableRedactedAndNeverLogged(t *testing.T) {
 	}
 	raw := k.WireValue()
 	if !strings.HasPrefix(raw, "zhpa_") {
-		t.Fatalf("expected zhpa_ prefix, got %q", raw)
+		t.Fatal("expected pre-auth key prefix")
 	}
 	for _, formatted := range []string{
 		fmt.Sprintf("%v", k),
@@ -457,14 +457,14 @@ func TestAB21_P105_PreAuthKey_UnprintableRedactedAndNeverLogged(t *testing.T) {
 		fmt.Sprintf("%v", struct{ Key preauthkey.Key }{Key: k}),
 	} {
 		if strings.Contains(formatted, raw) || strings.Contains(formatted, "zhpa_") {
-			t.Fatalf("preauthkey.Key leaked via fmt: %q", formatted)
+			t.Fatal("preauthkey.Key leaked via fmt")
 		}
 	}
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	logger.Info("key check", slog.Any("key", k))
 	if strings.Contains(logBuf.String(), raw) || strings.Contains(logBuf.String(), "zhpa_") {
-		t.Fatalf("preauthkey.Key leaked via slog: %s", logBuf.String())
+		t.Fatal("preauthkey.Key leaked via slog")
 	}
 }
 

@@ -50,7 +50,7 @@ func TestAB21_AgentConfigErrorsDoNotExposeInput(t *testing.T) {
 		t.Fatal("Parse accepted unknown field")
 	}
 	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("config error exposed synthetic secret: %v", err)
+		t.Fatal("config error exposed synthetic secret")
 	}
 }
 

@@ -5,7 +5,9 @@ package abuse
 import (
 	"bytes"
 	"context"
+	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	agentctl "github.com/zed378/zedhub/internal/agent/control"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/diag"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc"
 )
@@ -100,9 +103,46 @@ func TestAB26_ControlKeepalive_NoStateChangeOrPerMessageLog(t *testing.T) {
 	if got := bytes.Count([]byte(afterLogs), []byte("\n")) - bytes.Count([]byte(beforeLogs), []byte("\n")); got != 1 {
 		t.Fatalf("events after keepalives and duplicate = %d, want one duplicate event", got)
 	}
+	if err := diag.ScanForSecretPatterns(strings.NewReader(afterLogs)); err != nil {
+		t.Fatal("keepalive logs contain secret-like data")
+	}
+	for _, forbidden := range []string{fixture.GetNetworkId(), fixture.GetRecipientNodeId(), "controller.test", addr} {
+		if strings.Contains(afterLogs, forbidden) {
+			t.Fatal("keepalive logs contain identity or listen address")
+		}
+	}
 	now.Store(2000)
 	if receiver.CheckLease(context.Background()) || !receiver.Status().LeaseExpired || len(applier.errors) != 1 {
 		t.Fatal("keepalive extended the original lease")
+	}
+}
+
+// AB-21: a failed apply after stream activity must not echo dependency context.
+func TestAB21_ControlKeepalive_FailedApplyEventsRedactContext(t *testing.T) {
+	fixture := netmapBoundFixture()
+	for _, tc := range []struct {
+		name, detail string
+	}{
+		{"secret", "SYNTHETIC_SECRET_keepalive_apply"},
+		{"network", fixture.GetNetworkId()},
+		{"recipient", fixture.GetRecipientNodeId()},
+		{"controller", "controller.test"},
+		{"listen", "127.0.0.1:8443"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var output keepaliveEventBuffer
+			bootstrap.NewEventLogger(&output).Apply(errors.New(tc.detail))
+			logs := output.String()
+			if logs == "" {
+				t.Fatal("failed apply emitted no diagnostic event")
+			}
+			if err := diag.ScanForSecretPatterns(strings.NewReader(logs)); err != nil {
+				t.Fatal("failed apply logs contain secret-like data")
+			}
+			if strings.Contains(logs, tc.detail) {
+				t.Fatal("failed apply logs contain dependency context")
+			}
+		})
 	}
 }
 

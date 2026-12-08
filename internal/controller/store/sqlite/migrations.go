@@ -132,7 +132,11 @@ func (l *fileMigrationLocker) Unlock(_ context.Context, _ *sql.DB) error {
 		}
 	}
 	<-l.gate
-	return err
+	if err != nil {
+		// AB-21: OS unlock/close diagnostics must not escape the lock boundary.
+		return fmt.Errorf("release migration lock: %w", store.ErrMigrationLock)
+	}
+	return nil
 }
 
 func runMigrationsAndValidate(ctx context.Context, db *sql.DB, dbPath string, migrationsFS fs.FS, lockTimeout time.Duration) error {

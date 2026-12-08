@@ -309,11 +309,9 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 			return err
 		}
 	}
-	if err := m.applyLocked(ctx, script); err != nil {
-		return err
-	}
-	// ADR-055: an acknowledged open followed by failed verification must close
-	// again. Unknown outcomes forbid more nft work until owned-link isolation.
+	// ADR-055 / AB-10: register rollback before the open attempt: even a
+	// bounded-output error can follow a committed open. Unknown outcomes
+	// forbid more nft work until owned-link isolation.
 	defer func() {
 		if err == nil || m.unknown {
 			return
@@ -326,6 +324,9 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 		}
 		err = errors.Join(err, m.closeGateLocked(cleanupCtx))
 	}()
+	if err := m.applyLocked(ctx, script); err != nil {
+		return err
+	}
 	snap, exists, rErr := m.readbackLocked(ctx)
 	if rErr != nil {
 		return rErr

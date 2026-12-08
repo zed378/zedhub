@@ -196,6 +196,15 @@ func (h *Handler) VerifyAndConsumeProof(ctx context.Context, in transport.Verify
 		return nil, status.Error(codes.PermissionDenied, "node key expired")
 	}
 
+	// ADR-040/ADR-046: a membership read may finish as cancellation or expiry
+	// occurs; completing the read must not extend the proof's authority.
+	if err := ctx.Err(); err != nil {
+		return nil, mapStoreErrorToStatus(err, "membership lookup failed")
+	}
+	if !h.ledger.now().Before(claimed.Deadline) {
+		return nil, status.Error(codes.Unauthenticated, "challenge expired")
+	}
+
 	h.authOK.Add(1)
 	return &transport.AuthenticatedSession{
 		StreamID:        in.StreamID,

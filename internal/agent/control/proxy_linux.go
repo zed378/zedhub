@@ -22,6 +22,7 @@ func loadProxyConfigForUID(configPath, credsPath string, expectedUID uint32) (*P
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidProxyConfig, err)
 	}
+	defer clear(cfgBytes)
 	parsed, err := parseProxyFile(cfgBytes)
 	if err != nil {
 		return nil, ErrInvalidProxyConfig
@@ -37,8 +38,8 @@ func loadProxyConfigForUID(configPath, credsPath string, expectedUID uint32) (*P
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidProxyConfig, err)
 		}
+		defer clear(credBytes)
 		creds, err = ParseProxyCredentials(credBytes)
-		clear(credBytes)
 		if err != nil {
 			return nil, err
 		}

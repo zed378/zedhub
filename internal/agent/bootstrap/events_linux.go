@@ -40,7 +40,15 @@ func NewEventLogger(w io.Writer) *EventLogger {
 		w = io.Discard
 	}
 	e := &EventLogger{writer: w}
-	e.logger = slog.New(slog.NewTextHandler(e, nil)).With("component", "zedhubd")
+	e.logger = slog.New(slog.NewTextHandler(e, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			// ADR-125: host timezone never changes event timestamp semantics.
+			if attr.Key == slog.TimeKey && attr.Value.Kind() == slog.KindTime {
+				attr.Value = slog.TimeValue(attr.Value.Time().UTC())
+			}
+			return attr
+		},
+	})).With("component", "zedhubd")
 	return e
 }
 

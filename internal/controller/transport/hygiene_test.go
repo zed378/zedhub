@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -122,7 +123,7 @@ func TestAB21_HTTPHandshakeDiagnosticRedacted(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(hygieneLogCapture{lines: lines})
 	defer log.SetOutput(previous)
-	srv, err := NewServer(ServerConfig{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	srv, err := NewServer(ServerConfig{ErrorLogWriter: hygieneLogCapture{lines: lines}, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		return nil, errors.New(canary)
 	}})
 	if err != nil {
@@ -153,6 +154,44 @@ func TestAB21_HTTPHandshakeDiagnosticRedacted(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("missing safe transport diagnostic")
+	}
+}
+
+// AB-21: disabled diagnostics must never escape to the global process logger.
+func TestAB21_HTTPDiagnosticNilWriterIsSilent(t *testing.T) {
+	var global bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&global)
+	defer log.SetOutput(previous)
+	srv, err := NewServer(ServerConfig{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return nil, errors.New("synthetic-certificate-failure")
+	}})
+	if err != nil {
+		t.Fatal("create server")
+	}
+	srv.httpServer.ErrorLog.Print("synthetic-diagnostic-input")
+	if global.Len() != 0 {
+		t.Fatal("disabled HTTP diagnostic escaped to global logger")
+	}
+}
+
+// AB-21: injected destinations receive only the fixed transport category.
+func TestAB21_HTTPDiagnosticUsesConfiguredWriter(t *testing.T) {
+	var configured, global bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&global)
+	defer log.SetOutput(previous)
+	srv, err := NewServer(ServerConfig{ErrorLogWriter: &configured, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return nil, errors.New("synthetic-certificate-failure")
+	}})
+	if err != nil {
+		t.Fatal("create server")
+	}
+	srv.httpServer.ErrorLog.Print("synthetic-diagnostic-input")
+	if global.Len() != 0 || strings.Count(configured.String(), "\n") != 1 ||
+		!strings.Contains(configured.String(), "event=transport_error outcome=failure reason=failure") ||
+		strings.Contains(configured.String(), "synthetic") {
+		t.Fatal("HTTP diagnostic did not use the configured sanitized destination")
 	}
 }
 

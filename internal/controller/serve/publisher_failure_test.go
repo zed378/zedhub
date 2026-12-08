@@ -67,3 +67,31 @@ func TestAB21_LifecycleAcceptsPublisherParentCancellation(t *testing.T) {
 		}
 	})
 }
+
+// P1-06/P1-08: a clean server exit cancels and joins the publisher locally.
+func TestAB21_LifecycleAcceptsPublisherTeardownCancellation(t *testing.T) {
+	if err := runLifecycle(t.Context(), &stubLifecycleServer{}, &stubLifecyclePublisher{}, nil); err != nil {
+		t.Fatal("local publisher teardown reported as failure")
+	}
+}
+
+type parentCancelShutdownServer struct {
+	publisherFailureServer
+	cancel context.CancelFunc
+}
+
+func (s *parentCancelShutdownServer) Shutdown(context.Context) error {
+	s.cancel()
+	return nil
+}
+
+// AB-21: parent cancellation during shutdown must not hide an earlier failure.
+func TestAB21_LifecyclePreservesPublisherFailureDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv := &parentCancelShutdownServer{cancel: cancel}
+	err := runLifecycle(ctx, srv, failingLifecyclePublisher{err: context.Canceled}, nil)
+	if !errors.Is(err, store.ErrStorage) {
+		t.Fatal("shutdown cancellation hid independent publisher failure")
+	}
+}

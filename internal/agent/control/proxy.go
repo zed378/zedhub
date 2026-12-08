@@ -150,15 +150,33 @@ func ParseProxyCredentials(data []byte) (*ProxyCredentials, error) {
 	if len(data) == 0 || len(data) > maxProxyCredsBytes {
 		return nil, ErrInvalidProxyConfig
 	}
-	line := strings.TrimSuffix(string(data), "\n")
-	if len(data) > 0 && data[len(data)-1] == '\n' {
-		line = strings.TrimSuffix(line, "\r")
+	line := data
+	if line[len(line)-1] == '\n' {
+		line = line[:len(line)-1]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
 	}
-	username, password, ok := strings.Cut(line, ":")
-	if !ok {
+	separator := bytes.IndexByte(line, ':')
+	if separator <= 0 || !validProxyCredentialPart(line[:separator]) || !validProxyCredentialPart(line[separator+1:]) {
 		return nil, ErrInvalidProxyConfig
 	}
+	// Validate the byte slices before converting them to immutable strings. This
+	// keeps malformed secret-bearing input on the bounded mutable buffer only.
+	username := string(line[:separator])
+	password := string(line[separator+1:])
 	return NewBasicProxyCredentials(username, password)
+}
+
+func validProxyCredentialPart(data []byte) bool {
+	for len(data) > 0 {
+		r, size := utf8.DecodeRune(data)
+		if r == utf8.RuneError && size == 1 || unicode.IsControl(r) {
+			return false
+		}
+		data = data[size:]
+	}
+	return true
 }
 
 type proxyFileConfig struct {
@@ -352,7 +370,7 @@ func DialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority stri
 	}
 	reqBuf.WriteString("\r\n")
 
-	if _, err := conn.Write(reqBuf.Bytes()); err != nil {
+	if err := writeProxyRequest(conn, reqBuf.Bytes()); err != nil {
 		_ = conn.Close()
 		return nil, ErrProxyConnectFailed
 	}
@@ -362,6 +380,14 @@ func DialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority stri
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return conn, nil
+}
+
+func writeProxyRequest(w io.Writer, request []byte) error {
+	defer clear(request)
+	if _, err := w.Write(request); err != nil {
+		return ErrProxyConnectFailed
+	}
+	return nil
 }
 
 // ParseHTTPConnectResponse reads an HTTP CONNECT response up to \r\n\r\n
@@ -395,13 +421,16 @@ func ParseHTTPConnectResponse(r io.Reader) error {
 }
 
 func readProxyFile(r io.Reader, maxBytes int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
-	if err != nil || int64(len(data)) > maxBytes {
+	// AB-21: one bounded allocation avoids discarded secret-bearing buffers
+	// when fragmented reads cross io.ReadAll's growth boundary.
+	data := make([]byte, maxBytes+1)
+	n, err := io.ReadFull(r, data)
+	if (err != io.EOF && err != io.ErrUnexpectedEOF) || int64(n) > maxBytes {
 		// AB-21: partial or growing credential files must not leave discarded bytes.
 		clear(data)
 		return nil, errors.New("read proxy file")
 	}
-	return data, nil
+	return data[:n], nil
 }
 
 func readHTTPHeaderBlock(r io.Reader, limit int) ([]byte, error) {

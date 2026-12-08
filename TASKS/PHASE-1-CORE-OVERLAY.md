@@ -300,7 +300,7 @@ Latest restart evidence is run `202612081549301423015` on `ea60464`: `reconnecti
 
 | | |
 |---|---|
-| **Status** | WIP: controller serve, S1 to S6, S8 and abandonment lifecycle passed on `ea60464` (run `202612081549301423015`); S6 passes ADR-140 with one lost reconnecting probe and no two consecutive losses. Abandonment status pending; S7 in process only (ADR-115). Root mapped abuse and build-all passed on `ea60464`; unprivileged abuse fails by design on AB-20 skips. Check passed on `4ed4b45`; Linux race evidence above retains the coordinator placeholder. Operator tunnel run pending (ADR-119, ADR-147); unimplemented AB cases remain incomplete |
+| **Status** | WIP: controller serve, S1 to S6, S8 and abandonment lifecycle passed on `ea60464` (run `202612081549301423015`); S6 passes ADR-140 with one lost reconnecting probe and no two consecutive losses. Abandonment status pending; S7 in process only (ADR-115). Root mapped abuse and build-all passed on `ea60464`; unprivileged abuse fails by design on AB-20 skips. Check passed on `4ed4b45`; Linux race passed on `4ed4b45` (53 packages ok). Operator tunnel run pending (ADR-119, ADR-147); unimplemented AB cases remain incomplete |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 through P1-12 |
 | **References** | [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |

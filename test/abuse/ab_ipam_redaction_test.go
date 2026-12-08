@@ -34,7 +34,7 @@ func TestAB21_IPAM_AllocationFailureDiagnostics(t *testing.T) {
 				t.Fatalf("%s: error disclosed storage internals", label)
 			}
 		}
-		if diag.ScanForSecretPatterns(strings.NewReader(err.Error())) != nil {
+		if diag.ScanForSecretPatterns(context.Background(), strings.NewReader(err.Error())) != nil {
 			t.Fatalf("%s: diagnostic secret scan failed", label)
 		}
 	}
@@ -136,7 +136,7 @@ func TestAB21_IPAM_AllocationFailureDiagnostics(t *testing.T) {
 		t.Fatal("read audit events failed")
 	}
 	raw, err := json.Marshal(events)
-	if err != nil || strings.Contains(string(raw), canary) || diag.ScanForSecretPatterns(strings.NewReader(string(raw))) != nil {
+	if err != nil || strings.Contains(string(raw), canary) || diag.ScanForSecretPatterns(context.Background(), strings.NewReader(string(raw))) != nil {
 		t.Fatal("audit diagnostics failed redaction check")
 	}
 	if strings.Count(string(raw), "node.enroll") != 62 {

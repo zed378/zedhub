@@ -2,6 +2,7 @@
 package diag
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -43,11 +44,27 @@ func Redact(diagnostic string) string {
 
 // ScanForSecretPatterns fails when diagnostic output contains a recognizable
 // credential or the deliberate synthetic sentinel used by the AB-21 harness.
-// Its error reports only a count, never a matched value.
-func ScanForSecretPatterns(output io.Reader) error {
-	data, err := io.ReadAll(io.LimitReader(output, maxDiagnosticBytes+1))
-	if err != nil {
-		return errors.New("read diagnostic output")
+// Its error reports only a count, never a matched value. ADR-141: ctx is
+// checked before every read, so callers bound the scan with a deadline
+// (5 s initial value at the current call sites).
+func ScanForSecretPatterns(ctx context.Context, output io.Reader) error {
+	var data []byte
+	buf := make([]byte, 32*1024)
+	for {
+		if ctx.Err() != nil {
+			return errors.New("diagnostic scan canceled")
+		}
+		n, err := output.Read(buf)
+		data = append(data, buf[:n]...)
+		if len(data) > maxDiagnosticBytes {
+			break
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return errors.New("read diagnostic output")
+		}
 	}
 	if len(data) > maxDiagnosticBytes {
 		return fmt.Errorf("diagnostic output exceeds %d byte scan limit", maxDiagnosticBytes)

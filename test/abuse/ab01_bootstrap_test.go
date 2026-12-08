@@ -54,7 +54,7 @@ func TestAB01_Bootstrap_OneTimeEnforced(t *testing.T) {
 				mu.Unlock()
 			case errors.Is(bErr, store.ErrAlreadyBootstrapped):
 				alreadyErrs.Add(1)
-				if scanErr := diag.ScanForSecretPatterns(strings.NewReader(bErr.Error())); scanErr != nil {
+				if scanErr := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(bErr.Error())); scanErr != nil {
 					t.Errorf("already-bootstrapped error failed diag scan: %v", scanErr)
 				}
 			default:

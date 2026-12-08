@@ -3,12 +3,16 @@ package serve
 import (
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
 )
 
 // ADR-121, PG-36: 64 KiB per certificate/CA file is an initial value.
 const maxTLSFileBytes = 64 << 10
+
+// ADR-141 initial value; change only by a later ADR after measurement.
+const tlsFileReadTimeout = 10 * time.Second
 
 // ReadTLSFile bounds certificate, CA and companion key input before PEM parsing.
 // AB-05/AB-21: probe one extra byte and never return file content or paths on error.
@@ -17,13 +21,44 @@ func ReadTLSFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, store.ErrInvalidInput
 	}
-	defer func() { _ = f.Close() }()
 	// AB-05: a byte ceiling cannot bound reads from special files.
 	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		_ = f.Close()
 		return nil, store.ErrInvalidInput
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxTLSFileBytes+1))
-	return finishTLSRead(b, err)
+	return readTLSFileWithin(f, tlsFileReadTimeout)
+}
+
+// readTLSFileWithin owns and closes f. ADR-141: the read runs in a goroutine
+// and the caller fails closed at the deadline without waiting for it; closing
+// f releases the read, and the goroutine clears whatever it read.
+func readTLSFileWithin(f io.ReadCloser, timeout time.Duration) ([]byte, error) {
+	type result struct {
+		b   []byte
+		err error
+	}
+	done := make(chan result, 1)
+	abandoned := make(chan struct{})
+	go func() {
+		b, err := io.ReadAll(io.LimitReader(f, maxTLSFileBytes+1))
+		select {
+		case done <- result{b, err}:
+		case <-abandoned:
+			// AB-21: late content may contain a private TLS key.
+			clear(b)
+		}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		_ = f.Close()
+		return finishTLSRead(r.b, r.err)
+	case <-timer.C:
+		close(abandoned)
+		_ = f.Close()
+		return nil, store.ErrInvalidInput
+	}
 }
 
 func finishTLSRead(b []byte, err error) ([]byte, error) {

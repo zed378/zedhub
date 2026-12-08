@@ -1,7 +1,9 @@
 package diag
 
 import (
+	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 )
@@ -23,7 +25,7 @@ func TestRedactKeyAssignments(t *testing.T) {
 	for _, field := range []string{"private_key", "node-key", "machine_key", "disco-key", "session_cookie", "totp_secret", "api_token"} {
 		t.Run(field, func(t *testing.T) {
 			input := field + "=SYNTHETIC_KEY_VALUE"
-			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err == nil {
 				t.Fatal("credential assignment was not detected")
 			}
 			got := Redact(input)
@@ -41,7 +43,7 @@ func TestScanForSecretPatternsFailsWithoutPrintingValue(t *testing.T) {
 	const synthetic = "SYNTHETIC_SECRET_7f1d9a"
 	for _, outputKind := range []string{"log", "error", "metric", "test report"} {
 		t.Run(outputKind, func(t *testing.T) {
-			err := ScanForSecretPatterns(strings.NewReader(outputKind + " leaked " + synthetic))
+			err := ScanForSecretPatterns(context.Background(), strings.NewReader(outputKind+" leaked "+synthetic))
 			if err == nil {
 				t.Fatal("expected synthetic secret violation to fail the check")
 			}
@@ -53,18 +55,27 @@ func TestScanForSecretPatternsFailsWithoutPrintingValue(t *testing.T) {
 }
 
 func TestScanForSecretPatternsAcceptsSafeOutput(t *testing.T) {
-	if err := ScanForSecretPatterns(strings.NewReader("node-synthetic-0001 operation failed")); err != nil {
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader("node-synthetic-0001 operation failed")); err != nil {
 		t.Fatal("safe synthetic diagnostic was rejected")
+	}
+}
+
+func TestScanForSecretPatternsHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := ScanForSecretPatterns(ctx, strings.NewReader("SYNTHETIC_SECRET_hidden"))
+	if err == nil || strings.Contains(err.Error(), "hidden") {
+		t.Fatalf("canceled scan error = %v", err)
 	}
 }
 
 func TestScanForSecretPatternsAcceptsRedactedOutput(t *testing.T) {
 	value := "SYNTHETIC_KEY_VALUE"
 	input := "token=" + value + " password='" + value + "' Authorization: Bearer " + value
-	if err := ScanForSecretPatterns(strings.NewReader(Redact(input))); err != nil {
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader(Redact(input))); err != nil {
 		t.Fatalf("redacted diagnostic was rejected: %v", err)
 	}
-	if err := ScanForSecretPatterns(strings.NewReader("token=REDACTED")); err == nil {
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader("token=REDACTED")); err == nil {
 		t.Fatal("value without the exact marker was accepted")
 	}
 }
@@ -77,7 +88,7 @@ func TestAB21RedactAuthorizationBearer(t *testing.T) {
 			if strings.Contains(got, value) {
 				t.Fatal("authorization diagnostic retained the bearer credential")
 			}
-			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(got)); err != nil {
 				t.Fatalf("redacted authorization rejected: %v", err)
 			}
 		})
@@ -92,14 +103,14 @@ func TestAB21RedactQuotedCredentialAssignments(t *testing.T) {
 		`password='fx\'-tail'`,
 	} {
 		t.Run(input, func(t *testing.T) {
-			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err == nil {
 				t.Fatal("quoted credential assignment was not detected")
 			}
 			got := Redact(input)
 			if strings.Contains(got, "tail") {
 				t.Fatal("quoted diagnostic retained credential bytes")
 			}
-			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(got)); err != nil {
 				t.Fatalf("redacted quoted diagnostic rejected: %v", err)
 			}
 		})
@@ -113,7 +124,7 @@ func TestAB21ScannerRejectsCredentialWithRedactedPrefix(t *testing.T) {
 		`password='[REDACTED]fixture-tail'`,
 	} {
 		t.Run(input[:strings.IndexByte(input, '=')], func(t *testing.T) {
-			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err == nil {
 				t.Fatal("credential with bytes after redaction marker was accepted")
 			} else if strings.Contains(err.Error(), "fixture-tail") {
 				t.Fatal("scanner error exposed credential bytes")
@@ -124,7 +135,7 @@ func TestAB21ScannerRejectsCredentialWithRedactedPrefix(t *testing.T) {
 		`token=[REDACTED]`, `token="[REDACTED]"`, `password='[REDACTED]'`,
 		`token=[REDACTED], outcome=failure`,
 	} {
-		if err := ScanForSecretPatterns(strings.NewReader(input)); err != nil {
+		if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err != nil {
 			t.Fatalf("exact redaction marker rejected: %v", err)
 		}
 	}
@@ -134,7 +145,7 @@ func TestAB21RedactPrivateKeyBlocks(t *testing.T) {
 	for _, kind := range []string{"", "RSA ", "EC ", "OPENSSH "} {
 		t.Run(kind, func(t *testing.T) {
 			input := "before\n-----BEGIN " + kind + "PRIVATE KEY-----\nfixture-key-body\n-----END " + kind + "PRIVATE KEY-----\nafter"
-			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err == nil {
 				t.Fatal("private key block was not detected")
 			} else if strings.Contains(err.Error(), "fixture-key-body") {
 				t.Fatal("scanner error exposed private key body")
@@ -143,7 +154,7 @@ func TestAB21RedactPrivateKeyBlocks(t *testing.T) {
 			if got != "before\n[REDACTED]\nafter" {
 				t.Fatal("private key block was not completely redacted")
 			}
-			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(got)); err != nil {
 				t.Fatalf("redacted private key block rejected: %v", err)
 			}
 		})
@@ -151,10 +162,10 @@ func TestAB21RedactPrivateKeyBlocks(t *testing.T) {
 }
 
 func TestAB21ScannerSizeLimit(t *testing.T) {
-	if err := ScanForSecretPatterns(strings.NewReader(strings.Repeat("x", maxDiagnosticBytes))); err != nil {
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader(strings.Repeat("x", maxDiagnosticBytes))); err != nil {
 		t.Fatalf("boundary-sized safe output rejected: %v", err)
 	}
-	if err := ScanForSecretPatterns(strings.NewReader(strings.Repeat("x", maxDiagnosticBytes+1))); err == nil {
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader(strings.Repeat("x", maxDiagnosticBytes+1))); err == nil {
 		t.Fatal("oversized output accepted")
 	}
 }
@@ -196,11 +207,37 @@ func (diagnosticFailingReader) Read([]byte) (int, error) {
 }
 
 func TestAB21ScannerReadFailureHidesCause(t *testing.T) {
-	err := ScanForSecretPatterns(diagnosticFailingReader{})
+	err := ScanForSecretPatterns(context.Background(), diagnosticFailingReader{})
 	if err == nil {
 		t.Fatal("failed diagnostic read accepted")
 	}
 	if strings.Contains(err.Error(), "fixture-reader-secret") {
 		t.Fatal("reader error exposed credential bytes")
 	}
+}
+
+func TestScanStopsReadingOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &cancelDiagnosticReader{cancel: cancel}
+	if err := ScanForSecretPatterns(ctx, r); err == nil {
+		t.Fatal("canceled scan accepted")
+	}
+	if r.reads != 1 {
+		t.Fatalf("reads after cancel: %d", r.reads)
+	}
+}
+
+type cancelDiagnosticReader struct {
+	cancel context.CancelFunc
+	reads  int
+}
+
+func (r *cancelDiagnosticReader) Read(b []byte) (int, error) {
+	r.reads++
+	if r.reads == 1 {
+		b[0] = 'x'
+		r.cancel()
+		return 1, nil
+	}
+	return 0, io.EOF
 }

@@ -4,6 +4,7 @@ package abuse
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -57,7 +58,7 @@ func TestAB21_KeyDiagnostics_SuccessAndRestartNoSecretLeak(t *testing.T) {
 	for _, format := range []string{"%v", "%+v", "%#v", "%x", "%s", "%q"} {
 		assertSafeKeyDiagnostics(t, fmt.Sprintf(format, container), private)
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(output)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(output)); err != nil {
 		t.Fatalf("formatted identity failed diagnostic scan: %v", err)
 	}
 	for _, public := range [][]byte{firstPublic.Machine[:], firstPublic.Node[:], firstPublic.Disco[:]} {
@@ -88,7 +89,7 @@ func assertSafeKeyDiagnostics(t *testing.T, output string, private [][]byte) {
 	if strings.Contains(output, "SYNTHETIC_SECRET_") {
 		t.Fatal("diagnostic leaked a synthetic sentinel")
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(output)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(output)); err != nil {
 		t.Fatal("diagnostic failed secret scanner")
 	}
 	for _, secret := range private {
@@ -164,7 +165,7 @@ func TestAB21_KeyDiagnostics_StartupAndPermissionFailureNoSecretLeak(t *testing.
 	if err == nil {
 		t.Fatal("permissive key file was accepted")
 	}
-	if scanErr := diag.ScanForSecretPatterns(strings.NewReader(err.Error())); scanErr != nil {
+	if scanErr := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(err.Error())); scanErr != nil {
 		t.Fatalf("permission error failed diagnostic scan: %v", scanErr)
 	}
 }
@@ -201,13 +202,13 @@ func TestAB21_KeyDiagnostics_MalformedInputAndReconnectNoSecretLeak(t *testing.T
 	if err == nil || strings.Contains(err.Error(), canary) {
 		t.Fatal("malformed-input error was missing or disclosed the synthetic canary")
 	}
-	if scanErr := diag.ScanForSecretPatterns(strings.NewReader(err.Error())); scanErr != nil {
+	if scanErr := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(err.Error())); scanErr != nil {
 		t.Fatalf("malformed-input error failed diagnostic scan: %v", scanErr)
 	}
 	// The transport is implemented by P1-06/P1-07; exercise the diagnostic
 	// sanitizer here without claiming a live reconnect path exists yet.
 	reconnect := diag.Redact("reconnect failed token=" + canary)
-	if scanErr := diag.ScanForSecretPatterns(strings.NewReader(reconnect)); scanErr != nil {
+	if scanErr := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(reconnect)); scanErr != nil {
 		t.Fatalf("redacted reconnect diagnostic failed scan: %v", scanErr)
 	}
 	// AB-21: simulate a recovery boundary; transport recovery wiring belongs to P1-06.

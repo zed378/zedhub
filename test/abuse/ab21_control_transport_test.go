@@ -76,7 +76,7 @@ func TestAB21_ControlTransport_NoSecretsInTransportDiagnostics(t *testing.T) {
 			t.Fatalf("secret leaked in transport diagnostic output")
 		}
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(allOut)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(allOut)); err != nil {
 		t.Fatalf("secret scanner flagged transport diagnostic output: %v", err)
 	}
 }
@@ -108,7 +108,7 @@ func TestAB21_ControlTransport_AdmissionCountersRedacted(t *testing.T) {
 			t.Fatalf("admission snapshot leaked sensitive value %q: %s", sensitive, rendered)
 		}
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(rendered)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(rendered)); err != nil {
 		t.Fatalf("secret scanner flagged admission snapshot: %v", err)
 	}
 

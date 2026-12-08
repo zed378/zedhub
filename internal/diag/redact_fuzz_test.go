@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -30,7 +31,7 @@ func FuzzRedact(f *testing.F) {
 		if again := Redact(got); again != got {
 			t.Fatalf("redaction is not idempotent: first %q, second %q", got, again)
 		}
-		if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+		if err := ScanForSecretPatterns(context.Background(), strings.NewReader(got)); err != nil {
 			t.Fatalf("redacted output still matches secret scanner: %v", err)
 		}
 	})
@@ -53,8 +54,8 @@ func FuzzScanForSecretPatterns(f *testing.F) {
 		if len(diagnostic) > 4096 {
 			t.Skip("diagnostic exceeds the bounded fuzz input budget")
 		}
-		whole := ScanForSecretPatterns(strings.NewReader(diagnostic))
-		fragmented := ScanForSecretPatterns(diagnosticFragmentReader{strings.NewReader(diagnostic)})
+		whole := ScanForSecretPatterns(context.Background(), strings.NewReader(diagnostic))
+		fragmented := ScanForSecretPatterns(context.Background(), diagnosticFragmentReader{strings.NewReader(diagnostic)})
 		if (whole == nil) != (fragmented == nil) {
 			t.Fatal("scanner decision depends on read fragmentation")
 		}

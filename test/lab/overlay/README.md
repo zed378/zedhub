@@ -1,5 +1,27 @@
 # Phase 1 Overlay Lab Harness
 
+The P1-15 `p115.sh` scenario runs during S1 before member-c's ordinary daemon
+starts. Its first temporary daemon omits `controllerURL` from `agent.json`
+while retaining `controllerID` and `caFile`. It requires exit 2 when `up` has
+no controller address, then enrolls with `--controller "$CTRL_URL"` and
+requires `connected` with the gate open. It checks the canonical
+`controller_url` in root-owned mode-0600 `state/identity.json`, restarts the
+daemon, and requires successful address reuse without controller or key flags.
+A second fresh daemon with configured `controllerURL` must refuse a different
+origin with exit 2, publish no pending/identity state, and leave its
+namespace-local outbound TCP counter at zero (AB-01). CLI output is scanned
+before saving, with fixed diagnostics on secret detection (AB-21).
+
+`overlay_p115_omitted_controller_url=passed` is emitted only after these
+assertions and teardown; an interrupted or failed started scenario records
+`overlay_p115_omitted_controller_url=failed` through the runner's cleanup trap.
+The run tracks temporary daemon PIDs, keeps private state/key files under its
+trap-owned fixtures, and confines network objects to member-c's `zhlab-`
+namespace. Temporary interfaces use `zhlab-wg115a`/`zhlab-wg115b`, UDP ports
+51824/51825, and a `zhlab-p115-...` counter table. State files are removed on
+success and by the runner trap on failure. This scenario has **not been run**
+on the Linux VM; neither its assertions nor its integration establish a pass.
+
 The PG-39 `abandon-pending.sh` scenario runs during S1 before member-c owns
 its ordinary overlay. It uses a temporary daemon and protected synthetic keys
 in that member's existing `zhlab-` namespace to check refused enrollment,
@@ -73,8 +95,8 @@ Phase 1 uses **userspace WireGuard only** (`wireguard-go`, ADR-118), with no
 kernel-backend run or automatic backend detection. P1 ping selectors are
 canonical node IDs or overlay addresses of visible peers; names are refused
 without lookup or echo (ADR-116). `up --abandon-pending` (ADR-117) is wired
-through the CLI, daemon, and bootstrap; overlay lab execution of `--abandon-pending`
-and omitted-`controllerURL` (`P1-15`) remains separate work.
+through the CLI, daemon, and bootstrap; omitted-`controllerURL` (`P1-15`) now
+has the scenario described above, with Linux execution evidence still pending.
 
 For S6, the required round 31 ADR-114 contract is
 `history_epoch = (base << 32) + n`: one durable base increment/read per

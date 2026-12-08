@@ -153,6 +153,10 @@ cleanup() {
   set +e
   local attempt running
 
+  if [[ ${P115_STARTED:-0} == 1 && ${P115_PASSED:-0} != 1 ]]; then
+    echo 'overlay_p115_omitted_controller_url=failed' >> "$OUTPUT_DIR/result.txt"
+  fi
+
   for pid in "${OWNED_PIDS[@]}"; do
     kill "$pid" 2>/dev/null || true
   done
@@ -679,6 +683,9 @@ run_s1_enroll() {
   # PG-39/ADR-117/143: use member-c before its ordinary S1 overlay exists.
   run_abandon_pending
 
+  # P1-15/ADR-113: reuse member-c before its ordinary S1 overlay exists.
+  run_p115_omitted_controller_url
+
   # AB-21 / P1-12: raw secret flag, unsafe key file mode, and P2 netcheck must fail closed with exit 2.
   set +e
   bad_out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
@@ -946,6 +953,8 @@ run_s7_pending() {
 source "$SCRIPT_DIR/s8.sh"
 # shellcheck source=abandon-pending.sh
 source "$SCRIPT_DIR/abandon-pending.sh"
+# shellcheck source=p115.sh
+source "$SCRIPT_DIR/p115.sh"
 
 # P1-13: only the persistent controller/member daemons may survive a scenario.
 # An S4 fault daemon or S6 probe worker must be reaped before S5/S8 begins.

@@ -534,8 +534,9 @@ func (s *Store) pruneOutboxBatch(ctx context.Context, params store.PruneOutboxPa
 	return deleted, err
 }
 
-// ADR-141 initial value; change only by a later ADR after measurement.
-const pruneBatchLimit = 1000
+// pruneBatchLimit is the ADR-141 per-transaction row cap shared with ADR-142
+// tombstone maintenance.
+const pruneBatchLimit = store.MaxMaintenanceBatchRows
 
 // pruneInBatches deletes up to total rows in separate short transactions of at
 // most pruneBatchLimit rows each (ADR-061, ADR-141). It stops when a batch

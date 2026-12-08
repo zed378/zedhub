@@ -19,3 +19,7 @@ tmp/
 *.pem
 *.p12
 *.pfx
+
+# Python bytecode from lab script tests
+__pycache__/
+*.pyc

@@ -572,27 +572,38 @@ func (s *Store) RenameNode(ctx context.Context, params store.RenameNodeParams) (
 	return out, err
 }
 
+func normalizeNumericEndpoint(endpoint string) (string, error) {
+	if endpoint == "" {
+		return "", nil
+	}
+	if len(endpoint) > 64 {
+		return "", fmt.Errorf("%w: endpoint exceeds 64 bytes", store.ErrInvalidInput)
+	}
+	ap, err := netip.ParseAddrPort(endpoint)
+	if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() || ap.Addr().Is4In6() {
+		return "", fmt.Errorf("%w: endpoint must be a valid numeric ip:port", store.ErrInvalidInput)
+	}
+	return ap.String(), nil
+}
+
 func (s *Store) SetNodeEndpoint(ctx context.Context, params store.SetNodeEndpointParams) (*store.NodeRecord, error) {
 	if params.NetworkID.IsZero() || params.NodeID.IsZero() {
 		return nil, fmt.Errorf("%w: invalid node endpoint parameters", store.ErrInvalidInput)
 	}
+	normalizedEndpoint, err := normalizeNumericEndpoint(params.Endpoint)
+	if err != nil {
+		return nil, err
+	}
 	var epArg any
-	if params.Endpoint != "" {
-		if len(params.Endpoint) > 64 {
-			return nil, fmt.Errorf("%w: endpoint exceeds 64 bytes", store.ErrInvalidInput)
-		}
-		ap, err := netip.ParseAddrPort(params.Endpoint)
-		if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() || ap.Addr().Is4In6() {
-			return nil, fmt.Errorf("%w: endpoint must be a valid numeric ip:port", store.ErrInvalidInput)
-		}
-		epArg = ap.String()
+	if normalizedEndpoint != "" {
+		epArg = normalizedEndpoint
 	}
 	if err := params.Audit.Validate(); err != nil {
 		return nil, err
 	}
 
 	var out *store.NodeRecord
-	err := s.withWriteTx(ctx, "set node endpoint", func(tx *sql.Tx) error {
+	err = s.withWriteTx(ctx, "set node endpoint", func(tx *sql.Tx) error {
 		rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
 		if err != nil {
 			return err

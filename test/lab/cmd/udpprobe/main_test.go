@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -109,8 +110,38 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte(`{"kind":"echo","tag":"synthetic","seq":1,"observed":"127.0.0.1:9000"}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		p, e := decode(b)
-		if e == nil && (len(b) > maxPacket || !validTag(p.Tag)) {
+		if e != nil {
+			return
+		}
+		if len(b) > maxPacket || !validTag(p.Tag) {
 			t.Fatal("invalid packet accepted")
+		}
+		encoded, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		roundTrip, err := decode(encoded)
+		if err != nil || roundTrip != p {
+			t.Fatalf("accepted packet did not round trip: %#v, %v", roundTrip, err)
+		}
+	})
+}
+
+func FuzzEndpoint(f *testing.F) {
+	f.Add("127.0.0.1:1234", false)
+	f.Add("0.0.0.0:0", true)
+	f.Add("[::1]:1234", false)
+	f.Fuzz(func(t *testing.T, raw string, local bool) {
+		addr, err := endpoint(raw, local)
+		if err != nil {
+			return
+		}
+		got := addr.AddrPort()
+		if !got.Addr().Is4() || got.Addr().IsMulticast() || got.Addr() == netip.MustParseAddr("255.255.255.255") {
+			t.Fatalf("accepted non-unicast IPv4 endpoint: %v", got)
+		}
+		if !local && (got.Port() == 0 || got.Addr().IsUnspecified()) {
+			t.Fatalf("accepted non-local invalid target: %v", got)
 		}
 	})
 }

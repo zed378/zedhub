@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 )
@@ -181,6 +182,13 @@ func FuzzAdmissionPrefixes(f *testing.F) {
 		p, err := netip.ParsePrefix(s)
 		if err != nil {
 			return
+		}
+		_, _, normalized, err := splitExactHostPrefixes([]netip.Prefix{p})
+		if err == nil {
+			_, _, normalizedAgain, err := splitExactHostPrefixes(normalized)
+			if err != nil || !slices.Equal(normalized, normalizedAgain) {
+				t.Fatal("host-prefix normalization is not idempotent")
+			}
 		}
 		v, l := candidate()
 		v.Peers[0].AllowedIPs = []netip.Prefix{p}

@@ -14,7 +14,8 @@ func FuzzStreamObservation(f *testing.F) {
 	f.Add([]byte{})
 	seed, err := proto.Marshal(&controlv1.NetmapEnvelope{
 		NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1,
-		Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
+		PolicyRevision: 2,
+		Payload:        &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
 	})
 	if err != nil {
 		f.Fatal(err)
@@ -40,6 +41,29 @@ func FuzzStreamObservation(f *testing.F) {
 		}
 		if o.HandleNetmap(context.Background(), &envelope) == nil || o.count != 1 {
 			t.Fatal("duplicate observation advanced continuity")
+		}
+		for _, mutation := range []func(*controlv1.NetmapEnvelope){
+			func(next *controlv1.NetmapEnvelope) {
+				next.HistoryEpoch = o.epoch + 1
+				if next.HistoryEpoch == 0 {
+					next.HistoryEpoch = 1
+				}
+				next.Seq = o.seq + 1
+			},
+			func(next *controlv1.NetmapEnvelope) { next.Seq = o.seq },
+			func(next *controlv1.NetmapEnvelope) {
+				if o.revision > 0 {
+					next.Seq = o.seq + 1
+					next.PolicyRevision = o.revision - 1
+				}
+			},
+		} {
+			next := proto.Clone(&envelope).(*controlv1.NetmapEnvelope)
+			next.Payload = &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{}}
+			mutation(next)
+			if o.HandleNetmap(context.Background(), next) == nil || o.count != 1 {
+				t.Fatal("invalid continuation advanced observation")
+			}
 		}
 	})
 }

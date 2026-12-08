@@ -71,6 +71,96 @@ func TestValidateIPv4Prefix(t *testing.T) {
 	}
 }
 
+func TestPrefixValidationRoundTripsCanonicalForms(t *testing.T) {
+	for _, raw := range []string{"100.64.0.0/16", "10.20.0.0/16", "192.168.50.0/26"} {
+		info, err := ValidateIPv4Prefix(raw)
+		if err != nil {
+			t.Fatalf("ValidateIPv4Prefix(%q): %v", raw, err)
+		}
+		reparsed, err := ValidateIPv4Prefix(info.Canonical)
+		if err != nil || reparsed != info {
+			t.Fatalf("IPv4 canonical round-trip for %q = (%+v, %v), want %+v", raw, reparsed, err, info)
+		}
+	}
+
+	for _, raw := range []string{"fd12:3456:789a::/48", "fd00:0:1::/48"} {
+		prefix, err := ValidateIPv6ULAPrefix(raw)
+		if err != nil {
+			t.Fatalf("ValidateIPv6ULAPrefix(%q): %v", raw, err)
+		}
+		reparsed, err := ValidateIPv6ULAPrefix(prefix.String())
+		if err != nil || reparsed != prefix {
+			t.Fatalf("IPv6 canonical round-trip for %q = (%v, %v), want %v", raw, reparsed, err, prefix)
+		}
+	}
+}
+
+func TestAllocateLowestFreeIsMonotoneWhenAddressesBecomeUsed(t *testing.T) {
+	const v4Prefix, v6Prefix = "100.64.5.0/26", "fd12:3456:789a::/48"
+	var used4 [][4]byte
+	var used6 [][16]byte
+	var previous4 [4]byte
+	var previous6 [16]byte
+	for i := 0; i < 8; i++ {
+		ip4, ip6, err := AllocateLowestFree(v4Prefix, v6Prefix, used4, used6)
+		if err != nil {
+			t.Fatalf("allocation %d: %v", i, err)
+		}
+		if i > 0 && (binary.BigEndian.Uint32(ip4[:]) <= binary.BigEndian.Uint32(previous4[:]) || bytes.Compare(ip6[:], previous6[:]) <= 0) {
+			t.Fatalf("allocation %d did not advance monotonically: IPv4 %v after %v, IPv6 %v after %v", i, ip4, previous4, ip6, previous6)
+		}
+		previous4, previous6 = ip4, ip6
+		used4 = append(used4, ip4)
+		used6 = append(used6, ip6)
+	}
+}
+
+func FuzzValidateIPv4Prefix(f *testing.F) {
+	for _, seed := range []string{"100.64.0.0/16", "192.168.50.0/26", "100.64.0.1/24", "fd12:3456::/48", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, cidr string) {
+		if len(cidr) > 64 {
+			return
+		}
+		info, err := ValidateIPv4Prefix(cidr)
+		if err != nil {
+			return
+		}
+		parsed, parseErr := netip.ParsePrefix(info.Canonical)
+		if parseErr != nil || parsed != parsed.Masked() || parsed.Bits() < MinIPv4PrefixBits || parsed.Bits() > MaxIPv4PrefixBits {
+			t.Fatalf("accepted IPv4 prefix %q violates canonical bounds: parsed=%v err=%v", cidr, parsed, parseErr)
+		}
+		reparsed, reparseErr := ValidateIPv4Prefix(info.Canonical)
+		if reparseErr != nil || reparsed != info {
+			t.Fatalf("IPv4 canonical form %q does not round-trip: got %+v, err=%v", info.Canonical, reparsed, reparseErr)
+		}
+	})
+}
+
+func FuzzValidateIPv6ULAPrefix(f *testing.F) {
+	for _, seed := range []string{"fd12:3456:789a::/48", "fd00:0:1::/48", "fd12:3456::1/48", "2001:db8::/48", ""} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, cidr string) {
+		if len(cidr) > 64 {
+			return
+		}
+		prefix, err := ValidateIPv6ULAPrefix(cidr)
+		if err != nil {
+			return
+		}
+		parsed, parseErr := netip.ParsePrefix(prefix.String())
+		if parseErr != nil || parsed != parsed.Masked() || parsed.Bits() != 48 || !parsed.Addr().Is6() || parsed.Addr().As16()[0] != 0xfd {
+			t.Fatalf("accepted IPv6 ULA prefix %q violates canonical bounds: parsed=%v err=%v", cidr, parsed, parseErr)
+		}
+		reparsed, reparseErr := ValidateIPv6ULAPrefix(prefix.String())
+		if reparseErr != nil || reparsed != prefix {
+			t.Fatalf("IPv6 canonical form %q does not round-trip: got %v, err=%v", prefix, reparsed, reparseErr)
+		}
+	})
+}
+
 func TestGenerateULA48_FormatAndCollisionRetry(t *testing.T) {
 	// Deterministic reader returns a colliding global ID first, then a fresh one.
 	first := []byte{0x11, 0x22, 0x33, 0x44, 0x55}

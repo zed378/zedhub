@@ -14,6 +14,10 @@ func FuzzParseID(f *testing.F) {
 	}
 	f.Add("")
 	f.Fuzz(func(t *testing.T, raw string) {
+		// Keep generated inputs bounded while exercising the parser's fixed-width rejection.
+		if len(raw) > 1024 {
+			return
+		}
 		id, err := ParseID(raw)
 		if err != nil {
 			return

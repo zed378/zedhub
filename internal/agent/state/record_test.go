@@ -98,3 +98,31 @@ func FuzzProtectedRecord(f *testing.F) {
 		}
 	})
 }
+
+func FuzzUUIDDecoders(f *testing.F) {
+	// Keep decoder inputs small: UUID and boot_id are fixed-width text fields.
+	f.Add("11111111-1111-4111-8111-111111111111")
+	f.Add(" 11111111-1111-4111-8111-111111111111\n")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, raw string) {
+		if len(raw) > 128 {
+			return
+		}
+		got, uuidErr := ParseUUIDBytes(raw)
+		boot, bootErr := ParseBootID(raw)
+		if uuidErr == nil {
+			canonical := FormatUUIDBytes(got)
+			again, err := ParseUUIDBytes(canonical)
+			if err != nil || again != got || canonical != raw {
+				t.Fatalf("UUID decoder is not canonical: %q", raw)
+			}
+		}
+		if bootErr == nil {
+			canonical := FormatUUIDBytes(boot)
+			again, err := ParseBootID(canonical)
+			if err != nil || again != boot {
+				t.Fatalf("boot ID decoder failed canonical round trip for %q", raw)
+			}
+		}
+	})
+}

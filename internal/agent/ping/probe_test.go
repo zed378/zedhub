@@ -163,7 +163,7 @@ func FuzzParseReply(f *testing.F) {
 	f.Add(source6.String(), echoMessage(129, 1, 2, []byte("seed")))
 	f.Add("invalid", []byte{})
 	f.Fuzz(func(t *testing.T, sourceText string, packet []byte) {
-		if len(packet) > maxReplyPacketBytes {
+		if len(sourceText) > 128 || len(packet) > maxReplyPacketBytes {
 			return
 		}
 		source, err := netip.ParseAddr(sourceText)

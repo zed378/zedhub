@@ -107,5 +107,40 @@ func TestHandshakeNeverOccurred(t *testing.T) {
 
 func FuzzHandshakeUAPI(f *testing.F) {
 	f.Add([]byte("errno=0\n\n"))
-	f.Fuzz(func(_ *testing.T, raw []byte) { _, _ = parseHandshakeUAPI(raw) })
+	f.Add([]byte("public_key=" + strings.Repeat("01", KeySize) + "\nlast_handshake_time_sec=123\nlast_handshake_time_nsec=456\nerrno=0\n\n"))
+	f.Add(make([]byte, handshakeMaxBytes+1))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		got, err := parseHandshakeUAPI(raw)
+		if len(raw) > handshakeMaxBytes && (err == nil || got != nil) {
+			t.Fatal("oversized diagnostics accepted")
+		}
+		if err != nil && got != nil {
+			t.Fatal("malformed diagnostics returned partial results")
+		}
+	})
+}
+
+// ADR-099 / AB-21: diagnostic timestamps survive text projection exactly;
+// repeated timestamp fields must not silently replace the first value.
+func FuzzHandshakeUAPIRoundTrip(f *testing.F) {
+	f.Add(uint32(0), uint32(0), byte(1))
+	f.Add(uint32(123), uint32(456), byte(7))
+	f.Add(^uint32(0), uint32(999999999), byte(255))
+	f.Fuzz(func(t *testing.T, sec, nanos uint32, keyByte byte) {
+		var key [KeySize]byte
+		key[0], key[1] = keyByte, 1
+		nsec := nanos % 1000000000
+		body := fmt.Sprintf("public_key=%x\nlast_handshake_time_sec=%d\nlast_handshake_time_nsec=%d\n", key, sec, nsec)
+		got, err := parseHandshakeUAPI([]byte(body + "errno=0\n\n"))
+		want := time.Unix(int64(sec), int64(nsec)).UTC()
+		if sec == 0 && nsec == 0 {
+			want = time.Time{}
+		}
+		if err != nil || len(got) != 1 || !got[key].Equal(want) {
+			t.Fatal("handshake text round trip changed public metadata")
+		}
+		if partial, err := parseHandshakeUAPI([]byte(body + "last_handshake_time_sec=0\nerrno=0\n\n")); err == nil || partial != nil {
+			t.Fatal("duplicate timestamp did not reject the whole response")
+		}
+	})
 }

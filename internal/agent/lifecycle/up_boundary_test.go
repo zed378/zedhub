@@ -111,3 +111,29 @@ func FuzzUpPayload(f *testing.F) {
 		}
 	})
 }
+
+func FuzzLocalPayloadDecoders(f *testing.F) {
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"target":"peer","family":"ipv4"}`))
+	f.Add([]byte(`{"target":"peer","count":1,"timeout_ms":1}`))
+	f.Add([]byte(`{"unknown":true}`))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > localapi.MaxRequestBytes+1 {
+			return
+		}
+		h, err := New(Dependencies{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range []string{"down", "status", "ping"} {
+			_, err := h.Handle(context.Background(), localapi.Request{
+				Version: localapi.ProtocolVersion,
+				Method:  method,
+				Payload: bytes.Clone(raw),
+			})
+			if err != nil {
+				t.Fatalf("%s decoder returned an error: %v", method, err)
+			}
+		}
+	})
+}

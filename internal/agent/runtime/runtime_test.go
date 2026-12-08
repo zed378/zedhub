@@ -449,6 +449,111 @@ func TestRuntimeStuckControlSessionTimesOutWithoutRacingTeardown(t *testing.T) {
 	}
 }
 
+func TestADR145_RuntimeUsesTwoShutdownBudgetsAndFreshTeardownContext(t *testing.T) {
+	// Both budgets are spent (control never joins, Down blocks until its
+	// deadline), so the total lies in [2, 3) timeouts: a third wait would
+	// reach 3.
+	const timeout = 200 * time.Millisecond
+	started := make(chan struct{})
+	release := make(chan struct{})
+	inst := &shutdownProbeInstaller{fakeInstaller: fakeInstaller{}, gateClosed: make(chan struct{}), downStarted: make(chan struct{})}
+	var eventsMu sync.Mutex
+	events := make([]string, 0, 2)
+	addEvent := func(event string) {
+		eventsMu.Lock()
+		events = append(events, event)
+		eventsMu.Unlock()
+	}
+	inst.onGateClosed = func() { inst.gateClosedAt = time.Now(); addEvent("gate-closed") }
+	control := controlSessionFunc(func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		addEvent("control-canceled")
+		<-release
+		return nil
+	})
+	inst.downFn = func(ctx context.Context) error {
+		addEvent("down-started")
+		if ctx.Err() != nil {
+			t.Errorf("teardown received expired context: %v", ctx.Err())
+		}
+		close(inst.downStarted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	r, err := New(Config{
+		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+		Installer: inst, Netmaps: netmapsForTest(), Clock: newFakeClock(), Control: control,
+		LeaseCheckInterval: time.Second, ShutdownTimeout: timeout,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	startedAt := time.Now()
+	go func() { done <- r.Run(ctx) }()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrShutdown) {
+			t.Fatalf("Run error = %v, want ErrShutdown", err)
+		}
+	case <-time.After(10 * timeout):
+		close(release)
+		t.Fatal("Run exceeded two shutdown budgets")
+	}
+	close(release)
+	elapsed := time.Since(startedAt)
+	if elapsed < 2*timeout || elapsed >= 3*timeout {
+		t.Fatalf("shutdown took %v, want two budgets of %v and no third wait", elapsed, timeout)
+	}
+	select {
+	case <-inst.downStarted:
+	default:
+		t.Fatal("teardown did not start")
+	}
+	eventsMu.Lock()
+	defer eventsMu.Unlock()
+	// ADR-145: the gate closes before the control join wait, so it precedes
+	// teardown, which starts only after the first budget is spent.
+	if len(events) != 3 || events[2] != "down-started" || (events[0] != "gate-closed" && events[1] != "gate-closed") {
+		t.Fatalf("shutdown events = %v, want gate-closed before down-started", events)
+	}
+	if gateClosedAfter := inst.gateClosedAt.Sub(startedAt); inst.gateClosedAt.IsZero() || gateClosedAfter >= timeout {
+		t.Fatalf("gate closed %v after start, want before the first budget of %v ends", gateClosedAfter, timeout)
+	}
+}
+
+type shutdownProbeInstaller struct {
+	fakeInstaller
+	gateClosed   chan struct{}
+	downStarted  chan struct{}
+	onGateClosed func()
+	gateClosedAt time.Time
+	downFn       func(context.Context) error
+}
+
+func (i *shutdownProbeInstaller) CloseGateOnExpiry(context.Context) error {
+	select {
+	case <-i.gateClosed:
+	default:
+		close(i.gateClosed)
+	}
+	if i.onGateClosed != nil {
+		i.onGateClosed()
+	}
+	return nil
+}
+
+func (i *shutdownProbeInstaller) Down(ctx context.Context) error {
+	if i.downFn != nil {
+		return i.downFn(ctx)
+	}
+	return i.fakeInstaller.Down(ctx)
+}
+
 func TestRuntimeLeaseCheckErrorFailsClosedAndStopsControl(t *testing.T) {
 	clock := newFakeClock()
 	secret := "SYNTHETIC_SECRET_lease_err"

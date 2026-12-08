@@ -38,7 +38,9 @@ func run(args []string, stdout, stderr io.Writer, ctxOpt ...context.Context) int
 	if len(args) > 0 && args[0] == "serve" {
 		if err := serve.ValidateArgs(args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				_, _ = fmt.Fprintln(stdout, "Usage: zedhub-controller serve --controller-id ID --pepper-file PATH --tls-cert PATH --tls-key PATH [flags]")
+				if _, err := fmt.Fprintln(stdout, "Usage: zedhub-controller serve --controller-id ID --pepper-file PATH --tls-cert PATH --tls-key PATH [flags]"); err != nil {
+					return admin.ExitError
+				}
 				return admin.ExitOK
 			}
 			serve.NewEventLogger(stderr).Start(err)

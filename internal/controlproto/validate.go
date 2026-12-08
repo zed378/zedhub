@@ -169,14 +169,29 @@ func ValidateAgentMessage(msg *controlv1.AgentMessage) error {
 	}
 	switch p := msg.Payload.(type) {
 	case *controlv1.AgentMessage_Hello:
+		if p == nil {
+			return fmt.Errorf("%w: nil hello payload", ErrMalformedMessage)
+		}
 		return ValidateVersionHelloRequest(p.Hello)
 	case *controlv1.AgentMessage_ChallengeRequest:
+		if p == nil {
+			return fmt.Errorf("%w: nil challenge payload", ErrMalformedMessage)
+		}
 		return ValidateIssueMachineChallengeRequest(p.ChallengeRequest)
 	case *controlv1.AgentMessage_Proof:
+		if p == nil {
+			return fmt.Errorf("%w: nil proof payload", ErrMalformedMessage)
+		}
 		return ValidateProveMachineChallengeRequest(p.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_UNSPECIFIED)
 	case *controlv1.AgentMessage_Enroll:
+		if p == nil {
+			return fmt.Errorf("%w: nil enroll payload", ErrMalformedMessage)
+		}
 		return ValidateEnrollRequest(p.Enroll)
 	case *controlv1.AgentMessage_NetmapRequest:
+		if p == nil {
+			return fmt.Errorf("%w: nil netmap payload", ErrMalformedMessage)
+		}
 		return ValidateSubscribeNetmapRequest(p.NetmapRequest)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
@@ -197,7 +212,7 @@ func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
 	}
 	switch p := msg.Payload.(type) {
 	case *controlv1.ControllerMessage_Hello:
-		if p.Hello == nil {
+		if p == nil || p.Hello == nil {
 			return fmt.Errorf("%w: nil hello", ErrMalformedMessage)
 		}
 		if p.Hello.SelectedMajor != SupportedProtocolMajor || p.Hello.SelectedMinor != SupportedProtocolMinor {
@@ -205,24 +220,30 @@ func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
 		}
 		return nil
 	case *controlv1.ControllerMessage_Challenge:
+		if p == nil {
+			return fmt.Errorf("%w: nil challenge payload", ErrMalformedMessage)
+		}
 		return ValidateMachineChallenge(p.Challenge)
 	case *controlv1.ControllerMessage_ProofResult:
-		if p.ProofResult == nil {
+		if p == nil || p.ProofResult == nil {
 			return fmt.Errorf("%w: nil proof_result", ErrMalformedMessage)
 		}
 		return nil
 	case *controlv1.ControllerMessage_EnrollResult:
-		if p.EnrollResult == nil || p.EnrollResult.Self == nil {
+		if p == nil || p.EnrollResult == nil || p.EnrollResult.Self == nil {
 			return fmt.Errorf("%w: missing enroll_result self", ErrMalformedMessage)
 		}
 		return ValidateSelfNode(p.EnrollResult.Self)
 	case *controlv1.ControllerMessage_Netmap:
+		if p == nil {
+			return fmt.Errorf("%w: nil netmap payload", ErrMalformedMessage)
+		}
 		if p.Netmap != nil && p.Netmap.GetDelta() != nil && size > MaxSerializedDeltaBytes {
 			return ErrDeltaTooLarge
 		}
 		return ValidateNetmapEnvelope(p.Netmap)
 	case *controlv1.ControllerMessage_Keepalive:
-		if p.Keepalive == nil || proto.Size(p.Keepalive) != 0 || hasUnknownFields(p.Keepalive.ProtoReflect()) {
+		if p == nil || p.Keepalive == nil || proto.Size(p.Keepalive) != 0 || hasUnknownFields(p.Keepalive.ProtoReflect()) {
 			return fmt.Errorf("%w: keepalive must be empty", ErrMalformedMessage)
 		}
 		return nil
@@ -423,7 +444,7 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 }
 
 func validateNetmapSnapshot(snap *controlv1.NetmapSnapshot, networkID, recipientID string) error {
-	if snap.Self == nil {
+	if snap == nil || snap.Self == nil {
 		return fmt.Errorf("%w: snapshot missing self", ErrInvalidField)
 	}
 	if err := ValidateSelfNode(snap.Self); err != nil {

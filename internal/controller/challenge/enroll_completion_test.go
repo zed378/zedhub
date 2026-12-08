@@ -90,7 +90,7 @@ func TestAB02_EnrollmentCompletionCannotGrantLateAuthority(t *testing.T) {
 					case "canceled":
 						cancel()
 					case "handshake_deadline":
-						deadlineCtx.expired = true
+						deadlineCtx.expired.Store(true)
 					case "attempt_expiry":
 						clock.Advance(60 * time.Second)
 					}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controlproto"
 )
 
 func (s *Store) CreateEchoGrant(ctx context.Context, params store.CreateEchoGrantParams) (*store.EchoGrant, error) {
@@ -199,8 +200,22 @@ func (s *Store) ListEchoGrants(ctx context.Context, networkID store.ID, req stor
 // together with the network's policy_revision and outbox high-water commit position
 // at the exact same SQLite WAL snapshot (ADR-029, ADR-051, ADR-062).
 func (s *Store) ReadNetworkSnapshotForNode(ctx context.Context, networkID, recipientNodeID store.ID) (*store.NetmapSnapshotInput, error) {
+	return s.readNetworkSnapshotForNode(ctx, networkID, recipientNodeID, nil)
+}
+
+// ReadNetworkSnapshotForNodeAt uses the consumer's clock so key expiry and the
+// ADR-046/AB-04 row bound apply to the same view the consumer compiles (ADR-045).
+func (s *Store) ReadNetworkSnapshotForNodeAt(ctx context.Context, networkID, recipientNodeID store.ID, nowUnix int64) (*store.NetmapSnapshotInput, error) {
+	return s.readNetworkSnapshotForNode(ctx, networkID, recipientNodeID, &nowUnix)
+}
+
+func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recipientNodeID store.ID, nowUnix *int64) (*store.NetmapSnapshotInput, error) {
 	if networkID.IsZero() || recipientNodeID.IsZero() {
 		return nil, fmt.Errorf("%w: network_id and recipient_node_id are required", store.ErrInvalidInput)
+	}
+	limit := -1
+	if nowUnix != nil {
+		limit = controlproto.MaxPeersPerView + 1
 	}
 
 	var out *store.NetmapSnapshotInput
@@ -250,19 +265,21 @@ func (s *Store) ReadNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			 LEFT JOIN echo_grants in_g
 			   ON in_g.network_id = n.network_id AND in_g.source_node_id = n.node_id AND in_g.dest_node_id = ?
 			 WHERE n.network_id = ? AND n.node_id <> ? AND n.state = 'active'
+			   AND (? IS NULL OR k.expires_at > ?)
 			   AND (out_g.grant_id IS NOT NULL OR in_g.grant_id IS NOT NULL)
-			 ORDER BY n.created_at ASC, n.node_id ASC`,
-			recipientNodeID[:], recipientNodeID[:], networkID[:], recipientNodeID[:],
+			 ORDER BY n.created_at ASC, n.node_id ASC
+			 LIMIT ?`,
+			recipientNodeID[:], recipientNodeID[:], networkID[:], recipientNodeID[:], nowUnix, nowUnix, limit,
 		)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 
-		// ADR-046/AB-04, ADR-029: no SQL LIMIT here. Peers whose keys have expired stay
-		// 'active' until transitioned and the hub drops them after this read, so a row
-		// ceiling would silently cut off authorized peers or hide an oversized view.
-		// The hub rejects more than MaxPeersPerView (FailedPrecondition).
+		// ADR-046/AB-04: the clock-aware read filters expiry before LIMIT and keeps
+		// one extra live peer so the consumer can reject an oversized view. The
+		// legacy untimed read preserves all rows until its consumers pass a clock;
+		// limiting that read could truncate authorized peers (ADR-029, ADR-045).
 		var peers []store.PeerSnapshot
 		for rows.Next() {
 			var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B, inGrantIDB []byte

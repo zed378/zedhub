@@ -45,6 +45,10 @@ type Repository interface {
 
 	// Netmap snapshot cutover, outbox, and retention (ADR-030, ADR-051, ADR-061, ADR-070)
 	ReadNetworkSnapshotForNode(ctx context.Context, networkID, recipientNodeID ID) (*NetmapSnapshotInput, error)
+	// ReadNetworkSnapshotForNodeAt filters expired peer keys before bounding rows
+	// to the ADR-046 view limit plus one overflow witness (AB-04). The consumer
+	// must compile the returned view using the same nowUnix (ADR-045).
+	ReadNetworkSnapshotForNodeAt(ctx context.Context, networkID, recipientNodeID ID, nowUnix int64) (*NetmapSnapshotInput, error)
 	ListOutboxAfter(ctx context.Context, networkID ID, afterCommitPos int64, limit int) ([]OutboxEvent, error)
 	ListOutboxEventsAfter(ctx context.Context, afterCommitPos int64, limit int) ([]OutboxEvent, error)
 	LatestOutboxCommitPos(ctx context.Context) (int64, error)

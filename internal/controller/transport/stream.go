@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"io"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -798,6 +799,11 @@ var publicCapacityMessages = map[string]bool{
 func publicStreamError(err error) error {
 	if err == nil {
 		return nil
+	}
+	// ADR-125: a clean receive EOF is a successful close, not a service fault.
+	// Preserve only the sentinel; wrapped diagnostics still need AB-21 redaction.
+	if err == io.EOF {
+		return io.EOF
 	}
 	code := status.Code(err)
 	switch {

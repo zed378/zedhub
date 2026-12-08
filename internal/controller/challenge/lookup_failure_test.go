@@ -3,6 +3,7 @@ package challenge
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func TestAB02_AuthenticationLookupFailureCannotGrantAuthority(t *testing.T) {
 				case "handshake_deadline":
 					wantCode = codes.DeadlineExceeded
 					// A completed read can race the authentication deadline (ADR-046).
-					deadlineCtx.expired = true
+					deadlineCtx.expired.Store(true)
 				case "attempt_expiry":
 					wantCode = codes.Unauthenticated
 					clock.Advance(DefaultAttemptTTL)
@@ -111,11 +112,11 @@ func TestAB02_AuthenticationLookupFailureCannotGrantAuthority(t *testing.T) {
 
 type lookupDeadlineContext struct {
 	context.Context
-	expired bool
+	expired atomic.Bool
 }
 
 func (c *lookupDeadlineContext) Err() error {
-	if c.expired {
+	if c.expired.Load() {
 		return context.DeadlineExceeded
 	}
 	return c.Context.Err()

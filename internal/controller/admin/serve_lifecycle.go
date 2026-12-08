@@ -57,12 +57,35 @@ func runController(ctx context.Context, srv controllerServer, publisher controll
 	if serverErr != nil {
 		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
 	}
-	// P1-06/P1-08, AB-21: only the exact stop sentinel is expected. A joined
-	// error may match cancellation while also containing an independent fault.
-	if publisherErr != nil && publisherErr != publisherStopErr {
+	if publisherErr != nil && !onlyPublisherStop(publisherErr, publisherStopErr) {
 		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
 	}
 	return errors.Join(append(failures, shutdownErr)...)
+}
+
+// P1-06/P1-08, AB-21: errors.Is matches any joined cause; an independent
+// failure must survive teardown even when another cause is cancellation.
+func onlyPublisherStop(err, stop error) bool {
+	if stop == nil {
+		return false
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !onlyPublisherStop(cause, stop) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyPublisherStop(wrapped.Unwrap(), stop)
+	default:
+		return err == stop
+	}
 }
 
 func shutdownController(srv controllerServer) error {

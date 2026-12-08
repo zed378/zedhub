@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -39,7 +40,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	flags.SetOutput(stdout)
+	// P0-01, AB-21: render fixed help before writing so flag.PrintDefaults
+	// cannot hide a destination failure or expose its error text.
+	var usage bytes.Buffer
+	flags.SetOutput(&usage)
 	flags.Usage()
+	if _, err := io.Copy(stdout, &usage); err != nil {
+		return 1
+	}
 	return 0
 }

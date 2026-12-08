@@ -105,6 +105,8 @@ func TestAB10_AB21_ControllerReportsPublisherCancellationBeforeShutdown(t *testi
 		result error
 	}{
 		{name: "canceled", result: context.Canceled},
+		{name: "wrapped canceled", result: fmt.Errorf("publisher stopped: %w", context.Canceled)},
+		{name: "wrapped deadline", result: fmt.Errorf("publisher stopped: %w", context.DeadlineExceeded)},
 		{name: "joined failure", result: errors.Join(context.Canceled, errors.New("synthetic-secret-publisher"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -130,6 +132,69 @@ func TestAB10_AB21_ControllerReportsPublisherCancellationBeforeShutdown(t *testi
 				}
 			}
 		})
+	}
+}
+
+// P1-06/P1-08, AB-21: wrapping a clean stop must not create a storage fault,
+// while a joined independent fault must survive teardown without raw text.
+func TestAB21_ControllerWrappedPublisherTeardown(t *testing.T) {
+	for _, parentStop := range []string{"active", "canceled", "deadline"} {
+		for _, tc := range []struct {
+			name        string
+			wrap        func(error) error
+			wantFailure bool
+		}{
+			{name: "sentinel", wrap: func(stop error) error { return stop }},
+			{name: "wrapped", wrap: func(stop error) error { return fmt.Errorf("publisher stopped: %w", stop) }},
+			{name: "nested wrapped", wrap: func(stop error) error {
+				return fmt.Errorf("publisher stopped: %w", fmt.Errorf("read stopped: %w", stop))
+			}},
+			{name: "joined stops", wrap: func(stop error) error {
+				return fmt.Errorf("publisher stopped: %w", errors.Join(stop, fmt.Errorf("read stopped: %w", stop)))
+			}},
+			{name: "joined fault", wantFailure: true, wrap: func(stop error) error {
+				return errors.Join(stop, errors.New("synthetic-secret-publisher"))
+			}},
+			{name: "wrapped joined fault", wantFailure: true, wrap: func(stop error) error {
+				return fmt.Errorf("publisher stopped: %w", errors.Join(fmt.Errorf("read stopped: %w", stop), errors.New("synthetic-secret-publisher")))
+			}},
+			{name: "different stop", wantFailure: true, wrap: func(stop error) error {
+				if stop == context.Canceled {
+					return fmt.Errorf("publisher stopped: %w", context.DeadlineExceeded)
+				}
+				return fmt.Errorf("publisher stopped: %w", context.Canceled)
+			}},
+		} {
+			t.Run(parentStop+"/"+tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				stop := context.Canceled
+				switch parentStop {
+				case "canceled":
+					cancel()
+				case "deadline":
+					var deadlineCancel context.CancelFunc
+					ctx, deadlineCancel = context.WithDeadline(ctx, time.Unix(0, 0))
+					defer deadlineCancel()
+					stop = context.DeadlineExceeded
+				}
+				srv := &lifecycleServer{serveFirst: parentStop == "active", joined: make(chan struct{})}
+				pub := &lifecyclePublisher{result: tc.wrap(stop), waitForCancel: true, joined: make(chan struct{})}
+				err := runController(ctx, srv, pub, nil)
+				if !tc.wantFailure {
+					if err != nil {
+						t.Fatalf("clean publisher stop reported as failure: %v", err)
+					}
+					return
+				}
+				if !errors.Is(err, store.ErrStorage) || !strings.Contains(err.Error(), "controller netmap publisher") {
+					t.Fatalf("missing classified publisher failure: %v", err)
+				}
+				if strings.Contains(err.Error(), "synthetic-secret") {
+					t.Fatal("raw dependency error escaped")
+				}
+			})
+		}
 	}
 }
 

@@ -671,11 +671,16 @@ func computeSnapshotLease(issuedUnix, nodeKeyExpiresUnix int64) (int64, int64, e
 	if nodeKeyExpiresUnix <= margin {
 		return 0, 0, status.Error(codes.PermissionDenied, "node key within 5m expiry margin")
 	}
-	maxLease := issuedUnix + int64(DefaultLeaseDuration/time.Second)
 	keyCutoff := nodeKeyExpiresUnix - margin
-	expires := min(maxLease, keyCutoff)
-	if expires <= issuedUnix {
+	if keyCutoff <= issuedUnix {
 		return 0, 0, status.Error(codes.PermissionDenied, "node key within 5m expiry margin")
+	}
+	expires := keyCutoff
+	// ADR-045 / AB-13: compare positive cutoffs before adding the lease so
+	// an extreme wall clock cannot overflow an otherwise valid key cutoff.
+	leaseSeconds := int64(DefaultLeaseDuration / time.Second)
+	if keyCutoff-issuedUnix > leaseSeconds {
+		expires = issuedUnix + leaseSeconds
 	}
 	return issuedUnix, expires, nil
 }

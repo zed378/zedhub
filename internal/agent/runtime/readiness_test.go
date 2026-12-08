@@ -137,6 +137,7 @@ type detachNetmaps struct {
 
 func TestAB10_ManagedUpCannotAcknowledgeGateReadAcrossDown(t *testing.T) {
 	checking := make(chan struct{})
+	stopping := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	defer releaseOnce.Do(func() { close(release) })
@@ -145,7 +146,11 @@ func TestAB10_ManagedUpCannotAcknowledgeGateReadAcrossDown(t *testing.T) {
 			close(checking)
 			<-release
 			return true, nil
-		}}, &statusSession{})
+		}}, controlSessionFunc(func(ctx context.Context) error {
+			<-ctx.Done()
+			close(stopping)
+			return ctx.Err()
+		}))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -153,11 +158,15 @@ func TestAB10_ManagedUpCannotAcknowledgeGateReadAcrossDown(t *testing.T) {
 	<-checking
 	downDone := make(chan error, 1)
 	go func() { downDone <- m.Down(ctx) }()
-	for st := m.Snapshot(); st.Running || st.Starting; st = m.Snapshot() {
-		if ctx.Err() != nil {
-			t.Fatal("down never started")
-		}
-		time.Sleep(time.Millisecond)
+	// ADR-110: Down marks the generation stopping before cancelling control.
+	// Observe that cancellation while the gate check is still blocked.
+	select {
+	case <-stopping:
+	case <-ctx.Done():
+		t.Fatal("down never cancelled control")
+	}
+	if st := m.Snapshot(); st.Running || st.Starting || !st.Stopping {
+		t.Fatal("cancelled generation was not marked stopping")
 	}
 	// ADR-110: a gate read from a removed generation cannot acknowledge up.
 	releaseOnce.Do(func() { close(release) })

@@ -212,8 +212,10 @@ func FuzzResolvePeerSelector(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if found && (peer.NodeID != peerID || selector != peerID && selector != "100.64.0.2" && selector != "fd00::2" && !selectorMatches(selector)) {
-			t.Fatal("selector disclosed unexpected peer")
+		// ADR-116: check both successful lookup and visibility rejection.
+		wantFound := selector == peerID || selectorMatches(selector)
+		if found != wantFound || found && peer.NodeID != peerID {
+			t.Fatalf("selector lookup: found=%v want=%v node=%q", found, wantFound, peer.NodeID)
 		}
 	})
 }

@@ -56,7 +56,10 @@ func TestAB21_AbandonBeforeUpAndFailClosed(t *testing.T) {
 			if tc.cancel {
 				runtime.cancel = cancel
 			}
-			h, _ := New(Dependencies{Runtime: runtime})
+			h, err := New(Dependencies{Runtime: runtime})
+			if err != nil {
+				t.Fatal(err)
+			}
 			raw := json.RawMessage(`{"abandon_pending":true,"preauth_key":"SYNTHETIC_SECRET_input"}`)
 			resp, err := h.Handle(ctx, localapi.Request{Version: 1, Method: "up", Payload: raw})
 			if err != nil {
@@ -66,13 +69,16 @@ func TestAB21_AbandonBeforeUpAndFailClosed(t *testing.T) {
 				t.Fatalf("calls=%v want=%v", runtime.calls, tc.calls)
 			}
 			if tc.code == "" {
-				if !resp.OK {
+				if !resp.OK || resp.Error != nil {
 					t.Fatal("up refused")
 				}
-			} else if resp.Error == nil || resp.Error.Code != tc.code {
+			} else if resp.OK || resp.Error == nil || resp.Error.Code != tc.code {
 				t.Fatalf("wrong failure category: %+v", resp.Error)
 			}
-			encoded, _ := json.Marshal(resp)
+			encoded, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if strings.Contains(string(encoded), "SYNTHETIC_SECRET") {
 				t.Fatal("response leaked input or dependency error")
 			}
@@ -87,19 +93,34 @@ func TestAB21_AbandonBeforeUpAndFailClosed(t *testing.T) {
 
 func TestAB20_AbandonUnsupportedAndMissingKeyRefused(t *testing.T) {
 	legacy := &fakeRuntime{}
-	h, _ := New(Dependencies{Runtime: legacy})
-	resp, _ := h.Handle(context.Background(), request("up", map[string]any{"abandon_pending": true, "preauth_key": "synthetic"}))
-	if resp.Error == nil || resp.Error.Code != "INVALID_ARGUMENT" || legacy.upCalls != 0 {
+	h, err := New(Dependencies{Runtime: legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := h.Handle(context.Background(), request("up", map[string]any{"abandon_pending": true, "preauth_key": "synthetic"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Error == nil || resp.Error.Code != "INVALID_ARGUMENT" || legacy.upCalls != 0 {
 		t.Fatal("unsupported abandonment did not fail closed")
 	}
 	runtime := &abandonRuntime{}
-	h, _ = New(Dependencies{Runtime: runtime})
-	resp, _ = h.Handle(context.Background(), request("up", map[string]any{"abandon_pending": true}))
-	if resp.Error == nil || resp.Error.Code != "INVALID_ARGUMENT" || len(runtime.calls) != 0 {
+	h, err = New(Dependencies{Runtime: runtime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err = h.Handle(context.Background(), request("up", map[string]any{"abandon_pending": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Error == nil || resp.Error.Code != "INVALID_ARGUMENT" || len(runtime.calls) != 0 {
 		t.Fatal("missing credential mutated pending state")
 	}
-	resp, _ = h.Handle(context.Background(), request("up", map[string]any{"abandon_pending": false}))
-	if !resp.OK || !reflect.DeepEqual(runtime.calls, []string{"up"}) {
+	resp, err = h.Handle(context.Background(), request("up", map[string]any{"abandon_pending": false}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.OK || resp.Error != nil || !reflect.DeepEqual(runtime.calls, []string{"up"}) {
 		t.Fatal("ordinary up changed")
 	}
 }

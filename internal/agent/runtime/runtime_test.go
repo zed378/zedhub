@@ -250,16 +250,13 @@ func TestRuntimeRepeatedUpDown(t *testing.T) {
 	clock := newFakeClock()
 	installer := &fakeInstaller{}
 	netmaps := netmapsForTest()
-	var sessionsMu sync.Mutex
-	sessions := 0
+	started := make(chan struct{}, 1)
 
 	r, err := New(Config{
 		Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
 		Installer: installer,
 		Control: controlSessionFunc(func(ctx context.Context) error {
-			sessionsMu.Lock()
-			sessions++
-			sessionsMu.Unlock()
+			started <- struct{}{}
 			<-ctx.Done()
 			return ctx.Err()
 		}),
@@ -273,23 +270,16 @@ func TestRuntimeRepeatedUpDown(t *testing.T) {
 	}
 
 	for cycle := 1; cycle <= 3; cycle++ {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
 		done := make(chan error, 1)
 		go func() { done <- r.Run(ctx) }()
-		deadline := time.After(time.Second)
-		for {
-			sessionsMu.Lock()
-			cur := sessions
-			sessionsMu.Unlock()
-			if cur == cycle {
-				break
-			}
-			select {
-			case <-deadline:
-				t.Fatalf("cycle %d session did not start", cycle)
-			default:
-				time.Sleep(time.Millisecond)
-			}
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("cycle %d exited before control started: %v", cycle, err)
+		case <-ctx.Done():
+			t.Fatalf("cycle %d session did not start", cycle)
 		}
 		clock.tick()
 		select {

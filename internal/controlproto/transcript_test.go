@@ -443,7 +443,7 @@ func FuzzParseChallengeTranscript(f *testing.F) {
 	var attemptID [AttemptIDSize]byte
 	var machinePub [Ed25519PublicKeySize]byte
 	var bootEpoch [BootEpochSize]byte
-	authRaw, _ := BuildChallengeTranscript(ChallengeTranscriptParams{
+	authRaw, err := BuildChallengeTranscript(ChallengeTranscriptParams{
 		Nonce:         nonce,
 		AttemptID:     attemptID,
 		MachinePubKey: machinePub,
@@ -455,7 +455,10 @@ func FuzzParseChallengeTranscript(f *testing.F) {
 		SelectedMajor: 1,
 		SelectedMinor: 0,
 	})
-	enrollRaw, _ := BuildChallengeTranscript(ChallengeTranscriptParams{
+	if err != nil {
+		f.Fatal("cannot build synthetic authenticate transcript seed")
+	}
+	enrollRaw, err := BuildChallengeTranscript(ChallengeTranscriptParams{
 		Nonce:         nonce,
 		AttemptID:     attemptID,
 		MachinePubKey: machinePub,
@@ -466,6 +469,9 @@ func FuzzParseChallengeTranscript(f *testing.F) {
 		SelectedMajor: 1,
 		SelectedMinor: 0,
 	})
+	if err != nil {
+		f.Fatal("cannot build synthetic enrollment transcript seed")
+	}
 	f.Add(authRaw)
 	f.Add(enrollRaw)
 	f.Add([]byte{})

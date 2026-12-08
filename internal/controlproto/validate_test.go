@@ -21,6 +21,17 @@ const (
 	testGrantUUID   = "44444444-4444-4444-8444-444444444444"
 )
 
+// AB-04: fixture encoding failures must not turn negative tests into tests of
+// empty input or silently remove valid seeds from a parser's fuzz corpus.
+func mustMarshal(t testing.TB, msg proto.Message) []byte {
+	t.Helper()
+	raw, err := proto.Marshal(msg)
+	if err != nil {
+		t.Fatal("cannot marshal synthetic protocol fixture")
+	}
+	return raw
+}
+
 func TestNegotiateVersionADR083(t *testing.T) {
 	valid := []*controlv1.VersionHelloRequest{
 		{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
@@ -79,7 +90,7 @@ func TestDecodeAgentMessageBoundsAndUnknownFields(t *testing.T) {
 	if _, err := DecodeAgentMessage(nil); err == nil {
 		t.Fatal("nil payload accepted")
 	}
-	emptyRaw, _ := proto.Marshal(&controlv1.AgentMessage{})
+	emptyRaw := mustMarshal(t, &controlv1.AgentMessage{})
 	if _, err := DecodeAgentMessage(emptyRaw); !errors.Is(err, ErrMalformedMessage) {
 		t.Fatalf("empty wrapper err = %v, want ErrMalformedMessage", err)
 	}
@@ -158,7 +169,7 @@ func TestDecodeEnrollRequestValidation(t *testing.T) {
 	// Non-empty node_id in ENROLL proof must fail (ADR-054).
 	badNodeID := proto.Clone(validEnroll).(*controlv1.AgentMessage)
 	badNodeID.GetEnroll().GetProof().NodeId = testNodeUUID
-	rawBadNode, _ := proto.Marshal(badNodeID)
+	rawBadNode := mustMarshal(t, badNodeID)
 	if _, err := DecodeAgentMessage(rawBadNode); err == nil {
 		t.Fatal("ENROLL with non-empty node_id accepted")
 	}
@@ -166,7 +177,7 @@ func TestDecodeEnrollRequestValidation(t *testing.T) {
 	// Oversized preauth_key > 128 bytes must fail (ADR-072).
 	badKey := proto.Clone(validEnroll).(*controlv1.AgentMessage)
 	badKey.GetEnroll().PreauthKey = []byte("zhpa_" + strings.Repeat("A", 130))
-	rawBadKey, _ := proto.Marshal(badKey)
+	rawBadKey := mustMarshal(t, badKey)
 	if _, err := DecodeAgentMessage(rawBadKey); err == nil {
 		t.Fatal("oversized preauth_key accepted")
 	}
@@ -174,7 +185,7 @@ func TestDecodeEnrollRequestValidation(t *testing.T) {
 	// Non-canonical preauth_key must fail without normalization (ADR-072).
 	badKeyForm := proto.Clone(validEnroll).(*controlv1.AgentMessage)
 	badKeyForm.GetEnroll().PreauthKey = []byte(key.WireValue() + "=")
-	rawBadForm, _ := proto.Marshal(badKeyForm)
+	rawBadForm := mustMarshal(t, badKeyForm)
 	if _, err := DecodeAgentMessage(rawBadForm); err == nil {
 		t.Fatal("padded preauth_key accepted")
 	}
@@ -225,7 +236,7 @@ func TestDecodeNetmapEnvelopeBounds(t *testing.T) {
 		AllowedIps:     []string{"100.64.0.3/32"},
 		LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
 	})
-	raw50, _ := proto.Marshal(snap)
+	raw50 := mustMarshal(t, snap)
 	if _, err := DecodeNetmapEnvelope(raw50); !errors.Is(err, ErrCollectionLimit) {
 		t.Fatalf("50 peers err = %v, want ErrCollectionLimit", err)
 	}
@@ -340,7 +351,7 @@ func TestADR090_StrictNetmapBoundsAndRepeatedFields(t *testing.T) {
 }
 
 func FuzzDecodeAgentMessage(f *testing.F) {
-	helloRaw, _ := proto.Marshal(&controlv1.AgentMessage{
+	helloRaw := mustMarshal(f, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_Hello{
 			Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
 		},
@@ -360,13 +371,13 @@ func FuzzDecodeAgentMessage(f *testing.F) {
 }
 
 func FuzzDecodeControllerMessage(f *testing.F) {
-	helloRaw, _ := proto.Marshal(&controlv1.ControllerMessage{
+	helloRaw := mustMarshal(f, &controlv1.ControllerMessage{
 		Payload: &controlv1.ControllerMessage_Hello{
 			Hello: &controlv1.VersionHelloResponse{SelectedMajor: 1, SelectedMinor: 0},
 		},
 	})
 	f.Add(helloRaw)
-	keepaliveRaw, _ := proto.Marshal(&controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}}})
+	keepaliveRaw := mustMarshal(f, &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}}})
 	f.Add(keepaliveRaw)
 	f.Add([]byte{0x32, 0x00, 0x2a, 0x00}) // Keepalive and netmap oneof arms together.
 	f.Add([]byte{})
@@ -384,7 +395,7 @@ func FuzzDecodeControllerMessage(f *testing.F) {
 }
 
 func FuzzDecodeSubscribeNetmapRequest(f *testing.F) {
-	valid, _ := proto.Marshal(&controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0, AcceptsKeepalive: true})
+	valid := mustMarshal(f, &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0, AcceptsKeepalive: true})
 	f.Add(valid)
 	f.Add([]byte{0x28, 0x01}) // accepts_keepalive=true with default version.
 	f.Add([]byte{})
@@ -460,7 +471,7 @@ func TestAB04KeepaliveRejectsMalformedWire(t *testing.T) {
 }
 
 func FuzzDecodeNetmapEnvelope(f *testing.F) {
-	snapRaw, _ := proto.Marshal(&controlv1.NetmapEnvelope{
+	snapRaw := mustMarshal(f, &controlv1.NetmapEnvelope{
 		ProtocolMajor:   1,
 		ProtocolMinor:   0,
 		NetworkId:       testNetworkUUID,

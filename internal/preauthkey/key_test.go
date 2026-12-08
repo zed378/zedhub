@@ -3,6 +3,7 @@ package preauthkey
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -58,8 +59,12 @@ func TestParseRejectsMalformedAndOversizedValues(t *testing.T) {
 		"oversized":      tooLong,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Parse(input); err == nil {
-				t.Fatal("Parse accepted malformed input")
+			key, err := Parse(input)
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatal("Parse did not classify malformed input as ErrInvalid")
+			}
+			if key.WireValue() != "" {
+				t.Fatal("Parse returned usable credential material with an error")
 			}
 		})
 	}
@@ -76,8 +81,9 @@ func TestParseRejectsNonCanonicalTrailingBits(t *testing.T) {
 		variant := prefix + payload[:len(payload)-1] + string(candidate)
 		decoded, err := base64.RawURLEncoding.DecodeString(variant[len(prefix):])
 		if err == nil && len(decoded) == keySize && base64.RawURLEncoding.EncodeToString(decoded) != variant[len(prefix):] {
-			if _, err := Parse(variant); err == nil {
-				t.Fatal("Parse accepted non-zero trailing bits")
+			key, err := Parse(variant)
+			if !errors.Is(err, ErrInvalid) || key.WireValue() != "" {
+				t.Fatal("Parse did not reject non-zero trailing bits without credential material")
 			}
 			return
 		}

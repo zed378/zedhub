@@ -61,24 +61,25 @@ func TestAB03_PeerChangesStayNarrow(t *testing.T) {
 				t.Fatalf("mutations=%d want=%d", len(cfg.Peers), want)
 			}
 			if name == "removed" || name == "key" {
-				if !cfg.Peers[0].Remove {
-					t.Fatal("old key not removed")
+				if !cfg.Peers[0].Remove || cfg.Peers[0].PublicKey != actual[0].PublicKey {
+					t.Fatal("exact old key not removed")
 				}
 			}
 			pc := cfg.Peers[len(cfg.Peers)-1]
 			switch name {
 			case "new", "key", "addresses":
-				if !pc.ReplaceAllowedIPs || len(pc.AllowedIPs) != len(s.Peers[0].AllowedIPs) {
+				if pc.Remove || pc.PublicKey != wgtypes.Key(s.Peers[0].PublicKey) || !pc.ReplaceAllowedIPs || len(pc.AllowedIPs) != len(s.Peers[0].AllowedIPs) {
 					t.Fatal("address change not exact")
 				}
-				for _, p := range pc.AllowedIPs {
+				for j, p := range pc.AllowedIPs {
 					bits, size := p.Mask.Size()
-					if bits != size {
-						t.Fatal("non-host AllowedIP")
+					want := s.Peers[0].AllowedIPs[j]
+					if bits != size || bits != want.Bits() || !p.IP.Equal(net.IP(want.Addr().AsSlice())) {
+						t.Fatal("AllowedIP differs from exact authorized host")
 					}
 				}
 			case "endpoint":
-				if pc.Endpoint == nil || pc.Endpoint.String() != "192.0.2.9:1234" || pc.ReplaceAllowedIPs {
+				if pc.Remove || pc.PublicKey != wgtypes.Key(s.Peers[0].PublicKey) || pc.Endpoint == nil || pc.Endpoint.String() != "192.0.2.9:1234" || pc.ReplaceAllowedIPs || len(pc.AllowedIPs) != 0 {
 					t.Fatal("endpoint-only update changed other state")
 				}
 			}

@@ -66,15 +66,14 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("251st Connect err = %v", err)
 	}
-	if err := excessStream.Send(&controlv1.AgentMessage{
+	// AB-05: Send may race the server's rejection; only Recv exposes its status.
+	_ = excessStream.Send(&controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_Hello{
 			Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
 		},
-	}); err == nil {
-		_, recvErr := excessStream.Recv()
-		if status.Code(recvErr) != codes.ResourceExhausted {
-			t.Fatalf("251st stream err = %v, want ResourceExhausted", recvErr)
-		}
+	})
+	if _, recvErr := excessStream.Recv(); status.Code(recvErr) != codes.ResourceExhausted {
+		t.Fatalf("251st stream err = %v, want ResourceExhausted", recvErr)
 	}
 	for _, st := range streams {
 		_ = st.CloseSend()
@@ -295,22 +294,35 @@ func TestAB05_ControlTransport_TLSAdmissionLimits(t *testing.T) {
 			t.Fatalf("raw tcp dial #%d: %v", i, err)
 		}
 		conns = append(conns, c)
+		t.Cleanup(func() { _ = c.Close() })
 	}
 	// Wait briefly for server Accept loop to acquire all 20 slots.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && admLive.Snapshot().ActiveTLSHandshakes < transport.MaxTLSHandshakesPerSource {
 		time.Sleep(10 * time.Millisecond)
 	}
+	if got := admLive.Snapshot().ActiveTLSHandshakes; got != transport.MaxTLSHandshakesPerSource {
+		t.Fatalf("stalled TLS setup acquired %d slots, want %d", got, transport.MaxTLSHandshakesPerSource)
+	}
 	// 21st connection must be closed immediately before TLS handshake.
 	c21, err := net.DialTimeout("tcp", ln.Addr().String(), 2*time.Second)
-	if err == nil {
-		_ = c21.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-		var buf [1]byte
-		_, readErr := c21.Read(buf[:])
-		_ = c21.Close()
-		if readErr == nil {
-			t.Fatal("21st stalled TLS connection was not closed")
-		}
+	if err != nil {
+		t.Fatalf("excess TCP connection did not reach listener: %v", err)
+	}
+	t.Cleanup(func() { _ = c21.Close() })
+	if err := c21.SetReadDeadline(time.Now().Add(500 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	var buf [1]byte
+	_, readErr := c21.Read(buf[:])
+	if readErr == nil {
+		t.Fatal("21st stalled TLS connection was not closed")
+	}
+	// AB-05: a listener that keeps excess sockets open yields a timeout,
+	// which must not be mistaken for admission rejection (EOF/reset).
+	var netErr net.Error
+	if errors.As(readErr, &netErr) && netErr.Timeout() {
+		t.Fatal("21st stalled TLS connection remained open until read deadline")
 	}
 	for _, c := range conns {
 		_ = c.Close()

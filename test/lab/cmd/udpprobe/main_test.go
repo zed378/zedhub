@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -147,23 +148,39 @@ func FuzzEndpoint(f *testing.F) {
 }
 
 func TestEchoDiscardsInvalidPackets(t *testing.T) {
-	server, client := socket(t), socket(t)
-	startEcho(t, server)
-	target := server.LocalAddr().(*net.UDPAddr)
-	for _, payload := range [][]byte{[]byte("invalid"), bytes.Repeat([]byte("x"), maxPacket+1)} {
-		if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := client.WriteToUDP(payload, target); err != nil {
-			t.Fatal(err)
-		}
-		got, err := receive(context.Background(), client, target, packet{Tag: "check", Seq: 1}, 20*time.Millisecond)
-		if err != nil || got != "" {
-			t.Fatalf("invalid packet produced reply: %q %v", got, err)
-		}
-	}
-	if err := probe(context.Background(), client, []*net.UDPAddr{target}, config{timeout: time.Second, tag: "valid", expect: "reply", count: 1}, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
+	for name, payload := range map[string][]byte{
+		"malformed": []byte("invalid"),
+		"oversized": bytes.Repeat([]byte("x"), maxPacket+1),
+		"non_probe": []byte(`{"kind":"echo","tag":"synthetic","seq":1,"observed":"127.0.0.1:9000"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			server, client := socket(t), socket(t)
+			startEcho(t, server)
+			target := server.LocalAddr().(*net.UDPAddr)
+			if err := client.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.WriteToUDP(payload, target); err != nil {
+				t.Fatal(err)
+			}
+			// P0-07/AB-04: receive filters malformed or mismatched replies, so only
+			// a raw read can establish that the echo server sent no datagram.
+			if err := client.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			var buf [maxPacket + 1]byte
+			n, _, err := client.ReadFromUDP(buf[:])
+			if err == nil {
+				t.Fatalf("rejected packet produced a %d-byte datagram", n)
+			}
+			var netErr net.Error
+			if !errors.As(err, &netErr) || !netErr.Timeout() {
+				t.Fatalf("absence check failed without a read timeout: %v", err)
+			}
+			if err := probe(context.Background(), client, []*net.UDPAddr{target}, config{timeout: time.Second, tag: "valid", expect: "reply", count: 1}, &bytes.Buffer{}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 func TestProbeCancellationWhileWaiting(t *testing.T) {

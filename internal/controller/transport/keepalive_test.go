@@ -222,18 +222,31 @@ func TestAB26_KeepaliveSkipsPendingNetmapWithSpareCapacity(t *testing.T) {
 }
 
 func TestKeepaliveLoopStopsWithStream(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	q := newSubscriberQueue(1, controlproto.MaxSubscriberQueueBytes)
-	idle := newSendIdleTracker(time.Now)
-	done := make(chan struct{})
-	go func() {
-		runKeepalive(ctx, q, idle, time.Millisecond)
-		close(done)
-	}()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("keepalive timer did not stop after stream cancellation")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		q := newSubscriberQueue(1, controlproto.MaxSubscriberQueueBytes)
+		defer q.Close()
+		idle := newSendIdleTracker(time.Now)
+		idle.Mark()
+		done := make(chan struct{})
+		go func() {
+			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval)
+			close(done)
+		}()
+		// ADR-139: exercise cancellation of a running timer, not pre-start cancellation.
+		synctest.Wait()
+		select {
+		case <-done:
+			t.Fatal("keepalive loop stopped before stream cancellation")
+		default:
+		}
+		cancel()
+		synctest.Wait()
+		select {
+		case <-done:
+		default:
+			t.Fatal("keepalive timer did not stop after stream cancellation")
+		}
+	})
 }

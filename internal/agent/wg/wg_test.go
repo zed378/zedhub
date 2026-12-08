@@ -1,6 +1,7 @@
 package wg
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -24,6 +25,19 @@ func TestDeviceSpecBounds(t *testing.T) {
 	if err := ValidateDeviceSpec(testSpec(t)); err != nil {
 		t.Fatal(err)
 	}
+	// ADR-046: isolate the peer-count boundary from key/address uniqueness.
+	peers := make([]admission.WireGuardPeer, 50)
+	for i := range peers {
+		peers[i] = admission.WireGuardPeer{
+			PublicKey:  [32]byte{byte(i + 3)},
+			AllowedIPs: []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, byte(i + 2)}), 32)},
+		}
+	}
+	maximum := testSpec(t)
+	maximum.Peers = peers[:49]
+	if err := ValidateDeviceSpec(maximum); err != nil {
+		t.Fatalf("49 unique peers rejected: %v", err)
+	}
 	for name, change := range map[string]func(*DeviceSpec){
 		"mtu":       func(s *DeviceSpec) { s.MTU = 1420 },
 		"wide4":     func(s *DeviceSpec) { s.Peers[0].AllowedIPs[0] = netip.MustParsePrefix("100.64.0.0/24") },
@@ -37,16 +51,14 @@ func TestDeviceSpecBounds(t *testing.T) {
 		"self-address":      func(s *DeviceSpec) { s.Peers[0].AllowedIPs = s.SelfAddresses },
 		"duplicate-address": func(s *DeviceSpec) { p := s.Peers[0]; p.PublicKey = [32]byte{4}; s.Peers = append(s.Peers, p) },
 		"too-many": func(s *DeviceSpec) {
-			for i := 0; i < 50; i++ {
-				s.Peers = append(s.Peers, s.Peers[0])
-			}
+			s.Peers = peers
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := testSpec(t)
 			change(&s)
-			if ValidateDeviceSpec(s) == nil {
-				t.Fatal("invalid device spec accepted")
+			if err := ValidateDeviceSpec(s); err == nil || name == "too-many" && !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("invalid device spec classification: %v", err)
 			}
 		})
 	}

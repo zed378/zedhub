@@ -3,6 +3,7 @@ package metrics
 import (
 	"bytes"
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -15,26 +16,34 @@ func FuzzCounterUpdates(f *testing.F) {
 	f.Add(math.Inf(1), math.Inf(-1), "none")
 	f.Fuzz(func(t *testing.T, first, second float64, reason string) {
 		if len(reason) > 1024 {
-			t.Skip()
+			t.Skip("reason exceeds the bounded fuzz input budget")
 		}
 		r := registry(t, 1)
 		register(t, r, Definition{
 			Name: "zedhub_property_total", Kind: Counter,
 			Labels: map[string][]string{"reason": {"none"}},
 		})
+		var total float64
 		for _, delta := range []float64{first, second} {
 			before := r.Text()
-			previous := r.families["zedhub_property_total"].samples["none"].value
+			valid := reason == "none" && delta >= 0 && !math.IsNaN(delta) && !math.IsInf(delta, 0) && !math.IsInf(total+delta, 0)
 			err := r.Add("zedhub_property_total", Labels{"reason": reason}, delta)
-			if err != nil {
+			if !valid {
+				if err == nil {
+					t.Fatal("invalid observation accepted")
+				}
 				if !bytes.Equal(r.Text(), before) {
 					t.Fatal("rejected observation changed exposition")
 				}
 				continue
 			}
-			current := r.families["zedhub_property_total"].samples["none"].value
-			if reason != "none" || math.IsNaN(current) || math.IsInf(current, 0) || current < previous {
-				t.Fatal("counter accepted invalid label or non-monotonic/non-finite value")
+			if err != nil {
+				t.Fatalf("valid observation rejected: %v", err)
+			}
+			total += delta
+			want := "# HELP zedhub_property_total \n# TYPE zedhub_property_total counter\nzedhub_property_total{reason=\"none\"} " + strconv.FormatFloat(total, 'g', -1, 64) + "\n"
+			if string(r.Text()) != want {
+				t.Fatal("accepted observation did not export the expected counter sum")
 			}
 			if err := r.Add("zedhub_property_total", Labels{"reason": reason}, 0); err != nil {
 				t.Fatal(err)

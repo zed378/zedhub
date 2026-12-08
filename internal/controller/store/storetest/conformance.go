@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -284,6 +285,8 @@ func testPreAuthSingleUseRaceAndRetry(t *testing.T, factory Factory) {
 				winnerMachine = mKey
 				winnerNode = nKey
 				winnerMu.Unlock()
+			} else if !errors.Is(enrollErr, store.ErrCredentialConsumed) {
+				t.Errorf("single-use redemption %d: %v, want ErrCredentialConsumed", idx, enrollErr)
 			}
 		}(i)
 	}
@@ -975,8 +978,17 @@ func testNetmapSnapshotCutoverAndMonotonicOutbox(t *testing.T, factory Factory) 
 	if len(outbox) != concurrentEnrolls {
 		t.Fatalf("outbox events after cutover = %d, want %d", len(outbox), concurrentEnrolls)
 	}
+	// P1-01/ADR-051: each successful enrollment must report its own durable
+	// position, regardless of the order in which concurrent callers return.
+	slices.Sort(commitPositions)
+	if len(commitPositions) != concurrentEnrolls {
+		t.Fatalf("successful enrollment positions = %d, want %d", len(commitPositions), concurrentEnrolls)
+	}
 	var prev int64
 	for i, ev := range outbox {
+		if ev.CommitPos != commitPositions[i] {
+			t.Fatalf("outbox position %d = %d, enrollment reported %d", i, ev.CommitPos, commitPositions[i])
+		}
 		if i > 0 && ev.CommitPos <= prev {
 			t.Fatalf("outbox commit_pos not strictly increasing: %d <= %d", ev.CommitPos, prev)
 		}

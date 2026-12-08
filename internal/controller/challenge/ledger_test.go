@@ -5,10 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"net/netip"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,7 +164,7 @@ func TestLedger_AtomicSingleClaimAndConcurrentRace(t *testing.T) {
 
 	// Concurrent race on stream 10: exactly 1 claim succeeds.
 	const racers = 16
-	var wins atomic.Int32
+	results := make(chan error, racers)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := 0; i < racers; i++ {
@@ -174,16 +172,26 @@ func TestLedger_AtomicSingleClaimAndConcurrentRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if _, cErr := l.Claim(10, ch.AttemptID); cErr == nil {
-				wins.Add(1)
-			}
+			_, claimErr := l.Claim(10, ch.AttemptID)
+			results <- claimErr
 		}()
 	}
 	close(start)
 	wg.Wait()
 
-	if wins.Load() != 1 {
-		t.Fatalf("concurrent Claim wins = %d, want 1", wins.Load())
+	wins := 0
+	for range racers {
+		err := <-results
+		switch {
+		case err == nil:
+			wins++
+		case errors.Is(err, ErrChallengeReplay):
+		default:
+			t.Errorf("losing concurrent Claim = %v, want ErrChallengeReplay", err)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("concurrent Claim wins = %d, want 1", wins)
 	}
 	if _, err := l.Claim(10, ch.AttemptID); !errors.Is(err, ErrChallengeReplay) {
 		t.Fatalf("replay Claim err = %v, want ErrChallengeReplay", err)
@@ -319,5 +327,18 @@ func TestLedger_CapacityCapsAndNoLiveEviction(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Issue after expiry sweep failed: %v", err)
 	}
-	_ = fmt.Sprintf("metrics=%+v", l.Metrics())
+	// ADR-040/060: expiry releases occupancy without losing admission counters.
+	want := LedgerMetrics{
+		ActiveEntries:      1,
+		PendingEntries:     1,
+		IssuedTotal:        MaxPerMachine + MaxPerSource + 1 + MaxGlobal + 1,
+		ConsumedTotal:      3,
+		RejectedGlobal:     1,
+		RejectedPerMachine: 1,
+		RejectedPerSource:  1,
+		ExpiredSwept:       MaxPerMachine + MaxPerSource + 1 + MaxGlobal,
+	}
+	if got := l.Metrics(); got != want {
+		t.Fatalf("metrics after capacity recovery = %+v, want %+v", got, want)
+	}
 }

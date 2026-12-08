@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func registry(t *testing.T, cap int) *Registry {
@@ -103,22 +104,37 @@ func TestInvalidUpdatesDoNotChangeSamples(t *testing.T) {
 	if err := r.Register(Definition{Name: "zedhub_counter", Kind: Counter}); err == nil {
 		t.Fatal("duplicate accepted")
 	}
-	for _, v := range []float64{-1, math.NaN(), math.Inf(1)} {
-		if err := r.Add("zedhub_counter", nil, v); err == nil {
-			t.Fatal("invalid increment accepted")
-		}
+	if err := r.Add("zedhub_counter", nil, 3); err != nil {
+		t.Fatal(err)
 	}
-	if err := r.Set("zedhub_counter", nil, 1); err == nil {
-		t.Fatal("counter set accepted")
+	if err := r.Set("zedhub_gauge", nil, -3.5); err != nil {
+		t.Fatal(err)
 	}
-	if err := r.Add("zedhub_gauge", nil, 1); err == nil {
-		t.Fatal("gauge increment accepted")
-	}
-	if err := r.Set("zedhub_gauge", nil, math.Inf(-1)); err == nil {
-		t.Fatal("infinite gauge accepted")
-	}
-	if err := r.Add("zedhub_missing", nil, 1); err == nil {
-		t.Fatal("unknown accepted")
+	// AB-05/AB-21: every refusal must preserve existing samples, including
+	// nonzero values that would reveal an accidental reset on the error path.
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"negative increment", func() error { return r.Add("zedhub_counter", nil, -1) }},
+		{"NaN increment", func() error { return r.Add("zedhub_counter", nil, math.NaN()) }},
+		{"infinite increment", func() error { return r.Add("zedhub_counter", nil, math.Inf(1)) }},
+		{"counter set", func() error { return r.Set("zedhub_counter", nil, 1) }},
+		{"gauge increment", func() error { return r.Add("zedhub_gauge", nil, 1) }},
+		{"infinite gauge", func() error { return r.Set("zedhub_gauge", nil, math.Inf(-1)) }},
+		{"NaN gauge", func() error { return r.Set("zedhub_gauge", nil, math.NaN()) }},
+		{"unknown metric", func() error { return r.Add("zedhub_missing", nil, 1) }},
+		{"unlisted label", func() error { return r.Add("zedhub_counter", Labels{"reason": "none"}, 1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := r.Text()
+			if err := tc.run(); err == nil {
+				t.Fatal("invalid update accepted")
+			}
+			if !bytes.Equal(r.Text(), before) {
+				t.Fatal("rejected update mutated samples")
+			}
+		})
 	}
 	if err := r.Add("zedhub_counter", nil, math.MaxFloat64); err != nil {
 		t.Fatal(err)
@@ -176,9 +192,22 @@ func TestAB05_CollectorDoesNotHoldRegistryLock(t *testing.T) {
 	})
 	defer wg.Wait()
 	defer close(w.release)
-	<-w.entered
-	if err := r.Add("zedhub_calls_total", nil, 1); err != nil {
-		t.Fatal(err)
+	// AB-05: bound both waits so a lock regression fails locally and cleanup
+	// releases the collector before joining every worker, including on failure.
+	select {
+	case <-w.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector did not enter writer")
+	}
+	updated := make(chan error, 1)
+	wg.Go(func() { updated <- r.Add("zedhub_calls_total", nil, 1) })
+	select {
+	case err := <-updated:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("collector blocked registry update")
 	}
 }
 

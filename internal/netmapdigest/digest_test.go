@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -208,9 +209,24 @@ func TestDigestSensitivityAndSortingInvariance(t *testing.T) {
 			Addresses:           []string{"100.64.0.1/32", "fd12:3456:1::1/128"},
 			NodeKeyExpiresUnixS: 1780000000,
 		},
-		Peers:         []*controlv1.PeerView{multiA.Peers[1], multiA.Peers[0]},
-		InboundGrants: []*controlv1.InboundEchoGrant{multiA.InboundGrants[1], multiA.InboundGrants[0]},
+		Peers: []*controlv1.PeerView{
+			proto.Clone(multiA.Peers[1]).(*controlv1.PeerView),
+			proto.Clone(multiA.Peers[0]).(*controlv1.PeerView),
+		},
+		InboundGrants: []*controlv1.InboundEchoGrant{
+			proto.Clone(multiA.InboundGrants[1]).(*controlv1.InboundEchoGrant),
+			proto.Clone(multiA.InboundGrants[0]).(*controlv1.InboundEchoGrant),
+		},
 	}
+	// ADR-088: independently reorder nested lists so shared objects cannot hide
+	// caller mutation or sensitivity to peer/grant address order.
+	for _, peer := range multiB.Peers {
+		slices.Reverse(peer.AllowedIps)
+	}
+	for _, grant := range multiB.InboundGrants {
+		slices.Reverse(grant.SourceIps)
+	}
+	beforeA, beforeB := proto.Clone(multiA), proto.Clone(multiB)
 	dA, err := AuthorizationDigest(multiA)
 	if err != nil {
 		t.Fatal(err)
@@ -221,6 +237,26 @@ func TestDigestSensitivityAndSortingInvariance(t *testing.T) {
 	}
 	if dA != dB {
 		t.Fatalf("unsorted peer/grant slices produced different digests")
+	}
+	if !proto.Equal(multiA, beforeA) || !proto.Equal(multiB, beforeB) {
+		t.Fatal("AuthorizationDigest changed caller-owned slices")
+	}
+	envA, envB := buildGoldenSnapshot(), buildGoldenSnapshot()
+	envA.Payload = &controlv1.NetmapEnvelope_Snapshot{Snapshot: multiA}
+	envB.Payload = &controlv1.NetmapEnvelope_Snapshot{Snapshot: multiB}
+	eA, err := EnvelopeDigest(envA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eB, err := EnvelopeDigest(envB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eA != eB {
+		t.Fatal("unsorted snapshot slices produced different envelope digests")
+	}
+	if !proto.Equal(multiA, beforeA) || !proto.Equal(multiB, beforeB) {
+		t.Fatal("EnvelopeDigest changed caller-owned slices")
 	}
 }
 
@@ -495,7 +531,10 @@ func TestDigestRejectsInvalidAndOverBoundInputs(t *testing.T) {
 }
 
 func FuzzNetmapDigests(f *testing.F) {
-	rawSnap, _ := proto.Marshal(buildGoldenSnapshot())
+	rawSnap, err := proto.Marshal(buildGoldenSnapshot())
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Add(rawSnap)
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {

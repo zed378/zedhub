@@ -20,7 +20,7 @@ func FuzzRedact(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, diagnostic string) {
 		if len(diagnostic) > 4096 {
-			t.Skip()
+			t.Skip("diagnostic exceeds the bounded fuzz input budget")
 		}
 		got := Redact(diagnostic)
 		if len(got) > maxDiagnosticBytes {
@@ -49,7 +49,7 @@ func FuzzScanForSecretPatterns(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, diagnostic string) {
 		if len(diagnostic) > 4096 {
-			t.Skip()
+			t.Skip("diagnostic exceeds the bounded fuzz input budget")
 		}
 		whole := ScanForSecretPatterns(strings.NewReader(diagnostic))
 		fragmented := ScanForSecretPatterns(diagnosticFragmentReader{strings.NewReader(diagnostic)})

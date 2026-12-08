@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -55,34 +58,130 @@ func TestCallWireAndCancellation(t *testing.T) {
 			done <- err
 			return
 		}
-		b := make([]byte, binary.BigEndian.Uint32(h[:]))
+		n := binary.BigEndian.Uint32(h[:])
+		if n == 0 || n > MaxRequestBytes {
+			done <- ErrProtocol
+			return
+		}
+		b := make([]byte, n)
 		_, err = io.ReadFull(server, b)
-		if err == nil && !bytes.Contains(b, []byte(`"version":1`)) {
-			err = io.ErrUnexpectedEOF
+		if err == nil {
+			var request struct {
+				Version uint32          `json:"version"`
+				Method  string          `json:"method"`
+				Payload json.RawMessage `json:"payload"`
+			}
+			if json.Unmarshal(b, &request) != nil || request.Version != 1 || request.Method != "down" || string(request.Payload) != "{}" {
+				err = ErrProtocol
+			}
 		}
 		if err == nil {
 			_, err = server.Write(frame(`{"version":1,"ok":true,"payload":{"state":"down"}}`))
 		}
 		done <- err
 	}()
-	c := Client{DialContext: func(context.Context, string, string) (net.Conn, error) { return client, nil }}
+	c := Client{DialContext: func(_ context.Context, network, socket string) (net.Conn, error) {
+		if network != "unix" || socket != "/tmp/test.sock" {
+			t.Fatal("incorrect local socket destination")
+		}
+		return client, nil
+	}}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := c.Call(ctx, "/tmp/test.sock", "down", struct{}{}); err != nil {
-		t.Fatal(err)
+	if result, err := c.Call(ctx, "/tmp/test.sock", "down", struct{}{}); err != nil || string(result) != `{"state":"down"}` {
+		t.Fatal("local call lost the response payload or failed")
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	a, b := net.Pipe()
-	defer func() { _ = b.Close() }()
-	c.DialContext = func(context.Context, string, string) (net.Conn, error) { return a, nil }
+	c.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("cancelled request attempted a dial")
+		return nil, context.Canceled
+	}
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Call(ctx, "/tmp/test.sock", "status", struct{}{}); err == nil {
-		t.Fatal("accepted cancelled request")
+	if result, err := c.Call(ctx, "/tmp/test.sock", "status", struct{}{}); !errors.Is(err, context.Canceled) || result != nil {
+		t.Fatal("cancelled request did not preserve cancellation and discard its result")
 	}
-	_ = a.Close()
+}
+
+// P1-12: cancellation must release an active socket, not only reject a cancelled context.
+type cancellationConn struct {
+	net.Conn
+	read    bool
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *cancellationConn) Read(b []byte) (int, error) {
+	if c.read {
+		c.once.Do(func() { close(c.entered) })
+	}
+	return c.Conn.Read(b)
+}
+
+func (c *cancellationConn) Write(b []byte) (int, error) {
+	if !c.read {
+		c.once.Do(func() { close(c.entered) })
+	}
+	return c.Conn.Write(b)
+}
+
+func TestCallCancellationWhileBlocked(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		name := "write"
+		if read {
+			name = "read"
+		}
+		t.Run(name, func(t *testing.T) {
+			client, server := net.Pipe()
+			conn := &cancellationConn{Conn: client, read: read, entered: make(chan struct{})}
+			ctx, cancel := context.WithCancel(context.Background())
+			finished, peerDone := make(chan struct{}), make(chan struct{})
+			var result json.RawMessage
+			var callErr error
+			c := Client{DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
+			if read {
+				go func() {
+					defer close(peerDone)
+					// Drain the request so Call reaches the response read; never reply.
+					_, _ = io.Copy(io.Discard, server)
+				}()
+			} else {
+				close(peerDone)
+			}
+			go func() {
+				defer close(finished)
+				result, callErr = c.Call(ctx, "/tmp/test.sock", "status", struct{}{})
+			}()
+			t.Cleanup(func() {
+				cancel()
+				_ = client.Close()
+				_ = server.Close()
+				for _, done := range []chan struct{}{finished, peerDone} {
+					select {
+					case <-done:
+					case <-time.After(5 * time.Second):
+						t.Error("socket test worker did not stop")
+					}
+				}
+			})
+			select {
+			case <-conn.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("call never reached the blocked socket operation")
+			}
+			cancel()
+			select {
+			case <-finished:
+				if !errors.Is(callErr, context.Canceled) || result != nil {
+					t.Fatal("active call lost cancellation or returned a payload")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("cancellation did not release the blocked socket")
+			}
+		})
+	}
 }
 
 func FuzzLocalClientResponse(f *testing.F) {

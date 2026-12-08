@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -470,11 +471,17 @@ func TestSQLite_PolicyRevisionExhaustion(t *testing.T) {
 	}); !errors.Is(err, store.ErrOutboxExhausted) {
 		t.Fatalf("CreateEchoGrant at max outbox seq err = %v, want ErrOutboxExhausted", err)
 	}
-	grantsAfterOutbox, _ := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
+	grantsAfterOutbox, err := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
+	if err != nil {
+		t.Fatalf("ListEchoGrants after outbox exhaustion: %v", err)
+	}
 	if len(grantsAfterOutbox.Items) != 0 {
 		t.Fatalf("expected 0 echo grants after outbox exhaustion")
 	}
-	netAfterOutbox, _ := s.GetNetwork(ctx, netID)
+	netAfterOutbox, err := s.GetNetwork(ctx, netID)
+	if err != nil {
+		t.Fatalf("GetNetwork after outbox exhaustion: %v", err)
+	}
 	if netAfterOutbox.PolicyRevision != 5 {
 		t.Fatalf("policy_revision changed on outbox exhaustion: got %d, want 5", netAfterOutbox.PolicyRevision)
 	}
@@ -555,6 +562,7 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 		sqlite.FaultRevisionBump,
 		sqlite.FaultAuditInsert,
 		sqlite.FaultOutboxInsert,
+		sqlite.FaultCommit,
 	} {
 		t.Run("CreateEchoGrant_"+string(step), func(t *testing.T) {
 			netBefore, err := s.GetNetwork(ctx, netID)
@@ -586,19 +594,31 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 				t.Fatalf("expected injected fault at %s", step)
 			}
 
-			netAfter, _ := s.GetNetwork(ctx, netID)
-			if netAfter.PolicyRevision != netBefore.PolicyRevision {
-				t.Fatalf("policy_revision changed on rollback at %s: %d != %d", step, netAfter.PolicyRevision, netBefore.PolicyRevision)
+			netAfter, err := s.GetNetwork(ctx, netID)
+			if err != nil {
+				t.Fatalf("GetNetwork after rollback: %v", err)
 			}
-			grantsAfter, _ := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
+			if !reflect.DeepEqual(netAfter, netBefore) {
+				t.Fatalf("network changed on rollback at %s", step)
+			}
+			grantsAfter, err := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
+			if err != nil {
+				t.Fatalf("ListEchoGrants after rollback: %v", err)
+			}
 			if len(grantsAfter.Items) != 0 {
 				t.Fatalf("echo_grants not rolled back at %s", step)
 			}
-			auditsAfter, _ := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 100})
-			if len(auditsAfter.Items) != len(auditsBefore.Items) {
+			auditsAfter, err := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 100})
+			if err != nil {
+				t.Fatalf("ListAuditEvents after rollback: %v", err)
+			}
+			if !reflect.DeepEqual(auditsAfter, auditsBefore) {
 				t.Fatalf("audit_events changed on rollback at %s", step)
 			}
-			outboxAfter, _ := s.ListOutboxAfter(ctx, netID, snapBefore.HighWaterCommitPos, 100)
+			outboxAfter, err := s.ListOutboxAfter(ctx, netID, snapBefore.HighWaterCommitPos, 100)
+			if err != nil {
+				t.Fatalf("ListOutboxAfter rollback: %v", err)
+			}
 			if len(outboxAfter) != 0 {
 				t.Fatalf("netmap_outbox changed on rollback at %s", step)
 			}
@@ -623,11 +643,25 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 		sqlite.FaultRevisionBump,
 		sqlite.FaultAuditInsert,
 		sqlite.FaultOutboxInsert,
+		sqlite.FaultCommit,
 	} {
 		t.Run("DeleteEchoGrant_"+string(step), func(t *testing.T) {
-			netBefore, _ := s.GetNetwork(ctx, netID)
-			auditsBefore, _ := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 100})
-			snapBefore, _ := s.ReadNetworkSnapshotForNode(ctx, netID, nA)
+			netBefore, err := s.GetNetwork(ctx, netID)
+			if err != nil {
+				t.Fatalf("GetNetwork before delete: %v", err)
+			}
+			grantsBefore, err := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
+			if err != nil {
+				t.Fatalf("ListEchoGrants before delete: %v", err)
+			}
+			auditsBefore, err := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 100})
+			if err != nil {
+				t.Fatalf("ListAuditEvents before delete: %v", err)
+			}
+			snapBefore, err := s.ReadNetworkSnapshotForNode(ctx, netID, nA)
+			if err != nil {
+				t.Fatalf("ReadNetworkSnapshotForNode before delete: %v", err)
+			}
 
 			s.SetFaultHookForTesting(step)
 			delErr := s.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
@@ -642,19 +676,31 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 				t.Fatalf("expected injected fault at %s", step)
 			}
 
-			netAfter, _ := s.GetNetwork(ctx, netID)
-			if netAfter.PolicyRevision != netBefore.PolicyRevision {
-				t.Fatalf("policy_revision changed on delete rollback at %s", step)
+			netAfter, err := s.GetNetwork(ctx, netID)
+			if err != nil {
+				t.Fatalf("GetNetwork after delete rollback: %v", err)
 			}
-			grantsAfter, _ := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
-			if len(grantsAfter.Items) != 1 {
+			if !reflect.DeepEqual(netAfter, netBefore) {
+				t.Fatalf("network changed on delete rollback at %s", step)
+			}
+			grantsAfter, err := s.ListEchoGrants(ctx, netID, store.PageRequest{Limit: 100})
+			if err != nil {
+				t.Fatalf("ListEchoGrants after delete rollback: %v", err)
+			}
+			if !reflect.DeepEqual(grantsAfter, grantsBefore) {
 				t.Fatalf("echo_grants delete was not rolled back at %s", step)
 			}
-			auditsAfter, _ := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 100})
-			if len(auditsAfter.Items) != len(auditsBefore.Items) {
+			auditsAfter, err := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 100})
+			if err != nil {
+				t.Fatalf("ListAuditEvents after delete rollback: %v", err)
+			}
+			if !reflect.DeepEqual(auditsAfter, auditsBefore) {
 				t.Fatalf("audit_events changed on delete rollback at %s", step)
 			}
-			outboxAfter, _ := s.ListOutboxAfter(ctx, netID, snapBefore.HighWaterCommitPos, 100)
+			outboxAfter, err := s.ListOutboxAfter(ctx, netID, snapBefore.HighWaterCommitPos, 100)
+			if err != nil {
+				t.Fatalf("ListOutboxAfter delete rollback: %v", err)
+			}
 			if len(outboxAfter) != 0 {
 				t.Fatalf("netmap_outbox changed on delete rollback at %s", step)
 			}

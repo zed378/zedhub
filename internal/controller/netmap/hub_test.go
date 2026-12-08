@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,7 +55,9 @@ func TestAB11_AB21_RunRetriesPollFailure(t *testing.T) {
 	ticks := make(chan time.Time, 1)
 	intervals := make(chan time.Duration, 1)
 	stops := make(chan struct{}, 20)
+	var created atomic.Int32
 	h, err := NewHub(HubConfig{Repo: r, HistoryEpoch: 7, NewTicker: func(d time.Duration) (<-chan time.Time, func()) {
+		created.Add(1)
 		intervals <- d
 		return ticks, func() { stops <- struct{}{} }
 	}})
@@ -66,11 +69,18 @@ func TestAB11_AB21_RunRetriesPollFailure(t *testing.T) {
 	go func() { done <- h.Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
-			t.Errorf("Run cancellation = %v", err)
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Run cancellation = %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("Run did not stop after cancellation")
+			return
 		}
-		if len(stops) == 0 {
-			t.Error("poll ticker was not stopped")
+		// ADR-103 / AB-05: earlier retry stops cannot mask a leaked final ticker.
+		if got, want := len(stops), int(created.Load()); got != want {
+			t.Errorf("stopped %d tickers, want %d", got, want)
 		}
 	})
 	for i, seconds := range []int{1, 1, 2, 4, 8, 16, 30, 30, 1, 1} {

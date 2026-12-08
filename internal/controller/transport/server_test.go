@@ -403,34 +403,72 @@ func FuzzParseCFConnectingIP(f *testing.F) {
 	})
 }
 
-// Shutdown may run before, during or after Serve starts. The race detector run
-// covers the unsynchronized lifecycle fields; the timeout covers a Serve that
-// misses an early Shutdown.
-// A listener already closed by a canceled Serve context is a clean shutdown.
+type acceptSignalListener struct {
+	net.Listener
+	accepted chan struct{}
+	once     sync.Once
+}
+
+func (l *acceptSignalListener) Accept() (net.Conn, error) {
+	l.once.Do(func() { close(l.accepted) })
+	return l.Listener.Accept()
+}
+
+// P1-06: cancel only after Serve owns the listener; scheduler speed must not
+// decide whether this exercises an active server or an already-canceled startup.
 func TestServerShutdownAfterServeContextCanceled(t *testing.T) {
 	_, serverCert, _ := generateTestPKI(t, "controller.test")
 	for range 50 {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv, err := NewServer(ServerConfig{Certificates: []tls.Certificate{serverCert}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() { done <- srv.Serve(ctx, ln) }()
-		time.Sleep(time.Millisecond)
-		cancel()
-		shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if err := srv.Shutdown(shutCtx); err != nil {
-			t.Fatalf("Shutdown after canceled Serve: %v", err)
-		}
-		shutCancel()
-		if err := <-done; err != nil {
-			t.Fatalf("Serve: %v", err)
-		}
+		t.Run("cancel_after_accept", func(t *testing.T) {
+			inner, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = inner.Close() }()
+			ln := &acceptSignalListener{Listener: inner, accepted: make(chan struct{})}
+			srv, err := NewServer(ServerConfig{Certificates: []tls.Certificate{serverCert}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan struct{})
+			var serveErr error
+			go func() {
+				serveErr = srv.Serve(ctx, ln)
+				close(done)
+			}()
+			defer func() {
+				cancel()
+				_ = ln.Close()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Error("Serve goroutine did not stop during cleanup")
+				}
+			}()
+			select {
+			case <-ln.accepted:
+			case <-done:
+				t.Fatalf("Serve ended before accepting: %v", serveErr)
+			case <-time.After(2 * time.Second):
+				t.Fatal("Serve did not start accepting")
+			}
+			cancel()
+			shutCtx, shutCancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer shutCancel()
+			if err := srv.Shutdown(shutCtx); err != nil {
+				t.Fatalf("Shutdown after canceled Serve: %v", err)
+			}
+			select {
+			case <-done:
+				if serveErr != nil {
+					t.Fatalf("Serve: %v", serveErr)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Serve did not return after Shutdown")
+			}
+		})
 	}
 }
 
@@ -450,7 +488,9 @@ func TestServerShutdownRacingServe(t *testing.T) {
 		shutdown := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = srv.Shutdown(ctx)
+			if err := srv.Shutdown(ctx); err != nil {
+				t.Errorf("iteration %d: Shutdown returned %v", i, err)
+			}
 		}
 		if i%2 == 0 {
 			go serve()

@@ -44,6 +44,17 @@ func testServeCertificate(t *testing.T) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}
 }
 
+type cancelOnReadyWriter struct {
+	bytes.Buffer
+	cancel context.CancelFunc
+}
+
+func (w *cancelOnReadyWriter) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	w.cancel()
+	return n, err
+}
+
 func TestAB21_EventLoggerHistoryEpochAndShutdown(t *testing.T) {
 	var out bytes.Buffer
 	events := NewEventLogger(&out)
@@ -98,11 +109,17 @@ func TestAB21_RunEmitsLifecycleEventsAndRejectsBadConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("sqlite.Open: %v", err)
 		}
-		defer func() { _ = repo.Close() }()
+		defer func() {
+			if err := repo.Close(); err != nil {
+				t.Errorf("close test repository: %v", err)
+			}
+		}()
 
-		runCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		// P1-06: stop at readiness so slow storage cannot consume a startup timer.
+		runCtx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		var stdout, stderr bytes.Buffer
+		stdout := cancelOnReadyWriter{cancel: cancel}
+		var stderr bytes.Buffer
 		if err := Run(runCtx, Config{
 			ControllerID: "controller.test",
 			Repo:         repo,

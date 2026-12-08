@@ -27,16 +27,43 @@ import (
 
 func TestAB21_KeepaliveAcceptedOnlyAfterSubscriptionAndRateLimited(t *testing.T) {
 	var s keepaliveState
-	if err := s.accept(false, time.Unix(100, 0)); err == nil {
-		t.Fatal("keepalive before subscription accepted")
+	if err := s.accept(false, time.Unix(100, 0)); !errors.Is(err, errKeepaliveProtocolViolation) {
+		t.Fatalf("keepalive before subscription = %v, want protocol violation", err)
 	}
 	for i := 0; i < 6; i++ {
 		if err := s.accept(true, time.Unix(200+int64(i), 0)); err != nil {
 			t.Fatalf("keepalive %d rejected: %v", i, err)
 		}
 	}
-	if err := s.accept(true, time.Unix(206, 0)); err == nil {
-		t.Fatal("keepalive over rate cap accepted")
+	if err := s.accept(true, time.Unix(206, 0)); !errors.Is(err, errKeepaliveRateCap) {
+		t.Fatalf("seventh keepalive = %v, want rate cap", err)
+	}
+}
+
+// ADR-139/AB-21: a rolling window releases only expired slots, including
+// the exact 60-second boundary; rejected messages must not consume a slot.
+func TestAB21_KeepaliveRollingWindowRecoversOneSlotAtATime(t *testing.T) {
+	var s keepaliveState
+	start := time.Unix(200, 0)
+	for i := range 6 {
+		if err := s.accept(true, start.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatalf("initial keepalive %d: %v", i, err)
+		}
+	}
+	for _, tc := range []struct {
+		offset time.Duration
+		want   error
+	}{
+		{60*time.Second - time.Nanosecond, errKeepaliveRateCap},
+		{60 * time.Second, nil},
+		{60 * time.Second, errKeepaliveRateCap},
+		{61 * time.Second, nil},
+		{61 * time.Second, errKeepaliveRateCap},
+		{121 * time.Second, nil},
+	} {
+		if err := s.accept(true, start.Add(tc.offset)); !errors.Is(err, tc.want) {
+			t.Fatalf("keepalive at %v = %v, want %v", tc.offset, err, tc.want)
+		}
 	}
 }
 

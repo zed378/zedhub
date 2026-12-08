@@ -97,14 +97,20 @@ func writeTestServerCertForServe(t *testing.T, dir string) (certPath, keyPath st
 }
 
 type syncLineWriter struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	changed chan struct{}
 }
 
 func (w *syncLineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.buf.Write(p)
+	n, err := w.buf.Write(p)
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
+	return n, err
 }
 
 func (w *syncLineWriter) String() string {
@@ -617,7 +623,7 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	serveOut := &syncLineWriter{}
+	serveOut := &syncLineWriter{changed: make(chan struct{}, 1)}
 	// AB-21: readiness diagnostics no longer disclose the listener address.
 	// Reserve an ephemeral test address before passing it explicitly to serve.
 	reservation, err := net.Listen("tcp", "127.0.0.1:0")
@@ -630,9 +636,22 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 	}
 	var serveErr syncLineWriter
 	serveCtx, stopServe := context.WithCancel(ctx)
-	doneCh := make(chan int, 1)
+	doneCh := make(chan struct{})
+	var serveCode int
+	// P1-06/P1-08: failures after startup must still stop and join the worker.
+	t.Cleanup(func() {
+		stopServe()
+		timer := time.NewTimer(6 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-doneCh:
+		case <-timer.C:
+			t.Error("serve worker did not stop after cancellation")
+		}
+	})
 	go func() {
-		doneCh <- admin.RunWithOptions(serveCtx, []string{
+		defer close(doneCh)
+		serveCode = admin.RunWithOptions(serveCtx, []string{
 			"serve",
 			"--db", dbPath,
 			"--pepper-file", pepperPath,
@@ -642,45 +661,49 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 			"--controller-id", "controller.test",
 		}, serveOut, &serveErr, "dev", opts)
 	}()
-	defer stopServe()
 
-	ready := false
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		txt := serveOut.String()
-		if strings.Contains(txt, "zedhub-controller listening on configured address (TLS 1.3)") {
-			ready = true
-			break
+	readyCtx, stopReady := context.WithTimeout(ctx, 5*time.Second)
+	defer stopReady()
+	for !strings.Contains(serveOut.String(), "zedhub-controller listening on configured address (TLS 1.3)") {
+		select {
+		case <-serveOut.changed:
+		case <-doneCh:
+			t.Fatalf("serve exited before readiness: exit=%d err=%q", serveCode, serveErr.String())
+		case <-readyCtx.Done():
+			t.Fatalf("serve did not report readiness; out=%q err=%q", serveOut.String(), serveErr.String())
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !ready {
-		t.Fatalf("serve did not report readiness; out=%q err=%q", serveOut.String(), serveErr.String())
 	}
 
 	// Verify /healthz (200) and /api/v1/networks (403).
 	httpClient := &http.Client{
+		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			ForceAttemptHTTP2: true,
 			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: pool, NextProtos: []string{"h2"}},
 		},
 	}
+	t.Cleanup(httpClient.CloseIdleConnections)
 	resp, err := httpClient.Get("https://" + listenAddr + "/healthz")
 	if err != nil {
 		t.Fatalf("GET /healthz: %v", err)
 	}
-	_, _ = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
+	_, readErr := io.ReadAll(resp.Body)
+	closeErr := resp.Body.Close()
+	if readErr != nil || closeErr != nil {
+		t.Fatalf("read/close /healthz body: %v / %v", readErr, closeErr)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("/healthz status = %d, want 200", resp.StatusCode)
 	}
-
 	respAPI, err := httpClient.Get("https://" + listenAddr + "/api/v1/networks")
 	if err != nil {
 		t.Fatalf("GET /api/v1/networks: %v", err)
 	}
-	_, _ = io.ReadAll(respAPI.Body)
-	_ = respAPI.Body.Close()
+	_, readErr = io.ReadAll(respAPI.Body)
+	closeErr = respAPI.Body.Close()
+	if readErr != nil || closeErr != nil {
+		t.Fatalf("read/close management denial body: %v / %v", readErr, closeErr)
+	}
 	if respAPI.StatusCode != http.StatusForbidden {
 		t.Fatalf("/api/v1/networks status = %d, want 403", respAPI.StatusCode)
 	}
@@ -747,7 +770,12 @@ func TestServe_TransportAndChallengeWiring(t *testing.T) {
 	}
 
 	stopServe()
-	if code := <-doneCh; code != admin.ExitOK {
-		t.Fatalf("serve shutdown exit = %d, want 0 (err=%q)", code, serveErr.String())
+	select {
+	case <-doneCh:
+		if serveCode != admin.ExitOK {
+			t.Fatalf("serve shutdown exit = %d, want 0 (err=%q)", serveCode, serveErr.String())
+		}
+	case <-ctx.Done():
+		t.Fatal("serve shutdown exceeded test deadline")
 	}
 }

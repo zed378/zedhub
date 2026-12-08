@@ -200,8 +200,12 @@ func (r *retainedReadBuffer) Read(b []byte) (int, error) {
 
 func TestAB21_PartialFrameBufferErased(t *testing.T) {
 	r := &retainedReadBuffer{r: bytes.NewReader([]byte{0, 0, 0, 8, 's', 'e', 'c'})}
-	if _, err := ReadFrame(r, MaxRequestBytes); err == nil {
-		t.Fatal("partial frame accepted")
+	if body, err := ReadFrame(r, MaxRequestBytes); err == nil || body != nil {
+		t.Fatal("partial frame accepted or returned partial data")
+	}
+	// AB-21: prove the assertion below observes the allocated request buffer.
+	if len(r.body) != 8 || r.r.Len() != 0 {
+		t.Fatal("partial-frame fixture did not exercise the body read")
 	}
 	for _, b := range r.body {
 		if b != 0 {

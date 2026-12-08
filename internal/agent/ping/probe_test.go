@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -132,18 +131,18 @@ func TestReplyMatchingRequiresExactSourceTupleAndPayload(t *testing.T) {
 
 func TestProbeCancellationInterruptsRead(t *testing.T) {
 	target := netip.MustParseAddr("100.64.0.2")
-	conn := &blockingPacketConn{deadline: make(chan struct{})}
+	conn := &blockingPacketConn{deadline: make(chan struct{}), reading: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
 		_, err := probeWithConn(ctx, target, 1, time.Second, conn)
 		result <- err
 	}()
-	for i := 0; i < 100; i++ {
-		if conn.wrote.Load() {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	select {
+	case <-conn.reading:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("probe did not enter packet read")
 	}
 	cancel()
 	select {
@@ -176,8 +175,9 @@ func FuzzParseReply(f *testing.F) {
 
 type blockingPacketConn struct {
 	deadline chan struct{}
+	reading  chan struct{}
 	once     sync.Once
-	wrote    atomic.Bool
+	readOnce sync.Once
 }
 
 func (c *blockingPacketConn) SetDeadline(deadline time.Time) error {
@@ -187,10 +187,10 @@ func (c *blockingPacketConn) SetDeadline(deadline time.Time) error {
 	return nil
 }
 func (c *blockingPacketConn) WriteTo(packet []byte, _ net.Addr) (int, error) {
-	c.wrote.Store(true)
 	return len(packet), nil
 }
 func (c *blockingPacketConn) ReadFrom([]byte) (int, net.Addr, error) {
+	c.readOnce.Do(func() { close(c.reading) })
 	<-c.deadline
 	return 0, nil, os.ErrDeadlineExceeded
 }

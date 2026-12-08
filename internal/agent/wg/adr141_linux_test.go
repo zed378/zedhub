@@ -11,15 +11,15 @@ func TestAB20ADR141UAPIConnectionLimit(t *testing.T) {
 	m := &Manager{uapiConns: make(map[net.Conn]struct{})}
 	for i := 0; i < 8; i++ {
 		a, b := net.Pipe()
-		defer a.Close()
-		defer b.Close()
+		defer func() { _ = a.Close() }()
+		defer func() { _ = b.Close() }()
 		if !m.admitUAPI(a) {
 			t.Fatal("boundary connection refused")
 		}
 	}
 	a, b := net.Pipe()
-	defer a.Close()
-	defer b.Close()
+	defer func() { _ = a.Close() }()
+	defer func() { _ = b.Close() }()
 	if m.admitUAPI(a) {
 		t.Fatal("ninth connection accepted")
 	}

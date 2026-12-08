@@ -100,8 +100,8 @@ func TestAB21ScannerContextDeadlineBoundsBlockedRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer cancel()
 	r, w := io.Pipe()
-	defer r.Close()
-	defer w.Close()
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
 	result := make(chan error, 1)
 	go func() { result <- ScanForSecretPatterns(ctx, r) }()
 	select {

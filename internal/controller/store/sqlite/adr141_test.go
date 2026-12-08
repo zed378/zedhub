@@ -51,7 +51,7 @@ func TestADR141PruneBatches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 		// Network-less fixture rows are permitted only on this test connection.
 		c, err := s.RawDBForTesting().Conn(t.Context())
 		if err != nil {
@@ -69,7 +69,9 @@ func TestADR141PruneBatches(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.Close()
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
 		got, err := s.PruneOutbox(t.Context(), store.PruneOutboxParams{CutoffUnix: 2, Limit: count})
 		if err != nil || got != int64(count) {
 			t.Fatalf("prune %d: got=%d err=%v", count, got, err)

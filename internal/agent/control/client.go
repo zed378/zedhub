@@ -569,8 +569,15 @@ func (c *Client) runHandshakeSteps(
 	if authResp.GetProofResult() == nil && authResp.GetEnrollResult() == nil {
 		return controlproto.ProtocolVersion{}, errors.New("unexpected authentication response")
 	}
+	// ADR-046/067: a buffered response must not complete a canceled handshake.
+	if err := ctx.Err(); err != nil {
+		return controlproto.ProtocolVersion{}, err
+	}
 	if err := c.cfg.Authenticator.OnAuthenticated(ctx, authResp); err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("complete authentication", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return controlproto.ProtocolVersion{}, err
 	}
 	return selectedVer, nil
 }

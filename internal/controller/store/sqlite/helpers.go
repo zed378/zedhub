@@ -161,6 +161,10 @@ func decodeTimeIDCursor(cursor string) (int64, store.ID, error) {
 	if err != nil {
 		return 0, store.ID{}, fmt.Errorf("%w: invalid pagination cursor", store.ErrInvalidInput)
 	}
+	// ADR-062/AB-04: reject alternate base64 and timestamp spellings rather than normalize them.
+	if encodeTimeIDCursor(ts, id) != cursor {
+		return 0, store.ID{}, fmt.Errorf("%w: invalid pagination cursor", store.ErrInvalidInput)
+	}
 	return ts, id, nil
 }
 

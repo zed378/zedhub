@@ -3,6 +3,7 @@ package serve
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -21,6 +22,7 @@ func TestAB10_ServeConfiguration(t *testing.T) {
 		{"direct", base, true},
 		{"originMissingRestrictions", append(append([]string{}, base...), "--origin-mtls", "--origin-client-ca=ca"), false},
 		{"origin", append(append([]string{}, base...), "--origin-mtls", "--origin-client-ca=ca", "--mandatory-tunnel", "--allowed-tunnel-cidr=127.0.0.1/32"), true},
+		{"originBlankCA", append(append([]string{}, base...), "--origin-mtls", "--origin-client-ca= \t\n", "--mandatory-tunnel", "--allowed-tunnel-cidr=127.0.0.1/32"), false},
 		{"missingIdentity", []string{"--tls-cert=cert", "--tls-key=key", "--pepper-file=pepper"}, false},
 		{"identityNormalization", append(append([]string{}, base...), "--controller-id= controller.example "), false},
 		{"tunnelWithoutMTLS", append(append([]string{}, base...), "--mandatory-tunnel"), false},
@@ -36,20 +38,44 @@ func TestAB10_ServeConfiguration(t *testing.T) {
 }
 
 func FuzzServeConfiguration(f *testing.F) {
-	f.Add("controller.example")
-	f.Add("\x00")
-	f.Add(strings.Repeat("a", controlproto.MaxControllerIDBytes))
-	f.Add(strings.Repeat("a", controlproto.MaxControllerIDBytes+1))
-	f.Fuzz(func(t *testing.T, identity string) {
-		if len(identity) > 4096 {
+	f.Add("controller.example", "cert", "", false, false, uint8(4))
+	f.Add("\x00", "cert", "", false, false, uint8(4))
+	f.Add(strings.Repeat("a", controlproto.MaxControllerIDBytes), "cert", "", false, false, uint8(4))
+	f.Add(strings.Repeat("a", controlproto.MaxControllerIDBytes+1), "cert", "", false, false, uint8(4))
+	f.Add("controller.example", "cert", "ca", true, true, uint8(4))
+	f.Add("controller.example", "cert", " \t\n", true, true, uint8(4))
+	f.Add("controller.example", " \t", "", false, false, uint8(0))
+	f.Fuzz(func(t *testing.T, identity, required, ca string, origin, mandatory bool, field uint8) {
+		if len(identity) > 4096 || len(required) > 4096 || len(ca) > 4096 {
 			t.Skip()
 		}
-		err := ValidateArgs([]string{"--controller-id=" + identity, "--pepper-file=pepper", "--tls-cert=cert", "--tls-key=key"})
-		if (err == nil) != (ValidateControllerIdentity(identity) == nil) {
+		args := []string{"--controller-id=" + identity, "--pepper-file=pepper", "--tls-cert=cert", "--tls-key=key"}
+		identityErr := ValidateArgs(args)
+		if (identityErr == nil) != (ValidateControllerIdentity(identity) == nil) {
 			t.Fatal("command and direct identity validation disagree")
 		}
-		if len(identity) > controlproto.MaxControllerIDBytes && err == nil {
+		if len(identity) > controlproto.MaxControllerIDBytes && identityErr == nil {
 			t.Fatal("oversized controller identity accepted")
+		}
+		fields := []string{"db", "listen", "controller-id", "pepper-file", "tls-cert", "tls-key"}
+		args = append(args, "--"+fields[int(field)%len(fields)]+"="+required,
+			fmt.Sprintf("--origin-mtls=%t", origin), fmt.Sprintf("--mandatory-tunnel=%t", mandatory), "--origin-client-ca="+ca)
+		if origin {
+			args = append(args, "--allowed-tunnel-cidr=127.0.0.1/32")
+		}
+		if ValidateArgs(args) != nil {
+			return
+		}
+		// ADR-049/121, AB-10: accepted preflight must retain every required
+		// value and cannot authorize a partial origin/tunnel configuration.
+		if strings.TrimSpace(required) == "" {
+			t.Fatal("blank required flag accepted")
+		}
+		if origin && (!mandatory || strings.TrimSpace(ca) == "") {
+			t.Fatal("incomplete origin restrictions accepted")
+		}
+		if !origin && (mandatory || ca != "") {
+			t.Fatal("tunnel configuration accepted without origin mTLS")
 		}
 	})
 }

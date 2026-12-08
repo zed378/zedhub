@@ -459,6 +459,46 @@ func extraPacketCases(t *testing.T, ns, peer string) {
 		}
 	})
 
+	// ADR-043/055 / AB-11: reply permission uses an address pair, so require
+	// the complete header separately before accepting a locally generated reply.
+	t.Run("AB11_OutboundReplyHeaders", func(t *testing.T) {
+		for _, ipv6 := range []bool{false, true} {
+			for length := 2; length <= 8; length++ {
+				for _, seq := range []uint16{0, 65535} {
+					t.Run(fmt.Sprintf("IPv6_%t_Bytes_%d_Seq_%d", ipv6, length, seq), func(t *testing.T) {
+						snap := mustReadSnapshot(t, ctx, m, policy)
+						typ := byte(0)
+						if ipv6 {
+							typ = 129
+						}
+						p := buildICMPEcho(typ, 0, 0x7777, seq, ipv6, 1, 2)[:length]
+						if length >= 4 {
+							p[2], p[3] = 0, 0
+							if ipv6 {
+								binary.BigEndian.PutUint16(p[2:4], icmpv6Checksum(1, 2, p))
+							} else {
+								binary.BigEndian.PutUint16(p[2:4], packetChecksum(p))
+							}
+						}
+						if ipv6 {
+							sendEgressV6(t, v6Sock, 2, buildIPv6Packet(1, 2, 58, p), length < 8)
+						} else {
+							sendEgressV4(t, v4Sock, 2, buildIPv4Packet(1, 2, 0, 1, p), length < 8)
+						}
+						if length == 8 {
+							waitForAcceptDelta(t, ctx, m, policy, "echo_out", snap.Diagnostics.ChainAccepts["echo_out"]+1)
+						} else {
+							after := waitForDropDelta(t, ctx, m, policy, "echo_out", snap.Diagnostics.ChainDrops["echo_out"]+1)
+							if after.Diagnostics.ChainAccepts["echo_out"] != snap.Diagnostics.ChainAccepts["echo_out"] {
+								t.Fatal("truncated outbound reply incremented echo_out accept counter")
+							}
+						}
+					})
+				}
+			}
+		}
+	})
+
 	t.Run("AB11_LiveSetCapacity", func(t *testing.T) {
 		resetLiveSets(t, ctx, m, ns, 60*time.Second)
 

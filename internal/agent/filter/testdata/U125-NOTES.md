@@ -16,3 +16,15 @@ drop without incrementing accept, and that 8-byte headers with sequence 0
 and 65535 still increment accept in both families. Run the existing
 `TestAB03_AB11_NFTPacketMatrix` with `ZEDHUB_TEST_NFT_PACKETS=1` as root.
 The tests create network objects only inside owned `zhlab-` namespaces.
+
+## R49 U361 outbound reply amendment
+
+The outbound Echo Reply expressions in these same JSON/text fixtures now also
+require `icmp sequence >= 0` / `icmpv6 sequence >= 0` before the address-only
+inbound-grant lookup. These R49 amendments are synthetic expected readback,
+not fresh VM captures. ADR-043/055 and P1-09 section 10 require complete echo
+headers on output as well as input. The coordinator must verify and recapture
+the outbound expressions on nftables 1.1.6 before treating runtime validation
+as complete. `TestAB03_AB11_NFTPacketMatrix/AB11_OutboundReplyHeaders` checks
+2 through 7 byte replies drop and complete 8-byte replies with sequence 0 or
+65535 pass for both families, using only the existing owned namespaces.

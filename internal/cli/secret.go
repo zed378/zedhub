@@ -117,11 +117,11 @@ func readSecret(r io.Reader, oneLine bool) ([]byte, error) {
 			var read int
 			read, err = r.Read(input[n : n+1])
 			n += read
-			if read == 1 && input[n-1] == '\n' {
-				break
-			}
 			if errors.Is(err, io.EOF) {
 				err = nil
+				break
+			}
+			if read == 1 && input[n-1] == '\n' {
 				break
 			}
 			if err != nil {

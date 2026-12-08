@@ -12,9 +12,16 @@ func FuzzLabInjectParsers(f *testing.F) {
 	f.Add("fd00::2", "fd00::3", "ext-hop-frag", "", uint32(65536))
 	f.Add("", "", "invalid", strings.Repeat("100.64.0.2,", 33), uint32(0))
 	f.Fuzz(func(t *testing.T, src, dst, kind, csv string, n uint32) {
+		// P1-13, AB-04: cap work before parsers allocate or format rejected inputs.
+		if len(src) > 128 || len(dst) > 128 || len(kind) > 128 || len(csv) > maxAddrListBytes+1 {
+			return
+		}
 		_, _ = ParsePacketKind(kind)
 		addrs, err := parseAddrList(csv)
 		if err == nil {
+			if len(csv) > maxAddrListBytes {
+				t.Fatal("address byte bound bypassed")
+			}
 			if len(addrs) > 32 {
 				t.Fatal("address count bound bypassed")
 			}

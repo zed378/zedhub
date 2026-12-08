@@ -43,3 +43,33 @@ func TestAB21_PaginationCursorBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAB04_PaginationCursorCanonical(t *testing.T) {
+	const id = "00000000-0000-0000-0000-000000000001"
+	for _, ts := range []int64{math.MinInt64, -1, 0, 1, math.MaxInt64} {
+		cursor := encodeTimeIDCursor(ts, store.ID{15: 1})
+		gotTS, gotID, err := decodeTimeIDCursor(cursor)
+		if err != nil || gotTS != ts || gotID != (store.ID{15: 1}) {
+			t.Fatalf("canonical timestamp %d: got (%d, %s, %v)", ts, gotTS, gotID, err)
+		}
+	}
+	canonical := encodeTimeIDCursor(0, store.ID{15: 1})
+	for name, cursor := range map[string]string{
+		"embedded_lf":           canonical[:4] + "\n" + canonical[4:],
+		"embedded_cr":           canonical[:4] + "\r" + canonical[4:],
+		"trailing_crlf":         canonical + "\r\n",
+		"positive_sign":         base64.RawURLEncoding.EncodeToString([]byte("+0:" + id)),
+		"negative_zero":         base64.RawURLEncoding.EncodeToString([]byte("-0:" + id)),
+		"leading_zero":          base64.RawURLEncoding.EncodeToString([]byte("01:" + id)),
+		"repeated_zero":         base64.RawURLEncoding.EncodeToString([]byte("00:" + id)),
+		"negative_leading_zero": base64.RawURLEncoding.EncodeToString([]byte("-01:" + id)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			// ADR-062/AB-04: alternate cursor spellings must be rejected, not normalized.
+			_, _, err := decodeTimeIDCursor(cursor)
+			if !errors.Is(err, store.ErrInvalidInput) {
+				t.Fatalf("noncanonical cursor accepted: error = %v, want ErrInvalidInput", err)
+			}
+		})
+	}
+}

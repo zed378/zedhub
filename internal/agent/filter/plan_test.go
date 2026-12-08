@@ -24,6 +24,21 @@ func TestAB03_AB11_InboundEchoHeader(t *testing.T) {
 	}
 }
 
+// ADR-043/055 / AB-11: an outbound reply must contain the complete echo
+// header even though its permission lookup uses only the address pair.
+func TestAB11_OutboundReplyRequiresEchoHeader(t *testing.T) {
+	plan, err := RenderCreateClosedTable("zhlab-unit", "zhlab-wg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, protocol := range []string{"icmp", "icmpv6"} {
+		want := protocol + " type echo-reply " + protocol + " code 0 " + protocol + " sequence >= 0 "
+		if !strings.Contains(strings.Split(plan, "chain echo_out {")[1], want) {
+			t.Errorf("%s outbound reply does not require a complete echo header", protocol)
+		}
+	}
+}
+
 func TestPlanSafety(t *testing.T) {
 	plan, err := RenderCreateClosedTable("zhlab-unit", "zhlab-wg")
 	if err != nil {

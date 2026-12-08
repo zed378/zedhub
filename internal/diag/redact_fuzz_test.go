@@ -41,6 +41,7 @@ func FuzzScanForSecretPatterns(f *testing.F) {
 	for _, seed := range []string{
 		"", "plain diagnostic", "password=" + "fx-value",
 		"token=[REDACTED]", "token=[REDACTED]synthetic-tail",
+		`password="[REDACTED]x`, `password='[REDACTED]x`,
 		"-----BEGIN " + "PRIVATE KEY-----\nsynthetic-body",
 		"SYNTHETIC_SECRET_fixture", "\xff\x00password=" + "fx-value",
 	} {

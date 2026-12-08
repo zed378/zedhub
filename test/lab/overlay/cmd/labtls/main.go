@@ -29,6 +29,8 @@ import (
 const (
 	pepperBytes      = 32
 	maxProbeBodyRead = 4096
+	// P1-13, AB-04: 1 MiB is an initial value for synthetic lab CA bundles.
+	maxCAPEMBytes = 1 << 20
 )
 
 func main() {
@@ -160,9 +162,21 @@ func writeTLS(certPath, keyPath, ipStr, dnsName string) error {
 
 func loadPool(caPath string) (*x509.CertPool, error) {
 	// #nosec G304 -- lab harness reads run-scoped temporary CA path.
-	pemBytes, err := os.ReadFile(filepath.Clean(caPath))
+	f, err := os.Open(filepath.Clean(caPath))
 	if err != nil {
 		return nil, fmt.Errorf("read CA file: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	return loadPoolReader(f)
+}
+
+func loadPoolReader(r io.Reader) (*x509.CertPool, error) {
+	pemBytes, err := io.ReadAll(io.LimitReader(r, maxCAPEMBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read CA file: %w", err)
+	}
+	if len(pemBytes) > maxCAPEMBytes {
+		return nil, errors.New("CA PEM byte limit exceeded")
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(pemBytes) {

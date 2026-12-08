@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -72,6 +73,52 @@ func TestAB21_LifecycleAcceptsPublisherParentCancellation(t *testing.T) {
 func TestAB21_LifecycleAcceptsPublisherTeardownCancellation(t *testing.T) {
 	if err := runLifecycle(t.Context(), &stubLifecycleServer{}, &stubLifecyclePublisher{}, nil); err != nil {
 		t.Fatal("local publisher teardown reported as failure")
+	}
+}
+
+type teardownLifecyclePublisher struct {
+	independentFailure bool
+}
+
+func (p teardownLifecyclePublisher) Run(ctx context.Context) error {
+	<-ctx.Done()
+	if p.independentFailure {
+		return fmt.Errorf("publisher stopped: %w", errors.Join(ctx.Err(), errors.New("synthetic-publisher-secret-canary")))
+	}
+	return fmt.Errorf("publisher stopped: %w", errors.Join(ctx.Err(), fmt.Errorf("read canceled: %w", ctx.Err())))
+}
+
+// P1-06/P1-08, AB-21: cancellation must not mask a second error during teardown.
+func TestAB21_LifecycleClassifiesJoinedPublisherTeardown(t *testing.T) {
+	for _, parentStop := range []string{"active", "canceled", "deadline"} {
+		for _, independent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/independent=%t", parentStop, independent), func(t *testing.T) {
+				ctx := t.Context()
+				switch parentStop {
+				case "canceled":
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithCancel(ctx)
+					cancel()
+				case "deadline":
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithDeadline(ctx, time.Unix(0, 0))
+					defer cancel()
+				}
+				err := runLifecycle(ctx, &stubLifecycleServer{}, teardownLifecyclePublisher{independentFailure: independent}, nil)
+				if !independent {
+					if err != nil {
+						t.Fatalf("pure cancellation reported as failure: %v", err)
+					}
+					return
+				}
+				if !errors.Is(err, store.ErrStorage) {
+					t.Fatalf("joined publisher failure suppressed: got %v, want ErrStorage", err)
+				}
+				if strings.Contains(err.Error(), "canary") || !strings.Contains(err.Error(), "controller netmap publisher") {
+					t.Fatalf("publisher failure lost sanitized operation category: %v", err)
+				}
+			})
+		}
 	}
 }
 

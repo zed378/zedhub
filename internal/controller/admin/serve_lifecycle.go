@@ -57,7 +57,9 @@ func runController(ctx context.Context, srv controllerServer, publisher controll
 	if serverErr != nil {
 		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
 	}
-	if publisherErr != nil && !errors.Is(publisherErr, publisherStopErr) {
+	// P1-06/P1-08, AB-21: only the exact stop sentinel is expected. A joined
+	// error may match cancellation while also containing an independent fault.
+	if publisherErr != nil && publisherErr != publisherStopErr {
 		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
 	}
 	return errors.Join(append(failures, shutdownErr)...)

@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,18 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const (
-	maxObserveDrainPackets = 4096
-	maxObserveFrameBytes   = 2048
-)
-
-type observeReport struct {
-	UnderlayUDP         uint64 `json:"underlay_udp"`
-	UnderlayTransport   uint64 `json:"underlay_transport"`
-	OverlayIngressV4    uint64 `json:"overlay_ingress_v4"`
-	OverlayIngressV6    uint64 `json:"overlay_ingress_v6"`
-	OverlaySpoofMatches uint64 `json:"overlay_spoof_matches"`
-}
+const maxObserveDrainPackets = 4096
 
 type nftStatusReport struct {
 	Table          string   `json:"table"`
@@ -267,21 +255,7 @@ func drainUnderlay(fd int, buf []byte, wgPort uint16, report *observeReport) err
 		if !ok || addr.Pkttype == unix.PACKET_OUTGOING {
 			continue
 		}
-		if n < 28 || buf[0]>>4 != 4 || buf[9] != 17 {
-			continue
-		}
-		ihl := int(buf[0]&0x0f) * 4
-		if ihl < 20 || n < ihl+8 {
-			continue
-		}
-		dstPort := binary.BigEndian.Uint16(buf[ihl+2 : ihl+4])
-		if dstPort != wgPort {
-			continue
-		}
-		report.UnderlayUDP++
-		if n >= ihl+12 && binary.LittleEndian.Uint32(buf[ihl+8:ihl+12]) == 4 {
-			report.UnderlayTransport++
-		}
+		observeUnderlayPacket(buf[:n], wgPort, report)
 	}
 	return nil
 }
@@ -299,26 +273,7 @@ func drainOverlay(fd int, buf []byte, spoofSet map[netip.Addr]struct{}, report *
 		if !ok || addr.Pkttype == unix.PACKET_OUTGOING || n < 1 {
 			continue
 		}
-		var src netip.Addr
-		switch buf[0] >> 4 {
-		case 4:
-			if n < ipv4HeaderLen {
-				continue
-			}
-			report.OverlayIngressV4++
-			src = netip.AddrFrom4([4]byte(buf[12:16]))
-		case 6:
-			if n < ipv6HeaderLen {
-				continue
-			}
-			report.OverlayIngressV6++
-			src = netip.AddrFrom16([16]byte(buf[8:24]))
-		default:
-			continue
-		}
-		if _, matched := spoofSet[src]; matched {
-			report.OverlaySpoofMatches++
-		}
+		observeOverlayPacket(buf[:n], spoofSet, report)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"testing"
@@ -48,6 +49,13 @@ func FuzzNormalizeNumericEndpoint(f *testing.F) {
 
 func FuzzDecodeTimeIDCursor(f *testing.F) {
 	f.Add(encodeTimeIDCursor(-1, store.ID{15: 1}))
+	canonical := encodeTimeIDCursor(0, store.ID{15: 1})
+	f.Add(canonical)
+	f.Add(canonical[:4] + "\n" + canonical[4:])
+	f.Add(canonical + "\r\n")
+	for _, timestamp := range []string{"+0", "-0", "00", "01", "-01"} {
+		f.Add(base64.RawURLEncoding.EncodeToString([]byte(timestamp + ":" + (store.ID{15: 1}).String())))
+	}
 	f.Add("")
 	f.Add("not-base64")
 	f.Add("MTowMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDE")
@@ -64,6 +72,9 @@ func FuzzDecodeTimeIDCursor(f *testing.F) {
 			return
 		}
 		reencoded := encodeTimeIDCursor(ts, id)
+		if reencoded != cursor {
+			t.Fatal("accepted cursor has a noncanonical encoding (ADR-062/AB-04)")
+		}
 		gotTS, gotID, err := decodeTimeIDCursor(reencoded)
 		if err != nil || gotTS != ts || gotID != id {
 			t.Fatalf("accepted cursor did not round-trip: got (%d, %s, %v), want (%d, %s)", gotTS, gotID, err, ts, id)

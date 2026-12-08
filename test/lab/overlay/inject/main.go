@@ -167,7 +167,13 @@ func parsePacketSpec(srcStr, dstStr, kindStr string, idVal, seqVal, quoteIDVal, 
 	}, nil
 }
 
+// P1-13, AB-04: 4 KiB is an initial value allowing 32 IPv6 addresses plus spacing.
+const maxAddrListBytes = 4096
+
 func parseAddrList(csv string) ([]netip.Addr, error) {
+	if len(csv) > maxAddrListBytes {
+		return nil, errors.New("spoof-srcs byte limit exceeded")
+	}
 	if strings.TrimSpace(csv) == "" {
 		return nil, nil
 	}

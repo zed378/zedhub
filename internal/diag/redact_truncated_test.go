@@ -47,6 +47,21 @@ func TestAB21ScannerRejectsTruncatedQuotedRedactedPrefix(t *testing.T) {
 	}
 }
 
+// AB-21: a missing closing quote must not erase a one-byte credential suffix.
+func TestAB21ScannerRejectsTruncatedQuotedRedactedSingleByteSuffix(t *testing.T) {
+	for _, quote := range []string{`"`, `'`} {
+		for _, suffix := range []string{"x", `\`, "\n"} {
+			input := "password=" + quote + Redacted + suffix
+			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+				t.Fatal("truncated quoted credential suffix bypassed scanner")
+			}
+			if err := ScanForSecretPatterns(strings.NewReader(Redact(input))); err != nil {
+				t.Fatal("redacted truncated credential rejected")
+			}
+		}
+	}
+}
+
 // AB-21: truncated error or panic output must not expose a partial PEM key.
 func TestAB21RedactTruncatedPrivateKey(t *testing.T) {
 	for _, kind := range []string{"", "RSA ", "EC ", "OPENSSH "} {

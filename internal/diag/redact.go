@@ -75,10 +75,7 @@ func unredactedAssignments(text string) int {
 		// AB-21: only the complete marker is safe; a marker prefix must not
 		// hide credential bytes appended by an induced diagnostic.
 		value := text[m[4]:m[5]]
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
-			value = value[1 : len(value)-1]
-		}
-		if value != Redacted {
+		if value != Redacted && value != `"`+Redacted+`"` && value != `'`+Redacted+`'` {
 			count++
 		}
 	}

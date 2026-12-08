@@ -64,7 +64,7 @@ func ValidateArgs(args []string) error {
 		return nil
 	}
 	// ADR-049 requires both verified mTLS and a restricted tunnel source set.
-	if ca == "" || cidrs == "" || !mandatory || source != "none" {
+	if strings.TrimSpace(ca) == "" || cidrs == "" || !mandatory || source != "none" {
 		return ErrConfiguration
 	}
 	for _, raw := range strings.Split(cidrs, ",") {

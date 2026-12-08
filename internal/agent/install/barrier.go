@@ -415,6 +415,13 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		return err
 	}
 
+	// ADR-045/055, AB-13: host acknowledgement may arrive after the cutoff;
+	// never publish expired authority from the final gate-open transaction.
+	if admission.ComputeGateTTL(deadlineMono, i.clock.NowMono(), earliestKeyExp, i.clock.NowWall().UTC().Unix()) <= 0 {
+		i.clearActiveSnapshotLocked()
+		return i.rejectLocked(ctx, ErrLeaseExpired)
+	}
+
 	i.gateOpen = true
 	i.hasActiveSnapshot = true
 	i.activeEpoch = validated.View.HistoryEpoch

@@ -287,6 +287,17 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		return nil, mapStoreErrorToStatus(err, "enrollment rejected")
 	}
 
+	// ADR-040/ADR-046: a committed enrollment may finish after cancellation or
+	// expiry; recover it with a fresh ADR-032 retry rather than grant late authority.
+	if err := ctx.Err(); err != nil {
+		h.enrollRej.Add(1)
+		return nil, mapStoreErrorToStatus(err, "enrollment rejected")
+	}
+	if !h.ledger.now().Before(claimed.Deadline) {
+		h.enrollRej.Add(1)
+		return nil, status.Error(codes.Unauthenticated, "challenge expired")
+	}
+
 	if res.Replayed {
 		h.enrollRep.Add(1)
 	} else {

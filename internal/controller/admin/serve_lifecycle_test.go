@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -36,13 +37,17 @@ func (s *lifecycleServer) Shutdown(ctx context.Context) error {
 }
 
 type lifecyclePublisher struct {
-	fail   bool
-	result error
-	joined chan struct{}
+	fail          bool
+	result        error
+	joined        chan struct{}
+	waitForCancel bool
 }
 
 func (p *lifecyclePublisher) Run(ctx context.Context) error {
 	defer close(p.joined)
+	if p.waitForCancel {
+		<-ctx.Done()
+	}
 	if p.result != nil {
 		return p.result
 	}
@@ -51,6 +56,47 @@ func (p *lifecyclePublisher) Run(ctx context.Context) error {
 	}
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+func TestAB10_AB21_ControllerPublisherFailureDuringTeardown(t *testing.T) {
+	for _, parentCanceled := range []bool{false, true} {
+		for _, independentFailure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("parentCanceled=%t/failure=%t", parentCanceled, independentFailure), func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				if parentCanceled {
+					cancel()
+				}
+				result := context.Canceled
+				if independentFailure {
+					result = errors.Join(result, errors.New("synthetic-secret-publisher"))
+				}
+				srv := &lifecycleServer{serveFirst: !parentCanceled, joined: make(chan struct{})}
+				pub := &lifecyclePublisher{result: result, waitForCancel: true, joined: make(chan struct{})}
+				err := runController(ctx, srv, pub, nil)
+				if independentFailure {
+					if !errors.Is(err, store.ErrStorage) || !strings.Contains(err.Error(), "publisher") {
+						t.Fatalf("missing classified publisher failure: %v", err)
+					}
+					if strings.Contains(err.Error(), "synthetic-secret") {
+						t.Fatal("raw dependency error escaped")
+					}
+				} else if err != nil {
+					t.Fatalf("expected clean cancellation: %v", err)
+				}
+				if !srv.shutdown {
+					t.Fatal("server was not shut down")
+				}
+				for _, done := range []chan struct{}{srv.joined, pub.joined} {
+					select {
+					case <-done:
+					default:
+						t.Fatal("worker was not joined")
+					}
+				}
+			})
+		}
+	}
 }
 
 func TestAB10_AB21_ControllerReportsPublisherCancellationBeforeShutdown(t *testing.T) {

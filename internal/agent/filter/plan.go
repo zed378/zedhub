@@ -177,10 +177,10 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
   chain echo_out {
     ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_out4 add @live4 { ip saddr . ip daddr . icmp id . icmp sequence }
     ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr @grant_out4 ip saddr . ip daddr . icmp id . icmp sequence @live4 counter accept
-    ip protocol icmp icmp type echo-reply icmp code 0 ip daddr . ip saddr @grant_in4 counter accept
+    ip protocol icmp icmp type echo-reply icmp code 0 icmp sequence >= 0 ip daddr . ip saddr @grant_in4 counter accept
     ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_out6 add @live6 { ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence }
     ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_out6 ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence @live6 counter accept
-    ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 ip6 daddr . ip6 saddr @grant_in6 counter accept
+    ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 icmpv6 sequence >= 0 ip6 daddr . ip6 saddr @grant_in6 counter accept
     counter drop
   }
 `)

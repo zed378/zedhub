@@ -99,7 +99,8 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 		addRule("echo_out", add...)
 		recorded := append(slices.Clone(out), match("==", liveTuple(ip, icmp, false), "@live"+family))
 		addRule("echo_out", append(recorded, counted("accept")...)...)
-		response := append(base("echo-reply"), match("==", concat(payload(ip, "daddr"), payload(ip, "saddr")), "@grant_in"+family))
+		// ADR-055 / AB-11: an address-only reply grant still requires all eight header bytes.
+		response := append(base("echo-reply"), match(">=", payload(icmp, "sequence"), 0), match("==", concat(payload(ip, "daddr"), payload(ip, "saddr")), "@grant_in"+family))
 		addRule("echo_out", append(response, counted("accept")...)...)
 	}
 	addRule("echo_in", counted("drop")...)

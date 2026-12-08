@@ -62,8 +62,10 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	if err != nil {
 		return fmt.Errorf("%w: invalid --expiry", store.ErrInvalidInput)
 	}
-	if expDur <= 0 || expDur > maxP1PreAuthExpiry {
-		return fmt.Errorf("%w: --expiry must be > 0 and <= 24h in P1", store.ErrInvalidInput)
+	// P1-05/AB-01: expiry is stored in whole seconds; reject shorter lifetimes
+	// before issuance so truncation cannot make validity depend on the clock.
+	if expDur < time.Second || expDur > maxP1PreAuthExpiry {
+		return fmt.Errorf("%w: --expiry must be >= 1s and <= 24h in P1", store.ErrInvalidInput)
 	}
 
 	pep, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath))

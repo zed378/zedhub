@@ -25,13 +25,18 @@ var requiredApplicationTables = []string{
 	"nodes",
 	"node_public_keys",
 	"address_allocations",
-	"node_address_reservations",
 	"preauth_credentials",
 	"enrollment_retry_bindings",
 	"audit_events",
 	"netmap_outbox",
 	"echo_grants",
 	"installation",
+}
+
+// laterApplicationTables are required only once the migration that creates
+// them is applied, so a schema opened at an older version still validates.
+var laterApplicationTables = map[string]int64{
+	"node_address_reservations": 7, // ADR-142
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process gate plus
@@ -308,7 +313,17 @@ func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]
 }
 
 func validatePostMigrationDB(ctx context.Context, db *sql.DB) error {
-	for _, table := range requiredApplicationTables {
+	required := append([]string(nil), requiredApplicationTables...)
+	var version sql.NullInt64
+	if err := db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
+		return mapSQLiteError("validate schema version", err)
+	}
+	for table, since := range laterApplicationTables {
+		if version.Int64 >= since {
+			required = append(required, table)
+		}
+	}
+	for _, table := range required {
 		var count int
 		if err := db.QueryRowContext(
 			ctx,

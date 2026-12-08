@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"net/netip"
 	"testing"
 )
@@ -10,6 +11,20 @@ func captureIPv4Fixture() []byte {
 		0x45, 0, 0, 32, 0, 0, 0, 0, 64, 17, 0, 0,
 		100, 64, 0, 2, 100, 64, 0, 3,
 		0x12, 0x34, 0xca, 0x6c, 0, 12, 0, 0, 4, 0, 0, 0,
+	}
+}
+
+// AB-03/AB-04, P1-13: later IPv4 fragments have no UDP header. Attacker
+// payload bytes matching the port and message type must not prove WG transit.
+func TestAB04_CaptureRejectsNonInitialIPv4Fragments(t *testing.T) {
+	for _, fragment := range []uint16{1, 0x1fff, 0x2001} {
+		pkt := captureIPv4Fixture()
+		binary.BigEndian.PutUint16(pkt[6:8], fragment)
+		var report observeReport
+		observeUnderlayPacket(pkt, 51820, &report)
+		if report != (observeReport{}) {
+			t.Errorf("fragment field %#04x produced false UDP/WireGuard evidence: %+v", fragment, report)
+		}
 	}
 }
 

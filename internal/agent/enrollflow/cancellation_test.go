@@ -43,28 +43,53 @@ func TestAB01_AB21_QueuedEnrollmentCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstKey := generateTestKeyBytes(t)
-	go func() { firstDone <- p.PrepareUp(t.Context(), "", testNetworkID, firstKey) }()
-	<-entered
-	queuedKey := generateTestKeyBytes(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	observed := &observedEnrollmentContext{Context: ctx, checked: make(chan struct{})}
-	queuedJoined := false
+	firstJoined, queuedStarted, queuedJoined := false, false, false
+	// ADR-098/AB-21: even a setup regression must release the owner and bound
+	// worker joins, so the cancellation test reports instead of hanging.
 	defer func() {
+		cancel()
 		close(release)
-		if err := <-firstDone; err != nil {
-			t.Logf("first enrollment finished with %v", err)
+		if !firstJoined {
+			select {
+			case err := <-firstDone:
+				t.Logf("first enrollment finished with %v", err)
+			case <-time.After(5 * time.Second):
+				t.Error("first enrollment worker did not stop after release")
+			}
 		}
-		if !queuedJoined {
-			if err := <-queuedDone; err != nil {
+		if queuedStarted && !queuedJoined {
+			select {
+			case err := <-queuedDone:
 				t.Logf("queued enrollment finished with %v", err)
+			case <-time.After(5 * time.Second):
+				t.Error("queued enrollment worker did not stop after cancellation")
 			}
 		}
 	}()
+	go func() { firstDone <- p.PrepareUp(ctx, "", testNetworkID, firstKey) }()
+	select {
+	case <-entered:
+	case err := <-firstDone:
+		firstJoined = true
+		t.Fatalf("first enrollment returned before entering exchange: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first enrollment did not enter exchange")
+	}
+	queuedKey := generateTestKeyBytes(t)
+	observed := &observedEnrollmentContext{Context: ctx, checked: make(chan struct{})}
+	queuedStarted = true
 	go func() { queuedDone <- p.PrepareUp(observed, "", testNetworkID, queuedKey) }()
 	// ADR-098/AB-21: cancel after the entry check, while the active
 	// enrollment still owns serialization and the queued call holds a secret.
-	<-observed.checked
+	select {
+	case <-observed.checked:
+	case err := <-queuedDone:
+		queuedJoined = true
+		t.Fatalf("queued enrollment returned before checking context: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued enrollment did not check context")
+	}
 	cancel()
 	select {
 	case err := <-queuedDone:

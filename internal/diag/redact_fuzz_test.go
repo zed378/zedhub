@@ -12,6 +12,7 @@ func FuzzRedact(f *testing.F) {
 	for _, seed := range []string{
 		"operation failed: password=" + "fx-secret",
 		"Authorization: Bearer synthetic-token",
+		"Proxy-Authorization: Basic Zml4dHVyZTpmaXh0dXJl",
 		"-----BEGIN " + "PRIVATE KEY-----\nsynthetic-key",
 		"plain diagnostic",
 		"password=\"unterminated synthetic value",
@@ -44,6 +45,7 @@ func FuzzScanForSecretPatterns(f *testing.F) {
 		`password="[REDACTED]x`, `password='[REDACTED]x`,
 		"-----BEGIN " + "PRIVATE KEY-----\nsynthetic-body",
 		"SYNTHETIC_SECRET_fixture", "\xff\x00password=" + "fx-value",
+		"proxy authentication failed: Basic Zml4dHVyZTpmaXh0dXJl",
 	} {
 		f.Add(seed)
 	}

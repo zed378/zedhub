@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -309,6 +310,9 @@ func consumeJSONValue(dec *json.Decoder) error {
 				if err != nil || !ok || strings.ContainsRune(key, utf8.RuneError) {
 					return errors.New("invalid object key")
 				}
+				// AB-04: struct decoding matches Unicode case aliases, so exact
+				// spelling alone cannot prevent an earlier field being overridden.
+				key = foldJSONField(key)
 				if _, exists := seen[key]; exists {
 					return errors.New("duplicate object key")
 				}
@@ -328,6 +332,18 @@ func consumeJSONValue(dec *json.Decoder) error {
 		}
 	}
 	return err
+}
+
+func foldJSONField(key string) string {
+	return strings.Map(func(r rune) rune {
+		folded := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < folded {
+				folded = next
+			}
+		}
+		return folded
+	}, key)
 }
 
 func ErrorResponse(code string, message string) Response {

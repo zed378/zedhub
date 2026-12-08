@@ -24,6 +24,11 @@ func observeUnderlayPacket(pkt []byte, wgPort uint16, report *observeReport) {
 	if ihl < 20 || len(pkt) < ihl+8 {
 		return
 	}
+	// AB-04, P1-13: a later fragment carries payload, not a UDP header;
+	// matching payload bytes cannot establish WireGuard capture evidence.
+	if binary.BigEndian.Uint16(pkt[6:8])&0x1fff != 0 {
+		return
+	}
 	if binary.BigEndian.Uint16(pkt[ihl+2:ihl+4]) != wgPort {
 		return
 	}

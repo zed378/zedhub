@@ -130,9 +130,9 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 	if err := ctx.Err(); err != nil {
 		return failure("TIMEOUT"), nil
 	}
-	// AB-04/AB-20: direct calls retain the socket codec's duplicate-field and
-	// malformed Unicode checks before any lifecycle dependency is consulted.
-	if err := localapi.ValidateRequest(localapi.Request{Version: localapi.ProtocolVersion, Method: req.Method, Payload: req.Payload}); err != nil {
+	// AB-04/AB-20: direct calls retain the socket codec's envelope, duplicate-field
+	// and malformed Unicode checks before any lifecycle dependency is consulted.
+	if err := localapi.ValidateRequest(req); err != nil {
 		return failure("INVALID_ARGUMENT"), nil
 	}
 	switch req.Method {

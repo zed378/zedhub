@@ -709,33 +709,49 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 }
 
 func TestSQLite_ImmediateWriteContentionSerializes(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
 	dbPath := filepath.Join(t.TempDir(), "immediate.db")
 	s, err := sqlite.Open(ctx, sqlite.Config{
 		Path:         dbPath,
-		MaxOpenConns: 4,
-		MaxIdleConns: 4,
+		MaxOpenConns: 2,
+		MaxIdleConns: 2,
 	})
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
 	defer func() { _ = s.Close() }()
 
-	// Hold an immediate write lock on one raw connection briefly (150ms, well under 5000ms busy_timeout)
-	// while a repository write executes concurrently, verifying it waits and commits cleanly.
+	// P1-01/ADR-061: observe the worker acquiring the other pool connection
+	// before releasing the write lock; elapsed time alone cannot prove contention.
 	db := s.RawDBForTesting()
 	c, err := db.Conn(ctx)
 	if err != nil {
 		t.Fatalf("db.Conn: %v", err)
+	}
+	defer func() {
+		_, _ = c.ExecContext(context.Background(), "ROLLBACK")
+		_ = c.Close()
+	}()
+	// Pre-open the other connection so InUse observes acquisition rather than
+	// connection initialization, which itself can access the database (ADR-061).
+	warm, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("warm worker connection: %v", err)
+	}
+	if err := warm.Close(); err != nil {
+		t.Fatalf("return worker connection: %v", err)
 	}
 	if _, err := c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		_ = c.Close()
 		t.Fatalf("BEGIN IMMEDIATE: %v", err)
 	}
 
+	netID := mustID(t)
 	done := make(chan error, 1)
+	exited := make(chan struct{})
 	go func() {
-		netID := mustID(t)
+		defer close(exited)
 		_, createErr := s.CreateNetwork(ctx, store.CreateNetworkParams{
 			NetworkID:        netID,
 			Name:             "contended-net",
@@ -747,16 +763,48 @@ func TestSQLite_ImmediateWriteContentionSerializes(t *testing.T) {
 		})
 		done <- createErr
 	}()
-
-	time.Sleep(150 * time.Millisecond)
-	if _, err := c.ExecContext(ctx, "COMMIT"); err != nil {
+	defer func() {
+		// P1-01: release the holder before joining, including Fatal paths.
+		_, _ = c.ExecContext(context.Background(), "ROLLBACK")
 		_ = c.Close()
+		cancel()
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			t.Error("contended worker did not exit after holder release and cancellation")
+		}
+	}()
+
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for db.Stats().InUse != 2 {
+		select {
+		case err := <-done:
+			t.Fatalf("worker returned before lock release: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("worker did not acquire a connection: %v", ctx.Err())
+		case <-poll.C:
+		}
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("worker returned while holder retained write lock: %v", err)
+	default:
+	}
+	if _, err := c.ExecContext(ctx, "COMMIT"); err != nil {
 		t.Fatalf("COMMIT holder: %v", err)
 	}
-	_ = c.Close()
 
-	if err := <-done; err != nil {
-		t.Fatalf("contended CreateNetwork failed: %v", err)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("contended CreateNetwork failed: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("worker did not finish after lock release: %v", ctx.Err())
+	}
+	if _, err := s.GetNetwork(ctx, netID); err != nil {
+		t.Fatalf("contended network was not committed: %v", err)
 	}
 }
 

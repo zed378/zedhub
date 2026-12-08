@@ -14,6 +14,9 @@ func TestAB10_OpenGateClosesAfterAcknowledgementOverflow(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			m, dir := testNFTManager(t, "closed")
 			ctx := context.Background()
+			// The helper must write MaxNFTReadbackBytes+1 bytes; the race detector makes that
+			// slower than the 3 s fixture timeout, which would turn it into an unknown outcome.
+			m.timeout = 30 * time.Second
 			if err := m.EnsureClosedTable(ctx, true); err != nil {
 				t.Fatal(err)
 			}

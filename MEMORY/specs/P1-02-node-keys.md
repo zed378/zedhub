@@ -168,6 +168,8 @@ Applicable NFRs: `NFR-08` (private keys local), `NFR-10` (fail closed), `NFR-12`
 
 Per `ADR-038` and `ADR-073`, on Linux `zedhubd` runs as root and stores its private keys in persistent owner-only files in `/var/lib/zedhub/agent` by default (directory mode `0700`). The path remains configurable by flag. Key files are root-owned with mode `0600`.
 
+`ADR-141` bounds exclusive key-storage and protected-state `flock` acquisition to `5 s` (`initial value`) using non-blocking retries (`internal/agent/filelock.Acquire`). Exhausting the wait fails closed with the fixed helper error `file lock timed out`; key storage returns the fixed caller error `key storage: cannot serialize identity access`. Lock failure never permits unlocked access or identity regeneration.
+
 1. **State directory and ownership:**
    - The key-storage directory and key files must be owned by `zedhubd`'s service UID (`stat.Uid == uint32(os.Geteuid())`) and created/verified with owner-only POSIX mode `0700` for the directory and `0600` for each key file (`mode.Perm() == 0o700` and `0o600`, zero group/other bits `mode & 0o077 == 0`).
    - `ADR-073` fixes the default filesystem path and P1 service identity. Tests may use a configured alternate path while preserving the same ownership and mode invariants; socket and packaging integration checks remain under `SG-06`.

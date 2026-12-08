@@ -30,7 +30,7 @@ Member A ---> relay: WireGuard ciphertext ---> Member B
 | Relay | `zedhub-relay`, Linux amd64/arm64 | TCP 443 (`initial value`) binds a separate address; failure affects relay paths |
 | Store | SQLite WAL accepted by ADR-004 and Q-04 | Single controller with backup/restore; HA and PostgreSQL excluded from 1.0 (ADR-024) |
 | Packaging | Static binaries and container images | Reference service management is Compose or systemd |
-| TLS | Operator-provisioned certificates | Certificate issuance and renewal are operator responsibilities |
+| TLS | Operator-provisioned certificates | Certificate issuance and renewal are operator responsibilities; controller startup reads certificates, CA material and companion keys through `serve.ReadTLSFile` with a `10 s` deadline (`initial value`, ADR-141), failing closed on timeout |
 | Agents | `zedhubd` on member hosts | Root/SYSTEM privileges require protected local control access |
 | CLI | `zedhub` on agent hosts | Talks to the local daemon; no remote administration socket implied |
 

@@ -84,7 +84,7 @@ IPAM state is governed by two coupled lifecycles: network prefix lifecycle and p
 | Enrolling node (`zedhubd`) | `active` (ambiguous retry) | Fresh machine proof + identical operation ID & enrollment tuple (ADR-032) | Retry enrollment after lost response | Node remains `active` with identical existing IPv4 and IPv6; no second allocation | Same nonsecret enrollment result and assigned addresses returned |
 | Enrolling node (`zedhubd`) | Network IP pool full | Valid pre-auth key | Atomic enrollment when no free IPv4 (or IPv6) exists in pool | Transaction rolled back; node absent; pre-auth key unconsumed | Explicit pool-exhaustion error; no partial node or address row |
 | Enrolling node (`zedhubd`) | Absent | Valid or invalid pre-auth key | Two concurrent single-node joins or one node attempting second network | One join gets lowest free, second gets next lowest free (if single-use/reusable permits); second network for same machine identity rejected (`C-15`) | Distinct unique addresses per node, or single-network rejection |
-| Operator / node owner | `active` / `disabled` / `expired` | `node:delete` (self or admin) | Remove node | Node transitions to `removed`; assigned IPv4 and IPv6 retained as non-reusable tombstone in P1 (ADR-031) | Node removed from active netmaps/AllowedIPs; addresses remain reserved (never reassigned in P1); atomic audit event |
+| Operator / node owner | `active` / `disabled` / `expired` | `node:delete` (self or admin) | Remove node | Node transitions to `removed`; IPv4 and IPv6 remain reserved indefinitely in `node_address_reservations`, including after removed-node detail older than `90 days` (`initial value`) is pruned (ADR-031/142) | Node removed from active netmaps/AllowedIPs; addresses remain reserved (never reassigned in P1); atomic audit event |
 | Agent (`zedhubd`) | `active` | Authenticated control/local state | Receive netmap / configure WireGuard interface | Local interface gets assigned IPs; overlap check (`PG-16`) warns/rejects per contract without altering unrelated host routes | Interface configured or safe failure/overlap warning reported |
 
 Note: `pending` state (manual approval) and `expired` re-authentication belong to Phase 3 (`PG-18`); in P1, networks configured to require manual approval fail closed at enrollment without allocating addresses (ADR-032). Disabling (`active -> disabled`) or enabling (`disabled -> active`) preserves the node's assigned IPv4 and IPv6 addresses without reallocation.
@@ -186,7 +186,7 @@ Address allocation is tightly coupled to [enrollment and node lifecycle](../../d
 - **Lifecycle effects on IP ownership:**
   - `active`: addresses active in netmaps and peer `AllowedIPs`.
   - `disabled` / `expired`: addresses remain stably bound to the node record (not reallocated); node loses active peer authorization (`AB-13`, `SG-01`).
-  - `removed`: terminal tombstone in P1 (`ADR-032`); **addresses are retained and never reused in P1 (`ADR-031`)** so stale netmaps cannot direct traffic to a newly enrolled device holding a recycled IP.
+  - `removed`: terminal state in P1 (`ADR-032`); **addresses are retained and never reused in P1 (`ADR-031`)** so stale netmaps cannot direct traffic to a newly enrolled device holding a recycled IP. `ADR-142` permits pruning removed-node detail older than `90 days` (`initial value`), while `node_address_reservations` retains the node ID, network ID, IPv4 and IPv6 indefinitely. Audit events are not pruned by this decision.
   - Future node-key rotation (`P3` / `PG-18` / `SG-10`): updates the node's WireGuard public key while preserving its stable assigned IPv4 and IPv6 addresses.
 
 ## 15 — Identity, admin authorization and network ACL
@@ -196,13 +196,14 @@ Address allocation is tightly coupled to [enrollment and node lifecycle](../../d
 
 ## 16 — Data model, transactions and migration
 
-Logical entities from [Data Model](../../docs/DATABASE/00-DATA-MODEL.md) involved in P1-04 (physical DDL, column types, primary keys, and migration numbering remain **OPEN under `PG-12`**):
+Logical entities from [Data Model](../../docs/DATABASE/00-DATA-MODEL.md) involved in P1-04 (P1-01 owns physical DDL and migrations; `ADR-142` reservations are implemented by migration `00007_node_address_reservations.sql`):
 
 | Logical entity | Required IPAM facts | Required invariants / constraints |
 |---|---|---|
 | **Networks** | Network identifier, name, explicit admin-configured IPv4 CIDR prefix, generated random IPv6 ULA `/48` prefix, settings (approval requirement, key expiry) | Valid non-overlapping/eligible IPv4 prefix (`PG-16`); valid unique ULA `/48` within installation; unambiguous network boundary. |
 | **Nodes** | Node identifier, network reference, Ed25519 machine public key, lifecycle state (`pending`, `active`, `expired`, `disabled`, `removed`), timestamps | Exactly one network per baseline node (`ADR-010`, `Q-06`); machine public key cannot silently attach to a second network. |
-| **Address allocations** | Network reference, node reference, assigned IPv4 address, assigned IPv6 address, allocation timestamp / state (active vs retained-removed tombstone) | **Unique `(network, ipv4)`** and **unique `(network, ipv6)`** enforced across active **and** P1 retained removed allocations (`ADR-031`); unique `(node, family)` or one IPv4 + one IPv6 per node; foreign-key integrity to network and node. |
+| **Address allocations** | Network reference, node reference, assigned IPv4 address, assigned IPv6 address, allocation timestamp | Unique `(network, ipv4)` and `(network, ipv6)`; one IPv4 + one IPv6 per node; foreign-key integrity to network and node. These detail rows may be pruned with old removed nodes under `ADR-142`; durable reservations enforce non-reuse. |
+| **`node_address_reservations` (`ADR-142`)** | Node ID, network ID, assigned IPv4 and IPv6, retained indefinitely | Unique node ID, unique `(network_id, ipv4)` and `(network_id, ipv6)`, and network foreign key; no node foreign key that would remove the reservation with node detail. Migration backfills existing allocations; an insert trigger reserves every new allocation in the same transaction. Allocation reads this table so pruned addresses stay occupied (`ADR-031`/`ADR-050`, `AB-03`). |
 | **Audit events & outbox** | Actor, action, target network/node, safe non-secret summary (e.g. prefixes/assigned IPs), timestamp; transactional outbox record (`ADR-030`) | Committed in the exact same database transaction as network prefix mutation, enrollment allocation, or node removal (`NFR-18`). |
 
 **Storage backend and transaction behavior:**
@@ -243,12 +244,12 @@ This section defines the core P1 IPAM contract per [Addressing and routing](../.
 
 2. **Per-network IPv6 ULA `/48`:**
    - Generated randomly by the controller inside `fd00::/8` with a `/48` prefix length (40 random global ID bits) using a cryptographically secure random source (`crypto/rand`).
-   - Checked against existing networks in the controller database so two networks on the same controller do not receive colliding ULA `/48` prefixes.
+   - Checked against existing networks in the controller database so two networks on the same controller do not receive colliding ULA `/48` prefixes. `collectAllULAPrefixes` collects at most `4096` networks (`initial value`, `ADR-141`); encountering another network fails closed with `network limit exceeded` before network creation, rather than checking an incomplete prefix collection.
    - **P1 layout (`ADR-079`):** Allocate the lowest free `/128` beginning at host offset `0x10000` of the network `/48` (`<prefix>::1:0`). Never allocate `::` or `::1`; do not reuse addresses in P1.
 
 3. **Lowest-free deterministic allocation without reuse (`ADR-031`):**
    - For both IPv4 and IPv6, IPAM deterministically selects the lowest unallocated eligible address in the network's pool inside the membership transaction.
-   - In P1, when a node transitions to `removed`, its IPv4 and IPv6 allocations **remain marked occupied/retained** and are never reassigned to subsequent nodes (`ADR-031`).
+   - In P1, when a node transitions to `removed`, its IPv4 and IPv6 **remain occupied in `node_address_reservations`** and are never reassigned to subsequent nodes (`ADR-031`/`ADR-142`), even after maintenance prunes removed-node detail older than `90 days` (`initial value`).
    - Exhaustion of either the IPv4 pool or the IPv6 pool fails the entire enrollment transaction without creating a node or consuming a single-use pre-auth key.
 
 4. **Host-overlap risk reporting (`R-06`, `PG-16`):**

@@ -11,6 +11,8 @@ The reference deployment places it behind Cloudflare Tunnel, with the relay on i
 One controller hostname and HTTPS endpoint serves gRPC on its service routes and REST/console on distinct paths over HTTP/2 (ADR-039).
 Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate and, under ADR-084, a dedicated `cloudflared` client certificate with documented rotation; the origin listener is not publicly exposed. Under ADR-121 (PG-36), controller serve enforces a `5 s` (`initial value`) shutdown timeout and a `64 KiB` (`initial value`) size limit on each certificate and CA file. In Phase 1, any presented client certificate must chain to the private CA, while a dedicated client-certificate identity check (configured SAN) is deferred until after the real tunnel test shows whether `cloudflared` can present a client certificate (ADR-119, ADR-121); client address headers (`CF-Connecting-IP`, `X-Forwarded-For`) remain untrusted in Phase 1 (reconciling ADR-084's conditional trust with ADR-119 and ADR-121). Deployment/header verification remains SG-17; the real long-lived tunnel stream test is required at P1-14 exit, not P1-06 (ADR-085). Under ADR-124 and ADR-125, the controller logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps (no sensitive diagnostic mode), and is required to expose Prometheus text metrics (`zedhub_*` names, bounded category labels) only on an internal listener, never on the public tunnel.
 
+Controller startup reads each TLS certificate, CA and companion key through `serve.ReadTLSFile` with a `10 s` deadline (`initial value`, ADR-141), in addition to the byte limit above. A read timeout fails closed without returning TLS material.
+
 Member nodes need no public IP, but every node must reach the controller and at least one relay.
 Agents are configured with the controller URL only; relay endpoints are advertised in the netmap (ADR-039).
 
@@ -54,6 +56,8 @@ Relays use controller-issued admission tokens but do not become coordination aut
 | Routing | Admin-approved subnet and exit advertisements | [Routing](07-ADDRESSING-AND-ROUTING.md) |
 | Administration | Accounts, roles, sessions, API token hashes, audit | [Management API](../API/01-MANAGEMENT-API.md) |
 
+Cross-network ULA prefix collection (`collectAllULAPrefixes`) is capped at `4096` networks (`initial value`, ADR-141); exceeding the cap fails with the fixed error `network limit exceeded` rather than using a partial collection.
+
 Durability and retention of transient candidate/session state must follow the data-model contract; this document does not silently designate it as durable.
 No table, message, or diagnostic may contain machine, node, or disco private keys.
 The controller does hold infrastructure secrets, including its TLS key and relay-token signing key.
@@ -84,6 +88,8 @@ The console uses the same REST capabilities as other administrators; there is no
 ## Persistence and availability
 
 ADR-004 accepts SQLite in WAL mode as the 1.0 backend behind the repository interface. ADR-024 excludes HA from 1.0 and drops the Phase 5 PostgreSQL and HA cards, so PostgreSQL is not part of the 1.0 persistence scope; any later backend must satisfy the repository contract suite. The controller embeds versioned SQL migrations and applies them with Goose before serving, under a migration lock (ADR-036). The P1 schema, pre-auth key verifier, and SQLite connection settings follow ADR-061 and the P1-01 specification. Migration and constraint details belong in the [data model](../DATABASE/00-DATA-MODEL.md).
+
+Maintenance pruning deletes at most `1000` rows per batch (`initial value`, ADR-141), with successive batches in separate short transactions. Audit-event pruning records each batch's audit event in the same transaction as its deletions.
 
 An established tunnel must survive a controller restart using the last netmap.
 Controller outage prevents fresh coordination; it does not turn the controller into a mandatory data hop.

@@ -435,7 +435,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	sendWorkers := newStreamWorkerTracker()
 	defer func() {
 		cancelStream()
-		// ADR-144: gRPC cancels the RPC context only after Connect returns, so
+		// ADR-148 (amends ADR-144): gRPC cancels the RPC context only after Connect returns, so
 		// Send and Recv are released then. Joining inside the handler would
 		// always wait out the bound; the bounded joiner runs after return.
 		sendDone := sendWorkers.doneChan()

@@ -77,7 +77,7 @@ Only the enforcing layer can supply those finer categories; never infer
 them from error strings. Production hooks must preserve this boundary and
 avoid duplicate decorator/branch rejection lines.
 
-The current ADR-144 implementation launches the bounded stream-worker joiner as `Connect` returns, allowing gRPC to cancel the RPC context and release `Send`/`Recv` without replacing the handler's status code. This post-return timing differs from ADR-144's handler-cancellation wording and remains pending owner confirmation.
+Per ADR-148 (amending ADR-144), the bounded stream-worker joiner starts as `Connect` returns, when gRPC cancels the RPC context and releases `Send`/`Recv`, so the handler's status code is kept.
 
 These events are separate from transactional administrative audit records.
 Under ADR-125 (PG-29), operational logs write `slog` text to `stderr` with UTC

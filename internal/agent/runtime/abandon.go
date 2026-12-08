@@ -48,7 +48,7 @@ func (m *Managed) AbandonPending(ctx context.Context) (result error) {
 	// ADR-117/AB-05: reserve the operation before releasing the lifecycle
 	// mutex. Storage I/O must not prevent Down from cancelling and joining it.
 	runCtx, cancel := context.WithCancelCause(m.parent)
-	op := &managedRun{cancel: cancel, done: make(chan struct{}), starting: true}
+	op := &managedRun{cancel: cancel, done: make(chan struct{}), abandoning: true}
 	m.current = op
 	m.mu.Unlock()
 	stop := context.AfterFunc(ctx, func() { cancel(control.ErrCauseRequestCanceled) })

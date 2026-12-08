@@ -73,7 +73,9 @@ type StatusRequest struct{}
 
 // StatusResult is the secret-free operational status payload defined by ADR-099.
 type StatusResult struct {
-	State               string       `json:"state"`
+	State string `json:"state"`
+	// ADR-143: absent on older daemons and when abandonment is inactive.
+	Abandoning          bool         `json:"abandoning,omitempty"`
 	ControllerConnected bool         `json:"controllerConnected"`
 	NodeID              string       `json:"nodeID"`
 	NetworkID           string       `json:"networkID"`

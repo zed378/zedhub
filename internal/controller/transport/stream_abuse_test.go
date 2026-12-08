@@ -174,6 +174,8 @@ func TestAB05_HandshakeDeadlineCoversHandlerWork(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stream := &scriptedStream{ctx: ctx, msgs: make(chan *controlv1.AgentMessage, 2)}
+	// ADR-144: model the cancelable HTTP parent used by the production RPC route.
+	stream.ctx = context.WithValue(ctx, rpcCancelKey{}, context.CancelFunc(cancel))
 	stream.msgs <- &controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
 		Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
 	}}

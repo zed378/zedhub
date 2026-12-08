@@ -34,7 +34,11 @@ const (
 
 	maxNetworkNameLen = 64
 	commandName       = "zedhub-controller"
+	// ADR-141: initial value bounding cross-network ULA collision collection.
+	maxULANetworks = 4096
 )
+
+var errULANetworkLimit = errors.New("controller network collection exceeds 4096 networks")
 
 // Numeric process exit categories for zedhub-controller (P1-03, ADR-069, ADR-070, ADR-075, ADR-080).
 const (
@@ -134,6 +138,7 @@ func handleExitError(err error, stderr io.Writer) int {
 // AB-21: only known sentinel text crosses the CLI diagnostic boundary.
 func safeExitMessage(err error) string {
 	for _, known := range []error{
+		errULANetworkLimit,
 		ErrUnsupportedPlatform, ErrPermissionDenied, ErrUnsafeDBStorage,
 		pepper.ErrUnsupportedPlatform, pepper.ErrInvalidFile, pepper.ErrInvalidConfig,
 		store.ErrBusy, store.ErrSchemaUninitialized, store.ErrSchemaTooOld,
@@ -848,6 +853,9 @@ func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string
 		page, err := repo.ListNetworks(ctx, store.PageRequest{Limit: store.MaxPageLimit, Cursor: cursor})
 		if err != nil {
 			return nil, err
+		}
+		if len(page.Items) > maxULANetworks-len(out) {
+			return nil, errULANetworkLimit
 		}
 		for _, n := range page.Items {
 			out = append(out, n.IPv6ULAPrefix)

@@ -20,6 +20,8 @@ import (
 	"google.golang.org/grpc"
 )
 
+type rpcCancelKey struct{}
+
 // ServerConfig configures the controller's single HTTPS/HTTP/2 endpoint (ADR-039, ADR-049, ADR-084).
 type ServerConfig struct {
 	Certificates   []tls.Certificate
@@ -278,6 +280,11 @@ func (s *Server) routeHTTP2(w http.ResponseWriter, r *http.Request) {
 		}
 		src := resolveHTTPSource(r, s.cfg.SourceAttribution, s.cfg.OriginMTLS, s.cfg.MandatoryTunnelPath, s.cfg.CloudflareOverwritesIP)
 		r = r.WithContext(withSourceInfo(r.Context(), src))
+		// ADR-144: the transport owns this parent of gRPC's RPC context.
+		// Canceling a child supplied only to the service cannot interrupt Recv.
+		rpcCtx, cancelRPC := context.WithCancel(r.Context())
+		defer cancelRPC()
+		r = r.WithContext(context.WithValue(rpcCtx, rpcCancelKey{}, context.CancelFunc(cancelRPC)))
 		s.grpcServer.ServeHTTP(w, r)
 
 	case path == "/healthz":

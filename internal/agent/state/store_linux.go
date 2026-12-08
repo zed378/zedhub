@@ -105,7 +105,7 @@ func (s *FileStore) Load(expected ExpectedBinding, enrolled bool) (rec *Record, 
 			rec, exists, resultErr = nil, false, errors.New("state storage: directory close failed")
 		}
 	}()
-	if err := syscall.Flock(dirFD, syscall.LOCK_EX); err != nil {
+	if err := lockStateDirectory(dirFD); err != nil {
 		return nil, false, errors.New("state storage: lock failed")
 	}
 	return s.loadAt(dirFD, expected, enrolled)
@@ -184,7 +184,7 @@ func (s *FileStore) Save(rec Record) (resultErr error) {
 			resultErr = errors.New("state storage: directory close failed")
 		}
 	}()
-	if err := syscall.Flock(dirFD, syscall.LOCK_EX); err != nil {
+	if err := lockStateDirectory(dirFD); err != nil {
 		return errors.New("state storage: lock failed")
 	}
 
@@ -264,7 +264,7 @@ func (s *FileStore) Invalidate() (resultErr error) {
 			resultErr = errors.New("state storage: directory close failed")
 		}
 	}()
-	if err := syscall.Flock(dirFD, syscall.LOCK_EX); err != nil {
+	if err := lockStateDirectory(dirFD); err != nil {
 		return errors.New("state storage: lock failed")
 	}
 

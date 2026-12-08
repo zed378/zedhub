@@ -393,6 +393,16 @@ func (s installerSlot) CheckLease(ctx context.Context) (bool, error) {
 	}
 	return ok, err
 }
+
+// ADR-145: expose the existing closed-gate barrier before the runtime waits
+// for its control worker; teardown still follows the join in Down.
+func (s installerSlot) CloseGateOnExpiry(ctx context.Context) error {
+	v := s.get()
+	if v == nil {
+		return nil
+	}
+	return v.installer.CloseGateOnExpiry(ctx)
+}
 func (s installerSlot) Down(ctx context.Context) error {
 	v := s.get()
 	if v == nil {

@@ -1,5 +1,28 @@
 # Phase 1 Overlay Lab Harness
 
+The PG-39 `abandon-pending.sh` scenario runs during S1 before member-c owns
+its ordinary overlay. It uses a temporary daemon and protected synthetic keys
+in that member's existing `zhlab-` namespace to check refused enrollment,
+replacement of the pending operation, fresh enrollment, refusal to abandon an
+enrolled identity, and teardown. Its state directory is removed with the
+runner's private fixtures; its daemon is tracked by the runner's cleanup trap.
+
+`overlay_abandon_pending_lifecycle=passed` covers those stable assertions.
+ADR-143 status evidence is separate: `overlay_abandon_pending_status=passed`
+requires the observer to actually see `state=abandoning` with the optional
+field true and the gate closed, then see `down`. A missed transient is reported
+as `pending`, never a pass, and causes `--strict-p1-13` to fail. The binary has
+no documented storage pause/ack seam; polling alone does not establish a
+deterministic live observation. Component tests use a preparer barrier for
+both successful and failed abandonment. These additions have not yet been
+executed on the Linux lab VM.
+
+Offline observer checks (also runnable on Windows):
+
+```text
+python -m unittest discover -s test/lab/overlay -p test_abandon_pending.py -v
+```
+
 **Status:** Partial P1-13 overlay harness — preflight, `zhlab-` topology, NAT
 setup, controller TLS 1.3 startup (`zedhub-controller serve`), `/healthz` and
 denied `/api/v1/*` surface probes, TLS 1.2 rejection probe, host-admin

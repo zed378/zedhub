@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -41,8 +42,14 @@ func LoadOrCreate(path string) (result *Identity, resultErr error) {
 			result, resultErr = nil, errors.New("key storage: directory close failed")
 		}
 	}()
-	if err := syscall.Flock(dirFD, syscall.LOCK_EX); err != nil {
-		return nil, errors.New("key storage: cannot serialize identity access")
+	if err := waitForKeyLock(func() (bool, error) {
+		err := syscall.Flock(dirFD, syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+			return false, nil
+		}
+		return err == nil, err
+	}, time.Now, time.Sleep); err != nil {
+		return nil, err
 	}
 
 	if !verifyDirectoryFD(dirFD) {

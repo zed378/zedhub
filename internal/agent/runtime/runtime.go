@@ -159,6 +159,9 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		r.mu.Unlock()
 	}()
 
+	// ADR-145: the second budget must not inherit the installer's expired
+	// first-budget context value when filter failure needs link isolation.
+	containmentBase := context.WithoutCancel(ctx)
 	ctx, beginShutdown, releaseContainment := install.WithContainmentBudget(ctx, r.cfg.ShutdownTimeout)
 	defer releaseContainment()
 	downAfterFailure := func() error {
@@ -250,10 +253,22 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 	}
 	shutdownCtx := beginShutdown()
 	cancel(control.ErrCauseShutdown)
-	// ADR-098: joining the writer and tearing down share one budget.
 	r.cancelProbes()
 
 	shutdownFailed := false
+	// ADR-145 supersedes ADR-098's shared total: close the gate before the
+	// control join, then give containment one fresh ShutdownTimeout. The total
+	// is bounded by twice ShutdownTimeout (10 s per budget, initial value),
+	// including gate closure in the first budget; there is no third wait.
+	if closer, ok := r.cfg.Installer.(interface{ CloseGateOnExpiry(context.Context) error }); ok {
+		if err := closer.CloseGateOnExpiry(shutdownCtx); err != nil {
+			shutdownFailed = true
+		}
+	} else if r.cfg.Installer.Status().GateOpen {
+		// Legacy closed-only adapters may omit the closure seam, but an open
+		// gate without containment support cannot report successful shutdown.
+		shutdownFailed = true
+	}
 	if !sessionExited {
 		select {
 		case sessionErr := <-sessionDone:
@@ -266,18 +281,9 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			shutdownFailed = true
 		}
 	}
-	if !sessionExited {
-		// A stuck writer must not leave the gate open (hard rule 3). Detach is
-		// best effort under a fresh containment bound after the join consumed the
-		// initial budget. This can spend up to two ShutdownTimeout periods
-		// (R50/U375: the ADR-098 shared-deadline discrepancy needs clarification).
-		// An expired context can prevent Down from closing the gate at all; retain
-		// containment here until the shared-budget contract covers stuck writers.
-		shutdownFailed = true
-		stuckCtx, stuckCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
-		_ = r.detachAndDown(stuckCtx)
-		stuckCancel()
-	} else if err := r.detachAndDown(shutdownCtx); err != nil {
+	containmentCtx, containmentCancel := context.WithTimeout(containmentBase, r.cfg.ShutdownTimeout)
+	defer containmentCancel()
+	if err := r.detachAndDown(containmentCtx); err != nil {
 		shutdownFailed = true
 	}
 	if shutdownFailed {

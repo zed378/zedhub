@@ -31,6 +31,7 @@ type UpPreparer interface {
 type RuntimeStatus struct {
 	Running             bool
 	Starting            bool
+	Abandoning          bool
 	Stopping            bool
 	ControllerConnected bool
 }
@@ -52,6 +53,7 @@ type managedRun struct {
 	started    chan struct{}
 	gateChecks chan chan bool
 	starting   bool
+	abandoning bool
 	stopping   bool
 	err        error
 }
@@ -81,7 +83,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 		select {
 		case <-old.done:
 		default:
-			busy := old.starting || old.stopping
+			busy := old.starting || old.abandoning || old.stopping
 			m.mu.Unlock()
 			if busy {
 				return ErrAlreadyRunning
@@ -222,6 +224,7 @@ func (m *Managed) finish(op *managedRun, err error) {
 	defer m.mu.Unlock()
 	op.err = err
 	op.starting, op.stopping = false, false
+	op.abandoning = false
 	close(op.done)
 }
 
@@ -285,7 +288,7 @@ func (m *Managed) Snapshot() RuntimeStatus {
 		return RuntimeStatus{}
 	default:
 	}
-	st := RuntimeStatus{Starting: op.starting, Stopping: op.stopping, Running: !op.starting && !op.stopping}
+	st := RuntimeStatus{Starting: op.starting, Abandoning: op.abandoning, Stopping: op.stopping, Running: !op.starting && !op.abandoning && !op.stopping}
 	if source, ok := m.runtime.cfg.Control.(interface{ Status() control.ClientStatus }); ok && st.Running {
 		st.ControllerConnected = source.Status().State == control.StateConnected
 	}

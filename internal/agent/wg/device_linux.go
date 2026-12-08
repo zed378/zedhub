@@ -311,35 +311,7 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 	cleanupTUN = false
 
 	m.uapiWG.Add(1)
-	go func() {
-		defer m.uapiWG.Done()
-		for {
-			c, aErr := uapiLn.Accept()
-			if aErr != nil {
-				return
-			}
-			m.uapiConnMu.Lock()
-			m.uapiConns[c] = struct{}{}
-			m.uapiConnMu.Unlock()
-			m.uapiWG.Add(1)
-			go func(uc net.Conn) {
-				defer m.uapiWG.Done()
-				defer func() {
-					_ = uc.Close()
-					m.uapiConnMu.Lock()
-					delete(m.uapiConns, uc)
-					m.uapiConnMu.Unlock()
-				}()
-				// P1-09 bounds the server side too: wgctrl userspace Close
-				// cannot interrupt a client read, so every accepted exchange
-				// must terminate, including during manager shutdown.
-				if err := uc.SetDeadline(time.Now().Add(netlinkIOTimeout)); err != nil {
-					return
-				}
-				wgDev.IpcHandle(uc)
-			}(c)
-		}
-	}()
+	go serveUAPI(uapiLn, wgDev.IpcHandle, netlinkIOTimeout, &m.uapiConnMu, m.uapiConns, &m.uapiWG)
 
 	if _, err := m.wgDeviceLocked(); err != nil {
 		m.stopUserspaceDeviceLocked()

@@ -366,6 +366,7 @@ type controlService struct {
 	netmapStreamer    NetmapStreamer
 	handshakeDeadline time.Duration
 	writeDeadline     time.Duration
+	joinTimeout       time.Duration
 	keepaliveInterval time.Duration
 	now               func() time.Time
 	nextStreamID      atomic.Uint64
@@ -376,7 +377,7 @@ type streamRecvResult struct {
 	err error
 }
 
-func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) (result error) {
 	releaseStream, err := s.registry.acquireStream()
 	if err != nil {
 		return status.Error(codes.ResourceExhausted, "controller stream capacity reached")
@@ -385,7 +386,25 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 
 	streamID := s.nextStreamID.Add(1)
 	streamCtx, cancelStream := context.WithCancel(stream.Context())
-	defer cancelStream()
+	rpcCancel, _ := stream.Context().Value(rpcCancelKey{}).(context.CancelFunc)
+	workers := &streamWorkers{changed: make(chan struct{}, 1)}
+	stream = &ownedRPCStream{BidiStreamingServer: stream, ctx: streamCtx, workers: workers}
+	defer func() {
+		// ADR-144: cancel the HTTP RPC parent, not only our child context, so
+		// gRPC Send and Recv can return before we join. Never join indefinitely.
+		cancelStream()
+		if rpcCancel != nil {
+			rpcCancel()
+		}
+		timeout := s.joinTimeout
+		if timeout <= 0 {
+			timeout = streamJoinTimeout
+		}
+		if pending := workers.join(timeout); pending != 0 {
+			s.admission.recordStreamJoinFailures(pending)
+			result = status.Error(codes.Internal, "control stream worker join failed")
+		}
+	}()
 
 	srcAddr, hasSource := sourceFromContext(streamCtx)
 	recvCh := startStreamReader(stream)
@@ -772,9 +791,9 @@ func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiS
 		return status.Error(codes.Internal, "invalid outbound control message")
 	}
 	errCh := make(chan error, 1)
-	go func() {
+	runStreamWorker(stream, func() {
 		errCh <- stream.Send(msg)
-	}()
+	})
 	timer := time.NewTimer(s.writeDeadline)
 	defer timer.Stop()
 	select {
@@ -819,7 +838,7 @@ func publicStreamError(err error) error {
 
 func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) <-chan streamRecvResult {
 	ch := make(chan streamRecvResult, 1)
-	go func() {
+	runStreamWorker(stream, func() {
 		defer close(ch)
 		for {
 			msg, err := stream.Recv()
@@ -833,6 +852,6 @@ func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, c
 				return
 			}
 		}
-	}()
+	})
 	return ch
 }

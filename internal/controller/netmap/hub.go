@@ -55,7 +55,7 @@ type HubConfig struct {
 // cutovers (ADR-030, ADR-051), and polls committed outbox events (ADR-070).
 type Hub struct {
 	repo         store.Repository
-	registry     *transport.StreamRegistry
+	registry     streamRevoker
 	now          func() time.Time
 	pollInterval time.Duration
 	newTicker    func(time.Duration) (<-chan time.Time, func())
@@ -76,9 +76,14 @@ type Hub struct {
 
 var _ transport.NetmapStreamer = (*Hub)(nil)
 
+type streamRevoker interface {
+	RevokeStream(string, uint64) bool
+}
+
 type subscriberState struct {
 	networkID store.ID
 	nodeID    store.ID
+	streamID  uint64
 	sender    *transport.SubscriberSender
 	cancel    context.CancelFunc
 
@@ -126,12 +131,14 @@ func NewHubContext(ctx context.Context, cfg HubConfig) (*Hub, error) {
 	epoch := cfg.HistoryEpoch<<32 | 1
 	h := &Hub{
 		repo:         cfg.Repo,
-		registry:     cfg.Registry,
 		now:          now,
 		pollInterval: pollInterval,
 		newTicker:    newTicker,
 		historyEpoch: epoch,
 		subs:         make(map[store.ID]*subscriberState),
+	}
+	if cfg.Registry != nil {
+		h.registry = cfg.Registry
 	}
 	if err := h.ensureInitialCommitPos(ctx); err != nil {
 		// AB-21: startup reads must not expose raw repository diagnostics either.
@@ -285,6 +292,7 @@ func (h *Hub) StreamNetmap(
 	sub := &subscriberState{
 		networkID: netID,
 		nodeID:    nodeID,
+		streamID:  session.StreamID,
 		sender:    sender,
 		cancel:    cancelSub,
 	}
@@ -544,10 +552,10 @@ func (h *Hub) revokeSubscriber(sub *subscriberState) {
 	}
 	h.subsMu.Lock()
 	defer h.subsMu.Unlock()
-	// ADR-067 / AB-13: registration cannot replace this subscriber between
-	// the currency check and cancellation of its transport stream.
+	// ADR-144 / AB-13: transport registration may advance before hub cleanup.
+	// Scope cancellation to this authenticated RPC, never its replacement.
 	if h.subs[sub.nodeID] == sub {
-		h.registry.RevokeNodeStream(sub.nodeID.String())
+		h.registry.RevokeStream(sub.nodeID.String(), sub.streamID)
 	}
 }
 

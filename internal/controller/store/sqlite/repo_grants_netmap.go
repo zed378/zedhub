@@ -485,13 +485,7 @@ func (s *Store) PruneOutbox(ctx context.Context, params store.PruneOutboxParams)
 	if params.ActiveFloorIsUnknown || (params.HasActiveSequencers && params.MinActiveCommitPos == nil) {
 		return 0, store.ErrPruneDeferred
 	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = store.DefaultPageLimit
-	}
-
-	var deleted int64
-	err := s.withWriteTx(ctx, "prune outbox", func(tx *sql.Tx) error {
+	return s.pruneInBatches(ctx, "prune outbox", params.Limit, func(tx *sql.Tx, limit int) (int64, error) {
 		var res sql.Result
 		var err error
 		if params.HasActiveSequencers {
@@ -520,20 +514,14 @@ func (s *Store) PruneOutbox(ctx context.Context, params store.PruneOutboxParams)
 			)
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
-		deleted, err = res.RowsAffected()
-		return err
+		return res.RowsAffected()
 	})
-	return deleted, err
 }
 
 func (s *Store) PruneExpiredRetryBindings(ctx context.Context, cutoffUnix int64, limit int) (int64, error) {
-	if limit <= 0 {
-		limit = store.DefaultPageLimit
-	}
-	var deleted int64
-	err := s.withWriteTx(ctx, "prune retry bindings", func(tx *sql.Tx) error {
+	return s.pruneInBatches(ctx, "prune retry bindings", limit, func(tx *sql.Tx, limit int) (int64, error) {
 		res, err := tx.ExecContext(
 			ctx,
 			`DELETE FROM enrollment_retry_bindings
@@ -546,24 +534,17 @@ func (s *Store) PruneExpiredRetryBindings(ctx context.Context, cutoffUnix int64,
 			cutoffUnix, limit,
 		)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		deleted, err = res.RowsAffected()
-		return err
+		return res.RowsAffected()
 	})
-	return deleted, err
 }
 
 func (s *Store) PruneAuditEvents(ctx context.Context, params store.PruneAuditParams) (int64, error) {
 	if err := params.Audit.Validate(); err != nil {
 		return 0, err
 	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = store.DefaultPageLimit
-	}
-	var deleted int64
-	err := s.withWriteTx(ctx, "prune audit events", func(tx *sql.Tx) error {
+	return s.pruneInBatches(ctx, "prune audit events", params.Limit, func(tx *sql.Tx, limit int) (int64, error) {
 		res, err := tx.ExecContext(
 			ctx,
 			`DELETE FROM audit_events
@@ -576,15 +557,43 @@ func (s *Store) PruneAuditEvents(ctx context.Context, params store.PruneAuditPar
 			params.CutoffUnix, limit,
 		)
 		if err != nil {
-			return err
+			return 0, err
 		}
-		deleted, err = res.RowsAffected()
+		deleted, err := res.RowsAffected()
 		if err != nil {
-			return err
+			return 0, err
 		}
-		return s.insertAuditEvent(ctx, tx, nil, params.Audit)
+		return deleted, s.insertAuditEvent(ctx, tx, nil, params.Audit)
 	})
-	return deleted, err
+}
+
+// ADR-141: 1000 rows is an initial value limiting each maintenance transaction's
+// write-lock hold. The caller's total limit still bounds this repository call.
+const maintenanceBatchLimit = 1000
+
+func (s *Store) pruneInBatches(ctx context.Context, op string, limit int, prune func(*sql.Tx, int) (int64, error)) (int64, error) {
+	if limit <= 0 {
+		limit = store.DefaultPageLimit
+	}
+	var total int64
+	for total < int64(limit) {
+		batch := min(maintenanceBatchLimit, limit-int(total))
+		var deleted int64
+		err := s.withWriteTx(ctx, op, func(tx *sql.Tx) error {
+			var err error
+			deleted, err = prune(tx, batch)
+			return err
+		})
+		if err != nil {
+			// AB-21: attempted deletions from a rolled-back batch are not results.
+			return total, err
+		}
+		total += deleted
+		if deleted < int64(batch) {
+			break
+		}
+	}
+	return total, nil
 }
 
 func (s *Store) ListAuditEvents(ctx context.Context, networkID *store.ID, req store.PageRequest) (*store.Page[store.AuditEvent], error) {

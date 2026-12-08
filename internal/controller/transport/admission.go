@@ -96,6 +96,7 @@ type AdmissionSnapshot struct {
 	StreamCapRejected         uint64
 	QueueOverflowClosed       uint64
 	WriteDeadlineClosed       uint64
+	StreamJoinFailures        uint64
 
 	ActiveTLSHandshakes int
 	PeakTLSHandshakes   int
@@ -113,22 +114,23 @@ type AdmissionController struct {
 	mu  sync.Mutex
 	now func() time.Time
 
-	activeTLS       int
-	peakTLS         int
-	sourceTLSActive map[netip.Addr]int
-	globalTLSRate   *tokenBucket
-	sourceTLSRates  map[netip.Addr]*tokenBucket
-	tlsAccepted     uint64
-	tlsConcReject   uint64
-	tlsRateReject   uint64
-	srcAvailCount   uint64
-	srcUnavailCount uint64
-	deadlineExpired uint64
-	streamCapReject uint64
-	queueOverflow   uint64
-	writeTimeout    uint64
-	activeStreams   int
-	peakStreams     int
+	activeTLS          int
+	peakTLS            int
+	sourceTLSActive    map[netip.Addr]int
+	globalTLSRate      *tokenBucket
+	sourceTLSRates     map[netip.Addr]*tokenBucket
+	tlsAccepted        uint64
+	tlsConcReject      uint64
+	tlsRateReject      uint64
+	srcAvailCount      uint64
+	srcUnavailCount    uint64
+	deadlineExpired    uint64
+	streamCapReject    uint64
+	queueOverflow      uint64
+	writeTimeout       uint64
+	streamJoinFailures uint64
+	activeStreams      int
+	peakStreams        int
 
 	activeHello      int
 	peakHello        int
@@ -363,6 +365,12 @@ func (a *AdmissionController) recordWriteTimeout() {
 	a.mu.Unlock()
 }
 
+func (a *AdmissionController) recordStreamJoinFailures(count int) {
+	a.mu.Lock()
+	a.streamJoinFailures += uint64(count)
+	a.mu.Unlock()
+}
+
 func (a *AdmissionController) updateStreamGauge(active int) {
 	a.mu.Lock()
 	a.activeStreams = active
@@ -393,6 +401,7 @@ func (a *AdmissionController) Snapshot() AdmissionSnapshot {
 		StreamCapRejected:         a.streamCapReject,
 		QueueOverflowClosed:       a.queueOverflow,
 		WriteDeadlineClosed:       a.writeTimeout,
+		StreamJoinFailures:        a.streamJoinFailures,
 		ActiveTLSHandshakes:       a.activeTLS,
 		PeakTLSHandshakes:         a.peakTLS,
 		ActiveHelloHandlers:       a.activeHello,

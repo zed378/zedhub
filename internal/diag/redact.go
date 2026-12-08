@@ -2,16 +2,20 @@
 package diag
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"time"
 )
 
 const (
 	// Redacted replaces a value that must not be exposed in diagnostic output.
 	Redacted           = "[REDACTED]"
 	maxDiagnosticBytes = 1 << 20
+	// ADR-141: five seconds is the initial value for legacy scanner callers.
+	diagnosticScanTimeout = 5 * time.Second
 )
 
 var (
@@ -45,8 +49,50 @@ func Redact(diagnostic string) string {
 // credential or the deliberate synthetic sentinel used by the AB-21 harness.
 // Its error reports only a count, never a matched value.
 func ScanForSecretPatterns(output io.Reader) error {
-	data, err := io.ReadAll(io.LimitReader(output, maxDiagnosticBytes+1))
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), diagnosticScanTimeout)
+	defer cancel()
+	return ScanForSecretPatternsContext(ctx, output)
+}
+
+// ScanForSecretPatternsContext applies the AB-21 scan with ADR-141 cancellation.
+// Cancellation and read failures return a fixed error without reader diagnostics.
+// The caller owns output and must arrange for an in-flight Read to unblock:
+// io.Reader has no cancellation method. The scan worker stops once that Read
+// returns, clears its byte buffer, and never waits for the cancelled caller.
+func ScanForSecretPatternsContext(ctx context.Context, output io.Reader) error {
+	if ctx.Err() != nil {
+		return errors.New("read diagnostic output")
+	}
+	result := make(chan error, 1)
+	go func() { result <- scanForSecretPatterns(ctx, output) }()
+	select {
+	case <-ctx.Done():
+		return errors.New("read diagnostic output")
+	case err := <-result:
+		if ctx.Err() != nil {
+			return errors.New("read diagnostic output")
+		}
+		return err
+	}
+}
+
+// ADR-141: check before every read so cancellation never starts a later read.
+type diagnosticContextReader struct {
+	ctx    context.Context
+	output io.Reader
+}
+
+func (r diagnosticContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.output.Read(p)
+}
+
+func scanForSecretPatterns(ctx context.Context, output io.Reader) error {
+	data, err := io.ReadAll(io.LimitReader(diagnosticContextReader{ctx, output}, maxDiagnosticBytes+1))
+	defer clear(data)
+	if err != nil || ctx.Err() != nil {
 		return errors.New("read diagnostic output")
 	}
 	if len(data) > maxDiagnosticBytes {

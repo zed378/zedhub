@@ -56,6 +56,19 @@ type supervisorStartup struct {
 	err    error // Published by closing done (AB-05).
 }
 
+// Snapshot forwards supervision facts for the optional ADR-143 socket status
+// field without authorizing packets or bypassing mutation admission.
+func (s *Supervisor) Snapshot() agentruntime.RuntimeStatus {
+	if s != nil {
+		if source, ok := s.cfg.Runtime.(interface {
+			Snapshot() agentruntime.RuntimeStatus
+		}); ok {
+			return source.Snapshot()
+		}
+	}
+	return agentruntime.RuntimeStatus{}
+}
+
 func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 	if cfg.Runtime == nil || cfg.Socket == nil || cfg.ShutdownTimeout < 0 || cfg.StartupTimeout < 0 {
 		return nil, ErrSupervisorConfig

@@ -382,8 +382,10 @@ func TestServerFailClosedWithoutSeamsAndDispatchIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = stream.Recv()
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("challenge without handler err = %v, want FailedPrecondition", err)
+	// ADR-144: canceling the RPC parent to join a blocked Recv terminates
+	// the HTTP transport before the handler's refusal trailer can be written.
+	if status.Code(err) != codes.Canceled {
+		t.Fatalf("challenge without handler err = %v, want Canceled", err)
 	}
 }
 

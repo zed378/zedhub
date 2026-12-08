@@ -70,6 +70,7 @@ func New(deps Dependencies) (*Handler, error) {
 
 type Status struct {
 	State               string       `json:"state"`
+	Abandoning          bool         `json:"abandoning,omitempty"`
 	ControllerConnected bool         `json:"controllerConnected"`
 	NodeID              string       `json:"nodeID"`
 	NetworkID           string       `json:"networkID"`
@@ -159,6 +160,13 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		status, err := h.deps.Status.Status(ctx)
 		if err != nil || ctx.Err() != nil {
 			return operationFailure(ctx, err), nil
+		}
+		// ADR-143: project the process-owned operation even when no enrolled
+		// adapter exists yet; no stale overlay authority accompanies it.
+		if source, ok := h.deps.Runtime.(interface {
+			Snapshot() agentruntime.RuntimeStatus
+		}); ok && source.Snapshot().Abandoning {
+			status = Status{State: "abandoning", Abandoning: true, Addresses: []string{}, Peers: []StatusPeer{}}
 		}
 		return success(status)
 	case "ping":

@@ -29,8 +29,11 @@ type UpPreparer interface {
 // ADR-099 state with the installer and authenticated peer views; Running alone
 // never means that the gate is open (ADR-057, AB-13).
 type RuntimeStatus struct {
-	Running             bool
-	Starting            bool
+	Running  bool
+	Starting bool
+	// Abandoning is true only while pending enrollment state is being removed
+	// (ADR-143). It is intentionally separate from Starting.
+	Abandoning          bool
 	Stopping            bool
 	ControllerConnected bool
 }
@@ -52,6 +55,7 @@ type managedRun struct {
 	started    chan struct{}
 	gateChecks chan chan bool
 	starting   bool
+	abandoning bool
 	stopping   bool
 	err        error
 }
@@ -81,7 +85,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 		select {
 		case <-old.done:
 		default:
-			busy := old.starting || old.stopping
+			busy := old.starting || old.abandoning || old.stopping
 			m.mu.Unlock()
 			if busy {
 				return ErrAlreadyRunning
@@ -285,7 +289,7 @@ func (m *Managed) Snapshot() RuntimeStatus {
 		return RuntimeStatus{}
 	default:
 	}
-	st := RuntimeStatus{Starting: op.starting, Stopping: op.stopping, Running: !op.starting && !op.stopping}
+	st := RuntimeStatus{Starting: op.starting, Abandoning: op.abandoning, Stopping: op.stopping, Running: !op.starting && !op.abandoning && !op.stopping}
 	if source, ok := m.runtime.cfg.Control.(interface{ Status() control.ClientStatus }); ok && st.Running {
 		st.ControllerConnected = source.Status().State == control.StateConnected
 	}

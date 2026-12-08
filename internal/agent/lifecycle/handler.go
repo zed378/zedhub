@@ -70,6 +70,7 @@ func New(deps Dependencies) (*Handler, error) {
 
 type Status struct {
 	State               string       `json:"state"`
+	Abandoning          bool         `json:"abandoning,omitempty"`
 	ControllerConnected bool         `json:"controllerConnected"`
 	NodeID              string       `json:"nodeID"`
 	NetworkID           string       `json:"networkID"`

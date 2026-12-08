@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/diag"
@@ -1276,7 +1277,9 @@ func testSecretFreeErrorsAndDiagnostics(t *testing.T, factory Factory) {
 	if strings.Contains(enrollErr.Error(), canary) || bytes.Contains([]byte(enrollErr.Error()), []byte(canary)) {
 		t.Fatal("returned error leaked synthetic canary")
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(enrollErr.Error())); err != nil {
+	scanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := diag.ScanForSecretPatterns(scanCtx, strings.NewReader(enrollErr.Error())); err != nil {
 		t.Fatalf("diagnostic scanner flagged returned error: %v", err)
 	}
 

@@ -1056,7 +1056,7 @@ func TestAB21_Agent_ControlClientDiagnosticsRedactAllSecrets(t *testing.T) {
 			t.Fatalf("diagnostic output leaked forbidden value %q", forbidden)
 		}
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(combined)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(combined)); err != nil {
 		t.Fatalf("secret scanner flagged control client diagnostics: %v", err)
 	}
 }

@@ -318,9 +318,10 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 			if aErr != nil {
 				return
 			}
-			m.uapiConnMu.Lock()
-			m.uapiConns[c] = struct{}{}
-			m.uapiConnMu.Unlock()
+			// ADR-141: refuse beyond the cap without blocking the accept loop.
+			if !m.admitUAPI(c) {
+				continue
+			}
 			m.uapiWG.Add(1)
 			go func(uc net.Conn) {
 				defer m.uapiWG.Done()
@@ -346,6 +347,21 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 		return fmt.Errorf("verify userspace wgctrl access for %s: %w", m.ifname, err)
 	}
 	return nil
+}
+
+// ADR-141 initial value; change only by a later ADR after measurement.
+const maxUAPIConnections = 8
+
+// admitUAPI registers c, or closes it when maxUAPIConnections are already open.
+func (m *Manager) admitUAPI(c net.Conn) bool {
+	m.uapiConnMu.Lock()
+	defer m.uapiConnMu.Unlock()
+	if len(m.uapiConns) >= maxUAPIConnections {
+		_ = c.Close()
+		return false
+	}
+	m.uapiConns[c] = struct{}{}
+	return true
 }
 
 func (m *Manager) stopUserspaceDeviceLocked() {

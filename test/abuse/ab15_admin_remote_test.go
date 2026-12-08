@@ -77,7 +77,7 @@ func TestAB15_RemoteManagementAPI_DeniedInP1(t *testing.T) {
 			if err := json.Unmarshal(rBody.Bytes(), &pd); err != nil {
 				t.Fatalf("%s %s invalid ProblemDetails: %v", method, route, err)
 			}
-			if scanErr := diag.ScanForSecretPatterns(bytes.NewReader(rBody.Bytes())); scanErr != nil {
+			if scanErr := diag.ScanForSecretPatterns(context.Background(), bytes.NewReader(rBody.Bytes())); scanErr != nil {
 				t.Fatalf("%s %s leaked secret pattern: %v", method, route, scanErr)
 			}
 		}
@@ -251,7 +251,7 @@ func TestAB21_AdminAndAPIDenial_NoSecretsOrInternalsInOutput(t *testing.T) {
 			t.Fatalf("CLI output leaked forbidden substring %q in:\n%s", forbidden, outStr)
 		}
 	}
-	if scanErr := diag.ScanForSecretPatterns(strings.NewReader(outStr)); scanErr != nil {
+	if scanErr := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(outStr)); scanErr != nil {
 		t.Fatalf("CLI output failed diag secret scan: %v", scanErr)
 	}
 

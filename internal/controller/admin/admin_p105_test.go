@@ -260,7 +260,7 @@ func TestAdminCLI_PreAuthKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ev := range audits.Items {
-		if strings.Contains(ev.MetadataJSON, "zhpa_") || diag.ScanForSecretPatterns(strings.NewReader(ev.MetadataJSON)) != nil {
+		if strings.Contains(ev.MetadataJSON, "zhpa_") || diag.ScanForSecretPatterns(context.Background(), strings.NewReader(ev.MetadataJSON)) != nil {
 			t.Fatalf("audit event leaked secret pattern: %s", ev.MetadataJSON)
 		}
 	}

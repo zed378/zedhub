@@ -131,7 +131,7 @@ func TestAuthenticators_RedactionAndControllerIDCheck(t *testing.T) {
 		if strings.Contains(out, wire) || strings.Contains(out, "zhpa_") {
 			t.Fatalf("pre-auth secret leaked in formatted output: %s", out)
 		}
-		if err := diag.ScanForSecretPatterns(strings.NewReader(out)); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(out)); err != nil {
 			t.Fatalf("secret scanner flagged authenticator output: %v", err)
 		}
 	}

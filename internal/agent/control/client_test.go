@@ -139,7 +139,7 @@ func TestProxyCredentialsRedaction(t *testing.T) {
 		if strings.Contains(out, secret) || strings.Contains(out, "agent-proxy") {
 			t.Fatalf("secret leaked in formatted output: %s", out)
 		}
-		if err := diag.ScanForSecretPatterns(strings.NewReader(out)); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(out)); err != nil {
 			t.Fatalf("secret scanner failed on proxy output: %v", err)
 		}
 	}
@@ -283,7 +283,7 @@ func TestClientFormattingRedactsSecrets(t *testing.T) {
 				t.Fatalf("client formatting leaked secret material: %s", out)
 			}
 		}
-		if err := diag.ScanForSecretPatterns(strings.NewReader(out)); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(out)); err != nil {
 			t.Fatalf("secret scanner flagged client output: %v", err)
 		}
 	}
@@ -422,7 +422,7 @@ func TestClient_StripsMetadataAndSanitizesServerResponses(t *testing.T) {
 			t.Fatalf("sanitized error leaked %q: %v", forbidden, runErr)
 		}
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(runErr.Error())); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(runErr.Error())); err != nil {
 		t.Fatalf("secret scanner flagged error: %v", err)
 	}
 	if cli.Endpoint().Authority() != origAuthority {

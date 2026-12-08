@@ -88,7 +88,7 @@ func TestAgentExitCodes(t *testing.T) {
 		if got := r.Run(context.Background(), []string{"status"}); got != tc.code {
 			t.Errorf("%T: got %d want %d", tc.err, got, tc.code)
 		}
-		if err := diag.ScanForSecretPatterns(&errout); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), &errout); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestAgentOutputRedactionAndLifecycle(t *testing.T) {
 		if got := r.Run(context.Background(), args); got != 5 {
 			t.Fatalf("disabled=%d", got)
 		}
-		if err := diag.ScanForSecretPatterns(&out); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), &out); err != nil {
 			t.Fatal(err)
 		}
 	}

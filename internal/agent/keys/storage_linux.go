@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/zed378/zedhub/internal/agent/filelock"
 	"golang.org/x/sys/unix"
 )
 
@@ -41,7 +42,7 @@ func LoadOrCreate(path string) (result *Identity, resultErr error) {
 			result, resultErr = nil, errors.New("key storage: directory close failed")
 		}
 	}()
-	if err := syscall.Flock(dirFD, syscall.LOCK_EX); err != nil {
+	if err := filelock.Acquire(dirFD); err != nil {
 		return nil, errors.New("key storage: cannot serialize identity access")
 	}
 

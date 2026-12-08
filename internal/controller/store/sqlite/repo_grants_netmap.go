@@ -490,6 +490,12 @@ func (s *Store) PruneOutbox(ctx context.Context, params store.PruneOutboxParams)
 		limit = store.DefaultPageLimit
 	}
 
+	return pruneInBatches(ctx, limit, func(limit int) (int64, error) {
+		return s.pruneOutboxBatch(ctx, params, limit)
+	})
+}
+
+func (s *Store) pruneOutboxBatch(ctx context.Context, params store.PruneOutboxParams, limit int) (int64, error) {
 	var deleted int64
 	err := s.withWriteTx(ctx, "prune outbox", func(tx *sql.Tx) error {
 		var res sql.Result
@@ -528,10 +534,42 @@ func (s *Store) PruneOutbox(ctx context.Context, params store.PruneOutboxParams)
 	return deleted, err
 }
 
+// ADR-141 initial value; change only by a later ADR after measurement.
+const pruneBatchLimit = 1000
+
+// pruneInBatches deletes up to total rows in separate short transactions of at
+// most pruneBatchLimit rows each (ADR-061, ADR-141). It stops when a batch
+// comes back short, the total is reached, or ctx ends.
+func pruneInBatches(ctx context.Context, total int, batch func(limit int) (int64, error)) (int64, error) {
+	var deleted int64
+	for remaining := total; remaining > 0; {
+		if err := ctx.Err(); err != nil {
+			return deleted, err
+		}
+		n := min(remaining, pruneBatchLimit)
+		got, err := batch(n)
+		deleted += got
+		if err != nil {
+			return deleted, err
+		}
+		if got < int64(n) {
+			break
+		}
+		remaining -= n
+	}
+	return deleted, nil
+}
+
 func (s *Store) PruneExpiredRetryBindings(ctx context.Context, cutoffUnix int64, limit int) (int64, error) {
 	if limit <= 0 {
 		limit = store.DefaultPageLimit
 	}
+	return pruneInBatches(ctx, limit, func(limit int) (int64, error) {
+		return s.pruneRetryBindingsBatch(ctx, cutoffUnix, limit)
+	})
+}
+
+func (s *Store) pruneRetryBindingsBatch(ctx context.Context, cutoffUnix int64, limit int) (int64, error) {
 	var deleted int64
 	err := s.withWriteTx(ctx, "prune retry bindings", func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(
@@ -562,6 +600,14 @@ func (s *Store) PruneAuditEvents(ctx context.Context, params store.PruneAuditPar
 	if limit <= 0 {
 		limit = store.DefaultPageLimit
 	}
+	return pruneInBatches(ctx, limit, func(limit int) (int64, error) {
+		return s.pruneAuditEventsBatch(ctx, params, limit)
+	})
+}
+
+// pruneAuditEventsBatch records the audit.prune event in the same transaction
+// as each batch (hard rule 8).
+func (s *Store) pruneAuditEventsBatch(ctx context.Context, params store.PruneAuditParams, limit int) (int64, error) {
 	var deleted int64
 	err := s.withWriteTx(ctx, "prune audit events", func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(

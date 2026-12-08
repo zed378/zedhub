@@ -13,6 +13,7 @@ type observedProxyReader struct {
 	read      []byte
 	reads     [][]byte
 	chunkSize int
+	zeroReads int
 }
 
 type observedProxyWriter struct {
@@ -55,6 +56,10 @@ func TestAB21_ProxyWriteClearsRequest(t *testing.T) {
 }
 
 func (r *observedProxyReader) Read(p []byte) (int, error) {
+	if r.zeroReads > 0 {
+		r.zeroReads--
+		return 0, nil
+	}
 	if r.chunkSize > 0 && len(p) > r.chunkSize {
 		p = p[:r.chunkSize]
 	}
@@ -71,21 +76,27 @@ func (r *observedProxyReader) Read(p []byte) (int, error) {
 // ADR-081/AB-21: failed reads must erase even bytes discarded before parsing.
 func TestAB21_ProxyReadClearsRejectedBuffer(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		size int
-		err  error
-		want bool
+		name      string
+		size      int
+		err       error
+		want      bool
+		zeroReads int
 	}{
 		{name: "limit", size: 16, err: io.EOF, want: true},
 		{name: "limit_plus_one", size: 17, err: io.EOF},
+		{name: "empty", err: io.EOF, want: true},
+		{name: "zero_progress", err: io.EOF, zeroReads: 1},
+		{name: "empty_unexpected_eof", err: io.ErrUnexpectedEOF},
+		{name: "partial_unexpected_eof", size: 8, err: io.ErrUnexpectedEOF},
+		{name: "limit_unexpected_eof", size: 16, err: io.ErrUnexpectedEOF},
 		{name: "partial_error", size: 8, err: errors.New("synthetic read failure")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &observedProxyReader{data: bytes.Repeat([]byte{'x'}, tc.size), err: tc.err}
+			r := &observedProxyReader{data: bytes.Repeat([]byte{'x'}, tc.size), err: tc.err, zeroReads: tc.zeroReads}
 			data, err := readProxyFile(r, 16)
 			if tc.want {
-				if err != nil || !bytes.Equal(data, bytes.Repeat([]byte{'x'}, 16)) {
-					t.Fatalf("limit-sized read rejected: length=%d err=%v", len(data), err)
+				if err != nil || !bytes.Equal(data, bytes.Repeat([]byte{'x'}, tc.size)) {
+					t.Fatalf("bounded read rejected: length=%d err=%v", len(data), err)
 				}
 				clear(data)
 				return

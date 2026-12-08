@@ -268,9 +268,11 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 	}
 	if !sessionExited {
 		// A stuck writer must not leave the gate open (hard rule 3). Detach is
-		// best effort under a fresh bound (the join consumed the shared budget),
-		// then the installer tears down; the installer refuses applies after Down,
-		// so a late writer cannot reopen.
+		// best effort under a fresh containment bound after the join consumed the
+		// initial budget. This can spend up to two ShutdownTimeout periods
+		// (R50/U375: the ADR-098 shared-deadline discrepancy needs clarification).
+		// An expired context can prevent Down from closing the gate at all; retain
+		// containment here until the shared-budget contract covers stuck writers.
 		shutdownFailed = true
 		stuckCtx, stuckCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
 		_ = r.detachAndDown(stuckCtx)

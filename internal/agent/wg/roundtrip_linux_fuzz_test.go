@@ -4,6 +4,7 @@ package wg
 
 import (
 	"bytes"
+	"encoding/binary"
 	"net"
 	"slices"
 	"testing"
@@ -33,6 +34,82 @@ func FuzzNetlinkAttributeRoundTrip(f *testing.F) {
 			t.Fatal("attribute canonicalization is not idempotent")
 		}
 	})
+}
+
+// ADR-120 / AB-04: raw bytes reach the parser unchanged, including malformed
+// lengths and inputs above the independent 64 KiB attribute limit.
+func FuzzRawNetlinkAttributes(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{0})
+	f.Add([]byte{0, 0, 0, 0})
+	f.Add(appendAttr(nil, unix.NLA_F_NESTED|1, []byte{0xff, 0, 1}))
+	f.Add(append(appendAttr(nil, 1, nil), 0xff))
+	maximum := appendAttr(nil, 1, bytes.Repeat([]byte{0xff}, 65531))
+	f.Add(maximum)
+	f.Add(append(bytes.Clone(maximum), 0))
+	f.Add(bytes.Repeat([]byte{0xff}, (64<<10)+4))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		attrs, err := parseAttrs(raw)
+		if len(raw) > 64<<10 && err == nil {
+			t.Fatal("oversized attributes accepted")
+		}
+		if err != nil {
+			if attrs != nil {
+				t.Fatal("rejected input returned partial attributes")
+			}
+			return
+		}
+		var canonical []byte
+		for _, attr := range attrs {
+			canonical = appendAttr(canonical, attr.typ, attr.val)
+		}
+		if len(canonical) != len(raw) {
+			t.Fatal("accepted input did not consume all attribute bytes")
+		}
+		again, err := parseAttrs(canonical)
+		if err != nil || len(again) != len(attrs) {
+			t.Fatal("accepted attributes did not round trip")
+		}
+		for i := range attrs {
+			if attrs[i].typ != again[i].typ || !bytes.Equal(attrs[i].val, again[i].val) {
+				t.Fatal("raw attribute round trip changed type or value")
+			}
+		}
+	})
+}
+
+// ADR-120 / AB-04: malformed suffixes reject the whole attribute list, and
+// the attribute budget remains independent of the larger whole-dump budget.
+func TestAB04_RawNetlinkAttributeBoundaries(t *testing.T) {
+	maximum := appendAttr(nil, 1, make([]byte, 65531))
+	shortLength := appendAttr(nil, 1, nil)
+	binary.NativeEndian.PutUint16(shortLength[:2], 3)
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		want int
+		bad  bool
+	}{
+		{name: "nil"},
+		{name: "empty", raw: []byte{}},
+		{name: "short-header", raw: []byte{0, 0, 0}, bad: true},
+		{name: "zero-length", raw: make([]byte, 4), bad: true},
+		{name: "below-header-length", raw: shortLength, bad: true},
+		{name: "value-overrun", raw: appendAttr(nil, 1, []byte{1})[:4], bad: true},
+		{name: "missing-padding", raw: appendAttr(nil, 1, []byte{1})[:5], bad: true},
+		{name: "bad-suffix", raw: append(appendAttr(nil, 1, nil), 0), bad: true},
+		{name: "duplicate-type", raw: append(appendAttr(nil, 1, nil), appendAttr(nil, 1, nil)...), want: 2},
+		{name: "exact-limit", raw: maximum, want: 1},
+		{name: "one-over-limit", raw: append(bytes.Clone(maximum), 0), bad: true},
+		{name: "valid-frames-over-limit", raw: append(bytes.Clone(maximum), appendAttr(nil, 2, nil)...), bad: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attrs, err := parseAttrs(tc.raw)
+			if (err != nil) != tc.bad || len(attrs) != tc.want || tc.bad && attrs != nil {
+				t.Fatalf("attributes=%d error=%v; want count=%d rejected=%t", len(attrs), err, tc.want, tc.bad)
+			}
+		})
+	}
 }
 
 // ADR-120 / AB-04: header encoding must preserve fields and leave attribute

@@ -251,6 +251,11 @@ func DecodePingRequest(data []byte) (PingRequest, error) {
 }
 
 func decodePayload(data []byte, dst any) error {
+	// P1-11 section 09 requires object payloads. encoding/json accepts null
+	// into a struct without error, which would dispatch an empty command (AB-04).
+	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
+		return ErrInvalidRequest
+	}
 	if err := rejectDuplicateJSONFields(data); err != nil {
 		return ErrInvalidRequest
 	}

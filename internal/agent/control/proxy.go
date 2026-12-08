@@ -424,8 +424,25 @@ func readProxyFile(r io.Reader, maxBytes int64) ([]byte, error) {
 	// AB-21: one bounded allocation avoids discarded secret-bearing buffers
 	// when fragmented reads cross io.ReadAll's growth boundary.
 	data := make([]byte, maxBytes+1)
-	n, err := io.ReadFull(r, data)
-	if (err != io.EOF && err != io.ErrUnexpectedEOF) || int64(n) > maxBytes {
+	n := 0
+	var err error
+	for n < len(data) {
+		var read int
+		read, err = r.Read(data[n:])
+		n += read
+		if err == io.EOF {
+			err = nil
+			break
+		}
+		if err != nil {
+			break
+		}
+		if read == 0 {
+			err = io.ErrNoProgress
+			break
+		}
+	}
+	if err != nil || int64(n) > maxBytes {
 		// AB-21: partial or growing credential files must not leave discarded bytes.
 		clear(data)
 		return nil, errors.New("read proxy file")

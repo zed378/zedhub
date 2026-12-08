@@ -258,11 +258,15 @@ func FuzzNetmapReceiverInput(f *testing.F) {
 	}
 	f.Add(seed)
 	f.Add([]byte{0x5a, 0x00})
+	f.Add(make([]byte, controlproto.MaxControlMessageBytes+1))
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		if len(raw) > controlproto.MaxControlMessageBytes {
-			t.Skip()
-		}
 		env, err := controlproto.DecodeNetmapEnvelope(raw)
+		if len(raw) > controlproto.MaxControlMessageBytes {
+			if !errors.Is(err, controlproto.ErrMessageTooLarge) || env != nil {
+				t.Fatal("oversized input was not refused before decoding")
+			}
+			return
+		}
 		if err != nil {
 			return
 		}

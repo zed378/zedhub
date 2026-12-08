@@ -417,6 +417,9 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 	}
 	switch p := env.Payload.(type) {
 	case *controlv1.NetmapEnvelope_Snapshot:
+		if p == nil {
+			return fmt.Errorf("%w: nil snapshot payload", ErrMalformedMessage)
+		}
 		if env.BaseSeq != 0 {
 			return fmt.Errorf("%w: snapshot base_seq must be 0", ErrInvalidField)
 		}
@@ -425,6 +428,9 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 		}
 		return validateNetmapSnapshot(p.Snapshot, env.NetworkId, env.RecipientNodeId)
 	case *controlv1.NetmapEnvelope_Delta:
+		if p == nil {
+			return fmt.Errorf("%w: nil delta payload", ErrMalformedMessage)
+		}
 		if size > MaxSerializedDeltaBytes {
 			return ErrDeltaTooLarge
 		}

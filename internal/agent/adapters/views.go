@@ -64,7 +64,7 @@ func (v *Views) Publish(view InstalledView) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.detachLocked()
-	if v.parent.Err() != nil || !validView(view) {
+	if v.parent == nil || v.parent.Err() != nil || !validView(view) {
 		return ErrInvalidView
 	}
 	v.view = cloneView(view)

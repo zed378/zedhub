@@ -167,6 +167,42 @@ func TestObservationRefusesRegression(t *testing.T) {
 	}
 }
 
+// AB-04/P1-14: isolate revision ordering from epoch and sequence rejection.
+func TestObservationPolicyRevisionBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		initial, next uint64
+		refuse        bool
+	}{
+		{"zero_equal", 0, 0, false},
+		{"zero_increase", 0, 1, false},
+		{"one_regresses", 1, 0, true},
+		{"maximum_equal", ^uint64(0), ^uint64(0), false},
+		{"maximum_regresses", ^uint64(0), ^uint64(0) - 1, true},
+		{"maximum_wrap", ^uint64(0), 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := observation{network: "network", node: "node"}
+			e := &controlv1.NetmapEnvelope{NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1, PolicyRevision: tc.initial,
+				Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}}}
+			if err := o.HandleNetmap(context.Background(), e); err != nil {
+				t.Fatal("initial observation refused")
+			}
+			before := o
+			e.Seq = 2
+			e.PolicyRevision = tc.next
+			e.Payload = &controlv1.NetmapEnvelope_Delta{Delta: &controlv1.NetmapDelta{}}
+			err := o.HandleNetmap(context.Background(), e)
+			if (err != nil) != tc.refuse {
+				t.Fatalf("revision refusal = %v, want %v", err != nil, tc.refuse)
+			}
+			if tc.refuse && (o.epoch != before.epoch || o.seq != before.seq || o.revision != before.revision || o.count != before.count || o.first != before.first) {
+				t.Fatal("refused revision changed observation")
+			}
+		})
+	}
+}
+
 // P1-14: the signal file tells snapshot from update receipt and is bounded.
 func TestObservationSignalsSnapshotThenUpdates(t *testing.T) {
 	var sink strings.Builder

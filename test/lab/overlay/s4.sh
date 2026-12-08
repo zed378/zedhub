@@ -44,7 +44,7 @@ s4_wait_for_counter_inc() {
     cur_val=$(s4_json_uint "$cur_json" "$field")
     cur_acc=$(s4_json_uint "$cur_json" "$accept_field")
     if (( cur_acc > before_accept )); then
-      lab_die "$label: $accept_field unexpectedly increased ($before_accept -> $cur_acc)"
+      lab_die "S4: accept counter unexpectedly increased during drop check"
     fi
     if (( cur_val > before_val )); then
       return 0
@@ -87,11 +87,11 @@ s4_wait_file() {
       return 0
     fi
     if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
-      lab_die "$label: helper process exited before readiness ($file_path)"
+      lab_die "S4: helper process exited before readiness"
     fi
     sleep 0.05
   done
-  lab_die "$label: timed out waiting for $file_path"
+  lab_die "S4: timed out waiting for helper readiness"
 }
 
 s4_stop_pid() {
@@ -224,7 +224,7 @@ EOF
     --config "$ver_cfg" --socket "$ver_sock" > "$ver_dir/zedhubd-refused.log" 2>&1
   rc=$?
   set -e
-  [[ $rc -eq 1 ]] || lab_die "S4(e1) refused nftables version expected exit 1, got $rc"
+  [[ $rc -eq 1 ]] || lab_die "S4(e1) refused nftables version expected exit 1"
   [[ ! -e "$ver_sock" ]] || lab_die "S4(e1) zedhubd opened socket despite refused nftables version"
   [[ $(grep -c '^STDIN:' "$ver_dir/nft-calls.log" || true) -eq 1 ]] || \
     lab_die "S4(e1) expected exactly 1 close-only nft -f call (ADR-106)"
@@ -390,7 +390,7 @@ EOF
     fi
     sleep 0.2
   done
-  [[ $rev_logged -eq 1 ]] || lab_die "S4(e3) timed out waiting for policy_integrity and closed gate events in $rev_dir/zedhubd.log"
+  [[ $rev_logged -eq 1 ]] || lab_die "S4(e3) timed out waiting for policy_integrity and closed gate events"
   wait_for_status_json "$s4e_ns" "$rev_sock" "$rev_dir/status-closed.json" present '"gateOpen":false' "S4(e3) gate closed on policy_revision conflict"
 
   local e3_nft e3_gate_before e3_gate_after e3_acc_before e3_acc_after

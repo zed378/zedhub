@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"testing"
+	"time"
 
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
@@ -26,12 +27,9 @@ func FuzzDecodeAndHandleNetmapEnvelope(f *testing.F) {
 	f.Add(raw)
 	f.Add([]byte{})
 	f.Add([]byte{0x2a, 0x00})
+	f.Add([]byte{0xff})
 	f.Add(make([]byte, controlproto.MaxControlMessageBytes+1))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		decoded, err := controlproto.DecodeNetmapEnvelope(data)
-		if err != nil {
-			return
-		}
 		var selfKey [controlproto.WireGuardPublicKeySize]byte
 		copy(selfKey[:], env.GetSnapshot().GetSelf().GetNodePublicKey())
 		r, err := NewReceiver(ReceiverConfig{
@@ -39,13 +37,21 @@ func FuzzDecodeAndHandleNetmapEnvelope(f *testing.F) {
 			NodeID:         env.GetRecipientNodeId(),
 			SelfNodePubKey: selfKey,
 			Applier:        fuzzApplier{},
+			MonoNow:        func() time.Time { return time.Unix(1500, 0) },
+			WallNow:        func() time.Time { return time.Unix(1500, 0) },
 		})
 		if err != nil {
 			t.Fatalf("receiver setup: %v", err)
 		}
-		// Invalid but bounded messages must be rejected without panicking or
-		// retaining partial authorization state.
-		_ = r.HandleNetmap(context.Background(), decoded)
+		decoded, err := controlproto.DecodeNetmapEnvelope(data)
+		if err == nil {
+			err = r.HandleNetmap(context.Background(), decoded)
+		}
+		// AB-04/AB-12: neither wire rejection nor receiver validation failure
+		// may publish a partial installation or authorized peer directory.
+		if err != nil && (r.Status().HasInstalled || len(r.AuthorizedPeers()) != 0) {
+			t.Fatal("rejected netmap input retained authorization state")
+		}
 	})
 }
 

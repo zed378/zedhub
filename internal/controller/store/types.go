@@ -7,6 +7,10 @@ import (
 )
 
 const (
+	// ADR-142 initial value; change only by a later ADR after measurement.
+	RemovedNodeRetentionSeconds = int64(90 * 24 * 60 * 60)
+	// ADR-141 initial value; change only by a later ADR after measurement.
+	MaxMaintenanceBatchRows = 1000
 	// DefaultPageLimit is the default cursor pagination page size (initial value, 00-API-STANDARDS.md).
 	DefaultPageLimit = 50
 	// MaxPageLimit is the maximum cursor pagination page size (initial value, 00-API-STANDARDS.md).

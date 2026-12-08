@@ -368,7 +368,7 @@ func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store
 func loadUsedAddresses(ctx context.Context, tx *sql.Tx, networkID store.ID) ([][4]byte, [][16]byte, error) {
 	rows, err := tx.QueryContext(
 		ctx,
-		`SELECT ipv4, ipv6 FROM address_allocations WHERE network_id = ?`,
+		`SELECT ipv4, ipv6 FROM node_address_reservations WHERE network_id = ?`,
 		networkID[:],
 	)
 	if err != nil {

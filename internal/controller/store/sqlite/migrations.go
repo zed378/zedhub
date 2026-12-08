@@ -25,6 +25,7 @@ var requiredApplicationTables = []string{
 	"nodes",
 	"node_public_keys",
 	"address_allocations",
+	"node_address_reservations",
 	"preauth_credentials",
 	"enrollment_retry_bindings",
 	"audit_events",

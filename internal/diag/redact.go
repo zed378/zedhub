@@ -44,27 +44,47 @@ func Redact(diagnostic string) string {
 
 // ScanForSecretPatterns fails when diagnostic output contains a recognizable
 // credential or the deliberate synthetic sentinel used by the AB-21 harness.
-// Its error reports only a count, never a matched value. ADR-141: ctx is
-// checked before every read, so callers bound the scan with a deadline
-// (5 s initial value at the current call sites).
+// Its error reports only a count, never a matched value. ADR-141: it takes a
+// context and callers set the deadline (5 s initial value at current callers).
+// Cancellation and read failures return a fixed error without reader diagnostics.
+// The caller owns output and must arrange for an in-flight Read to unblock:
+// io.Reader has no cancellation method. The scan worker stops once that Read
+// returns, clears its byte buffer, and never waits for the cancelled caller.
 func ScanForSecretPatterns(ctx context.Context, output io.Reader) error {
-	var data []byte
-	buf := make([]byte, 32*1024)
-	for {
+	if ctx.Err() != nil {
+		return errors.New("read diagnostic output")
+	}
+	result := make(chan error, 1)
+	go func() { result <- scanForSecretPatterns(ctx, output) }()
+	select {
+	case <-ctx.Done():
+		return errors.New("read diagnostic output")
+	case err := <-result:
 		if ctx.Err() != nil {
-			return errors.New("diagnostic scan canceled")
-		}
-		n, err := output.Read(buf)
-		data = append(data, buf[:n]...)
-		if len(data) > maxDiagnosticBytes {
-			break
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
 			return errors.New("read diagnostic output")
 		}
+		return err
+	}
+}
+
+// ADR-141: check before every read so cancellation never starts a later read.
+type diagnosticContextReader struct {
+	ctx    context.Context
+	output io.Reader
+}
+
+func (r diagnosticContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.output.Read(p)
+}
+
+func scanForSecretPatterns(ctx context.Context, output io.Reader) error {
+	data, err := io.ReadAll(io.LimitReader(diagnosticContextReader{ctx, output}, maxDiagnosticBytes+1))
+	defer clear(data)
+	if err != nil || ctx.Err() != nil {
+		return errors.New("read diagnostic output")
 	}
 	if len(data) > maxDiagnosticBytes {
 		return fmt.Errorf("diagnostic output exceeds %d byte scan limit", maxDiagnosticBytes)

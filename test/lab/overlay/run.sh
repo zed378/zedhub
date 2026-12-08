@@ -644,6 +644,9 @@ run_s1_enroll() {
   write_agent_config "$CFG_C" "$AGENT_C_DIR/state" 51820 zhlab-wgc
   echo "overlay_s1_admin_setup=passed" >> "$OUTPUT_DIR/result.txt"
 
+  # PG-39/ADR-117/143: use member-c before its ordinary S1 overlay exists.
+  run_abandon_pending
+
   # AB-21 / P1-12: raw secret flag, unsafe key file mode, and P2 netcheck must fail closed with exit 2.
   set +e
   bad_out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
@@ -909,6 +912,8 @@ run_s7_pending() {
 # P1-13: all scenarios share bounded, coherent status polling and teardown checks.
 # shellcheck source=s8.sh
 source "$SCRIPT_DIR/s8.sh"
+# shellcheck source=abandon-pending.sh
+source "$SCRIPT_DIR/abandon-pending.sh"
 
 # P1-13: only the persistent controller/member daemons may survive a scenario.
 # An S4 fault daemon or S6 probe worker must be reaped before S5/S8 begins.

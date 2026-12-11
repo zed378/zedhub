@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +76,19 @@ type stalledWriteStream struct {
 	err    error
 }
 
+type stalledReadStream struct {
+	grpc.ServerStream
+	ctx  context.Context
+	done <-chan struct{}
+}
+
+func (s *stalledReadStream) Context() context.Context              { return s.ctx }
+func (*stalledReadStream) Send(*controlv1.ControllerMessage) error { return nil }
+func (s *stalledReadStream) Recv() (*controlv1.AgentMessage, error) {
+	<-s.done
+	return nil, io.EOF
+}
+
 func (s *stalledWriteStream) Send(*controlv1.ControllerMessage) error {
 	if s.done != nil {
 		<-s.done
@@ -125,6 +139,59 @@ func TestAB21_Netmap_WriteErrorRedacted(t *testing.T) {
 	if strings.Contains(err.Error(), canary) {
 		t.Fatal("write diagnostic leaked")
 	}
+}
+
+// ADR-144: a Send worker that ignores cancellation is counted and never joined forever.
+func TestADR144_StuckSendJoinIsBoundedAndCounted(t *testing.T) {
+	adm := NewAdmissionController(nil)
+	svc := &controlService{admission: adm, writeDeadline: time.Second, joinTimeout: 10 * time.Millisecond}
+	blocked := make(chan struct{})
+	stream := &stalledWriteStream{done: blocked, exited: make(chan struct{})}
+	tracker := newStreamWorkerTracker()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := svc.sendWithDeadlineTracked(ctx, stream, helloResponse(), tracker); status.Code(err) != codes.Canceled {
+		t.Fatalf("send error = %v, want canceled", err)
+	}
+	start := time.Now()
+	svc.joinStreamWorkers(closedWorker(), tracker.doneChan())
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("join exceeded bound: %v", elapsed)
+	}
+	if got := adm.Snapshot().StreamJoinTimeout; got != 1 {
+		t.Fatalf("join timeout count = %d, want 1", got)
+	}
+	close(blocked)
+	<-stream.exited
+}
+
+// ADR-144: a Recv worker that ignores cancellation is counted and never joined forever.
+func TestADR144_StuckRecvJoinIsBoundedAndCounted(t *testing.T) {
+	adm := NewAdmissionController(nil)
+	svc := &controlService{admission: adm, joinTimeout: 10 * time.Millisecond}
+	blocked := make(chan struct{})
+	stream := &stalledReadStream{ctx: t.Context(), done: blocked}
+	_, readerDone := startStreamReaderWithDone(stream)
+	start := time.Now()
+	svc.joinStreamWorkers(readerDone, closedWorker())
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("join exceeded bound: %v", elapsed)
+	}
+	if got := adm.Snapshot().StreamJoinTimeout; got != 1 {
+		t.Fatalf("join timeout count = %d, want 1", got)
+	}
+	close(blocked)
+	select {
+	case <-readerDone:
+	case <-time.After(time.Second):
+		t.Fatal("stuck reader did not exit after transport release")
+	}
+}
+
+func closedWorker() <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
 }
 
 type deadlineProbeHandler struct {

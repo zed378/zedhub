@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified: baseline dated 2026-12-02; updated 2026-12-07 through round 37.
+**Status:** Specified: baseline dated 2026-12-02; updated 2026-12-08 through round 57. Phase 1 exit is not established.
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -8,6 +8,7 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-08 | P1-01 to P1-16 (R41–57) | [ADR-141 to ADR-148 and lab evidence](records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) | Landed work and revision-specific local evidence; S5/S6/S8 pass on `ea60464` under ADR-140; check passes on `4ed4b45`, race result pending; tunnel/operator run outstanding; no Phase 1 exit |
 | 2026-12-07 | P1-05 to P1-14 | [Rounds 34 and 35](records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md) | ADR-106 close-only wired, `--abandon-pending` through daemon, S1 to S4(e1) pass, S4(e2) fails; S5, S6, S8 not run |
 | 2026-12-07 | P1-08 to P1-15 | [Rounds 30 to 33](records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md) | Durable `history_epoch`, `--controller`, `--abandon-pending`, ping selector, containment, lab VM gates; tunnel not run |
 | 2026-12-06 | P1-08 to P1-15 | [First overlay lab run (round 29)](records/2026-12-06-P1-round29-overlay-s1-s3.md) | Real `zedhubd` and controller pass S1 to S3 on lab VM; S4 to S8 not passing; ADR-113 and P1-15 recorded |

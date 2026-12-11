@@ -43,7 +43,7 @@ func TestAB21_UpErrorsUseSafeCLIContract(t *testing.T) {
 }
 
 func TestUpReturnsObservedState(t *testing.T) {
-	for _, state := range []string{"connected", "offline-lease", "connecting", "disabled"} {
+	for _, state := range []string{"connected", "offline-lease", "gate-closed", "disabled"} {
 		t.Run(state, func(t *testing.T) {
 			h, err := New(Dependencies{Runtime: &fakeRuntime{}, Status: fakeStatus{value: Status{State: state}}})
 			if err != nil {
@@ -54,6 +54,21 @@ func TestUpReturnsObservedState(t *testing.T) {
 				t.Fatalf("up did not return observed state %q", state)
 			}
 		})
+	}
+}
+
+// R59: a status that never leaves "connecting" must end in NOT_CONNECTED at
+// the request deadline rather than an OK the CLI cannot treat as activation.
+func TestUpStillConnectingAtDeadlineIsNotConnected(t *testing.T) {
+	h, err := New(Dependencies{Runtime: &fakeRuntime{}, Status: fakeStatus{value: Status{State: "connecting"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	resp, err := h.Handle(ctx, request("up", localapi.UpRequest{}))
+	if err != nil || resp.OK || resp.Error == nil {
+		t.Fatalf("up while connecting at deadline = %+v, want failure", resp)
 	}
 }
 

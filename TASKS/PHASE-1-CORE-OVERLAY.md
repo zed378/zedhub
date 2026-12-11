@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 and P1-15 are in `MEMORY/specs/`, and `P1-01b-backup-restore.md` is specified needing owner decisions on section 22 contracts. P1-01 to P1-07 are implemented and in REVIEW. P1-08 to P1-13 and P1-15 are WIP: on the latest shared-VM overlay runs, S1 to S4 (`S4(a)` through `S4(e3)`, including `S4(c)` and `S4(e2)`) pass once scripts wait for the installation barrier to finish; S6 still fails its zero-loss assertion after U233: the R40 coordinator records one lost probe (`seq=9, rc=6`) during reconnect; S5 and S8 have not run; S7 stays pending in `result.txt` and is covered in process only per ADR-115; the `test/lab/tunnel/` stream run (ADR-119) has not run; current Linux full-suite/race gates and Linux `ExitObserver` validation remain unrecorded here. P1-14 stays TODO.
+**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 and P1-15 are in `MEMORY/specs/`, and `P1-01b-backup-restore.md` is specified needing owner decisions on section 22 contracts. Owner decisions run to ADR-148 (ADR-141 to ADR-148 accepted 2026-12-08). P1-01 to P1-07 remain REVIEW; P1-08 to P1-13 and P1-15 remain WIP. The coordinator-supplied 2026-12-08 shared-VM overlay run on `ea60464` passed controller serve, S1 to S6, S8 and abandonment lifecycle; S6 is within ADR-140. `abandon_pending_status` remains pending; S7 remains in process only (ADR-115). The operator tunnel stream run (ADR-119, ADR-147) awaits the owner's hostname and route confirmation. P1-14 remains TODO; this evidence does not establish Phase 1 exit, which the owner accepts.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 
@@ -21,32 +21,35 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 ## Verification state: lab VM versus in process
 
-The table below separates what has been observed on the shared Linux lab VM from what is established only in process or remains unrun (no CI exists per ADR-025).
+The table records coordinator-supplied observations from the shared Linux lab VM. Latest overlay command: `sudo bash test/lab/overlay/run.sh`, run id `202612081549301423015`, commit `ea60464`, 2026-12-08, run as root. Host root IPv4/IPv6 routes, links and nftables ruleset were unchanged after the run. No CI exists (ADR-025).
 
-| Area / scenario | Lab VM state | In-process state | Remaining gap |
+| Area / scenario | Lab VM state | Supporting evidence | Remaining gap |
 |---|---|---|---|
-| Rounds 30 to 35 VM gates (`make check`, `make test -race`, `sudo make test-abuse`, `make build-all`, `test/lab/run.sh`) | Passed through round 35 (`1807 pass`, `47 skip`, `0 fail` at round 35; `nft` 31 / matrix 61; `wg` 3; root hash unchanged) | Covered | Rounds 36 and 37 changes have not yet run full Linux `-race` / root-and-user `make` gates on the lab VM |
-| S1: Enrollment & retry (`run.sh`) | Passed on lab VM (with `controllerURL` set in `agent.json`) | Unit, fuzz, and `ab_controller_flag_*` tests exist (`U205` pending Linux run) | Omitted-`controllerURL` real-controller lab run (`P1-15`); `--abandon-pending` lab check |
-| S2: Netmap delivery & minimal visibility (`run.sh`) | Passed on lab VM | Unit and `TestAB12_*` tests pass | None for S2 itself |
-| S3: Direct IPv4/IPv6 WireGuard ping (`run.sh`, `wireguard-go` only per ADR-118) | Passed on lab VM | Unit and `wg` packet tests pass; `U206` socket selector test pending Linux run | `U206` root and ordinary-user Linux socket run |
-| S4(a) to S4(d): Denied ping, protocol, fragment, stale reply, spoof (`s4.sh`) | Passed on lab VM | `nft` matrix and `ab_filter_echo_injection_test.go` exist | None for S4(a) to S4(d) |
-| S4(e1): Refused nftables version close-only (`s4.sh`, ADR-106) | Passed on lab VM after `U199` wiring | `ab_nft_version_refusal_close_test.go` exists (`U199` Linux execution pending) | None for S4(e1) |
-| S4(e2), S4(e3): Barrier failure & `policy_revision` integrity (`s4.sh`) | Passed on lab VM once scripts wait for the installation barrier to finish | `ab_barrier_failure_isolation_test.go`, `ab_policy_revision_integrity_test.go`, `hostlinux/barrier_failure_linux_test.go` exist (Linux `-race` pending) | Run R36/R37 Linux `-race` tests |
-| S5: Grant & node revocation (`s5.sh`) | Not yet run on lab VM | Unit and `TestAB11_*` / `TestAB12_*` / `ab_revocation_flow_test.go` tests exist | Execute `s5.sh` on the lab VM |
-| S6: Controller restart & `history_epoch` (`s6.sh`, ADR-114) | Failed zero-loss assertion after U233: one lost probe (`seq=9, rc=6`) during reconnect, per the R40 coordinator record | `ab_history_epoch_*`, `ab_epoch_restart_test.go`, `U208` exhaustion/hard-kill WAL tests exist (R36 Linux `-race` pending) | Resolve S6 apply-window contract with the owner, rerun `s6.sh`, and collect Linux `-race` checks |
+| Linux local gates | `make check` passed on `4ed4b45`; `make build-all` and root `make test-abuse` passed on `ea60464` | Linux `go test -race ./...` passed on `c40ad94` (53 packages ok); on `4ed4b45`: passed (53 packages ok, exit 0) | Mapped AB-nn tests only, unimplemented cases remain incomplete |
+| Unprivileged abuse gate | `make test-abuse` as `infra` fails by design: root-only AB-20 socket tests skip and the gate rejects skips | No ordinary-user pass claimed | Use root for the mapped abuse gate |
+| Controller serve | `controller_serve` passed on `ea60464` | Latest Linux gates above | None for controller serve itself |
+| S1: Enrollment & retry (`run.sh`) | `s1_admin_setup`, `s1_cli_absent_daemon`, `s1_daemon_process_contract`, `s1_enroll` passed on `ea60464` | Unit, fuzz, and `ab_controller_flag_*` tests exist; Linux race evidence above | `p115_omitted_controller_url` passed on `615a4b8` (run `202612081632501643145`); transient abandonment status below |
+| S2: Netmap delivery & minimal visibility (`run.sh`) | `s2` passed on `ea60464` | Unit and `TestAB12_*` tests exist; Linux gates above | None for S2 itself |
+| S3: Direct IPv4/IPv6 WireGuard ping (`run.sh`, `wireguard-go` only per ADR-118) | `s3` passed on `ea60464` | Unit and `wg` packet tests exist; Linux race and root/unprivileged abuse evidence above | None for S3 itself |
+| S4(a) to S4(d): Denied ping, protocol, fragment, stale reply, spoof (`s4.sh`) | Passed on lab VM; `s4` passed on `ea60464` | `nft` matrix and `ab_filter_echo_injection_test.go` exist | None for S4(a) to S4(d) |
+| S4(e1): Refused nftables version close-only (`s4.sh`, ADR-106) | Passed on lab VM after `U199` wiring; S4 passed on `ea60464` | `ab_nft_version_refusal_close_test.go` exists; Linux gates above | None for S4(e1) |
+| S4(e2), S4(e3): Barrier failure & `policy_revision` integrity (`s4.sh`) | Passed on lab VM with barrier-aware waits; S4 passed on `ea60464` | `ab_barrier_failure_isolation_test.go`, `ab_policy_revision_integrity_test.go`, `hostlinux/barrier_failure_linux_test.go` exist; Linux race evidence above | Linux race passed on `4ed4b45` (53 packages ok) |
+| S5: Grant & node revocation (`s5.sh`) | `grant_revoke`, `node_revocation`, `revocation` passed on `ea60464` | Unit and `TestAB11_*` / `TestAB12_*` / `ab_revocation_flow_test.go` tests exist | None for S5 itself |
+| S6: Controller restart & `history_epoch` (`s6.sh`, ADR-114, ADR-140) | `s6_controller_restart` passed on `ea60464`: `reconnecting_lost=1`, `max_consecutive_lost=1` | `ab_history_epoch_*`, `ab_epoch_restart_test.go`, `U208` exhaustion/hard-kill WAL tests exist; Linux race evidence above | None for S6 itself; ADR-140 permits at most one lost reconnecting probe, never two consecutive |
 | S7: Outage beyond lease, key expiry & backward clock (`ADR-115`) | `pending` in `result.txt` by design (shared VM clock must not change) | Covered in process with injected clocks (`TestAB13_*` across `receiver`, `runtime`, `install`, `adapters`, `test/abuse`) | Retain named in-process evidence for `P1-14`; never report as a lab pass |
-| S8: Teardown & interruption cleanup (`run.sh`) | Not yet run on lab VM (P0 `interrupt-test.sh` passed at P0) | `down`, `SIGTERM`, and socket teardown unit/`test/abuse` tests exist | Execute `S8` on the lab VM |
-| Tunnel stream experiment (`test/lab/tunnel/`, `P1-14`, `ADR-119`) | Not yet run against a real Cloudflare Tunnel | Offline Python unit/randomized checks, `streamprobe` tests, `FuzzStreamObservation` (30 s native), dry-run checks exist | Run real tunnel stream test; `SG-17` and origin mTLS (`ADR-084`) remain open |
-| Rounds 36 and 37 code (`U203`, `U208`, `U212` to `U215`, `U219` to `U221`) & `ExitObserver` | Not yet run in full VM `make` gates | Partial Windows/cross-compile/30 s fuzz checks passed (`U214`, `U213`, `U221`, `U203`); `ExitObserver` / `RuntimeExit` tests added by R38 U222; its report records native runtime/bootstrap passes and incomplete Linux validation | Run `ExitObserver` tests on Linux; run Linux `-race`, root/ordinary-user `test-abuse`, `FuzzAgentEventFields`, and full VM gates |
+| S8: Teardown & interruption cleanup (`run.sh`) | `s8_teardown` passed on `ea60464` | `down`, `SIGTERM`, and socket teardown unit/`test/abuse` tests exist | None for S8 itself |
+| Pending enrollment abandonment (ADR-117, ADR-143) | `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` pending | Distinct `abandoning` state implemented (ADR-143) | Transient `abandoning` state was not observed live |
+| Tunnel stream experiment (`test/lab/tunnel/`, `P1-14`, `ADR-119`) | Not yet run against a real Cloudflare Tunnel | Offline Python unit/randomized checks, `streamprobe` tests, `FuzzStreamObservation` (30 s native), dry-run checks exist | Operator run awaits owner's hostname and route confirmation; origin mTLS (`ADR-084`) and `SG-17` deferred to P5 (ADR-147) |
+| Rounds 36 and 37 code & `ExitObserver` | Linux full-suite race passed on `c40ad94` (53 packages ok); later race result above; root abuse passed on `ea60464` | `ExitObserver` / `RuntimeExit` tests added by R38 U222; no separate per-test Linux result supplied | Linux `FuzzAgentEventFields` run unrecorded; no targeted or fuzz-duration claim from full-suite results |
 
-Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-runs/R40/COORDINATOR.md`: one lost probe (`seq=9, rc=6`), so S6 still fails the P1-13 zero-loss assertion. The earlier nine-probe loss is superseded. Momentary gate closure is a hypothesis, not an established cause. The owner must decide the apply-window loss budget or whether a provably equal re-apply may omit gate closure; fail-closed behavior remains required pending that decision. The [Phase 1 exit checklist](../MEMORY/records/P1-exit-checklist.md) is a review inventory, not acceptance. ADR-084 origin mTLS verification and SG-17 remain open even if a later stream-only tunnel test passes.
+Latest restart evidence is run `202612081549301423015` on `ea60464`: `reconnecting_lost=1`, `max_consecutive_lost=1`, passing the ADR-140 budget. The fail-closed barrier remains required; ADR-140 keeps zero loss in `pre_restart`, `controller_down` and `post_restart`. On `4ed4b45`, `make check` passed with pinned Go 1.27.4 gofmt, golangci-lint, vet, staticcheck, gosec, govulncheck, gitleaks, proto lint/drift and buf breaking against main's `proto/` via `BUF_BREAKING_AGAINST`. The [Phase 1 exit checklist](../MEMORY/records/P1-exit-checklist.md) remains a review inventory. ADR-147 defers origin mTLS/SG-17 to P5 release acceptance and the hidden TTY prompt (PG-33) to P4; P1 supports `--preauth-key-file` and `--preauth-key-stdin` only. PG-41 (BUSY exit code) remains open. No origin-authentication or `CF-Connecting-IP` claim or Phase 1 exit acceptance follows from these results.
 
 ## Decisions and prerequisite specifications
 
 | Reference or gap | Required handling |
 |---|---|
 | Q-04 / Accepted ADR-004, ADR-024 | SQLite WAL is the accepted P1 backend. Version 1.0 uses a single controller with tested backup and restore; PostgreSQL and HA are not built for 1.0. |
-| Q-01 | ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. The domain remains unchosen; SG-17 and PG-08 remain open for control-path trust and the protocol contract. |
+| Q-01 | ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. The operator tunnel run awaits hostname and route confirmation; SG-17 is deferred to P5 (ADR-147); PG-08 remains listed for the protocol contract. |
 | Q-02 | Capacity and timeout values must come from approved specifications and be labelled targets or initial values until measured. |
 | Bootstrap administration before P3 | P1-03 must specify the controller-host admin CLI authorization boundary. Local accounts, TOTP, sessions, and general admin RBAC remain P3. Any exposed management REST surface must already authorize every request. |
 | Default deny before P3 | P1-09 must specify the minimum authorized peer/packet admission model and visibility boundary. Register missing semantics as a plan/security gap through the [backlog](BACKLOG.md) workflow; no permissive temporary policy. |
@@ -57,7 +60,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | REVIEW: SQLite repository and atomic audit implemented; `make check/test/test-abuse/build-all` and `test-lab` passed on the lab VM (2026-12-03 record). U211 added `ab_admin_serve_race_test.go` (intermittent `ErrSchemaUninitialized` during `serve` not reproduced; Linux execution pending). `MEMORY/specs/P1-01b-backup-restore.md` specified (U216, needs owner decision on section 22 contracts; no implementation or restore drill) |
+| **Status** | REVIEW: SQLite repository and atomic audit implemented; U211 added `ab_admin_serve_race_test.go`. ADR-141 bounded resources and ADR-142 removed-node retention with address reservations landed. Linux race passed on `c40ad94` (53 packages ok); latest gates are recorded above. `MEMORY/specs/P1-01b-backup-restore.md` remains specified, needing owner decisions on section 22 contracts; no implementation or restore drill claimed |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-01-repository-and-audit.md), [Backup/restore specification](../MEMORY/specs/P1-01b-backup-restore.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, ADR-024, ADR-029, ADR-036, ADR-037, ADR-051, ADR-053, ADR-061, ADR-062, ADR-122, ADR-123, [Backlog](BACKLOG.md) Q-04, Q-11, PG-21, PG-22 |
@@ -97,7 +100,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | REVIEW: implemented; lab VM gates passed (2026-12-03 round 17 record); U220 added `admin_surface_test.go` and `ab_admin_surface_test.go` (Linux execution pending); the daemon poller test waits for P1-08 |
+| **Status** | REVIEW: implemented; U220 added `admin_surface_test.go` and `ab_admin_surface_test.go`; S1 admin setup passed on `ea60464`; Linux race passed on `c40ad94` (53 packages ok); latest gates recorded above; the daemon poller test waits for P1-08 |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 |
 | **References** | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md), [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [Specification](../MEMORY/specs/P1-03-bootstrap-admin.md), [ADRs](../MEMORY/DECISIONS.md) ADR-026, ADR-035, ADR-053 |
@@ -137,11 +140,11 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | REVIEW: implemented; lab VM gates passed (2026-12-03 round 18 record); default node naming resolved (ADR-095, ADR-096); `ADR-117` pending abandonment wired through CLI, socket, `daemon`, `bootstrap`, `enrollflow`, and `identity` (`U201`) and tested in `test/abuse` (`ab_abandon_daemon_test.go`), pending lab verification; `U220` credential audit-rollback tests pending Linux run |
+| **Status** | REVIEW: implemented; default node naming resolved (ADR-095, ADR-096); ADR-117 abandonment wired through CLI, socket, daemon, bootstrap, enrollment and identity. S1 enrollment and `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` remains pending (ADR-143). Linux race and mapped root abuse evidence recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-03, P1-04 |
 | **References** | [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [Specification](../MEMORY/specs/P1-05-enrollment.md), [ADRs](../MEMORY/DECISIONS.md) ADR-032, ADR-034, ADR-048, ADR-049, ADR-053, ADR-054, ADR-061, ADR-062 |
-| **Waits on** | PG-08, SG-17 |
+| **Waits on** | PG-08; SG-17 deferred to P5 (ADR-147) |
 | **Specification required** | Yes — enrollment credentials and membership lifecycle |
 | **Surface** | controller, agent, db |
 
@@ -157,11 +160,11 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | REVIEW: transport implemented; lab VM gates and 60 s fuzz runs passed (2026-12-03 round 17 record); U203 wired `serve.Run` and `EventLogger` into live `admin.runServe`; U215 added `64 KiB` cert/CA/key bounds (ADR-121) and removed legacy forwarded-header attribution (`source.go`); U203/U215 Linux `-race` runs and the tunnel test (P1-14, ADR-085, ADR-119) have not run |
+| **Status** | REVIEW: transport implemented; U203 live serve wiring and U215 TLS material bounds are in place; ADR-144/ADR-148 stream worker join after handler return landed. Controller serve passed on `ea60464`; Linux race and latest gates recorded above. Operator tunnel test (P1-14, ADR-085, ADR-119) awaits hostname and route confirmation; origin mTLS/SG-17 deferred to P5 (ADR-147) |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10, P1-02 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060, ADR-121 |
-| **Waits on** | PG-07, PG-08, PG-11, PG-19, PG-36 (`cloudflared` identity check at P1-14), SG-03, SG-17 |
+| **Waits on** | PG-07, PG-08, PG-11, PG-19, PG-36 (`cloudflared` identity check at P1-14), SG-03; SG-17 deferred to P5 (ADR-147) |
 | **Specification required** | Yes — network protocol and TLS trust |
 | **Surface** | protocol, controller, agent |
 
@@ -169,7 +172,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 **Steps** — implement approved protobuf contracts and version negotiation; enforce TLS verification and explicit message/read bounds; add bounded cancellation, deadlines, and parser fuzz targets.
 
-**Definition of Done** — wrong-host, untrusted, expired-certificate, and older-TLS attempts fail without plaintext fallback. Malformed, oversized, unsupported-version, and truncated inputs are rejected before unbounded allocation or work. Every introduced parser has a fuzz target and a size limit. `buf breaking`, protobuf lint, and generation checks pass. The reference deployment is the controller behind Cloudflare Tunnel and the relay on its own public VPS (ADR-021). Remaining PG-07/PG-08/SG-17 requirements—including gRPC-through-tunnel verification, hello/service and support-window details, logical connection identity, certificate issuance/rotation, and header verification—must be resolved before exposing the affected control and enrollment paths; lab certificate provisioning does not settle them. Fuzzing starts with the parser; P5 broadens campaigns rather than postponing this obligation.
+**Definition of Done** — wrong-host, untrusted, expired-certificate, and older-TLS attempts fail without plaintext fallback. Malformed, oversized, unsupported-version, and truncated inputs are rejected before unbounded allocation or work. Every introduced parser has a fuzz target and a size limit. `buf breaking`, protobuf lint, and generation checks pass. The reference deployment is the controller behind Cloudflare Tunnel and the relay on its own public VPS (ADR-021). Remaining PG-07/PG-08 requirements—including gRPC-through-tunnel verification, hello/service and support-window details, logical connection identity, and certificate issuance/rotation—must be resolved before exposing the affected control and enrollment paths; lab certificate provisioning does not settle them. ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to P5 release acceptance; P1 makes no origin-authentication or `CF-Connecting-IP` claim. Fuzzing starts with the parser; P5 broadens campaigns rather than postponing this obligation.
 
 **Abuse cases tested** — AB-04 for malformed and oversized control messages; AB-21 for transport errors. Secure-path failure regressions support AB-10 before its P2 gate.
 
@@ -181,7 +184,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 | **Size** | M (estimate) |
 | **Depends on** | P1-05, P1-06 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-07-machine-key-challenge.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-040, ADR-046, ADR-048, ADR-049, ADR-053, ADR-054, ADR-060 |
-| **Waits on** | PG-08, SG-02, SG-03, SG-17 |
+| **Waits on** | PG-08, SG-02, SG-03; SG-17 deferred to P5 (ADR-147) |
 | **Specification required** | Yes — node authentication and replay prevention |
 | **Surface** | protocol, controller, agent |
 
@@ -197,7 +200,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: netmap delivery, outbox poll recovery (ADR-103), durable `history_epoch` counter (ADR-114, `(base << 32) + n`), `MaxUint32` base exhaustion and WAL hard-kill durability tests (U208), policy-revision integrity test (U204), and apply cancellation causes (U213) are in place; overlay lab S1 to S4 pass; S6 still fails its zero-loss assertion after U233: the R40 coordinator records one lost probe (`seq=9, rc=6`) during reconnect; R36/R37 Linux `-race` runs remain pending |
+| **Status** | WIP: netmap delivery, outbox recovery (ADR-103), durable `history_epoch` (ADR-114), exhaustion/WAL durability, policy-revision integrity and apply cancellation tests are in place; ADR-144/ADR-148 bounded stream join landed. S1 to S6 and S8 passed on `ea60464`; S6 `reconnecting_lost=1`, `max_consecutive_lost=1` passes ADR-140. Linux race and latest gates recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
 | **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
@@ -217,7 +220,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: userspace `wireguard-go` only (ADR-118), deny barrier, narrow `AllowedIPs`, `CloseGateOnVersionRefusal` wiring (`ADR-106`, U199), `256 KiB` / `16,384`-header netlink dump ceiling (`ADR-120`, U212), and apply cancellation causes (U213) are in place; overlay lab S1 to S4 (`S4(a)` through `S4(e3)`) pass once scripts wait for the installation barrier to finish; S5 lab run and R36/R37 Linux `-race` runs remain pending |
+| **Status** | WIP: userspace `wireguard-go` (ADR-118), deny barrier, narrow `AllowedIPs`, version-refusal gate closure (ADR-106), netlink dump ceiling (ADR-120) and apply cancellation causes are in place; S1 to S6 and S8 passed on `ea60464`, including S5 grant and node revocation. Linux race and latest gates recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
 | **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062, ADR-106, ADR-118, ADR-120 |
@@ -237,7 +240,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`, `agent.lock` per ADR-111, `hostlinux`, `daemon`, `EventLogger` with `detail=` categories), `CloseGateOnVersionRefusal` wiring (`ADR-106`, U199), `up --abandon-pending` wiring (`ADR-117`, U201), `256 KiB` / `16,384`-header netlink dump ceiling (`ADR-120`, U212), and sanitized apply cancellation causes (U213) are in place; `runtime.Config.ExitObserver` and `EventLogger.RuntimeExit` have R38 U222 tests; Linux/race validation remains incomplete; overlay lab S1 to S4 pass with barrier-aware waits; S5, S6 (zero-loss assertion failing), S8, `--abandon-pending` lab runs, and R36/R37 Linux `-race` runs remain pending; S7 is in process only (ADR-115) |
+| **Status** | WIP: daemon bootstrap, gate closure, abandonment, bounded netlink dump, sanitized apply cancellation and ExitObserver/RuntimeExit tests are in place; ADR-143 abandoning state and ADR-145 shutdown budget containment landed. S1 to S6, S8 and `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` remains pending. S7 stays in process only (ADR-115); Linux race and latest gates recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-06, P1-08, P1-09 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058, ADR-106, ADR-111, ADR-112, ADR-115, ADR-117, ADR-120 |
@@ -257,7 +260,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: local socket, `SO_PEERCRED`, `UpRequest.AbandonPending` (`U201`), `FuzzLocalSocketDecode`, `FuzzLocalUpEnvelope` (`U214`), `ADR-099` `status`/`ping` schemas, `ResolvePeer` ID/address selectors (`ADR-116`), and socket selector/contract tests (`U206`, `U219`) are in place; overlay lab S1 to S4 pass; `U206`/`U219` Linux root/ordinary-user socket runs, Linux `FuzzAgentEventFields`, and S5, S6, S8 lab runs remain pending |
+| **Status** | WIP: restricted local socket, parser fuzz targets, status/ping schemas and peer selectors are in place. S1 to S6, S8 and abandonment lifecycle passed on `ea60464`; abandonment status remains pending. Root mapped abuse gate passed on `ea60464`; unprivileged `infra` gate fails by design on root-only AB-20 skips. Linux race evidence recorded above; Linux `FuzzAgentEventFields` run unrecorded |
 | **Size** | M (estimate) |
 | **Depends on** | P1-10 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-11-local-socket.md), [ADRs](../MEMORY/DECISIONS.md) ADR-044, ADR-053, ADR-059 |
@@ -277,11 +280,11 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: CLI `up` (`--network`, `--controller`, `--abandon-pending`), `down`, `status`, `ping` (ID or overlay address per ADR-116), and `output.go` inactive-node exit `5` fix (U219) are in place; overlay lab S1 to S4 pass; `--abandon-pending` lab check, `U206`/`U219` Linux socket runs, hidden TTY prompt (`PG-33`), and S5, S6, S8 lab runs remain pending |
+| **Status** | WIP: CLI up/down/status/ping, ADR-143 abandoning state and R55 enrollment-refusal exit 5 landed; R56 P1-12 specification updated. S1 to S6, S8 and abandonment lifecycle passed on `ea60464`; abandonment status remains pending. PG-41 (BUSY exit code) open; hidden TTY prompt PG-33 deferred to P4 (ADR-147), with file/stdin input only in P1. Linux race and root/unprivileged abuse results recorded above |
 | **Size** | M (estimate) |
 | **Depends on** | P1-11 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-043, ADR-053, ADR-059 |
-| **Waits on** | SG-06, SG-13 |
+| **Waits on** | SG-06, SG-13, PG-41 (BUSY exit code); PG-33 deferred to P4 (ADR-147) |
 | **Specification required** | Yes — CLI enrollment and privileged local control contract |
 | **Surface** | cli, agent |
 
@@ -297,11 +300,11 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: `test/abuse` P1 suites (including R36/R37 additions) and `test/lab/overlay/` scripts exist; controller serve and S1 to S4 (`S4(a)` through `S4(e3)`, including `S4(c)` and `S4(e2)`) pass on the shared lab VM once scripts wait for the installation barrier to finish; S6 still fails its zero-loss assertion after U233: the R40 coordinator records one lost probe (`seq=9, rc=6`) during reconnect; S5 and S8 have not run; S7 stays pending in `result.txt` and is covered in process only (`ADR-115`, `TestAB13_*`); `test/lab/tunnel/` (`ADR-119`) has not run; R36/R37 Linux `-race` and root/ordinary-user `make test-abuse` runs remain pending |
+| **Status** | WIP: controller serve, S1 to S6, S8 and abandonment lifecycle passed on `ea60464` (run `202612081549301423015`); S6 passes ADR-140 with one lost reconnecting probe and no two consecutive losses. Abandonment status pending; S7 in process only (ADR-115). Root mapped abuse and build-all passed on `ea60464`; unprivileged abuse fails by design on AB-20 skips. Check passed on `4ed4b45`; Linux race passed on `4ed4b45` (53 packages ok). Operator tunnel run pending (ADR-119, ADR-147); unimplemented AB cases remain incomplete |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 through P1-12 |
 | **References** | [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
-| **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16, SG-17 |
+| **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16; SG-17 deferred to P5 (ADR-147) |
 | **Specification required** | No — acceptance of existing feature specifications |
 | **Surface** | controller, agent, cli, protocol, db, lab |
 
@@ -317,7 +320,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 
 | | |
 |---|---|
-| **Status** | WIP: `--controller <domain|https-url>` normalization, optional `controllerURL` in `agent.json`, additive `controller_url` in `enrollment-pending.json` and `identity.json`, `ResolveControllerURL`, active-session controller-only override validation in `managed.go` (U221), and `AB-01`/`AB-21` unit, fuzz, and `test/abuse` tests (`ab_controller_flag_restart_test.go`, `u221_binding_test.go`) are implemented; overlay lab S1 passes `--controller` alongside configured `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller lab verification and U205/U221 Linux `-race` runs remain pending |
+| **Status** | WIP: controller flag normalization, optional configured URL, durable enrollment controller binding, active-session override validation and AB-01/AB-21 tests are implemented. S1 enrollment passed on `ea60464`; the omitted-`controllerURL` real-controller lab scenario `p115_omitted_controller_url` passed on `615a4b8` (run `202612081632501643145`). Linux race and latest gates recorded above |
 | **Size** | S (estimate) |
 | **Depends on** | P1-05, P1-12 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Enrollment](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-15-controller-flag.md), [CLI specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-021, ADR-107, ADR-113 |
@@ -341,7 +344,7 @@ Latest restart evidence is the round 39 post-U233 VM run recorded in `.codex-run
 | **Size** | S (estimate) |
 | **Depends on** | P1-13, P1-15 |
 | **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md), [P1-13 evidence specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
-| **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16, SG-17 |
+| **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16; operator tunnel run (ADR-119, hostname/route confirmation pending), owner acceptance; origin mTLS/SG-17 deferred to P5 (ADR-147) |
 | **Specification required** | No — evidence review |
 | **Surface** | docs, lab |
 

@@ -78,7 +78,7 @@ func TestAB21_PingSocketAdapterRejectsUnboundFallbackAndSecretErrors(t *testing.
 			if code == 0 || auth.calls.Load() != 1 {
 				t.Fatalf("probe failed to reach the adapter or falsely succeeded: exit=%d calls=%d", code, auth.calls.Load())
 			}
-			if strings.Contains(out.String()+errout.String(), "SYNTHETIC_SECRET") || diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+			if strings.Contains(out.String()+errout.String(), "SYNTHETIC_SECRET") || diag.ScanForSecretPatterns(context.Background(), &out) != nil || diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 				t.Fatal("ping socket path disclosed a secret")
 			}
 		}

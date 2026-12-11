@@ -850,6 +850,9 @@ func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string
 			return nil, err
 		}
 		for _, n := range page.Items {
+			if len(out) == maxULACollectionNetworks {
+				return nil, errors.New("network limit exceeded")
+			}
 			out = append(out, n.IPv6ULAPrefix)
 		}
 		if page.NextCursor == "" {
@@ -859,6 +862,9 @@ func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string
 	}
 	return out, nil
 }
+
+// ADR-141 initial value; change only by a later ADR after measurement.
+const maxULACollectionNetworks = 4096
 
 func resolveNetwork(ctx context.Context, repo store.Repository, target string) (*store.Network, error) {
 	if target == "" {

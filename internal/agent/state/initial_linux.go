@@ -5,6 +5,7 @@ package state
 import (
 	"errors"
 
+	"github.com/zed378/zedhub/internal/agent/filelock"
 	"golang.org/x/sys/unix"
 )
 
@@ -33,7 +34,7 @@ func (s *FileStore) Initialize(expected ExpectedBinding, enrolled bool) (resultE
 			resultErr = errors.New("state storage: directory close failed")
 		}
 	}()
-	if err := unix.Flock(dirFD, unix.LOCK_EX); err != nil {
+	if err := filelock.Acquire(dirFD); err != nil {
 		return errors.New("state storage: lock failed")
 	}
 	// ADR-108: even an unreadable or symlinked identity is not a fresh install.

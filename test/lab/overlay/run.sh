@@ -50,6 +50,37 @@ lab_require_commands ip nft go sha256sum cmp awk grep rm python3 od tr
 [[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 [[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
 
+validate_output_directory() {
+  # ADR-044/ADR-059: OUTPUT_DIR is the socket parent; agent-* is the
+  # socket directory. localapi verifies these two levels, not all ancestors
+  # (in particular, the default mktemp directory may live under /tmp).
+  python3 - "$1" 2>/dev/null <<'PY' || lab_die "unsafe output directory: socket directory and parent must be root-owned directories without group/other write (ADR-044, ADR-059)"
+import os
+import stat
+import sys
+
+try:
+    # Match the runner's cd -P before constructing daemon socket paths.
+    output = os.path.realpath(sys.argv[1])
+    for path in [output] + [os.path.join(output, "agent-" + node) for node in "abce"]:
+        try:
+            metadata = os.stat(path, follow_symlinks=False)
+        except FileNotFoundError:
+            # Missing directories will be created as root with mode 0700.
+            continue
+        if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0
+                or metadata.st_mode & 0o022):
+            sys.exit(1)
+except (OSError, ValueError):
+    sys.exit(1)
+PY
+}
+
+# P1-13: refuse incompatible evidence paths before even a preflight namespace.
+if [[ -n "$OUTPUT_DIR" && -z "$CLEANUP_ID" ]]; then
+  validate_output_directory "$OUTPUT_DIR"
+fi
+
 if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
   preflight_ns="zhlab-ovl-preflight-$$"
   lab_ns_exists "$preflight_ns" && lab_die "preflight namespace already exists: $preflight_ns"
@@ -95,8 +126,9 @@ MEMBER_C_NS="$RUN_TAG-member-c"
 if [[ -z "$OUTPUT_DIR" ]]; then
   OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zhlab-ovl-$RUN_ID.XXXXXX")
 else
-  mkdir -p -- "$OUTPUT_DIR"
+  (umask 077; mkdir -p -- "$OUTPUT_DIR")
 fi
+validate_output_directory "$OUTPUT_DIR"
 chmod 700 "$OUTPUT_DIR"
 OUTPUT_DIR=$(cd -P -- "$OUTPUT_DIR" && pwd)
 
@@ -120,6 +152,10 @@ cleanup() {
   # unbounded wait if a failed daemon cannot finish its own shutdown.
   set +e
   local attempt running
+
+  if [[ ${P115_STARTED:-0} == 1 && ${P115_PASSED:-0} != 1 ]]; then
+    echo 'overlay_p115_omitted_controller_url=failed' >> "$OUTPUT_DIR/result.txt"
+  fi
 
   for pid in "${OWNED_PIDS[@]}"; do
     kill "$pid" 2>/dev/null || true
@@ -644,6 +680,12 @@ run_s1_enroll() {
   write_agent_config "$CFG_C" "$AGENT_C_DIR/state" 51820 zhlab-wgc
   echo "overlay_s1_admin_setup=passed" >> "$OUTPUT_DIR/result.txt"
 
+  # PG-39/ADR-117/143: use member-c before its ordinary S1 overlay exists.
+  run_abandon_pending
+
+  # P1-15/ADR-113: reuse member-c before its ordinary S1 overlay exists.
+  run_p115_omitted_controller_url
+
   # AB-21 / P1-12: raw secret flag, unsafe key file mode, and P2 netcheck must fail closed with exit 2.
   set +e
   bad_out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
@@ -909,6 +951,10 @@ run_s7_pending() {
 # P1-13: all scenarios share bounded, coherent status polling and teardown checks.
 # shellcheck source=s8.sh
 source "$SCRIPT_DIR/s8.sh"
+# shellcheck source=abandon-pending.sh
+source "$SCRIPT_DIR/abandon-pending.sh"
+# shellcheck source=p115.sh
+source "$SCRIPT_DIR/p115.sh"
 
 # P1-13: only the persistent controller/member daemons may survive a scenario.
 # An S4 fault daemon or S6 probe worker must be reaped before S5/S8 begins.

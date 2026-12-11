@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -15,6 +16,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+)
+
+const (
+	// ADR-144 initial value; change only by a later ADR after measurement.
+	streamJoinTimeout = 5 * time.Second
 )
 
 // ErrQueueOverflow indicates a slow subscriber exceeded ADR-046 queue bounds (AB-05).
@@ -368,7 +374,44 @@ type controlService struct {
 	writeDeadline     time.Duration
 	keepaliveInterval time.Duration
 	now               func() time.Time
+	joinTimeout       time.Duration
 	nextStreamID      atomic.Uint64
+}
+
+type streamWorkerTracker struct {
+	mu     sync.Mutex
+	active int
+	done   chan struct{}
+}
+
+func newStreamWorkerTracker() *streamWorkerTracker {
+	done := make(chan struct{})
+	close(done)
+	return &streamWorkerTracker{done: done}
+}
+
+func (t *streamWorkerTracker) start() {
+	t.mu.Lock()
+	if t.active == 0 {
+		t.done = make(chan struct{})
+	}
+	t.active++
+	t.mu.Unlock()
+}
+
+func (t *streamWorkerTracker) finish() {
+	t.mu.Lock()
+	t.active--
+	if t.active == 0 {
+		close(t.done)
+	}
+	t.mu.Unlock()
+}
+
+func (t *streamWorkerTracker) doneChan() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.done
 }
 
 type streamRecvResult struct {
@@ -388,7 +431,19 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	defer cancelStream()
 
 	srcAddr, hasSource := sourceFromContext(streamCtx)
-	recvCh := startStreamReader(stream)
+	recvCh, recvDone := startStreamReaderWithDone(stream)
+	sendWorkers := newStreamWorkerTracker()
+	defer func() {
+		cancelStream()
+		// ADR-148 (amends ADR-144): gRPC cancels the RPC context only after Connect returns, so
+		// Send and Recv are released then. Joining inside the handler would
+		// always wait out the bound; the bounded joiner runs after return.
+		sendDone := sendWorkers.doneChan()
+		go s.joinStreamWorkers(recvDone, sendDone)
+	}()
+	sendWithDeadline := func(ctx context.Context, msg *controlv1.ControllerMessage) error {
+		return s.sendWithDeadlineTracked(ctx, stream, msg, sendWorkers)
+	}
 
 	// Non-resetting authentication handshake deadline measured from stream start (ADR-046, ADR-067).
 	// authCtx puts handler, database and send work under the same deadline (ADR-046).
@@ -444,7 +499,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "unsupported protocol version")
 	}
-	if err := s.sendWithDeadline(authCtx, stream, &controlv1.ControllerMessage{
+	if err := sendWithDeadline(authCtx, &controlv1.ControllerMessage{
 		Payload: &controlv1.ControllerMessage_Hello{
 			Hello: &controlv1.VersionHelloResponse{
 				SelectedMajor: selectedVer.Major,
@@ -481,7 +536,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	if err := controlproto.ValidateMachineChallenge(challenge); err != nil {
 		return status.Error(codes.Internal, "invalid challenge generated")
 	}
-	if err := s.sendWithDeadline(authCtx, stream, &controlv1.ControllerMessage{
+	if err := sendWithDeadline(authCtx, &controlv1.ControllerMessage{
 		Payload: &controlv1.ControllerMessage_Challenge{Challenge: challenge},
 	}); err != nil {
 		return authFailure(err)
@@ -504,7 +559,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	if authExpired() {
 		return deadlineErr()
 	}
-	if err := s.sendWithDeadline(authCtx, stream, postAuthMsg); err != nil {
+	if err := sendWithDeadline(authCtx, postAuthMsg); err != nil {
 		return authFailure(err)
 	}
 	cancelAuth()
@@ -593,7 +648,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 				writerErrCh <- nil
 				return
 			}
-			if err := s.sendWithDeadline(streamCtx, stream, msg); err != nil {
+			if err := sendWithDeadline(streamCtx, msg); err != nil {
 				cancelStream()
 				queue.Close()
 				writerErrCh <- err
@@ -768,11 +823,21 @@ func equalBytes(a, b []byte) bool {
 }
 
 func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage], msg *controlv1.ControllerMessage) error {
+	return s.sendWithDeadlineTracked(ctx, stream, msg, nil)
+}
+
+func (s *controlService) sendWithDeadlineTracked(ctx context.Context, stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage], msg *controlv1.ControllerMessage, tracker *streamWorkerTracker) error {
 	if err := controlproto.ValidateControllerMessage(msg); err != nil {
 		return status.Error(codes.Internal, "invalid outbound control message")
 	}
 	errCh := make(chan error, 1)
+	if tracker != nil {
+		tracker.start()
+	}
 	go func() {
+		if tracker != nil {
+			defer tracker.finish()
+		}
 		errCh <- stream.Send(msg)
 	}()
 	timer := time.NewTimer(s.writeDeadline)
@@ -786,6 +851,61 @@ func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiS
 	case <-ctx.Done():
 		return status.Error(codes.Canceled, "stream context canceled")
 	}
+}
+
+func (s *controlService) joinStreamWorkers(recvDone, sendDone <-chan struct{}) {
+	if recvDone == nil && sendDone == nil {
+		return
+	}
+	timeout := s.joinTimeout
+	if timeout <= 0 {
+		timeout = streamJoinTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	recvPending := recvDone != nil
+	sendPending := sendDone != nil
+	timedOut := false
+	for recvPending || sendPending {
+		select {
+		case <-recvDone:
+			recvPending = false
+			recvDone = nil
+		case <-sendDone:
+			sendPending = false
+			sendDone = nil
+		case <-timer.C:
+			timedOut = true
+			recvPending = false
+			sendPending = false
+		}
+	}
+	if !timedOut {
+		return
+	}
+	// The timeout path above records only workers that were still blocked at the
+	// bound; a concurrent completion is treated as a successful join.
+	if recvDone != nil {
+		select {
+		case <-recvDone:
+		default:
+			s.reportStreamJoinTimeout()
+		}
+	}
+	if sendDone != nil {
+		select {
+		case <-sendDone:
+		default:
+			s.reportStreamJoinTimeout()
+		}
+	}
+}
+
+func (s *controlService) reportStreamJoinTimeout() {
+	if s.admission != nil {
+		s.admission.recordStreamJoinTimeout()
+	}
+	log.Print("controller event component=zedhub-controller event=transport_error outcome=failure reason=failure")
 }
 
 // publicCapacityMessages are the fixed ResourceExhausted texts of internal/controller/challenge.
@@ -818,8 +938,15 @@ func publicStreamError(err error) error {
 }
 
 func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) <-chan streamRecvResult {
+	ch, _ := startStreamReaderWithDone(stream)
+	return ch
+}
+
+func startStreamReaderWithDone(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) (<-chan streamRecvResult, <-chan struct{}) {
 	ch := make(chan streamRecvResult, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		defer close(ch)
 		for {
 			msg, err := stream.Recv()
@@ -834,5 +961,5 @@ func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, c
 			}
 		}
 	}()
-	return ch
+	return ch, done
 }

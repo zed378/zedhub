@@ -411,6 +411,23 @@ func (s installerSlot) Down(ctx context.Context) error {
 	v.tornDown = true
 	return nil
 }
+
+// CloseGateOnExpiry lets the runtime close the gate before either shutdown
+// wait starts (ADR-145). A torn-down or absent installer has no gate to close.
+func (s installerSlot) CloseGateOnExpiry(ctx context.Context) error {
+	v := s.get()
+	if v == nil || v.tornDown {
+		return nil
+	}
+	if err := v.installer.CloseGateOnExpiry(ctx); err != nil {
+		s.events.Apply(err)
+		s.events.Gate(v.installer.Status(), "down")
+		return err
+	}
+	s.events.Gate(v.installer.Status(), "down")
+	return nil
+}
+
 func (s installerSlot) Status() install.Status {
 	if v := s.get(); v != nil {
 		return v.installer.Status()

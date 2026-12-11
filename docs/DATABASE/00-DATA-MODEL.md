@@ -79,15 +79,17 @@ See [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
 
 ## Node and credential lifecycle
 
-At P1 enrollment the controller assigns `node-` followed by the first 6 machine-public-key bytes in hex; an administrator may rename the node. No agent-supplied name or protocol field is accepted (ADR-095). Node names are unique within a network, including tombstones, enforced by the migration-5 unique index on `(network_id,name)` (ADR-096). A colliding generated base receives `-2`, `-3`, and subsequent decimal suffixes in the enrollment transaction; candidate checks are bounded by the existing node-row count plus one. A rename to an in-use name is rejected. Migration 5 does not rewrite legacy rows; duplicate names make startup migration fail closed.
+At P1 enrollment the controller assigns `node-` followed by the first 6 machine-public-key bytes in hex; an administrator may rename the node. No agent-supplied name or protocol field is accepted (ADR-095). Node names are unique within a network, including retained tombstones, enforced by the migration-5 unique index on `(network_id,name)` (ADR-096). Pruned tombstone detail no longer reserves names or machine keys (ADR-142). A colliding generated base receives `-2`, `-3`, and subsequent decimal suffixes in the enrollment transaction; candidate checks are bounded by the existing node-row count plus one. A rename to an in-use name is rejected. Migration 5 does not rewrite legacy rows; duplicate names make startup migration fail closed.
 
 Logical node states are pending, active, expired, disabled, and removed.
 The accepted P1 `nodes.state` CHECK admits only active, disabled, expired and
 removed; enrollment inserts active and approval-required enrollment fails
 closed until the later approval workflow (ADR-061).
 Transitions follow [node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
-P1 removal retains the terminal node tombstone and address rows for the lifetime
-of the installation (ADR-031, ADR-061); it never hard-deletes the node.
+P1 removal retains terminal node detail for 90 days (`initial value`, ADR-142).
+Maintenance prunes older machine-key references, names, and other non-address
+detail using its injected clock. The reservation (node ID, network, IPv4, IPv6)
+survives indefinitely; removed addresses are never reused (ADR-031, ADR-050).
 Removal does not silently mean deleting all audit history.
 
 Machine keys identify devices to the controller.
@@ -258,8 +260,16 @@ Bounded maintenance transactions may prune only after confirming no active
 subscriber requires those rows. Otherwise defer pruning and alert on disk
 growth. Pruning never changes policy revisions or reuses commit positions.
 
-Keep node tombstones and their addresses for the P1 installation lifetime
-(ADR-031, ADR-061). Retain identity-bound retry bindings for 30 days (`initial
+Prune removed-node detail strictly older than 90 days (`initial value`, ADR-142),
+keeping detail at the cutoff or younger. Migration 7 backfills
+`node_address_reservations` from existing allocations; allocation inserts reserve
+addresses atomically. Reservations retain only node ID, network, IPv4 and IPv6
+indefinitely and continue to block both automatic and static address reuse
+(ADR-031, ADR-050). Maintenance deletes dependent detail before the node row,
+with at most 1000 total detail rows per transaction (`initial value`, ADR-141);
+remaining work continues on subsequent controller poll ticks. It uses the
+injected clock and does not delete or rewrite audit events or policy revisions.
+Retain identity-bound retry bindings for 30 days (`initial
 value`); after expiry the tuple is a new request and a consumed credential still
 cannot enroll another node. Keep revoked/expired credentials for audit; never
 purge credentials while retry bindings reference them. Audit rows are append-only

@@ -51,7 +51,7 @@ func TestAB21_P112DoD_EnrollmentBufferWipedOnEveryOutcome(t *testing.T) {
 					t.Fatal("credential buffer survived command completion")
 				}
 				if strings.Contains(stdout.String()+stderr.String(), key) ||
-					diag.ScanForSecretPatterns(&stdout) != nil || diag.ScanForSecretPatterns(&stderr) != nil {
+					diag.ScanForSecretPatterns(context.Background(), &stdout) != nil || diag.ScanForSecretPatterns(context.Background(), &stderr) != nil {
 					t.Fatal("command output disclosed a credential")
 				}
 				if tc.exit != 0 && stdout.Len() != 0 {
@@ -102,7 +102,7 @@ func TestAB21_P112DoD_PingReportsObservedCountsOnly(t *testing.T) {
 					t.Fatal("text ping changed counts or lost the direct-path boundary")
 				}
 				if strings.Contains(strings.ToLower(stdout.String()), "relay") ||
-					diag.ScanForSecretPatterns(&stdout) != nil || diag.ScanForSecretPatterns(&stderr) != nil {
+					diag.ScanForSecretPatterns(context.Background(), &stdout) != nil || diag.ScanForSecretPatterns(context.Background(), &stderr) != nil {
 					t.Fatal("ping claimed a relay path or disclosed diagnostic input")
 				}
 			}

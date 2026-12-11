@@ -2627,7 +2627,7 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 
 **Alternatives considered**: Orphaned goroutines (breaks the rule that every goroutine has an owner), a stream adapter with per-call cancel (larger change), node-id-only revoke, and stream-only revoke.
 
-**Consequences**: Tests cover a stuck `Send`, a stuck `Recv`, and revoke of a replaced stream not closing the new one.
+**Consequences**: Tests cover a stuck `Send`, a stuck `Recv`, and revoke of a replaced stream not closing the new one. The join timing is amended by ADR-148.
 
 ## ADR-145 — Shutdown uses two bounded budgets: control join, then containment
 
@@ -2679,3 +2679,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: The coordinator runs the tunnel script, a replacement origin design, an immediate TTY prompt, and removing the prompt from scope.
 
 **Consequences**: P1-14 cannot be accepted until the operator run is recorded. P1-12 and the BACKLOG entries for PG-33 and SG-17 are updated to match. The deferral is not a claim that either works.
+
+## ADR-148 — ADR-144 amendment: bounded stream join runs after the handler returns
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-08 |
+| Status | Accepted |
+| Task | P1-06, P1-08 |
+| Decision maker | Product owner |
+
+**Context**: ADR-144 says the stream handler cancels the RPC context and then joins its goroutines. With grpc-go, blocked `Send` and `Recv` are released only when the RPC context is cancelled, which happens after `Connect` returns. Cancelling the parent HTTP request context inside the handler (tried in round 53) aborts the stream before the handler's status is written, so clients received `Canceled` or missing trailers instead of the handler's status code.
+
+**Decision**: The bounded join of the send workers and the stream reader runs right after `Connect` returns, when gRPC cancels the RPC context. The bound stays `5 s` (`initial value`); a worker still running at the bound increments `AdmissionSnapshot.StreamJoinTimeout` and logs the fixed `transport_error` failure line (ADR-146), and is never waited on forever. Node revoke closes every stream of the node and `RevokeStream` closes exactly one stream, as in ADR-144.
+
+**Alternatives considered**: Cancelling the parent request context inside the handler (loses the status code), and a stream adapter with per-call cancel (larger change, rejected in ADR-144).
+
+**Consequences**: ADR-144 is superseded for the join timing only. The P1-06 and P1-08 specifications and the observability document cite this ADR. Tests cover a stuck `Send`, a stuck `Recv`, and a normally ending stream that keeps its status code and counts no join timeout.

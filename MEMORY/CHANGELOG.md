@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-08: Rounds 41 to 57, ADR-141 to ADR-148 and lab evidence
+
+- Landed bounded-resource, removed-node retention/address-reservation, abandonment-status, stream-join, shutdown-containment, enrollment-refusal exit 5 and lab/specification follow-up work. ADR-141 to ADR-148 are Accepted.
+- Shared lab VM on `ea60464`: overlay S1–S6 and S8 plus abandonment lifecycle passed (run `202612081549301423015`); S6 lost one reconnecting probe, within ADR-140. Transient `abandoning` status was not observed live; S7 remains in-process only (ADR-115). Host root routes, links and nftables ruleset were unchanged.
+- `make build-all` and mapped root `make test-abuse` passed on `ea60464`; unprivileged abuse fails by design on root-only AB-20 skips. `make check` passed on `4ed4b45`; Linux race passed on that commit (53 packages ok, exit 0). Earlier race run on `c40ad94` passed (53 packages ok).
+- Required operator tunnel run remains outstanding pending hostname/route confirmation. ADR-147 defers origin mTLS/SG-17 to Phase 5 and hidden TTY prompt/PG-33 to Phase 4. PG-41 (BUSY exit code) remains open. Phase 1 exit is not established; the owner accepts exit.
+
+Evidence: [rounds 41 to 57 record](records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md).
+
 ## 2026-12-07: Rounds 36 to 40, hardening and audits
 
 - Controller serve limits, runtime exit and control-attempt events, equal re-apply keeps live peers, audits (logs, goroutines, context, read bounds), fuzz seeds and abuse tests. Gate green on the lab VM. S6 still loses one probe; S5, S8 and the tunnel run are not done; backup is blocked on owner decisions.

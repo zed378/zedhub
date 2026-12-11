@@ -70,6 +70,7 @@ func New(deps Dependencies) (*Handler, error) {
 
 type Status struct {
 	State               string       `json:"state"`
+	Abandoning          bool         `json:"abandoning,omitempty"`
 	ControllerConnected bool         `json:"controllerConnected"`
 	NodeID              string       `json:"nodeID"`
 	NetworkID           string       `json:"networkID"`
@@ -160,6 +161,13 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		if err != nil || ctx.Err() != nil {
 			return operationFailure(ctx, err), nil
 		}
+		// ADR-143: project the process-owned operation even when no enrolled
+		// adapter exists yet; no stale overlay authority accompanies it.
+		if source, ok := h.deps.Runtime.(interface {
+			Snapshot() agentruntime.RuntimeStatus
+		}); ok && source.Snapshot().Abandoning {
+			status = Status{State: "abandoning", Abandoning: true, Addresses: []string{}, Peers: []StatusPeer{}}
+		}
 		return success(status)
 	case "ping":
 		return h.ping(ctx, req.Payload)
@@ -167,6 +175,10 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		return failure("INVALID_ARGUMENT"), nil
 	}
 }
+
+// upStatusPollInterval bounds how often up rechecks status after activation
+// (initial value, R59 lab finding).
+const upStatusPollInterval = 50 * time.Millisecond
 
 func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {
 	var request localapi.UpRequest
@@ -190,16 +202,32 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 	}
 	// ADR-099/P1-12: report the observed runtime state, not an invented "up"
 	// state that the CLI cannot interpret as successful activation.
-	result := upResult{State: "connecting"}
-	if h.deps.Status != nil {
+	if h.deps.Status == nil {
+		return success(upResult{State: "connecting"})
+	}
+	// ADR-110: Runtime.Up returns once the packet gate is open, but the status
+	// view is published just after the gate opens. Wait, bounded by the request
+	// deadline, only while status still says "connecting"; any other state is
+	// reported at once so disabled/expired/removed keep their exit codes.
+	ticker := time.NewTicker(upStatusPollInterval)
+	defer ticker.Stop()
+	for {
 		status, err := h.deps.Status.Status(ctx)
-		if err != nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return failure("NOT_CONNECTED"), nil
+		}
+		if err != nil {
 			return operationFailure(ctx, err), nil
 		}
-		result.State = status.State
-		result.NodeID, result.NetworkID, result.Addresses = status.NodeID, status.NetworkID, append([]string(nil), status.Addresses...)
+		if status.State != "connecting" {
+			return success(upResult{State: status.State, NodeID: status.NodeID, NetworkID: status.NetworkID, Addresses: append([]string(nil), status.Addresses...)})
+		}
+		select {
+		case <-ctx.Done():
+			return failure("NOT_CONNECTED"), nil
+		case <-ticker.C:
+		}
 	}
-	return success(result)
 }
 
 func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {

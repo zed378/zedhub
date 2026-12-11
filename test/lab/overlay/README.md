@@ -1,5 +1,50 @@
 # Phase 1 Overlay Lab Harness
 
+The P1-15 `p115.sh` scenario runs during S1 before member-c's ordinary daemon
+starts. Its first temporary daemon omits `controllerURL` from `agent.json`
+while retaining `controllerID` and `caFile`. It requires exit 2 when `up` has
+no controller address, then enrolls with `--controller "$CTRL_URL"` and
+requires `connected` with the gate open. It checks the canonical
+`controller_url` in root-owned mode-0600 `state/identity.json`, restarts the
+daemon, and requires successful address reuse without controller or key flags.
+A second fresh daemon with configured `controllerURL` must refuse a different
+origin with exit 2, publish no pending/identity state, and leave its
+namespace-local outbound TCP counter at zero (AB-01). CLI output is scanned
+before saving, with fixed diagnostics on secret detection (AB-21).
+
+`overlay_p115_omitted_controller_url=passed` is emitted only after these
+assertions and teardown; an interrupted or failed started scenario records
+`overlay_p115_omitted_controller_url=failed` through the runner's cleanup trap.
+The run tracks temporary daemon PIDs, keeps private state/key files under its
+trap-owned fixtures, and confines network objects to member-c's `zhlab-`
+namespace. Temporary interfaces use `zhlab-wg115a`/`zhlab-wg115b`, UDP ports
+51824/51825, and a `zhlab-p115-...` counter table. State files are removed on
+success and by the runner trap on failure. This scenario has **not been run**
+on the Linux VM; neither its assertions nor its integration establish a pass.
+
+The PG-39 `abandon-pending.sh` scenario runs during S1 before member-c owns
+its ordinary overlay. It uses a temporary daemon and protected synthetic keys
+in that member's existing `zhlab-` namespace to check refused enrollment,
+replacement of the pending operation, fresh enrollment, refusal to abandon an
+enrolled identity, and teardown. Its state directory is removed with the
+runner's private fixtures; its daemon is tracked by the runner's cleanup trap.
+
+`overlay_abandon_pending_lifecycle=passed` covers those stable assertions.
+ADR-143 status evidence is separate: `overlay_abandon_pending_status=passed`
+requires the observer to actually see `state=abandoning` with the optional
+field true and the gate closed, then see `down`. A missed transient is reported
+as `pending`, never a pass, and causes `--strict-p1-13` to fail. The binary has
+no documented storage pause/ack seam; polling alone does not establish a
+deterministic live observation. Component tests use a preparer barrier for
+both successful and failed abandonment. These additions have not yet been
+executed on the Linux lab VM.
+
+Offline observer checks (also runnable on Windows):
+
+```text
+python -m unittest discover -s test/lab/overlay -p test_abandon_pending.py -v
+```
+
 **Status:** Partial P1-13 overlay harness — preflight, `zhlab-` topology, NAT
 setup, controller TLS 1.3 startup (`zedhub-controller serve`), `/healthz` and
 denied `/api/v1/*` surface probes, TLS 1.2 rejection probe, host-admin
@@ -50,8 +95,8 @@ Phase 1 uses **userspace WireGuard only** (`wireguard-go`, ADR-118), with no
 kernel-backend run or automatic backend detection. P1 ping selectors are
 canonical node IDs or overlay addresses of visible peers; names are refused
 without lookup or echo (ADR-116). `up --abandon-pending` (ADR-117) is wired
-through the CLI, daemon, and bootstrap; overlay lab execution of `--abandon-pending`
-and omitted-`controllerURL` (`P1-15`) remains separate work.
+through the CLI, daemon, and bootstrap; omitted-`controllerURL` (`P1-15`) now
+has the scenario described above, with Linux execution evidence still pending.
 
 For S6, the required round 31 ADR-114 contract is
 `history_epoch = (base << 32) + n`: one durable base increment/read per
@@ -104,6 +149,35 @@ Matches [P1-13 Section 08](../../../MEMORY/specs/P1-13-integration-and-abuse-sui
    stateless `nftables` SHA-256.
 
 ## Linux VM commands
+
+`--output DIR` selects the evidence directory. Before creating any namespace
+(including with `ZHLAB_PREFLIGHT_ONLY=1`), the runner refuses an existing output
+directory or existing `agent-a`, `agent-b`, `agent-c`, or `agent-e` child that
+is not a directory owned by UID 0 or has group/other write bits (`mode & 0022`).
+Agent children must not be symlinks. Output aliases are resolved as with the
+runner's `cd -P` before checking. Missing directories are created as root with
+mode `0700`; existing unsafe ownership or permissions are not repaired.
+Refusal exits nonzero with the single fixed diagnostic:
+
+```text
+test-lab: unsafe output directory: socket directory and parent must be root-owned directories without group/other write (ADR-044, ADR-059)
+```
+
+This matches `internal/agent/localapi/server_linux.go` (`openSocketDirectory`
+and `verifyDirectory`): it checks the socket directory and its immediate
+parent, which are the agent child and output directory in this harness.
+It does **not** require every higher ancestor to be root-owned or non-writable.
+The default root-created `mktemp` directory under `${TMPDIR:-/tmp}` therefore
+continues to satisfy the check even when `/tmp` is mode `1777`. A directory
+under a user's home fails this check if the output directory itself is still
+owned by that user; `sudo` does not change an existing directory's owner.
+
+Linux regression checks must cover foreign-owned and group/other-writable
+output directories, unsafe existing agent children (including symlinks),
+a missing nested output path, and the default mktemp path. For refusal cases,
+compare `ip netns list` before/after and require the fixed diagnostic without
+namespace creation. Shell syntax, ShellCheck and live Linux results remain
+separate validation evidence.
 
 ```bash
 # Missing-tool negative preflight checks:

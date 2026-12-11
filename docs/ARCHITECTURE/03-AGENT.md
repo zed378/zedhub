@@ -68,6 +68,8 @@ State files inside `stateDir` (root-owned `0600` regular files, no symlink follo
 | `identity.json` | Completed enrollment identity (`ADR-101`, `ADR-113`): versioned strict JSON (`<= 4 KiB`) holding `controller_id`, optional `controller_url`, `network_id`, `node_id`, and `client_op_id`, written atomically after the initial protected installation record (`ADR-108`) and never silently overwritten by a different identity. |
 | Protected installation record | Single versioned HMAC-SHA-256 record under a separate 32-byte node-local key holding the nondecreasing revision floor, pending candidate, and last committed installation with `ADR-088` canonical digests (`ADR-058`, `ADR-089`). Created at successful enrollment before `identity.json` (`ADR-108`); once `identity.json` exists, a missing or corrupt record is always an error. Under `ADR-057`, P1 never reopens traffic from disk after restart; the record supplies the revision floor and diagnostics only. |
 
+Agent state and key-storage directory `flock` acquisition retries non-blocking exclusive attempts for at most `5 s` (`initial value`, ADR-141), then fails closed with fixed errors (`state storage: lock failed` or `key storage: cannot serialize identity access`). This bounded storage wait is separate from the fail-fast process-lifetime `agent.lock` above.
+
 ## Operating flow
 
 ### Process entry and exit contract
@@ -108,6 +110,7 @@ Failed secure setup fails closed; path selection never grants membership or pack
 
 The receiving agent checks every packet against its compiled inbound filter. On Linux, the filter runs after decryption in an agent-owned `inet` nftables table (`zedhub_filter` in production; `zhlab-`-prefixed in the NAT lab) scoped to the configured tunnel `interfaceName` (default `zedhub0`, max `15` bytes, `ADR-104`) on input and forward paths (`ADR-042`, `ADR-055`). P1 tests these policy semantics on wireguard-go TUN only (ADR-118); direct and P2 relayed packets converge on this filter. Policy updates are atomic, and the drop gate remains closed until the ADR-029 deny-barrier installation sequence verifies. Phase 1 supports `nftables 1.1.6` only (`ADR-100`). If the `nftables` version is refused, the agent may run at most one command that closes its own gate (`gate_open`) without opening it or creating/modifying any other object, stays not ready, and reports failure (`ADR-106`; `filter.NFTManager.CloseGateOnVersionRefusal` is exposed through `internal/agent/hostlinux` and called by `internal/agent/install/barrier.go`, and the R39 coordinator reports S4(e1) passing); on any other filter/barrier failure, the agent detaches its owned interface and reports `filter_unavailable` (`ADR-055`). The agent manages only its own table and never modifies other nftables tables.
 Peer AllowedIPs are exactly the peer's assigned addresses plus approved routes (`/32` and `/128` only in P1).
+The Linux userspace WireGuard UAPI socket serves at most `8` concurrent connections (`initial value`, ADR-141); excess connections are closed immediately without waiting for a slot.
 P3 introduces the full ACL compiler/filter evidence; P1 must already test peer source-address spoofing (AB-03).
 Any later kernel integration must preserve the same security invariants; remaining integration details are tracked under PG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
 

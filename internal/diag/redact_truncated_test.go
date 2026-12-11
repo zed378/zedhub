@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -26,7 +27,7 @@ func TestAB21RedactTruncatedQuotedCredential(t *testing.T) {
 			if !strings.Contains(got, Redacted) {
 				t.Fatal("truncated quoted credential was not marked as redacted")
 			}
-			if err := ScanForSecretPatterns(strings.NewReader(got)); err != nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(got)); err != nil {
 				t.Fatal("redacted truncated credential rejected")
 			}
 		})
@@ -39,7 +40,7 @@ func TestAB21ScannerRejectsTruncatedQuotedRedactedPrefix(t *testing.T) {
 		`password="[REDACTED] fixture tail`,
 		`password='[REDACTED] fixture tail`,
 	} {
-		if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+		if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err == nil {
 			t.Fatal("truncated quoted credential with redacted prefix bypassed scanner")
 		} else if strings.Contains(err.Error(), "fixture") || strings.Contains(err.Error(), "tail") {
 			t.Fatal("scanner error exposed truncated credential bytes")
@@ -52,10 +53,10 @@ func TestAB21ScannerRejectsTruncatedQuotedRedactedSingleByteSuffix(t *testing.T)
 	for _, quote := range []string{`"`, `'`} {
 		for _, suffix := range []string{"x", `\`, "\n"} {
 			input := "password=" + quote + Redacted + suffix
-			if err := ScanForSecretPatterns(strings.NewReader(input)); err == nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(input)); err == nil {
 				t.Fatal("truncated quoted credential suffix bypassed scanner")
 			}
-			if err := ScanForSecretPatterns(strings.NewReader(Redact(input))); err != nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(Redact(input))); err != nil {
 				t.Fatal("redacted truncated credential rejected")
 			}
 		}
@@ -83,14 +84,14 @@ func TestAB21ScannerRejectsTruncatedPrivateKey(t *testing.T) {
 	for _, kind := range []string{"", "RSA ", "EC ", "OPENSSH "} {
 		t.Run(kind, func(t *testing.T) {
 			input := "-----BEGIN " + kind + "PRIVATE KEY-----\nfixture-truncated-key-body"
-			err := ScanForSecretPatterns(strings.NewReader(input))
+			err := ScanForSecretPatterns(context.Background(), strings.NewReader(input))
 			if err == nil {
 				t.Fatal("truncated private key bypassed secret scanner")
 			}
 			if strings.Contains(err.Error(), "fixture-truncated-key-body") {
 				t.Fatal("scanner error exposed truncated private key body")
 			}
-			if err := ScanForSecretPatterns(strings.NewReader(Redact(input))); err != nil {
+			if err := ScanForSecretPatterns(context.Background(), strings.NewReader(Redact(input))); err != nil {
 				t.Fatal("redacted truncated private key rejected")
 			}
 		})

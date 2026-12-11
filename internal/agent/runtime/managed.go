@@ -12,6 +12,25 @@ import (
 
 var ErrPrepareUp = errors.New("agent runtime: enrollment preparation failed")
 
+type preparationError struct{ code string }
+
+func (e preparationError) Error() string          { return ErrPrepareUp.Error() }
+func (e preparationError) Unwrap() error          { return ErrPrepareUp }
+func (e preparationError) LocalErrorCode() string { return e.code }
+
+// AB-21/P1-11/P1-12: retain only fixed preparation codes, never dependency
+// diagnostics or their unwrap chain, which may contain enrollment credentials.
+func sanitizePreparationError(err error) error {
+	var coded interface{ LocalErrorCode() string }
+	if errors.As(err, &coded) {
+		switch code := coded.LocalErrorCode(); code {
+		case "NOT_ENROLLED", "ENROLLMENT_FAILED", "CONTROLLER_UNREACHABLE", "TIMEOUT", "INVALID_ARGUMENT", "INTERNAL":
+			return preparationError{code: code}
+		}
+	}
+	return ErrPrepareUp
+}
+
 // ErrNotConnected means that the operation ended before verified gate readiness.
 // The process-owned connection attempt continues (ADR-110).
 var ErrNotConnected = errors.New("agent runtime: not connected")
@@ -29,8 +48,11 @@ type UpPreparer interface {
 // ADR-099 state with the installer and authenticated peer views; Running alone
 // never means that the gate is open (ADR-057, AB-13).
 type RuntimeStatus struct {
-	Running             bool
-	Starting            bool
+	Running  bool
+	Starting bool
+	// Abandoning is true only while pending enrollment state is being removed
+	// (ADR-143). It is intentionally separate from Starting.
+	Abandoning          bool
 	Stopping            bool
 	ControllerConnected bool
 }
@@ -52,6 +74,7 @@ type managedRun struct {
 	started    chan struct{}
 	gateChecks chan chan bool
 	starting   bool
+	abandoning bool
 	stopping   bool
 	err        error
 }
@@ -81,7 +104,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 		select {
 		case <-old.done:
 		default:
-			busy := old.starting || old.stopping
+			busy := old.starting || old.abandoning || old.stopping
 			m.mu.Unlock()
 			if busy {
 				return ErrAlreadyRunning
@@ -93,7 +116,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 				err := m.prepare.PrepareUp(ctx, controllerURL, networkID, key)
 				clear(key)
 				if err != nil {
-					return ErrPrepareUp
+					return sanitizePreparationError(err)
 				}
 			}
 			return m.waitConnected(ctx, old)
@@ -115,7 +138,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 	// the process owns reconnecting even if the readiness wait times out.
 	stopRequestCancel()
 	if err != nil || runCtx.Err() != nil {
-		result := ErrPrepareUp
+		result := sanitizePreparationError(err)
 		if runCtx.Err() != nil {
 			result = context.Canceled
 		}
@@ -285,7 +308,7 @@ func (m *Managed) Snapshot() RuntimeStatus {
 		return RuntimeStatus{}
 	default:
 	}
-	st := RuntimeStatus{Starting: op.starting, Stopping: op.stopping, Running: !op.starting && !op.stopping}
+	st := RuntimeStatus{Starting: op.starting, Abandoning: op.abandoning, Stopping: op.stopping, Running: !op.starting && !op.abandoning && !op.stopping}
 	if source, ok := m.runtime.cfg.Control.(interface{ Status() control.ClientStatus }); ok && st.Running {
 		st.ControllerConnected = source.Status().State == control.StateConnected
 	}

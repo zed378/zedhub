@@ -125,32 +125,48 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 	// The complete P1-11 section 09 catalog plus future-code handling. Exercise
 	// server encoding through the real client before checking P1-12 exit codes.
 	for _, tc := range []struct {
-		code string
-		exit int
+		code    string
+		exit    int
+		message string
 	}{
-		{"INVALID_ARGUMENT", 2}, {"PERMISSION_DENIED", 3}, {"NOT_ENROLLED", 5},
-		{"ENROLLMENT_FAILED", 5}, {"CONTROLLER_UNREACHABLE", 4}, {"PEER_NOT_FOUND", 6},
-		{"POLICY_DENIED", 6}, {"GATE_CLOSED", 1}, {"TIMEOUT", 7}, {"UNIMPLEMENTED", 2},
-		{"BUSY", 1}, {"INTERNAL", 1}, {"SYNTHETIC_SECRET_FUTURE_CODE", 1},
-		{"NOT_CONNECTED", 4},
+		{"INVALID_ARGUMENT", 2, "daemon rejected an invalid or unsupported operation"},
+		{"PERMISSION_DENIED", 3, "permission denied accessing local agent socket (requires root or configured operator group)"},
+		{"NOT_ENROLLED", 5, "node is not enrolled; provide a pre-auth key via --preauth-key-file or --preauth-key-stdin"},
+		{"ENROLLMENT_FAILED", 5, "enrollment rejected by controller (invalid, expired, revoked, or already consumed pre-auth key)"},
+		{"CONTROLLER_UNREACHABLE", 4, "controller is unreachable; check the daemon controller configuration"},
+		{"NOT_CONNECTED", 4, "overlay is not connected; the agent keeps trying; inspect daemon status"},
+		{"PEER_NOT_FOUND", 6, "peer is not in your authorized peer list or has no active echo grant"},
+		{"POLICY_DENIED", 6, "peer is not in your authorized peer list or has no active echo grant"},
+		{"GATE_CLOSED", 1, "overlay packet gate is closed; inspect daemon status"},
+		{"TIMEOUT", 7, "operation timed out"},
+		{"UNIMPLEMENTED", 2, "daemon rejected an invalid or unsupported operation"},
+		// P1-12 section 11 does not assign BUSY; preserve its existing general-failure fallback.
+		{"BUSY", 1, "daemon rejected the operation; inspect daemon status"},
+		{"INTERNAL", 1, "daemon rejected the operation; inspect daemon status"},
+		{"SYNTHETIC_SECRET_FUTURE_CODE", 1, "daemon rejected the operation; inspect daemon status"},
 	} {
-		for _, machine := range []bool{false, true} {
-			t.Run(tc.code+map[bool]string{false: "/human", true: "/json"}[machine], func(t *testing.T) {
-				response := localapi.Response{Error: &localapi.RPCError{Code: tc.code, Message: "SYNTHETIC_SECRET_remote_diagnostic"}}
-				conn := &protocolConn{reply: bytes.NewReader(serverFrame(t, response))}
-				var out, errout bytes.Buffer
-				runner := cli.Runner{Stdout: &out, Stderr: &errout, Caller: localclient.Client{DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
-				args := []string{"status"}
-				if machine {
-					args = append(args, "--json")
-				}
-				if got := runner.Run(context.Background(), args); got != tc.exit {
-					t.Fatalf("exit=%d want=%d", got, tc.exit)
-				}
-				if out.Len() != 0 || errout.Len() == 0 || strings.Contains(errout.String(), "SYNTHETIC_SECRET") {
-					t.Fatal("daemon failure was not surfaced safely")
-				}
-			})
+		for _, method := range []string{"up", "down", "status", "ping"} {
+			for _, machine := range []bool{false, true} {
+				t.Run(tc.code+"/"+method+map[bool]string{false: "/human", true: "/json"}[machine], func(t *testing.T) {
+					response := localapi.Response{Error: &localapi.RPCError{Code: tc.code, Message: "SYNTHETIC_SECRET_remote_diagnostic"}}
+					conn := &protocolConn{reply: bytes.NewReader(serverFrame(t, response))}
+					var out, errout bytes.Buffer
+					runner := cli.Runner{Stdout: &out, Stderr: &errout, Caller: localclient.Client{DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
+					args := []string{method}
+					if method == "ping" {
+						args = append(args, "100.64.0.3")
+					}
+					if machine {
+						args = append(args, "--json")
+					}
+					if got := runner.Run(context.Background(), args); got != tc.exit {
+						t.Fatalf("exit=%d want=%d", got, tc.exit)
+					}
+					if out.Len() != 0 || errout.String() != "zedhub "+method+": "+tc.message+"\n" {
+						t.Fatal("daemon failure did not produce only its fixed diagnostic on stderr")
+					}
+				})
+			}
 		}
 	}
 }

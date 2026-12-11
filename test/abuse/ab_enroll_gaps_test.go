@@ -1473,7 +1473,7 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 			t.Fatal("telemetry leaked secret fragment")
 		}
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(telemetry)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(telemetry)); err != nil {
 		t.Fatal("diag.ScanForSecretPatterns flagged telemetry")
 	}
 
@@ -1487,7 +1487,7 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 		if strings.Contains(rowText, wire) || strings.Contains(rowText, "zhpa_") || strings.Contains(rowText, pepHex) {
 			t.Fatal("audit event leaked secret")
 		}
-		if err := diag.ScanForSecretPatterns(strings.NewReader(rowText)); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(rowText)); err != nil {
 			t.Fatal("audit event failed diag scan")
 		}
 	}
@@ -1551,7 +1551,7 @@ func TestAB21_IPAM_ErrorsRedactInputAndPassDiagScan(t *testing.T) {
 				t.Fatal("IPAM error leaked canary input")
 			}
 		}
-		if err := diag.ScanForSecretPatterns(strings.NewReader(msg)); err != nil {
+		if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(msg)); err != nil {
 			t.Fatal("IPAM error failed diag scan")
 		}
 	}

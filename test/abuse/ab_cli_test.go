@@ -50,7 +50,7 @@ func TestAB21_CLI_NetworkAndNotConnectedPreserveCredentialBoundary(t *testing.T)
 			t.Fatal("CLI retained credential after not-connected result")
 		}
 	}
-	if diag.ScanForSecretPatterns(&errout) != nil {
+	if diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 		t.Fatal("credential leaked to diagnostic output")
 	}
 }
@@ -79,7 +79,7 @@ func TestAB21_CLI_RejectsRawSecretFlags(t *testing.T) {
 		if code := r.Run(context.Background(), cmd); code != 2 {
 			t.Fatalf("code=%d", code)
 		}
-		if diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+		if diag.ScanForSecretPatterns(context.Background(), &out) != nil || diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 			t.Fatal("secret leaked")
 		}
 	}
@@ -102,7 +102,7 @@ func TestAB21_CLI_OutputAndErrorsRedactSecrets(t *testing.T) {
 			if r.Run(context.Background(), args) != 1 {
 				t.Fatal("unexpected remote failure status")
 			}
-			if diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+			if diag.ScanForSecretPatterns(context.Background(), &out) != nil || diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 				t.Fatal("secret leaked")
 			}
 		}
@@ -123,7 +123,7 @@ func TestAB21_CLI_ADR099StatusStillRedactsSecrets(t *testing.T) {
 		if r.Run(context.Background(), args) != 0 {
 			t.Fatal("valid status result was rejected")
 		}
-		if strings.Contains(out.String(), secret) || diag.ScanForSecretPatterns(&out) != nil || diag.ScanForSecretPatterns(&errout) != nil {
+		if strings.Contains(out.String(), secret) || diag.ScanForSecretPatterns(context.Background(), &out) != nil || diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 			t.Fatal("status output leaked a pre-auth key")
 		}
 	}
@@ -147,7 +147,7 @@ func TestAB01_CLI_EnrollmentFailuresSurfacedSafely(t *testing.T) {
 			if !strings.Contains(errout.String(), "enrollment rejected") {
 				t.Fatal("no actionable error")
 			}
-			if diag.ScanForSecretPatterns(&errout) != nil {
+			if diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 				t.Fatal("secret leaked")
 			}
 		})

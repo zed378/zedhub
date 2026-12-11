@@ -20,7 +20,7 @@ Components emit structured operational events with a timestamp, component identi
 
 The agent, controller, and relay must redact sensitive fields before logging. Log context must not include credentials, private key material, session identifiers, plaintext packets, or unbounded client-controlled strings. Where correlation is needed, use an explicitly designed non-secret correlation identifier; do not use a credential as a correlation value.
 
-Diagnostic output must not turn packet capture or verbose protocol payload logging into a routine operational path. Troubleshooting guidance may request bounded, redacted metadata only. Under ADR-125 (PG-29), there is no sensitive diagnostic mode.
+Diagnostic output must not turn packet capture or verbose protocol payload logging into a routine operational path. Troubleshooting guidance may request bounded, redacted metadata only. Under ADR-125 (PG-29), there is no sensitive diagnostic mode. Under ADR-141, `diag.ScanForSecretPatterns` takes a `context.Context` with a caller-set `5 s` deadline (`initial value`); cancellation and read failures return a fixed error without diagnostic content. The caller owns the reader and must arrange for any in-flight read to unblock.
 
 Operational logs from `zedhubd` and `zedhub-controller` write to `stderr` as `slog` text using the fixed category fields defined below, with UTC timestamps from the host clock (ADR-125). Log rotation and retention belong to `journald` or the service manager, applying Q-10's `30 days` (`initial value`) retention policy for operational logs. The P3 audit export format is decided in Phase 3 (`P3`, ADR-125).
 
@@ -66,7 +66,7 @@ configuration paths are included (AB-21).
 | `stream_open` | Planned production wiring (sink implemented): an actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
 | `stream_close` | Planned production wiring (sink implemented): one admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
 | `netmap_publish` | Planned production wiring (sink implemented): actual enqueue/send outcome; subscription completion must not be labelled publication. |
-| `transport_error` | HTTP/TLS server error log of the controller listener (ADR-146): fixed `outcome=failure reason=failure`, never the raw error text (AB-21, ADR-125). |
+| `transport_error` | HTTP/TLS server error log of the controller listener (ADR-146), or a stream worker not joined within `5 s` (`initial value`, ADR-144): fixed `outcome=failure reason=failure`, never the raw error text (AB-21, ADR-125). |
 
 Error classification permits `none`, `canceled`, `deadline`, `eof`,
 `resource_exhausted`, `queue_overflow`, `unauthenticated`, `permission_denied`,
@@ -76,6 +76,8 @@ from capacity; Unauthenticated does not distinguish identity from proof.
 Only the enforcing layer can supply those finer categories; never infer
 them from error strings. Production hooks must preserve this boundary and
 avoid duplicate decorator/branch rejection lines.
+
+Per ADR-148 (amending ADR-144), the bounded stream-worker joiner starts as `Connect` returns, when gRPC cancels the RPC context and releases `Send`/`Recv`, so the handler's status code is kept.
 
 These events are separate from transactional administrative audit records.
 Under ADR-125 (PG-29), operational logs write `slog` text to `stderr` with UTC
@@ -87,7 +89,7 @@ format is decided in Phase 3.
 
 The controller records administrative state changes in its audit store. Each record identifies the actor, action, target, time, and outcome, and is committed in the same transaction as the change. Audit records must not include secrets or private keys.
 
-Audit access is authorized through the management API and follows role scope. Audit history is retained according to the installation policy; Q-10 tracks the proposed one-year audit retention initial value. A change to retention requires an owner decision.
+Audit access is authorized through the management API and follows role scope. Audit history is retained according to the installation policy; Q-10 tracks the proposed one-year audit retention initial value. A change to retention requires an owner decision. Audit-event pruning uses batches of at most `1000` deleted rows (`initial value`, ADR-141), each in a separate short transaction that also records its `audit.prune` event.
 
 ## Metrics
 
@@ -100,6 +102,8 @@ Initial metric families include:
 | Controller | API request outcomes and latency, active control sessions, netmap distribution outcomes, database health, and resource pressure |
 | Relay | Authenticated session count, forwarding outcomes and byte counts, transport health, STUN request outcomes, and resource pressure |
 | Agent | Control-session state, selected direct or relay path, path-change outcomes, and local interface health |
+
+The in-process `AdmissionSnapshot` counter `StreamJoinTimeout` increments for each receive worker or tracked send-worker group still unjoined at the `5 s` bound (`initial value`, ADR-144), alongside the fixed `transport_error` failure line above. It is available through `AdmissionController.Snapshot()`; this does not imply a Prometheus exporter exists.
 
 P1-16 adds the following **planned** bounded controller counters. They remain planned until the controller sender implementation is present and verified. Neither metric uses stream, node, network or session labels.
 

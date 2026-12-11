@@ -2,6 +2,7 @@ package abuse
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -28,13 +29,13 @@ func TestAB21_DiagnosticHarness(t *testing.T) {
 			if !strings.Contains(redacted, diag.Redacted) {
 				t.Fatal("redacted diagnostic does not identify removed value")
 			}
-			if err := diag.ScanForSecretPatterns(strings.NewReader(redacted)); err != nil {
+			if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(redacted)); err != nil {
 				t.Fatalf("scanner rejected redacted diagnostic: %v", err)
 			}
 
 			// Failed-operation output is scanned before it can be surfaced; the
 			// scanner error must not copy the synthetic value into test output.
-			err := diag.ScanForSecretPatterns(bytes.NewBufferString(diagnostic))
+			err := diag.ScanForSecretPatterns(context.Background(), bytes.NewBufferString(diagnostic))
 			if err == nil {
 				t.Fatal("scanner accepted diagnostic containing synthetic canary")
 			}

@@ -55,6 +55,9 @@ type Repository interface {
 	PruneOutbox(ctx context.Context, params PruneOutboxParams) (int64, error)
 	PruneExpiredRetryBindings(ctx context.Context, cutoffUnix int64, limit int) (int64, error)
 	PruneAuditEvents(ctx context.Context, params PruneAuditParams) (int64, error)
+	// PruneRemovedNodes uses the injected current Unix time and returns detail rows
+	// pruned, including dependent rows. Reservations and audits survive (ADR-142).
+	PruneRemovedNodes(ctx context.Context, nowUnix int64, limit int) (int64, error)
 
 	// Audit and diagnostics
 	ListAuditEvents(ctx context.Context, networkID *ID, req PageRequest) (*Page[AuditEvent], error)

@@ -41,6 +41,10 @@ type Installer interface {
 	Down(ctx context.Context) error
 }
 
+type gateCloser interface {
+	CloseGateOnExpiry(context.Context) error
+}
+
 // NetmapSource validates snapshots/deltas and sends every accepted view to the
 // installer behind its deny barrier. CheckLease closes the gate on expiry while
 // allowing the control session to reconnect for fresh authenticated state.
@@ -249,11 +253,17 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		r.cfg.ExitObserver(result)
 	}
 	shutdownCtx := beginShutdown()
+	// ADR-145: close the packet gate before either bounded wait begins.
+	shutdownFailed := false
+	if closer, ok := r.cfg.Installer.(gateCloser); ok {
+		if err := closer.CloseGateOnExpiry(shutdownCtx); err != nil {
+			shutdownFailed = true
+		}
+	}
 	cancel(control.ErrCauseShutdown)
-	// ADR-098: joining the writer and tearing down share one budget.
+	// ADR-145: control join gets one ShutdownTimeout budget.
 	r.cancelProbes()
 
-	shutdownFailed := false
 	if !sessionExited {
 		select {
 		case sessionErr := <-sessionDone:
@@ -267,12 +277,9 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		}
 	}
 	if !sessionExited {
-		// A stuck writer must not leave the gate open (hard rule 3). Detach is
-		// best effort under a fresh containment bound after the join consumed the
-		// initial budget. This can spend up to two ShutdownTimeout periods
-		// (R50/U375: the ADR-098 shared-deadline discrepancy needs clarification).
-		// An expired context can prevent Down from closing the gate at all; retain
-		// containment here until the shared-budget contract covers stuck writers.
+		// ADR-145: teardown containment gets one fresh ShutdownTimeout budget.
+		// There is no third wait, and the fresh context lets Installer.Down take
+		// its lock even after the control join exhausted its context.
 		shutdownFailed = true
 		stuckCtx, stuckCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
 		_ = r.detachAndDown(stuckCtx)

@@ -89,7 +89,7 @@ func TestAB21_RepositoryErrorsAndMigrationDiagnosticsRedactSecrets(t *testing.T)
 		if strings.Contains(msg, canary) {
 			t.Fatalf("%s error leaked synthetic canary", name)
 		}
-		if scanErr := diag.ScanForSecretPatterns(strings.NewReader(msg)); scanErr != nil {
+		if scanErr := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(msg)); scanErr != nil {
 			t.Fatalf("%s error failed diag scan: %v", name, scanErr)
 		}
 	}

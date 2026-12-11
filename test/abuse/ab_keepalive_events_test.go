@@ -103,7 +103,7 @@ func TestAB26_ControlKeepalive_NoStateChangeOrPerMessageLog(t *testing.T) {
 	if got := bytes.Count([]byte(afterLogs), []byte("\n")) - bytes.Count([]byte(beforeLogs), []byte("\n")); got != 1 {
 		t.Fatalf("events after keepalives and duplicate = %d, want one duplicate event", got)
 	}
-	if err := diag.ScanForSecretPatterns(strings.NewReader(afterLogs)); err != nil {
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(afterLogs)); err != nil {
 		t.Fatal("keepalive logs contain secret-like data")
 	}
 	for _, forbidden := range []string{fixture.GetNetworkId(), fixture.GetRecipientNodeId(), "controller.test", addr} {
@@ -136,7 +136,7 @@ func TestAB21_ControlKeepalive_FailedApplyEventsRedactContext(t *testing.T) {
 			if logs == "" {
 				t.Fatal("failed apply emitted no diagnostic event")
 			}
-			if err := diag.ScanForSecretPatterns(strings.NewReader(logs)); err != nil {
+			if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(logs)); err != nil {
 				t.Fatal("failed apply logs contain secret-like data")
 			}
 			if strings.Contains(logs, tc.detail) {

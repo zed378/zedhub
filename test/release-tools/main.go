@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/release"
@@ -353,7 +354,9 @@ func selfTestCmd(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintln(&out, "release_self_test=metadata_and_sbom_harness=passed")
 
-	if err := diag.ScanForSecretPatterns(bytes.NewReader(out.Bytes())); err != nil {
+	scanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := diag.ScanForSecretPatterns(scanCtx, bytes.NewReader(out.Bytes())); err != nil {
 		return fmt.Errorf("self-test output failed secret scan: %w", err)
 	}
 	_, err := io.Copy(stdout, &out)

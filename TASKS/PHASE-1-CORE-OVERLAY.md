@@ -320,7 +320,7 @@ Latest restart evidence is run `202612081549301423015` on `ea60464`: `reconnecti
 
 | | |
 |---|---|
-| **Status** | WIP: controller flag normalization, optional configured URL, durable enrollment controller binding, active-session override validation and AB-01/AB-21 tests are implemented. S1 enrollment passed on `ea60464`; omitted-`controllerURL` real-controller lab verification remains unrecorded. Linux race and latest gates recorded above |
+| **Status** | WIP: controller flag normalization, optional configured URL, durable enrollment controller binding, active-session override validation and AB-01/AB-21 tests are implemented. S1 enrollment passed on `ea60464`; the omitted-`controllerURL` real-controller lab scenario `p115_omitted_controller_url` passed on `615a4b8` (run `202612081632501643145`). Linux race and latest gates recorded above |
 | **Size** | S (estimate) |
 | **Depends on** | P1-05, P1-12 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Enrollment](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-15-controller-flag.md), [CLI specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-021, ADR-107, ADR-113 |

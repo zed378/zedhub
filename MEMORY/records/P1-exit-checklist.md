@@ -1,6 +1,6 @@
 # Phase 1 exit checklist mapped to evidence
 
-**Working document — not an acceptance claim.** Prepared by R39/U244 on 2026-12-07; updated by R57/U572 on 2026-12-08. Phase 1 exit is not established; the owner accepts exit. Evidence is coordinator-reported, not rerun by this documentation unit. The [R57 record](2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) supersedes current scenario summaries: S1–S6 and S8 plus abandonment lifecycle passed on `ea60464`, run `202612081549301423015`; S6 used the ADR-140 one-probe budget. Live transient abandonment status and the required operator tunnel run remain pending; S7 stays in-process only.
+**Working document — not an acceptance claim.** Prepared by R39/U244 on 2026-12-07; updated by R57/U572 on 2026-12-08 and reconciled on 2026-12-14. Phase 1 exit is not established; the owner accepts exit. Evidence is coordinator-reported, not rerun by this documentation unit. The [R57 record](2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) supersedes current scenario summaries: S1–S6 and S8 plus abandonment lifecycle passed on `ea60464`, run `202612081549301423015`; S6 used the ADR-140 one-probe budget. Run `202612081632501643145` on `615a4b8` passed the same scenarios plus `p115_omitted_controller_url`. Live transient abandonment status and the required operator tunnel run remain pending; S7 stays in-process only.
 
 ## Authority and evidence rules
 
@@ -23,6 +23,7 @@ Reported on 2026-12-08, shared lab VM, root except the explicitly unprivileged r
 | `make test-abuse` as unprivileged `infra` | `ea60464` | Fails by design: root-only AB-20 socket tests skip, and the gate rejects skips. |
 | `make check` | `4ed4b45` | Passed: pinned Go 1.27.4 gofmt, golangci-lint, vet, staticcheck, gosec, govulncheck, gitleaks, proto lint/drift and buf breaking against main's `proto/` via `BUF_BREAKING_AGAINST`. |
 | Linux `go test -race ./...` | `4ed4b45` | Passed: 53 packages ok, exit 0 |
+| Linux `go test -race ./...` | `615a4b8` | Passed: 53 packages ok, exit 0 |
 | Earlier Linux `go test -race ./...` | `c40ad94` | Passed: 53 packages ok; does not prove the later revision. |
 
 These results cover different revisions. No final-revision full-suite or Phase 1 acceptance claim follows.
@@ -38,7 +39,7 @@ These results cover different revisions. No final-revision full-suite or Phase 1
 | TLS 1.3 outbound challenge/netmap/reconnect, replay fails closed (AC-05) | Direct TLS VM runs and transcript/transport component evidence; S1/S2 pass. | Partial: real public-edge long-lived stream and grant-update receipt not established; current load/replay/fuzz evidence still needs review. | P1-06/P1-07/P1-08/P1-14; coordinator |
 | Restricted socket and safe diagnostics (AC-08) | Root mapped abuse suite passed on `ea60464`; unprivileged run fails by design because root-only AB-20 socket tests skip. Historical key/socket coverage remains scoped to its runs. | Review per-test permission/canary evidence; aggregate result does not prove every diagnostic path. Windows Administrators runtime enforcement is P4. | P1-02/P1-11/P1-12; coordinator |
 | Administrative mutation + audit atomicity (AC-18, P1 part) | Repository transaction/failure tests in historical VM gates; admin surface tests added in R37. | Partial: current-revision transaction-fault tests need Linux output; P3 audit API/RBAC is outside P1 acceptance. | P1-01/P1-03/P1-05; coordinator |
-| Real Cloudflare Tunnel stream (ADR-085/119/147) | Tooling and historical records do not establish the required operator run for this inventory. | **Outstanding:** waiting on the owner's hostname and route confirmation; operator runs in their own session and supplies fixed sanitized results. | P1-14; operator/coordinator |
+| Real Cloudflare Tunnel stream (ADR-085/119/147) | [2026-12-07 addenda](2026-12-07-P1-rounds36-40-hardening-and-audits.md): five-minute idle window passed twice after ADR-139 and update delivery verified twice through the real tunnel; transport evidence only. | **Outstanding:** waiting on the owner's hostname and route confirmation; operator runs in their own session and supplies fixed sanitized results. | P1-14; operator/coordinator |
 | Origin authentication / trusted source metadata (ADR-084; SG-17) | Direct TLS/private-CA code/tests do not establish cloudflared client-certificate presentation. | **Deferred to Phase 5 release acceptance (ADR-147).** No trusted `CF-Connecting-IP` or origin-authentication claim permitted. | Product owner/operator; P1-06/P1-14 |
 
 ## Historical evidence index: rounds 27–38
@@ -71,7 +72,7 @@ The scenario contract is [P1-13 sections 05, 20 and 21](../specs/P1-13-integrati
 | S6 controller restart and new history epoch | `s6_controller_restart` passed in the same run: `reconnecting_lost=1`, `max_consecutive_lost=1`. | Within ADR-140: at most one lost reconnecting probe, never two consecutive. Retain epoch/seq/gate trace; zero loss is not claimed. |
 | S7 outage lease, key expiry and clock rewind | Injected-clock `TestAB13_*` inventory below; historical VM suites include AB-13 cases. | ADR-115: keep lab `result.txt` pending, cite exact in-process executions and assertions in final review. Coordinator must run recent additions; do not alter shared VM clock or label S7 a lab pass. |
 | S8 down, signals, interruption and cleanup | `s8_teardown` passed on `ea60464`, same run. Host root IPv4/IPv6 routes, links and nftables ruleset were unchanged after the run. | Retain detailed lifecycle/cleanup assertions; this scenario pass covers only the supplied run. |
-| Real tunnel long-lived stream and grant change | Historical tooling/results do not establish the required operator run. | **Outstanding:** owner's hostname and route confirmation pending. Operator/P1-14 records fixed sanitized duration/update-receipt results under ADR-119/147; publication alone is not receipt. |
+| Real tunnel long-lived stream and grant change | [2026-12-07 addenda](2026-12-07-P1-rounds36-40-hardening-and-audits.md): five-minute idle window passed twice after ADR-139 and update delivery verified twice through the real tunnel; transport evidence only. | **Outstanding:** owner's hostname and route confirmation pending. Operator/P1-14 records fixed sanitized duration/update-receipt results under ADR-119/147; publication alone is not receipt. |
 | Origin mTLS and source attribution | ADR-084 defines private-CA origin/client certificates. | Deferred to Phase 5 release acceptance by ADR-147; SG-17 remains unresolved. Required tunnel evidence makes no origin-authentication or trusted source-header claim. |
 
 ## Named automated evidence to attach to the final run

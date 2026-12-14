@@ -1,6 +1,6 @@
 # P1-16 — Netmap stream keepalive
 
-**Status:** Design accepted by ADR-139; implementation in progress. Status wording until acceptance evidence exists: “implemented in P1-16, awaiting tunnel re-run.”
+**Status:** Design accepted by ADR-139; implemented. The five-minute idle tunnel re-run passed twice on 2026-12-07 ([record](../records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The operator exit run (ADR-147) is outstanding.
 
 This specification supplements [P1-08](P1-08-netmap-delivery.md) for application-level liveness on an otherwise idle authenticated netmap stream. It does not revise the netmap authorization, sequencing, lease, or installation contract.
 

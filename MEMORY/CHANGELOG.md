@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-08: Rounds 58 and 59, P1-15 lab scenario and `up` after restart
+
+- Added an overlay lab scenario for `zedhub up --controller` without a configured `controllerURL` (`93cfb90`). It exposed `up` exiting 1 right after a daemon restart although the overlay had come up; fixed in `615a4b8`.
+- On `615a4b8`, overlay run `202612081632501643145` passed S1 to S6, S8, abandonment lifecycle and the new scenario, and the Linux race suite passed (53 packages ok).
+
+Evidence: [rounds 41 to 57 record, addendum](records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md).
+
 ## 2026-12-08: Rounds 41 to 57, ADR-141 to ADR-148 and lab evidence
 
 - Landed bounded-resource, removed-node retention/address-reservation, abandonment-status, stream-join, shutdown-containment, enrollment-refusal exit 5 and lab/specification follow-up work. ADR-141 to ADR-148 are Accepted.

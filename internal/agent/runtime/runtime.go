@@ -268,7 +268,6 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 		select {
 		case sessionErr := <-sessionDone:
 			_ = sessionErr
-			sessionExited = true
 		case <-shutdownCtx.Done():
 			r.mu.Lock()
 			r.lingeringSession = sessionDone
@@ -276,15 +275,10 @@ func (r *Runtime) run(ctx context.Context, started func(), gateChecks <-chan cha
 			shutdownFailed = true
 		}
 	}
-	if !sessionExited {
-		// ADR-145: teardown containment gets one fresh ShutdownTimeout budget.
-		// There is no third wait, and the fresh context lets Installer.Down take
-		// its lock even after the control join exhausted its context.
-		shutdownFailed = true
-		stuckCtx, stuckCancel := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
-		_ = r.detachAndDown(stuckCtx)
-		stuckCancel()
-	} else if err := r.detachAndDown(shutdownCtx); err != nil {
+	// ADR-145: even a successful join can consume most of the first budget.
+	teardownCtx, stopTeardown := context.WithTimeout(context.WithoutCancel(ctx), r.cfg.ShutdownTimeout)
+	defer stopTeardown()
+	if err := r.detachAndDown(teardownCtx); err != nil {
 		shutdownFailed = true
 	}
 	if shutdownFailed {
@@ -300,9 +294,8 @@ func (r *Runtime) cancelProbes() {
 }
 
 func (r *Runtime) detachAndDown(ctx context.Context) error {
-	// U138/ADR-109: invoke only after the control writer has stopped, never
-	// synchronously inside a receiver apply callback. New receivers can honor
-	// the shared shutdown deadline; the legacy method remains usable afterward.
+	// ADR-109/145: detach outside the apply callback after the join attempt.
+	// A timed-out writer stays quarantined while containment proceeds.
 	var result error
 	if source, ok := r.cfg.Netmaps.(interface{ DetachContext(context.Context) error }); ok {
 		if err := source.DetachContext(ctx); err != nil {

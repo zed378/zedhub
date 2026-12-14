@@ -172,6 +172,19 @@ func TestCLIResultExitContract(t *testing.T) {
 	}
 }
 
+type shortOutputWriter struct{}
+
+func (shortOutputWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
+
+func TestCLIShortOutputExitContract(t *testing.T) {
+	for _, arg := range []string{"--version", "--invalid-option"} {
+		r := Runner{Stdout: shortOutputWriter{}, Stderr: shortOutputWriter{}}
+		if got := r.Run(context.Background(), []string{arg}); got != 1 {
+			t.Errorf("%s with truncated output: exit=%d want=1", arg, got)
+		}
+	}
+}
+
 type exitContractFailWriter struct{}
 
 func (exitContractFailWriter) Write([]byte) (int, error) {

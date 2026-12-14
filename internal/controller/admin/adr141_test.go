@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strconv"
@@ -13,6 +14,14 @@ type ulaRepository struct {
 	store.Repository
 	count int
 	fail  bool
+}
+
+func TestADR141ULACollectionDiagnostic(t *testing.T) {
+	_, err := collectAllULAPrefixes(t.Context(), ulaRepository{count: 4097})
+	var stderr bytes.Buffer
+	if code := handleExitError(err, &stderr); code != ExitError || stderr.String() != "error: network limit exceeded\n" {
+		t.Fatalf("over-limit exit=%d diagnostic=%q", code, stderr.String())
+	}
 }
 
 func (r ulaRepository) ListNetworks(ctx context.Context, req store.PageRequest) (*store.Page[store.Network], error) {

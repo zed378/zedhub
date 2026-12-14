@@ -404,6 +404,22 @@ func TestLifecycleAndPingAdapterWiring(t *testing.T) {
 	}
 }
 
+func TestADR143_StatusAfterDetachDuringHandshake(t *testing.T) {
+	for _, state := range []string{"down", "abandoning"} {
+		t.Run(state, func(t *testing.T) {
+			a, views, r, _, h := fixture(t)
+			h.before = func() {
+				views.Detach()
+				r.state = agentruntime.RuntimeStatus{Abandoning: state == "abandoning"}
+			}
+			st, err := a.Status(t.Context())
+			if err != nil || st.State != state || st.Abandoning != r.state.Abandoning || st.ControllerConnected || st.GateOpen || len(st.Peers) != 0 || len(st.Addresses) != 0 {
+				t.Fatalf("after detach: %+v, %v", st, err)
+			}
+		})
+	}
+}
+
 func TestADR143_StatusTransitionToAbandoningDuringHandshake(t *testing.T) {
 	a, _, r, _, h := fixture(t)
 	h.before = func() {

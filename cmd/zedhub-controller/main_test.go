@@ -15,7 +15,7 @@ func TestRunVersionFlags(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("run() exit code = %d, want 0; stderr: %q", code, stderr.String())
 			}
-			if got, want := stdout.String(), "zedhub-controller dev\n"; got != want {
+			if got, want := stdout.String(), "zedhub-controller "+version+"\n"; got != want {
 				t.Errorf("version output = %q, want %q", got, want)
 			}
 			if stderr.Len() != 0 {

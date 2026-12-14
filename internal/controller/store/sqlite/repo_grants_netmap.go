@@ -549,10 +549,10 @@ func pruneInBatches(ctx context.Context, total int, batch func(limit int) (int64
 		}
 		n := min(remaining, pruneBatchLimit)
 		got, err := batch(n)
-		deleted += got
 		if err != nil {
 			return deleted, err
 		}
+		deleted += got
 		if got < int64(n) {
 			break
 		}

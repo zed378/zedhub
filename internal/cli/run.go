@@ -251,7 +251,7 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 }
 
 func (r Runner) output(s string) int {
-	if _, err := io.WriteString(r.Stdout, s); err != nil {
+	if n, err := io.WriteString(r.Stdout, s); err != nil || n != len(s) {
 		return 1
 	}
 	return 0
@@ -260,7 +260,8 @@ func (r Runner) failure(method string, code int, message string) int {
 	if method != "up" && method != "down" && method != "status" && method != "ping" && method != "netcheck" {
 		method = "command"
 	}
-	if _, err := fmt.Fprintf(r.Stderr, "zedhub %s: %s\n", method, diag.Redact(message)); err != nil {
+	line := fmt.Sprintf("zedhub %s: %s\n", method, diag.Redact(message))
+	if n, err := io.WriteString(r.Stderr, line); err != nil || n != len(line) {
 		return 1
 	}
 	return code

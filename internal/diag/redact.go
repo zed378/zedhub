@@ -41,7 +41,11 @@ func Redact(diagnostic string) string {
 	redacted = authorizationCredential.ReplaceAllString(redacted, "${1}"+Redacted)
 	redacted = credentialAssignment.ReplaceAllString(redacted, "${1}"+Redacted)
 	redacted = preAuthToken.ReplaceAllString(redacted, Redacted)
-	return syntheticSecret.ReplaceAllString(redacted, Redacted)
+	redacted = syntheticSecret.ReplaceAllString(redacted, Redacted)
+	if len(redacted) > maxDiagnosticBytes {
+		return Redacted
+	}
+	return redacted
 }
 
 // ScanForSecretPatterns fails when diagnostic output contains a recognizable

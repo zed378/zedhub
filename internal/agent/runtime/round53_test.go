@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -62,6 +63,52 @@ func (i *shutdownBudgetInstaller) Down(ctx context.Context) error {
 	i.deadline, _ = ctx.Deadline()
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+func TestADR145_ManagedWaitsForContainment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		op := &managedRun{cancel: cancel, done: make(chan struct{})}
+		m := &Managed{runtime: &Runtime{cfg: Config{ShutdownTimeout: time.Second}}, current: op}
+		go func() {
+			<-ctx.Done()
+			time.Sleep(1500 * time.Millisecond)
+			m.finish(op, nil)
+		}()
+		if err := m.Down(t.Context()); err != nil {
+			t.Errorf("Down stopped waiting during containment: %v", err)
+		}
+		<-op.done
+	})
+}
+
+func TestADR145_TeardownBudgetAfterSuccessfulJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const budget = time.Second
+		inst := &shutdownBudgetInstaller{fakeInstaller: &fakeInstaller{}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r, err := New(Config{
+			Keys:      keyStoreFunc(func(context.Context) ([32]byte, error) { return [32]byte{1}, nil }),
+			Installer: inst, Netmaps: netmapsForTest(), Clock: newFakeClock(),
+			LeaseCheckInterval: time.Hour, ShutdownTimeout: budget,
+			Control: controlSessionFunc(func(context.Context) error {
+				cancel()
+				time.Sleep(budget / 2)
+				return nil
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Run(ctx); !errors.Is(err, ErrShutdown) {
+			t.Fatalf("blocked Down returned %v, want ErrShutdown", err)
+		}
+		if got := inst.deadline.Sub(inst.downAt); got != budget {
+			t.Fatalf("teardown budget after successful join = %v, want %v", got, budget)
+		}
+	})
 }
 
 // ADR-145/AB-10: a stuck writer consumes the first budget; containment gets

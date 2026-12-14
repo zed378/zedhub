@@ -109,11 +109,7 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 		if ctx.Err() != nil {
 			return lifecycle.Status{}, ctx.Err()
 		}
-		// Recheck after blocking readback so teardown cannot disclose an old view.
-		if lifetime.Err() != nil {
-			return s, nil
-		}
-		if err != nil {
+		if err != nil && lifetime.Err() == nil {
 			return lifecycle.Status{}, ErrUnavailable
 		}
 	}

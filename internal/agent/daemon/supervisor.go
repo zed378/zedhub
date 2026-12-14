@@ -166,9 +166,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			}
 		}
 	}
-	// One shared deadline covers cancellation, teardown, drains and joins. Do not
-	// release this supervisor for reuse even if a dependency ignores it (ADR-098).
-	shutdownCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.ShutdownTimeout)
+	// ADR-145: drains and socket joins share the runtime's two-budget limit.
+	shutdownCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*s.cfg.ShutdownTimeout)
 	defer stop()
 	s.mu.Lock()
 	s.stopping = true

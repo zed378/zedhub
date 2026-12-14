@@ -159,7 +159,7 @@ func safeExitMessage(err error) string {
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
 		store.ErrPoolExhausted, store.ErrNotFound, cli.ErrInvalidFlag,
 		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
-		ipam.ErrInvalidIPv4Prefix, ipam.ErrInvalidIPv6Prefix,
+		ipam.ErrInvalidIPv4Prefix, ipam.ErrInvalidIPv6Prefix, errULACollectionLimit,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()
@@ -877,7 +877,7 @@ func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string
 		}
 		for _, n := range page.Items {
 			if len(out) == maxULACollectionNetworks {
-				return nil, errors.New("network limit exceeded")
+				return nil, errULACollectionLimit
 			}
 			out = append(out, n.IPv6ULAPrefix)
 		}
@@ -891,6 +891,8 @@ func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string
 
 // ADR-141 initial value; change only by a later ADR after measurement.
 const maxULACollectionNetworks = 4096
+
+var errULACollectionLimit = errors.New("network limit exceeded")
 
 func resolveNetwork(ctx context.Context, repo store.Repository, target string) (*store.Network, error) {
 	if target == "" {

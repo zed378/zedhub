@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
@@ -252,6 +253,30 @@ func TestAB21_SupervisorSanitizesFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestADR145_SupervisorAllowsBothShutdownBudgets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		overlay := &supervisedOverlay{waitDown: true}
+		socket := &supervisedSocket{started: make(chan struct{}), exited: make(chan struct{})}
+		s, err := NewSupervisor(SupervisorConfig{Runtime: overlay, Socket: socket, ShutdownTimeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- s.Run(ctx) }()
+		<-socket.started
+		start := time.Now()
+		cancel()
+		if err := <-done; !errors.Is(err, ErrSupervisorShutdown) {
+			t.Fatalf("shutdown result = %v", err)
+		}
+		if got := time.Since(start); got != 2*time.Second {
+			t.Fatalf("supervisor waited %v, want 2s", got)
+		}
+	})
 }
 
 func TestAB05_AB10_SupervisorShutdownDeadlineRetainsQuarantine(t *testing.T) {

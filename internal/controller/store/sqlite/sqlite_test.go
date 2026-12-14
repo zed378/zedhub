@@ -1099,6 +1099,25 @@ func TestSQLite_UpgradeFromV2PreservesData(t *testing.T) {
 	}
 }
 
+func TestSQLite_PruneCountsOnlyCommittedRows(t *testing.T) {
+	s, netID, now := openNodeNameTestStore(t)
+	s.SetFaultHookForTesting(sqlite.FaultCommit)
+	n, err := s.PruneAuditEvents(t.Context(), store.PruneAuditParams{
+		CutoffUnix: now + 1,
+		Audit:      testAudit("audit.prune", "audit", nil, now+2),
+	})
+	if !errors.Is(err, store.ErrStorage) {
+		t.Fatalf("prune error = %v, want ErrStorage", err)
+	}
+	page, err := s.ListAuditEvents(t.Context(), &netID, store.PageRequest{})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("expected the network creation event after rollback, got %v, %v", page, err)
+	}
+	if n != 0 {
+		t.Fatalf("rolled-back prune reported %d deleted rows, want 0", n)
+	}
+}
+
 func TestSQLite_SevenMigrationsDirtyOlderAndNewerRefused(t *testing.T) {
 	ctx := context.Background()
 
@@ -1167,22 +1186,22 @@ func TestSQLite_SevenMigrationsDirtyOlderAndNewerRefused(t *testing.T) {
 		}
 	})
 
-	t.Run("NewerVersionSevenRefused", func(t *testing.T) {
-		dbPath := filepath.Join(t.TempDir(), "newer_v7.db")
+	t.Run("NewerVersionEightRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "newer_v8.db")
 		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 		if err != nil {
 			t.Fatalf("sqlite.Open: %v", err)
 		}
 		if _, err := s.RawDBForTesting().ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (8, 1)"); err != nil {
-			t.Fatalf("insert v7: %v", err)
+			t.Fatalf("insert v8: %v", err)
 		}
 		_ = s.Close()
 
 		if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooNew) {
-			t.Fatalf("Open with v7 schema err = %v, want ErrSchemaTooNew", openErr)
+			t.Fatalf("Open with v8 schema err = %v, want ErrSchemaTooNew", openErr)
 		}
 		if _, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooNew) {
-			t.Fatalf("OpenExisting with v7 schema err = %v, want ErrSchemaTooNew", openErr)
+			t.Fatalf("OpenExisting with v8 schema err = %v, want ErrSchemaTooNew", openErr)
 		}
 	})
 

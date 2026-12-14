@@ -19,8 +19,8 @@ The run tracks temporary daemon PIDs, keeps private state/key files under its
 trap-owned fixtures, and confines network objects to member-c's `zhlab-`
 namespace. Temporary interfaces use `zhlab-wg115a`/`zhlab-wg115b`, UDP ports
 51824/51825, and a `zhlab-p115-...` counter table. State files are removed on
-success and by the runner trap on failure. This scenario has **not been run**
-on the Linux VM; neither its assertions nor its integration establish a pass.
+success and by the runner trap on failure. The Linux VM run on `615a4b8`
+passed this scenario on 2026-12-08.
 
 The PG-39 `abandon-pending.sh` scenario runs during S1 before member-c owns
 its ordinary overlay. It uses a temporary daemon and protected synthetic keys
@@ -36,8 +36,8 @@ field true and the gate closed, then see `down`. A missed transient is reported
 as `pending`, never a pass, and causes `--strict-p1-13` to fail. The binary has
 no documented storage pause/ack seam; polling alone does not establish a
 deterministic live observation. Component tests use a preparer barrier for
-both successful and failed abandonment. These additions have not yet been
-executed on the Linux lab VM.
+both successful and failed abandonment. The Linux VM run on `615a4b8` passed
+the lifecycle checks but did not observe the transient `abandoning` state.
 
 Offline observer checks (also runnable on Windows):
 
@@ -96,7 +96,7 @@ kernel-backend run or automatic backend detection. P1 ping selectors are
 canonical node IDs or overlay addresses of visible peers; names are refused
 without lookup or echo (ADR-116). `up --abandon-pending` (ADR-117) is wired
 through the CLI, daemon, and bootstrap; omitted-`controllerURL` (`P1-15`) now
-has the scenario described above, with Linux execution evidence still pending.
+has the scenario described above.
 
 For S6, the required round 31 ADR-114 contract is
 `history_epoch = (base << 32) + n`: one durable base increment/read per

@@ -740,11 +740,15 @@ func TestClient_CompatibilityAndFraming(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = cli.DialAndRunOnce(ctx)
+		runErr := cli.DialAndRunOnce(ctx)
 
-		got := <-seenHello
-		if got == nil || got.GetMinimumMajor() != 1 || got.GetMaximumMajor() != 1 {
-			t.Fatalf("wire Hello mutated via caller OfferHello pointer: %+v", got)
+		select {
+		case got := <-seenHello:
+			if got == nil || got.GetMinimumMajor() != 1 || got.GetMaximumMajor() != 1 {
+				t.Fatalf("wire Hello mutated via caller OfferHello pointer: %+v", got)
+			}
+		case <-ctx.Done():
+			t.Fatalf("server did not receive Hello: %v (DialAndRunOnce returned %v)", ctx.Err(), runErr)
 		}
 	})
 }

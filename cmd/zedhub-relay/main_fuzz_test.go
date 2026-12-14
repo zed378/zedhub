@@ -28,7 +28,7 @@ func FuzzRelayArguments(f *testing.F) {
 			if out.Len() != 0 || (diagnostic.String() != "zedhub-relay: invalid arguments\n" && diagnostic.String() != "zedhub-relay: unexpected positional arguments\n") {
 				t.Fatal("argument failure exposed untrusted input")
 			}
-		} else if diagnostic.Len() != 0 || (!strings.HasPrefix(out.String(), "Usage: zedhub-relay") && out.String() != "zedhub-relay dev\n") {
+		} else if diagnostic.Len() != 0 || (!strings.HasPrefix(out.String(), "Usage: zedhub-relay") && out.String() != "zedhub-relay "+version+"\n") {
 			t.Fatal("successful arguments returned unexpected output")
 		}
 		var againOut, againDiagnostic bytes.Buffer

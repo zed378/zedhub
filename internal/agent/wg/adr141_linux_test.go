@@ -3,8 +3,10 @@
 package wg
 
 import (
+	"io"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestAB20ADR141UAPIConnectionLimit(t *testing.T) {
@@ -20,8 +22,15 @@ func TestAB20ADR141UAPIConnectionLimit(t *testing.T) {
 	a, b := net.Pipe()
 	defer func() { _ = a.Close() }()
 	defer func() { _ = b.Close() }()
+	if err := b.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if m.admitUAPI(a) {
 		t.Fatal("ninth connection accepted")
+	}
+	var buf [1]byte
+	if n, err := b.Read(buf[:]); n != 0 || err != io.EOF {
+		t.Fatalf("refused peer read = (%d, %v), want (0, EOF)", n, err)
 	}
 	if len(m.uapiConns) != 8 {
 		t.Fatal("refused connection retained")
@@ -30,7 +39,10 @@ func TestAB20ADR141UAPIConnectionLimit(t *testing.T) {
 		delete(m.uapiConns, c)
 		break
 	}
-	if !m.admitUAPI(a) {
+	fresh, peer := net.Pipe()
+	defer func() { _ = fresh.Close() }()
+	defer func() { _ = peer.Close() }()
+	if !m.admitUAPI(fresh) {
 		t.Fatal("released slot not reusable")
 	}
 }

@@ -14,8 +14,8 @@ func TestRun(t *testing.T) {
 		want string
 	}{
 		{name: "default", want: "Usage: zedhub-relay"},
-		{name: "long version", args: []string{"--version"}, want: "zedhub-relay dev\n"},
-		{name: "version", args: []string{"-version"}, want: "zedhub-relay dev\n"},
+		{name: "long version", args: []string{"--version"}, want: "zedhub-relay " + version + "\n"},
+		{name: "version", args: []string{"-version"}, want: "zedhub-relay " + version + "\n"},
 		{name: "help", args: []string{"--help"}, want: "Usage: zedhub-relay"},
 		{name: "short help", args: []string{"-h"}, want: "Usage: zedhub-relay"},
 		{name: "unknown flag", args: []string{"--unknown"}, code: 2},

@@ -167,9 +167,10 @@ func observeStream(ctx context.Context, duration, startupTimeout time.Duration, 
 	// accepted snapshot. A slow healthy handshake cannot consume that window.
 	timer := time.AfterFunc(startupTimeout, func() { cancel(context.DeadlineExceeded) })
 	defer timer.Stop()
-	o.onFirst = func() { timer.Reset(duration) }
+	var windowStarted bool
+	o.onFirst = func() { windowStarted = timer.Reset(duration) }
 	err := connect(bounded)
-	if ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.signalFailed || o.count == 0 || o.first.IsZero() || time.Since(o.first) < duration {
+	if !windowStarted || ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.signalFailed || o.count == 0 || o.first.IsZero() || time.Since(o.first) < duration {
 		return errProbe
 	}
 	return nil

@@ -257,7 +257,7 @@ func (m *Managed) Down(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, m.runtime.cfg.ShutdownTimeout)
+	ctx, cancel := context.WithTimeout(ctx, 2*m.runtime.cfg.ShutdownTimeout)
 	defer cancel()
 	m.mu.Lock()
 	op := m.current

@@ -170,6 +170,17 @@ func TestAB21ScannerSizeLimit(t *testing.T) {
 	}
 }
 
+func TestAB21RedactExpansionAtScanLimit(t *testing.T) {
+	const suffix = " token="
+	prefix := strings.Repeat("x", maxDiagnosticBytes-len(suffix)-len(Redacted)) + suffix
+	if got := Redact(prefix + "x"); got != prefix+Redacted {
+		t.Fatalf("at limit: got %d bytes, want bounded context preserved", len(got))
+	}
+	if got := Redact("x" + prefix + "x"); got != Redacted {
+		t.Fatalf("above limit: got %d bytes, want only the redaction marker", len(got))
+	}
+}
+
 func TestAB21RedactSizeLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

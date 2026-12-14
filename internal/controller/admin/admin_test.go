@@ -422,6 +422,14 @@ func TestAdminCLI_NetworkUpdateRefusesStoredRequireApproval(t *testing.T) {
 	if code != admin.ExitUsage {
 		t.Fatalf("network update with stored require_approval=1 exit = %d, want %d (stderr=%q)", code, admin.ExitUsage, stderr.String())
 	}
+	stdout.Reset()
+	stderr.Reset()
+	code = admin.RunWithOptions(ctx, []string{
+		"admin", "network", "delete", "future-net", "--db", dbPath,
+	}, &stdout, &stderr, "dev", opts)
+	if code != admin.ExitUsage || stdout.Len() != 0 {
+		t.Fatalf("network delete with stored require_approval=1 exit = %d, stdout bytes = %d", code, stdout.Len())
+	}
 
 	s, err := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
 	if err != nil {

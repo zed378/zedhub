@@ -145,6 +145,25 @@ func TestObservationSlowHandshakeGetsFullWindow(t *testing.T) {
 	}
 }
 
+func TestObservationStartupTimeoutSurvivesDelayedReturn(t *testing.T) {
+	o := &observation{network: "network", node: "node"}
+	const window = time.Millisecond
+	err := observeStream(t.Context(), window, time.Millisecond, o, func(ctx context.Context) error {
+		<-ctx.Done()
+		if err := o.HandleNetmap(ctx, &controlv1.NetmapEnvelope{
+			NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1,
+			Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
+		}); err != nil {
+			return err
+		}
+		time.Sleep(window)
+		return ctx.Err()
+	})
+	if err != errProbe {
+		t.Fatalf("startup timeout followed by delayed return got %v, want errProbe", err)
+	}
+}
+
 func TestObservationEarlyCloseOrMissingSnapshotFails(t *testing.T) {
 	for _, snapshot := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing_snapshot", true: "early_close"}[snapshot], func(t *testing.T) {

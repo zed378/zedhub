@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"io"
 	"log"
 	"net"
 	"strings"
@@ -121,57 +122,61 @@ func TestADR144_NormalStreamClosePreservesStatusWithoutJoinTimeout(t *testing.T)
 			client := controlv1.NewControlServiceClient(cc)
 
 			for _, tc := range []struct {
-				name string
-				want codes.Code
+				name        string
+				beforeHello bool
+				want        codes.Code
 			}{
-				{"client half-close", codes.OK},
-				{"unexpected second hello", codes.FailedPrecondition},
-				{"authentication rejection", codes.Unauthenticated},
+				{"client half-close before hello", true, codes.Unknown},
+				{"client half-close", false, codes.Unknown},
+				{"unexpected second hello", false, codes.FailedPrecondition},
+				{"authentication rejection", false, codes.Unauthenticated},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					stream, err := client.Connect(ctx)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
-						Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
-					}}); err != nil {
-						t.Fatal(err)
-					}
-					{
+					if !tc.beforeHello {
+						if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
+							Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
+						}}); err != nil {
+							t.Fatal(err)
+						}
 						hello, err := stream.Recv()
 						if err != nil || hello.GetHello().GetSelectedMajor() != 1 {
 							t.Fatalf("hello response = %v, error = %v", hello, err)
 						}
-						if tc.name == "client half-close" {
-							if err := stream.CloseSend(); err != nil {
-								t.Fatal(err)
-							}
-						} else if tc.want == codes.FailedPrecondition {
-							if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
-								Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
-							}}); err != nil {
-								t.Fatal(err)
-							}
-						} else {
-							if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_ChallengeRequest{
-								ChallengeRequest: &controlv1.IssueMachineChallengeRequest{
-									MachinePublicKey: make([]byte, 32),
-									Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
-									NetworkId:        "11111111-1111-4111-8111-111111111111",
-									NodeId:           "22222222-2222-4222-8222-222222222222",
-								},
-							}}); err != nil {
-								t.Fatal(err)
-							}
+					}
+					switch tc.want {
+					case codes.Unknown:
+						if err := stream.CloseSend(); err != nil {
+							t.Fatal(err)
+						}
+					case codes.FailedPrecondition:
+						if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
+							Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
+						}}); err != nil {
+							t.Fatal(err)
+						}
+					default:
+						if err := stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_ChallengeRequest{
+							ChallengeRequest: &controlv1.IssueMachineChallengeRequest{
+								MachinePublicKey: make([]byte, 32),
+								Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
+								NetworkId:        "11111111-1111-4111-8111-111111111111",
+								NodeId:           "22222222-2222-4222-8222-222222222222",
+							},
+						}}); err != nil {
+							t.Fatal(err)
 						}
 					}
 					_, err = stream.Recv()
-					if err == nil {
-						t.Fatal("stream did not terminate")
-					}
-					if tc.want != codes.OK && status.Code(err) != tc.want {
+					terminal, ok := status.FromError(err)
+					if !ok || terminal.Code() != tc.want {
 						t.Fatalf("terminal status = %v, want %v", err, tc.want)
+					}
+					if tc.want == codes.Unknown && terminal.Message() != io.EOF.Error() {
+						t.Fatal("half-close lost the handler's EOF status")
 					}
 				})
 			}

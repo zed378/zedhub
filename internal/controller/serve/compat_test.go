@@ -162,20 +162,14 @@ func dialServeGRPC(t *testing.T, addr string, pool *x509.CertPool, bypassClientV
 	return controlv1.NewControlServiceClient(cc)
 }
 
-func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
-	ctx, testCancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer testCancel()
-
+func newServeEnrollment(t *testing.T, ctx context.Context, nowUnix int64) (store.Repository, store.ID, pepper.Secret, preauthkey.Key) {
+	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "controller.db")
 	repo, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
-	defer func() { _ = repo.Close() }()
-
-	fixedNow := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	nowFn := func() time.Time { return fixedNow }
-	nowUnix := fixedNow.Unix()
+	t.Cleanup(func() { _ = repo.Close() })
 
 	netID, err := store.NewID()
 	if err != nil {
@@ -241,6 +235,17 @@ func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
+	return repo, netID, pep, pak
+}
+
+func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
+	ctx, testCancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer testCancel()
+
+	fixedNow := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return fixedNow }
+	repo, netID, pep, pak := newServeEnrollment(t, ctx, fixedNow.Unix())
+	pakWire := pak.WireValue()
 
 	cert, pool := testServePKI(t)
 	addr, stopServe, serveDone := startServedController(t, ctx, repo, pep, cert, nowFn)

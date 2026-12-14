@@ -892,8 +892,12 @@ func candidateToAdmissionView(cv agentnetmap.CandidateView) (admission.View, err
 	}
 
 	var baseSeq uint64
+	leaseIssued, leaseExpires := cv.LeaseIssuedUnixS, cv.LeaseExpiresUnixS
 	if !cv.IsSnapshot && cv.Seq > 0 {
 		baseSeq = cv.Seq - 1
+		// ADR-045/051: a delta never refreshes the snapshot lease, so its
+		// admission view carries none, as in the daemon's viewApplier.
+		leaseIssued, leaseExpires = 0, 0
 	}
 
 	return admission.View{
@@ -904,8 +908,8 @@ func candidateToAdmissionView(cv agentnetmap.CandidateView) (admission.View, err
 		BaseSeq:           baseSeq,
 		PolicyRevision:    cv.PolicyRevision,
 		IsSnapshot:        cv.IsSnapshot,
-		LeaseIssuedUnixS:  cv.LeaseIssuedUnixS,
-		LeaseExpiresUnixS: cv.LeaseExpiresUnixS,
+		LeaseIssuedUnixS:  leaseIssued,
+		LeaseExpiresUnixS: leaseExpires,
 		EnvelopeDigest:    cv.EnvelopeDigest,
 		AuthDigest:        cv.AuthDigest,
 		Self: admission.SelfConfig{

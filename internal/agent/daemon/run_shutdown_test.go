@@ -22,7 +22,7 @@ type shutdownMaps struct {
 	parts *fakeParts
 }
 
-func (m shutdownMaps) Detach() { m.parts.events = append(m.parts.events, "detached") }
+func (m shutdownMaps) Detach() { m.parts.record("detached") }
 
 func (o *slowShutdownOverlay) PrepareUp(context.Context, string, string, []byte) error {
 	return nil
@@ -85,14 +85,14 @@ func TestADR145_SupervisorContainsAfterSlowControlJoinAndTeardown(t *testing.T) 
 		cancel()
 		synctest.Wait()
 		want := []string{"listen", "keys", "closed", "gate-closed"}
-		if !s.Snapshot().Stopping || !slices.Equal(parts.events, want) {
-			t.Errorf("during control join: status=%+v events=%v", s.Snapshot(), parts.events)
+		if !s.Snapshot().Stopping || !slices.Equal(parts.recorded(), want) {
+			t.Errorf("during control join: status=%+v events=%v", s.Snapshot(), parts.recorded())
 		}
 		<-joined
 		synctest.Wait()
 		want = append(want, "detached")
-		if !s.Snapshot().Stopping || !slices.Equal(parts.events, want) {
-			t.Errorf("during containment: status=%+v events=%v", s.Snapshot(), parts.events)
+		if !s.Snapshot().Stopping || !slices.Equal(parts.recorded(), want) {
+			t.Errorf("during containment: status=%+v events=%v", s.Snapshot(), parts.recorded())
 		}
 		if err := <-done; err != nil {
 			t.Fatal(err)
@@ -101,8 +101,8 @@ func TestADR145_SupervisorContainsAfterSlowControlJoinAndTeardown(t *testing.T) 
 			t.Errorf("shutdown took %v, want %v", elapsed, 2*delay)
 		}
 		want = append(want, "contained", "socket-close")
-		if st := s.Snapshot(); st != (agentruntime.RuntimeStatus{}) || !slices.Equal(parts.events, want) {
-			t.Errorf("after shutdown: status=%+v events=%v", st, parts.events)
+		if st := s.Snapshot(); st != (agentruntime.RuntimeStatus{}) || !slices.Equal(parts.recorded(), want) {
+			t.Errorf("after shutdown: status=%+v events=%v", st, parts.recorded())
 		}
 	})
 }

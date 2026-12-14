@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,13 +16,26 @@ import (
 )
 
 type fakeParts struct {
+	mu     sync.Mutex
 	events []string
 	fail   string
 	cancel context.CancelFunc
 }
 
-func (f *fakeParts) step(s string) error {
+func (f *fakeParts) record(s string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.events = append(f.events, s)
+}
+
+func (f *fakeParts) recorded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.events)
+}
+
+func (f *fakeParts) step(s string) error {
+	f.record(s)
 	if f.fail == s {
 		return errors.New("SYNTHETIC_SECRET_dependency")
 	}

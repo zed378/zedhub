@@ -150,6 +150,10 @@ func parseCommand(args []string) (command, error) {
 			return c, ErrInvalidFlag
 		}
 		c.timeout = 10 * time.Second
+		if c.method == "down" {
+			// ADR-151: covers both 10 s stop budgets of ADR-145 plus a margin, initial value.
+			c.timeout = 25 * time.Second
+		}
 		if c.method == "up" {
 			c.timeout = 60 * time.Second // ADR-110 operation deadline, initial value.
 		}

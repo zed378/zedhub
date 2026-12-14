@@ -484,7 +484,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 				return nil, status.Error(codes.Canceled, "stream closed")
 			}
 			if res.err != nil {
-				return nil, res.err
+				return nil, handshakeReceiveError(res.err)
 			}
 			return res.msg, nil
 		}
@@ -584,7 +584,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 			return status.Error(codes.Canceled, "stream closed")
 		}
 		if res.err != nil {
-			return res.err
+			return handshakeReceiveError(res.err)
 		}
 		if err := controlproto.ValidateAgentMessage(res.msg); err != nil {
 			return status.Error(codes.InvalidArgument, "malformed netmap subscription")
@@ -938,6 +938,26 @@ func publicStreamError(err error) error {
 		code = codes.Internal
 	}
 	return status.Error(code, "control stream failed")
+}
+
+// clientClosedError reports a client half-close before the netmap subscription.
+// ADR-150: the peer sees Canceled with a fixed message, while errors.Is(io.EOF)
+// keeps the ADR-125 eof category for the stream observer.
+type clientClosedError struct{}
+
+func (clientClosedError) Error() string { return "stream closed by client" }
+
+func (clientClosedError) Unwrap() error { return io.EOF }
+
+func (e clientClosedError) GRPCStatus() *status.Status {
+	return status.New(codes.Canceled, e.Error())
+}
+
+func handshakeReceiveError(err error) error {
+	if err == io.EOF {
+		return clientClosedError{}
+	}
+	return err
 }
 
 func startStreamReader(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) <-chan streamRecvResult {

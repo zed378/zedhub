@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zed378/zedhub/internal/cli/localclient"
 	"github.com/zed378/zedhub/internal/diag"
@@ -207,4 +208,22 @@ func TestADR099_CLIStatusAndPingJSONFields(t *testing.T) {
 			t.Fatalf("ping JSON=%s", out.String())
 		}
 	})
+}
+
+// ADR-151: down waits out both ADR-145 shutdown budgets unless told otherwise.
+func TestDefaultCommandTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{[]string{"down"}, 25 * time.Second},
+		{[]string{"down", "--timeout", "3s"}, 3 * time.Second},
+		{[]string{"status"}, 10 * time.Second},
+		{[]string{"ping", "100.64.0.3"}, 60 * time.Second},
+	} {
+		c, err := parseCommand(tc.args)
+		if err != nil || c.timeout != tc.want {
+			t.Errorf("%v timeout = %v, %v; want %v", tc.args, c.timeout, err, tc.want)
+		}
+	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"io"
 	"log"
 	"net"
 	"strings"
@@ -126,8 +125,8 @@ func TestADR144_NormalStreamClosePreservesStatusWithoutJoinTimeout(t *testing.T)
 				beforeHello bool
 				want        codes.Code
 			}{
-				{"client half-close before hello", true, codes.Unknown},
-				{"client half-close", false, codes.Unknown},
+				{"client half-close before hello", true, codes.Canceled},
+				{"client half-close", false, codes.Canceled},
 				{"unexpected second hello", false, codes.FailedPrecondition},
 				{"authentication rejection", false, codes.Unauthenticated},
 			} {
@@ -148,7 +147,7 @@ func TestADR144_NormalStreamClosePreservesStatusWithoutJoinTimeout(t *testing.T)
 						}
 					}
 					switch tc.want {
-					case codes.Unknown:
+					case codes.Canceled:
 						if err := stream.CloseSend(); err != nil {
 							t.Fatal(err)
 						}
@@ -175,8 +174,8 @@ func TestADR144_NormalStreamClosePreservesStatusWithoutJoinTimeout(t *testing.T)
 					if !ok || terminal.Code() != tc.want {
 						t.Fatalf("terminal status = %v, want %v", err, tc.want)
 					}
-					if tc.want == codes.Unknown && terminal.Message() != io.EOF.Error() {
-						t.Fatal("half-close lost the handler's EOF status")
+					if tc.want == codes.Canceled && terminal.Message() != "stream closed by client" {
+						t.Fatalf("half-close message = %q", terminal.Message())
 					}
 				})
 			}

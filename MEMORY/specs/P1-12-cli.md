@@ -142,7 +142,8 @@ Applicable NFRs: `NFR-08` (private keys local), `NFR-10` (fail closed), `NFR-12`
 | `--preauth-key-file` / stdin max read | `4096` bytes (`initial value`) | Prevents reading huge/special files into memory (`C-28`). |
 | `--controller` input max length | `2048` bytes (`initial value`, matching `P1-11`) | Bounds normalization before parsing (`C-28`, `AB-04`, `P1-15`; backed by a parser fuzz target). |
 | Default `up` socket wait timeout | `60 s` (`initial value`, `ADR-110`) | Bounds local CLI wait until first netmap installation and packet gate opening (`--timeout` configurable; returns `NOT_CONNECTED` exit `4` on expiry while `zedhubd` continues connecting). |
-| Default `down` / `status` timeout | `10 s` (`initial value`) | Matches `P1-11` daemon response deadline. |
+| Default `down` timeout | `25 s` (`initial value`, `ADR-151`) | Covers the `20 s` total stop bound of `ADR-145` plus a `5 s` margin. |
+| Default `status` timeout | `10 s` (`initial value`) | Matches the `P1-11` client deadline. |
 | `ping` probe defaults and bounds | Default `count = 4`, max `20`; default per-probe `timeout = 2 s`, range `100 ms..10 s` (`initial values`) | Bounds `ping` duration (`<= 60 s` total socket deadline) and live echo-state pressure (`SG-13`). |
 
 ## 08 — Architecture and trust boundaries

@@ -2713,3 +2713,37 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Staying on 1.27.4 and recording the advisories as accepted (leaves reachable vulnerabilities and a failing `make check`).
 
 **Consequences**: Specifications and records that name go1.27.4 describe the evidence of their time and are not rewritten.
+
+## ADR-150 — Client half-close during the handshake returns `Canceled`
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-14 |
+| Status | Accepted |
+| Task | P1-06, P1-13 |
+| Decision maker | Product owner |
+
+**Context**: When an agent closed its side before the netmap subscription, the controller returned the raw receive error. Clients saw status `Unknown` with message `EOF`. `docs/PROTOCOL/00-CONTROL-PROTOCOL.md` named no status for this case, so a deliberate close looked like a fault (found in round 63).
+
+**Decision**: The controller ends the stream with gRPC status `Canceled` and the fixed message `stream closed by client`. This covers a close at any point before the netmap subscription is accepted. The stream observer keeps the `eof` category of ADR-125.
+
+**Alternatives considered**: Keeping `Unknown` (mixes deliberate closes with faults), and `Unavailable` (suggests that the controller failed).
+
+**Consequences**: No message or field changes, so protocol 1.0 is unchanged. A close after the subscription keeps its current behavior. Tests cover a close before and after the hello exchange, over plain gRPC and the controller HTTP/2 listener.
+
+## ADR-151 — `zedhub down` waits 25 s by default
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-14 |
+| Status | Accepted |
+| Task | P1-12 |
+| Decision maker | Product owner |
+
+**Context**: ADR-145 lets the agent use two 10 s budgets to stop, 20 s in total. `zedhub down` gave up after 10 s by default, so it could report a timeout while the agent was still stopping within its budget.
+
+**Decision**: The default `--timeout` of `zedhub down` is `25 s` (`initial value`): the 20 s total plus a 5 s margin. `status` stays at `10 s`, `up` and `ping` at `60 s`, and the maximum at `60 s`. An explicit `--timeout` still wins.
+
+**Alternatives considered**: Keeping 10 s and documenting that the user must pass a longer value.
+
+**Consequences**: The agent already allows local operations up to 60 s, so only the CLI default changes. The P1-11 and P1-12 specifications and the development guide cite this ADR.

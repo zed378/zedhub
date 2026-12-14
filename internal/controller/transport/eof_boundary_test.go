@@ -70,8 +70,8 @@ func TestAB21_StreamReaderTerminalErrors(t *testing.T) {
 	}
 }
 
-// ADR-125: early client half-close must reach the stream observer as EOF,
-// rather than an internal server failure (AB-21).
+// ADR-125, ADR-150: an early client half-close must reach the stream observer
+// as EOF and the peer as Canceled with a fixed message (AB-21).
 func TestAB21_ConnectClientEOFDuringHandshake(t *testing.T) {
 	for _, stage := range []string{"hello", "challenge request"} {
 		t.Run(stage, func(t *testing.T) {
@@ -86,8 +86,12 @@ func TestAB21_ConnectClientEOFDuringHandshake(t *testing.T) {
 					Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
 				}}}
 			}
-			if err := svc.Connect(stream); err != io.EOF {
+			err := svc.Connect(stream)
+			if !errors.Is(err, io.EOF) {
 				t.Fatalf("Connect half-close = %v, want EOF", err)
+			}
+			if st := status.Convert(err); st.Code() != codes.Canceled || st.Message() != "stream closed by client" {
+				t.Fatalf("half-close status = %v", st)
 			}
 			if adm.Snapshot().ActiveStreams != 0 || adm.Snapshot().ActiveHelloHandlers != 0 {
 				t.Fatal("client half-close retained admission slots")

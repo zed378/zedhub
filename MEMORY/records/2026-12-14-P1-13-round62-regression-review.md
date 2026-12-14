@@ -1,6 +1,6 @@
 # P1-13: Round 62, regression review of rounds 42 to 61
 
-**Status:** Committed on `codex/r62`. Local Windows gate and lab VM gate passed on the code commit.
+**Status:** Merged. Local Windows gate and lab VM gate passed on the code commit.
 
 ## Record metadata
 
@@ -30,7 +30,7 @@ Twelve units (U510 to U521) reviewed every change since round 41 in their packag
 
 ## Open items
 
-- `deploy/systemd/zedhubd.service` sets `TimeoutStopSec=10s` (pinned by `test/abuse/ab_deploy_unit_test.go`). ADR-145 allows up to twice `ShutdownTimeout`, 20 s at the initial value, so systemd can kill the agent during containment. Needs an owner decision.
+- Resolved the same day by owner decision: `TimeoutStopSec` in `deploy/systemd/zedhubd.service` was raised from 10 s to 25 s, because ADR-145 allows up to twice `ShutdownTimeout` (20 s at the initial value). `test/abuse/ab_deploy_unit_test.go` pins the new value.
 - `zedhub down` has a 10 s default client timeout, so the client can give up before a slow teardown ends.
 - `docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md`, `docs/TESTING/01-NAT-LAB.md`, the P1-10 to P1-13 and metrics specifications, and `TASKS/BACKLOG.md` still describe one 10 s budget.
 - U511: the client half-close case in `internal/controller/transport/stream_join_close_test.go:173` does not check the final status.

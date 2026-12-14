@@ -18,7 +18,8 @@ RuntimeDirectoryPreserve=yes
 UMask=0077
 KillSignal=SIGTERM
 KillMode=control-group
-TimeoutStopSec=10s
+# ADR-145 allows two 10 s shutdown budgets (initial value); 25s leaves 5 s of margin.
+TimeoutStopSec=25s
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN
 NoNewPrivileges=yes
 ProtectSystem=strict

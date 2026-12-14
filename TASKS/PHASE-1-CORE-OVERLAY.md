@@ -340,21 +340,21 @@ Latest restart evidence is run `202612081632501643145` on `615a4b8`, matching th
 
 | | |
 |---|---|
-| **Status** | WIP: opt-in `Keepalive` message, controller sender after 30 s send-idle time and agent cap of 6 per 60 s (`initial value`) are implemented with compatibility, fuzz and AB-26 tests (ADR-139, ADR-146). Through the real tunnel on 2026-12-07, the five-minute idle window passed twice (it had ended at about 150 s in five runs before the keepalive) and update delivery was verified twice; transport evidence only. Operator exit run outstanding (P1-14, ADR-147) |
-| **Size** | — |
+| **Status** | WIP: opt-in schema fields, controller idle sender, agent receiver with rate cap, validators, fuzz targets, and AB-26 and compatibility tests are implemented (ADR-139, ADR-146). `P114_IDLE=1 P114_DURATION=5m` passed twice through the real tunnel on 2026-12-07 and update delivery was verified twice ([record](../MEMORY/records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The two planned keepalive counters are not implemented |
+| **Size** | M (estimate) |
 | **Depends on** | P1-06, P1-07, P1-08 |
-| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Specification](../MEMORY/specs/P1-16-netmap-keepalive.md), [Timing analysis](../MEMORY/specs/P1-16-keepalive-analysis.md), [Tunnel evidence](../MEMORY/records/2026-12-07-P1-rounds36-40-hardening-and-audits.md), [ADRs](../MEMORY/DECISIONS.md) ADR-139, ADR-146 |
-| **Waits on** | Operator exit tunnel run (P1-14, ADR-147) |
-| **Specification required** | Yes — touches the control protocol |
+| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [Attack surface](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) AB-26, [Specification](../MEMORY/specs/P1-16-netmap-keepalive.md), [Timing analysis](../MEMORY/specs/P1-16-keepalive-analysis.md), [ADRs](../MEMORY/DECISIONS.md) ADR-046, ADR-067, ADR-083, ADR-139, ADR-146, ADR-147 |
+| **Waits on** | `zedhub_control_keepalive_sent_total` and `zedhub_control_keepalive_skipped_total` (planned in the observability catalog); review. The operator tunnel run (ADR-119, ADR-147) is tracked on P1-14; origin mTLS/SG-17 deferred to P5 (ADR-147) |
+| **Specification required** | Yes — changes the control protocol |
 | **Surface** | controller, agent, protocol |
 
-**Goal** — keep an idle authenticated netmap stream open through the reference tunnel without changing netmap or lease semantics (ADR-139).
+**Goal** — keep an authorized but idle netmap stream open through the reference tunnel, which cut idle streams about 120 seconds after the last data, without changing netmap, lease, or authorization semantics.
 
-**Steps** — as specified in the [P1-16 specification](../MEMORY/specs/P1-16-netmap-keepalive.md).
+**Steps** — add the empty `Keepalive` controller payload and the `accepts_keepalive` subscription field without a protocol version bump; send one keepalive from the stream-owned timer after 30 s (`initial value`) without a netmap or keepalive send, only to opted-in subscribers; skip it when the bounded queue is full; accept it on the agent only after the subscription response, at most six per rolling 60 s (`initial value`); add validators, fuzz targets, compatibility and abuse tests; add the planned counters.
 
-**Definition of Done** — the specification's acceptance evidence and the global DoD are met. Transport evidence does not establish ADR-084 origin mTLS or close SG-17.
+**Definition of Done** — a stream that did not opt in never receives a keepalive, and older agents and controllers interoperate unchanged. Any netmap or keepalive send resets the idle interval. A full queue skips the keepalive without evicting a netmap or closing the stream; a stalled write still closes it under the existing deadline. The timer stops with the stream. A keepalive changes no view, sequence, history epoch, policy revision, lease, gate, installation state, or status, and is not logged per message. The agent closes on an early, nonempty, or over-cap keepalive. A five-minute idle run through the real tunnel passes; it is not evidence for ADR-084 or SG-17. Both counters exist without stream, node, network, or session labels, with an AB-21 test for their label bounds.
 
-**Abuse cases tested** — AB-26 (opt-in keepalive, idle queue and deadline); AB-04, AB-05 and AB-21 for the touched paths.
+**Abuse cases tested** — AB-26 (opt-in, idle queue, rate cap, ordering, wire bounds); AB-04 for malformed input; AB-05 for queue behavior; AB-10 for the compatibility matrix; AB-21 for diagnostics.
 
 ### P1-14 — Core overlay exit review
 
@@ -362,7 +362,7 @@ Latest restart evidence is run `202612081632501643145` on `615a4b8`, matching th
 |---|---|
 | **Status** | TODO |
 | **Size** | S (estimate) |
-| **Depends on** | P1-13, P1-15, P1-16 |
+| **Depends on** | P1-13, P1-15 |
 | **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md), [P1-13 evidence specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
 | **Waits on** | PG-07, PG-08, PG-09, PG-11, PG-12, PG-14, PG-16, PG-19, SG-01, SG-02, SG-03, SG-06, SG-10, SG-13, SG-14, SG-16; operator tunnel run (ADR-119, hostname/route confirmation pending), owner acceptance; origin mTLS/SG-17 deferred to P5 (ADR-147) |
 | **Specification required** | No — evidence review |

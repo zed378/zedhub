@@ -77,9 +77,9 @@ func ParseControllerURL(raw string) (*ControllerEndpoint, error) {
 			return nil, fmt.Errorf("%w: invalid host character", ErrInvalidControllerURL)
 		}
 	}
-	if strings.Contains(host, ":") {
+	if strings.HasPrefix(u.Host, "[") || strings.Contains(host, ":") {
 		addr, err := netip.ParseAddr(host)
-		if err != nil || !addr.IsValid() || addr.Zone() != "" {
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
 			return nil, fmt.Errorf("%w: invalid IPv6 host", ErrInvalidControllerURL)
 		}
 	}

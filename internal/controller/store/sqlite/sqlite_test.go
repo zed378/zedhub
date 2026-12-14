@@ -274,6 +274,9 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			"00006_history_epoch.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nSELECT 1;\n"),
 			},
+			"00007_node_address_reservations.sql": &fstest.MapFile{
+				Data: []byte("-- +goose Up\nSELECT 1;\n"),
+			},
 			"00008_bad.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nCREATE TABLE should_rollback (id INTEGER PRIMARY KEY);\nTHIS IS INVALID SQL;\n"),
 			},
@@ -282,7 +285,7 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			t.Fatal("expected failing SQL migration to fail startup")
 		}
 
-		// ADR-036: the failing migration must roll back its DDL completely.
+		// ADR-036: the failing migration must roll back its DDL and version insert completely.
 		raw, err := sql.Open("sqlite", dbPath)
 		if err != nil {
 			t.Fatalf("raw sql.Open: %v", err)
@@ -294,6 +297,13 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 		}
 		if tableCount != 0 {
 			t.Fatalf("should_rollback table exists after failed migration")
+		}
+		var v8Count int
+		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 8").Scan(&v8Count); err != nil {
+			t.Fatalf("check version 8 rollback: %v", err)
+		}
+		if v8Count != 0 {
+			t.Fatalf("goose_db_version retained version 8 row after failed migration: count=%d", v8Count)
 		}
 	})
 
@@ -1175,6 +1185,307 @@ func TestSQLite_SevenMigrationsDirtyOlderAndNewerRefused(t *testing.T) {
 			t.Fatalf("OpenExisting with v7 schema err = %v, want ErrSchemaTooNew", openErr)
 		}
 	})
+
+	t.Run("MissingHistoryEpochTableOrRowRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "missing_epoch.db")
+		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open: %v", err)
+		}
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "DELETE FROM history_epoch"); err != nil {
+			t.Fatalf("DELETE FROM history_epoch: %v", err)
+		}
+		_ = s.Close()
+
+		if badStore, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("Open with empty history_epoch err = %v, want ErrDirtyMigration", openErr)
+		}
+		if badStore, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("OpenExisting with empty history_epoch err = %v, want ErrDirtyMigration", openErr)
+		}
+
+		raw, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatalf("raw sql.Open: %v", err)
+		}
+		if _, err := raw.ExecContext(ctx, "DROP TABLE history_epoch"); err != nil {
+			_ = raw.Close()
+			t.Fatalf("DROP TABLE history_epoch: %v", err)
+		}
+		_ = raw.Close()
+
+		if badStore, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("Open without history_epoch err = %v, want ErrDirtyMigration", openErr)
+		}
+		if badStore, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("OpenExisting without history_epoch err = %v, want ErrDirtyMigration", openErr)
+		}
+	})
+
+	t.Run("SkippedIntermediateOrDuplicateMigrationRefused", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "gap_version.db")
+		s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open: %v", err)
+		}
+		if _, err := s.RawDBForTesting().ExecContext(ctx, "DELETE FROM goose_db_version WHERE version_id = 5"); err != nil {
+			t.Fatalf("delete v5 row: %v", err)
+		}
+		_ = s.Close()
+
+		if badStore, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("Open with skipped v5 err = %v, want ErrDirtyMigration", openErr)
+		}
+		if badStore, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("OpenExisting with skipped v5 err = %v, want ErrDirtyMigration", openErr)
+		}
+
+		dupPath := filepath.Join(t.TempDir(), "dup_version.db")
+		s2, err := sqlite.Open(ctx, sqlite.Config{Path: dupPath})
+		if err != nil {
+			t.Fatalf("sqlite.Open dup: %v", err)
+		}
+		if _, err := s2.RawDBForTesting().ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (4, 1)"); err != nil {
+			t.Fatalf("insert duplicate v4: %v", err)
+		}
+		_ = s2.Close()
+
+		if badStore, openErr := sqlite.Open(ctx, sqlite.Config{Path: dupPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("Open with duplicate v4 err = %v, want ErrDirtyMigration", openErr)
+		}
+		if badStore, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dupPath}); !errors.Is(openErr, store.ErrDirtyMigration) {
+			if badStore != nil {
+				_ = badStore.Close()
+			}
+			t.Fatalf("OpenExisting with duplicate v4 err = %v, want ErrDirtyMigration", openErr)
+		}
+	})
+}
+
+func TestSQLite_UpgradeFromV4DuplicateNodeNamesFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_v4_dup_names.db")
+
+	raw, err := sql.Open("sqlite", dbPath+"?_txlock=immediate&_error_rc=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;"); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `
+		CREATE TABLE goose_db_version (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			version_id INTEGER NOT NULL,
+			is_applied INTEGER NOT NULL,
+			tstamp TIMESTAMP DEFAULT (datetime('now'))
+		);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 1), (1, 1), (2, 1), (3, 1), (4, 1);
+	`); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	for _, mig := range []string{
+		"00001_p1_schema.sql",
+		"00002_installation.sql",
+		"00003_audit_events_retain_deleted_network.sql",
+		"00004_node_endpoint.sql",
+	} {
+		ddl, rErr := os.ReadFile(filepath.Join("migrations", mig))
+		if rErr != nil {
+			_ = raw.Close()
+			t.Fatal(rErr)
+		}
+		if _, eErr := raw.ExecContext(ctx, string(ddl)); eErr != nil {
+			_ = raw.Close()
+			t.Fatal(eErr)
+		}
+	}
+
+	now := int64(1700062000)
+	netID := mustID(t)
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO networks (network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at)
+		 VALUES (?, 'dup-name-net', '100.64.242.0/24', 'fd12:3456:0242::/48', 0, 86400, 0, ?, ?)`,
+		netID[:], now, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		nid := mustID(t)
+		mPub := randBytes32(t)
+		if _, err := raw.ExecContext(ctx,
+			`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, created_at, updated_at, removed_at)
+			 VALUES (?, ?, ?, 'active', 'shared-legacy-name', ?, ?, NULL)`,
+			nid[:], netID[:], mPub[:], now+int64(i), now+int64(i),
+		); err != nil {
+			_ = raw.Close()
+			t.Fatal(err)
+		}
+	}
+	_ = raw.Close()
+
+	// Migration 5 must fail closed on duplicate node names without modifying schema version.
+	if _, openErr := sqlite.Open(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrConflict) {
+		t.Fatalf("Open v4->v7 with duplicate node names err = %v, want ErrConflict", openErr)
+	}
+
+	checkDB, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = checkDB.Close() }()
+	var maxVer int64
+	if err := checkDB.QueryRowContext(ctx, "SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = 1").Scan(&maxVer); err != nil {
+		t.Fatal(err)
+	}
+	if maxVer != 4 {
+		t.Fatalf("max applied version after failed migration 5 = %d, want 4", maxVer)
+	}
+}
+
+func TestSQLite_UpgradeFromV6PreservesEpochAndBackfillsRemovedReservations(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "upgrade_v6.db")
+
+	raw, err := sql.Open("sqlite", dbPath+"?_txlock=immediate&_error_rc=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;"); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `
+		CREATE TABLE goose_db_version (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			version_id INTEGER NOT NULL,
+			is_applied INTEGER NOT NULL,
+			tstamp TIMESTAMP DEFAULT (datetime('now'))
+		);
+		INSERT INTO goose_db_version (version_id, is_applied) VALUES (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1);
+	`); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	for _, mig := range []string{
+		"00001_p1_schema.sql",
+		"00002_installation.sql",
+		"00003_audit_events_retain_deleted_network.sql",
+		"00004_node_endpoint.sql",
+		"00005_unique_node_names.sql",
+		"00006_history_epoch.sql",
+	} {
+		ddl, rErr := os.ReadFile(filepath.Join("migrations", mig))
+		if rErr != nil {
+			_ = raw.Close()
+			t.Fatal(rErr)
+		}
+		if _, eErr := raw.ExecContext(ctx, string(ddl)); eErr != nil {
+			_ = raw.Close()
+			t.Fatal(eErr)
+		}
+	}
+
+	now := int64(1700063000)
+	if _, err := raw.ExecContext(ctx, `UPDATE history_epoch SET value = 42 WHERE singleton_key = 1`); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	netID := mustID(t)
+	nodeID := mustID(t)
+	keyID := mustID(t)
+	allocID := mustID(t)
+	mPub := randBytes32(t)
+	nPub := randBytes32(t)
+	ip4 := []byte{100, 64, 243, 2}
+	ip6 := []byte{0xfd, 0x12, 0x34, 0x56, 0x02, 0x43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO networks (network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at)
+		 VALUES (?, 'v6-net', '100.64.243.0/24', 'fd12:3456:0243::/48', 0, 86400, 2, ?, ?)`,
+		netID[:], now, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, endpoint, created_at, updated_at, removed_at)
+		 VALUES (?, ?, ?, 'removed', 'v6-removed-node', '198.51.100.2:51820', ?, ?, ?)`,
+		nodeID[:], netID[:], mPub[:], now, now+1, now+1,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
+		 VALUES (?, ?, ?, ?, NULL, ?, ?, NULL)`,
+		keyID[:], netID[:], nodeID[:], nPub[:], now, now+86400,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx,
+		`INSERT INTO address_allocations (allocation_id, network_id, node_id, ipv4, ipv6, allocated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		allocID[:], netID[:], nodeID[:], ip4, ip6, now,
+	); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	_ = raw.Close()
+
+	if _, openErr := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath}); !errors.Is(openErr, store.ErrSchemaTooOld) {
+		t.Fatalf("OpenExisting on v6 schema err = %v, want ErrSchemaTooOld", openErr)
+	}
+
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open upgrade v6->v7: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	epoch, err := s.NextHistoryEpoch(ctx)
+	if err != nil {
+		t.Fatalf("NextHistoryEpoch after v6->v7 upgrade: %v", err)
+	}
+	if epoch != 43 {
+		t.Fatalf("NextHistoryEpoch after v6->v7 upgrade = %d, want 43", epoch)
+	}
+
+	// Prune the migrated removed node and confirm its address reservation survives.
+	if _, err := s.PruneRemovedNodes(ctx, now+1+store.RemovedNodeRetentionSeconds+1, store.MaxMaintenanceBatchRows); err != nil {
+		t.Fatalf("PruneRemovedNodes: %v", err)
+	}
+	var resCount int
+	if err := s.RawDBForTesting().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM node_address_reservations WHERE network_id = ? AND node_id = ? AND ipv4 = ? AND ipv6 = ?`,
+		netID[:], nodeID[:], ip4, ip6,
+	).Scan(&resCount); err != nil || resCount != 1 {
+		t.Fatalf("backfilled reservation count after prune = %d (err=%v), want 1", resCount, err)
+	}
 }
 
 func TestSQLite_UpgradeFromV3AndSetNodeEndpoint(t *testing.T) {
@@ -1393,6 +1704,54 @@ func TestSQLite_WALRetryHonorsContextCancellation(t *testing.T) {
 	}
 
 	_, _ = holder.ExecContext(context.Background(), "COMMIT")
+}
+
+func TestSQLite_UpdateNetworkRefusesStoredRequireApproval(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "stored_approval.db")
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	now := int64(1700070000)
+	netID := mustID(t)
+	if _, err := s.CreateNetwork(ctx, store.CreateNetworkParams{
+		NetworkID:        netID,
+		Name:             "approval-net",
+		IPv4Prefix:       "100.64.250.0/24",
+		IPv6ULAPrefix:    "fd12:3456:0250::/48",
+		NodeKeyLifetimeS: 86400,
+		NowUnix:          now,
+		Audit:            testAudit(store.AuditActionNetworkCreate, "network", &netID, now),
+	}); err != nil {
+		t.Fatalf("CreateNetwork: %v", err)
+	}
+
+	if _, err := s.RawDBForTesting().ExecContext(ctx, `UPDATE networks SET require_approval = 1 WHERE network_id = ?`, netID[:]); err != nil {
+		t.Fatalf("set require_approval=1: %v", err)
+	}
+
+	if _, err := s.UpdateNetwork(ctx, store.UpdateNetworkParams{
+		NetworkID:        netID,
+		Name:             "renamed-net",
+		IPv4Prefix:       "100.64.250.0/24",
+		RequireApproval:  false,
+		NodeKeyLifetimeS: 86400,
+		NowUnix:          now + 10,
+		Audit:            testAudit(store.AuditActionNetworkUpdate, "network", &netID, now+10),
+	}); !errors.Is(err, store.ErrApprovalUnsupported) {
+		t.Fatalf("UpdateNetwork with stored require_approval=1 err = %v, want ErrApprovalUnsupported", err)
+	}
+
+	got, err := s.GetNetwork(ctx, netID)
+	if err != nil {
+		t.Fatalf("GetNetwork: %v", err)
+	}
+	if !got.RequireApproval || got.Name != "approval-net" {
+		t.Fatalf("UpdateNetwork mutated stored network: %+v", got)
+	}
 }
 
 func testAudit(action, targetType string, targetID *store.ID, now int64) store.AuditInput {

@@ -38,7 +38,14 @@ func TestAB11_AB21_PollFailureClosesAllAndRefusesSubscriptions(t *testing.T) {
 			t.Fatal("subscriber survived failed poll")
 		}
 	}
-	session := &transport.AuthenticatedSession{NetworkID: "11111111-1111-4111-8111-111111111111", NodeID: "22222222-2222-4222-8222-222222222222"}
+	session := &transport.AuthenticatedSession{
+		NetworkID: "11111111-1111-4111-8111-111111111111",
+		NodeID:    "22222222-2222-4222-8222-222222222222",
+		SelectedVersion: controlproto.ProtocolVersion{
+			Major: controlproto.SupportedProtocolMajor,
+			Minor: controlproto.SupportedProtocolMinor,
+		},
+	}
 	req := &controlv1.SubscribeNetmapRequest{ProtocolMajor: controlproto.SupportedProtocolMajor, ProtocolMinor: controlproto.SupportedProtocolMinor}
 	err = h.StreamNetmap(t.Context(), session, req, &transport.SubscriberSender{})
 	if status.Code(err) != codes.Unavailable {
@@ -106,7 +113,14 @@ func TestAB11_PollFailureCancelsInitializingSubscription(t *testing.T) {
 	})
 	go func() {
 		done <- h.StreamNetmap(ctx,
-			&transport.AuthenticatedSession{NetworkID: "11111111-1111-4111-8111-111111111111", NodeID: "22222222-2222-4222-8222-222222222222"},
+			&transport.AuthenticatedSession{
+				NetworkID: "11111111-1111-4111-8111-111111111111",
+				NodeID:    "22222222-2222-4222-8222-222222222222",
+				SelectedVersion: controlproto.ProtocolVersion{
+					Major: controlproto.SupportedProtocolMajor,
+					Minor: controlproto.SupportedProtocolMinor,
+				},
+			},
 			&controlv1.SubscribeNetmapRequest{ProtocolMajor: controlproto.SupportedProtocolMajor, ProtocolMinor: controlproto.SupportedProtocolMinor},
 			&transport.SubscriberSender{})
 	}()

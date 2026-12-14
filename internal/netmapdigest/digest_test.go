@@ -559,3 +559,85 @@ func FuzzNetmapDigests(f *testing.F) {
 		}
 	})
 }
+
+func TestDigestRejectsUnknownProtoFields(t *testing.T) {
+	unknownBytes := []byte{0x98, 0x06, 0x01} // unknown field 99 varint 1
+
+	snapCases := []struct {
+		name   string
+		mutate func(*controlv1.NetmapSnapshot)
+	}{
+		{"snapshot", func(s *controlv1.NetmapSnapshot) { s.ProtoReflect().SetUnknown(unknownBytes) }},
+		{"self", func(s *controlv1.NetmapSnapshot) { s.Self.ProtoReflect().SetUnknown(unknownBytes) }},
+		{"peer", func(s *controlv1.NetmapSnapshot) { s.Peers[0].ProtoReflect().SetUnknown(unknownBytes) }},
+		{"grant", func(s *controlv1.NetmapSnapshot) { s.InboundGrants[0].ProtoReflect().SetUnknown(unknownBytes) }},
+	}
+	for _, tc := range snapCases {
+		t.Run("auth_"+tc.name, func(t *testing.T) {
+			env := buildGoldenSnapshot()
+			tc.mutate(env.GetSnapshot())
+			if _, err := AuthorizationDigest(env.GetSnapshot()); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("AuthorizationDigest(%s unknown) err = %v, want ErrInvalidInput", tc.name, err)
+			}
+			if _, err := EnvelopeDigest(env); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("EnvelopeDigest(snapshot %s unknown) err = %v, want ErrInvalidInput", tc.name, err)
+			}
+		})
+	}
+
+	buildDelta := func() *controlv1.NetmapEnvelope {
+		return &controlv1.NetmapEnvelope{
+			ProtocolMajor:   1,
+			ProtocolMinor:   0,
+			NetworkId:       vecNetworkID,
+			RecipientNodeId: vecSelfID,
+			HistoryEpoch:    7,
+			Seq:             2,
+			BaseSeq:         1,
+			PolicyRevision:  6,
+			Payload: &controlv1.NetmapEnvelope_Delta{
+				Delta: &controlv1.NetmapDelta{
+					SelfUpdate: buildGoldenSnapshot().GetSnapshot().GetSelf(),
+					UpsertPeers: []*controlv1.PeerView{
+						proto.Clone(buildGoldenSnapshot().GetSnapshot().GetPeers()[0]).(*controlv1.PeerView),
+					},
+					FilterUpdate: &controlv1.InboundFilterUpdate{
+						ReplaceAll: true,
+						Grants: []*controlv1.InboundEchoGrant{
+							proto.Clone(buildGoldenSnapshot().GetSnapshot().GetInboundGrants()[0]).(*controlv1.InboundEchoGrant),
+						},
+					},
+				},
+			},
+		}
+	}
+
+	deltaCases := []struct {
+		name   string
+		mutate func(*controlv1.NetmapEnvelope)
+	}{
+		{"envelope", func(e *controlv1.NetmapEnvelope) { e.ProtoReflect().SetUnknown(unknownBytes) }},
+		{"delta", func(e *controlv1.NetmapEnvelope) { e.GetDelta().ProtoReflect().SetUnknown(unknownBytes) }},
+		{"self_update", func(e *controlv1.NetmapEnvelope) {
+			e.GetDelta().GetSelfUpdate().ProtoReflect().SetUnknown(unknownBytes)
+		}},
+		{"upsert_peer", func(e *controlv1.NetmapEnvelope) {
+			e.GetDelta().GetUpsertPeers()[0].ProtoReflect().SetUnknown(unknownBytes)
+		}},
+		{"filter_update", func(e *controlv1.NetmapEnvelope) {
+			e.GetDelta().GetFilterUpdate().ProtoReflect().SetUnknown(unknownBytes)
+		}},
+		{"filter_grant", func(e *controlv1.NetmapEnvelope) {
+			e.GetDelta().GetFilterUpdate().GetGrants()[0].ProtoReflect().SetUnknown(unknownBytes)
+		}},
+	}
+	for _, tc := range deltaCases {
+		t.Run("delta_"+tc.name, func(t *testing.T) {
+			env := buildDelta()
+			tc.mutate(env)
+			if _, err := EnvelopeDigest(env); !errors.Is(err, ErrInvalidInput) {
+				t.Fatalf("EnvelopeDigest(delta %s unknown) err = %v, want ErrInvalidInput", tc.name, err)
+			}
+		})
+	}
+}

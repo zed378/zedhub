@@ -74,19 +74,23 @@ func (s *Store) UpdateNetwork(ctx context.Context, params store.UpdateNetworkPar
 		if err != nil {
 			return err
 		}
+		if existing.RequireApproval {
+			return store.ErrApprovalUnsupported
+		}
 		if params.ExpectedUpdatedAt != nil && existing.UpdatedAt != *params.ExpectedUpdatedAt {
 			return store.ErrConflict
 		}
 		if params.IPv4Prefix != existing.IPv4Prefix {
-			var hasNodes int
+			var hasHistory int
 			if err := tx.QueryRowContext(
 				ctx,
-				`SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ?)`,
-				params.NetworkID[:],
-			).Scan(&hasNodes); err != nil {
+				`SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ?)
+				     OR EXISTS(SELECT 1 FROM node_address_reservations WHERE network_id = ?)`,
+				params.NetworkID[:], params.NetworkID[:],
+			).Scan(&hasHistory); err != nil {
 				return err
 			}
-			if hasNodes != 0 {
+			if hasHistory != 0 {
 				return fmt.Errorf("%w: network prefix is frozen once node history exists", store.ErrConflict)
 			}
 		}
@@ -126,15 +130,16 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 		return err
 	}
 	return s.withWriteTx(ctx, "delete network", func(tx *sql.Tx) error {
-		var hasNodes int
+		var hasHistory int
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ?)`,
-			params.NetworkID[:],
-		).Scan(&hasNodes); err != nil {
+			`SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ?)
+			     OR EXISTS(SELECT 1 FROM node_address_reservations WHERE network_id = ?)`,
+			params.NetworkID[:], params.NetworkID[:],
+		).Scan(&hasHistory); err != nil {
 			return err
 		}
-		if hasNodes != 0 {
+		if hasHistory != 0 {
 			return fmt.Errorf("%w: network has node history and cannot be deleted", store.ErrForeignKey)
 		}
 

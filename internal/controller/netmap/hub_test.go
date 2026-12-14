@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/netmapdigest"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 type pollRepository struct {
@@ -542,5 +545,78 @@ func TestPollOnce_CancellationDoesNotAdvanceCursor(t *testing.T) {
 	}
 	if h.lastPolledPos != 10 {
 		t.Fatalf("canceled PollOnce advanced cursor to %d", h.lastPolledPos)
+	}
+}
+
+func TestStreamNetmap_RejectsUnnegotiatedOrUnsupportedSessionVersion(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+	repo := &staticSnapshotRepo{
+		snap: &store.NetmapSnapshotInput{
+			Recipient:          recA,
+			PolicyRevision:     1,
+			HighWaterCommitPos: 0,
+		},
+	}
+	h, err := NewHub(HubConfig{
+		Repo:         repo,
+		HistoryEpoch: 7,
+		Now:          func() time.Time { return time.Unix(1000, 0).UTC() },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := &controlv1.SubscribeNetmapRequest{
+		ProtocolMajor: controlproto.SupportedProtocolMajor,
+		ProtocolMinor: controlproto.SupportedProtocolMinor,
+	}
+	// Pass a non-nil SubscriberSender; version validation must fail before any enqueue/send.
+	dummySender := &transport.SubscriberSender{}
+	for _, tc := range []struct {
+		name string
+		ver  controlproto.ProtocolVersion
+	}{
+		{"zero_unnegotiated", controlproto.ProtocolVersion{}},
+		{"unsupported_minor", controlproto.ProtocolVersion{Major: 1, Minor: 1}},
+		{"unsupported_major", controlproto.ProtocolVersion{Major: 2, Minor: 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &transport.AuthenticatedSession{
+				StreamID:        1,
+				NetworkID:       netA.String(),
+				NodeID:          idA.String(),
+				SelectedVersion: tc.ver,
+			}
+			err := h.StreamNetmap(t.Context(), sess, req, dummySender)
+			if status.Code(err) != codes.FailedPrecondition {
+				t.Fatalf("StreamNetmap(%+v) err = %v (code %s), want FailedPrecondition", tc.ver, err, status.Code(err))
+			}
+		})
+	}
+}
+
+func TestCompileDelta_DetectsAdditivePeerViewField(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	idB := fixtureID(t, "33333333-3333-4333-8333-333333333333")
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+	recB := makeHubTestRecord(netA, idB, 2, store.NodeStateActive, 200000, "198.51.100.2:51820")
+
+	prev, err := compileSnapshotView(&store.NetmapSnapshotInput{
+		Recipient: recA,
+		Peers:     []store.PeerSnapshot{{Node: recB.Node, ActiveKey: recB.ActiveKey, Allocation: recB.Allocation, MayInitiateEcho: true}},
+	}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := proto.Clone(prev).(*controlv1.NetmapSnapshot)
+	// Simulate an additive compatible protobuf field (field 99 varint 1) on PeerView.
+	next.Peers[0].ProtoReflect().SetUnknown([]byte{0x98, 0x06, 0x01})
+
+	delta := compileDelta(prev, next)
+	if delta == nil || len(delta.GetUpsertPeers()) != 1 {
+		t.Fatalf("compileDelta dropped PeerView change with additive field: %+v", delta)
 	}
 }

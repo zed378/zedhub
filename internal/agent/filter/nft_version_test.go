@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -88,4 +89,42 @@ func TestAB10_ManagerDoesNotWriteForMalformedVersion(t *testing.T) {
 
 func bytesOfVersionOutputLimit() []byte {
 	return []byte(strings.Repeat("x", maxNFTVersionOutputBytes+1))
+}
+
+// ADR-100 / Hard rule 16: nft -j readback must declare json_schema_version 1
+// and supported nftables version 1.1.6; missing or mismatched metainfo fails closed.
+func TestAB10_ParseAndVerifyTableJSONRequiresSupportedMetainfo(t *testing.T) {
+	closed := readFixture(t, "closed")
+	if _, err := ParseAndVerifyTableJSON(closed, "zhlab-smoke", "zhlab-wg"); err != nil {
+		t.Fatalf("baseline fixture rejected: %v", err)
+	}
+
+	// Same supported nftables version and schema with a different distro release name stays valid.
+	otherRelease := bytes.Replace(closed, []byte(`"release_name": "Commodore Bullmoose #7"`), []byte(`"release_name": "Custom Build"`), 1)
+	if _, err := ParseAndVerifyTableJSON(otherRelease, "zhlab-smoke", "zhlab-wg"); err != nil {
+		t.Fatalf("valid 1.1.6 metainfo with different release_name rejected: %v", err)
+	}
+
+	// Omitted metainfo must fail closed rather than bypassing version and schema checks.
+	noMeta := bytes.Replace(closed, []byte(`{"metainfo": {"version": "1.1.6", "release_name": "Commodore Bullmoose #7", "json_schema_version": 1}}, `), nil, 1)
+	if bytes.Equal(noMeta, closed) {
+		t.Fatal("test setup failed to strip metainfo")
+	}
+	if _, err := ParseAndVerifyTableJSON(noMeta, "zhlab-smoke", "zhlab-wg"); !errors.Is(err, ErrReadbackMismatch) {
+		t.Fatalf("readback without metainfo accepted: err = %v, want ErrReadbackMismatch", err)
+	}
+
+	for _, ver := range []string{"1.0.9", "1.1.5", "1.1.7", "1.1.60", "1.2.0", ""} {
+		mutated := bytes.Replace(closed, []byte(`"version": "1.1.6"`), []byte(`"version": "`+ver+`"`), 1)
+		if _, err := ParseAndVerifyTableJSON(mutated, "zhlab-smoke", "zhlab-wg"); !errors.Is(err, ErrReadbackMismatch) {
+			t.Fatalf("unsupported metainfo version %q accepted: err = %v, want ErrReadbackMismatch", ver, err)
+		}
+	}
+
+	for _, schema := range []string{"0", "2"} {
+		mutated := bytes.Replace(closed, []byte(`"json_schema_version": 1`), []byte(`"json_schema_version": `+schema), 1)
+		if _, err := ParseAndVerifyTableJSON(mutated, "zhlab-smoke", "zhlab-wg"); !errors.Is(err, ErrReadbackMismatch) {
+			t.Fatalf("unsupported json_schema_version %s accepted: err = %v, want ErrReadbackMismatch", schema, err)
+		}
+	}
 }

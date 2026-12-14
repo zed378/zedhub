@@ -403,3 +403,14 @@ func TestLifecycleAndPingAdapterWiring(t *testing.T) {
 		t.Fatalf("expected GATE_CLOSED after detach: %+v, %v", resp, err)
 	}
 }
+
+func TestADR143_StatusTransitionToAbandoningDuringHandshake(t *testing.T) {
+	a, _, r, _, h := fixture(t)
+	h.before = func() {
+		r.state.Abandoning = true
+	}
+	st, err := a.Status(t.Context())
+	if err != nil || st.State != "abandoning" || !st.Abandoning || st.ControllerConnected || st.GateOpen || len(st.Peers) != 0 {
+		t.Fatalf("abandoning transition leaked connected state: %+v, %v", st, err)
+	}
+}

@@ -181,6 +181,9 @@ func (h *Handler) VerifyAndConsumeProof(ctx context.Context, in transport.Verify
 		}
 		return nil, mapStoreErrorToStatus(err, "membership lookup failed")
 	}
+	if rec == nil {
+		return nil, status.Error(codes.Internal, "membership lookup failed")
+	}
 
 	if rec.Node.NetworkID.String() != claimed.NetworkID || rec.Node.NodeID.String() != claimed.NodeID {
 		h.authState.Add(1)
@@ -297,6 +300,28 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		h.enrollRej.Add(1)
 		return nil, status.Error(codes.Unauthenticated, "challenge expired")
 	}
+	if res == nil {
+		h.enrollRej.Add(1)
+		return nil, status.Error(codes.Internal, "enrollment rejected")
+	}
+	if res.Node.Node.NetworkID != netID || res.Node.Node.MachinePubKey != claimed.MachinePubKey || res.Node.ActiveKey.NodePubKey != wgPub {
+		h.enrollRej.Add(1)
+		return nil, status.Error(codes.PermissionDenied, "node identity scope mismatch")
+	}
+	if res.Node.Node.State != store.NodeStateActive {
+		h.enrollRej.Add(1)
+		return nil, status.Error(codes.PermissionDenied, "node membership is not active")
+	}
+	if res.Node.ActiveKey.ExpiresAt <= nowUnix {
+		h.enrollRej.Add(1)
+		return nil, status.Error(codes.PermissionDenied, "node key expired")
+	}
+
+	self := nodeRecordToSelfNode(res.Node)
+	if err := controlproto.ValidateSelfNode(self); err != nil {
+		h.enrollRej.Add(1)
+		return nil, status.Error(codes.Internal, "enrollment rejected")
+	}
 
 	if res.Replayed {
 		h.enrollRep.Add(1)
@@ -304,7 +329,6 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		h.enrollOK.Add(1)
 	}
 
-	self := nodeRecordToSelfNode(res.Node)
 	return &transport.EnrollAuthResult{
 		Session: &transport.AuthenticatedSession{
 			StreamID:        in.StreamID,

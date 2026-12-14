@@ -217,7 +217,9 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 	}
 	rec, err := p.identityStore.Load(ctx, p.controllerID)
 	if err == nil {
-		if rec == nil {
+		// Validate stored format version and record invariants before endpoint resolution
+		// so corrupt or unsupported-version state fails closed as ErrIdentityState.
+		if !validIdentityRecord(rec, p.controllerID) {
 			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
 		}
 		if rec.ControllerURL == "" && p.controllerOrigin == "" {

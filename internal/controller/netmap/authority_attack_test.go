@@ -102,7 +102,13 @@ func TestAB12_AB13_ReplayCountersCannotRestoreRecipientMembership(t *testing.T) 
 			// ADR-030/067, AB-12/13: attacker-supplied resume counters are
 			// diagnostic only, even with a previously authenticated identity.
 			err = h.StreamNetmap(t.Context(),
-				&transport.AuthenticatedSession{NetworkID: network.String(), NodeID: node.String()},
+				&transport.AuthenticatedSession{
+					NetworkID: network.String(), NodeID: node.String(),
+					SelectedVersion: controlproto.ProtocolVersion{
+						Major: controlproto.SupportedProtocolMajor,
+						Minor: controlproto.SupportedProtocolMinor,
+					},
+				},
 				&controlv1.SubscribeNetmapRequest{
 					ProtocolMajor:    controlproto.SupportedProtocolMajor,
 					ProtocolMinor:    controlproto.SupportedProtocolMinor,

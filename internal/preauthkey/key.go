@@ -60,7 +60,11 @@ func Parse(input string) (Key, error) {
 	}
 
 	decoded, err := base64.RawURLEncoding.Strict().DecodeString(input[len(prefix):])
-	if err != nil || len(decoded) != keySize || prefix+base64.RawURLEncoding.EncodeToString(decoded) != input {
+	if err != nil {
+		return Key{}, ErrInvalid
+	}
+	defer clear(decoded)
+	if len(decoded) != keySize || prefix+base64.RawURLEncoding.EncodeToString(decoded) != input {
 		return Key{}, ErrInvalid
 	}
 
@@ -73,7 +77,7 @@ func Parse(input string) (Key, error) {
 // issuance or transport; callers must never log it (AB-21). The zero Key holds
 // no secret and yields an empty string.
 func (key Key) WireValue() string {
-	if key.secret == nil {
+	if key.secret == nil || *key.secret == nil {
 		return ""
 	}
 	return prefix + base64.RawURLEncoding.EncodeToString((*key.secret)[:])

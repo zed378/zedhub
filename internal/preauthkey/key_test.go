@@ -163,4 +163,8 @@ func TestZeroKeyHasNoWireValue(t *testing.T) {
 	if got := key.WireValue(); got != "" {
 		t.Fatalf("zero key produced a %d byte wire value", len(got))
 	}
+	nilInner := Key{secret: new(*[keySize]byte)}
+	if got := nilInner.WireValue(); got != "" {
+		t.Fatalf("nil-inner key produced a %d byte wire value", len(got))
+	}
 }

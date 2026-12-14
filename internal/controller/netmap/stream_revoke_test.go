@@ -65,6 +65,10 @@ func TestAB13_SubscriberRevocationUsesAuthenticatedStream(t *testing.T) {
 			}
 			err := h.StreamNetmap(t.Context(), &transport.AuthenticatedSession{
 				NetworkID: network.String(), NodeID: node.String(), StreamID: 41,
+				SelectedVersion: controlproto.ProtocolVersion{
+					Major: controlproto.SupportedProtocolMajor,
+					Minor: controlproto.SupportedProtocolMinor,
+				},
 			}, &controlv1.SubscribeNetmapRequest{
 				ProtocolMajor: controlproto.SupportedProtocolMajor,
 				ProtocolMinor: controlproto.SupportedProtocolMinor,

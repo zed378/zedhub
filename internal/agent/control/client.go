@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // Authenticator is the P1-07 / P1-05 client authentication seam. Client fails closed if nil.
@@ -211,6 +212,10 @@ func newClient(cfg ClientConfig, requireNetmap bool) (*Client, error) {
 			MinimumMinor: controlproto.SupportedProtocolMinor,
 			MaximumMinor: controlproto.SupportedProtocolMinor,
 		}
+	} else {
+		// Clone caller-provided OfferHello so later external mutations cannot alter
+		// negotiated wire bounds after NewClient initialization.
+		cfg.OfferHello = proto.Clone(cfg.OfferHello).(*controlv1.VersionHelloRequest)
 	}
 
 	tlsCfg := &tls.Config{
@@ -424,6 +429,10 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		cancelStream(ErrCauseReconnect)
 		return false, sanitizeTransportError("build netmap subscription", err)
 	}
+	if subReq == nil {
+		cancelStream(ErrCauseReconnect)
+		return false, sanitizeTransportError("build netmap subscription", errors.New("nil netmap subscription request"))
+	}
 	// ADR-139: opt in only after the authentication proof has succeeded.
 	subReq.AcceptsKeepalive = true
 	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
@@ -458,6 +467,10 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		env := msg.GetNetmap()
 		if env == nil {
 			return healthy, errors.New("unexpected non-netmap message after authentication")
+		}
+		// ADR-048: every envelope on the stream is bound to the negotiated session version.
+		if env.GetProtocolMajor() != selectedVer.Major || env.GetProtocolMinor() != selectedVer.Minor {
+			return healthy, errors.New("netmap protocol version mismatch")
 		}
 		// ADR-030: every stream starts with a full snapshot; retained state
 		// from a preceding stream never authorizes resumable delta replay.
@@ -517,6 +530,10 @@ func (c *Client) runHandshakeSteps(
 	}
 	if err := controlproto.ValidateControllerMessage(helloMsg); err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate hello", err)
+	}
+	// Distinguish out-of-order non-hello frames from server version refusal (AB-10).
+	if helloMsg.GetHello() == nil {
+		return controlproto.ProtocolVersion{}, errors.New("unexpected non-hello message during version negotiation")
 	}
 	selectedVer, err := controlproto.ValidateVersionHelloResponse(c.cfg.OfferHello, helloMsg.GetHello())
 	if err != nil {

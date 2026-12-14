@@ -241,7 +241,8 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 			if kind == "metainfo" {
 				ver, okV := obj["version"].(string)
 				rel, okR := obj["release_name"].(string)
-				if hasMeta || len(obj) != 3 || !okV || ver == "" || !okR || rel == "" || !canonicalEqual(obj["json_schema_version"], 1) {
+				// ADR-100 / Hard rule 16: require exact Phase 1 nftables version and JSON schema v1.
+				if hasMeta || len(obj) != 3 || !okV || ver != supportedNFTVersion || !okR || rel == "" || !canonicalEqual(obj["json_schema_version"], 1) {
 					return ErrReadbackMismatch
 				}
 				hasMeta = true
@@ -329,7 +330,7 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 			}
 		}
 	}
-	if len(seen) != len(objects) {
+	if !hasMeta || len(seen) != len(objects) {
 		return ErrReadbackMismatch
 	}
 	for chain, want := range rules {

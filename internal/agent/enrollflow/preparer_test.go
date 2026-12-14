@@ -539,3 +539,154 @@ func TestPrepareUpSanitizesDependencyErrorCanaries(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareUp_EnrolledRejectsUnsupportedFormatVersion(t *testing.T) {
+	id := newTestIdentity(t)
+	for _, badVersion := range []int{0, identity.FormatVersion + 1} {
+		for _, tc := range []struct {
+			name      string
+			cfgOrigin string
+			override  string
+		}{
+			{name: "matching-config-no-override", cfgOrigin: testControllerURL, override: ""},
+			{name: "empty-config-conflicting-override", cfgOrigin: "", override: "https://other.example"},
+		} {
+			store := &fakeIdentityStore{
+				record: &identity.Record{
+					Version:       badVersion,
+					ControllerID:  testControllerID,
+					ControllerURL: "https://controller.example:443",
+					NetworkID:     testNetworkID,
+					NodeID:        testNodeID,
+					ClientOpID:    []byte("0123456789abcdef"),
+				},
+			}
+			prot := &fakeProtectedRecord{store: store}
+			p, err := New(Config{
+				ControllerURL:   tc.cfgOrigin,
+				ControllerID:    testControllerID,
+				RootCAs:         x509.NewCertPool(),
+				Identity:        id,
+				IdentityStore:   store,
+				ProtectedRecord: prot,
+				Enroll: func(context.Context, control.EnrollmentConfig) (*controlv1.SelfNode, error) {
+					t.Fatal("Enroll must not run on unsupported identity record version")
+					return nil, nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.PrepareUp(context.Background(), tc.override, testNetworkID, nil)
+			if !errors.Is(err, ErrIdentityState) {
+				t.Fatalf("version=%d (%s): got %v, want ErrIdentityState", badVersion, tc.name, err)
+			}
+			var coded interface{ LocalErrorCode() string }
+			if !errors.As(err, &coded) || coded.LocalErrorCode() != "INTERNAL" {
+				t.Fatalf("version=%d (%s): got code %v, want INTERNAL", badVersion, tc.name, err)
+			}
+			if prot.calls != 0 {
+				t.Fatalf("Initialize called on unsupported identity record version %d", badVersion)
+			}
+		}
+	}
+}
+
+func TestPrepareUp_LegacyAddresslessV1Compatibility(t *testing.T) {
+	t.Run("enrolled-v1-uses-configured-origin", func(t *testing.T) {
+		id := newTestIdentity(t)
+		store := &fakeIdentityStore{
+			record: &identity.Record{
+				Version:      identity.FormatVersion,
+				ControllerID: testControllerID,
+				NetworkID:    testNetworkID,
+				NodeID:       testNodeID,
+				ClientOpID:   []byte("0123456789abcdef"),
+			},
+		}
+		prot := &fakeProtectedRecord{store: store}
+		p, err := New(Config{
+			ControllerURL:   testControllerURL,
+			ControllerID:    testControllerID,
+			RootCAs:         x509.NewCertPool(),
+			Identity:        id,
+			IdentityStore:   store,
+			ProtectedRecord: prot,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.PrepareUp(context.Background(), testControllerURL, testNetworkID, nil); err != nil {
+			t.Fatalf("legacy v1 enrolled record with matching configured origin failed: %v", err)
+		}
+		if store.record.ControllerURL != "" {
+			t.Fatalf("legacy v1 record ControllerURL unexpectedly mutated: %q", store.record.ControllerURL)
+		}
+	})
+
+	t.Run("enrolled-v1-missing-both-origins-fails-closed", func(t *testing.T) {
+		id := newTestIdentity(t)
+		store := &fakeIdentityStore{
+			record: &identity.Record{
+				Version:      identity.FormatVersion,
+				ControllerID: testControllerID,
+				NetworkID:    testNetworkID,
+				NodeID:       testNodeID,
+				ClientOpID:   []byte("0123456789abcdef"),
+			},
+		}
+		prot := &fakeProtectedRecord{store: store}
+		p, err := New(Config{
+			ControllerID:    testControllerID,
+			RootCAs:         x509.NewCertPool(),
+			Identity:        id,
+			IdentityStore:   store,
+			ProtectedRecord: prot,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.PrepareUp(context.Background(), testControllerURL, testNetworkID, nil); !errors.Is(err, ErrIdentityState) {
+			t.Fatalf("legacy v1 missing both origins = %v, want ErrIdentityState", err)
+		}
+	})
+
+	t.Run("pending-v1-preserves-empty-url-when-completing", func(t *testing.T) {
+		id := newTestIdentity(t)
+		opID := []byte("0123456789abcdef")
+		store := &fakeIdentityStore{
+			pending: &identity.Pending{
+				Version:      identity.FormatVersion,
+				ControllerID: testControllerID,
+				NetworkID:    testNetworkID,
+				ClientOpID:   append([]byte(nil), opID...),
+			},
+		}
+		prot := &fakeProtectedRecord{store: store}
+		var enrolledURL string
+		p, err := New(Config{
+			ControllerURL:   testControllerURL,
+			ControllerID:    testControllerID,
+			RootCAs:         x509.NewCertPool(),
+			Identity:        id,
+			IdentityStore:   store,
+			ProtectedRecord: prot,
+			Enroll: func(_ context.Context, cfg control.EnrollmentConfig) (*controlv1.SelfNode, error) {
+				enrolledURL = cfg.ControllerURL
+				return &controlv1.SelfNode{NetworkId: cfg.NetworkID, NodeId: testNodeID}, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.PrepareUp(context.Background(), "", testNetworkID, generateTestKeyBytes(t)); err != nil {
+			t.Fatalf("legacy v1 pending completion failed: %v", err)
+		}
+		if enrolledURL != "https://controller.example:443" {
+			t.Fatalf("enrolled against %q, want canonical configured origin", enrolledURL)
+		}
+		if store.record == nil || store.record.ControllerURL != "" {
+			t.Fatalf("legacy v1 pending completion unexpectedly populated record ControllerURL: %+v", store.record)
+		}
+	})
+}

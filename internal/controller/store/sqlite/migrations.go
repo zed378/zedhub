@@ -36,6 +36,7 @@ var requiredApplicationTables = []string{
 // laterApplicationTables are required only once the migration that creates
 // them is applied, so a schema opened at an older version still validates.
 var laterApplicationTables = map[string]int64{
+	"history_epoch":             6, // ADR-114
 	"node_address_reservations": 7, // ADR-142
 }
 
@@ -279,6 +280,7 @@ func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]
 	rowCount := 0
 	hasZero := false
 	var maxApplied int64
+	applied := make(map[int64]struct{}, len(knownVersions))
 	for rows.Next() {
 		var versionID int64
 		var isApplied int
@@ -290,6 +292,9 @@ func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]
 			return true, 0, store.ErrDirtyMigration
 		}
 		if versionID == 0 {
+			if hasZero {
+				return true, 0, store.ErrDirtyMigration
+			}
 			hasZero = true
 			continue
 		}
@@ -299,6 +304,10 @@ func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]
 		if _, ok := knownVersions[versionID]; !ok {
 			return true, 0, store.ErrDirtyMigration
 		}
+		if _, dup := applied[versionID]; dup {
+			return true, 0, store.ErrDirtyMigration
+		}
+		applied[versionID] = struct{}{}
 		if versionID > maxApplied {
 			maxApplied = versionID
 		}
@@ -308,6 +317,15 @@ func inspectGooseState(ctx context.Context, db *sql.DB, knownVersions map[int64]
 	}
 	if rowCount == 0 || !hasZero {
 		return true, 0, store.ErrDirtyMigration
+	}
+	// Reject skipped intermediate migrations before Goose runs out-of-order DDL
+	// or OpenExisting treats an incomplete schema as current (ADR-036, ADR-061).
+	for v := range knownVersions {
+		if v < maxApplied {
+			if _, ok := applied[v]; !ok {
+				return true, 0, store.ErrDirtyMigration
+			}
+		}
 	}
 	return true, maxApplied, nil
 }
@@ -334,6 +352,18 @@ func validatePostMigrationDB(ctx context.Context, db *sql.DB) error {
 		}
 		if count != 1 {
 			return fmt.Errorf("missing required table: %w", store.ErrDirtyMigration)
+		}
+	}
+	if version.Valid && version.Int64 >= 6 {
+		var epochRows int
+		if err := db.QueryRowContext(
+			ctx,
+			`SELECT COUNT(*) FROM history_epoch WHERE singleton_key = 1`,
+		).Scan(&epochRows); err != nil {
+			return mapSQLiteError("validate history epoch row", err)
+		}
+		if epochRows != 1 {
+			return fmt.Errorf("missing history_epoch singleton row: %w", store.ErrDirtyMigration)
 		}
 	}
 

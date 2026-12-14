@@ -391,3 +391,176 @@ func writeSelfSignedPair(t *testing.T, dir string) (string, string) {
 	}
 	return certPath, keyPath
 }
+
+func TestAdminCLI_NetworkUpdateRefusesStoredRequireApproval(t *testing.T) {
+	ctx := context.Background()
+	dbPath := initTestDB(t)
+	opts := testOpts(0)
+
+	var stdout, stderr bytes.Buffer
+	if code := admin.RunWithOptions(ctx, []string{
+		"admin", "network", "create", "--db", dbPath, "--name", "future-net", "--ipv4-prefix", "10.64.0.0/24",
+	}, &stdout, &stderr, "dev", opts); code != admin.ExitOK {
+		t.Fatalf("network create exit = %d, stderr=%q", code, stderr.String())
+	}
+
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, "UPDATE networks SET require_approval = 1 WHERE name = 'future-net'"); err != nil {
+		_ = raw.Close()
+		t.Fatalf("set require_approval=1: %v", err)
+	}
+	_ = raw.Close()
+
+	stdout.Reset()
+	stderr.Reset()
+	code := admin.RunWithOptions(ctx, []string{
+		"admin", "network", "update", "future-net", "--db", dbPath, "--name", "downgraded-net",
+	}, &stdout, &stderr, "dev", opts)
+	if code != admin.ExitUsage {
+		t.Fatalf("network update with stored require_approval=1 exit = %d, want %d (stderr=%q)", code, admin.ExitUsage, stderr.String())
+	}
+
+	s, err := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("OpenExisting: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	netRec, err := s.GetNetworkByName(ctx, "future-net")
+	if err != nil {
+		t.Fatalf("expected network name to remain future-net: %v", err)
+	}
+	if !netRec.RequireApproval {
+		t.Fatal("admin network update silently cleared require_approval")
+	}
+}
+
+func TestAdminCLI_RootHelpAndVersionFlags(t *testing.T) {
+	ctx := context.Background()
+	opts := testOpts(1000)
+
+	for _, flagArg := range []string{"-h", "-help", "--help", "help"} {
+		var stdout, stderr bytes.Buffer
+		code := admin.RunWithOptions(ctx, []string{flagArg}, &stdout, &stderr, "v1.2.3", opts)
+		if code != admin.ExitOK {
+			t.Fatalf("root %q exit = %d, want %d (stderr=%q)", flagArg, code, admin.ExitOK, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "Usage:") {
+			t.Fatalf("root %q missing usage output: %q", flagArg, stdout.String())
+		}
+	}
+
+	for _, verArg := range []string{"-version", "--version"} {
+		var stdout, stderr bytes.Buffer
+		code := admin.RunWithOptions(ctx, []string{verArg}, &stdout, &stderr, "v1.2.3", opts)
+		if code != admin.ExitOK {
+			t.Fatalf("root %q exit = %d, want %d (stderr=%q)", verArg, code, admin.ExitOK, stderr.String())
+		}
+		if strings.TrimSpace(stdout.String()) != "zedhub-controller v1.2.3" {
+			t.Fatalf("root %q output = %q", verArg, stdout.String())
+		}
+	}
+}
+
+func TestServe_DirtyAndNewerSchemasRefusedWithoutMutation(t *testing.T) {
+	ctx := context.Background()
+	opts := testOpts(0)
+
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, db *sql.DB)
+		check func(t *testing.T, db *sql.DB)
+	}{
+		{
+			name: "DirtySchema",
+			setup: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, "UPDATE goose_db_version SET is_applied = 0 WHERE version_id = 4"); err != nil {
+					t.Fatalf("mark dirty: %v", err)
+				}
+			},
+			check: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				var applied int
+				if err := db.QueryRowContext(ctx, "SELECT is_applied FROM goose_db_version WHERE version_id = 4").Scan(&applied); err != nil {
+					t.Fatalf("query dirty row: %v", err)
+				}
+				if applied != 0 {
+					t.Fatalf("serve mutated dirty row is_applied = %d, want 0", applied)
+				}
+			},
+		},
+		{
+			name: "NewerSchema",
+			setup: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				if _, err := db.ExecContext(ctx, "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99, 1)"); err != nil {
+					t.Fatalf("insert newer version: %v", err)
+				}
+			},
+			check: func(t *testing.T, db *sql.DB) {
+				t.Helper()
+				var maxVer int64
+				if err := db.QueryRowContext(ctx, "SELECT MAX(version_id) FROM goose_db_version WHERE is_applied = 1").Scan(&maxVer); err != nil {
+					t.Fatalf("query max version: %v", err)
+				}
+				if maxVer != 99 {
+					t.Fatalf("serve mutated max version = %d, want 99", maxVer)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			dbDir := filepath.Join(base, "db")
+			if err := os.MkdirAll(dbDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			dbPath := filepath.Join(dbDir, "controller.db")
+			s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+			if err != nil {
+				t.Fatalf("sqlite.Open: %v", err)
+			}
+			_ = s.Close()
+
+			raw, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("sql.Open: %v", err)
+			}
+			tc.setup(t, raw)
+			_ = raw.Close()
+
+			pepperPath := filepath.Join(base, "secrets", "pepper.key")
+			if err := os.MkdirAll(filepath.Dir(pepperPath), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(pepperPath, []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			certPath, keyPath := writeSelfSignedPair(t, base)
+
+			var stdout, stderr bytes.Buffer
+			code := admin.RunWithOptions(ctx, []string{
+				"serve",
+				"--controller-id=controller.test",
+				"--db", dbPath,
+				"--pepper-file", pepperPath,
+				"--tls-cert", certPath,
+				"--tls-key", keyPath,
+				"--listen", "127.0.0.1:0",
+			}, &stdout, &stderr, "dev", opts)
+			if code != admin.ExitSchema {
+				t.Fatalf("serve exit = %d, want %d (stderr=%q)", code, admin.ExitSchema, stderr.String())
+			}
+
+			raw2, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("sql.Open after serve: %v", err)
+			}
+			defer func() { _ = raw2.Close() }()
+			tc.check(t, raw2)
+		})
+	}
+}

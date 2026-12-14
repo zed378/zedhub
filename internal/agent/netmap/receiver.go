@@ -354,6 +354,11 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
 		return err
 	}
+	if env.GetHistoryEpoch() == 0 {
+		// ADR-114 / docs/PROTOCOL/01-NETMAP.md: controller boot history_epoch starts at 1;
+		// zero violates persisted agent state invariants (state.ErrCorruptRecord).
+		return fmt.Errorf("%w: history_epoch must be >= 1", controlproto.ErrInvalidField)
+	}
 	if env.GetNetworkId() != r.networkID || env.GetRecipientNodeId() != expectedNodeID {
 		return ErrIdentityMismatch
 	}

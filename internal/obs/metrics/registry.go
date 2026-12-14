@@ -82,6 +82,9 @@ func New(maxSeries int) (*Registry, error) {
 // Register eagerly creates zero-valued samples so observations cannot grow storage
 // or create new label values (AB-05, AB-21). Refusal leaves the registry unchanged.
 func (r *Registry) Register(d Definition) error {
+	if r == nil || r.families == nil {
+		return ErrDefinition
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !metricName.MatchString(d.Name) || (d.Kind != Counter && d.Kind != Gauge) || strings.ContainsRune(d.Help, '\r') || r.families[d.Name] != nil {
@@ -159,6 +162,9 @@ func (r *Registry) Set(name string, labels Labels, value float64) error {
 }
 
 func (r *Registry) update(name string, labels Labels, value float64, kind Kind) error {
+	if r == nil || r.families == nil {
+		return ErrUpdate
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	f := r.families[name]
@@ -187,6 +193,9 @@ func (r *Registry) update(name string, labels Labels, value float64, kind Kind) 
 	if math.IsInf(value, 0) {
 		return ErrUpdate
 	}
+	if value == 0 {
+		value = 0
+	}
 	s.value = value
 	return nil
 }
@@ -194,6 +203,9 @@ func (r *Registry) update(name string, labels Labels, value float64, kind Kind) 
 // Text returns an independent Prometheus text snapshot, with no collector I/O.
 // Transport version, content type and serving limits remain PG-27 decisions.
 func (r *Registry) Text() []byte {
+	if r == nil || r.families == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	names := make([]string, 0, len(r.families))
@@ -219,5 +231,11 @@ func (r *Registry) Text() []byte {
 // WriteTo snapshots before calling the collector; the caller owns I/O deadlines
 // and cancellation (P1-xx-metrics §08). No detached writer goroutine is created.
 func (r *Registry) WriteTo(w io.Writer) (int64, error) {
+	if w == nil {
+		return 0, ErrUpdate
+	}
+	if r == nil || r.families == nil {
+		return 0, nil
+	}
 	return io.Copy(w, bytes.NewReader(r.Text()))
 }

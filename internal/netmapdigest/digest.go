@@ -12,6 +12,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const (
@@ -51,6 +52,10 @@ func authorizationPreimage(snap *controlv1.NetmapSnapshot) ([]byte, error) {
 	if snap == nil || snap.GetSelf() == nil {
 		return nil, fmt.Errorf("%w: snapshot and self are required", ErrInvalidInput)
 	}
+	// Hard rule 16 / ADR-088: v1 digests cannot silently omit unknown protobuf fields.
+	if hasUnknownFields(snap.ProtoReflect()) {
+		return nil, fmt.Errorf("%w: unknown protobuf fields prohibited", ErrInvalidInput)
+	}
 	if len(snap.GetPeers()) > controlproto.MaxPeersPerView {
 		return nil, fmt.Errorf("%w: peer count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
 	}
@@ -80,6 +85,10 @@ func authorizationPreimage(snap *controlv1.NetmapSnapshot) ([]byte, error) {
 func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
 	if env == nil {
 		return nil, fmt.Errorf("%w: nil netmap envelope", ErrInvalidInput)
+	}
+	// Hard rule 16 / ADR-088: v1 digests cannot silently omit unknown protobuf fields.
+	if hasUnknownFields(env.ProtoReflect()) {
+		return nil, fmt.Errorf("%w: unknown protobuf fields prohibited", ErrInvalidInput)
 	}
 	if err := controlproto.ValidateCanonicalUUID(env.GetNetworkId()); err != nil {
 		return nil, fmt.Errorf("%w: invalid network_id", ErrInvalidInput)
@@ -387,4 +396,44 @@ func boolByte(v bool) byte {
 		return 1
 	}
 	return 0
+}
+
+func hasUnknownFields(m protoreflect.Message) bool {
+	if len(m.GetUnknown()) > 0 {
+		return true
+	}
+	unknown := false
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		if fd.Kind() != protoreflect.MessageKind {
+			return true
+		}
+		if fd.IsList() {
+			list := v.List()
+			for i := 0; i < list.Len(); i++ {
+				if hasUnknownFields(list.Get(i).Message()) {
+					unknown = true
+					return false
+				}
+			}
+			return true
+		}
+		if fd.IsMap() {
+			if fd.MapValue().Kind() == protoreflect.MessageKind {
+				v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+					if hasUnknownFields(mv.Message()) {
+						unknown = true
+						return false
+					}
+					return true
+				})
+			}
+			return !unknown
+		}
+		if hasUnknownFields(v.Message()) {
+			unknown = true
+			return false
+		}
+		return true
+	})
+	return unknown
 }

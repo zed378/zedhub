@@ -81,7 +81,7 @@ func TestAB21_ReadbackDiagnosticsExcludeMetadata(t *testing.T) {
 		}
 	}
 	root["nftables"] = append(entries, map[string]any{"metainfo": map[string]any{
-		"version": canary, "release_name": canary, "json_schema_version": 1,
+		"version": supportedNFTVersion, "release_name": canary, "json_schema_version": 1,
 	}})
 	raw, err := json.Marshal(root)
 	if err != nil {

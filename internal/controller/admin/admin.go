@@ -87,7 +87,7 @@ func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 
 	switch args[0] {
-	case "-help", "--help", "help":
+	case "-h", "-help", "--help", "help":
 		printRootUsage(stdout)
 		return ExitOK
 	case "-version", "--version":
@@ -582,6 +582,10 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 	if err != nil {
 		return err
 	}
+	// ADR-032: fail closed rather than silently clearing a stored require_approval flag.
+	if existing.RequireApproval {
+		return store.ErrApprovalUnsupported
+	}
 	nameToUse := existing.Name
 	if newName != "" {
 		nameToUse = newName
@@ -671,6 +675,10 @@ func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts
 	existing, err := resolveNetwork(ctx, s, target)
 	if err != nil {
 		return err
+	}
+	// ADR-032: fail closed rather than silently clearing a stored require_approval flag.
+	if existing.RequireApproval {
+		return store.ErrApprovalUnsupported
 	}
 	nowUnix := opts.Now().UTC().Unix()
 	netID := existing.NetworkID

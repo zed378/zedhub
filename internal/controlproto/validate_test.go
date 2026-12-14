@@ -758,3 +758,202 @@ func TestBoundedCodecMarshalUnmarshalAndBounds(t *testing.T) {
 		t.Fatalf("Unmarshal oversized wrapped delta err = %v, want ErrDeltaTooLarge", err)
 	}
 }
+
+func TestValidateVersionHelloResponseRejectsInvalidOffer(t *testing.T) {
+	validResp := &controlv1.VersionHelloResponse{SelectedMajor: 1, SelectedMinor: 0}
+
+	invalidOfferZeroMajor := &controlv1.VersionHelloRequest{
+		MinimumMajor: 0,
+		MaximumMajor: 1,
+		MinimumMinor: 0,
+		MaximumMinor: 0,
+	}
+	if _, err := ValidateVersionHelloResponse(invalidOfferZeroMajor, validResp); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("zero minimum_major offer err = %v, want ErrUnsupportedVersion", err)
+	}
+
+	offerWithUnknown := &controlv1.VersionHelloRequest{
+		MinimumMajor: 1,
+		MaximumMajor: 1,
+		MinimumMinor: 0,
+		MaximumMinor: 0,
+	}
+	offerWithUnknown.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 1))
+	if _, err := ValidateVersionHelloResponse(offerWithUnknown, validResp); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("unknown field on offer err = %v, want ErrMalformedMessage", err)
+	}
+}
+
+func TestDecodeIntoResetsTargetOnValidationFailure(t *testing.T) {
+	badAgentRaw := mustMarshal(t, &controlv1.AgentMessage{
+		Payload: &controlv1.AgentMessage_Hello{
+			Hello: &controlv1.VersionHelloRequest{
+				MinimumMajor: 2,
+				MaximumMajor: 2,
+			},
+		},
+	})
+	var agentTarget controlv1.AgentMessage
+	if err := DecodeAgentMessageInto(badAgentRaw, &agentTarget); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("DecodeAgentMessageInto unsupported hello err = %v, want ErrUnsupportedVersion", err)
+	}
+	if agentTarget.GetPayload() != nil {
+		t.Fatal("DecodeAgentMessageInto left rejected payload populated in target")
+	}
+
+	badCtrlRaw := mustMarshal(t, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_Hello{
+			Hello: &controlv1.VersionHelloResponse{
+				SelectedMajor: 2,
+				SelectedMinor: 0,
+			},
+		},
+	})
+	var ctrlTarget controlv1.ControllerMessage
+	if err := DecodeControllerMessageInto(badCtrlRaw, &ctrlTarget); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("DecodeControllerMessageInto unsupported hello err = %v, want ErrUnsupportedVersion", err)
+	}
+	if ctrlTarget.GetPayload() != nil {
+		t.Fatal("DecodeControllerMessageInto left rejected payload populated in target")
+	}
+
+	var codecTarget controlv1.ControllerMessage
+	if err := (BoundedCodec{}).Unmarshal(mem.BufferSlice{mem.SliceBuffer(badCtrlRaw)}, &codecTarget); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("BoundedCodec.Unmarshal unsupported hello err = %v, want ErrUnsupportedVersion", err)
+	}
+	if codecTarget.GetPayload() != nil {
+		t.Fatal("BoundedCodec.Unmarshal left rejected payload populated in target")
+	}
+
+	badEnvRaw := mustMarshal(t, &controlv1.NetmapEnvelope{
+		ProtocolMajor:     2,
+		ProtocolMinor:     0,
+		NetworkId:         testNetworkUUID,
+		RecipientNodeId:   testNodeUUID,
+		HistoryEpoch:      1,
+		Seq:               1,
+		PolicyRevision:    1,
+		LeaseIssuedUnixS:  1000,
+		LeaseExpiresUnixS: 2000,
+	})
+	var envTarget controlv1.NetmapEnvelope
+	if err := DecodeNetmapEnvelopeInto(badEnvRaw, &envTarget); !errors.Is(err, ErrUnsupportedVersion) {
+		t.Fatalf("DecodeNetmapEnvelopeInto unsupported version err = %v, want ErrUnsupportedVersion", err)
+	}
+	if envTarget.GetProtocolMajor() != 0 || envTarget.GetNetworkId() != "" {
+		t.Fatal("DecodeNetmapEnvelopeInto left rejected fields populated in target")
+	}
+}
+
+func TestPrescanRejectsRepeatedSingularControlFields(t *testing.T) {
+	// Duplicate singular selected_major (field 1) inside VersionHelloResponse.
+	var dupResp []byte
+	dupResp = protowire.AppendTag(dupResp, 1, protowire.VarintType)
+	dupResp = protowire.AppendVarint(dupResp, 2)
+	dupResp = protowire.AppendTag(dupResp, 1, protowire.VarintType)
+	dupResp = protowire.AppendVarint(dupResp, 1)
+	dupResp = protowire.AppendTag(dupResp, 2, protowire.VarintType)
+	dupResp = protowire.AppendVarint(dupResp, 0)
+	var ctrlDupResp []byte
+	ctrlDupResp = protowire.AppendTag(ctrlDupResp, 1, protowire.BytesType)
+	ctrlDupResp = protowire.AppendBytes(ctrlDupResp, dupResp)
+	if _, err := DecodeControllerMessage(ctrlDupResp); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("duplicate VersionHelloResponse.selected_major err = %v, want ErrMalformedMessage", err)
+	}
+
+	// Duplicate singular accepts_keepalive (field 5) inside SubscribeNetmapRequest.
+	var dupSub []byte
+	dupSub = protowire.AppendTag(dupSub, 1, protowire.VarintType)
+	dupSub = protowire.AppendVarint(dupSub, 1)
+	dupSub = protowire.AppendTag(dupSub, 2, protowire.VarintType)
+	dupSub = protowire.AppendVarint(dupSub, 0)
+	dupSub = protowire.AppendTag(dupSub, 5, protowire.VarintType)
+	dupSub = protowire.AppendVarint(dupSub, 0)
+	dupSub = protowire.AppendTag(dupSub, 5, protowire.VarintType)
+	dupSub = protowire.AppendVarint(dupSub, 1)
+	var agentDupSub []byte
+	agentDupSub = protowire.AppendTag(agentDupSub, 5, protowire.BytesType)
+	agentDupSub = protowire.AppendBytes(agentDupSub, dupSub)
+	if _, err := DecodeAgentMessage(agentDupSub); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("duplicate SubscribeNetmapRequest.accepts_keepalive err = %v, want ErrMalformedMessage", err)
+	}
+
+	// Duplicate singular preauth_key (field 2) inside EnrollRequest.
+	validProof := mustMarshal(t, &controlv1.ProveMachineChallengeRequest{
+		AttemptId:        bytes.Repeat([]byte{0x01}, AttemptIDSize),
+		MachinePublicKey: bytes.Repeat([]byte{0x02}, Ed25519PublicKeySize),
+		Signature:        bytes.Repeat([]byte{0x03}, Ed25519SignatureSize),
+		Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL,
+		NetworkId:        testNetworkUUID,
+		SelectedMajor:    1,
+		SelectedMinor:    0,
+	})
+	var dupEnroll []byte
+	dupEnroll = protowire.AppendTag(dupEnroll, 1, protowire.BytesType)
+	dupEnroll = protowire.AppendBytes(dupEnroll, validProof)
+	dupEnroll = protowire.AppendTag(dupEnroll, 2, protowire.BytesType)
+	dupEnroll = protowire.AppendBytes(dupEnroll, []byte("zhpa_bad_first_key"))
+	dupEnroll = protowire.AppendTag(dupEnroll, 2, protowire.BytesType)
+	dupEnroll = protowire.AppendBytes(dupEnroll, []byte("zhpa_valid_second_key"))
+	var agentDupEnroll []byte
+	agentDupEnroll = protowire.AppendTag(agentDupEnroll, 4, protowire.BytesType)
+	agentDupEnroll = protowire.AppendBytes(agentDupEnroll, dupEnroll)
+	if _, err := DecodeAgentMessage(agentDupEnroll); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("duplicate EnrollRequest.preauth_key err = %v, want ErrMalformedMessage", err)
+	}
+}
+
+func TestDirectValidatorsRejectUnknownFields(t *testing.T) {
+	unknown := protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 1)
+
+	self := &controlv1.SelfNode{
+		NodeId:              testNodeUUID,
+		NetworkId:           testNetworkUUID,
+		LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+		NodePublicKey:       bytes.Repeat([]byte{0x01}, WireGuardPublicKeySize),
+		Addresses:           []string{"100.64.0.1/32", "fd12::1/128"},
+		NodeKeyExpiresUnixS: 5000,
+	}
+	self.ProtoReflect().SetUnknown(unknown)
+	if err := ValidateSelfNode(self); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("ValidateSelfNode unknown field err = %v, want ErrMalformedMessage", err)
+	}
+
+	snap := &controlv1.NetmapSnapshot{
+		Self: &controlv1.SelfNode{
+			NodeId:              testNodeUUID,
+			NetworkId:           testNetworkUUID,
+			LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+			NodePublicKey:       bytes.Repeat([]byte{0x01}, WireGuardPublicKeySize),
+			Addresses:           []string{"100.64.0.1/32", "fd12::1/128"},
+			NodeKeyExpiresUnixS: 5000,
+		},
+	}
+	snap.ProtoReflect().SetUnknown(unknown)
+	if err := ValidateStrictP1Snapshot(snap, testNetworkUUID, testNodeUUID); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("ValidateStrictP1Snapshot unknown field err = %v, want ErrMalformedMessage", err)
+	}
+
+	issueReq := &controlv1.IssueMachineChallengeRequest{
+		MachinePublicKey: bytes.Repeat([]byte{0x02}, Ed25519PublicKeySize),
+		Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL,
+		NetworkId:        testNetworkUUID,
+	}
+	issueReq.ProtoReflect().SetUnknown(unknown)
+	if err := ValidateIssueMachineChallengeRequest(issueReq); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("ValidateIssueMachineChallengeRequest unknown field err = %v, want ErrMalformedMessage", err)
+	}
+
+	ch := &controlv1.MachineChallenge{
+		Nonce:               bytes.Repeat([]byte{0x01}, NonceSize),
+		AttemptId:           bytes.Repeat([]byte{0x02}, AttemptIDSize),
+		ControllerBootEpoch: bytes.Repeat([]byte{0x03}, BootEpochSize),
+		ControllerId:        "ctrl-1",
+		SelectedMajor:       1,
+		SelectedMinor:       0,
+	}
+	ch.ProtoReflect().SetUnknown(unknown)
+	if err := ValidateMachineChallenge(ch); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("ValidateMachineChallenge unknown field err = %v, want ErrMalformedMessage", err)
+	}
+}

@@ -2,7 +2,11 @@ package filter
 
 import "strings"
 
-const maxNFTVersionOutputBytes = 256
+const (
+	maxNFTVersionOutputBytes = 256
+	// supportedNFTVersion is the sole nftables version pinned for Phase 1 (ADR-100).
+	supportedNFTVersion = "1.1.6"
+)
 
 // parseNFTVersion accepts the nftables 1.1.6 version line and optional printable build metadata.
 func parseNFTVersion(output []byte) error {
@@ -15,7 +19,7 @@ func parseNFTVersion(output []byte) error {
 		return ErrUnsupportedNFTVersion
 	}
 
-	const supported = "nftables v1.1.6"
+	const supported = "nftables v" + supportedNFTVersion
 	if line == supported {
 		return nil
 	}

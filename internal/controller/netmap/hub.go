@@ -4,7 +4,6 @@
 package netmap
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -81,11 +80,13 @@ type streamRevoker interface {
 }
 
 type subscriberState struct {
-	networkID store.ID
-	nodeID    store.ID
-	streamID  uint64
-	sender    *transport.SubscriberSender
-	cancel    context.CancelFunc
+	networkID     store.ID
+	nodeID        store.ID
+	streamID      uint64
+	protocolMajor uint32
+	protocolMinor uint32
+	sender        *transport.SubscriberSender
+	cancel        context.CancelFunc
 
 	mu                 sync.Mutex
 	historyEpoch       uint64
@@ -274,8 +275,17 @@ func (h *Hub) StreamNetmap(
 	if session == nil || sender == nil {
 		return status.Error(codes.FailedPrecondition, "netmap session missing")
 	}
+	// ADR-048 / ADR-083: netmap streaming must match the stream's negotiated hello version.
+	if session.SelectedVersion.Major != controlproto.SupportedProtocolMajor ||
+		session.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+		return status.Error(codes.FailedPrecondition, "unsupported session protocol version")
+	}
 	if err := controlproto.ValidateSubscribeNetmapRequest(req); err != nil {
 		return status.Error(codes.InvalidArgument, "invalid netmap subscription")
+	}
+	if req.GetProtocolMajor() != session.SelectedVersion.Major ||
+		req.GetProtocolMinor() != session.SelectedVersion.Minor {
+		return status.Error(codes.FailedPrecondition, "subscription protocol version mismatch")
 	}
 	netID, err := store.ParseID(session.NetworkID)
 	if err != nil {
@@ -290,11 +300,13 @@ func (h *Hub) StreamNetmap(
 	defer cancelSub()
 
 	sub := &subscriberState{
-		networkID: netID,
-		nodeID:    nodeID,
-		streamID:  session.StreamID,
-		sender:    sender,
-		cancel:    cancelSub,
+		networkID:     netID,
+		nodeID:        nodeID,
+		streamID:      session.StreamID,
+		protocolMajor: session.SelectedVersion.Major,
+		protocolMinor: session.SelectedVersion.Minor,
+		sender:        sender,
+		cancel:        cancelSub,
 	}
 
 	// Hold the per-view sequencer lock across registration, snapshot read, and catch-up
@@ -365,8 +377,8 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	}
 
 	env := &controlv1.NetmapEnvelope{
-		ProtocolMajor:     controlproto.SupportedProtocolMajor,
-		ProtocolMinor:     controlproto.SupportedProtocolMinor,
+		ProtocolMajor:     sub.protocolMajor,
+		ProtocolMinor:     sub.protocolMinor,
 		NetworkId:         sub.networkID.String(),
 		RecipientNodeId:   sub.nodeID.String(),
 		HistoryEpoch:      sub.historyEpoch,
@@ -520,8 +532,8 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	}
 
 	env := &controlv1.NetmapEnvelope{
-		ProtocolMajor:   controlproto.SupportedProtocolMajor,
-		ProtocolMinor:   controlproto.SupportedProtocolMinor,
+		ProtocolMajor:   sub.protocolMajor,
+		ProtocolMinor:   sub.protocolMinor,
 		NetworkId:       sub.networkID.String(),
 		RecipientNodeId: sub.nodeID.String(),
 		HistoryEpoch:    sub.historyEpoch,
@@ -710,7 +722,8 @@ func compileDelta(prev, next *controlv1.NetmapSnapshot) *controlv1.NetmapDelta {
 	for _, p := range next.GetPeers() {
 		nextByID[p.GetNodeId()] = p
 		oldP, ok := prevByID[p.GetNodeId()]
-		if !ok || !peerViewEqual(oldP, p) {
+		// Hard rule 16: proto.Equal preserves compatibility for additive PeerView fields.
+		if !ok || !proto.Equal(oldP, p) {
 			delta.UpsertPeers = append(delta.UpsertPeers, proto.Clone(p).(*controlv1.PeerView))
 			changed = true
 		}
@@ -742,18 +755,6 @@ func compileDelta(prev, next *controlv1.NetmapSnapshot) *controlv1.NetmapDelta {
 		return nil
 	}
 	return &delta
-}
-
-func peerViewEqual(a, b *controlv1.PeerView) bool {
-	if a.GetNodeId() != b.GetNodeId() ||
-		!bytes.Equal(a.GetNodePublicKey(), b.GetNodePublicKey()) ||
-		a.GetLifecycleState() != b.GetLifecycleState() ||
-		a.GetNodeKeyExpiresUnixS() != b.GetNodeKeyExpiresUnixS() ||
-		a.GetMayInitiateEcho() != b.GetMayInitiateEcho() {
-		return false
-	}
-	return slices.Equal(a.GetAllowedIps(), b.GetAllowedIps()) &&
-		slices.Equal(a.GetEndpoints(), b.GetEndpoints())
 }
 
 func grantsSliceEqual(a, b []*controlv1.InboundEchoGrant) bool {

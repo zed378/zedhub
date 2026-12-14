@@ -301,3 +301,71 @@ func TestExactDeltaDuplicateIsNoOp(t *testing.T) {
 		t.Fatalf("duplicate reapplied or rejected: %v, events=%v", err, h.events)
 	}
 }
+
+func TestAB10SnapshotRejectsEpochAndSeqRegression(t *testing.T) {
+	h := &harness{}
+	i, v := setup(t, h)
+	v.HistoryEpoch = 5
+	v.Seq = 3
+	v.PolicyRevision = 4
+	if err := i.Apply(context.Background(), v, [32]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate restart: new Installer loads persisted v2 record with epoch=5, seq=3.
+	h.open = false
+	restarted, _ := setup(t, h)
+	regressedEpoch := v
+	regressedEpoch.HistoryEpoch = 4
+	regressedEpoch.Seq = 1
+	if err := restarted.Apply(context.Background(), regressedEpoch, [32]byte{2}); !errors.Is(err, ErrSequenceMismatch) {
+		t.Fatalf("lower history_epoch after restart = %v, want ErrSequenceMismatch", err)
+	}
+	if h.open || restarted.Status().GateOpen || h.rec.CommittedInstall.HistoryEpoch != 5 {
+		t.Fatal("lower history_epoch opened gate or overwrote persisted epoch")
+	}
+
+	regressedSeq := v
+	regressedSeq.HistoryEpoch = 5
+	regressedSeq.Seq = 2
+	if err := restarted.Apply(context.Background(), regressedSeq, [32]byte{2}); !errors.Is(err, ErrSequenceMismatch) {
+		t.Fatalf("lower seq in same epoch after restart = %v, want ErrSequenceMismatch", err)
+	}
+
+	// Higher history_epoch succeeds after restart (ADR-114 / ADR-123).
+	nextEpoch := v
+	nextEpoch.HistoryEpoch = 6
+	nextEpoch.Seq = 1
+	if err := restarted.Apply(context.Background(), nextEpoch, [32]byte{2}); err != nil {
+		t.Fatalf("higher history_epoch failed: %v", err)
+	}
+	if h.rec.CommittedInstall.HistoryEpoch != 6 || !restarted.Status().GateOpen {
+		t.Fatal("higher history_epoch did not commit")
+	}
+
+	// In-session snapshot with lower history_epoch is rejected without closing valid session.
+	if err := restarted.Apply(context.Background(), v, [32]byte{2}); !errors.Is(err, ErrSequenceMismatch) {
+		t.Fatalf("in-session lower history_epoch = %v, want ErrSequenceMismatch", err)
+	}
+	if !restarted.Status().GateOpen || restarted.Status().ActiveEpoch != 6 {
+		t.Fatal("rejected stale snapshot altered active session")
+	}
+
+	// Interrupted pending candidate epoch floor also blocks older epochs across restart.
+	h.fail = "apply"
+	pendingHigher := nextEpoch
+	pendingHigher.HistoryEpoch = 7
+	pendingHigher.Seq = 1
+	pendingHigher.PolicyRevision = 5
+	if err := restarted.Apply(context.Background(), pendingHigher, [32]byte{2}); !errors.Is(err, ErrFilterUnavailable) {
+		t.Fatalf("expected injected apply failure: %v", err)
+	}
+	h.fail = ""
+	h.open = false
+	afterPending, _ := setup(t, h)
+	staleAfterPending := pendingHigher
+	staleAfterPending.HistoryEpoch = 6
+	if err := afterPending.Apply(context.Background(), staleAfterPending, [32]byte{2}); !errors.Is(err, ErrSequenceMismatch) {
+		t.Fatalf("lower history_epoch than pending candidate = %v, want ErrSequenceMismatch", err)
+	}
+}

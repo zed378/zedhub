@@ -20,10 +20,11 @@ var (
 	// including whitespace and a trailing escape; never fall back to its first word.
 	credentialAssignment    = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])*(?:"|\\?\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?\z)|\[REDACTED\][^\s,;\}\]]*|[^\s,;\}\]]+)`)
 	authorizationCredential = regexp.MustCompile(`(?i)(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+`)
+	preAuthToken            = regexp.MustCompile(`\bzhpa_[A-Za-z0-9_-]{4,}`)
 	syntheticSecret         = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)
 	// AB-21: diagnostics may truncate a PEM block before its closing marker.
 	privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)`)
-	secretPatterns  = []*regexp.Regexp{credentialAssignment, authorizationCredential, syntheticSecret, privateKeyBlock}
+	secretPatterns  = []*regexp.Regexp{credentialAssignment, authorizationCredential, preAuthToken, syntheticSecret, privateKeyBlock}
 )
 
 // Redact removes credential-shaped values and private-key blocks before a
@@ -39,6 +40,7 @@ func Redact(diagnostic string) string {
 	// AB-21 / ADR-081: scrub Bearer and Basic values before an assignment can consume their scheme.
 	redacted = authorizationCredential.ReplaceAllString(redacted, "${1}"+Redacted)
 	redacted = credentialAssignment.ReplaceAllString(redacted, "${1}"+Redacted)
+	redacted = preAuthToken.ReplaceAllString(redacted, Redacted)
 	return syntheticSecret.ReplaceAllString(redacted, Redacted)
 }
 
@@ -51,7 +53,7 @@ func Redact(diagnostic string) string {
 // io.Reader has no cancellation method. The scan worker stops once that Read
 // returns, clears its byte buffer, and never waits for the cancelled caller.
 func ScanForSecretPatterns(ctx context.Context, output io.Reader) error {
-	if ctx.Err() != nil {
+	if ctx == nil || output == nil || ctx.Err() != nil {
 		return errors.New("read diagnostic output")
 	}
 	result := make(chan error, 1)

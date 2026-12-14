@@ -221,3 +221,35 @@ func TestWriteFailure(t *testing.T) {
 		t.Fatal("write error lost")
 	}
 }
+
+func TestNilRegistryAndWriterAndNegativeZero(t *testing.T) {
+	var nilReg *Registry
+	if err := nilReg.Register(Definition{Name: "zedhub_live", Kind: Gauge}); !errors.Is(err, ErrDefinition) {
+		t.Fatalf("nil Register err = %v, want ErrDefinition", err)
+	}
+	if err := nilReg.Add("zedhub_calls_total", nil, 1); !errors.Is(err, ErrUpdate) {
+		t.Fatalf("nil Add err = %v, want ErrUpdate", err)
+	}
+	if err := nilReg.Set("zedhub_live", nil, 1); !errors.Is(err, ErrUpdate) {
+		t.Fatalf("nil Set err = %v, want ErrUpdate", err)
+	}
+	if got := nilReg.Text(); len(got) != 0 {
+		t.Fatalf("nil Text = %q, want empty", got)
+	}
+	var buf bytes.Buffer
+	if n, err := nilReg.WriteTo(&buf); err != nil || n != 0 {
+		t.Fatalf("nil WriteTo = (%d, %v), want (0, nil)", n, err)
+	}
+
+	r := registry(t, 1)
+	register(t, r, Definition{Name: "zedhub_live", Kind: Gauge})
+	if _, err := r.WriteTo(nil); !errors.Is(err, ErrUpdate) {
+		t.Fatalf("WriteTo(nil) err = %v, want ErrUpdate", err)
+	}
+	if err := r.Set("zedhub_live", nil, math.Copysign(0, -1)); err != nil {
+		t.Fatalf("Set(-0) err = %v", err)
+	}
+	if got := string(r.Text()); strings.Contains(got, "-0") {
+		t.Fatalf("Text emitted negative zero: %q", got)
+	}
+}

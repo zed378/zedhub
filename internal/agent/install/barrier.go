@@ -595,7 +595,35 @@ func (i *Installer) checkRevisionAndSequenceLocked(ctx context.Context, validate
 			}
 		}
 	}
+	// ADR-030 / ADR-114 / ADR-123 / AB-10: enforce monotonic history_epoch and
+	// within-epoch sequence across active sessions and persisted restart records.
+	if err := i.checkSnapshotEpochAndSeqLocked(v); err != nil {
+		return err
+	}
 	// ADR-057: restart stays closed until this fresh authenticated snapshot.
+	return nil
+}
+
+func (i *Installer) checkSnapshotEpochAndSeqLocked(v admission.View) error {
+	if i.hasActiveSnapshot {
+		if v.HistoryEpoch < i.activeEpoch || (v.HistoryEpoch == i.activeEpoch && v.Seq < i.activeSeq) {
+			return ErrSequenceMismatch
+		}
+	}
+	if i.lastRecord != nil {
+		if i.lastRecord.HasCommitted {
+			c := i.lastRecord.CommittedInstall
+			if v.HistoryEpoch < c.HistoryEpoch || (v.HistoryEpoch == c.HistoryEpoch && v.Seq < c.Seq) {
+				return ErrSequenceMismatch
+			}
+		}
+		if i.lastRecord.Pending {
+			p := i.lastRecord.PendingCandidate
+			if v.HistoryEpoch < p.HistoryEpoch || (v.HistoryEpoch == p.HistoryEpoch && v.Seq < p.Seq) {
+				return ErrSequenceMismatch
+			}
+		}
+	}
 	return nil
 }
 

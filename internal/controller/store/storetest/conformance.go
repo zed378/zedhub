@@ -697,6 +697,18 @@ func testAddressUniquenessAndNoReuseAfterRemoval(t *testing.T, factory Factory) 
 	}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("reusing pruned node address error = %v, want ErrConflict", err)
 	}
+
+	// ADR-142: network IPv4 prefix remains frozen once node/reservation history exists, even after pruning.
+	if _, err := repo.UpdateNetwork(ctx, store.UpdateNetworkParams{
+		NetworkID:        netID,
+		Name:             "ipam-net",
+		IPv4Prefix:       "100.64.31.0/24",
+		NodeKeyLifetimeS: 3600,
+		NowUnix:          now + store.RemovedNodeRetentionSeconds + 5,
+		Audit:            newAudit("network.update", "network", &netID, now+store.RemovedNodeRetentionSeconds+5),
+	}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("changing ipv4_prefix after pruned node history err = %v, want ErrConflict", err)
+	}
 }
 
 func testEchoGrantsConstraintsAndAtomicity(t *testing.T, factory Factory) {

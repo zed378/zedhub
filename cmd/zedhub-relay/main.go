@@ -8,6 +8,8 @@ import (
 	"os"
 )
 
+var version = "dev"
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -16,7 +18,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("zedhub-relay", flag.ContinueOnError)
 	// AB-21: flag errors may contain credentials misplaced in names or values.
 	flags.SetOutput(io.Discard)
-	version := flags.Bool("version", false, "print version and exit")
+	showVersion := flags.Bool("version", false, "print version and exit")
 	var help bool
 	flags.BoolVar(&help, "help", false, "print help and exit")
 	flags.BoolVar(&help, "h", false, "print help and exit")
@@ -34,8 +36,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "zedhub-relay: unexpected positional arguments")
 		return 2
 	}
-	if *version && !help {
-		if _, err := fmt.Fprintln(stdout, "zedhub-relay dev"); err != nil {
+	if *showVersion && !help {
+		if _, err := fmt.Fprintf(stdout, "zedhub-relay %s\n", version); err != nil {
 			return 1
 		}
 		return 0

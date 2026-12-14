@@ -23,7 +23,7 @@ func openNodeNameTestStore(t *testing.T) (*sqlite.Store, store.ID, int64) {
 	netID := mustID(t)
 	if _, err := s.CreateNetwork(ctx, store.CreateNetworkParams{
 		NetworkID: netID, Name: "node-name-net", IPv4Prefix: "100.64.20.0/24",
-		IPv6ULAPrefix: "fd12:3456:0020::/48", NodeKeyLifetimeS: 86400, NowUnix: now,
+		IPv6ULAPrefix: "fd12:3456:20::/48", NodeKeyLifetimeS: 86400, NowUnix: now,
 		Audit: testAudit("network.create", "network", &netID, now),
 	}); err != nil {
 		_ = s.Close()

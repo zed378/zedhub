@@ -38,7 +38,11 @@ func DecodeAgentMessageInto(raw []byte, target *controlv1.AgentMessage) error {
 	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	return ValidateAgentMessage(target)
+	if err := ValidateAgentMessage(target); err != nil {
+		proto.Reset(target)
+		return err
+	}
+	return nil
 }
 
 // DecodeControllerMessage validates wire bounds before unmarshaling and checks
@@ -62,7 +66,11 @@ func DecodeControllerMessageInto(raw []byte, target *controlv1.ControllerMessage
 	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	return ValidateControllerMessage(target)
+	if err := ValidateControllerMessage(target); err != nil {
+		proto.Reset(target)
+		return err
+	}
+	return nil
 }
 
 // DecodeNetmapEnvelope validates wire bounds before unmarshaling a NetmapEnvelope.
@@ -85,7 +93,11 @@ func DecodeNetmapEnvelopeInto(raw []byte, target *controlv1.NetmapEnvelope) erro
 	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	return ValidateNetmapEnvelope(target)
+	if err := ValidateNetmapEnvelope(target); err != nil {
+		proto.Reset(target)
+		return err
+	}
+	return nil
 }
 
 // DecodeControlEnvelope validates wire bounds before unmarshaling a ControlEnvelope.
@@ -138,7 +150,10 @@ func ValidateVersionHelloRequest(req *controlv1.VersionHelloRequest) error {
 // ValidateVersionHelloResponse checks the controller's selected version against
 // the agent's offered range and P1's supported version 1.0 (ADR-048, ADR-083).
 func ValidateVersionHelloResponse(offered *controlv1.VersionHelloRequest, resp *controlv1.VersionHelloResponse) (ProtocolVersion, error) {
-	if offered == nil || resp == nil {
+	if err := ValidateVersionHelloRequest(offered); err != nil {
+		return ProtocolVersion{}, err
+	}
+	if resp == nil {
 		return ProtocolVersion{}, fmt.Errorf("%w: missing hello response", ErrUnsupportedVersion)
 	}
 	if hasUnknownFields(resp.ProtoReflect()) {
@@ -257,6 +272,9 @@ func ValidateIssueMachineChallengeRequest(req *controlv1.IssueMachineChallengeRe
 	if req == nil {
 		return fmt.Errorf("%w: nil challenge request", ErrMalformedMessage)
 	}
+	if hasUnknownFields(req.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
+	}
 	if len(req.MachinePublicKey) != Ed25519PublicKeySize {
 		return fmt.Errorf("%w: invalid machine_public_key length", ErrInvalidField)
 	}
@@ -281,6 +299,9 @@ func ValidateMachineChallenge(ch *controlv1.MachineChallenge) error {
 	if ch == nil {
 		return fmt.Errorf("%w: nil challenge", ErrMalformedMessage)
 	}
+	if hasUnknownFields(ch.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
+	}
 	if len(ch.Nonce) != NonceSize {
 		return fmt.Errorf("%w: invalid nonce length", ErrInvalidField)
 	}
@@ -303,6 +324,9 @@ func ValidateMachineChallenge(ch *controlv1.MachineChallenge) error {
 func ValidateProveMachineChallengeRequest(req *controlv1.ProveMachineChallengeRequest, expectedOp controlv1.MachineChallengeOperation) error {
 	if req == nil {
 		return fmt.Errorf("%w: nil proof", ErrMalformedMessage)
+	}
+	if hasUnknownFields(req.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
 	}
 	if len(req.AttemptId) != AttemptIDSize {
 		return fmt.Errorf("%w: invalid attempt_id length", ErrInvalidField)
@@ -339,6 +363,9 @@ func ValidateProveMachineChallengeRequest(req *controlv1.ProveMachineChallengeRe
 func ValidateEnrollRequest(req *controlv1.EnrollRequest) error {
 	if req == nil {
 		return fmt.Errorf("%w: nil enroll request", ErrMalformedMessage)
+	}
+	if hasUnknownFields(req.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
 	}
 	if err := ValidateProveMachineChallengeRequest(req.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL); err != nil {
 		return err
@@ -524,6 +551,9 @@ func ValidateSelfNode(self *controlv1.SelfNode) error {
 	if self == nil {
 		return fmt.Errorf("%w: nil self node", ErrInvalidField)
 	}
+	if hasUnknownFields(self.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
+	}
 	if err := ValidateCanonicalUUID(self.NodeId); err != nil {
 		return err
 	}
@@ -683,6 +713,9 @@ func ValidateStrictP1NetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 
 // ValidateStrictP1Snapshot validates a complete materialized P1 NetmapSnapshot (ADR-090).
 func ValidateStrictP1Snapshot(snap *controlv1.NetmapSnapshot, networkID, recipientID string) error {
+	if snap != nil && hasUnknownFields(snap.ProtoReflect()) {
+		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
+	}
 	if err := validateNetmapSnapshot(snap, networkID, recipientID); err != nil {
 		return err
 	}

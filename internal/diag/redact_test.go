@@ -241,3 +241,24 @@ func (r *cancelDiagnosticReader) Read(b []byte) (int, error) {
 	}
 	return 0, io.EOF
 }
+
+func TestAB21StandalonePreAuthTokenRedactedAndScanned(t *testing.T) {
+	sample := "enroll failed presenting zhpa_0123456789abcdef0123456789abcdef"
+	got := Redact(sample)
+	if strings.Contains(got, "zhpa_0123456789abcdef0123456789abcdef") {
+		t.Fatalf("standalone pre-auth token leaked: %q", got)
+	}
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader(sample)); err == nil {
+		t.Fatal("scanner missed standalone pre-auth token")
+	}
+}
+
+func TestScanForSecretPatternsRejectsNilInputs(t *testing.T) {
+	var nilCtx context.Context
+	if err := ScanForSecretPatterns(nilCtx, strings.NewReader("clean")); err == nil {
+		t.Fatal("nil context accepted")
+	}
+	if err := ScanForSecretPatterns(context.Background(), nil); err == nil {
+		t.Fatal("nil reader accepted")
+	}
+}

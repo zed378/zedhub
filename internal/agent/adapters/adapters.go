@@ -121,6 +121,7 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 	if rAfter.Abandoning {
 		s.State = "abandoning"
 		s.Abandoning = true
+		s.ControllerConnected = false
 		return s, nil
 	}
 	if !rAfter.Running || rAfter.Starting || rAfter.Stopping {

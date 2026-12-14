@@ -95,6 +95,8 @@ func TestParseControllerURL(t *testing.T) {
 		"https://ctrl.example.test:99999",
 		" https://ctrl.example.test",
 		"https://[fe80::1%25eth0]:443",
+		"https://[127.0.0.1]:443",
+		"https://[127.0.0.1]",
 		"https://ctrl.example.test/%2f",
 		"https://user:SYNTHETIC_SECRET_url@ctrl.example.test",
 	}
@@ -504,3 +506,245 @@ func min(a, b int) int {
 }
 
 var _ = time.Second
+
+type compatMockServer struct {
+	controlv1.UnimplementedControlServiceServer
+	handler func(grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error
+}
+
+func (s *compatMockServer) Connect(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+	return s.handler(stream)
+}
+
+type stubAuthOK struct{}
+
+func (stubAuthOK) PrepareChallenge(_ context.Context, _ controlproto.ProtocolVersion) (*controlv1.IssueMachineChallengeRequest, error) {
+	return &controlv1.IssueMachineChallengeRequest{
+		MachinePublicKey: bytes.Repeat([]byte{1}, controlproto.Ed25519PublicKeySize),
+		Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
+		NetworkId:        "11111111-1111-4111-8111-111111111111",
+		NodeId:           "22222222-2222-4222-8222-222222222222",
+	}, nil
+}
+
+func (stubAuthOK) SignChallenge(_ context.Context, v controlproto.ProtocolVersion, ch *controlv1.MachineChallenge) (*controlv1.AgentMessage, error) {
+	return &controlv1.AgentMessage{
+		Payload: &controlv1.AgentMessage_Proof{
+			Proof: &controlv1.ProveMachineChallengeRequest{
+				AttemptId:        append([]byte(nil), ch.GetAttemptId()...),
+				MachinePublicKey: bytes.Repeat([]byte{1}, controlproto.Ed25519PublicKeySize),
+				Signature:        bytes.Repeat([]byte{2}, controlproto.Ed25519SignatureSize),
+				Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
+				NetworkId:        "11111111-1111-4111-8111-111111111111",
+				NodeId:           "22222222-2222-4222-8222-222222222222",
+				SelectedMajor:    v.Major,
+				SelectedMinor:    v.Minor,
+			},
+		},
+	}, nil
+}
+
+func (stubAuthOK) OnAuthenticated(context.Context, *controlv1.ControllerMessage) error {
+	return nil
+}
+
+type nilSubscribeNetmapHandler struct{}
+
+func (nilSubscribeNetmapHandler) BuildSubscribeRequest(context.Context, controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	return nil, nil
+}
+
+func (nilSubscribeNetmapHandler) HandleNetmap(context.Context, *controlv1.NetmapEnvelope) error {
+	return nil
+}
+
+func TestClient_CompatibilityAndFraming(t *testing.T) {
+	t.Run("missing-hello-payload-not-classified-version-refused", func(t *testing.T) {
+		cert, pool := testSelfSignedServerCert(t, "127.0.0.1")
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+
+		gs := grpc.NewServer(
+			grpc.Creds(credentials.NewTLS(&tls.Config{
+				MinVersion:   tls.VersionTLS13,
+				MaxVersion:   tls.VersionTLS13,
+				Certificates: []tls.Certificate{cert},
+				NextProtos:   []string{"h2"},
+			})),
+			grpc.ForceServerCodecV2(controlproto.BoundedCodec{}),
+		)
+		controlv1.RegisterControlServiceServer(gs, &compatMockServer{
+			handler: func(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+				if _, err := stream.Recv(); err != nil {
+					return err
+				}
+				return stream.Send(&controlv1.ControllerMessage{
+					Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}},
+				})
+			},
+		})
+		go func() { _ = gs.Serve(ln) }()
+		defer gs.Stop()
+
+		cli, err := NewClient(ClientConfig{
+			ControllerURL: "https://" + ln.Addr().String(),
+			RootCAs:       pool,
+			DialTimeout:   2 * time.Second,
+			Authenticator: noopAuthenticator{},
+			NetmapHandler: noopNetmapHandler{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		runErr := cli.DialAndRunOnce(ctx)
+		if runErr == nil {
+			t.Fatal("expected error when server sends Keepalive instead of Hello")
+		}
+		if errors.Is(runErr, controlproto.ErrUnsupportedVersion) {
+			t.Fatalf("non-hello frame misclassified as ErrUnsupportedVersion: %v", runErr)
+		}
+		if got := AttemptCategory(runErr); got == "version_refused" {
+			t.Fatalf("AttemptCategory = %q, must not be version_refused for unexpected Keepalive", got)
+		}
+	})
+
+	t.Run("nil-subscribe-request-fails-closed-without-panic", func(t *testing.T) {
+		cert, pool := testSelfSignedServerCert(t, "127.0.0.1")
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+
+		gs := grpc.NewServer(
+			grpc.Creds(credentials.NewTLS(&tls.Config{
+				MinVersion:   tls.VersionTLS13,
+				MaxVersion:   tls.VersionTLS13,
+				Certificates: []tls.Certificate{cert},
+				NextProtos:   []string{"h2"},
+			})),
+			grpc.ForceServerCodecV2(controlproto.BoundedCodec{}),
+		)
+		controlv1.RegisterControlServiceServer(gs, &compatMockServer{
+			handler: func(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+				if _, err := stream.Recv(); err != nil {
+					return err
+				}
+				if err := stream.Send(&controlv1.ControllerMessage{
+					Payload: &controlv1.ControllerMessage_Hello{Hello: &controlv1.VersionHelloResponse{
+						SelectedMajor: 1,
+						SelectedMinor: 0,
+					}},
+				}); err != nil {
+					return err
+				}
+				if _, err := stream.Recv(); err != nil {
+					return err
+				}
+				if err := stream.Send(&controlv1.ControllerMessage{
+					Payload: &controlv1.ControllerMessage_Challenge{Challenge: &controlv1.MachineChallenge{
+						Nonce:               bytes.Repeat([]byte{2}, controlproto.NonceSize),
+						AttemptId:           bytes.Repeat([]byte{1}, controlproto.AttemptIDSize),
+						ControllerBootEpoch: bytes.Repeat([]byte{3}, controlproto.BootEpochSize),
+						ControllerId:        "ctrl.test",
+						SelectedMajor:       1,
+						SelectedMinor:       0,
+					}},
+				}); err != nil {
+					return err
+				}
+				if _, err := stream.Recv(); err != nil {
+					return err
+				}
+				return stream.Send(&controlv1.ControllerMessage{
+					Payload: &controlv1.ControllerMessage_ProofResult{ProofResult: &controlv1.MachineChallengeProofResponse{}},
+				})
+			},
+		})
+		go func() { _ = gs.Serve(ln) }()
+		defer gs.Stop()
+
+		cli, err := NewClient(ClientConfig{
+			ControllerURL: "https://" + ln.Addr().String(),
+			RootCAs:       pool,
+			DialTimeout:   2 * time.Second,
+			Authenticator: stubAuthOK{},
+			NetmapHandler: nilSubscribeNetmapHandler{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := cli.DialAndRunOnce(ctx); err == nil {
+			t.Fatal("expected error when BuildSubscribeRequest returns nil")
+		}
+	})
+
+	t.Run("offer-hello-cloned-at-construction", func(t *testing.T) {
+		cert, pool := testSelfSignedServerCert(t, "127.0.0.1")
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ln.Close() }()
+
+		seenHello := make(chan *controlv1.VersionHelloRequest, 1)
+		gs := grpc.NewServer(
+			grpc.Creds(credentials.NewTLS(&tls.Config{
+				MinVersion:   tls.VersionTLS13,
+				MaxVersion:   tls.VersionTLS13,
+				Certificates: []tls.Certificate{cert},
+				NextProtos:   []string{"h2"},
+			})),
+			grpc.ForceServerCodecV2(controlproto.BoundedCodec{}),
+		)
+		controlv1.RegisterControlServiceServer(gs, &compatMockServer{
+			handler: func(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+				msg, err := stream.Recv()
+				if err != nil {
+					return err
+				}
+				seenHello <- msg.GetHello()
+				return status.Error(codes.Aborted, "stop after hello")
+			},
+		})
+		go func() { _ = gs.Serve(ln) }()
+		defer gs.Stop()
+
+		offer := &controlv1.VersionHelloRequest{
+			MinimumMajor: 1,
+			MaximumMajor: 1,
+			MinimumMinor: 0,
+			MaximumMinor: 0,
+		}
+		cli, err := NewClient(ClientConfig{
+			ControllerURL: "https://" + ln.Addr().String(),
+			RootCAs:       pool,
+			DialTimeout:   2 * time.Second,
+			OfferHello:    offer,
+			Authenticator: noopAuthenticator{},
+			NetmapHandler: noopNetmapHandler{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Mutate caller's OfferHello after construction; wire Hello must not change.
+		offer.MinimumMajor = 99
+		offer.MaximumMajor = 99
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = cli.DialAndRunOnce(ctx)
+
+		got := <-seenHello
+		if got == nil || got.GetMinimumMajor() != 1 || got.GetMaximumMajor() != 1 {
+			t.Fatalf("wire Hello mutated via caller OfferHello pointer: %+v", got)
+		}
+	})
+}

@@ -29,6 +29,7 @@ func NewHandler() http.Handler {
 
 		if r.URL.Path == "/healthz" {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
 				writeProblem(w, ProblemDetails{
 					Type:   "urn:zedhub:problem:method-not-allowed",
 					Title:  "Method not allowed",

@@ -134,6 +134,9 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 	// AB-04/AB-20: direct calls retain the socket codec's envelope, duplicate-field
 	// and malformed Unicode checks before any lifecycle dependency is consulted.
 	if err := localapi.ValidateRequest(req); err != nil {
+		if errors.Is(err, localapi.ErrUnsupported) {
+			return failure("UNIMPLEMENTED"), nil
+		}
 		return failure("INVALID_ARGUMENT"), nil
 	}
 	switch req.Method {

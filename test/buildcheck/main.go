@@ -14,6 +14,9 @@ func checkStatic(path string) (err error) {
 		return fmt.Errorf("open ELF: %w", err)
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
+	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB || (f.Machine != elf.EM_X86_64 && f.Machine != elf.EM_AARCH64) {
+		return fmt.Errorf("unsupported controller or relay target: %v %v %v", f.Class, f.Data, f.Machine)
+	}
 	for _, p := range f.Progs {
 		if p.Type == elf.PT_INTERP {
 			return fmt.Errorf("dynamic binary: PT_INTERP present")
@@ -25,6 +28,9 @@ func checkStatic(path string) (err error) {
 	}
 	if len(needed) != 0 {
 		return fmt.Errorf("dynamic binary: DT_NEEDED present")
+	}
+	if f.Type != elf.ET_EXEC && (f.Type != elf.ET_DYN || f.Entry == 0) {
+		return fmt.Errorf("expected executable ELF, got %v with entry %#x", f.Type, f.Entry)
 	}
 	return nil
 }

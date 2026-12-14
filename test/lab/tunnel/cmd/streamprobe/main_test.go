@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -135,8 +136,17 @@ func TestObservationEarlyCloseOrMissingSnapshotFails(t *testing.T) {
 
 func TestObservationOptsIntoKeepalive(t *testing.T) {
 	req, err := (&observation{}).BuildSubscribeRequest(context.Background(), controlproto.ProtocolVersion{Major: 1})
-	if err != nil || !req.GetAcceptsKeepalive() {
+	if err != nil || req.GetProtocolMajor() != 1 || req.GetProtocolMinor() != 0 || !req.GetAcceptsKeepalive() {
 		t.Fatalf("subscribe request = %v, %v; accepts_keepalive must be true", req, err)
+	}
+}
+
+func TestObservationRejectsUnsupportedSubscriptionVersion(t *testing.T) {
+	for _, version := range []controlproto.ProtocolVersion{{}, {Major: 1, Minor: 1}, {Major: 2}} {
+		req, err := (&observation{}).BuildSubscribeRequest(t.Context(), version)
+		if req != nil || !errors.Is(err, controlproto.ErrUnsupportedVersion) {
+			t.Errorf("subscription for %d.%d returned request=%t, err=%v, want no request and ErrUnsupportedVersion", version.Major, version.Minor, req != nil, err)
+		}
 	}
 }
 

@@ -11,6 +11,20 @@ import (
 
 const validJSON = `{"version":1,"controller_id":"controller-test","network_id":"11111111-1111-4111-8111-111111111111","node_id":"22222222-2222-4222-8222-222222222222","client_op_id":"AP+A"}`
 
+func TestIdentityPreservesUnicodeControllerID(t *testing.T) {
+	for encoded, want := range map[string]string{
+		`\ud83d\ude00`: "\U0001f600",
+		`\\ud800`:      `\ud800`,
+		`\ufffd`:       "\ufffd",
+		"\ufffd":       "\ufffd",
+	} {
+		r, err := Parse([]byte(strings.Replace(validJSON, "controller-test", encoded, 1)))
+		if err != nil || r.ControllerID != want {
+			t.Fatalf("controller ID %q did not round trip: %v", encoded, err)
+		}
+	}
+}
+
 func TestAB04_IdentityStrictJSON(t *testing.T) {
 	r, err := Parse([]byte(validJSON))
 	if err != nil || r == nil || !bytes.Equal(r.ClientOpID, []byte{0, 255, 128}) {
@@ -33,6 +47,8 @@ func TestAB04_IdentityStrictJSON(t *testing.T) {
 		strings.Replace(validJSON, `"AP+A"`, `"AP/="`, 1),
 		strings.Replace(validJSON, `"AP+A"`, `"AP+\\nA"`, 1),
 		strings.Replace(validJSON, `controller-test`, `bad\ncontroller`, 1),
+		strings.Replace(validJSON, `controller-test`, `bad\ud800controller`, 1),
+		strings.Replace(validJSON, `controller-test`, `bad\udfffcontroller`, 1),
 		strings.Replace(validJSON, `11111111-1111-4111-8111-111111111111`, `not-a-uuid`, 1),
 	} {
 		if _, err := Parse([]byte(raw)); !errors.Is(err, ErrInvalid) {

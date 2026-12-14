@@ -209,6 +209,28 @@ func TestManifestVerifyAcceptsValidAndRejectsTampered(t *testing.T) {
 	}
 }
 
+func TestChecksumsTextCompatibility(t *testing.T) {
+	const digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	for _, name := range []string{"zedhub windows.exe", "*literal", " leading and trailing "} {
+		want := Checksum{Path: name, SHA256: digest}
+		got, err := ParseChecksumsText(FormatChecksumsText([]Checksum{want}))
+		if err != nil || len(got) != 1 || got[0] != want {
+			t.Errorf("round trip %q: got %v, %v", name, got, err)
+		}
+	}
+	for _, sep := range []string{" *", " ", "\t"} {
+		got, err := ParseChecksumsText([]byte(digest + sep + "zedhub.exe\r\n"))
+		if err != nil || len(got) != 1 || got[0].Path != "zedhub.exe" {
+			t.Errorf("separator %q: got %v, %v", sep, got, err)
+		}
+	}
+	for _, suffix := range []string{" *", " *..", " *zedhub\n" + digest + "  zedhub"} {
+		if _, err := ParseChecksumsText([]byte(digest + suffix)); !errors.Is(err, ErrInvalidChecksum) {
+			t.Errorf("suffix %q: got %v, want ErrInvalidChecksum", suffix, err)
+		}
+	}
+}
+
 func TestChecksumsTextWriteAndVerify(t *testing.T) {
 	dir := t.TempDir()
 	a := filepath.Join(dir, "alpha.bin")

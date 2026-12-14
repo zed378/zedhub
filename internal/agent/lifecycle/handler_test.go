@@ -210,3 +210,58 @@ func TestStatusFailureDoesNotReturnPartialData(t *testing.T) {
 		t.Fatalf("unsafe status failure: %s", b)
 	}
 }
+
+func TestLocalProtocolCompatibilityAndVersioning(t *testing.T) {
+	rt := &fakeRuntime{}
+	h, err := New(Dependencies{
+		Runtime: rt,
+		Status:  fakeStatus{value: Status{State: "down", Addresses: []string{}, Peers: []StatusPeer{}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// P1-11: planned P2 netcheck method must return UNIMPLEMENTED on direct Handler calls too.
+	resp, err := h.Handle(context.Background(), localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "netcheck",
+		Payload: json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Version != localapi.ProtocolVersion || resp.Error == nil || resp.Error.Code != "UNIMPLEMENTED" {
+		t.Fatalf("netcheck response = %+v, want UNIMPLEMENTED at v%d", resp, localapi.ProtocolVersion)
+	}
+
+	for _, req := range []localapi.Request{
+		{Version: 0, Method: "status", Payload: json.RawMessage(`{}`)},
+		{Version: localapi.ProtocolVersion + 1, Method: "status", Payload: json.RawMessage(`{}`)},
+		{Version: localapi.ProtocolVersion, Method: "future_rpc", Payload: json.RawMessage(`{}`)},
+	} {
+		resp, err := h.Handle(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.OK || resp.Version != localapi.ProtocolVersion || resp.Error == nil || resp.Error.Code != "INVALID_ARGUMENT" {
+			t.Fatalf("req %+v response = %+v, want INVALID_ARGUMENT", req, resp)
+		}
+	}
+
+	// ADR-113/117/143: older v1 clients omit optional up fields and expect the original status shape.
+	upResp, err := h.Handle(context.Background(), localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "up",
+		Payload: json.RawMessage(`{"preauth_key":"synthetic-v1-key"}`),
+	})
+	if err != nil || !upResp.OK || upResp.Version != localapi.ProtocolVersion || rt.upCalls != 1 {
+		t.Fatalf("minimal v1 up failed: resp=%+v err=%v calls=%d", upResp, err, rt.upCalls)
+	}
+	statusResp, err := h.Handle(context.Background(), request("status", struct{}{}))
+	if err != nil || !statusResp.OK {
+		t.Fatalf("status failed: resp=%+v err=%v", statusResp, err)
+	}
+	if _, hasAbandoning := payload(t, statusResp)["abandoning"]; hasAbandoning {
+		t.Fatal("abandoning field must be omitted outside abandonment for v1 compatibility")
+	}
+}

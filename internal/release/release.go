@@ -174,19 +174,25 @@ func ParseChecksumsText(data []byte) ([]Checksum, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			return nil, fmt.Errorf("%w: malformed checksum line", ErrInvalidChecksum)
+		const width = sha256.Size * 2
+		var digest, name string
+		if len(line) >= width+2 && line[width] == ' ' && (line[width+1] == ' ' || line[width+1] == '*') {
+			digest, name = line[:width], line[width+2:]
+		} else {
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				return nil, fmt.Errorf("%w: malformed checksum line", ErrInvalidChecksum)
+			}
+			digest, name = fields[0], fields[1]
 		}
-		digest := strings.ToLower(fields[0])
+		digest = strings.ToLower(digest)
 		if len(digest) != sha256.Size*2 {
 			return nil, fmt.Errorf("%w: invalid sha256 digest length", ErrInvalidChecksum)
 		}
 		if _, err := hex.DecodeString(digest); err != nil {
 			return nil, fmt.Errorf("%w: invalid sha256 hex", ErrInvalidChecksum)
 		}
-		name := fields[1]
-		if name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		if strings.TrimSpace(name) == "" || name == "." || name == ".." || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
 			return nil, fmt.Errorf("%w: unsafe artifact name %q", ErrInvalidChecksum, name)
 		}
 		if _, dup := seen[name]; dup {

@@ -43,7 +43,11 @@ type observation struct {
 const maxSignals = 64
 
 func (*observation) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
-	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor, AcceptsKeepalive: true}, nil
+	req := &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor, AcceptsKeepalive: true}
+	if err := controlproto.ValidateSubscribeNetmapRequest(req); err != nil {
+		return nil, err
+	}
+	return req, nil
 }
 
 func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelope) error {

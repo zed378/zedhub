@@ -75,6 +75,40 @@ func TestAB04RecordTamperAndTruncation(t *testing.T) {
 	}
 }
 
+func TestDecodeAndVerifyRecordUnsupportedVersions(t *testing.T) {
+	key, _ := fixture(t)
+	makeHeader := func(ver uint16, totalLen int) []byte {
+		b := make([]byte, totalLen)
+		copy(b[0:8], recordMagic[:])
+		binary.BigEndian.PutUint16(b[8:10], ver)
+		return b
+	}
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+		want error
+	}{
+		{name: "version_0", raw: makeHeader(0, FixedRecordBytes+10), want: ErrUnsupportedVersion},
+		{name: "legacy_v1_smaller_than_v2", raw: makeHeader(1, 200), want: ErrUnsupportedVersion},
+		{name: "legacy_v1_in_v2_bounds", raw: makeHeader(1, FixedRecordBytes+10), want: ErrUnsupportedVersion},
+		{name: "future_v3_short", raw: makeHeader(3, 16), want: ErrUnsupportedVersion},
+		{name: "future_v3_in_v2_bounds", raw: makeHeader(3, FixedRecordBytes+10), want: ErrUnsupportedVersion},
+		{name: "future_v3_larger_than_v2_max", raw: makeHeader(3, MaxRecordBytes+128), want: ErrUnsupportedVersion},
+		{name: "too_short_for_header", raw: []byte{'Z', 'H', 'N', 'M', 'A', 'P', 0, 0, 0}, want: ErrCorruptRecord},
+		{name: "bad_magic_with_v3", raw: func() []byte {
+			b := makeHeader(3, FixedRecordBytes+10)
+			b[0] = 'X'
+			return b
+		}(), want: ErrCorruptRecord},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := DecodeAndVerifyRecord(key, tc.raw, nil); !errors.Is(err, tc.want) {
+				t.Fatalf("DecodeAndVerifyRecord error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func FuzzProtectedRecord(f *testing.F) {
 	key, rec := fixture(f)
 	raw, err := EncodeRecord(key, rec)

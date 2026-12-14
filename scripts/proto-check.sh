@@ -154,7 +154,11 @@ cp "$fixtures/incompatible-control.proto.txt" "$snapshot/selftest/incompatible/$
 if ! buf breaking "$snapshot/selftest/compatible" --against "$snapshot/selftest/base"; then
     fail 'self-test: buf breaking rejected the compatible fixture.'
 fi
-if buf breaking "$snapshot/selftest/incompatible" --against "$snapshot/selftest/base" >/dev/null 2>&1; then
+if breaking_output=$(buf breaking "$snapshot/selftest/incompatible" --against "$snapshot/selftest/base" --error-format=json 2>&1); then
     fail 'self-test: buf breaking accepted the incompatible fixture.'
+fi
+if ! grep -E '"type"[[:space:]]*:[[:space:]]*"FIELD_SAME_TYPE"' <<< "$breaking_output" | grep -F 'protocol_major' >/dev/null; then
+    printf '%s\n' "$breaking_output" >&2
+    fail 'self-test: expected FIELD_SAME_TYPE for protocol_major.'
 fi
 printf 'buf breaking self-test passed: compatible accepted, incompatible rejected.\n'

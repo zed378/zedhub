@@ -27,6 +27,21 @@ cp "$repo_root/scripts/setup.sh" "$setup_root/scripts/setup.sh"
 cp "$repo_root/go.mod" "$setup_root/go.mod"
 if [[ -d $repo_root/.tools/bin ]]; then cp -a "$repo_root/.tools/bin/." "$setup_root/.tools/bin/"; fi
 
+# P0-04: reversing the additive fixture makes the candidate delete a field.
+cp "$repo_root/scripts/proto-check.sh" "$setup_root/scripts/"
+cp -R "$repo_root/proto" "$setup_root/proto"
+cp -R "$setup_root/proto" "$setup_root/prior"
+fixtures="$setup_root/proto/testdata/buf-breaking"
+cp "$fixtures/compatible-control.proto.txt" "$setup_root/prior/zedhub/control/v1/control.proto"
+status=0
+output=$(bash "$setup_root/scripts/proto-check.sh" --against prior 2>&1) || status=$?
+record proto_deleted_field "$status" "$output" 'compatibility_note'
+
+printf 'syntax = "proto3"; message Broken {\n' > "$fixtures/incompatible-control.proto.txt"
+status=0
+output=$(bash "$setup_root/scripts/proto-check.sh" --against proto 2>&1) || status=$?
+record proto_malformed_fixture "$status" "$output" 'self-test: expected FIELD_SAME_TYPE for protocol_major'
+
 # Missing-tool case: remove one tool only from the temporary copy.
 rm -f "$setup_root/.tools/bin/golangci-lint" "$setup_root/.tools/bin/golangci-lint.exe"
 set +e

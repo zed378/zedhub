@@ -29,7 +29,7 @@ var ErrInvalidConfig = errors.New("invalid agent configuration")
 
 // Config is the non-secret root-owned zedhubd configuration.
 type Config struct {
-	ControllerURL string `json:"controllerURL"`
+	ControllerURL string `json:"controllerURL,omitempty"`
 	ControllerID  string `json:"controllerID"`
 	CAFile        string `json:"caFile"`
 	ProxyFile     string `json:"proxyFile,omitempty"`

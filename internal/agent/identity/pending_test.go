@@ -41,6 +41,7 @@ func TestAB01_PendingStrictJSON(t *testing.T) {
 		strings.Replace(pendingJSON, `"AP+A"`, `"AP+\nA"`, 1),
 		strings.Replace(pendingJSON, `"AP+A"`, `""`, 1),
 		strings.Replace(pendingJSON, `controller-test`, `bad\ncontroller`, 1),
+		strings.Replace(pendingJSON, `controller-test`, `bad\ud800controller`, 1),
 		strings.Replace(pendingJSON, `11111111-1111-4111-8111-111111111111`, `bad-network`, 1),
 	} {
 		if _, err := ParsePending([]byte(raw)); !errors.Is(err, ErrInvalid) {

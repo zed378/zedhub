@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/agent/control"
@@ -69,6 +71,41 @@ func Parse(data []byte) (*Record, error) {
 	return parseBinding(data, false)
 }
 
+// ADR-054 binds the exact controller ID. encoding/json replaces lone surrogates
+// with U+FFFD, which can also be a legitimate character in a stored v1 ID.
+func validSurrogatePairs(raw []byte) bool {
+	for len(raw) > 0 {
+		_, escape, ok := bytes.Cut(raw, []byte(`\`))
+		if !ok {
+			break
+		}
+		if len(escape) == 0 {
+			return false
+		}
+		raw = escape[1:]
+		if escape[0] != 'u' || len(raw) < 4 {
+			continue
+		}
+		unit, err := strconv.ParseUint(string(raw[:4]), 16, 16)
+		if err != nil {
+			return false
+		}
+		raw = raw[4:]
+		if !utf16.IsSurrogate(rune(unit)) {
+			continue
+		}
+		if len(raw) < 6 || !bytes.HasPrefix(raw, []byte(`\u`)) {
+			return false
+		}
+		low, err := strconv.ParseUint(string(raw[2:6]), 16, 16)
+		if err != nil || utf16.DecodeRune(rune(unit), rune(low)) == utf8.RuneError {
+			return false
+		}
+		raw = raw[6:]
+	}
+	return true
+}
+
 func parseBinding(data []byte, pending bool) (*Record, error) {
 	if len(data) == 0 || len(data) > MaxBytes || !utf8.Valid(data) {
 		return nil, ErrInvalid
@@ -99,6 +136,9 @@ func parseBinding(data []byte, pending bool) (*Record, error) {
 			err = json.Unmarshal(value, &r.Version)
 		case "controller_id":
 			err = json.Unmarshal(value, &r.ControllerID)
+			if !validSurrogatePairs(value) {
+				return nil, ErrInvalid
+			}
 		case "controller_url":
 			err = json.Unmarshal(value, &r.ControllerURL)
 			if err == nil && (r.ControllerURL == "" || !validControllerURL(r.ControllerURL)) {

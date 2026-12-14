@@ -27,6 +27,16 @@ func TestParseAcceptsDocumentedFieldsAndDefaults(t *testing.T) {
 	if cfg.StateDir != DefaultStateDir || cfg.ProxyFile != "" || cfg.OperatorGroup != "" || cfg.ListenPort != 51820 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
+
+	omitted := Config{ControllerID: "controller.example", CAFile: "/etc/zedhub/ca.pem", ListenPort: DefaultListenPort}
+	rawOmitted, err := json.Marshal(omitted)
+	if err != nil {
+		t.Fatalf("json.Marshal(omitted) error = %v", err)
+	}
+	parsedOmitted, err := Parse(rawOmitted)
+	if err != nil || parsedOmitted.ControllerURL != "" {
+		t.Fatalf("Parse(marshaled omitted controllerURL) = %+v, err = %v", parsedOmitted, err)
+	}
 }
 
 func TestAB04_ADR097StrictFields(t *testing.T) {

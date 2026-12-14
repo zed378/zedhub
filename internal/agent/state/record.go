@@ -309,8 +309,9 @@ func DecodeAndVerifyRecord(key HMACKey, raw []byte, expected *ExpectedBinding) (
 	}
 	defer clear(keyBytes[:])
 
-	if len(raw) < FixedRecordBytes+1 || len(raw) > MaxRecordBytes {
-		return nil, fmt.Errorf("%w: length %d out of bounds", ErrCorruptRecord, len(raw))
+	// ADR-089: only the magic and version precede the v2 layout checks.
+	if len(raw) < 10 {
+		return nil, fmt.Errorf("%w: truncated header", ErrCorruptRecord)
 	}
 	if string(raw[0:8]) != string(recordMagic[:]) {
 		return nil, fmt.Errorf("%w: bad magic", ErrCorruptRecord)
@@ -318,6 +319,9 @@ func DecodeAndVerifyRecord(key HMACKey, raw []byte, expected *ExpectedBinding) (
 	ver := binary.BigEndian.Uint16(raw[8:10])
 	if ver != FormatVersion {
 		return nil, fmt.Errorf("%w: got %d", ErrUnsupportedVersion, ver)
+	}
+	if len(raw) < FixedRecordBytes+1 || len(raw) > MaxRecordBytes {
+		return nil, fmt.Errorf("%w: length %d out of bounds", ErrCorruptRecord, len(raw))
 	}
 	declaredLen := binary.BigEndian.Uint32(raw[12:16])
 	if int(declaredLen) != len(raw) {

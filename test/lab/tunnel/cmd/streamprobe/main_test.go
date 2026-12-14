@@ -62,6 +62,37 @@ func TestObservationStartsOnlyAfterSnapshotSignal(t *testing.T) {
 	}
 }
 
+type partialSignalWriter struct{ err error }
+
+func (w partialSignalWriter) Write(p []byte) (int, error) { return len(p) - 1, w.err }
+
+func TestObservationPartialUpdateAtDeadlineFails(t *testing.T) {
+	for name, fault := range map[string]error{"short": nil, "disk_full": errors.New("disk full")} {
+		t.Run(name, func(t *testing.T) {
+			o := &observation{network: "network", node: "node", signal: io.Discard}
+			err := observeStream(t.Context(), time.Millisecond, time.Second, o, func(ctx context.Context) error {
+				e := &controlv1.NetmapEnvelope{
+					NetworkId: "network", RecipientNodeId: "node", HistoryEpoch: 1, Seq: 1, PolicyRevision: 1,
+					Payload: &controlv1.NetmapEnvelope_Snapshot{Snapshot: &controlv1.NetmapSnapshot{}},
+				}
+				if err := o.HandleNetmap(ctx, e); err != nil {
+					t.Fatal(err)
+				}
+				o.signal = partialSignalWriter{fault}
+				e.Seq, e.PolicyRevision = 2, 2
+				<-ctx.Done()
+				if err := o.HandleNetmap(ctx, e); err != errProbe {
+					t.Errorf("partial signal returned %v, want errProbe", err)
+				}
+				return ctx.Err()
+			})
+			if err != errProbe || o.count != 1 || o.seq != 1 || o.revision != 1 {
+				t.Fatalf("after partial update: err=%v count=%d seq=%d revision=%d", err, o.count, o.seq, o.revision)
+			}
+		})
+	}
+}
+
 type failedSignalWriter struct{}
 
 func (failedSignalWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

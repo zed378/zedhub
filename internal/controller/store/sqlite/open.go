@@ -195,9 +195,16 @@ func configureAndVerifyConnection(ctx context.Context, conn sqlite.ExecQuerierCo
 	return nil
 }
 
+var errTextPragmaMismatch = errors.New("text pragma mismatch")
+
+func walSetupBusy(err error) bool {
+	var sqErr *sqlite.Error
+	return errors.As(err, &sqErr) && sqErr.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
 func ensureWALMode(ctx context.Context, conn sqlite.ExecQuerierContext) error {
-	if err := verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal"); err == nil {
-		return nil
+	if err := verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal"); !errors.Is(err, errTextPragmaMismatch) && !walSetupBusy(err) {
+		return err
 	}
 
 	// ADR-074: Only the switch to WAL mode at connection setup may retry on SQLITE_BUSY
@@ -213,12 +220,11 @@ func ensureWALMode(ctx context.Context, conn sqlite.ExecQuerierContext) error {
 		if err == nil {
 			return verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal")
 		}
-		var sqErr *sqlite.Error
-		if !errors.As(err, &sqErr) || (sqErr.Code()&0xff) != sqlite3.SQLITE_BUSY {
+		if !walSetupBusy(err) {
 			return err
 		}
-		if err := verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal"); err == nil {
-			return nil
+		if checkErr := verifyTextPragma(ctx, conn, "PRAGMA journal_mode", "wal"); !errors.Is(checkErr, errTextPragmaMismatch) && !walSetupBusy(checkErr) {
+			return checkErr
 		}
 		if time.Now().After(deadline) {
 			return err
@@ -242,7 +248,7 @@ func verifyIntPragma(ctx context.Context, conn sqlite.ExecQuerierContext, query 
 
 	vals := make([]driver.Value, 1)
 	if err := rows.Next(vals); err != nil {
-		return errors.New("missing pragma result")
+		return err
 	}
 	got, ok := vals[0].(int64)
 	if !ok || got != want {
@@ -260,11 +266,14 @@ func verifyTextPragma(ctx context.Context, conn sqlite.ExecQuerierContext, query
 
 	vals := make([]driver.Value, 1)
 	if err := rows.Next(vals); err != nil {
-		return errors.New("missing pragma result")
+		return err
 	}
 	got, ok := vals[0].(string)
-	if !ok || !strings.EqualFold(got, want) {
-		return fmt.Errorf("pragma mismatch: got %v, want %s", vals[0], want)
+	if !ok {
+		return store.ErrStorage
+	}
+	if !strings.EqualFold(got, want) {
+		return errTextPragmaMismatch
 	}
 	return nil
 }

@@ -131,6 +131,27 @@ func TestAB05_TransmittedCountOnCancellation(t *testing.T) {
 	}
 }
 
+func TestAB05_CancelDuringFinalReply(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn := &cancelOnReplyConn{timedEchoConn{target: netip.MustParseAddr("fd00::2")}, cancel}
+	results, err := probeWithConn(ctx, conn.target, 1, time.Second, conn)
+	if !errors.Is(err, context.Canceled) || len(results) != 1 || results[0].Status != StatusTimeout || results[0].RTT != 0 {
+		t.Fatalf("canceled final read returned %+v, %v", results, err)
+	}
+}
+
+type cancelOnReplyConn struct {
+	timedEchoConn
+	cancelRead context.CancelFunc
+}
+
+func (c *cancelOnReplyConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, addr, err := c.timedEchoConn.ReadFrom(b)
+	c.cancelRead()
+	return n, addr, err
+}
+
 type timedEchoConn struct {
 	target netip.Addr
 	packet []byte

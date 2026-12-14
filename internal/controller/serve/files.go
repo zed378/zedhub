@@ -3,6 +3,7 @@ package serve
 import (
 	"io"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -37,10 +38,12 @@ func readTLSFileWithin(f io.ReadCloser, timeout time.Duration) ([]byte, error) {
 		b   []byte
 		err error
 	}
-	done := make(chan result, 1)
+	done := make(chan result)
 	abandoned := make(chan struct{})
+	closeFile := sync.OnceFunc(func() { _ = f.Close() })
 	go func() {
 		b, err := io.ReadAll(io.LimitReader(f, maxTLSFileBytes+1))
+		closeFile()
 		select {
 		case done <- result{b, err}:
 		case <-abandoned:
@@ -52,11 +55,10 @@ func readTLSFileWithin(f io.ReadCloser, timeout time.Duration) ([]byte, error) {
 	defer timer.Stop()
 	select {
 	case r := <-done:
-		_ = f.Close()
 		return finishTLSRead(r.b, r.err)
 	case <-timer.C:
 		close(abandoned)
-		_ = f.Close()
+		go closeFile()
 		return nil, store.ErrInvalidInput
 	}
 }

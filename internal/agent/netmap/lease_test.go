@@ -78,6 +78,28 @@ func TestAB13_ExactDuplicateCannotBypassExpiredLease(t *testing.T) {
 	}
 }
 
+func TestAB13_WallRewindCannotExtendMonotonicLease(t *testing.T) {
+	r, _, mono := peerViewReceiver(t)
+	wall := time.Unix(1500, 0)
+	r.wallNow = func() time.Time { return wall }
+	env := peerViewSnapshot()
+	if err := r.HandleNetmap(t.Context(), env); err != nil {
+		t.Fatal(err)
+	}
+	wall = wall.Add(-time.Hour)
+	mono.Store(1999)
+	if !r.CheckLease(t.Context()) || len(r.AuthorizedPeers()) != 1 {
+		t.Fatal("lease lost before monotonic expiry")
+	}
+	mono.Store(2000)
+	if err := r.HandleNetmap(t.Context(), env); !errors.Is(err, ErrLeaseExpired) {
+		t.Fatalf("duplicate at monotonic expiry returned %v", err)
+	}
+	if !r.Status().LeaseExpired || len(r.AuthorizedPeers()) != 0 {
+		t.Fatal("wall rewind extended peer visibility")
+	}
+}
+
 func TestAB13_LeaseArithmeticDoesNotWrap(t *testing.T) {
 	now := time.Unix(1500, 0)
 	if _, _, err := computeMonotonicLease(now, math.MaxInt64, 1000, 2000, 10000); !errors.Is(err, ErrLeaseExpired) {

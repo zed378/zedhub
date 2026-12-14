@@ -20,15 +20,27 @@ type observedProxyWriter struct {
 	request []byte
 	written []byte
 	err     error
+	short   bool
 }
 
 func (w *observedProxyWriter) Write(p []byte) (int, error) {
 	w.request = p
 	w.written = append([]byte(nil), p...)
-	if w.err != nil {
+	if w.short || w.err != nil {
 		return len(p) / 2, w.err
 	}
 	return len(p), nil
+}
+
+func TestAB21_ProxyShortWriteWithoutError(t *testing.T) {
+	request := []byte("CONNECT controller.example:443 HTTP/1.1\r\n\r\n")
+	w := &observedProxyWriter{short: true}
+	if err := writeProxyRequest(w, request); err != ErrProxyConnectFailed {
+		t.Errorf("short CONNECT write returned %v, want ErrProxyConnectFailed", err)
+	}
+	if !bytes.Equal(request, make([]byte, len(request))) {
+		t.Error("short CONNECT write retained request bytes")
+	}
 }
 
 // AB-21: successful and failed CONNECT writes must erase the borrowed request.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -61,6 +62,29 @@ type blockingReadCloser struct{ release chan struct{} }
 
 func (b blockingReadCloser) Read([]byte) (int, error) { <-b.release; return 0, io.EOF }
 func (blockingReadCloser) Close() error               { return nil }
+
+type stalledTLSFile struct{ blockingReadCloser }
+
+func (f stalledTLSFile) Close() error {
+	<-f.release
+	return nil
+}
+
+func TestTLSDeadlineWithStalledClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := stalledTLSFile{blockingReadCloser{release: make(chan struct{})}}
+		time.AfterFunc(2*tlsFileReadTimeout, func() { close(f.release) })
+		defer func() { <-f.release }()
+		start := time.Now()
+		data, err := readTLSFileWithin(f, tlsFileReadTimeout)
+		if data != nil || err != store.ErrInvalidInput {
+			t.Fatal("timeout must reject TLS material with fixed error")
+		}
+		if elapsed := time.Since(start); elapsed != tlsFileReadTimeout {
+			t.Fatalf("TLS timeout returned after %v, want %v", elapsed, tlsFileReadTimeout)
+		}
+	})
+}
 
 // ADR-141: a stuck read fails closed at the deadline without waiting for it.
 func TestReadTLSFileTimeoutFailsClosed(t *testing.T) {

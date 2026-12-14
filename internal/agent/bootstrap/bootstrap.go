@@ -107,8 +107,7 @@ func run(ctx context.Context, opts Options, d dependencies) (result error) {
 	if p == nil {
 		return ErrStartup
 	}
-	err = p.Run(ctx)
-	if err != nil {
+	if ctx.Err() == nil && p.Run(ctx) != nil {
 		result = ErrStartup
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

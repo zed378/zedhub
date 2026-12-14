@@ -10,6 +10,17 @@ import (
 
 type limitedOutputWriter struct{ remaining int }
 
+type silentShortWriter struct{}
+
+func (silentShortWriter) Write(p []byte) (int, error) { return len(p) / 2, nil }
+
+func TestServeHelpSilentShortWrite(t *testing.T) {
+	var diagnostic bytes.Buffer
+	if code := run([]string{"serve", "--help"}, silentShortWriter{}, &diagnostic); code != 1 || diagnostic.Len() != 0 {
+		t.Fatalf("truncated help returned code %d and %d diagnostic bytes", code, diagnostic.Len())
+	}
+}
+
 func (w *limitedOutputWriter) Write(p []byte) (int, error) {
 	if len(p) <= w.remaining {
 		w.remaining -= len(p)

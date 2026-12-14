@@ -5,7 +5,48 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/zed378/zedhub/internal/agent/state"
 )
+
+type cancelPendingStore struct {
+	fakeStore
+	cancel context.CancelFunc
+}
+
+func (s cancelPendingStore) Save(r state.Record) error {
+	if err := s.fakeStore.Save(r); err != nil {
+		return err
+	}
+	if r.Pending {
+		s.cancel()
+	}
+	return nil
+}
+
+func TestAB10_CanceledPendingSaveRetainsRevisionFloor(t *testing.T) {
+	h := &harness{}
+	i, v := setup(t, h)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	i.store = cancelPendingStore{fakeStore{h}, cancel}
+	err := i.Apply(ctx, v, [32]byte{2})
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, ErrFilterUnavailable) {
+		t.Fatalf("canceled pending save returned %v", err)
+	}
+	s := i.Status()
+	if h.rec == nil || !h.rec.Pending || h.open || s.GateOpen || s.HasActiveSessionSnapshot {
+		t.Fatalf("expected closed pending installation, events %v", h.events)
+	}
+	if s.RevisionFloor != v.PolicyRevision {
+		t.Errorf("revision floor = %d, want %d", s.RevisionFloor, v.PolicyRevision)
+	}
+	v.AuthDigest = [32]byte{5}
+	v.EnvelopeDigest = [32]byte{6}
+	if err := i.Apply(t.Context(), v, [32]byte{2}); !errors.Is(err, ErrPolicyConflict) {
+		t.Fatalf("conflicting retry returned %v, want ErrPolicyConflict", err)
+	}
+}
 
 type contextIsolationDevice struct{ fakeDevice }
 

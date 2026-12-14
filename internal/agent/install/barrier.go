@@ -345,12 +345,12 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	if err := i.store.Save(pendingRec); err != nil {
 		return i.detachLocked(ctx, err)
 	}
-	if err := abortIfCanceled(); err != nil {
-		return err
-	}
 	i.revisionFloor = newFloor
 	i.lastRecord = &pendingRec
 	i.enrolled = true
+	if err := abortIfCanceled(); err != nil {
+		return err
+	}
 
 	// Step 2: Atomically replace static filter sets and flush live sets (gate stays closed).
 	if !preserveLive {

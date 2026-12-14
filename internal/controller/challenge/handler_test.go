@@ -154,6 +154,41 @@ func signTranscriptFromChallenge(
 	return ed25519.Sign(priv, tr)
 }
 
+func TestHandler_IssueChallengeAfterHandshakeEnds(t *testing.T) {
+	ledger, err := NewLedger(LedgerConfig{ControllerID: "ctrl.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{ledger: ledger}
+	pub, _ := testEd25519Key(t)
+	in := transport.IssueChallengeInput{
+		StreamID: 1, SelectedVersion: controlproto.ProtocolVersion{Major: 1},
+		Request: &controlv1.IssueMachineChallengeRequest{
+			MachinePublicKey: pub[:], NetworkId: testNetUUID,
+			Operation: controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL,
+		},
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want codes.Code
+	}{
+		{canceled, codes.Canceled},
+		{expired, codes.DeadlineExceeded},
+	} {
+		ch, err := h.IssueChallenge(tc.ctx, in)
+		if ch != nil || status.Code(err) != tc.want {
+			t.Errorf("challenge issued=%t, code=%v, want no challenge and %v", ch != nil, status.Code(err), tc.want)
+		}
+	}
+	if got := ledger.Metrics(); got.IssuedTotal != 0 || got.ActiveEntries != 0 {
+		t.Fatalf("ended handshakes used ledger capacity: %+v", got)
+	}
+}
+
 func TestHandler_EnrollRetryAndAuthenticateLifecycle(t *testing.T) {
 	ctx := context.Background()
 	s, netID, pep, clk, h := setupHandlerFixture(t)

@@ -33,6 +33,7 @@ type observation struct {
 	first                time.Time
 	epoch, seq, revision uint64
 	count                uint64
+	signalFailed         bool
 	// signal receives one fixed word per accepted netmap so an operator can
 	// tell snapshot and update receipt apart (P1-14). It carries no content.
 	signal  io.Writer
@@ -61,17 +62,18 @@ func (o *observation) HandleNetmap(_ context.Context, e *controlv1.NetmapEnvelop
 	} else if e.GetHistoryEpoch() != o.epoch || e.GetSeq() <= o.seq || e.GetPolicyRevision() < o.revision {
 		return errProbe
 	}
-	o.epoch, o.seq, o.revision = e.GetHistoryEpoch(), e.GetSeq(), e.GetPolicyRevision()
-	o.count++
-	if o.signal != nil && o.count <= maxSignals {
+	if o.signal != nil && o.count < maxSignals {
 		word := "update\n"
-		if o.count == 1 {
+		if o.count == 0 {
 			word = "snapshot\n"
 		}
-		if _, err := io.WriteString(o.signal, word); err != nil {
+		if n, err := io.WriteString(o.signal, word); err != nil || n != len(word) {
+			o.signalFailed = true
 			return errProbe
 		}
 	}
+	o.epoch, o.seq, o.revision = e.GetHistoryEpoch(), e.GetSeq(), e.GetPolicyRevision()
+	o.count++
 	// P1-14: the complete observation window starts only once the snapshot is
 	// counted and its receipt signal has been delivered successfully.
 	if o.count == 1 {
@@ -167,7 +169,7 @@ func observeStream(ctx context.Context, duration, startupTimeout time.Duration, 
 	defer timer.Stop()
 	o.onFirst = func() { timer.Reset(duration) }
 	err := connect(bounded)
-	if ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.count == 0 || o.first.IsZero() || time.Since(o.first) < duration {
+	if ctx.Err() != nil || !errors.Is(context.Cause(bounded), context.DeadlineExceeded) || err == nil || o.signalFailed || o.count == 0 || o.first.IsZero() || time.Since(o.first) < duration {
 		return errProbe
 	}
 	return nil

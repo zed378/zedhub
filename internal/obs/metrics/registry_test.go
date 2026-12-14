@@ -3,9 +3,11 @@ package metrics
 import (
 	"bytes"
 	"errors"
+	"io"
 	"math"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -208,6 +210,40 @@ func TestAB05_CollectorDoesNotHoldRegistryLock(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("collector blocked registry update")
+	}
+}
+
+type partialWriter struct {
+	buf bytes.Buffer
+	err error
+}
+
+func (w *partialWriter) Write(p []byte) (int, error) {
+	n, _ := w.buf.Write(p[:min(7, len(p))])
+	return n, w.err
+}
+
+func TestWriteToPartialFailure(t *testing.T) {
+	r := registry(t, 1)
+	register(t, r, Definition{Name: "zedhub_live", Kind: Gauge})
+	if err := r.Set("zedhub_live", nil, 42); err != nil {
+		t.Fatal(err)
+	}
+	want := r.Text()
+	for _, cause := range []error{nil, syscall.ENOSPC, syscall.EINTR, syscall.EACCES} {
+		w := &partialWriter{err: cause}
+		wantErr := cause
+		if cause == nil {
+			wantErr = io.ErrShortWrite
+		}
+		n, err := r.WriteTo(w)
+		if n != 7 || !errors.Is(err, wantErr) || !bytes.Equal(w.buf.Bytes(), want[:7]) {
+			t.Fatalf("write with %v returned (%d, %v), wrote %q", cause, n, err, w.buf.Bytes())
+		}
+		var retry bytes.Buffer
+		if n, err := r.WriteTo(&retry); err != nil || n != int64(len(want)) || !bytes.Equal(retry.Bytes(), want) {
+			t.Fatalf("retry after %v returned (%d, %v), wrote %q", cause, n, err, retry.Bytes())
+		}
 	}
 }
 

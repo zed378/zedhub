@@ -384,7 +384,7 @@ func DialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority stri
 
 func writeProxyRequest(w io.Writer, request []byte) error {
 	defer clear(request)
-	if _, err := w.Write(request); err != nil {
+	if n, err := w.Write(request); err != nil || n != len(request) {
 		return ErrProxyConnectFailed
 	}
 	return nil

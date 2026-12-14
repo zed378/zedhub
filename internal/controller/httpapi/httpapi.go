@@ -73,6 +73,5 @@ func writeProblem(w http.ResponseWriter, p ProblemDetails) {
 	}
 	w.Header().Set("Content-Type", problemContentType)
 	w.WriteHeader(p.Status)
-	_, _ = w.Write(body)
-	_, _ = w.Write([]byte("\n"))
+	_, _ = w.Write(append(body, '\n'))
 }

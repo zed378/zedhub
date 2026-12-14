@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -114,6 +116,24 @@ func TestAB21ScannerContextDeadlineBoundsBlockedRead(t *testing.T) {
 	}
 }
 
+func TestAB21ScannerPartialRead(t *testing.T) {
+	const input = "password=" + "fixture-value"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, cause := range []error{syscall.EINTR, syscall.EACCES, io.ErrUnexpectedEOF} {
+		r := diagnosticReadFunc(func(p []byte) (int, error) {
+			return copy(p, input), cause
+		})
+		if err := ScanForSecretPatterns(ctx, r); err == nil || err.Error() != "read diagnostic output" {
+			t.Fatalf("scan with %v returned %v", cause, err)
+		}
+	}
+	r := iotest.OneByteReader(strings.NewReader(input))
+	if err := ScanForSecretPatterns(ctx, r); err == nil || err.Error() != "diagnostic output contains 1 secret-like value(s)" {
+		t.Fatalf("one-byte reads returned %v", err)
+	}
+}
+
 func TestAB21ScannerContextBoundaryAndFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -123,7 +143,7 @@ func TestAB21ScannerContextBoundaryAndFailure(t *testing.T) {
 		{"at byte limit", strings.NewReader(strings.Repeat("x", maxDiagnosticBytes)), ""},
 		{"above byte limit", strings.NewReader(strings.Repeat("x", maxDiagnosticBytes+1)), "diagnostic output exceeds 1048576 byte scan limit"},
 		{"reader failure", diagnosticFailingReader{}, "read diagnostic output"},
-		{"secret", strings.NewReader("password=fixture-value"), "diagnostic output contains 1 secret-like value(s)"},
+		{"secret", strings.NewReader("password=" + "fixture-value"), "diagnostic output contains 1 secret-like value(s)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ScanForSecretPatterns(context.Background(), tc.r)

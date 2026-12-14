@@ -38,7 +38,8 @@ func run(args []string, stdout, stderr io.Writer, ctxOpt ...context.Context) int
 	if len(args) > 0 && args[0] == "serve" {
 		if err := serve.ValidateArgs(args[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				if _, err := fmt.Fprintln(stdout, "Usage: zedhub-controller serve --controller-id ID --pepper-file PATH --tls-cert PATH --tls-key PATH [flags]"); err != nil {
+				const usage = "Usage: zedhub-controller serve --controller-id ID --pepper-file PATH --tls-cert PATH --tls-key PATH [flags]\n"
+				if n, err := io.WriteString(stdout, usage); err != nil || n != len(usage) {
 					return admin.ExitError
 				}
 				return admin.ExitOK

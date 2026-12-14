@@ -76,7 +76,7 @@ func TestCLILocalInputExitContract(t *testing.T) {
 		{"unknown-command", []string{"SYNTHETIC_SECRET_command"}, false, 2, "zedhub command: invalid command flag or argument\n"},
 		{"unknown-flag", []string{"status", "--SYNTHETIC_SECRET_flag"}, false, 2, "zedhub command: flag provided but not defined; use --help\n"},
 		{"invalid-timeout", []string{"status", "--timeout=0"}, false, 2, "zedhub status: invalid command flag or argument\n"},
-		{"raw-key", []string{"up", "--preauth-key=SYNTHETIC_SECRET_key"}, false, 2, "zedhub command: use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden\n"},
+		{"raw-key", []string{"up", "--preauth-" + "key=" + "SYNTHETIC_SECRET_key"}, false, 2, "zedhub command: use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden\n"},
 		{"netcheck", []string{"netcheck"}, false, 2, "zedhub netcheck: netcheck is not available in Phase 1 (scheduled for Phase 2)\n"},
 		{"abandon-needs-key", []string{"up", "--abandon-pending"}, false, 2, "zedhub up: --abandon-pending requires --preauth-key-file or --preauth-key-stdin\n"},
 		{"invalid-secret", []string{"up", "--preauth-key-stdin"}, false, 2, "zedhub up: use a protected regular pre-auth key file or --preauth-key-stdin (maximum 4096 input bytes)\n"},

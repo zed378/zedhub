@@ -64,6 +64,38 @@ func TestAB11_AB21_PollFailureClosesAllAndRefusesSubscriptions(t *testing.T) {
 	}
 }
 
+type failedSnapshotRepo struct {
+	pollRepository
+	reads int
+}
+
+func (r *failedSnapshotRepo) ReadNetworkSnapshotForNode(context.Context, store.ID, store.ID) (*store.NetmapSnapshotInput, error) {
+	r.reads++
+	return nil, store.ErrStorage
+}
+
+func TestAB11_FailedSubscriberSkipsRestOfPollBatch(t *testing.T) {
+	r := &failedSnapshotRepo{}
+	h, err := NewHub(HubConfig{Repo: r, HistoryEpoch: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	node := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	sub := &subscriberState{nodeID: node, initialized: true, highWaterCommitPos: 10, seq: 1, cancel: cancel}
+	h.subs[node] = sub
+	if err := h.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != context.Canceled || sub.highWaterCommitPos != 10 || sub.seq != 1 || h.lastPolledPos != 12 {
+		t.Fatal("snapshot failure did not isolate the subscriber from poll progress")
+	}
+	if r.reads != 1 {
+		t.Fatalf("snapshot reads = %d, want 1 before stream cleanup", r.reads)
+	}
+}
+
 type initializingPollRepo struct {
 	pollRepository
 	entered chan struct{}

@@ -81,22 +81,23 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 // RunWithOptions executes zedhub-controller with caller-supplied options (for tests).
 func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer, version string, opts Options) int {
 	opts = opts.resolve()
-	if len(args) == 0 {
-		printRootUsage(stdout)
-		return ExitOK
+	out := &adminOutput{dst: stdout}
+	if len(args) == 0 || isHelpArg(args[0]) {
+		printRootUsage(out)
+		return handleExitError(out.err, stderr)
 	}
 
 	switch args[0] {
-	case "-h", "-help", "--help", "help":
-		printRootUsage(stdout)
-		return ExitOK
 	case "-version", "--version":
-		if _, err := fmt.Fprintf(stdout, "%s %s\n", commandName, version); err != nil {
+		if _, err := fmt.Fprintf(out, "%s %s\n", commandName, version); err != nil {
 			return ExitError
 		}
 		return ExitOK
 	case "admin":
-		err := runAdmin(ctx, args[1:], stdout, opts)
+		err := runAdmin(ctx, args[1:], out, opts)
+		if err == nil || errors.Is(err, flag.ErrHelp) {
+			err = out.err
+		}
 		return handleExitError(err, stderr)
 	case "serve":
 		err := runServe(ctx, args[1:], stdout, stderr, opts)
@@ -107,6 +108,23 @@ func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer
 		}
 		return handleExitError(fmt.Errorf("%w: unknown subcommand", cli.ErrInvalidFlag), stderr)
 	}
+}
+
+type adminOutput struct {
+	dst io.Writer
+	err error
+}
+
+func (w *adminOutput) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.dst.Write(p)
+	if err != nil || n != len(p) {
+		w.err = io.ErrShortWrite
+		return n, w.err
+	}
+	return n, nil
 }
 
 func printRootUsage(w io.Writer) {

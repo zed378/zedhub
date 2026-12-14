@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/agent/control"
@@ -488,6 +489,60 @@ func TestPrepareUpEnrolledWithForeignPendingFailsClosed(t *testing.T) {
 	}
 	if store.pending == nil {
 		t.Fatal("mismatched pending entry was removed")
+	}
+}
+
+func TestPrepareUpStorageFailureRestart(t *testing.T) {
+	for _, step := range []string{"save", "cleanup"} {
+		t.Run(step, func(t *testing.T) {
+			store := &fakeIdentityStore{}
+			if step == "save" {
+				store.saveErr = syscall.ENOSPC
+			} else {
+				store.removeErr = syscall.EACCES
+			}
+			var attempts [][]byte
+			cfg := Config{
+				ControllerURL:   testControllerURL,
+				ControllerID:    testControllerID,
+				RootCAs:         x509.NewCertPool(),
+				Identity:        newTestIdentity(t),
+				IdentityStore:   store,
+				ProtectedRecord: &fakeProtectedRecord{store: store},
+				Enroll: func(_ context.Context, c control.EnrollmentConfig) (*controlv1.SelfNode, error) {
+					attempts = append(attempts, bytes.Clone(c.ClientOpID))
+					return &controlv1.SelfNode{NetworkId: c.NetworkID, NodeId: testNodeID}, nil
+				},
+			}
+			start := func(key []byte) error {
+				p, err := New(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p.PrepareUp(t.Context(), testControllerURL, testNetworkID, key)
+			}
+			key := generateTestKeyBytes(t)
+			if err := start(bytes.Clone(key)); !errors.Is(err, ErrIdentityState) {
+				t.Fatalf("storage failure returned %v", err)
+			}
+			if len(attempts) != 1 || store.pending == nil || !bytes.Equal(store.pending.ClientOpID, attempts[0]) || (store.record != nil) != (step == "cleanup") {
+				t.Fatal("unexpected pending or committed identity after storage failure")
+			}
+			store.saveErr, store.removeErr = nil, nil
+			var retryKey []byte
+			wantAttempts := 1
+			if step == "save" {
+				retryKey = key
+				wantAttempts = 2
+			}
+			if err := start(retryKey); err != nil {
+				t.Fatal(err)
+			}
+			if len(attempts) != wantAttempts || !bytes.Equal(attempts[len(attempts)-1], attempts[0]) ||
+				store.pending != nil || store.record == nil || !bytes.Equal(store.record.ClientOpID, attempts[0]) {
+				t.Fatal("restart did not finish the original enrollment operation")
+			}
+		})
 	}
 }
 

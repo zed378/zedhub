@@ -442,11 +442,11 @@ func (h *Hub) dispatchEvent(ctx context.Context, ev store.OutboxEvent) {
 			sub.mu.Unlock()
 			continue
 		}
-		err := h.applyEventToSubscriberLocked(ctx, sub, ev)
-		sub.mu.Unlock()
-		if err != nil {
+		if err := h.applyEventToSubscriberLocked(ctx, sub, ev); err != nil {
+			sub.initialized = false
 			sub.cancel()
 		}
+		sub.mu.Unlock()
 	}
 }
 

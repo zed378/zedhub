@@ -745,6 +745,13 @@ func TestBoundedCodecMarshalUnmarshalAndBounds(t *testing.T) {
 	if err := codec.Unmarshal(bufs, &out); err != nil {
 		t.Fatalf("Unmarshal valid netmap: %v", err)
 	}
+	raw := bufs.Materialize()
+	for cut := 1; cut < len(raw); cut++ {
+		got, err := DecodeControllerMessage(raw[:cut])
+		if got != nil || !errors.Is(err, ErrMalformedMessage) {
+			t.Fatalf("netmap cut at %d/%d: message present=%t, err=%v", cut, len(raw), got != nil, err)
+		}
+	}
 
 	// Reject >256 KiB NetmapDelta inside ControllerMessage.
 	var overDelta []byte

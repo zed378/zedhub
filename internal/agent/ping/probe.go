@@ -218,10 +218,10 @@ func probeWithConn(ctx context.Context, target netip.Addr, count uint32, timeout
 				break
 			}
 			n, from, err := conn.ReadFrom(buffer)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return results, ctxErr
+			}
 			if err != nil {
-				if ctx.Err() != nil {
-					return results, ctx.Err()
-				}
 				if isTimeout(err) {
 					break
 				}

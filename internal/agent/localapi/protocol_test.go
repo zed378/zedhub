@@ -5,9 +5,39 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"testing"
 	"unicode/utf8"
 )
+
+type shortFrameWriter struct {
+	calls, failAt int
+	err           error
+}
+
+func (w *shortFrameWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == w.failAt {
+		return len(p) - 1, w.err
+	}
+	return len(p), nil
+}
+
+func TestWriteFrameStopsOnShortWrite(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		for _, cause := range []error{nil, io.ErrClosedPipe} {
+			w := &shortFrameWriter{failAt: failAt, err: cause}
+			want := cause
+			if want == nil {
+				want = io.ErrShortWrite
+			}
+			err := WriteFrame(w, []byte(`{}`), 0)
+			if !errors.Is(err, want) || w.calls != failAt {
+				t.Errorf("write %d: got (%v, %d calls), want (%v, %d calls)", failAt, err, w.calls, want, failAt)
+			}
+		}
+	}
+}
 
 func TestFrameBoundsAndStrictJSON(t *testing.T) {
 	if _, err := ReadFrame(bytes.NewReader([]byte{0, 1, 0, 0}), 64); !errors.Is(err, ErrFrameTooLarge) {

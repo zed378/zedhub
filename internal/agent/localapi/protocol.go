@@ -138,10 +138,15 @@ func WriteFrame(w io.Writer, payload []byte, max uint32) error {
 	}
 	var header [4]byte
 	binary.BigEndian.PutUint32(header[:], uint32(len(payload))) // #nosec G115 -- len(payload) is bounded above by max, a uint32 (AB-04)
-	if _, err := w.Write(header[:]); err != nil {
+	if n, err := w.Write(header[:]); err != nil {
 		return err
+	} else if n != len(header) {
+		return io.ErrShortWrite
 	}
-	_, err := w.Write(payload)
+	n, err := w.Write(payload)
+	if err == nil && n != len(payload) {
+		return io.ErrShortWrite
+	}
 	return err
 }
 

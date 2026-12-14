@@ -25,6 +25,39 @@ func (p testProcess) Close(context.Context) error {
 	return p.closeErr
 }
 
+func TestAB10_CancellationDuringCompositionSkipsRun(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		closeErr error
+		wantErr  error
+		want     []string
+	}{
+		{"clean", nil, nil, []string{"close", "release"}},
+		{"quarantined", errors.New("cleanup failed"), ErrShutdown, []string{"close"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var events []string
+			d := dependencies{
+				load:    func(string) (*config.Config, error) { return &config.Config{}, nil },
+				acquire: func(string) (ownership, error) { return testLock{&events}, nil },
+				compose: func(context.Context, *config.Config, Options) (process, error) {
+					cancel()
+					return testProcess{events: &events, closeErr: tc.closeErr}, nil
+				},
+			}
+			err := run(ctx, Options{}, d)
+			if !errors.Is(err, tc.wantErr) || errors.Is(err, ErrStartup) {
+				t.Fatalf("shutdown result = %v, want %v", err, tc.wantErr)
+			}
+			if !reflect.DeepEqual(events, tc.want) {
+				t.Fatalf("events = %v, want %v", events, tc.want)
+			}
+		})
+	}
+}
+
 func TestAB10_LockBeforeCompositionReleasedLast(t *testing.T) {
 	var events []string
 	d := dependencies{

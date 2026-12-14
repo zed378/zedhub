@@ -119,7 +119,7 @@ func (h *Handler) Metrics() HandlerMetrics {
 
 // IssueChallenge admits a challenge into the volatile ledger without touching
 // SQLite or disclosing whether machine_public_key is known (ADR-040, ADR-048).
-func (h *Handler) IssueChallenge(_ context.Context, in transport.IssueChallengeInput) (*controlv1.MachineChallenge, error) {
+func (h *Handler) IssueChallenge(ctx context.Context, in transport.IssueChallengeInput) (*controlv1.MachineChallenge, error) {
 	if err := controlproto.ValidateIssueMachineChallengeRequest(in.Request); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid challenge request")
 	}
@@ -130,6 +130,9 @@ func (h *Handler) IssueChallenge(_ context.Context, in transport.IssueChallengeI
 	var machinePub [controlproto.Ed25519PublicKeySize]byte
 	copy(machinePub[:], in.Request.GetMachinePublicKey())
 
+	if err := ctx.Err(); err != nil {
+		return nil, mapStoreErrorToStatus(err, "challenge issuance rejected")
+	}
 	issued, err := h.ledger.Issue(IssueInput{
 		StreamID:        in.StreamID,
 		MachinePubKey:   machinePub,

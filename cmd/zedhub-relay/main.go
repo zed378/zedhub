@@ -37,7 +37,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *showVersion && !help {
-		if _, err := fmt.Fprintf(stdout, "zedhub-relay %s\n", version); err != nil {
+		line := "zedhub-relay " + version + "\n"
+		if n, err := io.WriteString(stdout, line); err != nil || n != len(line) {
 			return 1
 		}
 		return 0

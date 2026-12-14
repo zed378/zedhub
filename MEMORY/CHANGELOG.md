@@ -11,6 +11,12 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 
 Evidence: [rounds 41 to 57 record, addendum](records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md).
 
+## 2026-12-14: Netmap keepalive counters (P1-16)
+
+- The controller counts sent and skipped netmap keepalives in process (`KeepaliveSent`, `KeepaliveSkipped`). No exporter is added; that waits for PG-27. Tests pass on Windows; Linux race, abuse and lab runs on this change are not recorded.
+
+Evidence: [P1-16 keepalive counters record](records/2026-12-14-P1-16-keepalive-counters.md).
+
 ## 2026-12-08: Rounds 41 to 57, ADR-141 to ADR-148 and lab evidence
 
 - Landed bounded-resource, removed-node retention/address-reservation, abandonment-status, stream-join, shutdown-containment, enrollment-refusal exit 5 and lab/specification follow-up work. ADR-141 to ADR-148 are Accepted.

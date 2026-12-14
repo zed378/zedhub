@@ -41,7 +41,17 @@ func (t *sendIdleTracker) IdleFor(now time.Time) time.Duration {
 	return now.Sub(last)
 }
 
-func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTracker, interval time.Duration) {
+type keepaliveOutcome int
+
+const (
+	keepaliveNotDue keepaliveOutcome = iota // Not idle long enough, or the stream is ending.
+	keepaliveQueued
+	keepaliveSkipped // The bounded queue had no room for a keepalive.
+)
+
+// runKeepalive calls onSkip at most once per due keepalive, however many times
+// queue activity makes it recheck that keepalive.
+func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTracker, interval time.Duration, onSkip func()) {
 	// ADR-139/AB-26: a nonpositive interval cannot create a busy timer loop.
 	if interval <= 0 {
 		return
@@ -53,6 +63,7 @@ func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTra
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+			skipReported := false
 			for {
 				now := idle.now()
 				if elapsed := idle.IdleFor(now); elapsed < interval {
@@ -61,9 +72,16 @@ func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTra
 					timer.Reset(interval - elapsed)
 					break
 				}
-				if maybeQueueKeepalive(queue, idle, now, interval) {
+				outcome := maybeQueueKeepalive(queue, idle, now, interval)
+				if outcome == keepaliveQueued {
 					timer.Reset(interval)
 					break
+				}
+				if outcome == keepaliveSkipped && !skipReported {
+					skipReported = true
+					if onSkip != nil {
+						onSkip()
+					}
 				}
 				// ADR-139: a queued netmap owns queue capacity. Wait for queue
 				// activity rather than polling at another full keepalive interval.
@@ -77,14 +95,17 @@ func runKeepalive(ctx context.Context, queue *subscriberQueue, idle *sendIdleTra
 	}
 }
 
-func maybeQueueKeepalive(queue *subscriberQueue, idle *sendIdleTracker, now time.Time, interval time.Duration) bool {
+func maybeQueueKeepalive(queue *subscriberQueue, idle *sendIdleTracker, now time.Time, interval time.Duration) keepaliveOutcome {
 	if interval <= 0 || idle.IdleFor(now) < interval {
-		return false
+		return keepaliveNotDue
 	}
 	queued, err := queue.EnqueueKeepalive()
-	if err != nil || !queued {
-		return false
+	if err != nil {
+		return keepaliveNotDue
+	}
+	if !queued {
+		return keepaliveSkipped
 	}
 	idle.Mark()
-	return true
+	return keepaliveQueued
 }

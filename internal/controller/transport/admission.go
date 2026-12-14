@@ -97,6 +97,8 @@ type AdmissionSnapshot struct {
 	QueueOverflowClosed       uint64
 	WriteDeadlineClosed       uint64
 	StreamJoinTimeout         uint64
+	KeepaliveSent             uint64
+	KeepaliveSkipped          uint64
 
 	ActiveTLSHandshakes int
 	PeakTLSHandshakes   int
@@ -129,6 +131,8 @@ type AdmissionController struct {
 	queueOverflow     uint64
 	writeTimeout      uint64
 	streamJoinTimeout uint64
+	keepaliveSent     uint64
+	keepaliveSkipped  uint64
 	activeStreams     int
 	peakStreams       int
 
@@ -371,6 +375,18 @@ func (a *AdmissionController) recordStreamJoinTimeout() {
 	a.mu.Unlock()
 }
 
+func (a *AdmissionController) recordKeepaliveSent() {
+	a.mu.Lock()
+	a.keepaliveSent++
+	a.mu.Unlock()
+}
+
+func (a *AdmissionController) recordKeepaliveSkipped() {
+	a.mu.Lock()
+	a.keepaliveSkipped++
+	a.mu.Unlock()
+}
+
 func (a *AdmissionController) updateStreamGauge(active int) {
 	a.mu.Lock()
 	a.activeStreams = active
@@ -402,6 +418,8 @@ func (a *AdmissionController) Snapshot() AdmissionSnapshot {
 		QueueOverflowClosed:       a.queueOverflow,
 		WriteDeadlineClosed:       a.writeTimeout,
 		StreamJoinTimeout:         a.streamJoinTimeout,
+		KeepaliveSent:             a.keepaliveSent,
+		KeepaliveSkipped:          a.keepaliveSkipped,
 		ActiveTLSHandshakes:       a.activeTLS,
 		PeakTLSHandshakes:         a.peakTLS,
 		ActiveHelloHandlers:       a.activeHello,

@@ -8,6 +8,7 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-14 | P1-16 | [Netmap keepalive counters](records/2026-12-14-P1-16-keepalive-counters.md) | Sent and skipped keepalives counted in process; tests pass on Windows; Linux race, abuse and lab runs not recorded; export waits for PG-27 |
 | 2026-12-08 | P1-01 to P1-16 (R41–59) | [ADR-141 to ADR-148 and lab evidence](records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) | Landed work and revision-specific local evidence; S5/S6/S8 pass on `ea60464` under ADR-140; check passes on `4ed4b45`, Linux race on `4ed4b45` and `615a4b8`; P1-15 lab scenario passes on `615a4b8`; tunnel/operator run outstanding; no Phase 1 exit |
 | 2026-12-07 | P1-05 to P1-14 | [Rounds 34 and 35](records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md) | ADR-106 close-only wired, `--abandon-pending` through daemon, S1 to S4(e1) pass, S4(e2) fails; S5, S6, S8 not run |
 | 2026-12-07 | P1-08 to P1-15 | [Rounds 30 to 33](records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md) | Durable `history_epoch`, `--controller`, `--abandon-pending`, ping selector, containment, lab VM gates; tunnel not run |

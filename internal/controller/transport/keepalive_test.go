@@ -17,7 +17,7 @@ func TestAB26_KeepaliveWaitsForInitialNetmap(t *testing.T) {
 	defer q.Close()
 	idle := newSendIdleTracker(clock.Now)
 	clock.Advance(time.Hour)
-	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) == keepaliveQueued {
 		t.Fatal("keepalive queued before initial netmap")
 	}
 	sender := &SubscriberSender{queue: q, cancel: func() {}, markSent: idle.Mark}
@@ -41,7 +41,7 @@ func TestAB26_KeepaliveWaitsForInitialNetmap(t *testing.T) {
 		t.Fatal("first subscription response was not a snapshot")
 	}
 	clock.Advance(controlproto.KeepaliveInterval)
-	if !maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) != keepaliveQueued {
 		t.Fatal("idle stream did not queue keepalive after initial netmap")
 	}
 	second, ok := q.Dequeue(t.Context())
@@ -55,11 +55,11 @@ func TestKeepaliveIdleClockQueuesAfterInterval(t *testing.T) {
 	q := newSubscriberQueue(2, controlproto.MaxSubscriberQueueBytes)
 	idle := newSendIdleTracker(clock.Now)
 	idle.Mark()
-	if maybeQueueKeepalive(q, idle, clock.Now().Add(controlproto.KeepaliveInterval-time.Nanosecond), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now().Add(controlproto.KeepaliveInterval-time.Nanosecond), controlproto.KeepaliveInterval) == keepaliveQueued {
 		t.Fatal("keepalive queued before interval")
 	}
 	clock.Advance(controlproto.KeepaliveInterval)
-	if !maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) != keepaliveQueued {
 		t.Fatal("idle opt-in stream did not queue keepalive")
 	}
 	msg, ok := q.Dequeue(t.Context())
@@ -72,7 +72,7 @@ func TestKeepaliveQueueFullSkipsWithoutClosing(t *testing.T) {
 	q := newSubscriberQueue(0, controlproto.MaxSubscriberQueueBytes)
 	idle := newSendIdleTracker(time.Now)
 	idle.Mark()
-	if maybeQueueKeepalive(q, idle, time.Now().Add(time.Hour), time.Minute) {
+	if maybeQueueKeepalive(q, idle, time.Now().Add(time.Hour), time.Minute) == keepaliveQueued {
 		t.Fatal("full queue reported keepalive queued")
 	}
 	q.mu.Lock()
@@ -106,14 +106,14 @@ func TestAB26_KeepaliveFullQueuePreservesNetmapAndRecovers(t *testing.T) {
 		t.Fatalf("fill queue: %v", err)
 	}
 	clock.Advance(controlproto.KeepaliveInterval)
-	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) == keepaliveQueued {
 		t.Fatal("full queue admitted keepalive")
 	}
 	got, ok := q.Dequeue(t.Context())
 	if !ok || got.GetNetmap() != env {
 		t.Fatal("skipped keepalive evicted existing message")
 	}
-	if !maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) != keepaliveQueued {
 		t.Fatal("skipped keepalive closed queue or reset idle interval")
 	}
 	got, ok = q.Dequeue(t.Context())
@@ -144,7 +144,7 @@ func TestAB26_KeepaliveLoopUsesRemainingIdleTime(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval)
+			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval, nil)
 		}()
 		defer func() {
 			cancel()
@@ -204,7 +204,7 @@ func TestAB26_KeepaliveSkipsPendingNetmapWithSpareCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock.Advance(controlproto.KeepaliveInterval)
-	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) {
+	if maybeQueueKeepalive(q, idle, clock.Now(), controlproto.KeepaliveInterval) == keepaliveQueued {
 		t.Error("keepalive consumed capacity behind a pending netmap")
 	}
 	if err := q.Enqueue(env); err != nil {
@@ -231,7 +231,7 @@ func TestKeepaliveLoopStopsWithStream(t *testing.T) {
 		idle.Mark()
 		done := make(chan struct{})
 		go func() {
-			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval)
+			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval, nil)
 			close(done)
 		}()
 		// ADR-139: exercise cancellation of a running timer, not pre-start cancellation.

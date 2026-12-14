@@ -105,12 +105,12 @@ Initial metric families include:
 
 The in-process `AdmissionSnapshot` counter `StreamJoinTimeout` increments for each receive worker or tracked send-worker group still unjoined at the `5 s` bound (`initial value`, ADR-144), alongside the fixed `transport_error` failure line above. It is available through `AdmissionController.Snapshot()`; this does not imply a Prometheus exporter exists.
 
-P1-16 adds the following **planned** bounded controller counters. They remain planned until the controller sender implementation is present and verified. Neither metric uses stream, node, network or session labels.
+P1-16 adds the following bounded controller counters. The controller counts them in process as `KeepaliveSent` and `KeepaliveSkipped` in `AdmissionController.Snapshot()`; export under the names below waits for the exporter decisions in PG-27. Neither metric uses stream, node, network or session labels.
 
 | Metric | Labels | Meaning |
 |---|---|---|
 | `zedhub_control_keepalive_sent_total` | none | Controller keepalive messages successfully sent on opted-in streams. |
-| `zedhub_control_keepalive_skipped_total` | `reason="queue_full"` | Controller keepalive messages skipped because the bounded subscriber queue was full. |
+| `zedhub_control_keepalive_skipped_total` | `reason="queue_full"` | Due controller keepalives skipped because the bounded subscriber queue had no room for one. A pending entry counts as no room, because a keepalive never queues behind a netmap (ADR-139). Each due keepalive counts at most once. |
 
 Under ADR-124 (PG-27), metrics use Prometheus text exposition with names prefixed `zedhub_`. Labels are limited to bounded categories (`outcome`, `reason`, `component`) and must never carry an ID, address, key, or user value. The scrape interval is `15 s` (`initial value`), and histogram buckets are `initial value`. The agent exposes metrics only through a root-protected local path, and the controller exposes metrics only on an internal listener, never on the public tunnel. Each metric added in P1 or P4 (`P4-08`) requires an entry in this catalog and an `AB-21` test proving its labels stay bounded. These rules do not claim any metric endpoint is already implemented. Do not treat a metric as a service-level objective until the target and measurement method are specified in [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 

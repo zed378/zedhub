@@ -634,7 +634,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 			if interval <= 0 {
 				interval = controlproto.KeepaliveInterval
 			}
-			runKeepalive(streamCtx, queue, idle, interval)
+			runKeepalive(streamCtx, queue, idle, interval, s.admission.recordKeepaliveSkipped)
 		}()
 	}
 
@@ -844,6 +844,9 @@ func (s *controlService) sendWithDeadlineTracked(ctx context.Context, stream grp
 	defer timer.Stop()
 	select {
 	case err := <-errCh:
+		if err == nil && msg.GetKeepalive() != nil {
+			s.admission.recordKeepaliveSent()
+		}
 		return publicStreamError(err)
 	case <-timer.C:
 		s.admission.recordWriteTimeout()

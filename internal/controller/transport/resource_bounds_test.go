@@ -87,7 +87,7 @@ func TestAB26_KeepaliveRejectsNonpositiveInterval(t *testing.T) {
 			}
 			q := newSubscriberQueue(1, controlproto.MaxSubscriberQueueBytes)
 			defer q.Close()
-			runKeepalive(ctx, q, idle, interval)
+			runKeepalive(ctx, q, idle, interval, nil)
 			if reads != 0 {
 				t.Fatalf("invalid interval polled the clock %d times", reads)
 			}
@@ -111,7 +111,7 @@ func TestAB26_KeepaliveRechecksWhenQueueDrains(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval)
+			runKeepalive(ctx, q, idle, controlproto.KeepaliveInterval, nil)
 		}()
 		synctest.Wait()
 		advance := func(d time.Duration) {

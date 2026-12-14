@@ -20,12 +20,12 @@ This directory defines what Zedhub work will be done, in which order, and how co
 |---|---|
 | [Task Conventions](00-TASK-CONVENTIONS.md) | IDs, statuses, full/compact cards, readiness, global DoD and deviation process |
 | [Backlog](BACKLOG.md) | Q-01 through Q-13, plan gaps and security gaps requiring decisions |
-| [Phase 0 — Foundation](PHASE-0-FOUNDATION.md) | Repository, toolchain, checks, CI, cross-builds, NAT lab, contract tools and signing skeleton |
-| [Phase 1 — Core Overlay](PHASE-1-CORE-OVERLAY.md) | Controller core, SQLite plan subject to Q-04, machine authentication and Linux overlay |
+| [Phase 0 — Foundation](PHASE-0-FOUNDATION.md) | Repository, toolchain, local checks, cross-builds, NAT lab, contract tools and signing skeleton |
+| [Phase 1 — Core Overlay](PHASE-1-CORE-OVERLAY.md) | Controller core, SQLite (ADR-004), machine authentication and Linux overlay |
 | [Phase 2 — NAT Traversal and Relay](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | STUN, disco, candidates, punching, relay, roaming, port mapping and netcheck |
 | [Phase 3 — Policy, Identity and DNS](PHASE-3-POLICY-IDENTITY-DNS.md) | Accounts, sessions, RBAC, ACL, approval, expiry, internal DNS and audit API |
 | [Phase 4 — Console, Routing and Platforms](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | Console, API tokens, subnet/exit routing, Windows/macOS, operations and packaging |
-| [Phase 5 — Hardening and Release](PHASE-5-HARDENING-AND-RELEASE.md) | Conditional HA/PostgreSQL, backup, optional network lock, review, fuzzing and release |
+| [Phase 5 — Hardening and Release](PHASE-5-HARDENING-AND-RELEASE.md) | Backup, proposed network lock, review, fuzzing and release |
 
 ## Phase dependency map
 
@@ -35,20 +35,20 @@ P0 -> P1 -> P2 -> P3 -> P4 -> P5
 
 Phase N+1 does not start before Phase N meets its exit criteria. A useful prototype, a drafted specification or partial test success is not a phase exit.
 
-Phase 5 HA scope depends on Q-11 and the Proposed ADR-004. Network lock remains Proposed under ADR-019. Optional scope requires its recorded decision; the sequence does not make every Proposed item accepted.
+ADR-024 drops HA and PostgreSQL for 1.0 (P5-01 and P5-02). Network lock remains Proposed under ADR-019. Optional scope requires its recorded decision; the sequence does not make every Proposed item accepted.
 
 ## Goals and exit evidence
 
 | Phase | Goal | Required exit evidence |
 |---|---|---|
-| P0 | Establish the repository and verification foundation | CI green; two namespaces behind different NAT types pass a raw UDP test |
+| P0 | Establish the repository and verification foundation | Recorded local `make` checks (ADR-025, ADR-063) and a passing raw UDP test between two namespaces behind different NAT types |
 | P1 | Establish core Linux WireGuard overlay | One NATed and one reachable Linux node exchange traffic; controller restart preserves established tunnels |
 | P2 | Establish traversal and relay connectivity | Every lab NAT combination connects; direct except symmetric-to-symmetric relay; roaming meets an approved labelled target |
 | P3 | Enforce identity and policy | All applicable authentication, authorization, ACL and enrollment AB cases pass |
 | P4 | Deliver management and platform coverage | Console/API parity and Windows/macOS cross-platform E2E evidence |
 | P5 | Prove release readiness | All acceptance criteria pass and no critical/high security finding remains open |
 
-The [roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md) and [acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) define the full gates. Numeric performance values remain targets or initial values, never measured claims. Q-02 and PG-05 block final performance thresholds.
+The [roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md) and [acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) define the full gates. Numeric performance values remain targets or initial values, never measured claims. ADR-126 sets initial targets for the Q-02 scale. Roaming and relay overhead targets await the P2 lab (PG-05).
 
 ## Working a card
 
@@ -66,7 +66,7 @@ Any task touching keys, authentication, authorization, ACL, protocol, data model
 
 ## Security and audit gates
 
-Every security-relevant task cites applicable IDs from the [abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md). AB-01 through AB-25 have fixed meanings; task authors must not renumber or redefine them.
+Every security-relevant task cites applicable IDs from the [abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md). AB-01 through AB-26 have fixed meanings. Task authors must not renumber or redefine them.
 
 Do not wait for Phase 5 to bound a new parser, protect a socket or prevent secret logging. Later hardening does not excuse violating a hard rule in an earlier phase. PG-01 and PG-04 record the early-phase authentication and default-deny planning gaps.
 

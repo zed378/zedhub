@@ -6,17 +6,17 @@ This document specifies `zedhub-controller` as Zedhub's coordination and adminis
 
 ## Deployment and reachability
 
-The controller runs on Linux amd64/arm64 as a static binary or container image.
-The reference deployment places it behind Cloudflare Tunnel, with the relay on its own VPS (ADR-021).
-One controller hostname and HTTPS endpoint serves gRPC on its service routes and REST/console on distinct paths over HTTP/2 (ADR-039).
-Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`); the origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate and, under ADR-084, a dedicated `cloudflared` client certificate with documented rotation; the origin listener is not publicly exposed. Under ADR-121 (PG-36), controller serve enforces a `5 s` (`initial value`) shutdown timeout and a `64 KiB` (`initial value`) size limit on each certificate and CA file. In Phase 1, any presented client certificate must chain to the private CA, while a dedicated client-certificate identity check (configured SAN) is deferred until after the real tunnel test shows whether `cloudflared` can present a client certificate (ADR-119, ADR-121); client address headers (`CF-Connecting-IP`, `X-Forwarded-For`) remain untrusted in Phase 1 (reconciling ADR-084's conditional trust with ADR-119 and ADR-121). Deployment/header verification remains SG-17; the real long-lived tunnel stream test is required at P1-14 exit, not P1-06 (ADR-085). Under ADR-124 and ADR-125, the controller logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps (no sensitive diagnostic mode), and is required to expose Prometheus text metrics (`zedhub_*` names, bounded category labels) only on an internal listener, never on the public tunnel.
+The deployment target is Linux amd64/arm64 as a static binary or container image.
+The reference deployment places the controller behind Cloudflare Tunnel, with the planned Phase 2 relay on its own VPS (ADR-021).
+One controller hostname and HTTPS endpoint serves gRPC over HTTP/2. The planned REST API and console use distinct paths on that endpoint (ADR-035, ADR-039).
+Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`). The origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate. ADR-084 calls for a dedicated `cloudflared` client certificate with documented rotation. The origin listener is not publicly exposed. Under ADR-121 (PG-36), controller serve enforces a `5 s` (`initial value`) shutdown timeout and a `64 KiB` (`initial value`) size limit on each certificate and CA file. With `--origin-mtls`, the listener requires a client certificate that chains to the configured CA. Phase 1 does not trust `CF-Connecting-IP` or `X-Forwarded-For`. ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5 release acceptance. P1-14 still requires the operator's long-lived tunnel stream test (ADR-085, ADR-119, ADR-147). Under ADR-124 and ADR-125, the controller logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps (no sensitive diagnostic mode), and is required to expose Prometheus text metrics (`zedhub_*` names, bounded category labels) only on an internal listener, never on the public tunnel.
 
 Controller startup reads each TLS certificate, CA and companion key through `serve.ReadTLSFile` with a `10 s` deadline (`initial value`, ADR-141), in addition to the byte limit above. A read timeout fails closed without returning TLS material.
 
-Member nodes need no public IP, but every node must reach the controller and at least one relay.
-Agents are configured with the controller URL only; relay endpoints are advertised in the netmap (ADR-039).
+Member nodes need no public IP, but every node must reach the controller.
+Phase 2 plans require reachability to at least one relay. Agents configured with only the controller URL will learn relay endpoints from the netmap (ADR-039).
 
-For idle authenticated netmap streams, ADR-139 adds an opt-in empty application keepalive. The controller sends only after a subscriber's post-proof request sets `accepts_keepalive`, after 30 s without a netmap or keepalive send (`initial value`). It shares the bounded subscriber queue and write deadline; queue-full skips it without evicting netmap data. Status: implemented in P1-16, awaiting tunnel re-run.
+For idle authenticated netmap streams, ADR-139 adds an opt-in empty application keepalive. The controller sends only after a subscriber's post-proof request sets `accepts_keepalive`, after 30 s without a netmap or keepalive send (`initial value`). It shares the bounded subscriber queue and write deadline. A full queue skips it without evicting netmap data. P1-16 implements keepalives. Earlier tunnel runs provide transport evidence only. The P1-14 operator run remains outstanding (ADR-147).
 Agent control connections are outbound gRPC over TLS 1.3 through the controller HTTPS endpoint on TCP 443 (`initial value`).
 The controller does not route user traffic and must never receive plaintext user packets.
 
@@ -40,9 +40,9 @@ The controller does not route user traffic and must never receive plaintext user
                  subscribed member agents
 ```
 
-This is a logical decomposition, not an approved Go package layout.
+This diagram and the state ownership table include planned capabilities. They do not specify the Go package layout.
 The controller is the policy decision point; agents are packet-policy enforcement points.
-Relays use controller-issued admission tokens but do not become coordination authorities.
+The Phase 2 design uses controller-issued relay admission tokens and keeps coordination with the controller.
 
 ## State ownership
 
@@ -60,7 +60,7 @@ Cross-network ULA prefix collection (`collectAllULAPrefixes`) is capped at `4096
 
 Durability and retention of transient candidate/session state must follow the data-model contract; this document does not silently designate it as durable.
 No table, message, or diagnostic may contain machine, node, or disco private keys.
-The controller does hold infrastructure secrets, including its TLS key and relay-token signing key.
+The controller holds its TLS key. The relay-token signing key is part of the Phase 2 design.
 
 ## Control-session behavior
 
@@ -75,7 +75,8 @@ Snapshot/delta sequencing and resynchronization belong in the [netmap specificat
 
 ## Policy and administration
 
-Each management request requires authorization for its route and target network.
+Phase 1 restricts administration to the local root CLI. Remote management waits for Phase 3 authorization (ADR-035, ADR-075).
+Each planned management API request requires authorization for its route and target network.
 Roles are owner, network-admin, network-auditor, and member under the [RBAC contract](../AUTHORIZATION/01-ADMIN-RBAC.md).
 Every state-changing admin action writes an audit event in the same transaction as the change.
 Audit failure must not produce an unaudited committed admin change.
@@ -83,7 +84,7 @@ Audit failure must not produce an unaudited committed admin change.
 The controller compiles default-deny policy into peer visibility and inbound packet filters.
 It must not distribute unrelated network peers as a convenience for traversal or DNS.
 Agent AllowedIPs are restricted to peer addresses and approved routes.
-The console uses the same REST capabilities as other administrators; there is no console-only authorization bypass.
+The planned console must use the same REST capabilities as other administrators, with no console-only authorization bypass.
 
 ## Persistence and availability
 
@@ -115,4 +116,4 @@ Controller compromise response is specified in [incident response](../SECURITY/0
 ## Open architecture contract
 
 PG-07 (partly decided by ADR-039): one controller HTTPS endpoint routes gRPC by service and REST/console by path; the reference public endpoint is TCP 443 (`initial value`) through Cloudflare Tunnel to private HTTPS origin TCP 8443 (`initial value`). Relay TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 are `initial value`, configurable and advertised explicitly. Single-host installs bind controller and relay TCP 443 (`initial value`) to separate addresses. Certificates are operator-provisioned.
-ADR-084 specifies origin authentication and conditional header trust; deployment compliance is unverified. ADR-119 permits only a first stream experiment without origin mTLS, and ADR-121 leaves dedicated client identity verification open. Phase 1 refuses Cloudflare header source attribution; a stream-test pass would not close SG-17. ADR-050/081/093 settle P1 direct TLS and explicit HTTP CONNECT proxy support, none or Basic authentication, strict JSON configuration and no direct fallback when configured. Still open: SG-17 deployment/header verification, real tunnel stream evidence at P1-14 (ADR-085), deployment firewall/certificate rotation details, and PG-11 P2 relay mechanisms. No plaintext backend or unauthenticated path is implied.
+ADR-119 permits the tunnel stream experiment without origin mTLS. Phase 1 refuses Cloudflare header source attribution. ADR-147 requires the operator's stream result for P1-14 and defers ADR-084 origin authentication and SG-17 deployment/header verification to Phase 5. ADR-050/081/093 settle P1 direct TLS and explicit HTTP CONNECT proxy support, none or Basic authentication, strict JSON configuration and no direct fallback when configured. Deployment firewall and certificate rotation details and PG-11 P2 relay mechanisms remain open. No plaintext backend or unauthenticated path is implied.

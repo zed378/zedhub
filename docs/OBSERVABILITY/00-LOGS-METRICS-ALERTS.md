@@ -89,13 +89,13 @@ format is decided in Phase 3.
 
 The controller records administrative state changes in its audit store. Each record identifies the actor, action, target, time, and outcome, and is committed in the same transaction as the change. Audit records must not include secrets or private keys.
 
-Audit access is authorized through the management API and follows role scope. Audit history is retained according to the installation policy; Q-10 tracks the proposed one-year audit retention initial value. A change to retention requires an owner decision. Audit-event pruning uses batches of at most `1000` deleted rows (`initial value`, ADR-141), each in a separate short transaction that also records its `audit.prune` event.
+The planned management API will authorize audit access by role. Phase 1 administration is restricted to the host OS administrator (ADR-035). Audit history is retained according to the installation policy; Q-10 tracks the proposed one-year audit retention initial value. A change to retention requires an owner decision. Audit-event pruning uses batches of at most `1000` deleted rows (`initial value`, ADR-141), each in a separate short transaction that also records its `audit.prune` event.
 
 ## Metrics
 
 Metrics describe component availability, request and stream outcomes, resource pressure, and relay/path operation at a level that supports diagnosis. They must not contain secret values, packet contents, or user traffic. Labels use bounded categories and must not use credentials, session identifiers, node names, raw endpoint addresses, or other per-user values as high-cardinality dimensions.
 
-Initial metric families include:
+Planned metric families include:
 
 | Component | Operational signals |
 |---|---|

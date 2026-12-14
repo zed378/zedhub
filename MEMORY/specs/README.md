@@ -57,7 +57,7 @@ Identify relevant FR-nn, NFR-nn, C-nn, AC-nn, AB-nn, and ADR-NNN identifiers whe
 Keep existing identifier meanings rather than assigning replacements.
 
 Accepted baseline decisions are recorded in the [decision log](../DECISIONS.md).
-ADR-004, ADR-018, and ADR-019 remain Proposed.
+ADR-004 and ADR-018 are Accepted. ADR-019 remains Proposed.
 Unresolved decisions belong in the [backlog](../../TASKS/BACKLOG.md) as Q-nn, PG-nn, or SG-nn.
 Reference an unresolved item instead of silently selecting an answer.
 

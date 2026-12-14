@@ -81,5 +81,5 @@ Keep project files in English.
 
 The baseline does not certify deployment, connectivity, security, performance, or release readiness.
 The controller remains fully trusted for membership until the proposed network-lock option exists and is enabled.
-Member nodes need no public IP, but the controller and at least one relay must be reachable from every node.
-The deployment endpoint remains Q-01 in the [backlog](../TASKS/BACKLOG.md).
+Member nodes need no public IP. Each node must reach the controller and, from Phase 2, at least one relay.
+ADR-021 answers [Q-01](../TASKS/BACKLOG.md). The reference deployment places the controller behind Cloudflare Tunnel and the planned relay on its own public VPS.

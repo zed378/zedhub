@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies error handling, diagnostic safety, and cancellation ownership across Zedhub. It applies to controller requests, relay connections, agent background work, and local CLI operations. The baseline date is 2026-12-02; runtime behavior and observability remain to be built.
+This document specifies error handling, diagnostic safety, and cancellation ownership across Zedhub. It applies to controller requests, planned relay connections, agent background work, and local CLI operations. The baseline date is 2026-12-02.
 
 ## Error boundaries
 
@@ -83,7 +83,7 @@ An operational log helps diagnose behavior. An audit event proves who requested 
 
 Every state-changing admin action writes audit in the same transaction as the change. Follow the [data model](../DATABASE/00-DATA-MODEL.md) and [observability contract](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) for fields and access controls.
 
-Retention is unresolved in [Q-10](../../TASKS/BACKLOG.md): audit retention of one year and operational logs of thirty days are proposed initial values awaiting an owner decision.
+[Q-10](../../TASKS/BACKLOG.md) sets initial retention values of one year for audit events and thirty days for operational logs. The operator manages rotation and retention of agent and controller operational logs through journald or the service manager (ADR-125).
 
 ## Verification
 

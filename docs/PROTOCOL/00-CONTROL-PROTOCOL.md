@@ -2,7 +2,7 @@
 
 **Status:** Specified — baseline 2026-12-02; ADR-048, ADR-049, ADR-050, ADR-054 and ADR-060 accepted (specification).
 
-This document defines the outbound agent-to-controller control contract: gRPC over TLS, machine-key authentication, enrollment, and a long-lived netmap subscription. It specifies required behavior rather than an implemented protobuf schema. ADR-005 and ADR-006 in [the decision register](../../MEMORY/DECISIONS.md) govern transport and key roles; unresolved wire details remain plan gaps.
+This document defines the outbound agent-to-controller control contract: gRPC over TLS, machine-key authentication, enrollment, and a long-lived netmap subscription. The [P1 protobuf schema](../../proto/zedhub/control/v1/control.proto) defines the messages. ADR-005 and ADR-006 in [the decision register](../../MEMORY/DECISIONS.md) govern transport and key roles.
 
 ## Scope and authority
 
@@ -13,14 +13,14 @@ The management REST API is a separate administrative surface.
 Its conventions are in [API standards](../API/00-API-STANDARDS.md).
 
 Member nodes initiate outbound connections and need no public address.
-The controller and at least one relay must nevertheless be reachable by every node.
+Every node must reach the controller. The planned P2 relay deployment also requires access to at least one relay.
 The reference deployment places the controller behind Cloudflare Tunnel on HTTPS/gRPC port 443 and the relay with STUN on its own public VPS (ADR-021). A controller on its own public address remains supported; Zedhub does not call a Cloudflare API.
 
 ## Transport
 
 | Property | Required behavior |
 |---|---|
-| Client | zedhubd on Linux, Windows, or macOS |
+| Client | zedhubd on Linux in P1. Windows and macOS are planned (ADR-133). |
 | Server | zedhub-controller on Linux |
 | Transport | gRPC over TLS 1.3, controller port 443 |
 | Server authentication | Validate the configured controller identity and its certificate |
@@ -31,7 +31,7 @@ The reference deployment places the controller behind Cloudflare Tunnel on HTTPS
 
 TLS server authentication and machine-key authentication serve separate purposes.
 A successful TLS connection alone does not authorize a node.
-Using port 443 does not guarantee that every proxy permits gRPC. The agent supports direct outbound TLS 1.3 and an explicitly configured HTTP CONNECT proxy for control and relay TCP connections. After CONNECT, it validates the configured server identity and end-to-end TLS 1.3; TLS-inspection certificates are rejected (ADR-050). P1 proxy configuration is root-owned strict JSON with only `url` and `credentialsFile`, at most 4 KiB; unknown or repeated fields are rejected. Authentication is none or Basic; a separate root-owned `0600` credentials file contains one `user:password` line, at most 1 KiB. Only the standard library parses it, with explicit repeated-key detection. When a proxy is configured, failure never falls back to direct connection (ADR-081, ADR-093). These bounds are `initial values`; P2 relay mechanisms remain PG-11.
+Using port 443 does not guarantee that every proxy permits gRPC. The agent supports direct outbound TLS 1.3 and an explicitly configured HTTP CONNECT proxy for control connections. Relay TCP connections are planned for P2. After CONNECT, it validates the configured server identity and end-to-end TLS 1.3. TLS-inspection certificates are rejected (ADR-050). P1 proxy configuration is root-owned strict JSON with only `url` and `credentialsFile`, at most 4 KiB. Unknown or repeated fields are rejected. Authentication is none or Basic. A separate root-owned `0600` credentials file contains one `user:password` line, at most 1 KiB. Only the standard library parses it, with explicit repeated-key detection. When a proxy is configured, failure never falls back to direct connection (ADR-081, ADR-093). These bounds are `initial values`. P2 relay mechanisms remain PG-11.
 
 Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), Cloudflare is an accepted trusted control-plane edge and trusted web origin for the ADR-021 deployment. It terminates TLS and can read and alter control messages, public keys, netmaps, enrollment pre-auth keys, console passwords, TOTP submissions, session cookies and SPA delivery. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel. ADR-049 and ADR-084 require cloudflared to validate the origin certificate, the controller to authenticate a dedicated cloudflared client certificate, and the origin listener to accept only the tunnel host or network. These are deployment requirements, not verified tunnel capabilities. ADR-119 permits a first stream-only loopback experiment without origin mTLS; it cannot establish ADR-084 compliance or close SG-17. Under ADR-121 (PG-36), controller serve enforces a `5 s` shutdown timeout (`initial value`) and `64 KiB` maximum size on certificate and CA files (`initial value`); in Phase 1 a presented client certificate must chain to the private CA while a dedicated SAN identity check is deferred until after the real tunnel test shows whether cloudflared can present a client certificate (ADR-119), and client address headers (`CF-Connecting-IP`, `X-Forwarded-For`) remain untrusted (reconciling ADR-084's conditional trust with ADR-119 and ADR-121). HttpOnly cookies, TOTP, CSRF tokens and redaction do not protect against the TLS terminator. Machine signatures still prove possession but do not make a malicious edge harmless. Operators who cannot accept this boundary must run the controller on its own public address. Enrollment, replay, redaction and long-lived gRPC streams through the tunnel still require evidence under SG-17.
 
@@ -56,19 +56,19 @@ After proof, the subscription request's `accepts_keepalive` bit opts in to empty
 
 The controller schedules at most one keepalive after 30 s (`initial value`) without a netmap or keepalive send. Keepalives use the same bounded subscriber queue and write deadline as netmaps. If the queue is full, the controller skips the keepalive; it does not evict a netmap or close the stream solely for that skipped message. A stalled write still closes the stream under the existing deadline. The timer belongs to the stream goroutine and stops when that goroutine ends. Keepalive size is bounded by the existing 1 MiB complete-wrapper limit; the payload must be empty, including no retained unknown protobuf fields. The extended subscribe request remains subject to the same wrapper bound and strict validation. Parsers require fuzz coverage and size-limit tests (hard rule 9).
 
-Measure the ADR-046 **15 s authentication deadline (`initial value`) from stream start to accepted proof**; hello, challenge, proof verification and any required enrollment commit must complete within that budget. Receiving another message never resets it. The separate `< 60 s` attempt TTL does not extend the handshake. The `10 s` unary limit remains an ADR-046 bound for any separately specified unary surface; it is not a per-message timer or a deadline for the long-lived `Connect` RPC. Apply the `1 MiB` serialized limit to the complete outer wrapper; netmap delta and queue accounting include wrapper overhead conservatively. Retain the `5 s` send deadline, stream/queue caps and `1?60 s` full-jitter reconnect backoff (all `initial values`).
+Measure the ADR-046 **15 s authentication deadline (`initial value`) from stream start to accepted proof**; hello, challenge, proof verification and any required enrollment commit must complete within that budget. Receiving another message never resets it. The separate `< 60 s` attempt TTL does not extend the handshake. The `10 s` unary limit remains an ADR-046 bound for any separately specified unary surface; it is not a per-message timer or a deadline for the long-lived `Connect` RPC. Apply the `1 MiB` serialized limit to the complete outer wrapper; netmap delta and queue accounting include wrapper overhead conservatively. Retain the `5 s` send deadline, stream/queue caps and full-jitter reconnect backoff from `1 s` initial to `60 s` maximum (all `initial values`).
 
 Transport failure, cancellation, client stream closure, handshake deadline, malformed/out-of-order/failed proof, failed enrollment, membership disable/remove, queue overflow or send timeout closes the affected stream and ends its authority. A normal authenticated stream remains open for netmap delivery. Snapshot resynchronization/rotation closes the old stream and opens a new `Connect` with fresh hello, challenge and proof; it never transfers a session or authenticates a sibling stream. Established overlay traffic remains subject to the independent snapshot lease rules.
 
-Errors terminate `Connect` with gRPC status codes under the existing failure/admission semantics (including resource-exhausted for exhausted admission); there is no typed rejection message because the documents do not fix a complete rejection payload/code table. Never put credentials, proofs or raw netmaps in status details. Exact hello range validation, multi-major selection and support windows remain PG-08; tunnel stability and deployment evidence remain SG-17/PG-07. This contract is specified behavior, not runtime evidence. A client that closes its side before its netmap subscription is accepted receives `Canceled` with the fixed message `stream closed by client` (ADR-150).
+Errors terminate `Connect` with gRPC status codes under the existing failure/admission semantics (including resource-exhausted for exhausted admission); there is no typed rejection message because the documents do not fix a complete rejection payload/code table. Never put credentials, proofs or raw netmaps in status details. ADR-083 fixes P1 hello validation and support at 1.0 only. Multi-major selection remains PG-08. A client that closes its side before its netmap subscription is accepted receives `Canceled` with the fixed message `stream closed by client` (ADR-150).
 
-This is an additive field/message under protocol 1.0 (ADR-139). The transcript and golden vectors remain unchanged; no version negotiation change is made. Older agents leave `accepts_keepalive` false and are not sent keepalives; older controllers ignore the unknown request field and continue netmap delivery without sending keepalives. Compatibility is within the existing major version; `buf breaking` remains required. ADR-139 status: implemented in P1-16, awaiting tunnel re-run.
+Keepalive is an additive field/message under protocol 1.0 (ADR-139). The transcript and golden vectors remain unchanged. Older agents leave `accepts_keepalive` false and are not sent keepalives. ADR-139 requires older controllers to ignore the unknown request field and continue netmap delivery without sending keepalives. `buf breaking` remains required. P1-16 implements keepalives. The P1-14 operator tunnel run remains outstanding (ADR-147).
 
 ### Defined ENROLL payload and remaining bounds (ADR-032, ADR-054, ADR-061, ADR-067, ADR-072)
 
 `EnrollRequest.proof` reuses `ProveMachineChallengeRequest` (operation ENROLL, requested network and empty node ID); `preauth_key` carries the ASCII string `zhpa_` plus unpadded base64url of 32 random bytes (48 bytes total) outside the signature transcript (`ADR-072`). Reject values over 128 bytes before verifier work and accept only the exact canonical form without normalization. `node_public_key` is the 32-byte WireGuard public key; `disco_public_key` is the optional 32-byte P2 slot; `client_op_id` carries the stable opaque retry bytes (1–128 bytes in the ADR-061 P1-01 DDL). No tag, approval, rotation, private-key or session-token field is added. Tags remain forbidden in P1, not silently accepted by ignoring unrecognized fields. `EnrollResponse.self` reuses `SelfNode` for the committed node ID, network, assigned addresses, public key, active state and key validity; it returns no secret or session handle. The subsequent authenticated snapshot supplies netmap lease metadata separately.
 
-ADR-072 settles credential presentation/encoding and its byte cap. Optional disco handling in P1, treatment of attempted tag extensions and other unknown fields, and remaining enrollment field validation stay PG-08/SG-03; the draft fields do not settle these gaps or authorize shipping an incomplete parser. Identical ADR-032 retry on a new stream still needs a fresh ENROLL challenge and returns the same committed non-secret identity/result only after tuple and current membership checks. ENROLL request/response field numbers are draft contract additions for review, not additional RPCs.
+The P1 parser rejects unknown fields, including tag extensions, and accepts only zero or 32 bytes for `disco_public_key`. This length check grants no discovery capability. Identical ADR-032 retry on a new stream still needs a fresh ENROLL challenge and returns the same committed non-secret identity/result only after tuple and current membership checks. `EnrollRequest` and `EnrollResponse` are payloads on `Connect`.
 
 ## In-stream operation catalog (ADR-067)
 
@@ -154,7 +154,7 @@ Identity and validation rules:
 
 ### Operation values (ADR-054)
 
-The future proto enum name is `MachineChallengeOperation`: `MACHINE_CHALLENGE_OPERATION_UNSPECIFIED = 0`, `MACHINE_CHALLENGE_OPERATION_AUTHENTICATE = 1`, `MACHINE_CHALLENGE_OPERATION_ENROLL = 2`. Zero is an explicit proto3 sentinel and **always invalid on issuance and proof**; it is not an implicit authenticate default. Sign `00000001` or `00000002` as four big-endian bytes. Reject every other numeric value in P1, including unknown proto3 enum integers and negative values before unsigned conversion. Do not allocate future rotation, recovery, approval or re-authentication values now; additive future assignments require a reviewed contract and negotiation, and never reinterpret or reuse 0/1/2. AUTHENTICATE cannot mutate keys or reactivate membership.
+The proto enum is `MachineChallengeOperation`. Zero is an explicit proto3 sentinel and **always invalid on issuance and proof**. Sign `00000001` or `00000002` as four big-endian bytes. Reject every other numeric value in P1, including unknown proto3 enum integers and negative values before unsigned conversion. Do not allocate future rotation, recovery, approval or re-authentication values now; additive future assignments require a reviewed contract and negotiation, and never reinterpret or reuse 0/1/2. AUTHENTICATE cannot mutate keys or reactivate membership.
 
 | MachineChallengeOperation | Numeric value | Signed u32be bytes | P1 behavior |
 |---|---:|---|---|
@@ -204,7 +204,7 @@ Record secret-free accepted/rejected counts by exhausted budget, handshake/handl
 Check every operation against the authenticated identity at the point of use.
 A request body naming another node or network grants no authority over it.
 Public-key updates require authorization and lifecycle validation.
-P1 enrollment accepts no agent-supplied node name: the controller assigns `node-` plus the first 6 machine-public-key bytes in hex; administrators may rename it (ADR-095). Name-collision behavior remains under PG-08 until P1-05 defines it; the protocol is unchanged.
+P1 enrollment accepts no agent-supplied node name. The controller assigns `node-` plus the first 6 machine-public-key bytes in hex (ADR-095). On collision within the network it appends `-2`, `-3` and so on. An administrator can rename a node only to an unused name in that network (ADR-096).
 In P1 a host administrator sets one numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. The mutation, audit, revision and outbox commit together. Never infer the endpoint from a control connection address; disclose it only under existing grants and add no authorization (ADR-091). Agent candidate publication is P2.
 Candidate publication is not proof of endpoint ownership or reachability.
 Distribute candidates only within permitted peer relationships.
@@ -212,7 +212,7 @@ Candidate safety is also covered by [disco messages](02-DISCO-MESSAGES.md).
 
 Administrative changes and their audit event commit in the same transaction.
 A stream must not announce a state change that subsequently rolls back.
-The database-to-stream consistency mechanism remains PG-09 and PG-12.
+The controller polls the transactional outbox for committed changes (ADR-030, ADR-051, ADR-070).
 
 ## Reconnects and failure behavior
 
@@ -226,13 +226,13 @@ See [failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md).
 
 ## Versioning and parser bounds
 
-Control schemas belong in the planned proto directory.
+Control schemas live in `proto/zedhub/control/v1/`.
 Before authentication, an explicit hello exchanges minimum and maximum major and minor versions. The P1 controller supports exactly 1.0; an empty, zero-major, inverted, or non-covering range is rejected before challenge issuance, and golden vectors cover selection (ADR-083). The selected version is bound into the challenge transcript and session (ADR-048). Within a major, only additive compatible changes are allowed; authentication or transcript changes require a new major.
 Protocol changes are versioned and backward compatible within a major version.
 The contract gate runs protobuf lint and buf breaking.
 Removed field identifiers must not be reused.
 Incompatible versions fail explicitly instead of falling back to unauthenticated behavior.
-Support windows and exact hello message fields remain PG-08.
+Version selection and support windows beyond P1 remain PG-08.
 
 Every message parser has a size limit and a fuzz target.
 Limits cover decoded collections as well as transport message sizes.
@@ -275,10 +275,10 @@ Fuzzing is required when a parser is introduced, even though Phase 5 also consol
 
 | Reference | Required resolution |
 |---|---|
-| PG-08 | ADR-054 fixes transcript bytes, operation values, direct Ed25519 input and golden vectors. ADR-067 fixes Connect and draft wrapper fields; exact hello validation, multi-major selection, support windows, enrollment field validation and P3 key-rotation messages remain open | ADR-083 now fixes hello range validation and the 1.0-only support window, superseding those items.
+| PG-08 | ADR-054 fixes transcript bytes, operation values, direct Ed25519 input and golden vectors. ADR-067 fixes `Connect` and its wrappers. ADR-083 fixes hello range validation and the P1 support window. Multi-major selection, later support windows and P3 key-rotation messages remain open. |
 | SG-02 | ADR-040 fixes ledger/expiry/consumption/capacity/restart rules, ADR-054 exact bytes and ADR-060 initial admission budgets. AB-02 evidence, SG-03 measurements and SG-17 trusted source/logical connection evidence remain open |
-| SG-17 | ADR-034/049/067/084 settle trust direction, origin mTLS, private origin listener, `CF-Connecting-IP` trust condition, and stream identity. Remaining work: deployment verification of mandatory tunnel/header overwrite, and tunnel enrollment/replay/redaction/stream evidence; the real long-lived stream test is a P1-14 exit requirement (ADR-085) |
-| PG-09 | Snapshot/delta delivery and durable commit-to-stream ordering |
+| SG-17 | The operator must run the real tunnel stream test for P1-14 (ADR-085, ADR-119, ADR-147). ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5. P1 evidence establishes neither origin authentication nor `CF-Connecting-IP` trust. |
+| PG-09 | ADR-030 and ADR-051 specify snapshot/delta delivery and durable commit-to-stream ordering. Crash-ordering evidence remains under SG-16. |
 | SG-01 | Cached authorization, key expiry, revocation, and clock skew during outages |
 | SG-03 | ADR-046 and ADR-060 initial control/admission budgets decided; P1-13 measurements, AB-04/AB-05 evidence, remaining field limits and P2 budgets stay open |
 

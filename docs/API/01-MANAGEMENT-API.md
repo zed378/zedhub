@@ -6,7 +6,7 @@ This document defines the resource scope of the controller's management REST API
 
 ## Contract boundary
 
-The controller exposes the management API under **/api/v1**, using JSON and RFC 9457 Problem Details errors. It serves administrator and user actions for the resources below. This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
+The planned management API uses **/api/v1**, JSON and RFC 9457 Problem Details errors. In Phase 1 the controller returns `403` for all requests under **/api/v1** (ADR-035). This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
 
 Every console capability has an equivalent REST operation. Controller-side authorization is checked on every request. Network-scoped operations verify that the caller is authorized for the target network; object identifiers alone do not grant access.
 
@@ -28,11 +28,11 @@ The route catalog below fixes paths, methods, and the permission each route chec
 | Relays | Inspect relay inventory and administer the relay configuration exposed by the controller | Relay data does not include user traffic plaintext |
 | Health | Report controller and dependency health for operations and deployment checks | Health output excludes secrets and user traffic |
 
-The available authentication mechanisms are local accounts, optional OIDC, browser sessions, and scoped API tokens. OIDC remains optional pending Q-05. API-token scope details and the account/role permission matrix are specified in [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
+Phase 3 plans local accounts, browser sessions and optional OIDC (Q-05, ADR-138). Scoped API tokens are planned for Phase 4. See [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) for the authentication and permission rules.
 
 ## Enrollment and node lifecycle
 
-The API supports enrollment using pre-auth keys or interactive login. A network may require manual approval, in which case a joining node remains **pending** until an authorized administrator approves it. Node lifecycle states are **pending**, **active**, **expired**, **disabled**, and **removed**; transition rules belong to [enrollment and node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
+Agents enroll through the control protocol using pre-auth keys in Phase 1 (ADR-032). Interactive login and manual approval are planned for Phase 3. When approval is required, a joining node remains **pending** until an authorized administrator approves it. Node lifecycle states are **pending**, **active**, **expired**, **disabled**, and **removed**; transition rules belong to [enrollment and node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
 
 The API must not accept or return node private keys. The agent creates and retains machine, node, and disco private keys. The controller stores public keys only. See [key management](../SECURITY/03-KEY-MANAGEMENT.md).
 
@@ -62,9 +62,9 @@ Validation, authentication, authorization, conflict, and unavailable-service fai
 
 ## Route catalog
 
-All paths are under `/api/v1`. `{net}` is a network ID. The permission column names the check in the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md); it is evaluated against the resource's real network, never against a caller-supplied one. "Phase" is the phase that first ships the route.
+All paths are under `/api/v1`. `{net}` is a network ID. The permission column names the check in the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md); it is evaluated against the resource's real network, never against a caller-supplied one. "Phase" gives the planned phase for the capability. It does not guarantee remote route availability.
 
-In Phase 1 the controller denies every remote `/api/v1` request until P3 authorization exists ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). A `P1` entry in the phase column names the capability's phase; in P1 the implemented administration path is the host CLI `zedhub-controller admin` (ADR-070, ADR-075), which at present covers bootstrap and networks only.
+The controller denies remote management until P3 authorization exists ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). In Phase 1 the host CLI `zedhub-controller admin` provides `bootstrap`, `network`, `preauth-key`, `node` and `grant` (ADR-070, ADR-075).
 
 | Method and path | Purpose | Permission | Phase |
 |---|---|---|---|

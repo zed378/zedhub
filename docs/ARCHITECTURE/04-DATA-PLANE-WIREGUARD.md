@@ -8,8 +8,8 @@ This document specifies Zedhub's L3 user-traffic path and endpoint security inva
 
 User packets are encrypted at the sending endpoint and decrypted at the receiving endpoint.
 The controller coordinates public keys and policy but is not a data hop.
-The relay forwards WireGuard ciphertext and cannot decrypt it.
-Relay TLS protects the relay transport in addition to WireGuard's endpoint encryption; terminating TLS at the relay does not reveal user plaintext.
+The planned P2 relay will forward WireGuard ciphertext without decrypting it.
+Relay TLS will protect the relay transport in addition to WireGuard's endpoint encryption. Terminating TLS at the relay does not reveal user plaintext.
 
 ```text
  Application A
@@ -20,7 +20,7 @@ Relay TLS protects the relay transport in addition to WireGuard's endpoint encry
      |
      +------ direct peer UDP ---------------------+
      |                                            |
-     +------ relay transport -> ciphertext -------+
+      +------ planned P2 relay -> ciphertext ------+
                                                   |
                                         WireGuard authenticates
                                         and decrypts at Node B
@@ -32,7 +32,7 @@ Relay TLS protects the relay transport in addition to WireGuard's endpoint encry
 ```
 
 The receiving filter runs after decryption in an agent-owned `inet` nftables table, on the managed tunnel interface's input and forward paths (ADR-042).
-The same policy semantics apply to wireguard-go TUN and Linux kernel WireGuard; direct and relayed traffic converges on that filter.
+P1 uses wireguard-go TUN only (ADR-118). Planned relay traffic must pass the same filter as direct traffic.
 The nftables replacement transaction is atomic; the drop gate isolates the separate WireGuard and route changes until the ADR-055 deny-barrier installation verifies.
 The agent manages only its own table and never modifies other nftables tables.
 Every accepted packet must pass peer source binding and receiving policy before delivery.
@@ -45,9 +45,9 @@ No error or performance mode permits plaintext or unauthenticated fallback (AB-1
 | Network layer | L3 IP routing only; no Ethernet bridge, broadcast domain, or multicast emulation | ADR-002 |
 | Peer encryption | Point-to-point WireGuard relationship per peer pair | ADR-002 |
 | Node identity | Curve25519 WireGuard node public key supplied through authorized coordination | ADR-006 |
-| Default implementation | wireguard-go userspace; Linux kernel WireGuard when available | ADR-002 |
-| Addresses | Stable per node per network; configurable IPv4 from 100.64.0.0/10 and IPv6 ULA /48 per network | ADR-009 |
-| Relay addressing | Relay forwards encrypted packets by destination node key | ADR-008 |
+| P1 implementation | wireguard-go userspace only. Kernel WireGuard and automatic detection require a later decision. | ADR-118 |
+| Addresses | Stable per node per network with an admin-selected IPv4 prefix (/16 through /26 in P1) and IPv6 ULA /48 per network | ADR-009, ADR-031, ADR-077 |
+| Relay addressing (planned for P2) | Relay forwards encrypted packets by destination node key | ADR-008 |
 | Routing extensions | Subnet and default routes only after admin approval, subject to ACL | ADR-015 |
 
 Peer-pair tunnels describe cryptographic relationships; the baseline does not decide interface counts or Go object layout.
@@ -56,7 +56,7 @@ The configurable IPv4 prefix is necessary because existing ISP or VPN use of 100
 
 ## Peer configuration and source binding
 
-ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration on both backends, and netlink through `golang.org/x/sys` for links, addresses and routes. Under ADR-120 (PG-35), one host netlink dump is bounded at `256 KiB` and `16,384` headers (`initial value`, set in `internal/agent/wg/netlink_linux.go`, while per-message `parseAttrs` retains `64 KiB`) and fails closed above that ceiling (`AB-05`; boundary test verification is tracked separately under PG-35). nftables remains one `nft -f` transaction. Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
+ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configuration, and netlink through `golang.org/x/sys` for links, addresses and routes. Under ADR-120 (PG-35), one host netlink dump is bounded at `256 KiB` and `16,384` headers (`initial value`, set in `internal/agent/wg/netlink_linux.go`, while per-message `parseAttrs` retains `64 KiB`) and fails closed above that ceiling (`AB-05`). The static set replacement uses one `nft -f` transaction between separate gate closure and reopening transactions (ADR-055). Pin new modules in `go.mod` with licence and vulnerability checks; this document does not establish implementation or dependency-check results.
 
 P1 content is limited to one IPv4 and one IPv6 address per node, at most one numeric UDP endpoint per peer, no routes, at most 49 unique inbound grants and 49 peer upserts or removals per view, and rejection of unknown or repeated fields (`initial values`, ADR-090). P1-08 owns exact text-field byte caps under PG-09/SG-03.
 
@@ -98,7 +98,7 @@ The agent owns one `inet zedhub_filter` table per agent/network namespace, with 
 | `echo_in` | regular chain | none | Explicit inbound Echo Request grant OR exact live-request Echo Reply match; terminal drop. |
 | `echo_out` | regular chain | none | Explicit outbound Echo Request permission plus successful live-state recording; Echo Reply only toward a current inbound-granted peer; terminal drop. |
 
-Priority numbers are exact ordering choices (ADR-055), not latency targets. Pre-defragmentation ordering must be demonstrated on supported kernels for decrypted TUN and kernel-WireGuard reinjection; reject an unsupported host instead of assuming input-hook fragment checks suffice. Other tables may further deny traffic; the agent never adjusts their priorities or rules to make ping succeed.
+Priority numbers are exact ordering choices (ADR-055), not latency targets. P1 must demonstrate pre-defragmentation ordering on supported Linux kernels for decrypted TUN traffic (ADR-118). Reject an unsupported host instead of assuming input-hook fragment checks suffice. Other tables may further deny traffic; the agent never adjusts their priorities or rules to make ping succeed.
 
 | Named set | Key type / exact semantic key | Bound and source |
 |---|---|---|
@@ -113,7 +113,7 @@ Network ID, local node ID, active `policy_revision`, and the address-to-peer-ID/
 
 ### Explicit outbound permission (ADR-055)
 
-`PeerView` gains `7: bool may_initiate_echo`, default false, as an ADR-055 amendment to the ADR-051 field table. True means the recipient node has an explicit current echo initiation grant to that peer; false still allows minimal reciprocal key/address disclosure and replying to inbound-granted requests. Full snapshots and peer upserts carry its complete value; revocation sends an upsert with false or removes the peer. Include the flag in effective-policy consistency checks and protected persisted state. `grant_out*` is built only from true flags. P1-08 must add the field to `proto/` and review schema/version capability checks with `buf breaking`; no schema is implemented by this specification. An older sender, missing field, or unsupported permission representation yields no outbound permission, never an inferred grant.
+`PeerView` defines `7: bool may_initiate_echo` in `proto/zedhub/control/v1/control.proto`, default false, as an ADR-055 amendment to the ADR-051 field table. True means the recipient node has an explicit current echo initiation grant to that peer; false still allows minimal reciprocal key/address disclosure and replying to inbound-granted requests. Full snapshots and peer upserts carry its complete value; revocation sends an upsert with false or removes the peer. Include the flag in effective-policy consistency checks and protected persisted state. `grant_out*` is built only from true flags. P1-08 requires schema compatibility review with `buf breaking`. An older sender, missing field, or unsupported permission representation yields no outbound permission, never an inferred grant.
 
 ### Echo matching, exhaustion and fragments (ADR-055/056)
 
@@ -159,14 +159,14 @@ Use the single versioned P1-08/P1-02 protected-state record, not a parallel cach
 
 For a crash during a **closed** barrier, closure persists in the kernel until explicit verified reopening. A crash during steady open operation is different: the existing filter persists, its timed singleton cannot outlive the authenticated lease/key cutoff, and the service manager should promptly invoke owned-link isolation on abnormal exit. No instantaneous kill-detection guarantee is claimed. Restart always closes before inspection/reconfiguration. A live controller connection failure alone must not trigger crash cleanup or revoke still-valid offline operation (ADR-057).
 
-ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`initial values`). TUN and UDP queues retain documented backend defaults; excess packets drop without fallback. Exact defaults for the pinned backend/host and both-backend MTU/drop evidence must be recorded under PG-14 before completion; no queue size is invented here. SG-13/SG-16 behavior is decided by ADR-055/056/057; supported-kernel, fault-injection, capacity and crash evidence remains unrun. SG-01 revocation-convergence evidence remains open.
+ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`initial values`). TUN and UDP queues retain documented backend defaults; excess packets drop without fallback. PG-14 requires the pinned backend and host defaults and P1 userspace MTU/drop evidence (ADR-118). ADR-055/056/057 define SG-13/SG-16 behavior. Verification requires supported-kernel, fault-injection, capacity and crash evidence. SG-01 revocation-convergence evidence remains open.
 
 ## Transport choice and continuity
 
-The relay is the fallback path from the first packet while candidate probing looks for a direct route.
-Path upgrades and failures change the outer transport, preserving the WireGuard encryption boundary and receiving policy.
-Agents select a home relay using measured latency and receive available relays from the controller's relay map.
-The exact path ranking and timing are PG-13 in [NAT traversal](05-NAT-TRAVERSAL.md).
+P2 plans relay fallback from the first packet while candidate probing looks for a direct route.
+Path upgrades and failures must preserve the WireGuard encryption boundary and receiving policy.
+Agents will select a home relay using measured latency and receive available relays from the controller's relay map.
+ADR-127 sets initial P2 probe and path-selection parameters for PG-13 in [NAT traversal](05-NAT-TRAVERSAL.md).
 
 Established tunnels continue on the last netmap when the controller restarts.
 Key expiry still forces re-authentication; continuity does not mean expired peers may remain authorized indefinitely.
@@ -183,7 +183,7 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 | Required comparison | Evidence purpose |
 |---|---|
 | Direct versus relay with the same permitted flow | Prove transport choice does not change authorization or confidentiality |
-| Userspace versus Linux kernel path | Prove equivalent source binding and receiving filter enforcement |
+| P1 userspace path (ADR-118) | Verify source binding and receiving filter enforcement on wireguard-go TUN |
 | Normal versus spoofed source addresses | Prove AllowedIPs and route approval constrain packet identity |
 | Controller restart during an established flow | Prove coordination interruption does not itself drop a valid tunnel |
 | Invalid key, expired state, or failed secure path | Prove there is no plaintext or unauthenticated escape path |
@@ -192,10 +192,10 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 
 | Gap | Required resolution |
 |---|---|
-| SG-13 | ADR-043/055/056 settle P1 echo matching, live-set bounds/timeout and pre-defragmentation rejection. Capacity, expiry, insertion-failure and both-backend fragment evidence remains unrun; later non-port protocols and IPv6 control traffic remain open. |
+| SG-13 | ADR-043/055/056 settle P1 echo matching, live-set bounds/timeout and pre-defragmentation rejection. P1 requires capacity, expiry, insertion-failure and userspace fragment evidence (ADR-118). Later non-port protocols and IPv6 control traffic remain open. |
 | SG-14 | The P3 test matrix remains open; ADR-029 settles the P1/P2 grant direction and minimal reciprocal peer view. |
 | SG-16 | ADR-051/055/057 settle revision semantics, five-step barrier and fresh-snapshot-only restart. ADR-088/089 settle canonical digest direction and the single versioned protected floor/pending/committed record. P1-08 exact encoding integration (PG-09) and crash-ordering evidence (SG-16) remain required. |
-| PG-14 | ADR-055 fixes `inet zedhub_filter`, chains/hooks/sets, outbound permission and detach-on-failure. ADR-092 settles MTU and backend-default queues; exact defaults and MTU/drop evidence remain required under PG-14; supported-kernel pre-defragmentation ordering and AB-10/AB-11/AB-12 evidence remain unrun. |
+| PG-14 | ADR-055 fixes `inet zedhub_filter`, chains/hooks/sets, outbound permission and detach-on-failure. ADR-092 settles MTU and backend-default queues. Record the exact defaults, MTU/drop evidence, supported-kernel pre-defragmentation ordering and AB-10/AB-11/AB-12 evidence for the P1 userspace backend (ADR-118). |
 
 Remaining gaps and evidence are tracked in the [backlog](../../TASKS/BACKLOG.md); decided behavior above does not establish implementation or lab success.
 The [test strategy](../TESTING/00-TEST-STRATEGY.md) must cover whichever host mechanisms are selected.

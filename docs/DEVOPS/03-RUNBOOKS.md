@@ -25,7 +25,7 @@ service actions are open gap PG-23 in the [backlog](../../TASKS/BACKLOG.md).
 | Symptom | First checks | Boundary to preserve |
 |---|---|---|
 | No control session | Reachability, DNS, TLS validity, clock, controller health | No certificate-validation bypass |
-| Peer unavailable | `zedhub status`, authorization, expiry, `zedhub ping <node-id|overlay-address>` (`<peer>` name planned for Phase 3 DNS) | Never widen ACL or AllowedIPs as a diagnostic shortcut |
+| Peer unavailable | `zedhub status`, authorization, expiry, `zedhub ping <node-id\|overlay-address>` (`<peer>` name planned for Phase 3 DNS) | Never widen ACL or AllowedIPs as a diagnostic shortcut |
 | Relay-only path | `zedhub netcheck` (planned, Phase 2; returns an error in Phase 1), candidate exchange, NAT type evidence | Relay is an intended secure fallback |
 | Relay path failure | Relay health, reachability, map freshness, token validity | Never permit anonymous relay access |
 | DNS failure | Local resolver, split routes, upstream reachability | Do not redirect unrelated DNS through an untrusted resolver |
@@ -106,7 +106,7 @@ Phase 5; ADR-019 remains Proposed), a compromised controller can add a rogue
 member; TLS and WireGuard do not prevent that membership attack.
 
 Under ADR-130 (PG-28), operators run Prometheus and Alertmanager with the
-alert rule examples shipped in Phase 4 (`P4-08`); the controller has no built-in
+alert rule examples planned for Phase 4 (`P4-08`). The controller has no built-in
 notifier, and thresholds are `initial value` set from lab and deployment
 measurements.
 

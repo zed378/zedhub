@@ -2,7 +2,7 @@
 
 A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where reachable and planned NAT traversal and self-hosted relay fallback in Phase 2.
 
-> **Status: Phase 1, Core overlay, in progress.** Phase 0 exit was accepted (ADR-063). Controller, Linux agent and CLI code exists. The R39 coordinator reports overlay lab S1–S4 passing, S6 failing with about nine seconds of lost probes after controller restart, and S5/S8 not run. The real Cloudflare Tunnel stream run is outstanding; origin mTLS (ADR-084) and SG-17 remain open. This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
+> **Status: Phase 1, Core overlay, in progress.** Phase 0 exit was accepted (ADR-063). Controller, Linux agent and CLI code exists. The overlay lab passed S1 through S6 and S8 on `9d8a211`. S7 has in-process coverage only (ADR-115). The operator's Cloudflare Tunnel exit run is pending (ADR-147). This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
 
 ## Intended capabilities
 
@@ -18,7 +18,7 @@ This list describes the target system. Phase 1 implements a limited Linux direct
 
 ## The rendezvous point
 
-In the target system, member devices need no public IP. The controller and at least one relay must be reachable from every device. The reference design (ADR-021) puts the controller behind a Cloudflare Tunnel with no public inbound origin port and the relay with STUN on its own VPS, because STUN must see real UDP source addresses. A controller with its own public address is an alternative specified topology; Zedhub does not require Cloudflare. The real tunnel stream run is still outstanding (ADR-085/119), and the design does not establish ADR-084 origin mTLS compliance or trusted source attribution (SG-17).
+In the target system, member devices need no public IP. The controller and at least one relay must be reachable from every device. The reference design (ADR-021) puts the controller behind a Cloudflare Tunnel with no public inbound origin port and the relay with STUN on its own VPS, because STUN must see real UDP source addresses. A controller with its own public address is an alternative specified topology; Zedhub does not require Cloudflare. The December 7 tunnel checks verified idle streams and netmap delivery only. ADR-147 defers origin mTLS verification (ADR-084) and trusted source attribution (SG-17) to Phase 5.
 
 ```text
        laptop (home NAT)                      server (office, CGNAT)
@@ -51,7 +51,7 @@ The sequence below describes the target system, including future console, intera
 4. The controller assigns stable addresses and streams the **netmap**: the peers this device may reach, their public keys, their endpoint candidates, and the inbound packet filter.
 5. The agent configures WireGuard, starts on the relay path immediately, and upgrades to a direct path when a probe succeeds.
 
-Established tunnels are required to continue with the last netmap only within the offline lease and key-expiry bounds (ADR-045). Controller-restart continuity is not yet accepted: R39 S6 reports interrupted traffic after reconnect. New devices, policy changes, and key rotation require the controller.
+Established tunnels are required to continue with the last netmap only within the offline lease and key-expiry bounds (ADR-045). The S6 controller restart test on `615a4b8` lost one probe, within the ADR-140 budget. New devices, policy changes, and key rotation require the controller.
 
 ## Target components
 
@@ -62,8 +62,8 @@ Roles and platforms below describe the intended system, not shipped platform sup
 | Controller | `zedhub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
 | Relay | `zedhub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
 | Agent | `zedhubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
-| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id|overlay-address>` (`<peer>` name planned for Phase 3 DNS), `netcheck` (planned for Phase 2) through a local socket restricted to administrators |
-| Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap and break-glass administration |
+| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id\|overlay-address>` (`<peer>` name planned for Phase 3 DNS), `netcheck` (planned for Phase 2) through a local socket restricted to administrators and an explicitly configured operator group |
+| Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap, network, pre-auth key, node and grant administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
 The Go services are intended to ship as binaries and container images managed with Docker Compose or systemd. The planned console uses SvelteKit and TypeScript (ADR-018). Packaging and platform support require release evidence (ADR-133); compilation alone does not establish runtime support. Decisions are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md).
@@ -72,7 +72,7 @@ The Go services are intended to ship as binaries and container images managed wi
 
 - Private keys never leave the device that generated them. The controller stores public keys only.
 - The controller and relays never see plaintext user traffic. If no secure path can be built, the connection fails; there is no plaintext fallback.
-- The controller decides membership. Until the optional network lock (Phase 5, ADR-019) exists, a compromised controller can add a rogue device to a network. The threat model in [`docs/SECURITY/`](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) states this limit, and the abuse-case catalog lists 25 cases with the phase that tests each one.
+- The controller decides membership. A compromised controller can add a rogue device to a network. The optional network lock is proposed for Phase 5 (ADR-019). The threat model in [`docs/SECURITY/`](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) states this limit, and the abuse-case catalog lists 26 cases with the phase that tests each one.
 
 ## Not in scope
 
@@ -97,7 +97,7 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | P2 NAT traversal and relay | STUN, hole punching, relay over UDP and TCP/TLS, path upgrade, roaming, `netcheck` |
 | P3 Policy, identity, DNS | Local accounts with TOTP, optional OIDC, admin roles, ACL policy, key expiry, internal DNS, audit API |
 | P4 Console, routing, platforms | Web console, API tokens, subnet routers, exit nodes, Windows and macOS agents, packages |
-| P5 Hardening and release | Backup and restore, network lock, fuzzing, external review, 1.0 (no HA controller for 1.0, ADR-024) |
+| P5 Hardening and release | Backup and restore, proposed network lock, fuzzing, external review, 1.0 (no HA controller for 1.0, ADR-024) |
 
 A phase starts only after the previous one meets its exit criteria ([`docs/PLAN/05-IMPLEMENTATION-ROADMAP.md`](docs/PLAN/05-IMPLEMENTATION-ROADMAP.md)).
 

@@ -6,9 +6,9 @@ This document specifies the separation of coordination availability from establi
 
 ## Availability boundary
 
-Member nodes need no public IP. The controller and at least one relay must still be reachable from every node to provide rendezvous and fallback. ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. The domain remains unchosen; control-path trust and protocol details remain SG-17 and PG-08 in the [backlog](../../TASKS/BACKLOG.md).
+P1 uses direct UDP between reachable endpoints configured by the administrator (ADR-091). Phase 2 plans relay fallback. ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. ADR-147 defers origin mTLS verification and SG-17 to Phase 5.
 
-The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Relays carry WireGuard ciphertext when direct paths do not work.
+The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Planned Phase 2 relays will carry WireGuard ciphertext when direct paths do not work.
 
 Established tunnels keep working on the last netmap when the controller is down only within the offline lease and key-expiry bounds of ADR-045. This availability property does not authorize expired keys or bypass already known policy restrictions. Under ADR-057, a daemon restart always closes the packet gate, clears live request state, and waits for a fresh authenticated full snapshot; a running daemon may retain established tunnels during an outage within the lease bounds. The persisted record supplies a revision floor and diagnostics only and never reopens traffic in P1 (ADR-058).
 
@@ -20,7 +20,7 @@ Established tunnels keep working on the last netmap when the controller is down 
              control session / updates
                        X
 node A <====== existing WireGuard path ======> node B
-           direct OR working relay transport
+           direct or planned Phase 2 relay
 
 Loss of the control path is distinct from loss of the data path.
 ```
@@ -32,7 +32,7 @@ Loss of the control path is distinct from loss of the data path.
 | Controller process restarts | Established tunnels must not drop solely because of restart | Reconnect scheduling and netmap reconciliation: SG-01 |
 | Agent process restarts | Close gate, clear live request state, and require a fresh authenticated full snapshot before reopening; controller outage keeps the gate closed | Revocation-convergence evidence: SG-01 |
 | Controller host or database unavailable | Existing tunnels use the last netmap within the ADR-045 lease and key-expiry bounds; enrollment and fresh coordination cannot be assumed available | Revocation-convergence evidence: SG-01 |
-| Agent loses controller connectivity | Reconnect with backoff; retain separation from data-path state | Backoff values, jitter, and retry budget: SG-01 |
+| Agent loses controller connectivity | Reconnect with full jitter and backoff from `1 s` to a maximum of `60 s` (`initial values`, ADR-046). Keep data-path state separate. | Retry budget: SG-01 |
 | Home relay fails | A working direct path can continue | Alternate-relay selection and recovery bound: PG-11 and SG-01 |
 | Direct path fails | Relay is the Phase 2 fallback path | Detection and switch timing: SG-01 |
 | All usable paths fail | Connection fails closed | Diagnostic mapping and retry behavior: SG-01 |
@@ -51,13 +51,13 @@ In particular, offline peers may not learn a remote administrative removal immed
 
 The controller-issued UTC `not_after` is authoritative for node-key expiry. The agent stops key use at `not_after` minus 5 min (`initial value`); a fast clock may expire a key early but must not extend its use. Within one process lifetime the agent measures the remaining lifetime with monotonic time (ADR-045).
 
-The agent persists a versioned record under root-owned `0700`/`0600` storage with a separate random 32-byte node-local HMAC-SHA-256 key (ADR-058). The record contains the authenticated source snapshot, complete materialized effective view, identity and controller-origin binding, lease/clock data, `history_epoch`, `seq`, and `policy_revision`. ADR-089 supersedes the old v1 layout: raise the version and atomically replace one record holding the nondecreasing revision floor, pending candidate and last committed installation with their digests under one HMAC. Missing or corrupt state never silently resets the floor. ADR-088 specifies versioned domain-separated binary canonical forms, sorted length-prefixed typed fields and SHA-256 with golden vectors. The envelope digest covers every field; the authorization digest covers identity, keys, addresses, grants and expiry, so endpoint-only changes are not authorization conflicts. P1-08 owns the exact byte tables, new record layout and bounds under PG-09; old v1 sizes must not be assumed to bound the amended format. A corrupt, tampered, foreign, or future-version record is rejected; the agent does not repair it, fall back to an older record, or decode it as authority.
+The agent persists a versioned record under root-owned `0700`/`0600` storage with a separate random 32-byte node-local HMAC-SHA-256 key (ADR-058). The v2 record binds the identity and controller origin and stores the boot ID, last observed wall time and nondecreasing revision floor. Pending and committed installation metadata include `history_epoch`, `seq`, `policy_revision` and both digests. The agent atomically replaces this record under one HMAC (ADR-089). It stores no full snapshot or materialized view. Missing or corrupt state never silently resets the floor. ADR-088 specifies versioned domain-separated binary canonical forms, sorted length-prefixed typed fields and SHA-256 with golden vectors. The envelope digest covers every field; the authorization digest covers identity, keys, addresses, grants and expiry, so endpoint-only changes are not authorization conflicts. P1-08 owns the exact byte tables, new record layout and bounds under PG-09; old v1 sizes must not be assumed to bound the amended format. A corrupt, tampered, foreign, or future-version record is rejected; the agent does not repair it, fall back to an older record, or decode it as authority.
 
 Writes use a random exclusive no-follow temporary file in the same protected directory, full write, file `fsync`, atomic rename, and directory `fsync`. Any failure means persistence failed and no prior cache becomes fallback authority. The key is neither the machine key nor the WireGuard key, and is never transmitted or logged. On every daemon restart the agent first closes and verifies the packet gate and clears both live sets, then ignores the record for traffic authorization and obtains a fresh authenticated full snapshot. The record remains available for diagnostics and revision-floor checks only (ADR-057); a controller outage therefore keeps the gate closed after restart.
 
 ## Relay loss and path changes
 
-Agents select a home relay by measured latency. They probe exchanged candidates for direct connectivity and select the best working pair. Relay-to-direct upgrade and network-change recovery are Phase 2 obligations.
+In the Phase 2 plan, agents select a home relay by measured latency. They probe exchanged candidates for direct connectivity and select the best working pair. Relay-to-direct upgrade and network-change recovery are Phase 2 obligations.
 
 | Path condition | Boundary |
 |---|---|
@@ -75,7 +75,7 @@ The [netmap contract](../PROTOCOL/01-NETMAP.md) owns deltas and sequence numbers
 
 Policy visibility, packet filtering, assigned addresses, and approved routes are related state. Application ordering and interruption recovery must be specified so partial updates cannot create broader access. ADR-055/057 define closed-gate installation and recovery; ADR-089 requires protected pending and committed state in the same atomic record. SG-16 crash-ordering evidence remains required.
 
-For P1 and P2, only audited administrator grants between two named nodes permit ICMP/ICMPv6 echo; each initiation direction must be granted explicitly, and membership or tags never create a grant. Application traffic waits for P3 (ADR-029). For an A-to-B grant, both endpoints learn only the other's identity, node public key, and tunnel addresses; B cannot initiate toward A, and unrelated nodes remain invisible (ADR-029). ADR-043 limits P1 to Echo Request initiation and matched replies, with no ICMP error classes; live-request state bounds and timeout, and fragment-handling details, remain open under SG-13.
+For P1 and P2, only audited administrator grants between two named nodes permit ICMP/ICMPv6 echo; each initiation direction must be granted explicitly, and membership or tags never create a grant. Application traffic waits for P3 (ADR-029). For an A-to-B grant, both endpoints learn the other's identity, node public key, tunnel addresses and configured UDP endpoint (ADR-091). B cannot initiate toward A, and unrelated nodes remain invisible (ADR-029). ADR-043 limits P1 to Echo Request initiation and matched replies, with no ICMP error classes. ADR-056 limits live requests to 2,048 per family with a 5 s timeout (`initial values`). Inner fragments are dropped before defragmentation (ADR-055).
 
 The receiving agent always enforces the policy it is required to apply. A network error must not disable packet filtering, widen AllowedIPs, or admit unauthenticated peer data. Policy-view updates use the ADR-029 deny barrier: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed; rollback is a new higher revision, never a replayed old view (ADR-029). ADR-051/055/057 settle revision fields, enforcement hooks and fresh-snapshot restart. ADR-088/089 settle digest direction and the protected floor/pending/committed record; exact P1-08 encoding integration remains PG-09 and crash-ordering evidence remains SG-16. ADR-045 settles offline lifetime and conservative node-key expiry; SG-01 revocation-convergence evidence remains open.
 
@@ -95,7 +95,7 @@ The ADR-045 offline lease and clock margin are `initial value`, not measured out
 
 | Scenario | Required evidence | Phase or abuse case |
 |---|---|---|
-| Controller restart during traffic | Established WireGuard traffic continues using the last netmap | P1 exit criterion |
+| Controller restart during traffic | S6 allows at most one lost probe during reconnect (`initial value`), with zero loss before restart, during the outage and after reconnect (ADR-140) | P1 exit criterion |
 | Agent restart during controller outage | Gate is closed and live request state is empty; no packet passes until a fresh authenticated full snapshot is installed | P1; ADR-057, AB-13 |
 | Many reconnecting agents | Bounded controller resource use under subscription/reconnect pressure | P1; AB-05 |
 | Relay/direct path loss | No downgrade or plaintext fallback | P2; AB-10 |

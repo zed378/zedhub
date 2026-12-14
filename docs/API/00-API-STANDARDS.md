@@ -6,13 +6,13 @@ This document defines the shared conventions for Zedhub's management REST API. I
 
 ## Scope and transport
 
-The management API is served by **zedhub-controller** under **/api/v1**. Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
+The planned management API uses **/api/v1** on **zedhub-controller**. In Phase 1 the controller returns `403` for every request under this path (ADR-035). Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
 
 The REST API is separate from the agent control protocol. Agents use gRPC over TLS 1.3 on port 443 for node authentication and netmap streaming; REST conventions do not redefine that protocol. See [the control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 
 ## Authentication and authorization
 
-Supported administrator and user authentication methods are local accounts and optional OIDC. Local global administrators require TOTP. A browser session uses a same-origin cookie protected against CSRF. API clients may authenticate with a scoped API token. Session and token details are specified in [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md).
+Phase 3 plans local accounts and optional OIDC. Administrators require TOTP (ADR-137, ADR-138). A browser session uses a same-origin cookie protected against CSRF. Scoped API tokens are planned for Phase 4. Session and token details are specified in [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md).
 
 The controller authenticates and authorizes every API request, including requests made by the console. Authorization is scoped to the relevant global or network role and resource. The console must not treat hidden controls, client-side checks, or cached permissions as enforcement.
 

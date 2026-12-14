@@ -113,15 +113,15 @@ The exact assertion evaluation order remains PG-03. ADR-029 selects deny-barrier
 
 Exact treatment of unresolved identities, empty selector sets and identities that later change is PG-03. Tag assignment authority is PG-02; a node must not gain ACL authority merely by claiming a tag in an advertisement.
 
-The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). ADR-029 settles the SG-16 installation and rollback direction; revision fields on the wire (PG-09) and restart recovery details remain open.
+The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). ADR-029 sets the installation and rollback rules. ADR-051 defines `policy_revision` on the wire and ADR-057 defines P1 restart recovery.
 
 ## Directed access and peer visibility
 
 An allow from one node to another must not silently become permission to initiate traffic in the reverse direction. However, WireGuard peer setup and authorized replies require a consistent treatment of reciprocal peer information.
 
-ADR-029 settles SG-14 with a minimal reciprocal view: for an A-to-B permission, both endpoints learn only the other's identity, node public key and tunnel addresses. B gains no reverse-initiation permission; unrelated nodes stay invisible. ADR-043 settles P1 echo reply semantics below; live-request state bounds and timeout, and fragment-handling details, remain open under SG-13. The P3 test matrix remains open in SG-14. Do not distribute the full network peer list.
+For an A-to-B permission, both endpoints learn the other's identity, node public key, tunnel addresses and configured UDP endpoint, if present (ADR-029, ADR-091). Each peer view carries the recipient's `may_initiate_echo` permission, which defaults to false (ADR-055). B gains no reverse-initiation permission and unrelated nodes stay invisible. The P3 test matrix remains open in SG-14. Do not distribute the full network peer list.
 
-In P1, a directional ping grant permits only Echo Request initiation: ICMPv4 type 8 code 0 or ICMPv6 type 128 code 0 (ADR-043). An Echo Reply, ICMPv4 type 0 code 0 or ICMPv6 type 129 code 0, is allowed only when it reverses a live request recorded by the initiating agent and matches the network and policy revision, node identities, tunnel source and destination, address family, identifier and sequence. A reply grants no reverse-initiation permission. No ICMP error classes pass in P1, including path-MTU and unreachable diagnostics (ADR-043). Live-request state bounds and timeout remain SG-13 (SG-03 values apply where relevant); fragments must be dropped, with fragment-handling details still open under SG-13 (ADR-043).
+In P1, a directional ping grant permits only Echo Request initiation: ICMPv4 type 8 code 0 or ICMPv6 type 128 code 0 (ADR-043). An Echo Reply, ICMPv4 type 0 code 0 or ICMPv6 type 129 code 0, is allowed only when it reverses a live request recorded by the initiating agent and matches the network and policy revision, node identities, tunnel source and destination, address family, identifier and sequence. A reply grants no reverse-initiation permission. No ICMP error classes pass in P1, including path-MTU and unreachable diagnostics (ADR-043). Live requests are limited to 2,048 per address family and 4,096 per agent. Entries expire 5 seconds after insertion, with garbage collection every second (initial values, ADR-056). Requests that do not fit are dropped.
 
 ## Receiving-agent enforcement
 
@@ -135,8 +135,8 @@ WireGuard source ownership and the packet filter provide distinct checks. A memb
 | Source outside the peer's allowed address set | Reject; AB-03 |
 | Unauthorized cross-network traffic | Deny |
 | Approved subnet or exit traffic | Apply route approval and ACL together |
-| Return packets and connection tracking | P1 Echo Reply only for a matching live recorded request; state bounds and timeout remain OPEN, SG-13 (ADR-043); general return traffic remains SG-13 |
-| Fragments and non-port protocols | P1 echo only; fragments drop, handling details remain OPEN, SG-13 (ADR-043); no implicit bypass |
+| Return packets and connection tracking | P1 Echo Reply only for a matching live recorded request (ADR-043, ADR-056). General return traffic remains open under SG-13. |
+| Fragments and non-port protocols | P1 permits echo only. Drop inner fragments before defragmentation (ADR-055, ADR-056). |
 | IPv6 control traffic | P1 Echo Request initiation and matched Echo Reply only; no ICMP error classes (ADR-043); other IPv6 control traffic remains OPEN, SG-13, with no blanket allow |
 | Expired, disabled or removed peer | Honor lifecycle restrictions; offline timing is SG-01 |
 
@@ -146,9 +146,9 @@ IPv4 and IPv6 both belong in policy tests. A node key, a relay connection or a c
 
 All administrative policy mutations require controller-side authorization and an audit event in the same database transaction. Authorization to validate or inspect policy is also part of the PG-02 route matrix.
 
-Invalid or unsupported policy must not create a wider effective policy. A disconnected node continues using its last netmap only within the ADR-045 offline lease and key-expiry bounds specified in [Reliability and Failure Modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md). Persisted-cache format and integrity protection, and revocation-convergence evidence, remain open under SG-01.
+Invalid or unsupported policy must not create a wider effective policy. A disconnected node continues using its last netmap only within the ADR-045 offline lease and key-expiry bounds specified in [Reliability and Failure Modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md). One versioned, HMAC-protected record holds the revision floor and pending and committed state (ADR-058, ADR-089). Revocation-convergence evidence remains open under SG-01.
 
-ADR-029 selects a deny barrier for SG-16: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed. Rollback is a new higher revision, never a replayed old view. Revision fields on the wire (PG-09) and restart recovery details remain open in SG-16. Do not assume that the controller publishing a change proves every receiving agent is already enforcing it.
+ADR-029 selects a deny barrier for SG-16: validate the complete view, close the overlay packet gate, clear flows no longer allowed, install filter/peer/route state, verify installation, then reopen the gate. Failed installation keeps the gate closed. Rollback is a new higher revision, never a replayed old view. After a P1 daemon restart, the gate stays closed until the agent installs a fresh authenticated full snapshot (ADR-057). Do not assume that the controller publishing a change proves every receiving agent is already enforcing it.
 
 ## Required test assertions
 
@@ -170,6 +170,6 @@ The approved grammar must include allow and deny assertions and tests for invali
 
 Phase 3 owns the complete policy parser, validator, assertions, compiler, visibility minimization and packet filter, writing compile and assertion tests first alongside parser fuzzing (ADR-131, Hard rule 9). Default deny and narrow AllowedIPs are earlier hard rules, not permissions to leave Phase 1 or Phase 2 unrestricted.
 
-ADR-029 settles the PG-04 direction: until the P3 compiler exists, P1 and P2 permit only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. ADR-043 settles the P1 classes: Echo Request initiation, matched Echo Reply, and no ICMP error classes. Live-request state bounds and timeout, and fragment-handling details, remain open under SG-13; bounds and the enforcement hook (PG-14) remain tracked under PG-04 before exposing early overlay connectivity.
+ADR-029 settles the PG-04 direction: until the P3 compiler exists, P1 and P2 permit only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. ADR-043 settles the P1 classes: Echo Request initiation, matched Echo Reply, and no ICMP error classes. ADR-055 and ADR-056 define the P1 nftables hooks, fragment checks and live-request limits.
 
-PG-02, PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). ADR-029 and ADR-043 settle only the directions identified above; their remaining details stay open. No unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.
+PG-02, PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). No unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.

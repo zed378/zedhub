@@ -2,7 +2,7 @@
 
 **Status:** Specified — grants accepted by the product owner on 2026-12-02 (ADR-026).
 
-This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the permission contract that still needs approval. It applies equally to REST callers, the embedded console and controller administration commands. It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
+This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the accepted permission contract (ADR-026). Phase 3 introduces RBAC. Phase 1 controller administration uses host privileges (ADR-075). It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
 ## Accepted requirements
 
@@ -13,7 +13,7 @@ This document specifies the boundary between management authentication and manag
 5. Network boundaries apply to resource lookup, mutation and returned collections.
 6. Authentication alone grants no administrative operation.
 7. Until P3 authorization exists, bootstrap and interim controller administration
-   are permitted only to the local host OS root/Administrator. Bootstrap is
+   require effective UID 0 on the Linux controller host (ADR-075). Bootstrap is
    one-time, remote management is denied, and each state change commits with
    its audit event in one transaction (ADR-035).
 
@@ -71,19 +71,15 @@ Members are kept out of policy, routes, and other people's nodes because those r
 - **No escalation through grants.** A network-admin cannot grant network-admin or owner. Nobody can grant a role they do not hold at that scope.
 - **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too (SG-15).
 - **Last owner.** The last owner binding cannot be removed or disabled. Owner transfer adds the new owner before removing the old one.
-- **Bootstrap (ADR-035).** The first owner is created on the controller host
-  with `zerohub-controller admin bootstrap`, which works only once while no owner
-  exists. Before P3 authorization exists, only the local host OS
-  root/Administrator may invoke it. Remote management is denied until an
-  independently authorized path exists. The exact command authorization check,
-  local-only exposure mechanism, and failure behavior remain PG-01.
+- **Bootstrap (ADR-071, ADR-075).** `zedhub-controller admin bootstrap` records
+  the one-time bootstrap in the `installation` table. The Phase 3 account flow
+  creates the first owner.
 - **Interim administration and break-glass (ADR-035).** Until P3
   authorization exists, `zedhub-controller admin` commands on the controller
-  host are available only to the local host OS root/Administrator and act as
-  owner. Every state-changing command commits its state change and audit event
-  in one transaction, recording the host command as actor. Remote management
-  requests are denied. The exact local exposure and failure contract remain
-  PG-01.
+  host require effective UID 0 and access the database directly (ADR-070, ADR-075).
+  Every state-changing command commits its state change and audit event
+  in one transaction, recording the host command and subcommand as the actor.
+  Remote management requests are denied.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
 These rules closed PG-02. Under ADR-137 (`SG-07`), administrators require TOTP with no bypass, recovery uses one-time codes stored by the administrator, and logout and token revocation take effect at once in Phase 3/4. Visibility of sensitive account fields and detailed P3 session schemas stay specified in Phase 3 (`SG-07`).
@@ -109,7 +105,7 @@ For each request, the controller must use the resource's real network when check
 
 Authorization must cover list filters, direct object lookups and mutations. A successful lookup in one route group must not authorize a nested resource from another network. Responses must not disclose resources outside the caller's approved scope.
 
-The exact treatment of unauthorized versus nonexistent resources follows [API Standards](../API/00-API-STANDARDS.md) after PG-02 is settled. Error detail must not undermine cross-network isolation.
+Errors follow [API Standards](../API/00-API-STANDARDS.md). Error detail must not undermine cross-network isolation.
 
 ## Separation from ACL and routing
 
@@ -128,16 +124,15 @@ Route advertisements remain ineffective until admin approval under ADR-015. Narr
 
 ## Sessions, API tokens and local commands
 
-Cookie sessions and API tokens are supported management authentication modes. API tokens arrive in Phase 4; exact scope syntax, issuance limits, expiry and revocation remain SG-15.
+Cookie sessions are planned for Phase 3 and API tokens for Phase 4. Exact token scope syntax, issuance limits, expiry and revocation details remain SG-15.
 
-A token must not become an alternative route around approved permission checks. The relationship between token scope, issuing principal and later role changes must be decided in SG-15 before token operations are available.
+A token must not become an alternative route around approved permission checks. Its scope is limited by the creator's permissions at issuance and on every request (ADR-026).
 
 The controller-host admin CLI provides the ADR-035 bootstrap and interim
-break-glass administration boundary: local host OS root/Administrator only,
+break-glass administration boundary: effective UID 0 on Linux (ADR-075),
 one-time bootstrap, and remote management denied until P3 authorization exists.
 Every state-changing command writes its audit event in the same transaction and
-records the host command as actor. Exact command authorization checks,
-local-only exposure, and failure behavior remain PG-01. The agent CLI talks to
+records the host command as actor. The agent CLI talks to
 a restricted local socket and is not the controller's administrative CLI.
 
 ## Audit requirements

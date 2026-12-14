@@ -13,8 +13,8 @@ The [non-functional requirements](../PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md) own
 | Workload | Networks, nodes per network, policy density, concurrent relayed sessions | [Q-02](../../TASKS/BACKLOG.md) |
 | Relay deployment | Hosts, regions, metered bandwidth and limits | [Q-03](../../TASKS/BACKLOG.md) |
 | Platform scope | First-release agent platforms and exact build matrix | [Q-09](../../TASKS/BACKLOG.md) |
-| Availability scope | Whether HA is required | [Q-11](../../TASKS/BACKLOG.md) |
-| Storage | SQLite default versus PostgreSQL-only decision | [Q-04](../../TASKS/BACKLOG.md) |
+| Availability scope | Single controller for 1.0 (ADR-024) | [Q-11](../../TASKS/BACKLOG.md) |
+| Storage | SQLite WAL for 1.0 (ADR-004, ADR-024) | [Q-04](../../TASKS/BACKLOG.md) |
 
 Do not set a release performance gate using an invented workload. Record unanswered inputs as unresolved and seek the owner decision before freezing acceptance values.
 
@@ -62,7 +62,7 @@ Run durations, repetition counts, and workload values must be selected and label
 | Policy change fan-out | Commit, receipt, application, stale-agent behavior, peer visibility | P3 |
 | Cross-platform traffic | Per-platform memory, packet behavior, and path timings | P4 |
 | Capacity and reconnect storm | Resource saturation, rejection behavior, netmap distribution, bounded queues | P5 |
-| Storage and optional HA | Repository parity, recovery, failover behavior if Q-11 requires HA | P5 |
+| Storage and recovery | SQLite restore drill results against the RPO and RTO targets (ADR-122, ADR-123) | P5 acceptance |
 
 The [NAT lab](../TESTING/01-NAT-LAB.md) supplies controlled topologies. Direct paths are expected for the specified lab combinations except symmetric-to-symmetric; capture path evidence and report deviations rather than weakening the exit criterion. Internet NAT behavior outside the lab is not proven by a lab result.
 

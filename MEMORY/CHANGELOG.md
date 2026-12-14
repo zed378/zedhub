@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-15: Rounds 60 to 65, controller fixes and document consolidation
+
+- Round 64 fixed two controller bugs found by the lab: an admin command could stop a running controller, and a clean stop could be reported as a failure.
+- ADR-150: an early client close returns `Canceled`. ADR-151: `zedhub down` waits 25 s by default. ADR-149: Go 1.27.5.
+- Rounds 60 to 63 added compatibility, failure-injection, regression and in-process integration tests. Round 64 made lab and build scripts fail when they cannot read their evidence. Round 65 reconciled the documents.
+- On `9d8a211`, overlay run `202612141845291549411` passed S1 to S6, S8, the abandonment lifecycle and the P1-15 scenario, and the Linux race suite passed (54 packages). Phase 1 exit is not established.
+
+Evidence: records of [round 60](records/2026-12-14-P1-13-round60-compatibility-versioning.md), [61](records/2026-12-14-P1-13-round61-failure-injection.md), [62](records/2026-12-14-P1-13-round62-regression-review.md), [63](records/2026-12-14-P1-13-round63-in-process-integration.md), [64](records/2026-12-14-P1-13-round64-lab-script-hygiene.md) and [65](records/2026-12-15-P1-13-round65-document-consolidation.md).
+
 ## 2026-12-08: Rounds 58 and 59, P1-15 lab scenario and `up` after restart
 
 - Added an overlay lab scenario for `zedhub up --controller` without a configured `controllerURL` (`93cfb90`). It exposed `up` exiting 1 right after a daemon restart although the overlay had come up; fixed in `615a4b8`.

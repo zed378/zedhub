@@ -63,7 +63,10 @@ S6 (`s6.sh` for controller restart, `offline-lease`, `history_epoch`
 `(base << 32) + n`, and continuous ping), S8 `down`/teardown checks, and
 cleanup/interruption checks are implemented against the process contract.
 
-The paragraph above describes harness coverage, not a passing full suite run.
+The paragraph above describes harness coverage. The latest full run passed S1 to
+S6, S8, the abandonment lifecycle and P1-15 on `9d8a211`; see the
+[round 64 record](../../../MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md).
+The results below are older.
 The round 39 coordinator brief reports the following VM results. These are
 reported prior runs, not a new execution by the README reviewer. Earlier
 S4(c)/S4(e2) cancellation failures came from the harness reading transient

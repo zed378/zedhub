@@ -10,6 +10,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > Local Linux gates supplied by the coordinator: `make build-all` and root `make test-abuse` passed on `ea60464` (mapped AB-nn tests only; unimplemented cases remain incomplete). Unprivileged `infra` `make test-abuse` fails by design: root-only AB-20 socket tests skip and the gate rejects skips. `make check` passed on `4ed4b45`; Linux `go test -race ./...` on `4ed4b45`: passed (53 packages ok, exit 0). Earlier Linux `go test -race ./...` passed on `c40ad94` (53 packages ok). On 2026-12-07, with the keepalive build, the five-minute idle window through the real tunnel passed twice and netmap update delivery was verified twice ([record addenda](../MEMORY/records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The operator exit run required by ADR-147 (ADR-119, P1-14) still awaits the owner's hostname and route confirmation; ADR-084 origin mTLS and SG-17 are deferred to Phase 5, and PG-33 hidden TTY prompt to Phase 4 (ADR-147). PG-41 (BUSY exit code) remains open. Round 58–59: overlay run `202612081632501643145` on `615a4b8` passed every scenario above plus `p115_omitted_controller_url` (S6 again 1 lost, max 1 consecutive); Linux race on `615a4b8` passed (53 packages ok). This evidence does not establish Phase 1 exit or authorize Phase 2; the owner accepts exit.
 
+> State on 2026-12-15 (through round 65): Owner decisions run to ADR-151 (ADR-150 and ADR-151 accepted 2026-12-14). On `9d8a211`, shared-VM overlay run `202612141845291549411` passed S1 to S6, S8, `abandon_pending_lifecycle` and the P1-15 scenario, and `make check`, Linux `go test -race ./...` (54 packages) and the root tests passed. Host routes, links and nftables ruleset were unchanged. Round 64 fixed two controller bugs found by the lab ([record](../MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md)). Still open: `abandon_pending_status` (ADR-143), S7 live evidence (ADR-115), the operator exit run (ADR-147), and the owner decisions PG-41, PG-42 and PG-43. Phase 1 exit is not established.
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
@@ -43,7 +45,7 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 (P1-01b spec waits on PG-22) | REVIEW |
+| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, PG-42, SG-05 (P1-01b spec waits on PG-22) | REVIEW |
 | P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | REVIEW |
 | P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | REVIEW |
 | P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 | REVIEW |
@@ -57,7 +59,7 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-39 (`abandon_pending_status` pending), PG-41 (BUSY exit code); PG-33 deferred to P4 (ADR-147); `up` after a daemon restart fixed and lab-verified on `615a4b8` | WIP |
 | P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | `abandon_pending_status`, S7 in-process evidence, operator exit tunnel run; open items of P1-01 to P1-12 | WIP |
 | P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | PG-40 resolved (ADR-113); omitted-`controllerURL` lab scenario (`p115.sh`) passed on `615a4b8` | WIP |
-| P1-16 | Netmap stream keepalive | M | P1-06, P1-07, P1-08 | Implemented (ADR-139, AB-26); five-minute idle run through the real tunnel passed twice and update delivery was verified twice (2026-12-07 record, transport evidence only); counters in process, export waits for PG-27; Linux race, abuse and lab runs on the counters change; operator ADR-119 tunnel run outstanding (P1-14, ADR-147) | REVIEW |
+| P1-16 | Netmap stream keepalive | M | P1-06, P1-07, P1-08 | Implemented (ADR-139, AB-26); five-minute idle run through the real tunnel passed twice and update delivery was verified twice (2026-12-07 record, transport evidence only); counters in process, export waits for PG-27; Linux race, root abuse and lab runs with the counters passed on `9d8a211`; operator ADR-119 tunnel run outstanding (P1-14, ADR-147) | REVIEW |
 | P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence, P1-15 lab evidence, operator ADR-085 / ADR-119 tunnel stream run (hostname/route confirmation pending); origin mTLS/SG-17 deferred to P5 (ADR-147); owner acceptance | TODO |
 
 ## P2 — NAT traversal and relay

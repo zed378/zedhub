@@ -10,13 +10,13 @@ This document defines the engineering rules for Zedhub's Go controller, relay, a
 |---|---|
 | Language | Use Go for `zedhub-controller`, `zedhub-relay`, `zedhubd`, and `zedhub`. |
 | Module | Use one Go module; pin the toolchain version in `go.mod`. |
-| Version selection | Record the selected version during foundation work; this baseline supplies no version. |
+| Version selection | Use Go 1.27.5 as pinned in `go.mod` (ADR-149). |
 | Formatting | Format Go source with `gofmt`; formatting differences fail review. |
-| Static checks | Run lint, `go vet`, staticcheck, gosec, and govulncheck through the planned check workflow. |
+| Static checks | Run lint, `go vet`, staticcheck, gosec, and govulncheck through `make check`. |
 | Dependencies | Pin dependencies, retain checksums, review licenses, and include them in the SBOM. |
 | Protocol generation | Keep protobuf sources and generated output consistent; lint contracts and run `buf breaking`. |
 
-Tool installation and exact invocations belong to the planned [local workflow](04-LOCAL-DEVELOPMENT.md) and [release pipeline](../DEVOPS/01-CI-CD-AND-RELEASE.md). Do not imply that these commands exist before Phase 0 supplies them.
+Tool installation and exact invocations belong to the [local workflow](04-LOCAL-DEVELOPMENT.md) and [release pipeline](../DEVOPS/01-CI-CD-AND-RELEASE.md).
 
 ## Package design
 

@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified: baseline dated 2026-12-02; updated 2026-12-14 through round 59. Phase 1 exit is not established.
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 65 on 2026-12-15. Phase 1 exit is not established.
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -8,8 +8,18 @@ This index provides one entry per completed change record so a reader can find w
 
 | Date | Task | Record | Outcome |
 |---|---|---|---|
+| 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. Owner acceptance remains outstanding. |
+| 2026-12-15 | P1-13 | [Round 65 document consolidation](records/2026-12-15-P1-13-round65-document-consolidation.md) | Documents reconciled with code and accepted ADRs. |
+| 2026-12-14 | P1-13 | [Round 64 lab and build scripts](records/2026-12-14-P1-13-round64-lab-script-hygiene.md) | Controller and script fixes, ADR-150 and ADR-151. Overlay rerun passed S1 to S6, S8, abandonment lifecycle and P1-15. |
+| 2026-12-14 | P1-13 | [Round 63 in-process integration](records/2026-12-14-P1-13-round63-in-process-integration.md) | Race checks passed after a test fix. |
+| 2026-12-14 | P1-13 | [Round 62 regression review](records/2026-12-14-P1-13-round62-regression-review.md) | Reviewed rounds 42 to 61. Windows and lab VM checks passed. |
+| 2026-12-14 | P1-13 | [Round 61 failure injection](records/2026-12-14-P1-13-round61-failure-injection.md) | Windows and lab VM checks passed on the final code commit. |
+| 2026-12-14 | P1-13 | [Round 60 compatibility and versioning](records/2026-12-14-P1-13-round60-compatibility-versioning.md) | Windows and lab VM checks passed on the final commit. |
+| 2026-12-14 | P1-13 | [Go 1.27.5 upgrade](records/2026-12-14-P1-13-go-1.27.5-upgrade.md) | ADR-149 updates Go and `golang.org/x/net`. |
 | 2026-12-14 | P1-16 | [Netmap keepalive counters](records/2026-12-14-P1-16-keepalive-counters.md) | Sent and skipped keepalives counted in process; tests pass on Windows; Linux race, abuse and lab runs not recorded; export waits for PG-27 |
 | 2026-12-08 | P1-01 to P1-16 (R41–59) | [ADR-141 to ADR-148 and lab evidence](records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) | Landed work and revision-specific local evidence; S5/S6/S8 pass on `ea60464` under ADR-140; check passes on `4ed4b45`, Linux race on `4ed4b45` and `615a4b8`; P1-15 lab scenario passes on `615a4b8`; tunnel/operator run outstanding; no Phase 1 exit |
+| 2026-12-07 | P1-13 | [Abuse-case coverage map](records/P1-ab-coverage.md) | Source review only. |
+| 2026-12-07 | P1 | [Rounds 36 to 40](records/2026-12-07-P1-rounds36-40-hardening-and-audits.md) | Tunnel idle and update checks provide transport evidence only (ADR-147). |
 | 2026-12-07 | P1-05 to P1-14 | [Rounds 34 and 35](records/2026-12-07-P1-rounds34-35-version-refusal-abandon-lab.md) | ADR-106 close-only wired, `--abandon-pending` through daemon, S1 to S4(e1) pass, S4(e2) fails; S5, S6, S8 not run |
 | 2026-12-07 | P1-08 to P1-15 | [Rounds 30 to 33](records/2026-12-07-P1-rounds30-33-epoch-controller-abandon.md) | Durable `history_epoch`, `--controller`, `--abandon-pending`, ping selector, containment, lab VM gates; tunnel not run |
 | 2026-12-06 | P1-08 to P1-15 | [First overlay lab run (round 29)](records/2026-12-06-P1-round29-overlay-s1-s3.md) | Real `zedhubd` and controller pass S1 to S3 on lab VM; S4 to S8 not passing; ADR-113 and P1-15 recorded |
@@ -31,6 +41,7 @@ This index provides one entry per completed change record so a reader can find w
 | 2026-12-02 | P0 evidence | [P0 evidence at d74a0be](records/2026-12-02-P0-evidence-d74a0be.md) | Go 1.27.4 recorded local checks, lab interruption evidence and d2e7027 SBOM addendum; no CI result |
 | 2026-12-02 | P0 exit evidence | [P0 exit evidence at 8b35bb5](records/2026-12-02-P0-exit-evidence-8b35bb5.md) | Recorded clean-source local and shared-VM checks, including build and earlier NAT-lab evidence; no CI result |
 | 2026-12-02 | P0-02 to P0-07 | [Lab-host evidence](records/2026-12-02-P0-02-to-P0-07-lab-host-evidence.md) | Shared-VM calibration, harness and rename evidence; review-era profile limitations remain recorded |
+| 2026-12-02 | P0-09 | [Release signing and reproducibility](records/2026-12-02-P0-09-release-signing.md) | Signing skeleton only. |
 | 2026-12-02 | P0-05 | [Cross-platform build matrix](records/2026-12-02-P0-05-build-matrix.md) | ADR-033 applied (`amd64`/`arm64` defaults for Windows/macOS); 28-target PowerShell loop and Linux VM `make build-all` (`zed-research`, `d8a886a`) exited 0; compilation evidence only |
 | 2026-12-02 | DOC (owner answers) | [Owner answers to Q-01 to Q-13](records/2026-12-02-DOC-owner-answers.md) | Answers recorded; ADR-004/018 Accepted; ADR-021 to ADR-026 added; P5-01/02 dropped; SG-17 opened; no code |
 | 2026-12-02 | P0-04 | [Protobuf generation and compatibility checks](records/2026-12-02-P0-04-protobuf-checks.md) | 22-section spec, `buf.yaml`, `buf.gen.yaml`, `control.proto` placeholder, and `proto-check` scripts created; `buf` execution pending `.tools/bin` install |
@@ -41,12 +52,29 @@ This index provides one entry per completed change record so a reader can find w
 
 ## Feature specifications (post-baseline)
 
-New task specifications added after the 2026-12-02 baseline (a specification defines target design only and does not claim implementation or verification):
+Specifications describe the target design. REVIEW and WIP refer to the [task board](../TASKS/PROGRESS.md). The two analyses support their respective cards.
 
 | Date | Task | Specification | Status |
 |---|---|---|---|
+|  | P1-01 | [Repository and atomic audit](specs/P1-01-repository-and-audit.md) | REVIEW |
 | 2026-12-07 | P1-01b | [Controller backup and restore](specs/P1-01b-backup-restore.md) | Specified, needs owner decision on section 22 contracts (PG-22, SG-05, PG-12); no implementation or restore drill |
-| 2026-12-06 | P1-15 | [zedhub up --controller <domain>](specs/P1-15-controller-flag.md) | Specified (reconciled for rounds 30 to 33); unit and abuse tests exist, omitted-`controllerURL` lab run pending |
+|  | P1-02 | [Node keys](specs/P1-02-node-keys.md) | REVIEW |
+|  | P1-03 | [Bootstrap administration](specs/P1-03-bootstrap-admin.md) | REVIEW |
+|  | P1-04 | [IP allocation](specs/P1-04-ip-allocation.md) | REVIEW |
+|  | P1-05 | [Enrollment](specs/P1-05-enrollment.md) | REVIEW |
+|  | P1-06 | [Control transport](specs/P1-06-control-transport.md) | REVIEW |
+|  | P1-07 | [Machine-key challenge](specs/P1-07-machine-key-challenge.md) | REVIEW |
+|  | P1-08 | [Netmap delivery](specs/P1-08-netmap-delivery.md) | WIP |
+|  | P1-09 | [Peer admission](specs/P1-09-peer-admission.md) | WIP |
+|  | P1-10 | [Linux agent](specs/P1-10-linux-agent.md) | WIP |
+|  | P1-11 | [Local socket](specs/P1-11-local-socket.md) | WIP |
+|  | P1-12 | [CLI](specs/P1-12-cli.md) | WIP |
+|  | P1-13 | [Integration and abuse suite](specs/P1-13-integration-and-abuse-suite.md) | WIP |
+|  | P1-13 | [S6 gate window](specs/P1-13-s6-gate-window-analysis.md) | Analysis |
+| 2026-12-06 | P1-15 | [`zedhub up --controller <domain>`](specs/P1-15-controller-flag.md) | WIP. The omitted-`controllerURL` lab scenario passed on `615a4b8`. |
+|  | P1-16 | [Netmap keepalive](specs/P1-16-netmap-keepalive.md) | REVIEW |
+|  | P1-16 | [Keepalive timing](specs/P1-16-keepalive-analysis.md) | Analysis for ADR-139 |
+|  | P1-xx | [Phase 1 metrics](specs/P1-xx-metrics.md) | Export details await PG-27. |
 
 ## Maintenance
 

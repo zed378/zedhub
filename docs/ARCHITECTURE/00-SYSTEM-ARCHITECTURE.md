@@ -13,8 +13,8 @@ The controller, relays, and agents are self-hosted, without a third-party SaaS d
 
 Member nodes need no public IP, but a rendezvous point must be reachable by all nodes.
 The controller and at least one relay must be reachable from every member.
-The reference deployment is a small VPS with a public address; an existing port-forward or reverse tunnel is an alternative.
-The actual host, domain, and certificate source remain Q-01 in the [backlog](../../TASKS/BACKLOG.md).
+The reference deployment puts the controller behind Cloudflare Tunnel and the planned relay on its own public VPS (ADR-021). A controller with a public address is also supported.
+Cloudflare is a trusted edge that can read and alter control traffic and console content (ADR-034).
 
 ## System view
 
@@ -61,15 +61,14 @@ The relay transport wraps WireGuard ciphertext; terminating relay TLS does not e
 
 One controller deployment owns installation state (ADR-003).
 Networks are the tenancy unit, and baseline nodes join exactly one network (ADR-010).
-An HA controller is a Phase 5 option subject to Q-11; it does not establish a second independent coordination authority.
-SQLite default and PostgreSQL for HA remain Proposed under ADR-004 and Q-04.
+SQLite is the default (ADR-004). Version 1.0 targets a single controller with backup and restore. ADR-024 drops HA and its PostgreSQL backend from 1.0.
 
 ## Connection sequence
 
 | Step | Required behavior | Detailed contract |
 |---|---|---|
 | Enrollment | Agent generates private keys locally and submits public identity with enrollment evidence | [Lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
-| Control authentication | Agent verifies controller TLS and signs a server nonce using its machine key | [Control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
+| Control authentication | Agent verifies controller TLS and signs the challenge transcript bound to the controller's attempt ID (ADR-034, ADR-054) | [Control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
 | Coordination | Controller sends authorized peers, addresses, filter, candidates, and relay map | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | Initial transport | Relay provides the fallback path from the first packet while traversal runs | [Relay](06-RELAY.md) |
 | Direct discovery | STUN, candidate exchange, encrypted authenticated probes, and hole punching find a working pair | [Traversal](05-NAT-TRAVERSAL.md) |
@@ -101,7 +100,7 @@ ADR-019 proposes additional offline admin signatures as a Phase 5 option, not a 
 | P2 | Relay, traversal, roaming, port mapping, path selection, netcheck |
 | P3 | Identity, management RBAC, ACL compilation and enforcement, expiry, approval, DNS |
 | P4 | Console, API tokens, routing, Windows/macOS, packaging, observability |
-| P5 | Conditional HA, backup/restore, optional network lock, review, release evidence |
+| P5 | Backup/restore, optional network lock, review, release evidence |
 
 Phase N+1 starts only after phase N meets its exit criteria.
 Intermediate phase evidence must not be presented as evidence of complete baseline policy or platform coverage.
@@ -111,7 +110,7 @@ See the [roadmap](../PLAN/05-IMPLEMENTATION-ROADMAP.md) and [acceptance criteria
 
 L2 bridging, broadcast/multicast emulation, mobile apps, hosted SaaS, and Kubernetes operators are out of scope.
 Zedhub is wire-incompatible with other VPN products; prior art does not authorize copying their code.
-Deployment scale, relay placement, and initial platform priority remain Q-02, Q-03, and Q-09.
+Q-02 sets initial deployment targets. Q-03 selects one relay VPS (ADR-021). Q-09 requires Linux, Windows and macOS agents for 1.0 (ADR-033).
 Performance claims must use labelled targets from the [measurement method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
 Open gaps for the architecture documents (PG-07, PG-13, PG-14, SG-01, SG-06, SG-14) are listed in the [backlog](../../TASKS/BACKLOG.md).

@@ -17,8 +17,8 @@ This document assigns responsibilities and trust boundaries to Zedhub components
 
 Linux agent architectures are amd64, arm64, and armv7.
 Windows 10/11 uses Wintun; macOS uses utun (ADR-016).
-Q-09 determines which agent platforms are needed for the first release, without changing the target platform catalog.
-The console stack remains Proposed under ADR-018 and Q-07.
+Q-09 requires all three agent platforms for 1.0 (ADR-033). Windows and macOS are planned for Phase 4.
+ADR-018 and Q-07 select the console stack for Phase 4.
 
 ## Responsibility limits
 
@@ -32,14 +32,14 @@ The console stack remains Proposed under ADR-018 and Q-07.
 | Database | Serve as a data-plane transport | Stores coordination and administration state only |
 
 All executable components are Go in one module with a pinned toolchain (ADR-001).
-The browser console proposal uses TypeScript strict and a static SvelteKit build embedded with `go:embed`.
+The planned browser console uses TypeScript strict and a static SvelteKit build embedded with `go:embed`.
 The [repository structure](../ENGINEERING/01-REPOSITORY-STRUCTURE.md) defines planned source ownership; these source directories are not evidence of implementation.
 
 ## Interface catalog
 
 | Boundary | Interface | Authentication / authorization |
 |---|---|---|
-| Agent to controller | Outbound gRPC over TLS 1.3, TCP 443 | Server TLS verification; machine-key signature over server nonce; membership-scoped control access |
+| Agent to controller | Outbound gRPC over TLS 1.3, TCP 443 | Server TLS verification, machine-key signature over the attempt-bound challenge transcript (ADR-034, ADR-054), membership-scoped control access |
 | Agent to peer | WireGuard UDP plus disco coordination | Node-key WireGuard identity; disco-key authenticated encryption; receiving ACL |
 | Agent to relay | TLS/TCP 443 or UDP | Controller-signed relay token; no anonymous relay access |
 | Agent to STUN | Binding requests to relay STUN service | STUN endpoint discovery does not confer peer identity or membership |
@@ -51,7 +51,7 @@ The [repository structure](../ENGINEERING/01-REPOSITORY-STRUCTURE.md) defines pl
 
 Transport framing, nonce binding, and replay rules belong in the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 Relay framing and token details belong in the [relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md).
-The exact local socket transport, installation permissions, and operator-group mapping are SG-06 in the [agent document](03-AGENT.md).
+On Linux, `/run/zedhub/agent.sock` is `root:root` mode `0600` by default or `root:<operator-group>` mode `0660` with an explicitly configured group (ADR-044). See the [agent document](03-AGENT.md).
 
 ## Secret placement
 
@@ -62,7 +62,7 @@ The exact local socket transport, installation permissions, and operator-group m
 | Relay-token signing key | Controller deployment | Signs admission evidence; never distributed with relay verification material |
 | Password hashes, API token hashes, account/TOTP state | Controller identity and storage boundary | Protected according to identity and key-management contracts |
 | Admin session/API token/pre-auth key values | Issuing/authenticating surfaces and authorized holder | Never logged or committed; exact issuance contracts are specified separately |
-| Release signing key | Release custody boundary | Custody is Q-13; never shipped in runtime binaries |
+| Release signer identity | Dedicated GitHub release account | Planned keyless signing with Sigstore cosign and offline bundle verification (ADR-023, ADR-028, ADR-064) |
 
 See [key management](../SECURITY/03-KEY-MANAGEMENT.md) for storage, rotation, and recovery requirements.
 The prohibition on node private-key transfer does not imply that the controller has no infrastructure secrets.
@@ -76,8 +76,8 @@ The relay's ability to forward a packet is not permission for the destination ag
 The destination checks peer identity, source address binding, and inbound packet policy.
 
 The controller supplies only peers a node is authorized to talk to.
-Directional policies and the reciprocal peer configuration needed for WireGuard require a precise compilation contract: SG-14 in the [data-plane document](04-DATA-PLANE-WIREGUARD.md).
-No component may resolve that ambiguity by sending the full network membership list.
+For a one-way P1 echo grant, both endpoints receive a minimal reciprocal peer view. Only the granted direction may initiate (ADR-029, [data-plane document](04-DATA-PLANE-WIREGUARD.md)).
+Unrelated nodes stay invisible.
 
 ## Boundary verification
 

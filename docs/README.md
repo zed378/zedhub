@@ -4,7 +4,7 @@
 
 This index maps the Zedhub baseline specification by subject. `docs/` describes what must be true; [`../TASKS/README.md`](../TASKS/README.md) describes the order and completion of work; [`../MEMORY/README.md`](../MEMORY/README.md) records what was decided and done.
 
-Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phase 1 is in progress. NAT traversal and relay (P2), DNS and account login (P3), console (P4), and the updater and network lock (P5) remain planned. Backup/restore implementation and recovery-drill evidence must be checked separately; no recovery guarantee follows from the runbook. The real Cloudflare Tunnel stream run is outstanding, and origin mTLS compliance (ADR-084) and SG-17 remain open under ADR-119/121. Performance figures labelled `target` or `initial value` are not measurements.
+Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phase 1 is in progress. NAT traversal and relay (P2), DNS and account login (P3), console (P4), and the updater (P5) remain planned. Network lock is proposed for P5 (ADR-019). Backup/restore implementation and recovery-drill evidence must be checked separately; no recovery guarantee follows from the runbook. The December 7 Cloudflare Tunnel checks cover transport only. The operator's exit run is pending. ADR-147 defers origin mTLS verification (ADR-084) and SG-17 to Phase 5. Performance figures labelled `target` or `initial value` are not measurements.
 
 ## Project entry points
 
@@ -50,8 +50,8 @@ Present-tense descriptions in design documents specify required behavior; they d
 
 | Document | Purpose |
 |---|---|
-| [`DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md`](DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) | Single-host and later HA deployment topologies |
-| [`DEVOPS/01-CI-CD-AND-RELEASE.md`](DEVOPS/01-CI-CD-AND-RELEASE.md) | CI, release, and artifact-signing design |
+| [`DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md`](DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) | Reference and single-host topologies, no HA for 1.0 (ADR-024) |
+| [`DEVOPS/01-CI-CD-AND-RELEASE.md`](DEVOPS/01-CI-CD-AND-RELEASE.md) | Local checks, release and artifact signing (no CI, ADR-025) |
 | [`DEVOPS/02-BACKUP-AND-RESTORE.md`](DEVOPS/02-BACKUP-AND-RESTORE.md) | Backup and restore requirements |
 | [`DEVOPS/03-RUNBOOKS.md`](DEVOPS/03-RUNBOOKS.md) | Operator runbooks |
 | [`TESTING/00-TEST-STRATEGY.md`](TESTING/00-TEST-STRATEGY.md) | Test layers and release verification |
@@ -133,7 +133,7 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`../MEMORY/README.md`](../MEMORY/README.md) | Memory directory conventions |
 | [`../MEMORY/MEMORY-INDEX.md`](../MEMORY/MEMORY-INDEX.md) | Index of project records |
 | [`../MEMORY/CHANGELOG.md`](../MEMORY/CHANGELOG.md) | Dated project change history |
-| [`../MEMORY/DECISIONS.md`](../MEMORY/DECISIONS.md) | ADR-001 through ADR-020 |
+| [`../MEMORY/DECISIONS.md`](../MEMORY/DECISIONS.md) | Architecture decisions and their status |
 | [`../MEMORY/templates/CHANGE-RECORD-TEMPLATE.md`](../MEMORY/templates/CHANGE-RECORD-TEMPLATE.md) | Template for a change record |
 | [`../MEMORY/templates/PHASE-SUMMARY-TEMPLATE.md`](../MEMORY/templates/PHASE-SUMMARY-TEMPLATE.md) | Template for a phase summary |
 | [`../MEMORY/records/2026-12-02-DOC-baseline-specification.md`](../MEMORY/records/2026-12-02-DOC-baseline-specification.md) | Baseline specification record |

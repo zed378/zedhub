@@ -27,7 +27,7 @@ zedhub/
   MEMORY/
 ```
 
-One Go module covers the Go components (ADR-001). Its pinned toolchain and dependency checksums are added during foundation work; no module path or version is selected by this document.
+One Go module, `github.com/zed378/zedhub`, covers the Go components (ADR-001, ADR-041). `go.mod` pins Go 1.27.5 (ADR-149).
 
 ## Directory responsibilities
 
@@ -40,7 +40,7 @@ One Go module covers the Go components (ADR-001). Its pinned toolchain and depen
 | `internal/` | Private implementation packages | Keep coordination, packet handling, policy, and persistence responsibilities explicit. |
 | `pkg/` | Deliberately public reusable packages | Add only with an explicit supported public contract. |
 | `proto/` | Versioned control protocol schemas and committed Go output in `proto/gen/go` | Pinned local generators; lint, drift, and breaking checks apply (ADR-086). Generated files are not edited by hand. |
-| `console/` | Web console source and static build inputs | Embedded SPA stack remains proposed under ADR-018, Q-07. |
+| `console/` | Web console source and static build inputs | ADR-018 accepted the embedded SvelteKit SPA stack for the planned console (Q-07). |
 | `deploy/` | Compose definitions and systemd units | No Kubernetes operator in the baseline. |
 | `scripts/` | Repeatable development, build, and release helpers | No real credentials or host-specific secrets. |
 | `test/lab/` | Linux namespace and nftables NAT lab assets | Isolated networking and deterministic cleanup. |
@@ -69,7 +69,7 @@ CLI ------- local socket - agent
 
 This diagram expresses responsibility, not mandatory package names. The CLI must not bypass daemon authorization by editing its key store or network interface directly. The console must not introduce capabilities absent from the REST API.
 
-The controller is the coordination authority and persistence owner. The relay is a ciphertext forwarder and STUN service. The agent owns local keys, WireGuard configuration, path selection, inbound filtering, and local DNS. Do not share private node keys through a convenience package or controller API.
+The controller is the coordination authority and persistence owner. The planned Phase 2 relay will forward ciphertext and provide STUN. The agent owns local keys, WireGuard configuration and inbound filtering. Path selection and local DNS are planned agent responsibilities. Do not share private node keys through a convenience package or controller API.
 
 ## Source and generated artifacts
 
@@ -84,7 +84,7 @@ The generator runs offline from pinned local tools; `make check` fails on genera
 
 ## Tests and fixtures
 
-Place package-level tests with the behavior they exercise; shared system scenarios and NAT topology assets belong under the planned test tree. Fixtures contain synthetic identities and synthetic traffic only. Test output must not expose generated secret material.
+Place package-level tests with the behavior they exercise. Shared system scenarios and NAT topology assets belong under `test/`. Fixtures contain synthetic identities and synthetic traffic only. Test output must not expose generated secret material.
 
 The NAT lab must cover full-cone, restricted-cone, port-restricted, symmetric NAT, and CGNAT. Its privileged setup and teardown follow the [NAT lab specification](../TESTING/01-NAT-LAB.md), not developer workstation firewall modifications performed ad hoc.
 

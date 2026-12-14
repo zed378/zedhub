@@ -1,8 +1,8 @@
 # 01 — CI/CD and Release
 
-**Status:** Specified — ADR-023, ADR-025 and ADR-028 applied; exact issuer and subject literals, emergency trust-policy authority, and trust-root update delivery remain open under SG-09/PG-06.
+**Status:** Specified. ADR-064 sets the issuer. The signer email (SG-09), emergency trust-policy authority and trust-root update delivery (PG-06) remain open.
 
-This document specifies the checks and evidence required to turn tagged Zedhub source into signed release artifacts. The baseline date is 2026-12-02. No CI pipeline exists (ADR-025); until CI exists, releases are built and signed manually from a tagged commit with recorded local evidence. No signing service, binary or updater is claimed to exist. Repository hosting, CI platform and issue tracker remain Q-12; the signer policy follows ADR-023 and ADR-028.
+This document specifies the checks and evidence required to turn tagged Zedhub source into signed release artifacts. The baseline date is 2026-12-02. No CI pipeline exists (ADR-025). Manual releases require a tagged commit and recorded local build and signing evidence. GitHub hosts the repository and GitHub Issues tracks issues (ADR-065). The signer policy follows ADR-023, ADR-028 and ADR-064.
 
 ## References and authority
 
@@ -71,16 +71,16 @@ Windows uses Wintun and macOS uses utun. Under ADR-133 (PG-15), packaging order 
 
 ## Signing and verification policy
 
-ADR-023 selects Sigstore cosign keyless signing. Under ADR-028, one dedicated release OIDC identity is trusted while releases are signed manually; the verifier pins that identity's exact issuer and subject. The literal issuer URL and subject remain owner-supplied values under SG-09 and are not selected here. Each release artifact ships its Sigstore bundle, including the transparency-log inclusion proof and certificate chain needed for offline verification.
+ADR-023 selects Sigstore cosign keyless signing. Under ADR-028 and ADR-064, manual releases use a dedicated GitHub account. The verifier must match `https://github.com/login/oauth` and the account's email address exactly. The owner supplies the email before the first signed release (SG-09). Each release artifact must ship with its Sigstore bundle, including the transparency-log inclusion proof and certificate chain needed for offline verification.
 
-The agent embeds a versioned Sigstore trust-root snapshot and the exact identity policy. Verification succeeds offline when the artifact bytes, bundle, certificate chain, log proof, pinned roots and identity policy validate. A missing or invalid bundle fails closed. A reachable transparency log may provide additional freshness evidence, but an unreachable log does not invalidate a valid shipped bundle. Trust-root update delivery and the separate emergency authority that may change signer policy but cannot sign binaries remain PG-06 details.
+The planned updater must embed a versioned Sigstore trust-root snapshot and the exact identity policy. Verification succeeds offline when the artifact bytes, bundle, certificate chain, log proof, pinned roots and identity policy validate. A missing or invalid bundle fails closed. A reachable transparency log may provide additional freshness evidence, but an unreachable log does not invalidate a valid shipped bundle. Trust-root update delivery and the separate emergency authority that may change signer policy but cannot sign binaries remain PG-06 details.
 
 When CI is introduced, a separately pinned CI OIDC identity is added for a bounded migration window; the manual identity is then removed. Until that migration, the release manager records local build and verification evidence for each manually signed artifact. On suspected signer-account compromise, stop publication and update delivery, deny the identity, treat artifacts from the exposure window as suspect, and rebuild and reissue from reviewed tagged source under a replacement identity.
 
 Do not publish test signing keys as trusted release keys. Signing authority
 must be separated from unreviewed changes and untrusted build input. Exact CI
-permissions remain deferred until CI exists (ADR-025); the literal signer
-identity values and emergency policy authority remain open under SG-09/PG-06.
+permissions remain deferred until CI exists (ADR-025). The signer email
+and emergency policy authority remain open under SG-09/PG-06.
 Own-project licensing is Apache-2.0 (Q-08, ADR-022), recorded in [LICENSE](../../LICENSE).
 
 ## Updates and rollback

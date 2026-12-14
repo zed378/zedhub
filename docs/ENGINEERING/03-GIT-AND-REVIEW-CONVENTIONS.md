@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document specifies how Zedhub changes are scoped, reviewed, and recorded against the target specification. The baseline date is 2026-12-02. Repository hosting, CI platform, and issue tracker remain open in Q-12; these conventions do not assume a particular provider or branch-protection configuration.
+This document specifies how Zedhub changes are scoped, reviewed, and recorded against the target specification. The baseline date is 2026-12-02. Zedhub uses GitHub and GitHub Issues (ADR-065). There is no CI for now. Record local check results (ADR-025).
 
 ## Sources of authority
 
@@ -28,7 +28,7 @@ Do not silently replace a missing contract with implementation behavior. Raise t
 
 Use task-prefixed commit subjects, for example `P1-07: validate machine-key challenge replay rejection`. The subject describes the actual diff; the example does not allocate that task number.
 
-Branch names, merge strategy, required reviewer count, and hosting-specific protections are unresolved workflow details under [Q-12](../../TASKS/BACKLOG.md). This baseline assigns no defaults to them.
+This baseline assigns no defaults for branch names, merge strategy, required reviewer count or hosting-specific protections.
 
 ## Required workflow
 
@@ -89,4 +89,4 @@ Use the [security baseline](../SECURITY/05-SECURITY-CONTROLS-BASELINE.md) and [a
 
 Write a change record together with the implementation. Record failures, limitations, and deviations as well as passing checks. Do not turn a proposed ADR into an accepted decision by implementing it without resolving its owner question.
 
-Release review also follows [CI/CD and release](../DEVOPS/01-CI-CD-AND-RELEASE.md): reproducible tagged-source binaries, signatures, and updater signature verification remain mandatory. Key custody is [Q-13](../../TASKS/BACKLOG.md).
+Release review also follows [CI/CD and release](../DEVOPS/01-CI-CD-AND-RELEASE.md). Reproducible tagged-source binaries, signatures, and updater signature verification remain mandatory. ADR-023 and ADR-028 specify keyless signing with one dedicated signer identity and offline bundle verification.

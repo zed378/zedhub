@@ -6,7 +6,7 @@ This document specifies network address ownership, peer routing, and the Phase 4
 
 ## Network boundary
 
-Networks are the tenancy unit. One controller hosts many networks, and each node joins exactly one network in the baseline. Multi-network membership remains Q-06 in the [backlog](../../TASKS/BACKLOG.md).
+Networks are the tenancy unit. One controller hosts many networks, and each node joins exactly one network in the baseline (ADR-010). Multi-network membership is deferred until after 1.0 (Q-06 in the [backlog](../../TASKS/BACKLOG.md)).
 
 Address and route decisions must preserve network isolation. Matching an address or route is not permission to communicate: default-deny policy and receiving-agent enforcement still apply.
 
@@ -32,7 +32,7 @@ Enrollment / network membership
 Controller IPAM + persistent assignments
              |
              v
-Per-node netmap: addresses, authorized peers, approved routes
+Per-node netmap: addresses, authorized peers, approved routes (planned for P4)
              |
              v
 Agent: WireGuard AllowedIPs + host routes + inbound packet filter
@@ -42,7 +42,7 @@ The [node lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) governs whether a node
 
 ADR-031 prohibits reuse of removed nodes' addresses in P1: retain their allocations rather than transferring them to a new identity. Address space remains consumed until a later reuse rule is approved.
 
-Once any node record exists, including a removed node, the network prefix is frozen and the network cannot be deleted (ADR-078). Local route overlap with the overlay prefix is reported as a warning; it does not modify unrelated host routes. Exact host-route inspection and diagnostic details remain for P1-04.
+Once any node record exists, including a removed node, the network prefix is frozen and the network cannot be deleted (ADR-078). When the controller host's interface prefixes are available, `zedhub-controller admin network` checks them on `create`, `get` and `update`. It warns about overlaps without changing unrelated host routes.
 
 ## Conflict handling
 
@@ -50,7 +50,7 @@ Once any node record exists, including a removed node, the network prefix is fro
 
 | Conflict | Required design treatment |
 |---|---|
-| Overlay prefix overlaps a local host route | Warn that the local route may shadow overlay addresses; do not change unrelated host routes (ADR-078). Exact inspection/reporting details remain for P1-04. |
+| Overlay prefix overlaps a local host route | Warn that the local route may shadow overlay addresses without changing unrelated host routes (ADR-078). The P1 check covers local interface prefixes only. |
 | Advertised LAN prefix overlaps overlay addresses | Define validation and precedence; PG-16 |
 | Multiple nodes advertise the same prefix | Define approval and route-selection behavior; PG-16 |
 | Removed node's address is reassigned | Prohibited in P1 by ADR-031; any later reuse requires PG-16 and SG-01 stale-state rules |
@@ -101,6 +101,6 @@ Routing tests belong to the [test strategy](../TESTING/00-TEST-STRATEGY.md) and 
 
 ## Plan gap and decisions
 
-ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Local route overlap produces a warning without host-route changes; exact inspection/reporting details remain for P1-04. PG-16 Phase 4 routing work remains open in the [backlog](../../TASKS/BACKLOG.md): route competition and precedence, subnet return paths/source NAT, transit ACL semantics, and exit-node selection/failure/DNS semantics must be approved before affected behavior is implemented.
+ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. PG-16 Phase 4 routing work remains open in the [backlog](../../TASKS/BACKLOG.md): route competition and precedence, subnet return paths/source NAT, transit ACL semantics, and exit-node selection/failure/DNS semantics must be approved before affected behavior is implemented.
 
 ADR-009 defines addressing, ADR-010 defines tenancy, ADR-013 defines ACL enforcement, and ADR-015 places subnet routers and exit nodes in Phase 4. See [decisions](../../MEMORY/DECISIONS.md).

@@ -79,10 +79,14 @@ No real credentials, production keys or user data belong in fixtures or output.
 Test failure messages and captured artifacts obey the same redaction rule.
 Credentials pasted into chat are never copied into test files.
 
-The privileged NAT lab runs on a dedicated Linux host/VM boundary. Cleanup
+The privileged NAT lab uses run-owned `zhlab-` namespaces on the shared Linux VM (ADR-063). Cleanup
 removes only resources created for that run. It must not flush host firewall
 rules or alter production forwarding. Platform E2E requires real target
 semantics; a cross-compiled binary alone is not platform acceptance.
+
+`make test-lab` runs `test/lab/run.sh`. Run `test/lab/overlay/run.sh` separately.
+`test/lab/regression-test.sh` checks recovery and calibration as root.
+`test/lab/overlay/regression-test.sh` uses stubs to check cleanup and failure handling without root.
 
 ## Evidence and failure handling
 
@@ -115,8 +119,8 @@ continuity within the valid installed lease (`TestAB10_HistoryEpochSurvivesResta
 `TestAB10_StartupReservesOneDurableEpoch`, `TestAB10_HistoryEpochClaimsAreUniqueAndBounded`,
 `TestAB10_AB12_AB13_Netmap_ControllerEpochRestart`,
 `TestAB10_HistoryEpochRestartReceiver`). Overlay lab `s6.sh` asserts this
-contract. The R40 coordinator record of the round 39 post-U233 run reports one
-lost probe (`seq=9, rc=6`) during reconnect; S6 still fails its zero-loss assertion.
+contract. ADR-140 allows one lost probe during reconnect only (initial value).
+The VM run on `615a4b8` lost one probe during reconnect and passed S6.
 In-process continuity tests do not establish live
 WireGuard restart continuity. Restoring a backup
 with a lower counter can leave agents refusing the controller until the counter
@@ -133,24 +137,21 @@ or performing a name lookup. `up --abandon-pending` (ADR-117) is wired through
 `internal/agent/bootstrap` (`prepareAndBind`), `internal/agent/runtime`,
 `internal/agent/enrollflow`, `internal/agent/identity`, and `test/abuse`
 (`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`,
-`ab_round31_review_test.go`, `FuzzLocalSocketDecode`), while overlay lab
-execution remains pending. `up --controller <domain|https-url>` (ADR-113) is
+`ab_round31_review_test.go`, `FuzzLocalSocketDecode`). The VM run on `615a4b8`
+passed the lifecycle checks but missed the transient `abandoning` status.
+`up --controller <domain|https-url>` (ADR-113) is
 implemented and tested in unit, fuzz, and `test/abuse` suites
 (`ab_cli_controller_flag_test.go`, `ab_controller_binding_test.go`,
-`ab_controller_flag_redirect_test.go`), while omitted-`controllerURL`
-real-controller lab verification remains pending.
+`ab_controller_flag_redirect_test.go`). The omitted-`controllerURL` scenario
+also passed on `615a4b8`.
 
 Historical overlay lab status after round 33: `test/lab/overlay/run.sh` passed controller
 serve, S1, S2, S3, and `s4.sh` S4(a) through S4(d); at round 33, S4(e1) failed because
 `CloseGateOnVersionRefusal` (`ADR-106`) then had no caller in `install`/`hostlinux`/`bootstrap`,
 and S5, S6, and S8 had not run after S4.
 
-This historical status is superseded by the coordinator evidence recorded in R40
-(with `CloseGateOnVersionRefusal` now wired in `internal/agent/install/barrier.go`
-and `internal/agent/hostlinux/host.go`):
-S1–S4 pass, S6 still fails after U233 with one lost probe (`seq=9, rc=6`), and
-S5/S8 have not run. The real tunnel stream run remains outstanding, and no
-ADR-084 origin mTLS or SG-17 acceptance is claimed.
+The [VM run on `615a4b8`](../../MEMORY/records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md)
+supersedes those results. S1 through S6 and S8 passed. S7 remains pending in the lab.
 
 The first real Cloudflare Tunnel experiment tooling under `test/lab/tunnel/`
 follows ADR-119: test origin `127.0.0.1:9999`, TLS 1.3 with an operator private
@@ -159,7 +160,9 @@ origin mTLS or `noTLSVerify`. `cloudflare-overwrites-ip` is refused and
 `CF-Connecting-IP` is not trusted. Enrollment through a parameterized hostname,
 a long-lived stream and controller restart must have recorded results before any
 tunnel claim. Such results prove stream behavior only; they do not establish
-ADR-084 compliance or close SG-17. No real tunnel experiment run is recorded yet.
+ADR-084 compliance or close SG-17. The 2026-12-07 runs provide transport evidence only.
+The operator exit run remains outstanding. ADR-147 defers origin mTLS verification
+and SG-17 to Phase 5.
 
 Every report records source revision, command, toolchain, host/kernel,
 topology, test identities, seed where relevant, outcomes and skips. Link

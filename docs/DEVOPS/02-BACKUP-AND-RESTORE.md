@@ -25,7 +25,7 @@ This document specifies recoverable controller state, backup boundaries and rest
 | Controller TLS key | Protected key backup or documented certificate reissuance path | Never included in public artifacts |
 | Relay token signing key | Protected recovery or rotation path | Compromise changes relay authorization trust |
 | Relay configuration | Relay map inputs and host configuration | Does not include user-traffic plaintext |
-| Release signing key | Separate custody and recovery process under Q-13 | Not a routine controller backup item |
+| Release signing identity | Dedicated GitHub account for keyless signing (ADR-023, ADR-064) | Outside controller backups |
 | Node machine/node/disco private keys | Excluded from controller and central backup | Private keys never leave their generating node |
 
 Losing a node's private keys requires a defined re-enrollment and old-identity
@@ -42,14 +42,16 @@ keys. Controller recovery must never ask members to upload private keys.
 
 Every backup is encrypted with a separate offline operator-held key (ADR-037).
 The live database is stored on an operator-managed full-volume-encrypted
-filesystem. Supported volume mechanisms, key custody procedures, pepper
-provisioning and backup, pepper rotation and loss response, tested restore evidence,
+filesystem. The pre-auth pepper is a root-owned `0600` file outside the database
+directory. Database backups exclude it. Losing it invalidates outstanding pre-auth
+keys (ADR-076). Supported volume mechanisms, key custody procedures, pepper
+backup, rotation and loss response, tested restore evidence,
 and database-key loss and recovery behavior remain open under SG-05.
 Under ADR-122 (PG-21), the 1.0 recovery objectives are a `24 h` RPO (daily
 consistent SQLite online backup) and a `4 h` RTO; both are `target` values, not
 measured guarantees, and real RPO/RTO values are measured during the required
-restore drill before Phase 5 (ADR-123). Exact tooling, destination, and retention
-are specified in the [P1-01b specification](../../MEMORY/specs/P1-01b-backup-restore.md) and P5 acceptance.
+restore drill before Phase 5 (ADR-123). Tooling, destination and retention
+remain open in section 22 of the [P1-01b specification](../../MEMORY/specs/P1-01b-backup-restore.md).
 Q-10 covers audit/log retention; it does not by itself choose backup retention.
 Off-host recovery needs explicit operator provisioning; no SaaS dependency
 is introduced by this specification.

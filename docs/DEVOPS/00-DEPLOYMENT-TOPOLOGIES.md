@@ -2,7 +2,7 @@
 
 **Status:** Specified
 
-This document defines Zedhub deployment boundaries and the reference topology as of 2026-12-02. It describes the intended installation, not an available deployment artifact. Member nodes need no public IP address, but the controller and at least one relay must be reachable from every node. The reference controller is behind Cloudflare Tunnel and the relay runs on its own public VPS (ADR-021). A controller with its own public address remains supported.
+This document defines Zedhub deployment boundaries and the reference topology as of 2026-12-02. It describes the intended installation, not an available deployment artifact. Relay and STUN services are planned for Phase 2. In the target system, member nodes need no public IP address, but the controller and at least one relay must be reachable from every node. The reference controller is behind Cloudflare Tunnel and the relay runs on its own public VPS (ADR-021). A controller with its own public address remains a supported topology.
 
 ## Authority and related documents
 
@@ -40,7 +40,7 @@ The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no
 
 | Flow | Specified transport | Operator responsibility |
 |---|---|---|
-| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | cloudflared validates the origin certificate; under ADR-049/ADR-084 the controller requires a dedicated cloudflared client certificate and restricts the listener to the tunnel host/network; under ADR-121 (PG-36) in Phase 1 any presented client certificate must chain to the private CA (`<= 64 KiB` cert/CA files, `5 s` shutdown timeout, `initial value`) while a dedicated SAN identity check waits for real tunnel verification (ADR-119) |
+| Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | ADR-049 and ADR-084 require origin certificate validation, a dedicated cloudflared client certificate and a private listener. With `--origin-mtls`, the controller requires a client certificate chaining to the configured CA (`<= 64 KiB` cert/CA files, `5 s` shutdown timeout, `initial value`, ADR-121). Verification of the dedicated client identity is deferred to Phase 5 (ADR-147). |
 | Agent to controller | Direct outbound TLS 1.3 or explicitly configured HTTP CONNECT proxy, then gRPC over end-to-end TLS 1.3 through the controller HTTPS endpoint, TCP 443 (`initial value`) | Agent validates the configured server identity; TLS-inspection certificates are rejected; proxy authentication is explicit (ADR-050) |
 | Agent to relay | TLS relay on TCP 443 (`initial value`) and authenticated relay on UDP 3479 (`initial value`) | Both ports are configurable and advertised explicitly |
 | Agent to STUN | STUN on UDP 3478 (`initial value`) | Permit selected port; STUN never authorizes forwarding |
@@ -50,11 +50,11 @@ The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no
 Member installations require no inbound port-forward. Router port mappings
 through UPnP-IGD, NAT-PMP or PCP are optional traversal attempts, not enrollment
 prerequisites. A failed secure path must never produce a plaintext fallback.
-TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. ADR-050 specifies direct TLS 1.3 and explicit HTTP CONNECT with end-to-end identity validation and no TLS-inspection trust; proxy configuration format and authentication details remain PG-11. gRPC through Cloudflare Tunnel requires verification under PG-07.
+TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. ADR-050 specifies direct TLS 1.3 and explicit HTTP CONNECT with end-to-end identity validation and no TLS-inspection trust. The agent uses strict JSON for proxy configuration and supports no authentication or Basic authentication (ADR-081, ADR-093). The operator's gRPC tunnel run remains a Phase 1 exit requirement (ADR-147).
 
 ## Required origin mTLS certificates (ADR-084)
 
-This is the required deployment procedure, not evidence that the installed cloudflared can present a client certificate. The real tunnel run has not been recorded; ADR-119 permits a first stream-only experiment on loopback without origin mTLS. Even a stream-test pass does not satisfy ADR-084 or close SG-17. The dedicated client identity check remains open under ADR-121.
+The December 7 tunnel checks verified idle streams and netmap delivery only. The operator's P1-14 run is still pending. ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5 release acceptance. Whether the installed cloudflared can present the required client certificate remains unverified.
 
 The operator's private CA must issue both the controller origin certificate and
 the dedicated `cloudflared` client certificate. Keep the CA signing key outside
@@ -126,7 +126,7 @@ access to traffic plaintext. Relays are not independent membership authorities.
 Separate hosts reduce shared failure exposure but add certificate, token-key
 distribution, monitoring and operating work. Capacity is measured against
 [performance targets](../PERFORMANCE/00-TARGETS-AND-METHOD.md), not inferred from
-host size. First-installation scale remains Q-02.
+host size. Q-02 sets the initial scale [targets](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
 ## HA is a later option
 
@@ -134,11 +134,11 @@ PostgreSQL and HA controller work (`P5-01`, `P5-02`) were dropped for 1.0 by
 Q-04, Q-11, and ADR-024. Any future post-1.0 HA option has no baseline
 active-active guarantee. Leadership, stream ownership, migrations and routing
 of control sessions need an approved design before an HA deployment can be
-documented as supported. These details are open gap PG-20 in the
+documented as supported. ADR-024 closed PG-20 in the
 [backlog](../../TASKS/BACKLOG.md).
 
 Controller loss leaves established tunnels using the last netmap, subject to
-local key expiry and enforcement. It prevents fresh authoritative changes.
+the offline lease and local key expiry (ADR-045). It prevents fresh authoritative changes.
 Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md).
 
 ## Operator acceptance and unresolved choices
@@ -150,8 +150,8 @@ Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/1
 | Separation | Controller and relay observe ciphertext only for user traffic |
 | Persistence | Restart and isolated restore checks preserve membership and policy |
 | Recovery | [Runbooks](03-RUNBOOKS.md) exercised against the selected topology |
-| Port allocation | PG-07: listener ports and endpoint plan are specified by ADR-039; ADR-084 settles private-CA origin/client certificate issuance and rotation steps; ADR-121 settles `5 s` shutdown timeout and `64 KiB` cert/CA bounds (`initial value`), Phase 1 private-CA chaining for presented client certs, untrusted client address headers, and deferral of the dedicated SAN check to P1-14; ADR-050/081 settle direct TLS and proxy behavior. Mandatory-tunnel/header verification, proxy configuration-file format, gRPC-through-Tunnel verification (required at P1 exit by ADR-085), and firewall tables remain open |
-| HA design | PG-20: controller ownership and failover semantics remain unspecified |
+| Port allocation | ADR-039 specifies listener ports and endpoints. ADR-084 covers private-CA certificate issuance and rotation. ADR-121 sets a `5 s` shutdown timeout and `64 KiB` cert/CA bounds (`initial value`). ADR-050, ADR-081 and ADR-093 cover TLS and proxy behavior. The operator's tunnel stream run is due at P1 exit. Origin mTLS and header verification are due at P5 release acceptance (ADR-147). Firewall tables remain open. |
+| HA design | PG-20 closed. Version 1.0 uses a single controller with backup and restore (ADR-024). |
 
 No Kubernetes operator, hosted offering, L2 bridge or other VPN protocol
 compatibility is part of this deployment baseline.

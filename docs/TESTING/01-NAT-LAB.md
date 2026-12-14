@@ -12,7 +12,7 @@ This document specifies the Linux network-namespace and nftables lab required to
 | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) | Authorized ciphertext forwarding |
 | [Failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) | Roaming and control/relay loss |
 | [Test strategy](00-TEST-STRATEGY.md) | Phase gates and evidence format |
-| [Local development](../ENGINEERING/04-LOCAL-DEVELOPMENT.md) | Planned `make test-lab` entry point |
+| [Local development](../ENGINEERING/04-LOCAL-DEVELOPMENT.md) | `make test-lab` runs `test/lab/run.sh` only |
 | [Backlog](../../TASKS/BACKLOG.md) | Q-02, Q-03 and PG-24 model gap |
 
 ## Topology
@@ -30,7 +30,7 @@ Reachable-peer case: member B joins reachable network directly
 ```
 
 The P0-06/P0-07 runner scripts live under `test/lab/` (`run.sh`, `interrupt-test.sh`,
-`negative-test.sh`, and `cmd/udpprobe`). Namespaces, veth pairs, routing and
+`negative-test.sh`, `regression-test.sh`, and `cmd/udpprobe`). Namespaces, veth pairs, routing and
 nftables rules create isolated member and router boundaries (`zhlab-` prefixed).
 The simulated reachable service namespace (`zhlab-*-svc`) needs no real public
 allocation and is not a public relay. The topology must not connect test
@@ -45,6 +45,8 @@ NATs (`full-cone` <-> `port-restricted` and `symmetric` <-> `full-cone`,
 including unprimed/wrong-port drops). `test/lab/negative-test.sh` checks
 `ZHLAB_PREFLIGHT_ONLY=1` failure when `nft` or `ip` is absent from `PATH`, and
 `test/lab/interrupt-test.sh` verifies `TERM` cleanup at three checkpoints.
+`test/lab/regression-test.sh` runs as root and checks recovery with a stub `ip`
+command and calibration in run-owned namespaces.
 
 ## NAT behavior catalog
 
@@ -166,7 +168,7 @@ use the shared owner VM (ADR-027 amendment), Ubuntu 26.04.1 LTS with kernel
 7.0.0-38-generic, confined to `zhlab-` namespaces, links and tables; whether that
 evidence is accepted, and the image for a dedicated VM, are decided at P0-10.
 Never flush the host ruleset, reuse production keys or log test secrets.
-Missing privileges produce an explicit skipped result, not a pass. Real-
+Both lab runners fail when run without root privileges. Real-
 network field evidence complements this reproducible lab and must state its
 unmodelled conditions.
 
@@ -174,7 +176,7 @@ unmodelled conditions.
 
 ### Historical rounds 30 to 33 overlay status and evidence limits
 
-The failure details below describe those earlier runs, not current status. The R39 coordinator reports S1–S4 passing, S6 failing with one lost probe (`seq=9, rc=6`) during reconnect after U233, per the R40 coordinator record, and S5/S8 not run. Full overlay acceptance and the real tunnel stream run remain incomplete.
+The [VM run on `615a4b8`](../../MEMORY/records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) supersedes the earlier failures below. S1 through S6 and S8 passed. The operator tunnel exit run remains outstanding (ADR-147).
 
 Historical overlay lab VM evidence after round 33: `test/lab/overlay/run.sh` passed
 controller TLS 1.3 serve, `S1` enrollment, `S2` netmap visibility, `S3` allowed
@@ -187,7 +189,7 @@ socket, and only called `nft --version` without running the close-only `nft -f -
 command (`CloseGateOnVersionRefusal` was subsequently wired through
 `internal/agent/hostlinux` and `internal/agent/install/barrier.go`, and the R39
 coordinator reports `S4(e1)` passing). `S4(e2)`/`S4(e3)`, `S5` (`s5.sh`), `S6`
-(`s6.sh`), and `S8` (`run.sh`) scripts exist in `test/lab/overlay/`. Full `S1`–`S8`
+(`s6.sh`), and `S8` (`s8.sh`) scripts exist in `test/lab/overlay/`. Full `S1`–`S8`
 P1-13 overlay acceptance remains incomplete.
 
 Phase 1 uses userspace `wireguard-go` only (ADR-118). There is no kernel
@@ -197,11 +199,11 @@ tested in `internal/agent/adapters` and `test/abuse/ab_ping_selector_test.go`;
 names receive a fixed refusal without echo or lookup (not explicitly exercised
 in `run.sh`/`s4.sh`). `up --abandon-pending` (ADR-117) is wired across
 `cli`/`localapi`/`lifecycle`/`daemon`/`bootstrap`/`runtime`/`enrollflow`/`identity`
-and tested in unit and `test/abuse` suites, with overlay lab runs pending.
+and tested in unit and `test/abuse` suites. On `615a4b8`, `abandon-pending.sh`
+passed the lifecycle checks but missed the transient `abandoning` status (ADR-143).
 `up --controller <domain|https-url>` (ADR-113) is implemented and tested in unit,
-fuzz, and `test/abuse` suites; `run.sh` S1 passes `--controller` alongside a
-configured `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller
-lab evidence remains pending.
+fuzz, and `test/abuse` suites. S1 also runs `p115.sh` with `controllerURL`
+omitted from `agent.json`. This scenario passed on `615a4b8`.
 
 **S7 is in process only (ADR-115).** The shared VM clock must not change and
 the agent binary gets no clock hook. Injected clocks in receiver, runtime,
@@ -214,13 +216,12 @@ results; it cannot claim an S7 lab pass.
 For S6, ADR-114's durable `history_epoch` counter (`(base << 32) + n`) is
 implemented in `store/sqlite`, `serve.NewNetmapHub`, `internal/controller/admin`,
 and `internal/controller/netmap` and passes unit and `test/abuse` tests
-(`TestAB10_*`), while `s6.sh` fails its strict zero-loss assertion on reconnect
-(initially about nine seconds in R39, reduced to one lost probe `seq=9, rc=6`
-after U233 per the R40 coordinator record). A backup that
+(`TestAB10_*`). Under ADR-140, `s6.sh` allows one lost probe during reconnect
+only (initial value). A backup that
 lowers the base may be refused by agents until the counter exceeds their
 installed history; a single startup does not necessarily repair this.
 
-### First real tunnel stream experiment (ADR-119; no result claimed)
+### First real tunnel stream experiment (ADR-119)
 
 The separate tooling under `test/lab/tunnel/` starts the test
 controller only on `127.0.0.1:9999`, using TLS 1.3 and operator-provided
@@ -239,10 +240,10 @@ and root-owned, non-group/other-writable file checks. After P1-15 acceptance,
 enroll via `zedhub up --controller <hostname>` with protected key input,
 observe a long-lived stream, and restart the controller. Retain sanitized
 commands, revision, durations, reconnect/epoch outcomes and failures. Dry run
-does not demonstrate a live stream, and no live tunnel stream run is recorded yet.
-Even a successful run establishes stream behavior only, not ADR-084 origin
-authentication or production deployment acceptance; SG-17 remains open pending
-verified client-certificate support or a replacement ADR.
+does not demonstrate a live stream. The 2026-12-07 runs provide transport
+evidence only. Under ADR-147, the operator runs the exit check in their own
+session and supplies only the fixed sanitized result. Origin mTLS verification
+and SG-17 are deferred to Phase 5.
 
 **Historical Round 29 context (superseded by Rounds 30–33):** In Round 28, `negative-test.sh` (5 checks) and `ZHLAB_PREFLIGHT_ONLY=1` passed on the lab VM (`MEMORY/records/2026-12-06-P1-round28-zedhubd-bootstrap.md`). On the first real overlay lab VM run feeding Round 29, `test/lab/overlay/run.sh` passed controller TLS 1.3 startup and `S1`, then failed in `S2`; Round 29 fixes resolved `S2` and `S3` (`MEMORY/records/2026-12-06-P1-round29-overlay-s1-s3.md`), and Rounds 30–33 added `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, and containment fixes leading to the `S1`–`S4(d)` pass / `S4(e1)` failure state above.
 
@@ -258,17 +259,18 @@ verified client-certificate support or a replacement ADR.
 
 ### What the overlay lab covers
 
-- **Preflight, negative, and interruption harnesses (`negative-test.sh`, `interrupt-test.sh`, `run.sh`):** missing `nft`/`ip`/`go` preflight failure, unknown flag and invalid `ZHLAB_INTERRUPT_AT` rejection, and `TERM` cleanup at `after-namespaces`, `after-nftables`, `after-topology`, and `during-overlay`.
+- **Preflight, negative, and interruption harnesses (`negative-test.sh`, `interrupt-test.sh`, `run.sh`)** check missing `nft`/`ip`/`go`, unknown flags, invalid `ZHLAB_INTERRUPT_AT` and `TERM` cleanup at `after-namespaces`, `after-nftables` and `after-topology`. `run.sh` also accepts `during-overlay`.
+- **`test/lab/overlay/regression-test.sh`** uses stubs to check cleanup, a controller that fails to exit, artifact read failures and namespace collisions without root privileges.
 - **Controller TLS and admin boundary (`run.sh`):** TLS 1.3 `/healthz` (`200`), denied `/api/v1/networks` (`ADR-035`), TLS 1.2 downgrade rejection (`AB-10`), `admin bootstrap` + repeat refusal (`exit 4`), P1 `--require-approval` and `--tags` rejections (`exit 2`), and secret-free `admin preauth-key list`.
 - **`S1` enrollment and `zedhubd` process contract (`run.sh`):** CLI rejections for raw `--preauth-key`, world-readable key file, `netcheck`, and absent daemon (`AB-21`); `zedhubd --config --socket` exit codes (`2` usage, `1` missing config without socket creation, `1` duplicate `stateDir/agent.lock` per `ADR-111`, `0` clean `SIGTERM` + socket unlink); enrollment of A, B, and C with consumed single-use keys; `ADR-107`/`ADR-109` `down` / wrong-network refusal / re-`up` without pre-auth key on C; `admin node set-endpoint` on Node B.
 - **`S2` netmap delivery and minimal visibility (`run.sh`):** `admin grant create A -> B`, reciprocal A/B visibility, empty peer list on ungranted C (`AB-12`), `zhlab-wg*` interfaces, narrow host routes (Hard rule 6), and `inet zedhub_filter` table inspection.
 - **`S3` allowed direct ping (`run.sh`):** IPv4 (`--count 4`), IPv6 (`--count 4`), and JSON (`--count 2`) `zedhub ping` from A to B via direct WireGuard (`AC-06`).
 - **`S4` (`s4.sh` and `inject/`, sourced by `run.sh`):** `S4(a)` (reverse `B -> A` ping denied, `exit 6`), `S4(b)` (`A -> C` and `C -> A/B` denied, `exit 6`), `S4(c)` (unsolicited/wrong-id/wrong-seq/wrong-family/stale-revision Echo Replies, ICMP errors, IP fragments, TCP/UDP dropped by receiving `nftables` filter), and `S4(d)` (spoofed tunnel source IPs dropped by WireGuard `AllowedIPs`) passed on the lab VM after round 33. The R39 coordinator reports all of S4, including `S4(e1)` (refused `nftables` `1.0.9` close-only gate command, `ADR-106`) and `S4(e2)`/`S4(e3)`, passing; this supersedes the earlier S4(e1) failure.
-- **`S5` revocation (`s5.sh`, sourced by `run.sh`):** grant revocation (`A -> B`, plus partial `A -> B` with `B -> A` active and late `B -> A` Echo Reply drop), `admin node disable`/`enable`/`remove` stream cut and reconnect refusal (`AB-02`/`AB-13`), terminal tombstone checks, and `ADR-031` IP non-reuse with Node E (`s5.sh` exists; not yet run after `S4`).
-- **`S6` controller restart (`s6.sh`, sourced by `run.sh`):** continuous ping across controller restart (`ADR-045` `offline-lease`), `history_epoch` `(base << 32) + n` transition checks (`ADR-114`), and reconnect backoff verification (R39 coordinator: failed; after reconnect and a fresh snapshot with the same policy content, the R40 coordinator records one lost probe (`seq=9, rc=6`) after U233, superseding the earlier nine-probe loss; the zero-loss assertion still fails and the cause is not established).
-- **`S8` teardown (`run.sh`):** `zedhub down` preserving `zedhubd` and local socket (`ADR-109`) while removing WireGuard interfaces and `inet zedhub_filter`, preserving NAT fixture tables, clean `SIGTERM` shutdown within the `10 s` (`initial value`, `ADR-098`) budget, and output secret scan (`AB-21`) (R39 coordinator: not run; no teardown pass is claimed).
+- **`S5` revocation (`s5.sh`, sourced by `run.sh`):** grant revocation (`A -> B`, plus partial `A -> B` with `B -> A` active and late `B -> A` Echo Reply drop), `admin node disable`/`enable`/`remove` stream cut and reconnect refusal (`AB-02`/`AB-13`), terminal tombstone checks, and `ADR-031` IP non-reuse with Node E.
+- **`S6` controller restart (`s6.sh`, sourced by `run.sh`):** continuous ping across controller restart (`ADR-045` `offline-lease`) and `history_epoch` `(base << 32) + n` transition checks (`ADR-114`). The run on `615a4b8` lost one probe during reconnect, within the ADR-140 budget.
+- **`S8` teardown (`s8.sh`, sourced by `run.sh`):** `zedhub down` preserves `zedhubd` and its local socket (`ADR-109`) while removing WireGuard interfaces and `inet zedhub_filter`. S8 checks the NAT A table, clean `SIGTERM` shutdown and output for secrets (`AB-21`). ADR-145 allows one `ShutdownTimeout` for control join and another for teardown containment (`10 s` each, `20 s` total, initial values).
 
 ### Coverage limits and out-of-scope items
 
 - **`S7` (offline lease expiry & clock skew):** `24 h` offline lease, `not_after - 5 min` key expiry, and `> 5 min` backward wall-clock skew per `ADR-045` remain explicitly `pending` in `run.sh`; ADR-115 settles coverage in process only (`TestAB13_*`), with no binary clock hook or shared-VM clock mutation.
-- **Other gaps & out-of-scope P1/P2 items:** `run.sh` exercises direct TCP TLS 1.3 (`--source-attribution direct-tcp`) and P1 `wireguard-go` only (ADR-118); it does not test Linux kernel WireGuard, omitted-`controllerURL` enrollment (`P1-15`), `up --abandon-pending` (`ADR-117`), Cloudflare Tunnel / mTLS origin `TCP 8443` (`ADR-049`, `SG-17`), HTTP `CONNECT` proxy (`ADR-050`), simulated post-commit `S1` enrollment timeout retry (`ADR-032`), peer names for `zedhub ping` (deferred to P3 DNS by ADR-116; P1 uses canonical node IDs or visible-peer overlay addresses), or any Phase 2 relay/STUN/disco/25-pair NAT matrix/roaming behavior.
+- **Other gaps & out-of-scope P1/P2 items:** `run.sh` exercises direct TCP TLS 1.3 (`--source-attribution direct-tcp`) and P1 `wireguard-go` only (ADR-118). It does not test Linux kernel WireGuard, Cloudflare Tunnel / mTLS origin `TCP 8443` (`ADR-049`, `SG-17`), HTTP `CONNECT` proxy (`ADR-050`), simulated post-commit `S1` enrollment timeout retry (`ADR-032`), peer names for `zedhub ping` (deferred to P3 DNS by ADR-116), or any planned Phase 2 relay/STUN/disco/25-pair NAT matrix/roaming behavior.

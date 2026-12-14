@@ -335,16 +335,26 @@ func (s *Store) withWriteTx(ctx context.Context, op string, fn func(tx *sql.Tx) 
 	}()
 
 	if err := fn(tx); err != nil {
-		return mapSQLiteError(op, err)
+		return mapTxError(ctx, op, err)
 	}
 	if err := s.checkFault("commit"); err != nil {
 		return mapSQLiteError(op, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return mapSQLiteError(op, err)
+		return mapTxError(ctx, op, err)
 	}
 	committed = true
 	return nil
+}
+
+// mapTxError reports a transaction that database/sql rolled back on
+// cancellation as that cancellation, not as a storage fault that would fail a
+// clean controller stop.
+func mapTxError(ctx context.Context, op string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, sql.ErrTxDone) {
+		err = ctxErr
+	}
+	return mapSQLiteError(op, err)
 }
 
 // withReadTx executes fn inside a consistent WAL read-only snapshot transaction.
@@ -358,7 +368,7 @@ func (s *Store) withReadTx(ctx context.Context, op string, fn func(tx *sql.Tx) e
 	}()
 
 	if err := fn(tx); err != nil {
-		return mapSQLiteError(op, err)
+		return mapTxError(ctx, op, err)
 	}
 	return nil
 }

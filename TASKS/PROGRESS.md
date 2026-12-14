@@ -57,7 +57,7 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 | P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-39 (`abandon_pending_status` pending), PG-41 (BUSY exit code); PG-33 deferred to P4 (ADR-147) | WIP |
 | P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | `abandon_pending_status`, S7 in-process evidence, tunnel run; open items of P1-01 to P1-12 | WIP |
 | P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | PG-40 resolved (ADR-113); omitted-`controllerURL` lab scenario (`p115.sh`) passed on `615a4b8` | WIP |
-| P1-16 | Netmap stream keepalive | — | P1-06, P1-07, P1-08 | Implemented (ADR-139, AB-26); five-minute idle run through the real tunnel passed twice (2026-12-07 record, transport evidence only); operator ADR-119 tunnel run outstanding (P1-14, ADR-147) | WIP |
+| P1-16 | Netmap stream keepalive | M | P1-06, P1-07, P1-08 | Implemented (ADR-139, AB-26); five-minute idle run through the real tunnel passed twice (2026-12-07 record, transport evidence only); planned keepalive counters not implemented; operator ADR-119 tunnel run outstanding (P1-14, ADR-147) | WIP |
 | P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence, P1-15 lab evidence, operator ADR-085 / ADR-119 tunnel stream run (hostname/route confirmation pending); origin mTLS/SG-17 deferred to P5 (ADR-147); owner acceptance | TODO |
 
 ## P2 — NAT traversal and relay

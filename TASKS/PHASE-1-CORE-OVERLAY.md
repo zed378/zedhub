@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13 and P1-15 are in `MEMORY/specs/`, and `P1-01b-backup-restore.md` is specified needing owner decisions on section 22 contracts. Owner decisions run to ADR-148 (ADR-141 to ADR-148 accepted 2026-12-08). P1-01 to P1-07 remain REVIEW; P1-08 to P1-13 and P1-15 remain WIP. The coordinator-supplied 2026-12-08 shared-VM overlay run on `ea60464` passed controller serve, S1 to S6, S8 and abandonment lifecycle; S6 is within ADR-140. `abandon_pending_status` remains pending; S7 remains in process only (ADR-115). The operator tunnel stream run (ADR-119, ADR-147) awaits the owner's hostname and route confirmation. P1-14 remains TODO; this evidence does not establish Phase 1 exit, which the owner accepts.
+**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13, P1-15 and P1-16 are in `MEMORY/specs/`, and `P1-01b-backup-restore.md` is specified needing owner decisions on section 22 contracts. Owner decisions run to ADR-148 (ADR-141 to ADR-148 accepted 2026-12-08). P1-01 to P1-07 remain REVIEW; P1-08 to P1-13, P1-15 and P1-16 remain WIP. The coordinator-supplied 2026-12-08 shared-VM overlay run on `ea60464` passed controller serve, S1 to S6, S8 and abandonment lifecycle; S6 is within ADR-140. `abandon_pending_status` remains pending; S7 remains in process only (ADR-115). The operator tunnel stream run (ADR-119, ADR-147) awaits the owner's hostname and route confirmation. P1-14 remains TODO; this evidence does not establish Phase 1 exit, which the owner accepts.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 
@@ -335,6 +335,26 @@ Latest restart evidence is run `202612081549301423015` on `ea60464`: `reconnecti
 **Definition of Done** — domain and URL forms parse identically; invalid forms are refused without echoing input; the pre-auth key is never sent to an address other than the bound one; the global DoD is met. Not done before the overlay lab shows it against the real controller.
 
 **Abuse cases tested** — AB-01 and AB-21 (wrong controller, key redirect, output redaction); AB-20 for the socket path.
+
+### P1-16 — Netmap stream keepalive
+
+| | |
+|---|---|
+| **Status** | WIP: opt-in schema fields, controller idle sender, agent receiver with rate cap, validators, fuzz targets, and AB-26 and compatibility tests are implemented (ADR-139, ADR-146). `P114_IDLE=1 P114_DURATION=5m` passed twice through the real tunnel on 2026-12-07 ([record](../MEMORY/records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The two planned keepalive counters are not implemented |
+| **Size** | M (estimate) |
+| **Depends on** | P1-06, P1-07, P1-08 |
+| **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [Attack surface](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) AB-26, [Specification](../MEMORY/specs/P1-16-netmap-keepalive.md), [Timing analysis](../MEMORY/specs/P1-16-keepalive-analysis.md), [ADRs](../MEMORY/DECISIONS.md) ADR-046, ADR-067, ADR-083, ADR-139, ADR-146, ADR-147 |
+| **Waits on** | `zedhub_control_keepalive_sent_total` and `zedhub_control_keepalive_skipped_total` (planned in the observability catalog); review. The operator tunnel run (ADR-119, ADR-147) is tracked on P1-14; origin mTLS/SG-17 deferred to P5 (ADR-147) |
+| **Specification required** | Yes — changes the control protocol |
+| **Surface** | controller, agent, protocol |
+
+**Goal** — keep an authorized but idle netmap stream open through the reference tunnel, which cut idle streams about 120 seconds after the last data, without changing netmap, lease, or authorization semantics.
+
+**Steps** — add the empty `Keepalive` controller payload and the `accepts_keepalive` subscription field without a protocol version bump; send one keepalive from the stream-owned timer after 30 s (`initial value`) without a netmap or keepalive send, only to opted-in subscribers; skip it when the bounded queue is full; accept it on the agent only after the subscription response, at most six per rolling 60 s (`initial value`); add validators, fuzz targets, compatibility and abuse tests; add the planned counters.
+
+**Definition of Done** — a stream that did not opt in never receives a keepalive, and older agents and controllers interoperate unchanged. Any netmap or keepalive send resets the idle interval. A full queue skips the keepalive without evicting a netmap or closing the stream; a stalled write still closes it under the existing deadline. The timer stops with the stream. A keepalive changes no view, sequence, history epoch, policy revision, lease, gate, installation state, or status, and is not logged per message. The agent closes on an early, nonempty, or over-cap keepalive. A five-minute idle run through the real tunnel passes; it is not evidence for ADR-084 or SG-17. Both counters exist without stream, node, network, or session labels, with an AB-21 test for their label bounds.
+
+**Abuse cases tested** — AB-26 (opt-in, idle queue, rate cap, ordering, wire bounds); AB-04 for malformed input; AB-05 for queue behavior; AB-10 for the compatibility matrix; AB-21 for diagnostics.
 
 ### P1-14 — Core overlay exit review
 

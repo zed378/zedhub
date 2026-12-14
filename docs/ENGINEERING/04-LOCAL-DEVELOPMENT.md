@@ -8,7 +8,7 @@ This document describes the local development entry points, agent process contra
 
 | Prerequisite | Requirement or unresolved choice |
 |---|---|
-| Go | `go1.27.4`, pinned by `go.mod` (`ADR-053`). |
+| Go | `go1.27.5`, pinned by `go.mod` (`ADR-149`). |
 | Contract tools | `buf` v1.47.2, `protoc-gen-go` v1.36.12, `protoc-gen-go-grpc` v1.6.2 (`ADR-086`). |
 | Static analysis | `golangci-lint` v2.15.0, `staticcheck` v0.8.2, `gosec` v2.30.0 (with `-exclude-generated`), `govulncheck` v1.8.0, `gitleaks` v8.28.0 (`ADR-053`). |
 | NAT lab host | Linux with network namespaces and `nftables 1.1.6` (`ADR-100`); controlled privilege for `zhlab-`-scoped lab setup. |

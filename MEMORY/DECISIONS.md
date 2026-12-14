@@ -2696,3 +2696,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Cancelling the parent request context inside the handler (loses the status code), and a stream adapter with per-call cancel (larger change, rejected in ADR-144).
 
 **Consequences**: ADR-144 is superseded for the join timing only. The P1-06 and P1-08 specifications and the observability document cite this ADR. Tests cover a stuck `Send`, a stuck `Recv`, and a normally ending stream that keeps its status code and counts no join timeout.
+
+## ADR-149 — Go toolchain 1.27.5 and golang.org/x/net v0.64.0 for standard library advisories
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-14 |
+| Status | Accepted |
+| Task | P1-13 (maintenance) |
+| Decision maker | Product owner |
+
+**Context**: On 2026-12-14 `govulncheck ./...` exited 3 with GO-2026-7037, 7038, 7039, 7049, 7051 and 7052, reachable from the code (some from the controller HTTPS server), so `make check` failed. They are fixed in Go 1.27.5; two also name `golang.org/x/net` before v0.64.0.
+
+**Decision**: Pin `go 1.27.5` in `go.mod` and `golang.org/x/net` v0.64.0 (`golang.org/x/crypto` moves to v0.60.0 with it). Install Go 1.27.5 on the development hosts and the lab VM. This supersedes the version pin of ADR-053; its analyzer pins stay.
+
+**Alternatives considered**: Staying on 1.27.4 and recording the advisories as accepted (leaves reachable vulnerabilities and a failing `make check`).
+
+**Consequences**: Specifications and records that name go1.27.4 describe the evidence of their time and are not rewritten.

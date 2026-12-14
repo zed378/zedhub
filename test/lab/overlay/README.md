@@ -148,6 +148,12 @@ Matches [P1-13 Section 08](../../../MEMORY/specs/P1-13-integration-and-abuse-sui
    namespaces, and compare before/after root IPv4/IPv6 routes, links, and
    stateless `nftables` SHA-256.
 
+## Unprivileged regression checks
+
+`bash test/lab/overlay/regression-test.sh` loads functions from `run.sh` and
+replaces host commands with stubs. It covers failed cleanup steps, a controller
+that does not stop, unreadable artifacts and a namespace collision.
+
 ## Linux VM commands
 
 `--output DIR` selects the evidence directory. Before creating any namespace
@@ -195,7 +201,7 @@ sudo bash test/lab/overlay/run.sh --strict-p1-13
 # Helper unit tests (unprivileged):
 GOTOOLCHAIN=local GOPROXY=off go test -count=1 -timeout=60s -v ./test/lab/overlay/cmd/labtls
 
-# Interruption cleanup checks at all three checkpoints:
+# Interruption cleanup checks at all four checkpoints:
 sudo env PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local GOPROXY=off bash test/lab/overlay/interrupt-test.sh
 ```
 

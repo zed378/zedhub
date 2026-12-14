@@ -16,7 +16,7 @@ s4_extract_ips() {
 s4_json_uint() {
   local json_text=$1 field=$2 pat
   pat="\"$field\":([0-9]+)"
-  [[ $json_text =~ $pat ]] || lab_die "S4: missing uint field in JSON"
+  [[ $json_text =~ $pat ]] || { lab_die "S4: missing uint field in JSON"; return 1; }
   printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
@@ -94,13 +94,28 @@ s4_wait_file() {
   lab_die "S4: timed out waiting for helper readiness"
 }
 
+# s4_wait_exit waits at most 20 s (initial value) and requires the wanted exit
+# status, so a helper that failed after readiness does not count as stopped.
+s4_wait_exit() {
+  local pid=$1 want=$2 attempt rc=0
+  for ((attempt=0; attempt<400; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+  done
+  if ((attempt == 400)); then
+    lab_die "S4: process did not exit in time"
+    return 1
+  fi
+  wait "$pid" 2>/dev/null || rc=$?
+  drop_owned_pid "$pid"
+  [[ $rc -eq $want ]] || { lab_die "S4: process exited with an unexpected status"; return 1; }
+}
+
 s4_stop_pid() {
   local pid=$1
-  if [[ -n "$pid" ]]; then
-    kill -TERM "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    drop_owned_pid "$pid"
-  fi
+  [[ -n "$pid" ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || true
+  s4_wait_exit "$pid" 0
 }
 
 s4_setup_ctrl_db() {
@@ -196,8 +211,7 @@ EOF
 
   lab_ns_exec "$s4e_ns" "$real_nft" add table inet zhlab_unrelated
   kill -KILL "$ver_daemon_pid" 2>/dev/null || true
-  wait "$ver_daemon_pid" 2>/dev/null || true
-  drop_owned_pid "$ver_daemon_pid"
+  s4_wait_exit "$ver_daemon_pid" 137 || return 1
   rm -f -- "$ver_sock"
   s4_stop_pid "$ver_ctrl_pid"
 
@@ -220,18 +234,21 @@ EOF
   chmod 0755 "$ver_dir/fakebin/nft"
 
   set +e
-  lab_ns_exec "$s4e_ns" env PATH="$ver_dir/fakebin:$PATH" "$BIN_DIR/zedhubd" \
+  # A daemon that wrongly keeps running must fail the check, not stall the lab.
+  lab_ns_exec "$s4e_ns" timeout --kill-after=2s 30s env PATH="$ver_dir/fakebin:$PATH" "$BIN_DIR/zedhubd" \
     --config "$ver_cfg" --socket "$ver_sock" > "$ver_dir/zedhubd-refused.log" 2>&1
   rc=$?
   set -e
   [[ $rc -eq 1 ]] || lab_die "S4(e1) refused nftables version expected exit 1"
   [[ ! -e "$ver_sock" ]] || lab_die "S4(e1) zedhubd opened socket despite refused nftables version"
-  [[ $(grep -c '^STDIN:' "$ver_dir/nft-calls.log" || true) -eq 1 ]] || \
+  [[ $(lab_count_matches '^STDIN:' "$ver_dir/nft-calls.log") -eq 1 ]] || \
     lab_die "S4(e1) expected exactly 1 close-only nft -f call (ADR-106)"
   grep -Fq 'STDIN:flush set inet zedhub_filter gate_open' "$ver_dir/nft-calls.log" || \
     lab_die "S4(e1) close-only nft call did not flush gate_open (ADR-106)"
-  ! grep -Fq ' -j ' "$ver_dir/nft-calls.log" || \
+  lab_grep_absent -E '^ARGS:(.* )?-j( |$)' "$ver_dir/nft-calls.log" || {
     lab_die "S4(e1) unexpectedly performed nft -j readback on refused version (ADR-106)"
+    return 1
+  }
   lab_ns_exec "$s4e_ns" "$real_nft" list table inet zhlab_unrelated > "$ver_dir/unrelated-after.txt"
   local e1_nft_after e1_gate_drops_before e1_gate_drops_after e1_acc_before e1_acc_after
   e1_nft_after=$(s4_nft_status "$s4e_ns" zhlab-wg4a)
@@ -324,10 +341,12 @@ EOF
   local e2_attempt
   for ((e2_attempt=0; e2_attempt<100; e2_attempt++)); do
     e2_link_out=$(lab_ns_exec "$s4e_ns" ip link show dev zhlab-wg4b)
-    grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || break
+    if lab_grep_absent -E '<([^>]*,)?UP(,|>)' <<<"$e2_link_out"; then break; fi
     sleep 0.05
   done
-  ! grep -Eq '<([^>]*,)?UP(,|>)' <<<"$e2_link_out" || lab_die "S4(e2) zhlab-wg4b remained UP after Isolate"
+  ((e2_attempt < 100)) || { lab_die "S4(e2) zhlab-wg4b remained UP after Isolate"; return 1; }
+  # Only the injected failure removes this marker; another cause must not pass.
+  [[ ! -e "$bar_fail" ]] || { lab_die "S4(e2) injected barrier failure was not consumed"; return 1; }
 
   stop_daemon_clean bar_daemon_pid "$bar_sock" "s4e-bar"
   s4_stop_pid "$bar_ctrl_pid"
@@ -607,8 +626,7 @@ run_s4_ping_denied() {
     -ifname=zhlab-wga -src=fd00:dead::99 -dst="$b_v6" -kind=echo-req -id=16740 -seq=4
   sleep 0.25
   : > "$obs_stop"
-  wait "$obs_pid"
-  drop_owned_pid "$obs_pid"
+  s4_wait_exit "$obs_pid" 0
 
   obs_json=$(< "$obs_out")
   local tx_cnt spoof_cnt ovl_v4 ovl_v6
@@ -620,10 +638,13 @@ run_s4_ping_denied() {
   (( spoof_cnt == 0 && ovl_v4 == 0 && ovl_v6 == 0 )) || \
     lab_die "S4(d) spoofed inner packet leaked past WireGuard AllowedIPs onto zhlab-wgb"
   b_nft_after=$(s4_nft_status "$REACHABLE_B_NS" zhlab-wgb)
-  local fld
+  local fld fld_before fld_after
   for fld in pre_frag_drops in_filter_drops echo_in_drops echo_in_accepts; do
-    if (( $(s4_json_uint "$b_nft_before" "$fld") != $(s4_json_uint "$b_nft_after" "$fld") )); then
+    fld_before=$(s4_json_uint "$b_nft_before" "$fld") || return 1
+    fld_after=$(s4_json_uint "$b_nft_after" "$fld") || return 1
+    if [[ -z $fld_before || $fld_before != "$fld_after" ]]; then
       lab_die "S4(d) B nftables counter changed during spoof burst"
+      return 1
     fi
   done
 

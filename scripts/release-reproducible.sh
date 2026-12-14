@@ -31,6 +31,10 @@ if [[ ${1:-} == --verify-build ]]; then
   go_version=$(GOTOOLCHAIN=local "$go_bin" version)
 
   if [[ -n ${REPRO_TARGETS:-} ]]; then
+    if [[ $REPRO_TARGETS == *$'\n'* || $REPRO_TARGETS == *$'\r'* || $REPRO_TARGETS != *[![:space:]]* ]]; then
+      echo 'release-reproducible: invalid REPRO_TARGETS, expected a space-separated list' >&2
+      exit 1
+    fi
     read -r -a targets <<< "$REPRO_TARGETS"
   else
     targets=(

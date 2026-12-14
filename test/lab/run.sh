@@ -38,24 +38,56 @@ done
 lab_require_commands ip nft go
 [[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 [[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
+NAMESPACES=()
+new_namespace() {
+  local namespace=$1 pending=0
+  [[ "$namespace" == zhlab-* ]] || lab_die "namespace is not zhlab-scoped: $namespace"
+  if lab_ns_exists "$namespace"; then lab_die "namespace already exists: $namespace"; fi
+  trap 'pending=130' INT
+  trap 'pending=143' TERM
+  ip netns add "$namespace" || lab_die "could not create namespace $namespace"
+  NAMESPACES+=("$namespace")
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if ((pending)); then exit "$pending"; fi
+}
 if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
   # A disposable zhlab namespace proves that this kernel/container permits netns creation.
   preflight_ns="zhlab-preflight-$$"
-  ip netns add "$preflight_ns" || lab_die "kernel network namespace creation is unavailable"
-  ip netns del "$preflight_ns" || lab_die "could not remove preflight namespace $preflight_ns"
-  echo "test-lab: prerequisites passed (Linux, root, ip, nft, go, network namespaces)"
+  cleanup_preflight() {
+    local status=$?
+    trap '' INT TERM
+    if ((${#NAMESPACES[@]})) && ! ip netns del "$preflight_ns"; then
+      echo "test-lab: could not remove preflight namespace $preflight_ns" >&2
+      if ((status == 0)); then status=1; fi
+    fi
+    if ((status == 0)); then
+      echo "test-lab: prerequisites passed (Linux, root, ip, nft, go, network namespaces)"
+    fi
+    exit "$status"
+  }
+  trap cleanup_preflight EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  new_namespace "$preflight_ns"
   exit 0
 fi
 valid_run_id() { [[ "$1" =~ ^[A-Za-z0-9]+$ ]]; }
 
 cleanup_known_run() {
-  local tag=$1 profile
+  local tag=$1 profile namespace inventory failed=0
+  local -a expected=()
+  inventory=$(ip netns list | awk '{print $1}') || return 1
   for profile in full-cone restricted-cone port-restricted symmetric cgnat; do
-    lab_delete_namespace "$tag-$profile-member"
-    lab_delete_namespace "$tag-$profile-nat"
-    lab_delete_namespace "$tag-$profile-provider"
+    expected+=("$tag-$profile-member" "$tag-$profile-nat")
   done
-  lab_delete_namespace "$tag-svc"
+  expected+=("$tag-cgnat-provider" "$tag-svc")
+  for namespace in "${expected[@]}"; do
+    if [[ $'\n'$inventory$'\n' == *$'\n'"$namespace"$'\n'* ]]; then
+      ip netns del "$namespace" || failed=1
+    fi
+  done
+  return "$failed"
 }
 if [[ -n "$CLEANUP_ID" ]]; then
   valid_run_id "$CLEANUP_ID" || lab_die "cleanup run id must contain only letters and digits"
@@ -68,44 +100,57 @@ RUN_ID=${ZHLAB_RUN_ID:-$(date -u +%Y%m%d%H%M%S)$$}
 valid_run_id "$RUN_ID" || lab_die "ZHLAB_RUN_ID must contain only letters and digits"
 RUN_TAG="zhlab-$RUN_ID" SVC_NS="zhlab-$RUN_ID-svc"
 if [[ -z "$OUTPUT_DIR" ]]; then OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zhlab-$RUN_ID.XXXXXX"); else mkdir -p -- "$OUTPUT_DIR"; fi
-chmod 700 "$OUTPUT_DIR"
+for artifact in "$OUTPUT_DIR/profiles.tsv" "$OUTPUT_DIR/result.txt" "$OUTPUT_DIR"/probe-*.log; do
+  if [[ -e "$artifact" || -L "$artifact" ]]; then
+    lab_die "existing lab evidence: use a fresh output directory"
+  fi
+done
+chmod 700 -- "$OUTPUT_DIR"
 ip route show > "$OUTPUT_DIR/root-ip-route.before.txt"
 ip -6 route show > "$OUTPUT_DIR/root-ip6-route.before.txt"
-NAMESPACES=() ECHO_PIDS=() CLEANED=0
+ECHO_PIDS=() CLEANED=0
 cleanup() {
   local status=$?
   [[ $CLEANED -eq 1 ]] && return "$status"
   CLEANED=1
+  trap '' INT TERM
   local pid idx created
   for pid in "${ECHO_PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   for pid in "${ECHO_PIDS[@]}"; do wait "$pid" 2>/dev/null || true; done
-  for ((idx=${#NAMESPACES[@]}-1; idx>=0; idx--)); do lab_delete_namespace "${NAMESPACES[$idx]}"; done
-  ip route show > "$OUTPUT_DIR/root-ip-route.after.txt"
-  ip -6 route show > "$OUTPUT_DIR/root-ip6-route.after.txt"
-  if ! cmp -s "$OUTPUT_DIR/root-ip-route.before.txt" "$OUTPUT_DIR/root-ip-route.after.txt" || \
-     ! cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt"; then
-    echo "test-lab: root namespace routes changed during run" >&2
-    status=1
+  for ((idx=${#NAMESPACES[@]}-1; idx>=0; idx--)); do
+    if ! ip netns del "${NAMESPACES[$idx]}" && ((status == 0)); then status=1; fi
+  done
+  local ipv4=false ipv6=false remaining=unknown
+  if ip route show > "$OUTPUT_DIR/root-ip-route.after.txt" &&
+     cmp -s "$OUTPUT_DIR/root-ip-route.before.txt" "$OUTPUT_DIR/root-ip-route.after.txt"; then ipv4=true; fi
+  if ip -6 route show > "$OUTPUT_DIR/root-ip6-route.after.txt" &&
+     cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt"; then ipv6=true; fi
+  if [[ $ipv4 != true || $ipv6 != true ]]; then
+    echo "test-lab: could not verify unchanged root namespace routes" >&2
+    if ((status == 0)); then status=1; fi
   fi
-  ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.remaining.txt"
-  if [[ -s "$OUTPUT_DIR/namespaces.remaining.txt" ]]; then
-    echo "test-lab: zhlab namespaces remain after cleanup" >&2
-    status=1
+  if ! ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.remaining.txt" ||
+     ! remaining=$(tr '\n' ',' < "$OUTPUT_DIR/namespaces.remaining.txt"); then
+    remaining=unknown
+  fi
+  if [[ -n $remaining ]]; then
+    echo "test-lab: could not verify namespace cleanup" >&2
+    if ((status == 0)); then status=1; fi
   fi
   {
     echo "run_id=$RUN_ID"
     created=$(IFS=,; echo "${NAMESPACES[*]}")
     echo "namespaces_created=$created"
-    echo "namespaces_remaining=$(tr '\n' ',' < "$OUTPUT_DIR/namespaces.remaining.txt")"
-    echo "root_ipv4_routes_unchanged=$(cmp -s "$OUTPUT_DIR/root-ip-route.before.txt" "$OUTPUT_DIR/root-ip-route.after.txt" && echo true || echo false)"
-    echo "root_ipv6_routes_unchanged=$(cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt" && echo true || echo false)"
-  } > "$OUTPUT_DIR/run-summary.txt"
+    echo "namespaces_remaining=$remaining"
+    echo "root_ipv4_routes_unchanged=$ipv4"
+    echo "root_ipv6_routes_unchanged=$ipv6"
+  } > "$OUTPUT_DIR/run-summary.txt" || { if ((status == 0)); then status=1; fi; }
   if [[ $status -ne 0 ]]; then
     echo "test-lab: run $RUN_ID failed; scoped cleanup attempted (evidence: $OUTPUT_DIR)" >&2
   else
     echo "test-lab: run $RUN_ID cleaned up (evidence: $OUTPUT_DIR)"
   fi
-  return "$status"
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -122,13 +167,6 @@ interrupt_at() {
   fi
 }
 
-new_namespace() {
-  local namespace=$1
-  [[ "$namespace" == zhlab-* ]] || lab_die "namespace is not zhlab-scoped: $namespace"
-  if lab_ns_exists "$namespace"; then lab_die "namespace already exists: $namespace"; fi
-  ip netns add "$namespace"
-  NAMESPACES+=("$namespace")
-}
 new_veth_pair() {
   local left=$1 right=$2 left_ns=$3 right_ns=$4
   [[ "$left" == zhlab-* && "$right" == zhlab-* ]] || lab_die "veth names must be zhlab-scoped"
@@ -618,6 +656,7 @@ if ((CALIBRATE_ONLY == 0)); then
   [[ "$full_to_sym_obs" == "$full_mapped" ]] || lab_die "full-cone->symmetric observed $full_to_sym_obs, expected $full_mapped"
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
   echo "raw_udp_member_to_member=full-cone_to_symmetric_observed=passed" | tee -a "$OUTPUT_DIR/result.txt"
+  echo "raw_udp=passed (synthetic proof; see $OUTPUT_DIR)" | tee -a "$OUTPUT_DIR/result.txt"
+else
+  echo "calibration=passed" | tee -a "$OUTPUT_DIR/result.txt"
 fi
-
-echo "raw_udp=passed (synthetic proof; see $OUTPUT_DIR)" | tee -a "$OUTPUT_DIR/result.txt"

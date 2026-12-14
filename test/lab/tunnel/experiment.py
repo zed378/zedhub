@@ -79,6 +79,8 @@ def command(opts):
     if opts.action == "observe":
         if not re.fullmatch(r"[1-9][0-9]{0,4}[smh]", opts.duration):
             raise Failure()
+        if int(opts.duration[:-1]) > {"s": 86400, "m": 1440, "h": 24}[opts.duration[-1]]:
+            raise Failure()
         argv = [opts.binary, "--config", opts.config, "--duration", opts.duration]
         if opts.signal_file:
             argv += ["--signal-file", opts.signal_file]
@@ -137,14 +139,16 @@ def bounded(argv, data=None, timeout=TIMEOUT):
                 raise Failure()
         return bytes(output)
     finally:
-        # P1-14: every exit, including timeout/overflow/interruption, reaps only
-        # this owned child. No worker thread or background process survives.
-        if child.poll() is None:
-            child.kill()
-        child.wait()
-        child.stdout.close()
-        if child.stdin is not None:
-            child.stdin.close()
+        try:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=TIMEOUT)
+        finally:
+            try:
+                child.stdout.close()
+            finally:
+                if child.stdin is not None:
+                    child.stdin.close()
 
 
 def presented_bundle(host):

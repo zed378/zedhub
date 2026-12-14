@@ -30,7 +30,8 @@ packages=(github.com/golangci/golangci-lint/v2/cmd/golangci-lint honnef.co/go/to
 versions=(v2.15.0 v0.8.2 v2.30.0 v1.8.0 v1.47.2 v8.28.0 v1.36.12 v1.6.2)
 tool_dir="$PWD/.tools/bin"
 suffix=
-[[ $(go env GOHOSTOS) != windows ]] || suffix=.exe
+host_os=$(go env GOHOSTOS) || fail 'cannot determine GOHOSTOS'
+[[ $host_os != windows ]] || suffix=.exe
 missing=0
 for i in "${!names[@]}"; do
     binary="$tool_dir/${names[$i]}$suffix"

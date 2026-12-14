@@ -7,8 +7,10 @@
 #
 # Usage (root, lab VM): sudo P114_CERT_DIR=... P114_BIN_DIR=... [P114_DURATION=5m] bash run-p1-14-direct.sh
 # No hostname, token or public network is used. The namespace has loopback only.
+set +x
+set +v
 umask 077
-set -uo pipefail
+set -euo pipefail
 
 fail() { printf '%s\n' "p1-14-direct: FAIL ($1)" >&2; exit 1; }
 [[ $(id -u) == 0 ]] || fail root
@@ -22,28 +24,55 @@ for t in zedhub-controller zedhubd zedhub labinject labtls zhlab-streamprobe; do
 done
 [[ -f "$cert_dir/controller.pem" && -f "$cert_dir/controller.key" && -f "$cert_dir/origin-ca.pem" ]] || fail certs
 
-work=$(mktemp -d /tmp/zhlab-p114d-state.XXXXXXXX)
-chmod 700 "$work"
-ns="zhlab-p114d-${work##*.}"
+work= ns= own_ns=0 own_hosts=0
 controller_pid= daemon_pid= probe_pid=
-cleanup() {
-  local rc=$?
-  trap - EXIT INT TERM
-  set +e
-  for p in "$probe_pid" "$daemon_pid" "$controller_pid"; do
-    [[ -n "$p" ]] && { kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; }
+stop_owned() {
+  local pid=${!1} i status=0
+  [[ -n "$pid" ]] || return 0
+  kill -TERM "$pid" 2>/dev/null || status=1
+  for ((i=0; i<200; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
   done
-  ip netns delete "$ns" 2>/dev/null
-  rm -f -- "/etc/netns/$ns/hosts"; rmdir -- "/etc/netns/$ns" 2>/dev/null; rmdir -- /etc/netns 2>/dev/null
-  rm -rf -- "$work"
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -KILL "$pid" 2>/dev/null || true
+    status=1
+  fi
+  wait "$pid" 2>/dev/null || status=1
+  printf -v "$1" ''
+  return "$status"
+}
+cleanup() {
+  local rc=$? failed=0
+  trap - EXIT
+  trap '' INT TERM
+  set +e
+  stop_owned probe_pid || failed=1
+  stop_owned daemon_pid || failed=1
+  stop_owned controller_pid || failed=1
+  if ((own_ns)); then ip netns delete "$ns" || failed=1; fi
+  if ((own_hosts)); then
+    rm -f -- "/etc/netns/$ns/hosts" || failed=1
+    rmdir -- "/etc/netns/$ns" || failed=1
+  fi
+  if [[ -n "$work" ]]; then rm -rf -- "$work" || failed=1; fi
+  if ((rc == 0)); then
+    ((failed == 0)) || fail cleanup
+    echo 'p1-14-direct: PASS'
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+work=$(mktemp -d /tmp/zhlab-p114d-state.XXXXXXXX) || fail tempdir
+chmod 700 "$work"
+ns="zhlab-p114d-${work##*.}"
 ip netns add "$ns" || fail netns
+own_ns=1
 mkdir -p -- /etc/netns && mkdir -m 700 -- "/etc/netns/$ns" || fail netns-dir
+own_hosts=1
 printf '%s\n' '127.0.0.1 localhost controller.zhlab.test' > "/etc/netns/$ns/hosts"
 ip -n "$ns" link set lo up || fail lo
 
@@ -96,7 +125,7 @@ PY
   [[ -S "$sock" ]] || fail daemon-socket
   ip netns exec "$ns" "$bin/zedhub" up --socket "$sock" --controller controller.zhlab.test \
     --network "$network" --preauth-key-file "$work/$node/preauth" >/dev/null 2>&1 || fail enroll
-  kill -TERM "$daemon_pid"; wait "$daemon_pid" 2>/dev/null; daemon_pid=
+  stop_owned daemon_pid || fail daemon-stop
 done
 echo 'agents=enrolled_and_stopped'
 
@@ -106,7 +135,13 @@ admin node set-endpoint "$node_a" --network "$network" --endpoint 192.0.2.1:5182
 admin node set-endpoint "$node_b" --network "$network" --endpoint 192.0.2.2:51820 >/dev/null 2>&1 || fail endpoint
 
 started=$(date +%s)
-ip netns exec "$ns" "$bin/zhlab-streamprobe" --config "$work/a/agent.json" --duration "$duration" >/dev/null 2>&1 &
+probe_limit() {
+  local seconds=${duration%?}
+  case $duration in *m) ((seconds*=60));; *h) ((seconds*=3600));; esac
+  # P1-14: streamprobe startup (duration + 15s + 1s), observation, then 20s helper allowance.
+  printf '%ss' "$((2 * seconds + 16 + 20))"
+}
+timeout --kill-after=2s "$(probe_limit)" ip netns exec "$ns" "$bin/zhlab-streamprobe" --config "$work/a/agent.json" --duration "$duration" >/dev/null 2>&1 &
 probe_pid=$!
 sleep 20
 kill -0 "$probe_pid" 2>/dev/null || fail probe-early
@@ -116,7 +151,6 @@ admin grant revoke --network "$network" --source "$node_a" --dest "$node_b" >/de
 if wait "$probe_pid"; then
   probe_pid=
   echo "stream=observed elapsed_s=$(( $(date +%s) - started ))"
-  echo 'p1-14-direct: PASS'
 else
   probe_pid=
   echo "stream=ended_early elapsed_s=$(( $(date +%s) - started ))"

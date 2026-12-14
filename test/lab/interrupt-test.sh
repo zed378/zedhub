@@ -41,7 +41,8 @@ assert_no_resources() {
   local run_id=$1 stage_dir=$2 namespace proc executable short_id
   local -a namespaces=()
   ip netns list > "$stage_dir/namespaces.after.txt"
-  mapfile -t namespaces < <(awk '{print $1}' "$stage_dir/namespaces.after.txt")
+  awk '{print $1}' "$stage_dir/namespaces.after.txt" > "$stage_dir/namespace-names.txt" || return 1
+  mapfile -t namespaces < "$stage_dir/namespace-names.txt" || return 1
   for namespace in "${namespaces[@]}"; do
     [[ "$namespace" != "zhlab-$run_id-"* ]] || lab_die "namespace remains: $namespace"
     # P0-06: also catch a leaked veth moved to another named namespace.
@@ -51,6 +52,9 @@ assert_no_resources() {
   short_id=${run_id:0:5}
   if grep -E "zhlab-([mnespq][1-5]-$short_id|$run_id)([@:[:space:]]|-)" "$stage_dir/all-links.after.txt"; then
     lab_die "run-owned veth remains for $run_id"
+  elif [[ $? -ne 1 ]]; then
+    lab_die "could not scan links for $run_id"
+    return 1
   fi
   # P0-06: executable identity catches orphan probes even after netns unmount.
   # Never use broad pkill/killall on the shared VM.
@@ -62,6 +66,19 @@ assert_no_resources() {
     esac
   done
 }
+
+check_scan_failures() (
+  local fixture="$OUTPUT_DIR/scan-test"
+  mkdir -m 700 -- "$fixture"
+  ip() { return 0; }
+  if (awk() { return 2; }; assert_no_resources fixture "$fixture") 2>/dev/null; then
+    lab_die "namespace parser failure accepted as clean"
+  fi
+  if (grep() { return 2; }; assert_no_resources fixture "$fixture") 2>/dev/null; then
+    lab_die "link scan failure accepted as clean"
+  fi
+)
+check_scan_failures
 
 for stage in after-namespaces after-nftables during-probes; do
   stage_dir="$OUTPUT_DIR/$stage"

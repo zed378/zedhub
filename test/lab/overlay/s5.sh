@@ -38,6 +38,11 @@ wait_for_log_after_line() {
   lab_die "$label: timed out waiting for '$needle' after line $start_line in $log_path"
 }
 
+# A listing that does not show the set proves nothing about its elements.
+s5_set_is_empty() {
+  [[ $1 == *"set $2 {"* && $1 != *'elements ='* ]]
+}
+
 assert_nft_sets_empty() {
   local ns=$1 label=$2 set_name contents
   shift 2
@@ -46,9 +51,9 @@ assert_nft_sets_empty() {
     contents=$(lab_ns_exec "$ns" timeout 2s nft list set inet zedhub_filter "$set_name") || {
       lab_die "$label: could not read nft set $set_name"; return 1;
     }
-    if grep -Fq 'elements =' <<<"$contents"; then
-      lab_die "$label: nft set $set_name is unexpectedly non-empty"
-    fi
+    s5_set_is_empty "$contents" "$set_name" || {
+      lab_die "$label: nft set $set_name is unexpectedly non-empty"; return 1;
+    }
   done
 }
 
@@ -62,7 +67,7 @@ wait_for_nft_sets_empty() {
       contents=$(lab_ns_exec "$ns" timeout 2s nft list set inet zedhub_filter "$set_name") || {
         lab_die "$label: could not read nft set $set_name"; return 1;
       }
-      if grep -Fq 'elements =' <<<"$contents"; then empty=0; fi
+      s5_set_is_empty "$contents" "$set_name" || empty=0
     done
     [[ $empty -eq 1 ]] && return 0
     sleep 0.2
@@ -152,7 +157,7 @@ nft_echo_out_drops() {
   local ns=$1 contents
   contents=$(lab_ns_exec "$ns" timeout 2s nft list chain inet zedhub_filter echo_out) || return 1
   printf '%s\n' "$contents" | \
-    awk '/counter packets [0-9]+ bytes [0-9]+ drop/ {for (i=1; i<=NF; i++) if ($i == "packets") sum += $(i+1)} END {print sum+0}'
+    awk '/counter packets [0-9]+ bytes [0-9]+ drop/ {for (i=1; i<=NF; i++) if ($i == "packets") {sum += $(i+1); seen=1}} END {if (!seen) exit 1; print sum+0}'
 }
 
 run_s5_revocation() {
@@ -386,10 +391,11 @@ run_s5_revocation() {
   OWNED_PIDS+=("$DAEMON_E_PID")
   wait_for_socket "$SOCK_E" "$DAEMON_E_PID" "member-e" "$OUTPUT_DIR/zedhubd-e.log"
 
-  lab_ns_exec "$MEMBER_E_NS" "$BIN_DIR/zedhub" up \
-    --socket "$SOCK_E" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_E_FILE" --json \
-    > "$OUTPUT_DIR/s5-up-e.json"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/s5-up-e.json" || lab_die "S5 zedhub up E leaked preauth key"
+  # AB-21: scan before saving, so rejected output never becomes an artifact.
+  local up_e_json
+  up_e_json=$(lab_ns_exec "$MEMBER_E_NS" "$BIN_DIR/zedhub" up \
+    --socket "$SOCK_E" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_E_FILE" --json)
+  p115_safe_output "$up_e_json" "$KEY_E_FILE" "$OUTPUT_DIR/s5-up-e.json"
   grep -Fq '"state":"connected"' "$OUTPUT_DIR/s5-up-e.json" || lab_die "S5 zedhub up E did not report connected state"
 
   lab_ns_exec "$MEMBER_E_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_E" --json > "$OUTPUT_DIR/s5-status-e.json"
@@ -410,8 +416,8 @@ run_s5_revocation() {
 
   net_info_after=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network get net1 --db "$CTRL_DB_PATH")
   printf '%s\n' "$net_info_after" > "$OUTPUT_DIR/s5-network-after.log"
-  grep -Fq 'nodes_active=3' "$OUTPUT_DIR/s5-network-after.log" || lab_die "S5 expected nodes_active=3 after Node E enrollment"
-  grep -Fq 'nodes_removed=1' "$OUTPUT_DIR/s5-network-after.log" || lab_die "S5 expected nodes_removed=1 after Node B removal"
+  [[ $(extract_kv_field "$net_info_after" nodes_active) == 3 ]] || lab_die "S5 expected nodes_active=3 after Node E enrollment"
+  [[ $(extract_kv_field "$net_info_after" nodes_removed) == 1 ]] || lab_die "S5 expected nodes_removed=1 after Node B removal"
 
   # Confirm Node E operates cleanly as a replacement peer with A before S8 teardown.
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node set-endpoint "$NODE_E_ID" \

@@ -55,6 +55,8 @@ def main(args=None):
         parser.add_argument("--dry-run", action="store_true")
         parser.add_argument("--origin-mtls-verified", action="store_true")
         opts = parser.parse_args(args)
+        if opts.token_file == "":
+            raise Failure()
         if not opts.dry_run and not opts.origin_mtls_verified:
             raise Failure()
         binary = shutil.which("cloudflared")
@@ -74,32 +76,51 @@ def main(args=None):
         # AB-21: never let inherited TLS diagnostics persist session secrets.
         child_env.pop("SSLKEYLOGFILE", None)
         child_env["TUNNEL_TOKEN"] = value
-        # AB-21: neither raw cloudflared diagnostics nor argv may expose token.
-        child = subprocess.Popen(
-            [binary, "tunnel", "--no-autoupdate", "run"],
-            env=child_env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        # P1-14: own and reap only this child, including parent-only SIGTERM.
+        # P1-14: defer interrupts until Popen returns the owned child handle.
+        stopping = False
+        waiting = False
+
         def interrupted(signum, frame):
-            raise KeyboardInterrupt()
+            nonlocal stopping
+            stopping = True
+            if waiting:
+                raise KeyboardInterrupt()
+
         old_term = signal.signal(signal.SIGTERM, interrupted)
+        old_int = signal.signal(signal.SIGINT, interrupted)
         try:
-            code = child.wait()
+            child = subprocess.Popen(
+                [binary, "tunnel", "--no-autoupdate", "run"],
+                env=child_env, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            try:
+                waiting = True
+                while not stopping:
+                    try:
+                        code = child.wait(timeout=10)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                else:
+                    raise Failure()
+            finally:
+                waiting = False
+                if child.poll() is None:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=10)  # Initial cleanup budget.
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=10)
         finally:
+            signal.signal(signal.SIGINT, old_int)
             signal.signal(signal.SIGTERM, old_term)
-            if child.poll() is None:
-                child.terminate()
-                try:
-                    child.wait(timeout=10)  # Initial cleanup budget.
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
-        if code != 0:
+        if stopping or code != 0:
             raise Failure()
         print("tunnel: connector stopped")
         return 0
-    except (Failure, OSError, UnicodeError, ValueError, KeyboardInterrupt):
+    except (Failure, OSError, UnicodeError, ValueError, KeyboardInterrupt, subprocess.TimeoutExpired):
         print("tunnel: refused or connector failed; see preparation checklist", file=sys.stderr)
         return 1
 

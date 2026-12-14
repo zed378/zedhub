@@ -48,6 +48,28 @@ class AbandonObserverTests(unittest.TestCase):
         worker.wait.assert_called_once_with(timeout=3)
         self.assertEqual(output.getvalue(), '')
 
+    def test_refusal_during_late_status_cannot_pass(self):
+        worker = self.worker([None, 5, 5])
+        output = io.StringIO()
+        with patch.object(observer.subprocess, 'Popen', return_value=worker), \
+             patch.object(observer.time, 'monotonic', side_effect=[0, 19, 21]), \
+             patch.object(observer, 'status', side_effect=['abandoning', 'down']), \
+             contextlib.redirect_stdout(output), self.assertRaises(ValueError):
+            observer.observe('binary', 'socket', 'network', 'key')
+        self.assertEqual(output.getvalue(), '')
+        worker.wait.assert_called_once_with(timeout=3)
+
+    def test_join_timeout_does_not_enter_unbounded_context_exit(self):
+        worker = self.worker([None, None])
+        worker.wait.side_effect = observer.subprocess.TimeoutExpired('up', 3)
+        with patch.object(observer.subprocess, 'Popen', return_value=worker), \
+             patch.object(observer, 'status', side_effect=ValueError), \
+             self.assertRaises(observer.subprocess.TimeoutExpired):
+            observer.observe('binary', 'socket', 'network', 'key')
+        worker.kill.assert_called_once_with()
+        worker.wait.assert_called_once_with(timeout=3)
+        worker.__exit__.assert_not_called()
+
     def test_unexpected_success_is_refused(self):
         worker = self.worker([0, 0])
         worker.returncode = 0
@@ -60,7 +82,8 @@ class AbandonObserverTests(unittest.TestCase):
 
     def test_status_rejects_authority_or_missing_abandonment_field(self):
         for fields in ({'gateOpen': True}, {'controllerConnected': True},
-                       {'abandoning': False}, {'state': 'connected'}):
+                       {'abandoning': False}, {'state': 'connected'},
+                       {'state': 'down'}, {'state': 'connecting'}):
             value = {'state': 'abandoning', 'abandoning': True,
                      'gateOpen': False, 'controllerConnected': False}
             value.update(fields)

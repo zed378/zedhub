@@ -81,6 +81,33 @@ run_invalid_arg_case() {
   echo "overlay_preflight_${label}=passed"
 }
 
+(
+  source "$SCRIPT_DIR/p115.sh"
+  if p115_safe_output 'ordinary output' "$TMP_ROOT/missing-patterns" "$TMP_ROOT/evidence" 2>/dev/null ||
+     [[ -e "$TMP_ROOT/evidence" ]]; then
+    lab_die 'P1-15 published evidence without a readable key pattern file'
+  fi
+  grep() { if [[ $1 == -Eq ]]; then return 2; fi; command grep "$@"; }
+  if p115_safe_output 'ordinary output' /dev/null "$TMP_ROOT/evidence" 2>/dev/null ||
+     [[ -e "$TMP_ROOT/evidence" ]]; then
+    lab_die 'P1-15 accepted a failed marker scan'
+  fi
+)
+
+(
+  source "$SCRIPT_DIR/s8.sh"
+  BIN_DIR=$TMP_ROOT
+  assert_daemon_alive() { :; }
+  lab_ns_exec() { printf '%s\n' 'still present'; }
+  grep() { return 2; }
+  if (overlay_wait_for_status zhlab-test unused "$TMP_ROOT/status" absent present S8) 2>/dev/null; then
+    lab_die 'S8 accepted an unreadable status as proof of absence'
+  fi
+  rc=0
+  s8_resources_absent zhlab-test '' '' '' '' 2>/dev/null || rc=$?
+  [[ $rc == 2 ]] || lab_die 'S8 failed to distinguish a teardown scan error from a match'
+)
+
 run_missing_tool_case nft
 run_missing_tool_case ip
 run_missing_tool_case go

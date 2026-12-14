@@ -54,6 +54,11 @@ record setup_missing_pinned_tool "$missing_status" "$missing_output" 'Missing pi
 cat > "$tmp_root/fakebin/go" <<'EOF'
 #!/usr/bin/env bash
 if [[ $1 == env && $2 == GOVERSION ]]; then awk '$1 == "go" {print "go" $2}' go.mod; exit 0; fi
+if [[ $1 == env && $2 == GOHOSTOS ]]; then
+    [[ ${FAIL_HOST_QUERY:-0} == 0 ]] || exit 42
+    echo linux
+    exit 0
+fi
 if [[ $1 == version && $2 == -m ]]; then echo 'mod example.invalid/wrong v0.0.0'; exit 0; fi
 exit 2
 EOF
@@ -64,6 +69,47 @@ mismatch_output=$(cd "$setup_root" && PATH="$tmp_root/fakebin:$PATH" bash script
 mismatch_status=$?
 set -e
 record setup_wrong_pinned_version "$mismatch_status" "$mismatch_output" 'Wrong pin:'
+status=0
+output=$(FAIL_HOST_QUERY=1 PATH="$tmp_root/fakebin:$PATH" bash "$setup_root/scripts/setup.sh" --verify 2>&1) || status=$?
+record setup_host_query "$status" "$output" 'cannot determine GOHOSTOS'
+
+cp "$repo_root/scripts/build-all.sh" "$setup_root/scripts/"
+mkdir -p "$setup_root/cmd/"{zedhub-controller,zedhub-relay,zedhubd,zedhub}
+cat > "$tmp_root/fakebin/go" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    version) echo 'go version fixture' ;;
+    'env GOFLAGS'|'env GOHOSTOS'|'env GOHOSTARCH')
+        [[ $2 != "$FAIL_QUERY" ]] || exit 42
+        case $2 in GOHOSTOS) echo linux ;; GOHOSTARCH) echo amd64 ;; esac ;;
+    build*) : > "$5" ;;
+    run*) exit 0 ;;
+    *) exit 2 ;;
+esac
+EOF
+for query in GOFLAGS GOHOSTOS GOHOSTARCH; do
+    status=0
+    output=$(PATH="$tmp_root/fakebin:$PATH" FAIL_QUERY="$query" BUILD_DIR="$setup_root/dist" bash "$setup_root/scripts/build-all.sh" 2>&1) || status=$?
+    record "build_missing_$query" "$status" "$output" "cannot determine $query"
+done
+
+cp "$repo_root/scripts/release-manifest.sh" "$setup_root/scripts/"
+cat > "$tmp_root/fakebin/go" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    'env GOROOT') dirname "$(dirname "$0")" ;;
+    version) echo 'go version fixture' ;;
+    'env GOOS') exit 42 ;;
+    'env GOARCH') echo amd64 ;;
+    run*) exit 0 ;;
+    *) exit 2 ;;
+esac
+EOF
+mkdir -p "$tmp_root/bin"
+cp "$tmp_root/fakebin/go" "$tmp_root/bin/go"
+status=0
+output=$(PATH="$tmp_root/bin:$PATH" TARGET= SOURCE_REVISION=fixture bash "$setup_root/scripts/release-manifest.sh" go.mod manifest.json 2>&1) || status=$?
+record manifest_missing_os "$status" "$output" 'cannot determine GOOS'
 
 # Provide only the commands needed before Go is checked, with Go absent.
 mkdir -p "$tmp_root/no-go-bin"
@@ -97,16 +143,18 @@ cat > "$tmp_root/fakebin/go" <<'EOF'
 case ${NEGATIVE_ABUSE_CASE:-empty} in
   empty) echo '? example/test/abuse [no test files]'; exit 0 ;;
   skipped) printf '=== RUN   TestAB01_Skipped\n--- SKIP: TestAB01_Skipped (0.00s)\n'; exit 0 ;;
+  partial) printf '=== RUN   TestAB01_Present\n--- PASS: TestAB01_Present (0.00s)\n'; exit 0 ;;
   failed) printf '=== RUN   TestAB01_Fails\n--- FAIL: TestAB01_Fails (0.00s)\nFAIL\n'; exit 1 ;;
 esac
 exit 2
 EOF
 chmod +x "$tmp_root/fakebin/go"
-for scenario in empty skipped failed; do
+for scenario in empty skipped failed partial; do
     rm -f "$abuse_root/test/abuse/negative_test.go"
     if [[ $scenario != empty ]]; then
         test_name=TestAB01_Skipped
         [[ $scenario != failed ]] || test_name=TestAB01_Fails
+        [[ $scenario != partial ]] || test_name=TestAB01_Present
         cat > "$abuse_root/test/abuse/negative_test.go" <<EOF
 package abuse
 
@@ -114,6 +162,9 @@ import "testing"
 
 func $test_name(t *testing.T) {}
 EOF
+        if [[ $scenario == partial ]]; then
+            echo 'func TestAB26_Missing(t *testing.T) {}' >> "$abuse_root/test/abuse/negative_test.go"
+        fi
     fi
     set +e
     output=$(cd "$abuse_root" && PATH="$tmp_root/fakebin:$PATH" NEGATIVE_ABUSE_CASE="$scenario" bash scripts/test-abuse.sh 2>&1)
@@ -121,10 +172,18 @@ EOF
     set -e
     case $scenario in
       empty) expected='Incomplete abuse coverage:' ;;
-      skipped) expected='Incomplete abuse coverage:' ;;
+      skipped|partial) expected='Incomplete abuse coverage:' ;;
       failed) expected='FAIL' ;;
     esac
     record "abuse_${scenario}_suite" "$status" "$output" "$expected"
+done
+
+for scenario in blank multiline; do
+    targets='   '
+    [[ $scenario != multiline ]] || targets=$'zedhub:linux/amd64\nzedhub:linux/arm64'
+    status=0
+    output=$(SOURCE_REVISION=fixture REPRO_TARGETS="$targets" bash "$repo_root/scripts/release-reproducible.sh" --verify-build 2>&1) || status=$?
+    record "repro_${scenario}_targets" "$status" "$output" 'invalid REPRO_TARGETS'
 done
 
 if (( failures > 0 )); then

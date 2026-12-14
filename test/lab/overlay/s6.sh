@@ -83,10 +83,14 @@ s6_set_ping_phase() {
 s6_ping_worker() {
   local stop_file=$1 phase_file=$2 log_file=$3
   local seq=0 phase out rc tx rx rtt
-  trap 'exit 0' TERM INT
+  trap 'exit 143' TERM INT
   while [[ ! -e "$stop_file" ]]; do
+    # $$ is the runner: a worker that outlives it must not keep probing.
+    kill -0 "$$" 2>/dev/null || return 1
     seq=$((seq + 1))
-    phase=$(cat "$phase_file" 2>/dev/null || printf 'unknown\n')
+    # No phase counter would include a probe without a known phase.
+    phase=$(cat "$phase_file") || return 1
+    [[ -n "$phase" ]] || return 1
     set +e
     out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" \
       --timeout 2s --ipv4 --count 1 --probe-timeout 500ms --json "$NODE_B_ID" 2>&1)
@@ -105,7 +109,7 @@ s6_ping_worker() {
       rtt=${BASH_REMATCH[1]}
     fi
     printf 'seq=%d phase=%s rc=%d transmitted=%d received=%d rtt_avg_ms=%s\n' \
-      "$seq" "$phase" "$rc" "$tx" "$rx" "$rtt" >> "$log_file"
+      "$seq" "$phase" "$rc" "$tx" "$rx" "$rtt" >> "$log_file" || return 1
     if [[ -e "$stop_file" ]]; then
       break
     fi
@@ -131,15 +135,25 @@ s6_wait_for_phase_probes() {
 }
 
 s6_stop_ping_worker() {
-  local pid_var=$1 stop_file=$2 pid
+  local pid_var=$1 stop_file=$2 pid attempt rc=0
   pid=${!pid_var}
   if [[ -z "$pid" ]]; then
     return 0
   fi
   : > "$stop_file"
-  wait "$pid" 2>/dev/null || true
+  # One probe takes at most 2 s; 10 s (initial value) covers the last one.
+  for ((attempt=0; attempt<200; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+  done
+  if ((attempt == 200)); then
+    lab_die "S6 ping worker did not stop in time"
+    return 1
+  fi
+  wait "$pid" 2>/dev/null || rc=$?
   drop_owned_pid "$pid"
   printf -v "$pid_var" ''
+  [[ $rc -eq 0 ]] || { lab_die "S6 ping worker failed"; return 1; }
 }
 
 s6_wait_for_log_needle_after() {
@@ -163,11 +177,11 @@ s6_assert_log_slice() {
   grep -Fq 'state=authenticating' <<<"$slice" || lab_die "S6 $label: missing state=authenticating event on reconnect"
   grep -Fq 'state=connected' <<<"$slice" || lab_die "S6 $label: missing state=connected event after reconnect"
   grep -Eq 'event=apply outcome=success([[:space:]]|$)' <<<"$slice" || lab_die "S6 $label: missing successful apply after reconnect"
-  if grep -Eq 'reason=(conflicting_duplicate|policy_integrity|sequence|lease_expired|isolation_failed)' <<<"$slice"; then
+  if ! lab_grep_absent -E 'reason=(conflicting_duplicate|policy_integrity|sequence|lease_expired|isolation_failed)' <<<"$slice"; then
     lab_die "S6 $label: unexpected integrity or expiry error during controller restart (see $OUTPUT_DIR/s6-events-${label}.log)"
   fi
   # ADR-029 permits the installation barrier; errors/unknown containment do not.
-  if grep -Eq 'event=apply outcome=failure|event=gate state=unknown|event=gate state=closed reason=(apply_failed|integrity|lease_expired|lease_check_failed|down)' <<<"$slice"; then
+  if ! lab_grep_absent -E 'event=apply outcome=failure|event=gate state=unknown|event=gate state=closed reason=(apply_failed|integrity|lease_expired|lease_check_failed|down)' <<<"$slice"; then
     lab_die "S6 $label: failed apply or unexpected gate closure during controller restart"
   fi
 }
@@ -218,7 +232,7 @@ run_s6_controller_restart() {
 
   a_log_lines=$(awk 'END{print NR}' "$OUTPUT_DIR/zedhubd-a.log")
   b_log_lines=$(awk 'END{print NR}' "$OUTPUT_DIR/zedhubd-b.log")
-  ready_before=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
+  ready_before=$(lab_count_matches 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log")
 
   rm -f -- "$ping_stop" "$ping_log"
   : > "$ping_log"
@@ -247,7 +261,7 @@ run_s6_controller_restart() {
   # carrying a new history_epoch (ADR-030).
   s6_set_ping_phase "$ping_phase" "reconnecting"
   start_controller
-  ready_after=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
+  ready_after=$(lab_count_matches 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log")
   (( ready_after > ready_before )) || lab_die "S6 controller restart did not log a new ready line"
 
   # Allow up to 90s for ADR-046 1s-60s full-jitter backoff + 15s handshake + apply.
@@ -353,8 +367,8 @@ run_s6_controller_restart() {
   rc=$?
   set -e
   [[ $rc -eq 6 ]] || lab_die "S6 reverse ping B->A unexpectedly succeeded or failed with $rc (want 6, AC-07)"
-  ! grep -Fq "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-a.json" || lab_die "S6 A leaked Node C after restart (AB-12)"
-  ! grep -Fq "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-b.json" || lab_die "S6 B leaked Node C after restart (AB-12)"
+  lab_grep_absent -F "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-a.json" || lab_die "S6 A leaked Node C after restart (AB-12)"
+  lab_grep_absent -F "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-b.json" || lab_die "S6 B leaked Node C after restart (AB-12)"
 
   lab_ns_exec "$MEMBER_A_NS" ip route show dev zhlab-wga > "$OUTPUT_DIR/s6-post-routes-a.txt"
   lab_ns_exec "$MEMBER_A_NS" ip -6 route show dev zhlab-wga >> "$OUTPUT_DIR/s6-post-routes-a.txt"

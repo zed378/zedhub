@@ -2,10 +2,11 @@
 import contextlib
 import io
 import os
+import signal
 import stat
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import tunnel
 
@@ -37,7 +38,7 @@ class TunnelTests(unittest.TestCase):
 
         def child(args, **kwargs):
             calls.append((args, kwargs))
-            return type("Result", (), {"wait": lambda self: 1, "poll": lambda self: 1})()
+            return type("Result", (), {"wait": lambda self, timeout: 1, "poll": lambda self: 1})()
 
         out = io.StringIO()
         with patch.dict(os.environ, {"TUNNEL_TOKEN": canary, "SSLKEYLOGFILE": "/unsafe/keylog"}, clear=True), \
@@ -52,6 +53,54 @@ class TunnelTests(unittest.TestCase):
         self.assertNotIn("SSLKEYLOGFILE", calls[0][1]["env"])
         self.assertEqual(calls[0][1]["stdout"], tunnel.subprocess.DEVNULL)
         self.assertEqual(calls[0][1]["stderr"], tunnel.subprocess.DEVNULL)
+
+    def test_explicit_empty_token_path_never_falls_back_to_environment(self):
+        with patch.dict(os.environ, {"TUNNEL_TOKEN": "synthetic-canary"}, clear=True), \
+                patch.object(tunnel.shutil, "which", return_value="/fake/cloudflared"), \
+                patch.object(tunnel.sys, "platform", "linux"), \
+                patch.object(tunnel.subprocess, "Popen") as start:
+            for option in ("--dry-run", "--origin-mtls-verified"):
+                self.assertEqual(tunnel.main([option, "--token-file", ""]), 1)
+            start.assert_not_called()
+
+    def test_signal_during_launch_stops_only_new_connector_and_restores_handler(self):
+        from unittest.mock import Mock
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            previous = signal.getsignal(sig)
+            child = Mock()
+            child.poll.return_value = None
+            child.wait.return_value = 0
+
+            def launch(*args, **kwargs):
+                handler = signal.getsignal(sig)
+                self.assertIsNot(handler, previous)
+                handler(sig, None)
+                return child
+
+            with self.subTest(sig=sig), patch.dict(os.environ, {"TUNNEL_TOKEN": "synthetic-canary"}), \
+                    patch.object(tunnel.shutil, "which", return_value="/fake/cloudflared"), \
+                    patch.object(tunnel.sys, "platform", "linux"), \
+                    patch.object(tunnel.subprocess, "Popen", side_effect=launch):
+                self.assertEqual(tunnel.main(["--origin-mtls-verified"]), 1)
+                child.terminate.assert_called_once()
+                child.wait.assert_called_once_with(timeout=10)
+                self.assertIs(signal.getsignal(sig), previous)
+
+    def test_interrupted_connector_bounds_reap_after_kill(self):
+        out = io.StringIO()
+        with patch.dict(os.environ, {"TUNNEL_TOKEN": "synthetic-canary"}, clear=True), \
+                patch.object(tunnel.shutil, "which", return_value="/fake/cloudflared"), \
+                patch.object(tunnel.sys, "platform", "linux"), \
+                patch.object(tunnel.subprocess, "Popen") as start, contextlib.redirect_stderr(out):
+            child = start.return_value
+            child.poll.return_value = None
+            timeout = tunnel.subprocess.TimeoutExpired("synthetic-canary", 10)
+            child.wait.side_effect = [KeyboardInterrupt(), timeout, timeout]
+            self.assertEqual(tunnel.main(["--origin-mtls-verified"]), 1)
+            child.terminate.assert_called_once()
+            child.kill.assert_called_once()
+            self.assertEqual(child.wait.call_args_list[-2:], [call(timeout=10), call(timeout=10)])
+        self.assertNotIn("synthetic-canary", out.getvalue())
 
     def test_dry_run_never_starts_child(self):
         with patch.dict(os.environ, {}, clear=True), \

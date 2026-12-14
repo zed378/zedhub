@@ -28,3 +28,13 @@ the outbound expressions on nftables 1.1.6 before treating runtime validation
 as complete. `TestAB03_AB11_NFTPacketMatrix/AB11_OutboundReplyHeaders` checks
 2 through 7 byte replies drop and complete 8-byte replies with sequence 0 or
 65535 pass for both families, using only the existing owned namespaces.
+
+## R64 comparison with real nftables
+
+On 2026-12-14 the lab VM (nftables 1.1.6) produced fresh `closed`, `sets`,
+`open` and `live` states from the same plan and policy inside an owned
+`zhlab-` namespace. The two live elements were added with `nft add element`.
+All four JSON fixtures and `live.txt` equal the fresh output, apart from
+handles and remaining lifetimes. Both amendments above are therefore confirmed
+as real readback. `TestAB03_AB11_NFTPacketMatrix` and
+`TestAB03_AB10_AB11_AB12_NFTPackets` passed as root in the same session.

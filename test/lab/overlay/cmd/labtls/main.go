@@ -185,6 +185,18 @@ func loadPoolReader(r io.Reader) (*x509.CertPool, error) {
 	return pool, nil
 }
 
+func probeRequest(ctx context.Context, targetURL string, tr *http.Transport) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("probe requires HTTPS")
+	}
+	// AB-10: a redirect destination cannot establish the original endpoint's TLS policy.
+	return tr.RoundTrip(req)
+}
+
 func probeHTTPS(ctx context.Context, caPath, targetURL, serverName string, expectStatus int, timeout time.Duration, out io.Writer) error {
 	if timeout <= 0 || timeout > time.Minute {
 		return errors.New("timeout must be in (0, 1m]")
@@ -204,20 +216,16 @@ func probeHTTPS(ctx context.Context, caPath, targetURL, serverName string, expec
 		ForceAttemptHTTP2: true,
 	}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: timeout}
-
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
+	resp, err := probeRequest(reqCtx, targetURL, tr)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxProbeBodyRead))
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxProbeBodyRead)); err != nil {
+		return err
+	}
 
 	if resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 {
 		return errors.New("server did not negotiate TLS 1.3")
@@ -250,15 +258,9 @@ func probeTLS12Rejected(ctx context.Context, caPath, targetURL, serverName strin
 	}
 	tr := &http.Transport{TLSClientConfig: tlsCfg}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: timeout}
-
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
+	resp, err := probeRequest(reqCtx, targetURL, tr)
 	if err == nil {
 		_ = resp.Body.Close()
 		return fmt.Errorf("TLS 1.2 downgrade unexpectedly succeeded with status %d", resp.StatusCode)

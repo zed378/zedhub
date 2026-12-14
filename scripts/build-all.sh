@@ -48,7 +48,8 @@ output_dir=${BUILD_DIR:-dist}
 mkdir -p "$output_dir"
 manifest="$output_dir/build-manifest.txt"
 printf 'status=incomplete\n%s\nflags=-trimpath -buildvcs=false\nCGO_ENABLED=0\n' "$go_version" > "$manifest"
-printf 'GOFLAGS=%q\n' "$(go env GOFLAGS)" >> "$manifest"
+go_flags=$(go env GOFLAGS) || { echo 'build-all: cannot determine GOFLAGS' >&2; exit 1; }
+printf 'GOFLAGS=%q\n' "$go_flags" >> "$manifest"
 failed=0
 static_artifacts=()
 build() {
@@ -85,7 +86,9 @@ for os in windows darwin; do
 done
 if [[ ${#static_artifacts[@]} -gt 0 ]]; then
     # P0-05 requires inspection of the artifact, not inference from CGO_ENABLED.
-    if ! GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOARM= CGO_ENABLED=0 \
+    host_os=$(go env GOHOSTOS) || { echo 'build-all: cannot determine GOHOSTOS' >&2; exit 1; }
+    host_arch=$(go env GOHOSTARCH) || { echo 'build-all: cannot determine GOHOSTARCH' >&2; exit 1; }
+    if ! GOOS="$host_os" GOARCH="$host_arch" GOARM= CGO_ENABLED=0 \
         go run ./test/buildcheck "${static_artifacts[@]}"; then
         failed=1
         printf 'static_check=failed\n' >> "$manifest"

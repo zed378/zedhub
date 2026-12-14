@@ -8,11 +8,40 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 source "$SCRIPT_DIR/lib/common.sh"
 
 [[ $(uname -s) == Linux ]] || lab_die "negative preflight test requires Linux"
-lab_require_commands bash dirname uname id ip nft go mktemp cmp grep sha256sum rm
+lab_require_commands bash dirname uname id ip nft go mktemp cmp timeout env sha256sum rm
 
-TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/zhlab-neg.XXXXXXXX")
+TMP_ROOT=
+cleanup_temp() {
+  local status=$?
+  trap - EXIT
+  trap '' INT TERM
+  if [[ -n $TMP_ROOT ]] && ! rm -rf -- "$TMP_ROOT"; then
+    if ((status == 0)); then status=1; fi
+  fi
+  exit "$status"
+}
+install_cleanup() {
+  trap cleanup_temp EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+install_cleanup
+temp_parent=${TMPDIR:-/tmp}
+[[ $temp_parent == /* ]] || temp_parent="$PWD/$temp_parent"
+TMP_ROOT=$(mktemp -d "$temp_parent/zhlab-neg.XXXXXXXX")
 chmod 700 "$TMP_ROOT"
-trap 'rm -rf -- "$TMP_ROOT"' EXIT
+
+check_temp_cleanup() {
+  local fixture="$TMP_ROOT/cleanup" status=0
+  mkdir -- "$fixture"
+  (
+    TMP_ROOT=$fixture
+    install_cleanup
+    exit 17
+  ) || status=$?
+  [[ $status == 17 && ! -e $fixture ]] || lab_die "temporary cleanup lost status or left files"
+}
+check_temp_cleanup
 
 snapshot_readonly() {
   local prefix=$1
@@ -46,19 +75,29 @@ build_restricted_path() {
   done
 }
 
+is_missing_tool_failure() {
+  [[ $2 == 1 && $3 == "test-lab: missing required command: $1" ]]
+}
+
+if is_missing_tool_failure nft 124 'test-lab: missing required command: nft'; then
+  lab_die "timeout accepted as missing nft"
+fi
+if is_missing_tool_failure ip 1 'test-lab: missing required command: iptables'; then
+  lab_die "missing iptables accepted as missing ip"
+fi
+
 run_missing_tool_case() {
-  local tool=$1 path_dir="$TMP_ROOT/no-$1" output status expected
+  local tool=$1 path_dir="$TMP_ROOT/no-$1" output status
   build_restricted_path "$tool" "$path_dir"
   snapshot_readonly "$TMP_ROOT/before-$tool"
   set +e
-  output=$(cd "$REPO_ROOT" && PATH="$path_dir" ZHLAB_PREFLIGHT_ONLY=1 bash test/lab/run.sh 2>&1)
+  output=$(cd "$REPO_ROOT" && [[ -x "$path_dir/bash" ]] && ZHLAB_PREFLIGHT_ONLY=1 timeout --kill-after=10s 120s \
+    env PATH="$path_dir" bash test/lab/run.sh 2>&1)
   status=$?
   set -e
   snapshot_readonly "$TMP_ROOT/after-$tool"
   verify_unchanged "$TMP_ROOT/before-$tool" "$TMP_ROOT/after-$tool" "missing_$tool"
-  expected="missing required command: $tool"
-  if [[ $status -eq 0 ]] || ! grep -Fq "$expected" <<<"$output"; then
-    echo "$output" >&2
+  if ! is_missing_tool_failure "$tool" "$status" "$output"; then
     lab_die "missing-$tool preflight did not fail as expected (exit=$status)"
   fi
   echo "calibration_assertion=preflight_missing_${tool}=passed"

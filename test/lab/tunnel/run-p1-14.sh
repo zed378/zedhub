@@ -76,6 +76,7 @@ run_experiment() {
   [[ $(uname -s) == Linux ]] || fail
   local tool ns=${P114_NAMESPACE:-} script_dir repo bin work= evidence= controller_pid= daemon_pid= probe_pid=
   local net_pid= egress_pid= own_ns=0 own_dns=0 cert_dir
+  local root_inode target_inode holder_inode
   local node_a node_b network line key cfg sock attempt before= after= node
   [[ -z "$ns" || "$ns" =~ ^zhlab-[A-Za-z0-9_-]{1,40}$ ]] || fail
   script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -124,9 +125,11 @@ run_experiment() {
     return "$rc"
   }
   cleanup() {
-    local rc=$?
-    trap - EXIT INT TERM
+    local original=$? rc=0
+    trap - EXIT
+    trap '' INT TERM
     set +e
+    rc=$original
     stop_owned probe_pid || rc=1
     stop_owned daemon_pid || rc=1
     stop_owned controller_pid || rc=1
@@ -134,22 +137,31 @@ run_experiment() {
     stop_owned net_pid || rc=1
     # ADR-119: only this run's successfully created zhlab objects are removed.
     if ((own_ns)); then ip netns delete "$ns" || rc=1; fi
-    if ((own_dns)); then rm -f -- "/etc/netns/$ns/resolv.conf"; rmdir -- "/etc/netns/$ns" || rc=1; rmdir -- /etc/netns 2>/dev/null; fi
+    if ((own_dns)); then
+      rm -f -- "/etc/netns/$ns/resolv.conf" || rc=1
+      rmdir -- "/etc/netns/$ns" || rc=1
+    fi
     if [[ -n "$before" && -n "$evidence" ]]; then
-      after=$(root_digest) || rc=1
-      if [[ "$before" == "$after" ]]; then result 'root_network_unchanged=true'; else result 'root_network_unchanged=false'; rc=1; fi
+      if after=$(root_digest) && [[ "$before" == "$after" ]]; then
+        result 'root_network_unchanged=true' || rc=1
+      else
+        result 'root_network_unchanged=false'
+        rc=1
+      fi
     fi
     # Paths are exclusively mktemp-created constants; never remove P114_CERT_DIR,
     # the pre-provisioned namespace, or any connector object (ADR-119).
     if [[ -n "$work" ]]; then rm -rf -- "$work" || rc=1; fi
     if [[ -n "$evidence" ]]; then
       if ((rc == 0)); then
-        result 'orchestration=completed'; result 'result=PASS'
-      else
+        result 'orchestration=completed' && result 'result=PASS' || rc=1
+      fi
+      if ((rc != 0)); then
         result 'orchestration=failed'; result 'result=FAIL'
       fi
     fi
     if ((rc == 0)); then printf '%s\n' 'p1-14: PASS' >&3; else printf '%s\n' 'p1-14: FAIL' >&3; fi
+    ((original == 0)) || exit "$original"
     exit "$rc"
   }
   trap cleanup EXIT
@@ -176,7 +188,9 @@ run_experiment() {
     # scheduling race could configure the root namespace (shared-VM rule).
     for ((attempt=0; attempt<100; attempt++)); do
       kill -0 "$net_pid" || fail
-      if [[ $(stat -Lc %i "/proc/$net_pid/ns/net") == $(stat -Lc %i "/run/netns/$ns") ]]; then break; fi
+      holder_inode=$(stat -Lc %i "/proc/$net_pid/ns/net") || fail
+      target_inode=$(stat -Lc %i "/run/netns/$ns") || fail
+      if [[ "$holder_inode" =~ ^[0-9]+$ && "$holder_inode" == "$target_inode" ]]; then break; fi
       sleep 0.1
     done
     ((attempt < 100)) || fail
@@ -191,7 +205,9 @@ run_experiment() {
     ((attempt < 100)) || fail
   fi
   # Refuse a supplied alias for the shared root namespace before agent startup.
-  [[ $(stat -Lc %i /proc/self/ns/net) != $(ip netns exec "$ns" stat -Lc %i /proc/self/ns/net) ]] || fail
+  root_inode=$(stat -Lc %i /proc/self/ns/net) || fail
+  target_inode=$(ip netns exec "$ns" stat -Lc %i /proc/self/ns/net) || fail
+  [[ "$root_inode" =~ ^[0-9]+$ && "$target_inode" =~ ^[0-9]+$ && "$root_inode" != "$target_inode" ]] || fail
   mkdir -m 700 "$work/db" "$work/a" "$work/b"
   timeout --signal=TERM --kill-after=2s 20s "$bin/labtls" -mode=pepper -out="$work/pepper"
   # ADR-080: admin commands must not initialize/migrate an empty database.
@@ -264,7 +280,13 @@ PY
   fi
   local signal_args=()
   ((verify)) && signal_args=(--signal-file "$work/signal")
-  ip netns exec "$ns" python3 "$script_dir/experiment.py" observe --binary "$bin/zhlab-streamprobe" \
+  probe_limit() {
+    local seconds=${duration%?}
+    case $duration in *m) ((seconds*=60));; *h) ((seconds*=3600));; esac
+    # P1-14: streamprobe startup (duration + 15s + 1s), observation, then 20s helper allowance.
+    printf '%ss' "$((2 * seconds + 16 + 20))"
+  }
+  timeout --kill-after=2s "$(probe_limit)" ip netns exec "$ns" python3 "$script_dir/experiment.py" observe --binary "$bin/zhlab-streamprobe" \
     --config "$work/a/agent.json" --duration "$duration" "${signal_args[@]}" &
   probe_pid=$!
   # P1-14 verify mode: wait for receipt signals from the probe instead of fixed

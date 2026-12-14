@@ -44,6 +44,14 @@ class ExperimentTests(unittest.TestCase):
                 execute.assert_not_called()
                 publish.assert_not_called()
 
+    def test_observe_dry_run_enforces_probe_duration_limit(self):
+        for duration, expected in (("24h", 0), ("25h", 1), ("1440m", 0),
+                                   ("1441m", 1), ("86400s", 0), ("86401s", 1)):
+            with self.subTest(duration=duration):
+                self.assertEqual(experiment.main([
+                    "observe", "--config", "/secure/agent.json", "--duration", duration, "--dry-run",
+                ]), expected)
+
     def test_bad_inputs_are_not_echoed(self):
         for value in ("https://secret.example/x", "user:secret@example.com", "x\nsecret", "x" * 254):
             output = io.StringIO()
@@ -155,8 +163,23 @@ class ExperimentTests(unittest.TestCase):
                 with self.assertRaises(experiment.Failure):
                     experiment.bounded(["openssl"])
                 child.kill.assert_called_once()
-                child.wait.assert_called_once()
+                child.wait.assert_called_once_with(timeout=experiment.TIMEOUT)
                 child.stdout.close.assert_called_once()
+
+    def test_capture_closes_both_pipes_when_cleanup_fails(self):
+        for failure in (OSError(), subprocess.TimeoutExpired("openssl", experiment.TIMEOUT)):
+            with self.subTest(failure=type(failure)), patch.object(experiment.subprocess, "Popen") as start, \
+                    patch("selectors.DefaultSelector", side_effect=experiment.Failure):
+                child = start.return_value
+                child.poll.return_value = None
+                if isinstance(failure, OSError):
+                    child.kill.side_effect = failure
+                else:
+                    child.wait.side_effect = failure
+                with self.assertRaises(type(failure)):
+                    experiment.bounded(["openssl"], b"input")
+                child.stdout.close.assert_called_once()
+                child.stdin.close.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -4,12 +4,36 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 
 @unittest.skipUnless(os.name == 'posix' and shutil.which('bash') and shutil.which('awk'),
                      'requires Linux Bash and awk')
 class OverlayEvidenceTests(unittest.TestCase):
+    def test_abandon_evidence_read_errors_fail_before_lifecycle_pass(self):
+        source = Path(__file__).with_name('abandon-pending.sh').read_text(encoding='utf-8')
+        cleared = source.split('"abandon status cleared"', 1)[1].split('  issue_preauth_key', 1)[0]
+        report = source.split('  assert_no_secrets_in_output', 1)[1].split('\n}', 1)[0]
+        command = ('set -euo pipefail\nOUTPUT_DIR=$1\nlab_die() { return 1; }\n' + cleared + report)
+        for broken in ('abandon-after.json', 'abandon-observation.json', 'empty', None):
+            with self.subTest(broken=broken), tempfile.TemporaryDirectory(prefix='zhlab-qa ') as tmp:
+                for name, text in [('abandon-after.json', '{"state":"down"}'),
+                                   ('abandon-observation.json', '{"abandoning_observed": false}')]:
+                    if broken == 'empty' and name == 'abandon-observation.json':
+                        text = ''
+                    if name != broken:
+                        Path(tmp, name).write_text(text, encoding='utf-8')
+                proc = subprocess.run(['bash', '-c', command, 'test', tmp], capture_output=True,
+                                      timeout=10, check=False)
+                result = Path(tmp, 'result.txt')
+                if broken:
+                    self.assertEqual(proc.returncode, 1, proc.stderr)
+                    self.assertFalse(result.exists())
+                else:
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertIn('overlay_abandon_pending_status=pending', result.read_text())
+
     def test_s5_final_failed_retry_does_not_sleep(self):
         source = Path(__file__).with_name('s5.sh').read_text(encoding='utf-8')
         loop = source.split('  for reenable_try in ', 1)[1].split('\n  done', 1)[0]

@@ -44,8 +44,10 @@ run_abandon_pending() {
     lab_die "abandon: old client operation was reused"
   wait_for_status_json "$MEMBER_C_NS" "$sock" "$OUTPUT_DIR/abandon-after.json" \
     present '"state":"down"' "abandon status cleared"
-  ! grep -Fq '"abandoning":true' "$OUTPUT_DIR/abandon-after.json" || \
-    lab_die "abandon: optional status remained set"
+  rc=0
+  grep -Fq '"abandoning":true' "$OUTPUT_DIR/abandon-after.json" || rc=$?
+  [[ $rc -ne 0 ]] || lab_die "abandon: optional status remained set"
+  [[ $rc -eq 1 ]] || lab_die "abandon: could not read final status"
 
   issue_preauth_key net2 "$fresh" "abandon-fresh"
   lab_ns_exec "$MEMBER_C_NS" timeout 65s "$BIN_DIR/zedhub" up --socket "$sock" \
@@ -64,8 +66,16 @@ run_abandon_pending() {
   s8_down_member "$MEMBER_C_NS" "$sock" zhlab-wgp c abandon
   stop_daemon_clean DAEMON_C_PID "$sock" "abandon member-c"
   assert_no_secrets_in_output
+  rc=0
+  grep -Fq '"abandoning_observed": true' "$OUTPUT_DIR/abandon-observation.json" || rc=$?
+  if [[ $rc -eq 1 ]]; then
+    grep -Fq '"abandoning_observed": false' "$OUTPUT_DIR/abandon-observation.json" || \
+      lab_die "abandon: missing observation result"
+  elif [[ $rc -ne 0 ]]; then
+    lab_die "abandon: could not read observation"
+  fi
   echo 'overlay_abandon_pending_lifecycle=passed' >> "$OUTPUT_DIR/result.txt"
-  if grep -Fq '"abandoning_observed": true' "$OUTPUT_DIR/abandon-observation.json"; then
+  if [[ $rc -eq 0 ]]; then
     echo 'overlay_abandon_pending_status=passed' >> "$OUTPUT_DIR/result.txt"
   else
     echo 'overlay_abandon_pending_status=pending (ADR-143: transient not observed; deterministic live storage barrier unavailable)' >> "$OUTPUT_DIR/result.txt"

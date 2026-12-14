@@ -32,7 +32,12 @@ if [[ -z $revision ]]; then
   exit 1
 fi
 go_version=$(GOTOOLCHAIN=local "$go_bin" version | awk '{print $3}')
-target=${TARGET:-$(GOTOOLCHAIN=local "$go_bin" env GOOS)-$(GOTOOLCHAIN=local "$go_bin" env GOARCH)}
+target=${TARGET:-}
+if [[ -z $target ]]; then
+  target_os=$(GOTOOLCHAIN=local "$go_bin" env GOOS) || { echo 'release-manifest: cannot determine GOOS' >&2; exit 1; }
+  target_arch=$(GOTOOLCHAIN=local "$go_bin" env GOARCH) || { echo 'release-manifest: cannot determine GOARCH' >&2; exit 1; }
+  target="$target_os-$target_arch"
+fi
 flags=${BUILD_FLAGS:--trimpath,-buildvcs=false}
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools manifest \
   -artifact "$artifact" \

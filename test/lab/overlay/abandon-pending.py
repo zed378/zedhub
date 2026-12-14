@@ -18,7 +18,7 @@ def status(binary, sock):
         raise ValueError()
     if value.get("gateOpen") is not False or value.get("controllerConnected") is not False:
         raise ValueError()
-    if state == "abandoning" and value.get("abandoning") is not True:
+    if value.get("abandoning", False) is not (state == "abandoning"):
         raise ValueError()
     return state
 
@@ -27,22 +27,22 @@ def observe(binary, sock, network, key):
     # ADR-047/110: initial value for this stage deadline; no performance claim.
     deadline = time.monotonic() + 20
     seen = False
-    with subprocess.Popen(
+    worker = subprocess.Popen(
         [binary, "up", "--abandon-pending", "--socket", sock, "--network", network,
          "--preauth-key-file", key, "--timeout", "15s", "--json"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as worker:
-        try:
-            while worker.poll() is None:
-                if time.monotonic() >= deadline:
-                    raise ValueError()
-                seen = status(binary, sock) == "abandoning" or seen
-            if worker.returncode != 5:
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        while worker.poll() is None:
+            if time.monotonic() >= deadline:
                 raise ValueError()
-        finally:
-            # P1-13: kill and join the exact owned child on every failure path.
-            if worker.poll() is None:
-                worker.kill()
-            worker.wait(timeout=3)
+            seen = status(binary, sock) == "abandoning" or seen
+        if worker.returncode != 5 or time.monotonic() >= deadline:
+            raise ValueError()
+    finally:
+        # P1-13: Popen.__exit__ would wait again without a timeout.
+        if worker.poll() is None:
+            worker.kill()
+        worker.wait(timeout=3)
     if status(binary, sock) != "down":
         raise ValueError()
     print(json.dumps({"abandoning_observed": seen, "cleared": True,

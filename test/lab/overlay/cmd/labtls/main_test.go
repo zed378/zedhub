@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -86,6 +87,75 @@ func TestProbeTLS13AndRejectTLS12(t *testing.T) {
 	if err := probeTLS12Rejected(context.Background(), certPath, srv.URL+"/healthz", "controller.zhlab.test", 3*time.Second, &out); err != nil {
 		t.Fatalf("probeTLS12Rejected: %v", err)
 	}
+}
+
+func TestProbesRequireHTTPSBeforeSending(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "test ca.pem")
+	if err := writeTLS(ca, filepath.Join(dir, "test key.pem"), "127.0.0.1", "controller.zhlab.test"); err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	defer srv.Close()
+	for _, mode := range []string{"probe", "probe-tls12-fail"} {
+		var out bytes.Buffer
+		if run(t.Context(), []string{"-mode=" + mode, "-ca=" + ca, "-url=" + srv.URL}, &out, &bytes.Buffer{}) == nil || out.Len() != 0 {
+			t.Errorf("%s accepted plaintext", mode)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("sent %d plaintext requests", n)
+	}
+}
+
+func TestProbeRequiresDirectCompleteResponse(t *testing.T) {
+	dir := t.TempDir()
+	ca, key := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "key.pem")
+	if err := writeTLS(ca, key, "127.0.0.1", "controller.zhlab.test"); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.LoadX509KeyPair(ca, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "/healthz", http.StatusFound)
+		case "/truncated":
+			w.Header().Set("Content-Length", "10")
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	srv.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	defer srv.Close()
+	for _, path := range []string{"/redirect", "/truncated"} {
+		var out bytes.Buffer
+		if probeHTTPS(t.Context(), ca, srv.URL+path, "controller.zhlab.test", 200, 3*time.Second, &out) == nil || out.Len() != 0 {
+			t.Errorf("%s produced success evidence", path)
+		}
+	}
+	t.Run("TLS12Redirect", func(t *testing.T) {
+		origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, srv.URL, http.StatusFound)
+		}))
+		origin.TLS = &tls.Config{
+			// #nosec G402 -- AB-10 requires a TLS 1.2 origin that redirects to a TLS 1.3 server.
+			MinVersion:   tls.VersionTLS12,
+			MaxVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+		}
+		origin.StartTLS()
+		defer origin.Close()
+		var out bytes.Buffer
+		if probeTLS12Rejected(t.Context(), ca, origin.URL, "controller.zhlab.test", 3*time.Second, &out) == nil || out.Len() != 0 {
+			t.Fatal("redirect destination supplied rejection evidence for a TLS 1.2 origin")
+		}
+	})
 }
 
 func TestCLIInvalidArgs(t *testing.T) {

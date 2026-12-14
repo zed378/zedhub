@@ -4,9 +4,17 @@
 
 p115_safe_output() {
   local output=$1 key_file=$2 artifact=$3
-  if grep -Eq 'zhpa_|SYNTHETIC_SECRET_|BEGIN [A-Z ]*PRIVATE KEY' <<<"$output" ||
-     grep -Fqf "$key_file" <<<"$output"; then
+  local rc=0
+  grep -Eq 'zhpa_|SYNTHETIC_SECRET_|BEGIN [A-Z ]*PRIVATE KEY' <<<"$output" || rc=$?
+  if [[ $rc == 1 ]]; then
+    rc=0
+    grep -Fqf "$key_file" <<<"$output" || rc=$?
+  fi
+  if [[ $rc == 0 ]]; then
     lab_die "P1-15: secret detected in command output (AB-21)"
+    return 1
+  elif [[ $rc != 1 ]]; then
+    lab_die "P1-15: command output scan failed (AB-21)"
     return 1
   fi
   printf '%s\n' "$output" > "$artifact"

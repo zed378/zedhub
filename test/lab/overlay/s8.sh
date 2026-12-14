@@ -14,7 +14,14 @@ overlay_wait_for_status() {
       ready=1
       case "$mode" in
         present) grep -Fq "$needle" "$out" || ready=0 ;;
-        absent) if grep -Fq "$needle" "$out"; then ready=0; fi ;;
+        absent)
+          grep -Fq -- "$needle" "$out" || rc=$?
+          if [[ $rc == 0 ]]; then
+            ready=0
+          elif [[ $rc != 1 ]]; then
+            lab_die "$label: status scan failed"
+            return 1
+          fi ;;
         *) lab_die "$label: unknown status check mode" ;;
       esac
       for required in "$@"; do
@@ -27,10 +34,28 @@ overlay_wait_for_status() {
   lab_die "$label: timed out waiting for complete status ($mode: $needle; $*)"
 }
 
+s8_no_match() {
+  local rc=0
+  grep "$@" || rc=$?
+  case $rc in
+    0) return 1 ;;
+    1) return 0 ;;
+    *) return 2 ;;
+  esac
+}
+
+s8_resources_absent() {
+  local ifname=$1 route_pattern="(^|[[:space:]])dev $1([[:space:]]|$)"
+  s8_no_match -Fq ": $ifname:" <<<"$2" &&
+    s8_no_match -Fxq 'table inet zedhub_filter' <<<"$3" &&
+    s8_no_match -Eq "$route_pattern" <<<"$4" &&
+    s8_no_match -Eq "$route_pattern" <<<"$5"
+}
+
 # P1-13 / ADR-109: down preserves daemon/socket but removes all overlay resources.
 s8_down_member() {
   local ns=$1 sock=$2 ifname=$3 member=$4 prefix=${5:-s8}
-  local attempt links tables routes routes6 deadline
+  local attempt links tables routes routes6 deadline rc
   lab_ns_exec "$ns" "$BIN_DIR/zedhub" down --socket "$sock" --timeout 15s > "$OUTPUT_DIR/${prefix}-down-${member}.log"
   grep -Fq 'Overlay is down' "$OUTPUT_DIR/${prefix}-down-${member}.log" || lab_die "S8 $member did not confirm overlay down"
   overlay_wait_for_status "$ns" "$sock" "$OUTPUT_DIR/${prefix}-status-${member}-down.json" \
@@ -46,11 +71,13 @@ s8_down_member() {
     tables=$(lab_ns_exec "$ns" timeout 2s nft list tables) || lab_die "S8 $member nft read failed"
     routes=$(lab_ns_exec "$ns" timeout 2s ip -4 route show table all) || lab_die "S8 $member IPv4 route read failed"
     routes6=$(lab_ns_exec "$ns" timeout 2s ip -6 route show table all) || lab_die "S8 $member IPv6 route read failed"
-    if ! grep -Fq ": $ifname:" <<<"$links" &&
-       ! grep -Fxq 'table inet zedhub_filter' <<<"$tables" &&
-       ! grep -Eq "(^|[[:space:]])dev ${ifname}([[:space:]]|$)" <<<"$routes" &&
-       ! grep -Eq "(^|[[:space:]])dev ${ifname}([[:space:]]|$)" <<<"$routes6"; then
+    rc=0
+    s8_resources_absent "$ifname" "$links" "$tables" "$routes" "$routes6" || rc=$?
+    if [[ $rc == 0 ]]; then
       return 0
+    elif [[ $rc != 1 ]]; then
+      lab_die "S8 $member teardown scan failed"
+      return 1
     fi
     sleep 0.2
   done

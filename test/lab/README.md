@@ -67,6 +67,8 @@ sudo bash test/lab/run.sh --cleanup RUN_ID
 Run from the repository root. `--calibrate` performs calibration only; the
 default also runs raw UDP and blocked-delivery checks. `--output DIR` selects
 the evidence directory (otherwise a private temporary directory is created).
+Use a fresh directory for each run. The runner rejects existing profile rows,
+probe logs or results. Calibration alone ends with `calibration=passed`.
 `--cleanup RUN_ID` removes only known namespaces for that alphanumeric run id
 without calibration. These are `test/lab/run.sh` flags, not probe-helper flags.
 
@@ -100,6 +102,13 @@ inbound accept rule. Count, timeout, readiness and echo-lifetime settings are in
 values recorded in the manifest, pending PG-24 approval. All payloads are synthetic.
 Acceptance requires Linux calibration, inspection of mapping/filtering evidence,
 and repeated cleanup checks.
+
+## Runner regression checks (P0-06/P0-07)
+
+`sudo bash test/lab/regression-test.sh` checks recovery with a stubbed `ip`
+(failed deletion, unreadable inventory, TERM during namespace creation) and
+runs a real calibration twice to confirm that evidence directories cannot be
+reused.
 
 ## Negative preflight test (P0-06)
 

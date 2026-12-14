@@ -38,20 +38,38 @@ snapshot_root() {
 }
 
 assert_no_resources() {
-  local run_id=$1 stage_dir=$2 namespace short_id
+  local run_id=$1 stage_dir=$2 namespace short_id rc=0
   local -a namespaces=()
   ip netns list > "$stage_dir/namespaces.after.txt"
-  mapfile -t namespaces < <(awk '{print $1}' "$stage_dir/namespaces.after.txt")
+  awk '{print $1}' "$stage_dir/namespaces.after.txt" > "$stage_dir/namespace-names.txt" || return 1
+  mapfile -t namespaces < "$stage_dir/namespace-names.txt" || return 1
   for namespace in "${namespaces[@]}"; do
     [[ "$namespace" != "zhlab-$run_id-"* ]] || lab_die "namespace remains: $namespace"
     ip -n "$namespace" -o link show >> "$stage_dir/all-links.after.txt"
   done
   ip -o link show >> "$stage_dir/all-links.after.txt"
   short_id=${run_id:0:5}
-  if grep -E "zhlab-([abcns]1|[ens][123])-$short_id([@:[:space:]]|-)" "$stage_dir/all-links.after.txt"; then
+  grep -E "zhlab-([abcns]1|[ens][123])-$short_id([@:[:space:]]|-)" "$stage_dir/all-links.after.txt" || rc=$?
+  if [[ $rc == 0 ]]; then
     lab_die "run-owned veth remains for $run_id"
+  elif [[ $rc != 1 ]]; then
+    lab_die "could not scan links for $run_id"
   fi
 }
+
+(
+  mkdir -m 700 -- "$OUTPUT_DIR/scan-test"
+  ip() { :; }
+  grep() { return 2; }
+  if assert_no_resources check "$OUTPUT_DIR/scan-test" 2>/dev/null; then
+    lab_die 'interruption test accepted a failed link scan'
+  fi
+  awk() { return 2; }
+  grep() { return 1; }
+  if assert_no_resources check "$OUTPUT_DIR/scan-test" 2>/dev/null; then
+    lab_die 'interruption test accepted a failed namespace scan'
+  fi
+)
 
 for stage in after-namespaces after-nftables after-topology; do
   stage_dir="$OUTPUT_DIR/$stage"

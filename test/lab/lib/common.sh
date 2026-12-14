@@ -7,6 +7,23 @@ lab_die() {
   return 1
 }
 
+# lab_grep_absent takes grep arguments and succeeds only when grep ran and found
+# nothing. `! grep` would also accept a missing or unreadable file (exit 2).
+lab_grep_absent() {
+  local rc=0
+  grep "$@" >/dev/null || rc=$?
+  [[ $rc -eq 1 ]]
+}
+
+# lab_count_matches prints the number of matching lines, including zero, and
+# fails when grep could not read its input.
+lab_count_matches() {
+  local count rc=0
+  count=$(grep -c "$@") || rc=$?
+  [[ $rc -le 1 && $count =~ ^[0-9]+$ ]] || { lab_die "could not count matches"; return 1; }
+  printf '%s\n' "$count"
+}
+
 lab_require_commands() {
   local command_name
   for command_name in "$@"; do
@@ -45,7 +62,7 @@ lab_delete_namespace() {
   local namespace=$1
   case "$namespace" in zhlab-*) ;; *) return 0 ;; esac
   if lab_ns_exists "$namespace"; then
-    ip netns del "$namespace" || echo "test-lab: cleanup failed for namespace $namespace" >&2
+    ip netns del "$namespace" || lab_die "cleanup failed for namespace $namespace"
   fi
 }
 

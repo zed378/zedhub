@@ -11,6 +11,134 @@ import unittest
 class RunnerBoundaryTests(unittest.TestCase):
     script = Path(__file__).with_name('run-p1-14.sh')
     canary = 'hostname-canary.example.test'
+    direct = script.with_name('run-p1-14-direct.sh')
+
+    def fragment(self, command):
+        return subprocess.run(['bash', '-c', command], env={'PATH': os.defpath},
+                              capture_output=True, timeout=10, check=False)
+
+    def test_direct_collision_preserves_existing_objects(self):
+        source = self.direct.read_text(encoding='utf-8')
+        setup = source[source.index('\nwork='):source.index('\nprintf ', source.index('ip netns add'))]
+        for collision in ('namespace', 'directory'):
+            with self.subTest(collision=collision):
+                proc = self.fragment(f'collision={collision}\n' + '''
+set -eu
+fail() { exit 1; }
+mktemp() { echo /tmp/zhlab-test.fake; }
+chmod() { :; }
+ip() { if [[ $2 == add ]]; then [[ $collision != namespace ]]; else echo deleted; fi; }
+mkdir() { [[ $1 == -p ]]; }
+rm() { echo "$*"; }
+rmdir() { echo "$*"; }
+''' + setup)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertNotIn(b'/etc/netns', proc.stdout)
+                self.assertEqual(b'deleted' in proc.stdout, collision == 'directory')
+                self.assertIn(b'/tmp/zhlab-test.fake', proc.stdout)
+
+    def test_direct_failed_tempdir_stops_setup_and_disables_trace(self):
+        source = self.direct.read_text(encoding='utf-8')
+        flags = source[:source.index('fail()')]
+        setup = source[source.index('\nwork='):source.index('\nip netns add')]
+        proc = self.fragment('set -x\n' + flags + '''
+fail() { exit 1; }
+key=trace-canary
+mktemp() { return 1; }
+chmod() { echo continued; }
+rm() { :; }
+rmdir() { :; }
+ip() { :; }
+''' + setup)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(b'continued', proc.stdout)
+        self.assertNotIn(b'trace-canary', proc.stderr)
+
+    def test_namespace_identity_requires_successful_lookup(self):
+        source = self.script.read_text(encoding='utf-8')
+        guard = source[source.index('  # Refuse a supplied'):source.index('  mkdir -m 700 "$work/db"')]
+        for lookup in ('return 1', 'echo 42', 'echo 43; return 1', 'echo 43'):
+            with self.subTest(lookup=lookup):
+                proc = self.fragment('set -eu\nns=zhlab-test\nfail() { exit 1; }\n'
+                                     'stat() { echo 42; }\nip() { ' + lookup + '; }\n' + guard)
+                self.assertEqual(proc.returncode == 0, lookup == 'echo 43')
+
+    def test_cleanup_failure_cannot_pass_or_mask_interrupt(self):
+        source = self.script.read_text(encoding='utf-8')
+        cleanup = source[source.index('  cleanup()'):source.index('  work=$(mktemp')]
+        for status in (0, 130, 143):
+            with self.subTest(status=status):
+                proc = self.fragment('''
+exec 3>&1
+own_ns=0 own_dns=0 before= work= evidence=fake
+stop_owned() { [[ $status == 0 ]]; }
+result() { [[ $1 != orchestration=completed ]]; }
+''' + f'status={status}\n' + cleanup + f'exit {status}\n')
+                self.assertEqual(proc.returncode, status or 1, proc.stderr)
+                self.assertEqual(proc.stdout, b'p1-14: FAIL\n')
+
+    def test_direct_cleanup_failure_suppresses_pass(self):
+        source = self.direct.read_text(encoding='utf-8')
+        setup = source[source.index('\nwork='):source.index('\nprintf ', source.index('ip netns add'))]
+        tail = source[source.index('if wait "$probe_pid"'):]
+        proc = self.fragment('''
+set -eu
+fail() { exit 1; }
+mktemp() { echo /tmp/zhlab-test.fake; }
+chmod() { :; }
+ip() { [[ $2 == add ]]; }
+mkdir() { :; }
+rm() { echo removed; }
+rmdir() { :; }
+''' + setup + '\nstarted=0\ntrue &\nprobe_pid=$!\n' + tail)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertNotIn(b'PASS', proc.stdout)
+        self.assertIn(b'removed', proc.stdout)
+
+    def test_direct_daemon_failure_stops_enrollment(self):
+        source = self.direct.read_text(encoding='utf-8')
+        helpers = source[source.index('\nwork='):source.index('\nip netns add')]
+        stop = source.split('|| fail enroll\n')[1].split('\ndone')[0]
+        proc = self.fragment('''
+set -eu
+fail() { exit 1; }
+mktemp() { echo /tmp/zhlab-test.fake; }
+chmod() { :; }
+ip() { :; }
+rm() { :; }
+rmdir() { :; }
+kill() { [[ $1 == -TERM ]]; }
+wait() { return 7; }
+''' + helpers + '\ndaemon_pid=42\n' + stop + '\necho continued\n')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(b'continued', proc.stdout)
+
+    def test_failed_slirp_lookups_never_confirm_entry(self):
+        source = self.script.read_text(encoding='utf-8')
+        guard = source.split('    # Do not hand slirp', 1)[1].split('    # Initial slirp', 1)[0]
+        proc = self.fragment('set -eu\nnet_pid=42 ns=zhlab-test\nfail() { exit 1; }\n'
+                             'stat() { return 1; }\nkill() { :; }\nsleep() { :; }\n' +
+                             guard[guard.index('\n'):])
+        self.assertNotEqual(proc.returncode, 0)
+
+    def test_probe_watchdog_covers_startup_and_observation(self):
+        for script in (self.script, self.direct):
+            source = script.read_text(encoding='utf-8')
+            launch = source[:source.index('probe_pid=$!')].rstrip()
+            launch = launch[launch.rindex('\n', 0, launch.rindex('ip netns exec')):]
+            for duration, seconds in [('60s', 60), ('5m', 300), ('24h', 86400)]:
+                with self.subTest(script=script, duration=duration):
+                    helper = source[source.index('probe_limit() {'):source.index(launch)]
+                    proc = self.fragment('''
+set -eu
+exec 3>&1
+ns=zhlab-test bin=fake script_dir=fake work=fake signal_args=()
+ip() { exit 0; }
+timeout() { echo "$*" >&3; exit 124; }
+''' + f'duration={duration}\n' + helper + launch + '\nwait "$!"\n')
+                    self.assertEqual(proc.returncode, 124, proc.stderr)
+                    self.assertIn(f'{2 * seconds + 36}s ip netns exec'.encode(), proc.stdout)
+                    self.assertIn(f'--duration {duration}'.encode(), proc.stdout)
 
     def invoke(self, args=(), host=canary, duration='5m', idle=None, verify=None):
         env = os.environ.copy()

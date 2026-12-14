@@ -4,6 +4,7 @@
 # checks (plus S4/S6 when s4.sh/s6.sh exist) using the zedhubd --config
 # --socket contract, and scoped cleanup. S7 remains pending under ADR-115:
 # injected-clock coverage runs in process, never by changing the shared VM clock.
+set +x
 set -Eeuo pipefail
 IFS=$'\n\t'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -85,12 +86,16 @@ if [[ "$PREFLIGHT_ONLY" == 1 ]]; then
   preflight_ns="zhlab-ovl-preflight-$$"
   lab_ns_exists "$preflight_ns" && lab_die "preflight namespace already exists: $preflight_ns"
   # P1-13: interruption must not leave even the preflight namespace behind.
-  trap 'lab_delete_namespace "$preflight_ns"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  preflight_signal=0
+  preflight_owned=0
+  trap 'if ((preflight_owned)); then lab_delete_namespace "$preflight_ns"; fi' EXIT
+  trap 'preflight_signal=130' INT
+  trap 'preflight_signal=143' TERM
   ip netns add "$preflight_ns" || lab_die "kernel network namespace creation is unavailable"
+  preflight_owned=1
   ip netns del "$preflight_ns" || lab_die "could not remove preflight namespace $preflight_ns"
   trap - EXIT INT TERM
+  ((preflight_signal == 0)) || exit "$preflight_signal"
   echo "test-lab-overlay: prerequisites passed (Linux, root, ip, nft, go, network namespaces)"
   exit 0
 fi
@@ -98,10 +103,11 @@ fi
 valid_run_id() { [[ "$1" =~ ^[A-Za-z0-9]+$ ]]; }
 
 cleanup_known_run() {
-  local tag=$1 suffix
+  local tag=$1 suffix failed=0
   for suffix in member-a nat-a reachable-b member-c nat-c member-e svc; do
-    lab_delete_namespace "$tag-$suffix"
+    lab_delete_namespace "$tag-$suffix" || failed=1
   done
+  return "$failed"
 }
 
 if [[ -n "$CLEANUP_ID" ]]; then
@@ -144,8 +150,9 @@ FIXTURE_DIR=
 FIXTURE_DIR_OWNED=0
 
 cleanup() {
-  local status=$?
-  [[ $CLEANED -eq 1 ]] && return "$status"
+  local original=$? status=0
+  trap '' INT TERM
+  [[ $CLEANED -eq 1 ]] && return "$original"
   CLEANED=1
   local pid idx created
   # P1-13: complete cleanup after individual command failures and avoid an
@@ -172,11 +179,12 @@ cleanup() {
     if kill -0 "$pid" 2>/dev/null; then
       kill -KILL "$pid" 2>/dev/null || true
       status=1
+      if kill -0 "$pid" 2>/dev/null; then continue; fi
     fi
     wait "$pid" 2>/dev/null || true
   done
   for ((idx=${#NAMESPACES[@]}-1; idx>=0; idx--)); do
-    lab_delete_namespace "${NAMESPACES[$idx]}"
+    lab_delete_namespace "${NAMESPACES[$idx]}" || status=1
   done
   if [[ "$FIXTURE_DIR_OWNED" == 1 ]]; then
     rm -rf -- "$FIXTURE_DIR" || {
@@ -185,10 +193,10 @@ cleanup() {
     }
   fi
 
-  ip -4 route show table all > "$OUTPUT_DIR/root-ip4-route.after.txt"
-  ip -6 route show table all > "$OUTPUT_DIR/root-ip6-route.after.txt"
-  ip -o link show > "$OUTPUT_DIR/root-links.after.txt"
-  nft --stateless list ruleset | sha256sum > "$OUTPUT_DIR/root-nft.after.sha256"
+  ip -4 route show table all > "$OUTPUT_DIR/root-ip4-route.after.txt" || status=1
+  ip -6 route show table all > "$OUTPUT_DIR/root-ip6-route.after.txt" || status=1
+  ip -o link show > "$OUTPUT_DIR/root-links.after.txt" || status=1
+  nft --stateless list ruleset | sha256sum > "$OUTPUT_DIR/root-nft.after.sha256" || status=1
 
   if ! cmp -s "$OUTPUT_DIR/root-ip4-route.before.txt" "$OUTPUT_DIR/root-ip4-route.after.txt" || \
      ! cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt" || \
@@ -198,7 +206,7 @@ cleanup() {
     status=1
   fi
 
-  ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.remaining.txt"
+  ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.remaining.txt" || status=1
   if [[ -s "$OUTPUT_DIR/namespaces.remaining.txt" ]]; then
     echo "test-lab-overlay: zhlab namespaces remain after cleanup" >&2
     status=1
@@ -213,14 +221,15 @@ cleanup() {
     echo "root_ipv6_routes_unchanged=$(cmp -s "$OUTPUT_DIR/root-ip6-route.before.txt" "$OUTPUT_DIR/root-ip6-route.after.txt" && echo true || echo false)"
     echo "root_links_unchanged=$(cmp -s "$OUTPUT_DIR/root-links.before.txt" "$OUTPUT_DIR/root-links.after.txt" && echo true || echo false)"
     echo "root_nft_unchanged=$(cmp -s "$OUTPUT_DIR/root-nft.before.sha256" "$OUTPUT_DIR/root-nft.after.sha256" && echo true || echo false)"
-  } > "$OUTPUT_DIR/run-summary.txt"
+  } > "$OUTPUT_DIR/run-summary.txt" || status=1
 
+  if ((original != 0)); then status=$original; fi
   if [[ $status -ne 0 ]]; then
     echo "test-lab-overlay: run $RUN_ID failed; scoped cleanup attempted (evidence: $OUTPUT_DIR)" >&2
   else
     echo "test-lab-overlay: run $RUN_ID cleaned up (evidence: $OUTPUT_DIR)"
   fi
-  return "$status"
+  exit "$status"
 }
 
 trap cleanup EXIT
@@ -242,8 +251,14 @@ new_namespace() {
   if lab_ns_exists "$namespace"; then
     lab_die "namespace already exists: $namespace"
   fi
+  local pending_signal=0
+  trap 'pending_signal=130' INT
+  trap 'pending_signal=143' TERM
   ip netns add "$namespace"
   NAMESPACES+=("$namespace")
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  ((pending_signal == 0)) || exit "$pending_signal"
   lab_ns_exec "$namespace" ip link set lo up
 }
 
@@ -411,7 +426,7 @@ drop_owned_pid() {
 start_controller() {
   local prev_ready=0 ready_count=0 attempt
   if [[ -f "$OUTPUT_DIR/controller-serve.log" ]]; then
-    prev_ready=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
+    prev_ready=$(lab_count_matches 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log")
   fi
   lab_ns_spawn "$SVC_NS" "$BIN_DIR/zedhub-controller" serve \
     --controller-id "$CTRL_ID" \
@@ -427,7 +442,7 @@ start_controller() {
   for ((attempt=0; attempt<100; attempt++)); do
     kill -0 "$CTRL_PID" 2>/dev/null || lab_die "zedhub-controller serve exited before readiness (see $OUTPUT_DIR/controller-serve.log)"
     if [[ -f "$OUTPUT_DIR/controller-serve.log" ]]; then
-      ready_count=$(grep -c 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log" || true)
+      ready_count=$(lab_count_matches 'zedhub-controller listening on' "$OUTPUT_DIR/controller-serve.log")
       if (( ready_count > prev_ready )); then
         return 0
       fi
@@ -439,11 +454,20 @@ start_controller() {
 }
 
 stop_controller() {
+  local attempt rc=0
   if [[ -n "$CTRL_PID" ]]; then
-    kill -TERM "$CTRL_PID" 2>/dev/null || true
-    wait "$CTRL_PID" 2>/dev/null || true
+    kill -TERM "$CTRL_PID" 2>/dev/null || lab_die "controller shutdown signal failed"
+    for ((attempt=0; attempt<300; attempt++)); do
+      if ! kill -0 "$CTRL_PID" 2>/dev/null; then break; fi
+      sleep 0.05
+    done
+    if kill -0 "$CTRL_PID" 2>/dev/null; then
+      lab_die "controller shutdown timed out"
+    fi
+    wait "$CTRL_PID" || rc=$?
     drop_owned_pid "$CTRL_PID"
     CTRL_PID=
+    [[ $rc -eq 0 ]] || lab_die "controller shutdown exited $rc, want 0"
   fi
 }
 
@@ -501,6 +525,8 @@ assert_no_secrets_in_output() {
     [[ -f "$f" ]] || continue
     if grep -Eq 'zhpa_|SYNTHETIC_SECRET_|BEGIN [A-Z ]*PRIVATE KEY' "$f"; then
       lab_die "secret pattern detected in artifact: $f (AB-21)"
+    elif [[ $? -ne 1 ]]; then
+      lab_die "could not scan artifact: $f (AB-21)"
     fi
   done
 }
@@ -542,8 +568,12 @@ wait_for_status_json() {
         return 0
       fi
     elif [[ "$check_mode" == "absent" && $rc -eq 0 ]]; then
-      if ! grep -Fq "$needle" "$out_file"; then
+      if grep -Fq "$needle" "$out_file"; then
+        :
+      elif [[ $? -eq 1 ]]; then
         return 0
+      else
+        lab_die "$label: could not read status artifact"
       fi
     elif [[ "$check_mode" == "disabled" && $rc -eq 5 ]]; then
       if grep -Fq "$needle" "$out_file"; then
@@ -672,7 +702,7 @@ run_s1_enroll() {
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin preauth-key list \
     --db "$CTRL_DB_PATH" --network net1 > "$OUTPUT_DIR/admin-preauth-list.log"
   umask "$old_umask"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/admin-preauth-list.log" || lab_die "preauth-key list exposed raw key"
+  lab_grep_absent -q 'zhpa_' "$OUTPUT_DIR/admin-preauth-list.log" || lab_die "preauth-key list exposed raw key"
 
   # ADR-104 keeps tunnel devices inside the shared lab's zhlab- naming boundary.
   write_agent_config "$CFG_A" "$AGENT_A_DIR/state" 51820 zhlab-wga
@@ -694,7 +724,7 @@ run_s1_enroll() {
   set -e
   printf '%s\n' "$bad_out" > "$OUTPUT_DIR/cli-raw-flag-rejected.log"
   [[ $rc -eq 2 ]] || lab_die "expected exit 2 from raw --preauth-key flag, got $rc"
-  ! grep -Fq 'SYNTHETIC_SECRET_RAW_FLAG' "$OUTPUT_DIR/cli-raw-flag-rejected.log" || \
+  lab_grep_absent -Fq 'SYNTHETIC_SECRET_RAW_FLAG' "$OUTPUT_DIR/cli-raw-flag-rejected.log" || \
     lab_die "zedhub up echoed raw secret flag sentinel"
 
   bad_key_file="$FIXTURE_DIR/world-readable.key"
@@ -707,7 +737,7 @@ run_s1_enroll() {
   set -e
   printf '%s\n' "$bad_out" > "$OUTPUT_DIR/cli-world-key-rejected.log"
   [[ $rc -eq 2 ]] || lab_die "expected exit 2 from world-readable --preauth-key-file, got $rc"
-  ! grep -Fq 'SYNTHETIC_SECRET_WORLD_READABLE' "$OUTPUT_DIR/cli-world-key-rejected.log" || \
+  lab_grep_absent -Fq 'SYNTHETIC_SECRET_WORLD_READABLE' "$OUTPUT_DIR/cli-world-key-rejected.log" || \
     lab_die "zedhub up echoed secret from world-readable file"
 
   set +e
@@ -725,7 +755,7 @@ run_s1_enroll() {
   set -e
   printf '%s\n' "$up_out" > "$OUTPUT_DIR/cli-absent-daemon.log"
   [[ $up_status -eq 4 ]] || lab_die "expected exit 4 from zedhub up without zedhubd, got $up_status"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/cli-absent-daemon.log" || lab_die "zedhub up leaked preauth key"
+  lab_grep_absent -q 'zhpa_' "$OUTPUT_DIR/cli-absent-daemon.log" || lab_die "zedhub up leaked preauth key"
   echo "overlay_s1_cli_absent_daemon=passed" >> "$OUTPUT_DIR/result.txt"
 
   # Verify zedhubd --help and launch Node A using the process contract (--config, --socket).
@@ -785,27 +815,27 @@ run_s1_enroll() {
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
     --socket "$SOCK_A" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_A_FILE" --json \
     > "$OUTPUT_DIR/s1-up-a.json"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/s1-up-a.json" || lab_die "S1 zedhub up A leaked preauth key"
+  lab_grep_absent -q 'zhpa_' "$OUTPUT_DIR/s1-up-a.json" || lab_die "S1 zedhub up A leaked preauth key"
   grep -Fq '"state":"connected"' "$OUTPUT_DIR/s1-up-a.json" || lab_die "S1 zedhub up A did not report connected state (ADR-110)"
 
   lab_ns_exec "$REACHABLE_B_NS" "$BIN_DIR/zedhub" up \
     --socket "$SOCK_B" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_B_FILE" --json \
     > "$OUTPUT_DIR/s1-up-b.json"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/s1-up-b.json" || lab_die "S1 zedhub up B leaked preauth key"
+  lab_grep_absent -q 'zhpa_' "$OUTPUT_DIR/s1-up-b.json" || lab_die "S1 zedhub up B leaked preauth key"
   grep -Fq '"state":"connected"' "$OUTPUT_DIR/s1-up-b.json" || lab_die "S1 zedhub up B did not report connected state (ADR-110)"
 
   lab_ns_exec "$MEMBER_C_NS" "$BIN_DIR/zedhub" up \
     --socket "$SOCK_C" --controller "$CTRL_URL" --network "$NETWORK_ID" --preauth-key-file "$KEY_C_FILE" --json \
     > "$OUTPUT_DIR/s1-up-c.json"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/s1-up-c.json" || lab_die "S1 zedhub up C leaked preauth key"
+  lab_grep_absent -q 'zhpa_' "$OUTPUT_DIR/s1-up-c.json" || lab_die "S1 zedhub up C leaked preauth key"
   grep -Fq '"state":"connected"' "$OUTPUT_DIR/s1-up-c.json" || lab_die "S1 zedhub up C did not report connected state (ADR-110)"
 
   # Verify all three single-use keys are consumed once without leaking raw keys.
   preauth_list_out=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin preauth-key list \
     --db "$CTRL_DB_PATH" --network net1)
   printf '%s\n' "$preauth_list_out" > "$OUTPUT_DIR/s1-preauth-after.log"
-  ! grep -q 'zhpa_' "$OUTPUT_DIR/s1-preauth-after.log" || lab_die "S1 preauth-key list exposed raw key"
-  [[ $(grep -c 'use_count=1 state=consumed' "$OUTPUT_DIR/s1-preauth-after.log" || true) -eq 3 ]] || \
+  lab_grep_absent -q 'zhpa_' "$OUTPUT_DIR/s1-preauth-after.log" || lab_die "S1 preauth-key list exposed raw key"
+  [[ $(lab_count_matches 'use_count=1 state=consumed' "$OUTPUT_DIR/s1-preauth-after.log") -eq 3 ]] || \
     lab_die "S1 expected 3 single-use consumed keys in admin preauth-key list"
 
   # ADR-107 & ADR-109: down preserves daemon/socket; up with a different --network fails closed;
@@ -866,16 +896,16 @@ run_s2_netmap_visibility() {
   # Wait past the ADR-070 1s outbox poll interval for A and B to install reciprocal views.
   wait_for_status_json "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s2-status-a.json" present "\"nodeID\":\"$NODE_B_ID\"" "S2 A sees B"
   grep -Fq '"gateOpen":true' "$OUTPUT_DIR/s2-status-a.json" || lab_die "S2 Node A gate did not open"
-  ! grep -Fq "$NODE_C_ID" "$OUTPUT_DIR/s2-status-a.json" || lab_die "S2 Node A leaked ungranted Node C (AB-12)"
+  lab_grep_absent -Fq "$NODE_C_ID" "$OUTPUT_DIR/s2-status-a.json" || lab_die "S2 Node A leaked ungranted Node C (AB-12)"
 
   wait_for_status_json "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s2-status-b.json" present "\"nodeID\":\"$NODE_A_ID\"" "S2 B sees A"
   grep -Fq '"gateOpen":true' "$OUTPUT_DIR/s2-status-b.json" || lab_die "S2 Node B gate did not open"
-  ! grep -Fq "$NODE_C_ID" "$OUTPUT_DIR/s2-status-b.json" || lab_die "S2 Node B leaked ungranted Node C (AB-12)"
+  lab_grep_absent -Fq "$NODE_C_ID" "$OUTPUT_DIR/s2-status-b.json" || lab_die "S2 Node B leaked ungranted Node C (AB-12)"
 
   lab_ns_exec "$MEMBER_C_NS" "$BIN_DIR/zedhub" status --socket "$SOCK_C" --json > "$OUTPUT_DIR/s2-status-c.json"
   grep -Fq '"peers":[]' "$OUTPUT_DIR/s2-status-c.json" || lab_die "S2 Node C peers list is not empty (AB-12)"
-  ! grep -Fq "$NODE_A_ID" "$OUTPUT_DIR/s2-status-c.json" || lab_die "S2 Node C leaked Node A (AB-12)"
-  ! grep -Fq "$NODE_B_ID" "$OUTPUT_DIR/s2-status-c.json" || lab_die "S2 Node C leaked Node B (AB-12)"
+  lab_grep_absent -Fq "$NODE_A_ID" "$OUTPUT_DIR/s2-status-c.json" || lab_die "S2 Node C leaked Node A (AB-12)"
+  lab_grep_absent -Fq "$NODE_B_ID" "$OUTPUT_DIR/s2-status-c.json" || lab_die "S2 Node C leaked Node B (AB-12)"
 
   # Verify owned WireGuard links, narrow host routes (never default or subnet-wide), and agent-owned nftables tables.
   lab_ns_exec "$MEMBER_A_NS" ip link show dev zhlab-wga > "$OUTPUT_DIR/s2-link-a.txt"

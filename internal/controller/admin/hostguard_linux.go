@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/store"
 )
@@ -88,6 +90,10 @@ func (g *linuxHostGuard) PrepareDaemonDB(dbPath string) error {
 	return nil
 }
 
+// EnsureDaemonSidecars runs while SQLite has the database open, so it must not
+// open a sidecar: closing any descriptor of -shm drops every POSIX lock this
+// process holds on it, and the next admin command would then truncate it. The
+// umask and the 0600 database give new sidecars their mode, so others are refused.
 func (g *linuxHostGuard) EnsureDaemonSidecars(dbPath string) error {
 	absPath, err := normalizeAbsolutePath(dbPath)
 	if err != nil {
@@ -101,27 +107,15 @@ func (g *linuxHostGuard) EnsureDaemonSidecars(dbPath string) error {
 
 	base := filepath.Base(absPath)
 	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock"} {
-		name := base + suffix
-		fd, openErr := syscall.Openat(dirFD, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
-		if openErr == syscall.ENOENT {
+		var st unix.Stat_t
+		err := unix.Fstatat(dirFD, base+suffix, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.ENOENT) {
 			continue
 		}
-		if openErr != nil {
+		if err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 ||
+			st.Uid != g.requiredUID || st.Mode&0o7777 != 0o600 {
 			return ErrUnsafeDBStorage
 		}
-		var st syscall.Stat_t
-		statErr := syscall.Fstat(fd, &st)
-		if statErr != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG || st.Nlink != 1 || st.Uid != g.requiredUID {
-			_ = syscall.Close(fd)
-			return ErrUnsafeDBStorage
-		}
-		if st.Mode&0o7777 != 0o600 {
-			if chmodErr := syscall.Fchmod(fd, 0o600); chmodErr != nil {
-				_ = syscall.Close(fd)
-				return ErrUnsafeDBStorage
-			}
-		}
-		_ = syscall.Close(fd)
 	}
 	return nil
 }

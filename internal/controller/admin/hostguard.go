@@ -28,6 +28,7 @@ type HostGuard interface {
 	CheckAdminPrivilege() error
 	VerifyExistingDB(dbPath string) error
 	PrepareDaemonDB(dbPath string) error
+	// EnsureDaemonSidecars checks the files SQLite created, without opening them.
 	EnsureDaemonSidecars(dbPath string) error
 	LoadPepper(pepperPath, dbDir string) (pepper.Secret, error)
 }

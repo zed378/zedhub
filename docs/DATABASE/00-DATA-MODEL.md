@@ -234,7 +234,9 @@ ensuring epochs never decrease, repeat, or equal `0`, independent of wall-clock 
 `zedhub-controller admin ...` opens the database directly through the repository,
 with the daemon running or stopped. Only root may invoke it. The database and
 its directory are root-owned and root-only (`0600` files, `0700` directory);
-protect WAL and SHM sidecars under the same boundary (ADR-070). Refuse non-root
+protect WAL and SHM sidecars under the same boundary (ADR-070). While SQLite has the
+database open, check these files by metadata only: closing any descriptor of one
+drops that process's SQLite locks on it. Refuse non-root
 callers before state access and refuse dirty, older, or newer schemas without mutation.
 The CLI requires effective UID 0 before state access (ADR-075, ADR-080); its audit
 actor is the host command plus subcommand. Caller-controlled values such as

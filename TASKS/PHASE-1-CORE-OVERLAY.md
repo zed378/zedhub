@@ -21,7 +21,7 @@ P2 starts only after P1's exit review is accepted. A reachable controller is req
 
 ## Verification state: lab VM versus in process
 
-The [round 64 record](../MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md) reports that `make check`, `go test -race ./...` and root tests of `test/abuse` and the agent passed on the lab VM with Go 1.27.5 (ADR-149). Overlay run `202612141845291549411` on 2026-12-14 passed S1 to S6, S8, the abandonment lifecycle and P1-15. S7 and live `abandoning` status remain pending in the lab.
+The [round 64 record](../MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md) reports that `make check`, `go test -race ./...` and root tests of `test/abuse` and the agent passed on the lab VM with Go 1.27.5 (ADR-149). Overlay run `202612141845291549411` on 2026-12-14 passed S1 to S6, S8, the abandonment lifecycle and P1-15. S7 and live `abandoning` status remain pending in the lab. The [round 66 record](../MEMORY/records/2026-12-15-P1-13-round66-tests-and-spec-status.md) adds in-process crash-ordering, reopen and audit-failure tests and updates the specification status text; it does not change any card status.
 
 The table records earlier observations from the shared Linux lab VM. On 2026-12-08, root ran `sudo bash test/lab/overlay/run.sh` on `615a4b8` (run `202612081632501643145`). Every scenario below that names `ea60464` (run `202612081549301423015`) passed again, plus `p115_omitted_controller_url`. Host root IPv4/IPv6 routes, links and nftables ruleset were unchanged after the run. No CI exists (ADR-025).
 

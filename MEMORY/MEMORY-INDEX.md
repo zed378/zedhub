@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified. Baseline dated 2026-12-02. Records through round 65 on 2026-12-15. Phase 1 exit is not established.
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 66 on 2026-12-15. Phase 1 exit is not established.
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. Owner acceptance remains outstanding. |
+| 2026-12-15 | P1-13 | [Round 66 tests and specification status](records/2026-12-15-P1-13-round66-tests-and-spec-status.md) | Load-dependent test timeout fixed, five test files added, keepalive counters registered, specification status updated. |
 | 2026-12-15 | P1-13 | [Round 65 document consolidation](records/2026-12-15-P1-13-round65-document-consolidation.md) | Documents reconciled with code and accepted ADRs. |
 | 2026-12-14 | P1-13 | [Round 64 lab and build scripts](records/2026-12-14-P1-13-round64-lab-script-hygiene.md) | Controller and script fixes, ADR-150 and ADR-151. Overlay rerun passed S1 to S6, S8, abandonment lifecycle and P1-15. |
 | 2026-12-14 | P1-13 | [Round 63 in-process integration](records/2026-12-14-P1-13-round63-in-process-integration.md) | Race checks passed after a test fix. |

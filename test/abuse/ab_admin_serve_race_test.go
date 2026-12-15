@@ -18,11 +18,15 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 )
 
+// adminCommandHangLimit bounds each admin command instead of the whole run.
+// The admin path may wait several times up to its 5 s limits (ADR-061, ADR-070),
+// and an overloaded host stretches each wait, so a total limit measured the host.
+const adminCommandHangLimit = 2 * time.Minute
+
 // TestAB01_AdminDuringServeCheckpoints catches a false schema refusal while
 // separate admin processes open a live WAL database (ADR-069, ADR-070, ADR-080).
 func TestAB01_AdminDuringServeCheckpoints(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	if dbPath := os.Getenv("ZEDHUB_U211_CHILD_DB"); dbPath != "" {
 		for range 40 {
 			for _, invocation := range []struct {
@@ -42,7 +46,9 @@ func TestAB01_AdminDuringServeCheckpoints(t *testing.T) {
 					// not the testing guard that the earlier U197 test used.
 					opts = admin.Options{}
 				}
-				code := admin.RunWithOptions(ctx, invocation.args, &out, &diagnostic, "test", opts)
+				cmdCtx, cancel := context.WithTimeout(ctx, adminCommandHangLimit)
+				code := admin.RunWithOptions(cmdCtx, invocation.args, &out, &diagnostic, "test", opts)
+				cancel()
 				if code != invocation.want {
 					t.Fatalf("admin %s: exit=%d want=%d stderr=%q", invocation.args[1], code, invocation.want, diagnostic.String())
 				}
@@ -117,10 +123,17 @@ func TestAB01_AdminDuringServeCheckpoints(t *testing.T) {
 		}
 	}()
 	<-ready
+	// The children inherit the time left to this test, less room to report,
+	// so only a hung command (adminCommandHangLimit) or the outer
+	// go test timeout ends a slow but progressing run.
+	childTimeout := 30 * time.Minute
+	if deadline, ok := t.Deadline(); ok {
+		childTimeout = max(time.Until(deadline)-30*time.Second, time.Minute)
+	}
 	var children sync.WaitGroup
 	for range 4 {
 		children.Go(func() {
-			cmd := exec.CommandContext(ctx, self, "-test.run=^TestAB01_AdminDuringServeCheckpoints$", "-test.timeout=85s")
+			cmd := exec.CommandContext(ctx, self, "-test.run=^TestAB01_AdminDuringServeCheckpoints$", "-test.timeout="+childTimeout.String())
 			cmd.Env = append(os.Environ(), "ZEDHUB_U211_CHILD_DB="+dbPath)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("admin child: %v\n%s", err, out)

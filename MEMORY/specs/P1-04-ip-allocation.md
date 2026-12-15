@@ -1,8 +1,8 @@
 # 04 — Stable IP Allocation per Network
 
-**Status:** Specified — ADR-077/078/079 settle P1 allocation bounds, address reservations, populated-network immutability, and warning-only local-overlap behavior. Exact host-route inspection/reporting and PG-12 physical-schema/concurrency evidence remain open; no implementation or test completion is claimed.
+**Status:** `REVIEW`. `internal/controller/ipam` implements lowest-free dual-stack allocation. SQLite migration 7 preserves address reservations after tombstone pruning (`ADR-142`). `PG-16` still tracks host-route inspection and reporting.
 
-This specification defines the Phase 1 target contract for [P1-04 — Stable IP allocation per network](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network): controller-authoritative IPAM that assigns stable, unique IPv4 and IPv6 addresses per node within a single network, persists them across restarts, and feeds exact peer address ownership into netmaps and WireGuard `AllowedIPs`. It describes target design only; no P1 IPAM implementation or test execution is claimed here, and P1 implementation remains gated on P0 exit acceptance, preceding card dependencies, and resolution of blocking open items.
+This specification defines [P1-04 stable IP allocation per network](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network). The controller assigns stable, unique IPv4 and IPv6 addresses per node within a single network, persists them across restarts, and feeds exact peer address ownership into netmaps and WireGuard `AllowedIPs`.
 
 ## 01 — Metadata and traceability
 
@@ -10,7 +10,7 @@ This specification defines the Phase 1 target contract for [P1-04 — Stable IP 
 |---|---|
 | Task and phase | [P1-04 — Stable IP allocation per network](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network); Phase 1, Core Overlay; surfaces: `controller`, `db`. |
 | Baseline and authoring date | Zedhub specification baseline 2026-12-02; authored 2026-12-02. |
-| Preceding gate evidence | Requires P0 exit acceptance ([Phase 0](../../TASKS/PHASE-0-FOUNDATION.md)), plus P1-01 (repository, SQLite WAL, atomic audit) and P1-03 (controller bootstrap administration and network lifecycle) completion before WIP. |
+| Preceding gate evidence | ADR-063 accepted [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) exit. Dependencies P1-01 and P1-03 are in `REVIEW`. |
 | Decision status | Accepted [ADR-009](../DECISIONS.md#adr-009--addressing-per-network-ipv4-from-100640010-and-ipv6-ula), [ADR-010](../DECISIONS.md#adr-010--networks-are-the-tenancy-unit), and [ADR-031](../DECISIONS.md#adr-031--p1-address-allocation-without-reuse) govern addressing, single-network tenancy, and P1 allocation without reuse. Accepted [ADR-004](../DECISIONS.md#adr-004--storage-sqlite-by-default-postgresql-for-ha), [ADR-024](../DECISIONS.md#adr-024--single-controller-with-backup-and-restore-no-ha-for-10), [ADR-026](../DECISIONS.md#adr-026--rbac-default-grants-and-rest-conventions-accepted), [ADR-029](../DECISIONS.md#adr-029--early-policy-reciprocal-visibility-and-consistent-installation), [ADR-030](../DECISIONS.md#adr-030--netmap-delivery-snapshots-plus-deltas), and [ADR-032](../DECISIONS.md#adr-032--enrollment-identity-bound-retry-and-opaque-scoped-pre-auth-keys) govern storage, RBAC/API conventions, peer visibility, netmap outbox, and atomic enrollment. [ADR-019](../DECISIONS.md#adr-019--network-lock-deferred-to-phase-5) remains Proposed. Open gaps `PG-16`, `PG-12`, `PG-01`, `PG-08`, `PG-09`, `SG-01`, `SG-03`, `SG-05`, and `Q-06` apply as detailed in Section 22. |
 | Traceability | [FR-01, FR-06, FR-10, FR-13, FR-36, FR-37](../../docs/PLAN/02-REQUIREMENTS.md); [NFR-08, NFR-11, NFR-12, NFR-18, NFR-24](../../docs/PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md); [C-02, C-04, C-14, C-15, C-26, C-27, C-30, C-31, C-32, C-37](../../docs/PLAN/04-CONSTRAINTS-AND-ASSUMPTIONS.md); [R-06, R-10](../../docs/PLAN/07-RISK-REGISTER.md); [AC-04, AC-06, AC-18](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md); [AB-03, AB-21](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) (with P1-03 early AB-15 context and P5 AB-22/AB-24 limits). |
 | Review roles | Controller/database implementer, security reviewer (source-ownership, tenancy, and secret-redaction checks), and operator reviewer (prefix configuration and overlap reporting). No named assignees are assigned here. |
@@ -21,7 +21,7 @@ Authoritative references: [Addressing and routing](../../docs/ARCHITECTURE/07-AD
 
 Each enrolled node in a Zedhub L3 overlay needs stable, unique IPv4 and IPv6 addresses scoped to its network so that WireGuard peer configuration (`AllowedIPs`), receiving-agent packet filtering, and future internal DNS can bind traffic to an authenticated node identity without collisions, client-selected IP spoofing, or overlap-induced silent routing failures.
 
-At the 2026-12-02 baseline, `internal/controller` and `cmd/zedhub-controller` contain only P0 package/command skeletons (`doc.go`, `main.go`, `main_test.go`), with no implemented IPAM, repository tables, or enrollment handlers. Under this specification, the observable target outcomes for P1-04 are:
+`AllocateLowestFree` selects both addresses. `DetectHostRouteOverlaps` compares overlay prefixes with a supplied list of local prefixes. Its unit tests cover that comparison independently of host route discovery. The following outcomes guide review.
 
 - Creating a network validates an operator-supplied IPv4 prefix (carved from `100.64.0.0/10` by default, or an alternative non-overlapping operator prefix) and generates a random IPv6 ULA `/48` prefix for that network.
 - Node enrollment atomically allocates the lowest free IPv4 and IPv6 addresses from the target network's pools within the same database transaction as membership binding, returning identical addresses on identity-bound enrollment retries (ADR-032) and leaving no partial state on exhaustion or error.
@@ -285,7 +285,7 @@ Canonical IDs follow [Attack Surface and Scenarios](../../docs/SECURITY/02-ATTAC
 
 ## 21 — Test plan, acceptance and evidence
 
-All tests below are **planned**; none have been executed because P1-04 implementation does not yet exist. Verification follows [Test Strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [P1-04 DoD](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network):
+`ipam_test.go` includes `TestAllocateLowestFree_ADR077_ADR079_NoReuse` and `TestDetectHostRouteOverlaps` (race suite at `9d8a211`). Review the following requirements against the [test strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [P1-04 DoD](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network).
 
 | Layer | Planned checks | Acceptance / abuse mapping |
 |---|---|---|
@@ -295,18 +295,18 @@ All tests below are **planned**; none have been executed because P1-04 implement
 | **Abuse & redaction (`test/abuse` + package tests)** | `AB-03`: attempted duplicate IP assignment, client-claimed IP, and cross-peer source-IP spoofing fail. `AB-21`: synthetic secret sentinels passed alongside invalid-prefix, conflict, and exhaustion paths never appear in logs, errors, metrics, or audit records. | `AB-03`, `AB-21`. |
 | **Integration with P1-09 / NAT lab** | End-to-end Linux lab test (`make test-lab`): enrolled nodes receive IPv4 and IPv6 addresses, configure exact `/32` and `/128` peer `AllowedIPs`, exchange WireGuard traffic, and preserve assignments across controller restart. | `AC-04`, `AC-06`, `AC-07`. |
 
-**Required execution commands & evidence (when implemented):** Run on the Linux build/lab host per [AGENTS.md](../../AGENTS.md) and [ADR-025](../DECISIONS.md#adr-025--no-ci-for-now) (`make check`, `make test` with `-race`, `make test-abuse`, `make test-lab`, `make build-all`), recording host, kernel, Go toolchain, git commit, exact commands, and sanitized test output in a `MEMORY/records/` entry. Note: this specification change touches no Go code or runtime behavior; no tests were run for this document.
+**Required execution evidence** follows [AGENTS.md](../../AGENTS.md) and [ADR-025](../DECISIONS.md#adr-025--no-ci-for-now). Record the Linux host, kernel, Go toolchain, git commit, commands and sanitized output for `make check`, `make test` with `-race`, `make test-abuse`, `make test-lab` and `make build-all` in `MEMORY/records/`.
 
 ## 22 — Delivery, operations, documentation and open decisions
 
 | Area | Contract |
 |---|---|
-| **Phase work** | P1-04 depends on P0 exit acceptance, P1-01, and P1-03. Do not start P1-04 implementation (`WIP`) until P0 exits and blocking open gaps below are resolved by the product owner. |
+| **Phase work** | P1-04 is in `REVIEW` with `PG-16` outstanding. |
 | **Deployment / release** | No new network ports, TLS certificates, or release-signing changes. Operators configure each network's IPv4 prefix explicitly at creation (`ADR-031`). |
 | **Operation** | Structured operational logs/metrics must record prefix exhaustion and overlap advisories without secrets or high-cardinality IP labels (`PG-27`, `PG-28`, `PG-29`, `Q-10`). Audit events capture network prefix mutations and node removals atomically (`NFR-18`). Backup/restore (`PG-21`, `PG-22`) must preserve both active and retained-removed allocations so restored controllers do not reassign previously used IPs (`ADR-031`). |
-| **Documentation** | This specification creates no implementation claims and makes no incidental edits to `docs/PLAN/` or `docs/SECURITY/`. Any future deviation requires an ADR under [Task Conventions](../../TASKS/00-TASK-CONVENTIONS.md). |
-| **Open decisions (BLOCKING for P1-04 WIP)** | 1. **`PG-16` (remaining P1 overlap details and later routing):** ADR-077 fixes IPv4 prefix lengths/reservations, ADR-078 freezes prefix/deletion after any node record and makes local overlap warning-only, and ADR-079 fixes IPv6 host layout. Exact host-route inspection/reporting details remain to be verified; Phase 4 route behavior remains outside this card. <br>2. **`PG-12` (Physical DB schema):** Exact SQLite DDL, primary/foreign key representations, uniqueness indexes covering retained `removed` allocations, migration numbering/tooling, and SQLite transaction isolation / `BEGIN IMMEDIATE` handling. <br>3. **`PG-01` (from P1-03 dependency):** Numeric CLI exit categories and P1-to-P3 bootstrap handoff remain open. |
-| **Open decisions (Cross-cutting / later phases)** | `PG-08`/`PG-09` (enrollment & netmap protobuf wire fields); `SG-01` (offline cached-netmap validity & post-P1 IP reuse window); `SG-03` (numeric bounds); `SG-05` (DB encryption at rest); `PG-14` (agent packet-filter hook); `PG-16` P4 parts (subnet routes, exit nodes, conflict/precedence); `PG-27`/`PG-28`/`PG-29` (metrics, alerts, log rotation); `Q-06` (post-1.0 multi-network membership). |
+| **Documentation** | Any deviation requires an ADR under [Task Conventions](../../TASKS/00-TASK-CONVENTIONS.md). |
+| **Review decisions** | ADR-077/078/079 fix address bounds, network immutability and warning-only overlap handling. Verify host inspection and warning delivery under `PG-16`. ADR-061/062/069/080 settle schema, immediate writes and migration policy. ADR-142 preserves reservations after detail pruning. `PG-01` still tracks numeric CLI categories and P3 handoff. |
+| **Cross-cutting and later phases** | ADR-042 sets the packet filter, ADR-045/051/089 the lease and protected state, ADR-046/060 the initial limits and ADR-037 the volume encryption duty. ADR-124/125/130 cover metrics, logs and alerts. Exporter details remain open. P4 routing stays under `PG-16` and post-1.0 multi-network membership under `Q-06`. |
 | **Completion record** | After P1-04 implementation and verification pass on the Linux host, record evidence in `MEMORY/records/`, update `MEMORY/MEMORY-INDEX.md`, `MEMORY/CHANGELOG.md`, `TASKS/PROGRESS.md`, and `TASKS/PHASE-1-CORE-OVERLAY.md` in the implementation commit. |
 
 Before implementation readiness review, confirm all relative links resolve, all unmeasured numbers remain labelled `initial targets` / `target` / `estimate`, Proposed status is preserved for `ADR-019`, and all open `PG-16` and `PG-12` items above receive explicit owner decisions rather than silent implementer assumptions.

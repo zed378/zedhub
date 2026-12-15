@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-15: Round 66, tests and specification status
+
+- `TestAB01_AdminDuringServeCheckpoints` timed out only on an overloaded host; it now limits each admin command instead of the whole run.
+- New tests: crash ordering of the protected record and installation, enrollment and address state after reopening the database, and an audit failure matrix over 13 admin writers. The keepalive counters are registered in the in-process metrics registry; no exporter exists yet (PG-27).
+- Twelve Phase 1 specifications, the exit checklist and 17 backlog rows now describe the current code and the `9d8a211` evidence. No card changes status. Phase 1 exit is not established.
+
+Evidence: [round 66 record](records/2026-12-15-P1-13-round66-tests-and-spec-status.md).
+
 ## 2026-12-15: Rounds 60 to 65, controller fixes and document consolidation
 
 - Round 64 fixed two controller bugs found by the lab: an admin command could stop a running controller, and a clean stop could be reported as a failure.

@@ -215,13 +215,7 @@ json_mapped_for() {
 
 read_conntrack_udp() {
   local ns=$1 out=$2
-  if lab_ns_exec "$ns" test -r /proc/net/nf_conntrack; then
-    lab_ns_exec "$ns" cat /proc/net/nf_conntrack > "$out"
-  elif command -v conntrack >/dev/null 2>&1; then
-    lab_ns_exec "$ns" conntrack -L -p udp > "$out" 2>/dev/null
-  else
-    lab_die "neither /proc/net/nf_conntrack nor conntrack is available in $ns"
-  fi
+  lab_ns_exec "$ns" python3 "$SCRIPT_DIR/lib/ctdump.py" > "$out" || lab_die "cannot read conntrack in $ns"
 }
 
 conntrack_reply_tuple() {

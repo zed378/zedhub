@@ -22,7 +22,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22, Phase 2 decisions: the owner settled the relay and traversal questions in ADR-164 to ADR-170. The UDP relay is deferred to PG-50. The P2-01 and P2-04 specifications are ready for implementation; no Phase 2 capability exists yet.
 
-> State on 2026-12-22 after round 70: The separate parts of P2-01 and P2-04 are implemented and tested but not connected, so no Phase 2 capability exists yet. All VM gates and the overlay lab passed on `99cb01a`. The STUN NAT scenario has not passed yet, because its script needs a tool the VM lacks ([round 70 record](../MEMORY/records/2026-12-22-P2-01-P2-04-round70-stun-and-relay-token-parts.md)).
+> State on 2026-12-22 after round 70: The separate parts of P2-01 and P2-04 are implemented and tested but not connected, so no Phase 2 capability exists yet. All VM gates and the overlay lab passed on `99cb01a`. The STUN scenario passed under all five NAT profiles of the lab ([round 70 record](../MEMORY/records/2026-12-22-P2-01-P2-04-round70-stun-and-relay-token-parts.md)).
 
 ## Summary
 

@@ -1,6 +1,6 @@
 # P2-01 and P2-04: Round 70, STUN parts and relay token parts
 
-**Status:** Gates passed on the lab VM and on Windows. The STUN NAT lab scenario did not pass yet (see Verification). Both cards stay WIP.
+**Status:** Gates passed on the lab VM and on Windows. The STUN NAT lab scenario passed after a script fix (see Addendum). Both cards stay WIP.
 
 ## Record metadata
 
@@ -46,7 +46,17 @@ Go 1.27.5, on `99cb01a`. The commit with this record changes documents only.
 
 ## Open items
 
-- `test/lab/stun.sh` needs another source for the router's translation, then a full run.
 - Connecting the parts: version negotiation, relay map in the netmap, token requests, the state feed on both sides, and the signing-key commands.
 - An interrupted first write of the relay identity file leaves a damaged file. The relay then refuses to start until an administrator removes it.
 - Signature, forwarding and restart behavior of a real relay belongs to P2-05.
+
+## Addendum: STUN NAT scenario
+
+`test/lab/lib/ctdump.py` now reads the router's translation table from the kernel, so the script needs no extra tool. The product code is that of `99cb01a`. Run `202612220932173819968` on the lab VM passed:
+
+| Profile | Observed mapping |
+|---|---|
+| full cone, restricted cone, port restricted, nested CGNAT | the same for both STUN services |
+| symmetric | different per STUN service |
+
+Each reported address matched the router's own translation. With STUN blocked at the router, both requests timed out and no mapping was reported.

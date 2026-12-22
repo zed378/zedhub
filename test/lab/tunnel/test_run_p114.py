@@ -177,6 +177,13 @@ timeout() { echo "$*" >&3; exit 124; }
                 self.assertNotIn(b'canary-token', proc.stdout + proc.stderr)
                 self.assert_redacted(proc)
 
+    def test_AB21_hostname_is_never_a_process_argument(self):
+        # Any local user can read process arguments while the run is active. The
+        # shell may expand the variable only for builtins and here-documents.
+        for number, line in enumerate(self.script.read_text(encoding='utf-8').splitlines(), 1):
+            if '$P114_HOSTNAME' in line or '${P114_HOSTNAME' in line:
+                self.assertRegex(line.strip(), r'^(\[\[ |.*<\(printf )', f'line {number}')
+
     def test_missing_or_malformed_hostname_refused(self):
         for host in (None, '', 'https://hostname-canary.example.test', 'bad\nhost.test'):
             with self.subTest(host=host):

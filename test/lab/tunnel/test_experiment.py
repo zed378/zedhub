@@ -29,14 +29,15 @@ class ExperimentTests(unittest.TestCase):
         cases = [
             ["origin", "--cert-dir", "/secure", "--db", "/state/db",
              "--pepper-file", "/secure/pepper", "--controller-id", "test"],
-            ["bundle", "--hostname", "test.example", "--output", "/secure/ca.pem"],
-            ["enroll", "--hostname", "test.example", "--namespace", "zhlab-a",
+            ["bundle", "--output", "/secure/ca.pem"],
+            ["enroll", "--namespace", "zhlab-a",
              "--socket", "/secure/agent.sock", "--network", "test-network",
              "--preauth-key-file", "/secure/key"],
             ["observe", "--config", "/secure/agent.json", "--duration", "30m"],
         ]
         for args in cases:
             with self.subTest(action=args[0]), patch.object(experiment, "bounded") as run, \
+                    patch.dict(experiment.os.environ, {"P114_HOSTNAME": "test.example"}), \
                     patch.object(experiment.os, "execve") as execute, \
                     patch.object(experiment, "publish_bundle") as publish:
                 self.assertEqual(experiment.main(args + ["--dry-run"]), 0)
@@ -55,11 +56,40 @@ class ExperimentTests(unittest.TestCase):
     def test_bad_inputs_are_not_echoed(self):
         for value in ("https://secret.example/x", "user:secret@example.com", "x\nsecret", "x" * 254):
             output = io.StringIO()
-            with contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
-                self.assertEqual(experiment.main([
-                    "bundle", "--hostname", value, "--output", "unused", "--dry-run",
-                ]), 1)
+            with patch.object(experiment.os, "environ", {"P114_HOSTNAME": value}), \
+                    contextlib.redirect_stderr(output), contextlib.redirect_stdout(output):
+                self.assertEqual(experiment.main(["bundle", "--output", "unused", "--dry-run"]), 1)
             self.assertNotIn(value, output.getvalue())
+
+    def test_missing_hostname_and_hostname_argument_refused(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with patch.object(experiment.os, "environ", {}):
+                self.assertEqual(experiment.main(["bundle", "--output", "unused", "--dry-run"]), 1)
+            self.assertEqual(experiment.main([
+                "bundle", "--hostname", "test.example", "--output", "unused", "--dry-run"]), 1)
+
+    def test_AB21_hostname_never_enters_process_arguments(self):
+        # Any local user can read process arguments while the experiment runs.
+        leaf = b"-----BEGIN CERTIFICATE-----\nbGVhZg==\n-----END CERTIFICATE-----\n"
+        with patch.object(experiment.shutil, "which", return_value="openssl"), \
+                patch.object(experiment, "bounded", side_effect=[leaf, b"CA:TRUE", b"verified"]) as run:
+            experiment.presented_bundle("hostname-canary.example")
+        self.assertEqual(run.call_args_list[0].args[1], b"hostname-canary.example")
+        for call in run.call_args_list:
+            self.assertNotIn("hostname-canary", " ".join(call.args[0]))
+        opts = experiment.parser().parse_args([
+            "enroll", "--namespace", "zhlab-a", "--socket", "/secure/agent.sock",
+            "--network", "test-network", "--preauth-key-file", "/secure/key"])
+        self.assertNotIn("--controller", experiment.command(opts))
+
+    def test_presented_chain_requires_tls13_and_verification(self):
+        # The defaults of create_default_context verify the chain and hostname.
+        source = experiment.PRESENTED_CHAIN
+        compile(source, "chain", "exec")
+        for required in ("ssl.create_default_context()", "TLSVersion.TLSv1_3", "server_hostname=host"):
+            self.assertIn(required, source)
+        for forbidden in ("CERT_NONE", "check_hostname", "_create_unverified_context"):
+            self.assertNotIn(forbidden, source)
 
     def test_source_attribution_override_refused(self):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -76,10 +106,6 @@ class ExperimentTests(unittest.TestCase):
             b"metadata\n" + leaf + ca + ca, b"CA:FALSE", b"CA:TRUE", b"CA:TRUE", b"verified",
         ]) as run:
             self.assertEqual(experiment.presented_bundle("test.example"), ca)
-            argv = run.call_args_list[0].args[0]
-            self.assertIn("-verify_return_error", argv)
-            self.assertIn("-verify_hostname", argv)
-            self.assertIn("-tls1_3", argv)
         with patch.object(experiment, "bounded", return_value=b"no certificates"):
             with self.assertRaises(experiment.Failure):
                 experiment.presented_bundle("test.example")
@@ -104,7 +130,7 @@ class ExperimentTests(unittest.TestCase):
                 patch.object(experiment, "bounded") as capture:
             run.return_value.returncode = 0
             self.assertEqual(experiment.main([
-                "enroll", "--hostname", "test.example", "--namespace", "zhlab-a",
+                "enroll", "--namespace", "zhlab-a",
                 "--socket", "/secure/agent.sock", "--network", "test-network",
                 "--preauth-key-file", "/secure/key",
             ]), 0)
@@ -123,7 +149,7 @@ class ExperimentTests(unittest.TestCase):
                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                 run.return_value.returncode = 1
                 self.assertEqual(experiment.main([
-                    "enroll", "--hostname", "synthetic-canary.example", "--namespace", "zhlab-a",
+                    "enroll", "--namespace", "zhlab-a",
                     "--socket", "/secure/agent.sock", "--network", "test-network",
                     "--preauth-key-file", "/secure/key",
                 ]), 1)

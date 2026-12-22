@@ -237,7 +237,7 @@ use no Cloudflare token because cloudflared already runs on the VM. Build
 the agent CA bundle from only the required public CA chain for the tunnel
 hostname, never the whole system store, and enforce ADR-102's 64 KiB maximum
 and root-owned, non-group/other-writable file checks. After P1-15 acceptance,
-enroll via `zedhub up --controller <hostname>` with protected key input,
+enroll with the hostname in the protected agent configuration and protected key input,
 observe a long-lived stream, and restart the controller. Retain sanitized
 commands, revision, durations, reconnect/epoch outcomes and failures. Dry run
 does not demonstrate a live stream. The 2026-12-07 runs provide transport

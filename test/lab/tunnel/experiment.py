@@ -15,6 +15,20 @@ MAX_BUNDLE = 64 * 1024  # ADR-102.
 MAX_CAPTURE = 128 * 1024  # Initial tool capture bound, not a protocol limit.
 TIMEOUT = 20  # Initial subprocess/network timeout in seconds.
 
+# AB-21: the hostname arrives on stdin because every local user can read process
+# arguments. Handshake verification uses system trust and the hostname; only the
+# certificates the edge presented are printed. Needs Python 3.13 or later.
+PRESENTED_CHAIN = """
+import socket, ssl, sys
+host = sys.stdin.read()
+context = ssl.create_default_context()
+context.minimum_version = ssl.TLSVersion.TLSv1_3
+with socket.create_connection((host, 443), timeout=20) as raw:
+    with context.wrap_socket(raw, server_hostname=host) as tls:
+        for der in tls.get_unverified_chain():
+            sys.stdout.write(ssl.DER_cert_to_PEM_cert(der))
+"""
+
 
 class Failure(Exception):
     """AB-21: diagnostics never interpolate operator input or child output."""
@@ -33,11 +47,10 @@ def parser():
     for name in ("cert-dir", "db", "pepper-file", "controller-id"):
         origin.add_argument("--" + name, required=True)
     bundle = actions.add_parser("bundle")
-    bundle.add_argument("--hostname", required=True)
     bundle.add_argument("--output", required=True)
     enroll = actions.add_parser("enroll")
     enroll.add_argument("--binary", default="zedhub")
-    for name in ("hostname", "namespace", "socket", "network", "preauth-key-file"):
+    for name in ("namespace", "socket", "network", "preauth-key-file"):
         enroll.add_argument("--" + name, required=True)
     observe = actions.add_parser("observe")
     observe.add_argument("--binary", default="zhlab-streamprobe")
@@ -49,8 +62,10 @@ def parser():
     return root
 
 
-def hostname(value):
+def hostname():
     # ADR-113: this helper accepts a bare DNS name only, never URLs or secrets.
+    # AB-21: only root and the owner can read a process environment.
+    value = os.environ.get("P114_HOSTNAME", "")
     if not value.isascii() or len(value) > 253 or "." not in value:
         raise Failure()
     if any(not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", part)
@@ -69,12 +84,13 @@ def command(opts):
                 "--tls-key", str(directory / "controller.key"),
                 "--source-attribution", "none"]
     if opts.action == "enroll":
-        host = hostname(opts.hostname)
         # ADR-119/shared-VM: the daemon must already run inside this namespace.
         if not re.fullmatch(r"zhlab-[A-Za-z0-9_-]{1,40}", opts.namespace):
             raise Failure()
+        # AB-21: the controller address comes from controllerURL in the protected
+        # agent.json; `--controller` would show the hostname to local users.
         return ["ip", "netns", "exec", opts.namespace, opts.binary, "up",
-                "--socket", opts.socket, "--controller", host,
+                "--socket", opts.socket,
                 "--network", opts.network, "--preauth-key-file", opts.preauth_key_file]
     if opts.action == "observe":
         if not re.fullmatch(r"[1-9][0-9]{0,4}[smh]", opts.duration):
@@ -85,7 +101,7 @@ def command(opts):
         if opts.signal_file:
             argv += ["--signal-file", opts.signal_file]
         return argv
-    hostname(opts.hostname)
+    hostname()
     return None
 
 
@@ -98,7 +114,7 @@ def clean_environment():
 
 
 def bounded(argv, data=None, timeout=TIMEOUT):
-    # AB-21/ADR-119: raw OpenSSL metadata can contain the hostname. Keep it
+    # AB-21/ADR-119: raw child output can contain the hostname. Keep it
     # in bounded memory; multiplex both pipes so input/output cannot deadlock.
     pending = memoryview(data or b"")
     if len(pending) > MAX_CAPTURE:
@@ -157,9 +173,7 @@ def presented_bundle(host):
         raise Failure()
     # ADR-102/119: normal system trust authenticates retrieval; only certificates
     # actually presented by the edge can enter the output. Never copy its store.
-    captured = bounded([openssl, "s_client", "-connect", host + ":443",
-                        "-servername", host, "-verify_hostname", host,
-                        "-verify_return_error", "-tls1_3", "-showcerts"])
+    captured = bounded([sys.executable, "-I", "-c", PRESENTED_CHAIN], host.encode("ascii"))
     certs = re.findall(rb"-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----", captured)
     if not certs or len(certs) > 16:
         raise Failure()
@@ -176,6 +190,7 @@ def presented_bundle(host):
         raise Failure()
     # Go's explicit trust pool may use a presented intermediate as trust anchor.
     # Prove that exact candidate validates the current leaf before publishing.
+    # The handshake above already matched this leaf to the hostname.
     with tempfile.TemporaryDirectory(prefix="zhlab-chain-") as folder:
         ca = Path(folder) / "ca.pem"
         leaf = Path(folder) / "leaf.pem"
@@ -183,7 +198,7 @@ def presented_bundle(host):
         leaf.write_bytes(certs[0] + b"\n")
         bounded([openssl, "verify", "-no-CAfile", "-no-CApath", "-no-CAstore",
                  "-trusted", str(ca), "-partial_chain", "-purpose", "sslserver",
-                 "-verify_hostname", host, str(leaf)])
+                 str(leaf)])
     return bundle
 
 
@@ -212,7 +227,7 @@ def main(args=None):
         if sys.platform != "linux" or os.geteuid() != 0:
             raise Failure()
         if opts.action == "bundle":
-            publish_bundle(opts.output, presented_bundle(hostname(opts.hostname)))
+            publish_bundle(opts.output, presented_bundle(hostname()))
             print("experiment: presented CA bundle written; configure agent caFile before enrollment")
         elif opts.action == "enroll":
             # AB-21: discard CLI diagnostics at the OS boundary; they may hold

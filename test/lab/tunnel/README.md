@@ -8,6 +8,8 @@ state only. The runner now calls the execution body. No live result or Bash
 validation is claimed here; the coordinator must run the checks below first.
 
 Supply `P114_HOSTNAME` only through the environment, with shell tracing off.
+Every local user can read process arguments, so the scripts pass the hostname to
+child processes by environment, standard input or protected file only.
 Only `--dry-run` is accepted as an argument; any other argument, including any
 token value or token-file path, is refused without echo. Root and a nonempty,
 valid hostname are required even for dry run. Dry run prints a fixed plan with
@@ -40,7 +42,7 @@ After coordinator review and syntax/tests on Linux, execution needs:
   entry is checked before slirp configuration. Alternatively, `P114_NAMESPACE`
   selects an exclusively reserved, pre-provisioned `zhlab-...` namespace with
   DNS/public HTTPS egress. A root-netns alias is refused by inode comparison.
-- Linux/root, nftables 1.1.6, Python 3, OpenSSL 3, iproute2 and coreutils.
+- Linux/root, nftables 1.1.6, Python 3.13 or later, OpenSSL 3, iproute2 and coreutils.
   The existing owner-managed cloudflared must already point to the ADR-119
   loopback origin. This script never reads connector configuration or tokens,
   starts/signals cloudflared, or changes its settings.
@@ -49,27 +51,30 @@ The runner initializes a fresh database **before** admin bootstrap, provisions
 one synthetic network, then enrolls an observed agent and a stopped synthetic
 grant peer sequentially in that namespace. The second identity supplies a
 valid non-self target for ordinary grant create/revoke; it is not a second
-observed stream. Their private keys stay on the node host. Config omits
-`controllerURL`. Credentials and state use owner-only temporary paths outside
-evidence and are removed on exit. The hostname must never enter repository
+observed stream. Their private keys stay on the node host. Config sets
+`controllerURL` instead of using `up --controller`, whose argument would show
+the hostname; P1-15 lab runs cover that flag. Credentials and state use
+owner-only temporary paths outside evidence and are removed on exit. The hostname must never enter repository
 files, logs, shell history or evidence; only protected ephemeral agent state
 may persist it. The origin runs only on `127.0.0.1:9999`.
 
 With binaries and the existing connector prepared, supply the hostname from an
 environment-only operator session, with tracing/history disabled. The following
-uses an already populated variable and does not contain the actual hostname:
+uses already exported variables. `--preserve-env` puts only their names in the
+`sudo` arguments; `sudo NAME=value` would show the hostname to local users:
 
 ```bash
-sudo P114_HOSTNAME="$P114_HOSTNAME" P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh --dry-run
-sudo P114_HOSTNAME="$P114_HOSTNAME" P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh
+export P114_HOSTNAME P114_CERT_DIR
+sudo --preserve-env=P114_HOSTNAME,P114_CERT_DIR bash test/lab/tunnel/run-p1-14.sh --dry-run
+sudo --preserve-env=P114_HOSTNAME,P114_CERT_DIR bash test/lab/tunnel/run-p1-14.sh
 ```
 
 For the P1-16 keepalive acceptance procedure, build `zedhub-controller` and
 `zedhubd` from the same commit, then run:
 
 ```bash
-sudo P114_IDLE=1 P114_DURATION=5m P114_HOSTNAME="$P114_HOSTNAME" \
-  P114_CERT_DIR="$P114_CERT_DIR" bash test/lab/tunnel/run-p1-14.sh
+sudo --preserve-env=P114_HOSTNAME,P114_CERT_DIR P114_IDLE=1 P114_DURATION=5m \
+  bash test/lab/tunnel/run-p1-14.sh
 ```
 
 `p1-14: PASS` with `idle_window=true` means the stream survived five idle
@@ -203,11 +208,10 @@ GOTOOLCHAIN=local GOPROXY=off go test -race -count=1 -timeout=60s ./test/lab/tun
 ```
 
 Enroll a synthetic test agent through the public tunnel hostname using the
-normal approved CLI flow (`zedhub up --controller <hostname>`). Its config must
+normal approved CLI flow (`zedhub up`, hostname in `controllerURL`). Its config must
 contain the exact controller identity and an ADR-102 CA bundle validating the
 **public edge** certificate (not merely the private origin CA); `controllerURL`
-may be omitted in `agent.json` when enrolling via `--controller`, or set
-explicitly to that same HTTPS origin. Its stored binding must be for this same
+must be set to that same HTTPS origin. Its stored binding must be for this same
 address. Do not reuse an identity bound to another origin. Stop that test
 daemon cleanly before running the probe: it acquires `agent.lock` and refuses
 a live daemon sharing its state. Run it on the node host where those private

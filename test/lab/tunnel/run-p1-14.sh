@@ -55,7 +55,7 @@ P114_VERIFY=${P114_VERIFY:-0} (set to 1 to wait for snapshot and update receipt 
 1. Verify Linux/root, offline-built binaries and P114_CERT_DIR; create an isolated zhlab namespace with user-mode egress or use P114_NAMESPACE.
 2. Initialize a fresh synthetic DB with labinject init-db; admin bootstrap; create network and protected pre-auth files.
 3. Start only the owned origin on 127.0.0.1:9999 using P114_CERT_DIR; leave the existing connector untouched.
-4. Fetch presented public CA certificates for <redacted>; write agent config without controllerURL.
+4. Fetch presented public CA certificates for <redacted>; write the temporary protected agent config with controllerURL.
 5. Enroll the observed agent and a synthetic grant peer in the namespace through <redacted>; stop daemons cleanly.
 6. Run experiment.py observe for P114_DURATION (default 5m); normal mode creates and revokes an ordinary audited grant during the window.
 7. With P114_IDLE=1, create/revoke that grant before observation and leave the stream idle for the window; record idle_window=true.
@@ -239,7 +239,7 @@ run_experiment() {
   done
   ((attempt < 100)) || fail
   result 'origin=ready'
-  ip netns exec "$ns" python3 "$script_dir/experiment.py" bundle --hostname "$P114_HOSTNAME" --output "$work/edge-ca.pem"
+  ip netns exec "$ns" python3 "$script_dir/experiment.py" bundle --output "$work/edge-ca.pem"
   result 'edge_bundle=fetched'
   # Two sequential synthetic identities are needed for a non-self grant. Only
   # node A is observed; node B is stopped before the observation (ADR-029).
@@ -249,7 +249,10 @@ run_experiment() {
 import json, os, sys
 os.mkdir(sys.argv[2], 0o700)
 with open(sys.argv[1], 'x', encoding='utf-8') as f:
-    json.dump(dict(controllerID='controller.zhlab.test', caFile=sys.argv[3],
+    # AB-21: a protected file, not `up --controller`, so that no process argument
+    # shows the hostname to other local users.
+    json.dump(dict(controllerURL='https://' + os.environ['P114_HOSTNAME'].lower(),
+                   controllerID='controller.zhlab.test', caFile=sys.argv[3],
                    stateDir=sys.argv[2], listenPort=51820, interfaceName='zhlab-p114'), f)
 PY
     ip netns exec "$ns" "$bin/zedhubd" --config "$cfg" --socket "$sock" &
@@ -260,7 +263,7 @@ PY
       sleep 0.1
     done
     [[ -S "$sock" ]] || fail
-    python3 "$script_dir/experiment.py" enroll --binary "$bin/zedhub" --hostname "$P114_HOSTNAME" \
+    python3 "$script_dir/experiment.py" enroll --binary "$bin/zedhub" \
       --namespace "$ns" --socket "$sock" --network "$network" --preauth-key-file "$work/$node/preauth"
     stop_owned daemon_pid || fail
     [[ ! -e "$sock" ]] || fail

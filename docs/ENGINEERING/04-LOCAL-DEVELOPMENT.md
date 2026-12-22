@@ -11,7 +11,7 @@ This document describes the local development entry points, agent process contra
 | Go | `go1.27.5`, pinned by `go.mod` (`ADR-149`). |
 | Contract tools | `buf` v1.47.2, `protoc-gen-go` v1.36.12, `protoc-gen-go-grpc` v1.6.2 (`ADR-086`). |
 | Static analysis | `golangci-lint` v2.15.0, `staticcheck` v0.8.2, `gosec` v2.30.0 (with `-exclude-generated`), `govulncheck` v1.8.0, `gitleaks` v8.28.0 (`ADR-053`). |
-| NAT lab host | Linux with network namespaces and `nftables 1.1.6` (`ADR-100`); controlled privilege for `zhlab-`-scoped lab setup. |
+| NAT lab host | Linux with network namespaces, `nftables 1.1.6` (`ADR-100`) and `strace` (overlay lab); controlled privilege for `zhlab-`-scoped lab setup. |
 | Console tools | ADR-018 accepted (Q-07: SvelteKit static SPA, TypeScript strict); console implementation and toolchain pin remain Phase 4 (`P4-02`). |
 | CI | No CI for now; record local command evidence per [ADR-025](../../MEMORY/DECISIONS.md#adr-025--no-ci-for-now). |
 | Signing | The release-signing skeleton targets keyless signing with one dedicated identity and offline bundle verification (ADR-023, ADR-028). |

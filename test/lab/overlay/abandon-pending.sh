@@ -2,8 +2,8 @@
 # P1-13 / PG-39 / ADR-117/143: sourced by run.sh during S1, before member-c
 # owns an overlay. Only existing zhlab- namespace helpers and owned PIDs are used.
 run_abandon_pending() {
-  lab_require_commands timeout
-  local dir="$FIXTURE_DIR/abandon" sock cfg bad fresh rc old_op new_op
+  lab_require_commands timeout strace
+  local dir="$FIXTURE_DIR/abandon" sock cfg bad fresh rc old_op new_op tracer attempt
   mkdir -m 0700 -- "$dir"
   sock="$dir/agent.sock"
   cfg="$dir/agent.json"
@@ -31,12 +31,33 @@ run_abandon_pending() {
   wait_for_status_json "$MEMBER_C_NS" "$sock" "$OUTPUT_DIR/abandon-before.json" \
     present '"state":"down"' "abandon idle pending"
 
+  # ADR-143: abandonment normally ends before a status request can see it. Hold
+  # only the daemon's removal of the pending file for 2 s (initial value), so the
+  # unmodified binary stays in the state while the observer polls.
+  strace -f -p "$DAEMON_C_PID" -P enrollment-pending.json -e trace=unlinkat \
+    -e inject=unlinkat:delay_enter=2s -o "$OUTPUT_DIR/abandon-hold.log" \
+    2> "$OUTPUT_DIR/abandon-hold-attach.log" &
+  tracer=$!
+  OWNED_PIDS+=("$tracer")
+  for ((attempt=0; attempt<100; attempt++)); do
+    kill -0 "$tracer" 2>/dev/null || lab_die "abandon: could not trace the daemon"
+    if grep -q 'attached' "$OUTPUT_DIR/abandon-hold-attach.log"; then break; fi
+    sleep 0.1
+  done
+  ((attempt < 100)) || lab_die "abandon: tracing did not start"
+
   # A second refused enrollment exposes the new operation without publishing an
   # identity. The observer records ADR-143 only if actually seen; it never
   # equates a missed transient state with passing live evidence.
   lab_ns_exec "$MEMBER_C_NS" python3 "$SCRIPT_DIR/abandon-pending.py" observe \
     "$BIN_DIR/zedhub" "$sock" "$NETWORK_2_ID" "$bad" \
     > "$OUTPUT_DIR/abandon-observation.json" || lab_die "abandon: command or status observation failed"
+  # SIGTERM makes strace detach and leaves the daemon running. SIGINT would be
+  # ignored: a non-interactive shell starts background jobs that way.
+  kill -TERM "$tracer" 2>/dev/null || lab_die "abandon: tracing ended early"
+  wait "$tracer" || true
+  drop_owned_pid "$tracer"
+  grep -Fq 'DELAYED' "$OUTPUT_DIR/abandon-hold.log" || lab_die "abandon: the removal was not held"
   [[ -f "$dir/state/enrollment-pending.json" && ! -e "$dir/state/identity.json" ]] || \
     lab_die "abandon: retry did not leave an unenrolled pending operation"
   new_op=$(python3 "$SCRIPT_DIR/abandon-pending.py" operation "$dir/state/enrollment-pending.json")
@@ -66,19 +87,8 @@ run_abandon_pending() {
   s8_down_member "$MEMBER_C_NS" "$sock" zhlab-wgp c abandon
   stop_daemon_clean DAEMON_C_PID "$sock" "abandon member-c"
   assert_no_secrets_in_output
-  rc=0
-  grep -Fq '"abandoning_observed": true' "$OUTPUT_DIR/abandon-observation.json" || rc=$?
-  if [[ $rc -eq 1 ]]; then
-    grep -Fq '"abandoning_observed": false' "$OUTPUT_DIR/abandon-observation.json" || \
-      lab_die "abandon: missing observation result"
-  elif [[ $rc -ne 0 ]]; then
-    lab_die "abandon: could not read observation"
-  fi
+  grep -Fq '"abandoning_observed": true' "$OUTPUT_DIR/abandon-observation.json" || \
+    lab_die "abandon: status abandoning was not observed while the removal was held"
   echo 'overlay_abandon_pending_lifecycle=passed' >> "$OUTPUT_DIR/result.txt"
-  if [[ $rc -eq 0 ]]; then
-    echo 'overlay_abandon_pending_status=passed' >> "$OUTPUT_DIR/result.txt"
-  else
-    echo 'overlay_abandon_pending_status=pending (ADR-143: transient not observed; deterministic live storage barrier unavailable)' >> "$OUTPUT_DIR/result.txt"
-    PENDING_SCENARIOS+=("PG39-abandoning")
-  fi
+  echo 'overlay_abandon_pending_status=passed' >> "$OUTPUT_DIR/result.txt"
 }

@@ -32,12 +32,12 @@ runner's private fixtures; its daemon is tracked by the runner's cleanup trap.
 `overlay_abandon_pending_lifecycle=passed` covers those stable assertions.
 ADR-143 status evidence is separate: `overlay_abandon_pending_status=passed`
 requires the observer to actually see `state=abandoning` with the optional
-field true and the gate closed, then see `down`. A missed transient is reported
-as `pending`, never a pass, and causes `--strict-p1-13` to fail. The binary has
-no documented storage pause/ack seam; polling alone does not establish a
-deterministic live observation. Component tests use a preparer barrier for
-both successful and failed abandonment. The Linux VM run on `615a4b8` passed
-the lifecycle checks but did not observe the transient `abandoning` state.
+field true and the gate closed, then see `down`. The state normally ends before
+a status request arrives, so the scenario attaches `strace` to the test daemon
+and delays only its removal of `enrollment-pending.json` by 2 s (initial value).
+The binary is unmodified. A missed state, or a removal that was not held, fails
+the run. `strace` is therefore required on the lab host. Component tests use a
+preparer barrier for both successful and failed abandonment.
 
 Offline observer checks (also runnable on Windows):
 

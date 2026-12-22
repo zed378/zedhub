@@ -16,10 +16,12 @@ class OverlayEvidenceTests(unittest.TestCase):
         cleared = source.split('"abandon status cleared"', 1)[1].split('  issue_preauth_key', 1)[0]
         report = source.split('  assert_no_secrets_in_output', 1)[1].split('\n}', 1)[0]
         command = ('set -euo pipefail\nOUTPUT_DIR=$1\nlab_die() { return 1; }\n' + cleared + report)
-        for broken in ('abandon-after.json', 'abandon-observation.json', 'empty', None):
+        for broken in ('abandon-after.json', 'abandon-observation.json', 'empty', 'missed', None):
             with self.subTest(broken=broken), tempfile.TemporaryDirectory(prefix='zhlab-qa ') as tmp:
                 for name, text in [('abandon-after.json', '{"state":"down"}'),
-                                   ('abandon-observation.json', '{"abandoning_observed": false}')]:
+                                   ('abandon-observation.json', '{"abandoning_observed": true}')]:
+                    if broken == 'missed' and name == 'abandon-observation.json':
+                        text = '{"abandoning_observed": false}'
                     if broken == 'empty' and name == 'abandon-observation.json':
                         text = ''
                     if name != broken:
@@ -32,7 +34,7 @@ class OverlayEvidenceTests(unittest.TestCase):
                     self.assertFalse(result.exists())
                 else:
                     self.assertEqual(proc.returncode, 0, proc.stderr)
-                    self.assertIn('overlay_abandon_pending_status=pending', result.read_text())
+                    self.assertIn('overlay_abandon_pending_status=passed', result.read_text())
 
     def test_s5_final_failed_retry_does_not_sleep(self):
         source = Path(__file__).with_name('s5.sh').read_text(encoding='utf-8')

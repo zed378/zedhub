@@ -116,14 +116,15 @@ for node in a b; do
 import json, os, sys
 os.mkdir(sys.argv[2], 0o700)
 with open(sys.argv[1], 'x', encoding='utf-8') as f:
-    json.dump(dict(controllerID='controller.zhlab.test', caFile=sys.argv[3],
+    # Like run-p1-14.sh: the address comes from the configuration.
+    json.dump(dict(controllerURL='https://controller.zhlab.test', controllerID='controller.zhlab.test', caFile=sys.argv[3],
                    stateDir=sys.argv[2], listenPort=51820, interfaceName='zhlab-p114d'), f)
 PY
   ip netns exec "$ns" "$bin/zedhubd" --config "$cfg" --socket "$sock" >/dev/null 2>&1 &
   daemon_pid=$!
   for ((i=0; i<100; i++)); do kill -0 "$daemon_pid" 2>/dev/null || fail daemon-exited; [[ -S "$sock" ]] && break; sleep 0.1; done
   [[ -S "$sock" ]] || fail daemon-socket
-  ip netns exec "$ns" "$bin/zedhub" up --socket "$sock" --controller controller.zhlab.test \
+  ip netns exec "$ns" "$bin/zedhub" up --socket "$sock" \
     --network "$network" --preauth-key-file "$work/$node/preauth" >/dev/null 2>&1 || fail enroll
   stop_owned daemon_pid || fail daemon-stop
 done

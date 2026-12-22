@@ -293,3 +293,23 @@ func TestObservationSignalsSnapshotThenUpdates(t *testing.T) {
 		}
 	}
 }
+
+func TestADR113_StoredOriginMatchesConfiguredAddress(t *testing.T) {
+	const stored = "https://controller.test:443"
+	for _, tc := range []struct {
+		configured, stored string
+		ok                 bool
+	}{
+		{"", stored, true},
+		{"https://controller.test", stored, true},
+		{"https://CONTROLLER.test:443/", stored, true},
+		{"https://controller.test:8443", stored, false},
+		{"https://other.test", stored, false},
+		{"https://controller.test", "", false},
+	} {
+		got, err := storedOrigin(tc.configured, tc.stored)
+		if (err == nil) != tc.ok || tc.ok && got != stored {
+			t.Errorf("configured %q, stored %q: got %q, %v", tc.configured, tc.stored, got, err)
+		}
+	}
+}

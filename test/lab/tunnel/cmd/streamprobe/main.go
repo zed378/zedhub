@@ -18,6 +18,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/agentlock"
 	"github.com/zed378/zedhub/internal/agent/config"
 	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/enrollflow"
 	"github.com/zed378/zedhub/internal/agent/identity"
 	"github.com/zed378/zedhub/internal/agent/keys"
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -120,7 +121,8 @@ func run(ctx context.Context, args []string) error {
 		return errProbe
 	}
 	// ADR-113: a diagnostic must never sign to a different stored origin.
-	if record.ControllerURL == "" || (cfg.ControllerURL != "" && cfg.ControllerURL != record.ControllerURL) {
+	origin, err := storedOrigin(cfg.ControllerURL, record.ControllerURL)
+	if err != nil {
 		return errProbe
 	}
 	id, err := keys.LoadOrCreate(cfg.StateDir)
@@ -151,13 +153,22 @@ func run(ctx context.Context, args []string) error {
 		defer func() { _ = f.Close() }()
 		o.signal = f
 	}
-	client, err := control.NewClient(control.ClientConfig{ControllerURL: record.ControllerURL, RootCAs: roots, Proxy: proxy, Authenticator: auth, NetmapHandler: o})
+	client, err := control.NewClient(control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, Authenticator: auth, NetmapHandler: o})
 	if err != nil {
 		return errProbe
 	}
 	// ADR-046 bounds authentication separately. Extra time permits a full
 	// requested observation after the first snapshot, not just after dial.
 	return observeStream(ctx, *duration, *duration+controlproto.AuthHandshakeDeadline+time.Second, o, client.DialAndRunOnce)
+}
+
+// storedOrigin applies the agent's own rule, so "https://name" in the
+// configuration matches the stored "https://name:443" (ADR-113).
+func storedOrigin(configured, stored string) (string, error) {
+	if stored == "" {
+		return "", errProbe
+	}
+	return enrollflow.ResolveControllerURL(configured, stored, "")
 }
 
 func observeStream(ctx context.Context, duration, startupTimeout time.Duration, o *observation, connect func(context.Context) error) error {

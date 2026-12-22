@@ -203,3 +203,65 @@ func TestADR153_MaintenanceBackoffStillStops(t *testing.T) {
 		})
 	}
 }
+
+func TestADR153_MaintenancePublisherExitDuringPass(t *testing.T) {
+	publisherFailure := errors.New("publisher failed")
+	cases := []struct {
+		name    string
+		wantErr error
+	}{
+		{name: "publisher failure", wantErr: publisherFailure},
+		{name: "publisher nil exit", wantErr: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				joined, fail := make(chan struct{}), make(chan error, 1)
+				passStarted, passExited := make(chan struct{}), make(chan struct{})
+				var log bytes.Buffer
+				worker := maintainedPublisher{
+					controllerPublisher: retentionPublisher{joined: joined, fail: fail},
+					repo: retentionRepo{prune: func(ctx context.Context, _ int64) error {
+						close(passStarted)
+						defer close(passExited)
+						// Simulate a pass blocked on a locked DB up to the 5 s busy timeout.
+						timer := time.NewTimer(5 * time.Second)
+						defer timer.Stop()
+						select {
+						case <-ctx.Done():
+							return store.ErrStorage
+						case <-timer.C:
+							return store.ErrBusy
+						}
+					}},
+					now:    time.Now,
+					events: NewEventLogger(&log),
+				}
+				done := make(chan error, 1)
+				go func() { done <- worker.Run(ctx) }()
+				<-passStarted
+				synctest.Wait()
+				stopped := time.Now()
+				fail <- tc.wantErr
+				err := <-done
+				if waited := time.Since(stopped); waited != 0 {
+					t.Errorf("stop waited %v for blocked maintenance pass", waited)
+				}
+				if err != tc.wantErr {
+					t.Errorf("Run() err = %v, want %v", err, tc.wantErr)
+				}
+				if log.Len() != 0 {
+					t.Errorf("interrupted pass was logged as a failure: %s", log.String())
+				}
+				assertJoined(t, joined)
+				select {
+				case <-passExited:
+				default:
+					t.Fatal("maintenance pass did not exit before Run returned")
+				}
+			})
+		})
+	}
+}

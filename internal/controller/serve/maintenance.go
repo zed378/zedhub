@@ -27,11 +27,16 @@ type maintainedPublisher struct {
 func (p maintainedPublisher) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- p.controllerPublisher.Run(runCtx) }()
+	go func() {
+		err := p.controllerPublisher.Run(runCtx)
+		// Cancel runCtx before returning so a pass blocked on storage stops at once.
+		cancel()
+		done <- err
+	}()
 	defer cancel()
 	delay, retry, failing := netmap.DefaultPollInterval, maintenanceRetryMin, false
 	for {
-		if ctx.Err() == nil {
+		if runCtx.Err() == nil {
 			_, err := p.repo.PruneRemovedNodes(runCtx, p.now().Unix(), store.MaxMaintenanceBatchRows)
 			switch {
 			case err == nil:
@@ -39,16 +44,23 @@ func (p maintainedPublisher) Run(ctx context.Context) error {
 					p.events.Maintenance(nil)
 				}
 				delay, retry, failing = netmap.DefaultPollInterval, maintenanceRetryMin, false
-			case ctx.Err() != nil:
-				// The stop interrupts the pass, and SQLite may report that as a
-				// storage error. The next start runs the pass again, and the
-				// select below returns the stop.
+			case runCtx.Err() != nil:
+				// The stop or publisher exit interrupts the pass, and SQLite may
+				// report that as a storage error. The next start runs the pass
+				// again, and the exit path below returns the publisher's result.
 			default:
 				// ADR-153: late pruning is harmless, so a failed pass keeps the controller serving.
 				p.events.Maintenance(err)
 				delay, failing = retry, true
 				retry = min(retry*2, maintenanceRetryMax)
 			}
+		}
+		if runCtx.Err() != nil {
+			err := <-done
+			if ctx.Err() != nil {
+				return errors.Join(ctx.Err(), err)
+			}
+			return err
 		}
 		timer := time.NewTimer(delay)
 		select {

@@ -293,6 +293,8 @@ Following the exact style of ADR-054 (`internal/controlproto/transcript.go`), th
 | 15 | `expires_at_unix_s` | `i64be` (two's complement UTC s) | `8` | Must satisfy `expires_at > not_before` and `expires_at - issued_at <= 300` (`5 min`, `initial value`, ADR-136) |
 | 16 | `session_max_unix_s` | `i64be` (two's complement UTC s) | `8` | Active session hard cutoff: `min(lease_expires_unix_s, src_key_not_after - 300, dst_key_not_after - 300)`. Must satisfy `session_max >= expires_at` and `session_max - issued_at <= 86400` (`24 h`, `initial value`, ADR-045) |
 
+The controller always issues the full 5 min. When `session_max` would fall below `expires_at`, it refuses instead of issuing a shorter token. A node whose key expires within 10 min therefore gets no new relay token.
+
 **Wire token (`RelayTokenWire`):**
 
 | Field | Encoding | Bytes | Rule |

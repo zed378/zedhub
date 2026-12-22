@@ -11,6 +11,11 @@ import (
 
 // BoundedCodec enforces ADR-046 pre-allocation wire bounds and rejects unknown
 // fields inside gRPC framing before proto.Unmarshal allocates slices (Hard rule 9).
+//
+// gRPC framing does not know which version a stream selected, so the codec checks
+// each message against the version the message itself declares, or against the
+// highest supported version when it declares none. The stream code must still
+// validate every message against the selected version (ADR-167).
 type BoundedCodec struct{}
 
 // Name returns "proto" so standard application/grpc content types match.
@@ -31,15 +36,15 @@ func (BoundedCodec) Marshal(v any) (mem.BufferSlice, error) {
 	}
 	switch m := msg.(type) {
 	case *controlv1.AgentMessage:
-		if err := ValidateAgentMessage(m); err != nil {
+		if err := ValidateAgentMessageForVersion(m, agentFrameMinor(m)); err != nil {
 			return nil, err
 		}
 	case *controlv1.ControllerMessage:
-		if err := ValidateControllerMessage(m); err != nil {
+		if err := ValidateControllerMessageForVersion(m, controllerFrameMinor(m)); err != nil {
 			return nil, err
 		}
 	case *controlv1.NetmapEnvelope:
-		if err := ValidateNetmapEnvelope(m); err != nil {
+		if err := ValidateNetmapEnvelopeForVersion(m, clampMinor(m.GetProtocolMinor())); err != nil {
 			return nil, err
 		}
 	}
@@ -61,11 +66,17 @@ func (BoundedCodec) Unmarshal(data mem.BufferSlice, v any) error {
 	buf := data.Materialize()
 	switch target := v.(type) {
 	case *controlv1.AgentMessage:
-		return DecodeAgentMessageInto(buf, target)
+		return decodeFrame(buf, target, kindAgentMessage, func() error {
+			return ValidateAgentMessageForVersion(target, agentFrameMinor(target))
+		})
 	case *controlv1.ControllerMessage:
-		return DecodeControllerMessageInto(buf, target)
+		return decodeFrame(buf, target, kindControllerMessage, func() error {
+			return ValidateControllerMessageForVersion(target, controllerFrameMinor(target))
+		})
 	case *controlv1.NetmapEnvelope:
-		return DecodeNetmapEnvelopeInto(buf, target)
+		return decodeFrame(buf, target, kindNetmapEnvelope, func() error {
+			return ValidateNetmapEnvelopeForVersion(target, clampMinor(target.GetProtocolMinor()))
+		})
 	default:
 		msg, ok := v.(proto.Message)
 		if !ok {
@@ -79,6 +90,55 @@ func (BoundedCodec) Unmarshal(data mem.BufferSlice, v any) error {
 		}
 		return nil
 	}
+}
+
+// decodeFrame pre-scans raw with the widest supported field set, so allocation stays
+// bounded before the declared version is known, and clears target on any refusal.
+func decodeFrame(raw []byte, target proto.Message, kind wireKind, validate func() error) error {
+	if err := prescanMessageForVersion(raw, kind, false, MaxSupportedProtocolMinor); err != nil {
+		return err
+	}
+	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
+		proto.Reset(target)
+		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
+	}
+	if err := validate(); err != nil {
+		proto.Reset(target)
+		return err
+	}
+	return nil
+}
+
+func agentFrameMinor(m *controlv1.AgentMessage) uint32 {
+	switch p := m.GetPayload().(type) {
+	case *controlv1.AgentMessage_Proof:
+		return clampMinor(p.Proof.GetSelectedMinor())
+	case *controlv1.AgentMessage_Enroll:
+		return clampMinor(p.Enroll.GetProof().GetSelectedMinor())
+	case *controlv1.AgentMessage_NetmapRequest:
+		return clampMinor(p.NetmapRequest.GetProtocolMinor())
+	default:
+		return MaxSupportedProtocolMinor
+	}
+}
+
+func controllerFrameMinor(m *controlv1.ControllerMessage) uint32 {
+	switch p := m.GetPayload().(type) {
+	case *controlv1.ControllerMessage_Hello:
+		return clampMinor(p.Hello.GetSelectedMinor())
+	case *controlv1.ControllerMessage_Challenge:
+		return clampMinor(p.Challenge.GetSelectedMinor())
+	case *controlv1.ControllerMessage_Netmap:
+		return clampMinor(p.Netmap.GetProtocolMinor())
+	default:
+		return MaxSupportedProtocolMinor
+	}
+}
+
+// clampMinor keeps an unsupported declared minor from selecting a rule set. The
+// validator then refuses the message because the declared value does not match.
+func clampMinor(minor uint32) uint32 {
+	return min(minor, MaxSupportedProtocolMinor)
 }
 
 var _ encoding.CodecV2 = BoundedCodec{}

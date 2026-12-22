@@ -904,6 +904,8 @@ type NetmapSnapshot struct {
 	Self          *SelfNode              `protobuf:"bytes,1,opt,name=self,proto3" json:"self,omitempty"`
 	Peers         []*PeerView            `protobuf:"bytes,2,rep,name=peers,proto3" json:"peers,omitempty"`
 	InboundGrants []*InboundEchoGrant    `protobuf:"bytes,3,rep,name=inbound_grants,json=inboundGrants,proto3" json:"inbound_grants,omitempty"`
+	// Protocol 1.1 only (ADR-167); refused as unknown on a 1.0 stream.
+	RelayMap      *RelayMap `protobuf:"bytes,4,opt,name=relay_map,json=relayMap,proto3" json:"relay_map,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -959,6 +961,13 @@ func (x *NetmapSnapshot) GetInboundGrants() []*InboundEchoGrant {
 	return nil
 }
 
+func (x *NetmapSnapshot) GetRelayMap() *RelayMap {
+	if x != nil {
+		return x.RelayMap
+	}
+	return nil
+}
+
 // NetmapDelta updates a view relative to the prior sequence.
 type NetmapDelta struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -966,8 +975,11 @@ type NetmapDelta struct {
 	UpsertPeers   []*PeerView            `protobuf:"bytes,2,rep,name=upsert_peers,json=upsertPeers,proto3" json:"upsert_peers,omitempty"`
 	RemovePeerIds []string               `protobuf:"bytes,3,rep,name=remove_peer_ids,json=removePeerIds,proto3" json:"remove_peer_ids,omitempty"`
 	FilterUpdate  *InboundFilterUpdate   `protobuf:"bytes,4,opt,name=filter_update,json=filterUpdate,proto3" json:"filter_update,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Protocol 1.1 only (ADR-167). Absent means unchanged; present replaces the
+	// whole map.
+	RelayMapUpdate *RelayMap `protobuf:"bytes,5,opt,name=relay_map_update,json=relayMapUpdate,proto3" json:"relay_map_update,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *NetmapDelta) Reset() {
@@ -1028,6 +1040,339 @@ func (x *NetmapDelta) GetFilterUpdate() *InboundFilterUpdate {
 	return nil
 }
 
+func (x *NetmapDelta) GetRelayMapUpdate() *RelayMap {
+	if x != nil {
+		return x.RelayMapUpdate
+	}
+	return nil
+}
+
+// RelayMap lists the enabled relays of the installation, sorted by relay_id.
+type RelayMap struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      uint64                 `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
+	Relays        []*RelayEntry          `protobuf:"bytes,2,rep,name=relays,proto3" json:"relays,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayMap) Reset() {
+	*x = RelayMap{}
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayMap) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayMap) ProtoMessage() {}
+
+func (x *RelayMap) ProtoReflect() protoreflect.Message {
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayMap.ProtoReflect.Descriptor instead.
+func (*RelayMap) Descriptor() ([]byte, []int) {
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RelayMap) GetRevision() uint64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *RelayMap) GetRelays() []*RelayEntry {
+	if x != nil {
+		return x.Relays
+	}
+	return nil
+}
+
+// RelayEntry describes one operator-configured relay (ADR-039).
+type RelayEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RelayId       string                 `protobuf:"bytes,1,opt,name=relay_id,json=relayId,proto3" json:"relay_id,omitempty"`
+	Hostname      string                 `protobuf:"bytes,2,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	TlsServerName string                 `protobuf:"bytes,3,opt,name=tls_server_name,json=tlsServerName,proto3" json:"tls_server_name,omitempty"`
+	TcpPort       uint32                 `protobuf:"varint,4,opt,name=tcp_port,json=tcpPort,proto3" json:"tcp_port,omitempty"`
+	// Always 0 in Phase 2 (ADR-168).
+	UdpRelayPort uint32 `protobuf:"varint,5,opt,name=udp_relay_port,json=udpRelayPort,proto3" json:"udp_relay_port,omitempty"`
+	// 0 disables STUN on this relay.
+	UdpStunPort uint32 `protobuf:"varint,6,opt,name=udp_stun_port,json=udpStunPort,proto3" json:"udp_stun_port,omitempty"`
+	// At most one IPv4 and one IPv6 literal, without port or zone.
+	Addresses     []string `protobuf:"bytes,7,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayEntry) Reset() {
+	*x = RelayEntry{}
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayEntry) ProtoMessage() {}
+
+func (x *RelayEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayEntry.ProtoReflect.Descriptor instead.
+func (*RelayEntry) Descriptor() ([]byte, []int) {
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *RelayEntry) GetRelayId() string {
+	if x != nil {
+		return x.RelayId
+	}
+	return ""
+}
+
+func (x *RelayEntry) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *RelayEntry) GetTlsServerName() string {
+	if x != nil {
+		return x.TlsServerName
+	}
+	return ""
+}
+
+func (x *RelayEntry) GetTcpPort() uint32 {
+	if x != nil {
+		return x.TcpPort
+	}
+	return 0
+}
+
+func (x *RelayEntry) GetUdpRelayPort() uint32 {
+	if x != nil {
+		return x.UdpRelayPort
+	}
+	return 0
+}
+
+func (x *RelayEntry) GetUdpStunPort() uint32 {
+	if x != nil {
+		return x.UdpStunPort
+	}
+	return 0
+}
+
+func (x *RelayEntry) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+// RelayTokenRequest asks for one token per directed node pair on one relay
+// (ADR-164). Protocol 1.1 only, accepted after the netmap subscription.
+type RelayTokenRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RelayId       string                 `protobuf:"bytes,2,opt,name=relay_id,json=relayId,proto3" json:"relay_id,omitempty"`
+	DestNodeIds   []string               `protobuf:"bytes,3,rep,name=dest_node_ids,json=destNodeIds,proto3" json:"dest_node_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayTokenRequest) Reset() {
+	*x = RelayTokenRequest{}
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayTokenRequest) ProtoMessage() {}
+
+func (x *RelayTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayTokenRequest.ProtoReflect.Descriptor instead.
+func (*RelayTokenRequest) Descriptor() ([]byte, []int) {
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *RelayTokenRequest) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
+}
+
+func (x *RelayTokenRequest) GetRelayId() string {
+	if x != nil {
+		return x.RelayId
+	}
+	return ""
+}
+
+func (x *RelayTokenRequest) GetDestNodeIds() []string {
+	if x != nil {
+		return x.DestNodeIds
+	}
+	return nil
+}
+
+// RelayTokenResult has an empty token for every refused peer, whatever the
+// reason, so the answer reveals no other node (AB-12).
+type RelayTokenResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DestNodeId    string                 `protobuf:"bytes,1,opt,name=dest_node_id,json=destNodeId,proto3" json:"dest_node_id,omitempty"`
+	Token         []byte                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayTokenResult) Reset() {
+	*x = RelayTokenResult{}
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayTokenResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayTokenResult) ProtoMessage() {}
+
+func (x *RelayTokenResult) ProtoReflect() protoreflect.Message {
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayTokenResult.ProtoReflect.Descriptor instead.
+func (*RelayTokenResult) Descriptor() ([]byte, []int) {
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *RelayTokenResult) GetDestNodeId() string {
+	if x != nil {
+		return x.DestNodeId
+	}
+	return ""
+}
+
+func (x *RelayTokenResult) GetToken() []byte {
+	if x != nil {
+		return x.Token
+	}
+	return nil
+}
+
+// RelayTokenResponse answers one request with the same peers in the same order.
+type RelayTokenResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	RelayId       string                 `protobuf:"bytes,2,opt,name=relay_id,json=relayId,proto3" json:"relay_id,omitempty"`
+	Results       []*RelayTokenResult    `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RelayTokenResponse) Reset() {
+	*x = RelayTokenResponse{}
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RelayTokenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RelayTokenResponse) ProtoMessage() {}
+
+func (x *RelayTokenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RelayTokenResponse.ProtoReflect.Descriptor instead.
+func (*RelayTokenResponse) Descriptor() ([]byte, []int) {
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RelayTokenResponse) GetRequestId() uint64 {
+	if x != nil {
+		return x.RequestId
+	}
+	return 0
+}
+
+func (x *RelayTokenResponse) GetRelayId() string {
+	if x != nil {
+		return x.RelayId
+	}
+	return ""
+}
+
+func (x *RelayTokenResponse) GetResults() []*RelayTokenResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
 // SelfNode is the authenticated node's identity and assigned addresses.
 type SelfNode struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
@@ -1043,7 +1388,7 @@ type SelfNode struct {
 
 func (x *SelfNode) Reset() {
 	*x = SelfNode{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[12]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1055,7 +1400,7 @@ func (x *SelfNode) String() string {
 func (*SelfNode) ProtoMessage() {}
 
 func (x *SelfNode) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[12]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1068,7 +1413,7 @@ func (x *SelfNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SelfNode.ProtoReflect.Descriptor instead.
 func (*SelfNode) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{12}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SelfNode) GetNodeId() string {
@@ -1129,7 +1474,7 @@ type PeerView struct {
 
 func (x *PeerView) Reset() {
 	*x = PeerView{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[13]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1486,7 @@ func (x *PeerView) String() string {
 func (*PeerView) ProtoMessage() {}
 
 func (x *PeerView) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[13]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1499,7 @@ func (x *PeerView) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerView.ProtoReflect.Descriptor instead.
 func (*PeerView) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{13}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PeerView) GetNodeId() string {
@@ -1218,7 +1563,7 @@ type InboundEchoGrant struct {
 
 func (x *InboundEchoGrant) Reset() {
 	*x = InboundEchoGrant{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[14]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1575,7 @@ func (x *InboundEchoGrant) String() string {
 func (*InboundEchoGrant) ProtoMessage() {}
 
 func (x *InboundEchoGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[14]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1588,7 @@ func (x *InboundEchoGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboundEchoGrant.ProtoReflect.Descriptor instead.
 func (*InboundEchoGrant) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{14}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *InboundEchoGrant) GetGrantId() string {
@@ -1278,7 +1623,7 @@ type InboundFilterUpdate struct {
 
 func (x *InboundFilterUpdate) Reset() {
 	*x = InboundFilterUpdate{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[15]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1290,7 +1635,7 @@ func (x *InboundFilterUpdate) String() string {
 func (*InboundFilterUpdate) ProtoMessage() {}
 
 func (x *InboundFilterUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[15]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1303,7 +1648,7 @@ func (x *InboundFilterUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InboundFilterUpdate.ProtoReflect.Descriptor instead.
 func (*InboundFilterUpdate) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{15}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *InboundFilterUpdate) GetReplaceAll() bool {
@@ -1338,7 +1683,7 @@ type EnrollRequest struct {
 
 func (x *EnrollRequest) Reset() {
 	*x = EnrollRequest{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[16]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1350,7 +1695,7 @@ func (x *EnrollRequest) String() string {
 func (*EnrollRequest) ProtoMessage() {}
 
 func (x *EnrollRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[16]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1363,7 +1708,7 @@ func (x *EnrollRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollRequest.ProtoReflect.Descriptor instead.
 func (*EnrollRequest) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{16}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EnrollRequest) GetProof() *ProveMachineChallengeRequest {
@@ -1411,7 +1756,7 @@ type EnrollResponse struct {
 
 func (x *EnrollResponse) Reset() {
 	*x = EnrollResponse{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[17]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1423,7 +1768,7 @@ func (x *EnrollResponse) String() string {
 func (*EnrollResponse) ProtoMessage() {}
 
 func (x *EnrollResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[17]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1436,7 +1781,7 @@ func (x *EnrollResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnrollResponse.ProtoReflect.Descriptor instead.
 func (*EnrollResponse) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{17}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EnrollResponse) GetSelf() *SelfNode {
@@ -1457,6 +1802,7 @@ type AgentMessage struct {
 	//	*AgentMessage_Proof
 	//	*AgentMessage_Enroll
 	//	*AgentMessage_NetmapRequest
+	//	*AgentMessage_RelayTokenRequest
 	Payload       isAgentMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1464,7 +1810,7 @@ type AgentMessage struct {
 
 func (x *AgentMessage) Reset() {
 	*x = AgentMessage{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[18]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1476,7 +1822,7 @@ func (x *AgentMessage) String() string {
 func (*AgentMessage) ProtoMessage() {}
 
 func (x *AgentMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[18]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1489,7 +1835,7 @@ func (x *AgentMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentMessage.ProtoReflect.Descriptor instead.
 func (*AgentMessage) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{18}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AgentMessage) GetPayload() isAgentMessage_Payload {
@@ -1544,6 +1890,15 @@ func (x *AgentMessage) GetNetmapRequest() *SubscribeNetmapRequest {
 	return nil
 }
 
+func (x *AgentMessage) GetRelayTokenRequest() *RelayTokenRequest {
+	if x != nil {
+		if x, ok := x.Payload.(*AgentMessage_RelayTokenRequest); ok {
+			return x.RelayTokenRequest
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Payload interface {
 	isAgentMessage_Payload()
 }
@@ -1568,6 +1923,10 @@ type AgentMessage_NetmapRequest struct {
 	NetmapRequest *SubscribeNetmapRequest `protobuf:"bytes,5,opt,name=netmap_request,json=netmapRequest,proto3,oneof"`
 }
 
+type AgentMessage_RelayTokenRequest struct {
+	RelayTokenRequest *RelayTokenRequest `protobuf:"bytes,6,opt,name=relay_token_request,json=relayTokenRequest,proto3,oneof"`
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Payload() {}
 
 func (*AgentMessage_ChallengeRequest) isAgentMessage_Payload() {}
@@ -1577,6 +1936,8 @@ func (*AgentMessage_Proof) isAgentMessage_Payload() {}
 func (*AgentMessage_Enroll) isAgentMessage_Payload() {}
 
 func (*AgentMessage_NetmapRequest) isAgentMessage_Payload() {}
+
+func (*AgentMessage_RelayTokenRequest) isAgentMessage_Payload() {}
 
 // ADR-067: responses and netmaps stay on their issuing Connect stream.
 // Failures use gRPC status; rejection payload semantics remain PG-08.
@@ -1590,6 +1951,7 @@ type ControllerMessage struct {
 	//	*ControllerMessage_EnrollResult
 	//	*ControllerMessage_Netmap
 	//	*ControllerMessage_Keepalive
+	//	*ControllerMessage_RelayTokenResponse
 	Payload       isControllerMessage_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1597,7 +1959,7 @@ type ControllerMessage struct {
 
 func (x *ControllerMessage) Reset() {
 	*x = ControllerMessage{}
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[19]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1609,7 +1971,7 @@ func (x *ControllerMessage) String() string {
 func (*ControllerMessage) ProtoMessage() {}
 
 func (x *ControllerMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_zedhub_control_v1_control_proto_msgTypes[19]
+	mi := &file_zedhub_control_v1_control_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1622,7 +1984,7 @@ func (x *ControllerMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControllerMessage.ProtoReflect.Descriptor instead.
 func (*ControllerMessage) Descriptor() ([]byte, []int) {
-	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{19}
+	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ControllerMessage) GetPayload() isControllerMessage_Payload {
@@ -1686,6 +2048,15 @@ func (x *ControllerMessage) GetKeepalive() *Keepalive {
 	return nil
 }
 
+func (x *ControllerMessage) GetRelayTokenResponse() *RelayTokenResponse {
+	if x != nil {
+		if x, ok := x.Payload.(*ControllerMessage_RelayTokenResponse); ok {
+			return x.RelayTokenResponse
+		}
+	}
+	return nil
+}
+
 type isControllerMessage_Payload interface {
 	isControllerMessage_Payload()
 }
@@ -1714,6 +2085,10 @@ type ControllerMessage_Keepalive struct {
 	Keepalive *Keepalive `protobuf:"bytes,6,opt,name=keepalive,proto3,oneof"`
 }
 
+type ControllerMessage_RelayTokenResponse struct {
+	RelayTokenResponse *RelayTokenResponse `protobuf:"bytes,7,opt,name=relay_token_response,json=relayTokenResponse,proto3,oneof"`
+}
+
 func (*ControllerMessage_Hello) isControllerMessage_Payload() {}
 
 func (*ControllerMessage_Challenge) isControllerMessage_Payload() {}
@@ -1725,6 +2100,8 @@ func (*ControllerMessage_EnrollResult) isControllerMessage_Payload() {}
 func (*ControllerMessage_Netmap) isControllerMessage_Payload() {}
 
 func (*ControllerMessage_Keepalive) isControllerMessage_Payload() {}
+
+func (*ControllerMessage_RelayTokenResponse) isControllerMessage_Payload() {}
 
 var File_zedhub_control_v1_control_proto protoreflect.FileDescriptor
 
@@ -1791,17 +2168,45 @@ const file_zedhub_control_v1_control_proto_rawDesc = "" +
 	"\x05delta\x18\v \x01(\v2\x1e.zedhub.control.v1.NetmapDeltaH\x00R\x05delta\x12-\n" +
 	"\x13lease_issued_unix_s\x18\f \x01(\x03R\x10leaseIssuedUnixS\x12/\n" +
 	"\x14lease_expires_unix_s\x18\r \x01(\x03R\x11leaseExpiresUnixSB\t\n" +
-	"\apayload\"\xc0\x01\n" +
+	"\apayload\"\xfa\x01\n" +
 	"\x0eNetmapSnapshot\x12/\n" +
 	"\x04self\x18\x01 \x01(\v2\x1b.zedhub.control.v1.SelfNodeR\x04self\x121\n" +
 	"\x05peers\x18\x02 \x03(\v2\x1b.zedhub.control.v1.PeerViewR\x05peers\x12J\n" +
-	"\x0einbound_grants\x18\x03 \x03(\v2#.zedhub.control.v1.InboundEchoGrantR\rinboundGrants\"\x80\x02\n" +
+	"\x0einbound_grants\x18\x03 \x03(\v2#.zedhub.control.v1.InboundEchoGrantR\rinboundGrants\x128\n" +
+	"\trelay_map\x18\x04 \x01(\v2\x1b.zedhub.control.v1.RelayMapR\brelayMap\"\xc7\x02\n" +
 	"\vNetmapDelta\x12<\n" +
 	"\vself_update\x18\x01 \x01(\v2\x1b.zedhub.control.v1.SelfNodeR\n" +
 	"selfUpdate\x12>\n" +
 	"\fupsert_peers\x18\x02 \x03(\v2\x1b.zedhub.control.v1.PeerViewR\vupsertPeers\x12&\n" +
 	"\x0fremove_peer_ids\x18\x03 \x03(\tR\rremovePeerIds\x12K\n" +
-	"\rfilter_update\x18\x04 \x01(\v2&.zedhub.control.v1.InboundFilterUpdateR\ffilterUpdate\"\x8e\x02\n" +
+	"\rfilter_update\x18\x04 \x01(\v2&.zedhub.control.v1.InboundFilterUpdateR\ffilterUpdate\x12E\n" +
+	"\x10relay_map_update\x18\x05 \x01(\v2\x1b.zedhub.control.v1.RelayMapR\x0erelayMapUpdate\"]\n" +
+	"\bRelayMap\x12\x1a\n" +
+	"\brevision\x18\x01 \x01(\x04R\brevision\x125\n" +
+	"\x06relays\x18\x02 \x03(\v2\x1d.zedhub.control.v1.RelayEntryR\x06relays\"\xee\x01\n" +
+	"\n" +
+	"RelayEntry\x12\x19\n" +
+	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12\x1a\n" +
+	"\bhostname\x18\x02 \x01(\tR\bhostname\x12&\n" +
+	"\x0ftls_server_name\x18\x03 \x01(\tR\rtlsServerName\x12\x19\n" +
+	"\btcp_port\x18\x04 \x01(\rR\atcpPort\x12$\n" +
+	"\x0eudp_relay_port\x18\x05 \x01(\rR\fudpRelayPort\x12\"\n" +
+	"\rudp_stun_port\x18\x06 \x01(\rR\vudpStunPort\x12\x1c\n" +
+	"\taddresses\x18\a \x03(\tR\taddresses\"q\n" +
+	"\x11RelayTokenRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x19\n" +
+	"\brelay_id\x18\x02 \x01(\tR\arelayId\x12\"\n" +
+	"\rdest_node_ids\x18\x03 \x03(\tR\vdestNodeIds\"J\n" +
+	"\x10RelayTokenResult\x12 \n" +
+	"\fdest_node_id\x18\x01 \x01(\tR\n" +
+	"destNodeId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\fR\x05token\"\x8d\x01\n" +
+	"\x12RelayTokenResponse\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x19\n" +
+	"\brelay_id\x18\x02 \x01(\tR\arelayId\x12=\n" +
+	"\aresults\x18\x03 \x03(\v2#.zedhub.control.v1.RelayTokenResultR\aresults\"\x8e\x02\n" +
 	"\bSelfNode\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -1837,21 +2242,23 @@ const file_zedhub_control_v1_control_proto_rawDesc = "" +
 	"\fclient_op_id\x18\x05 \x01(\fR\n" +
 	"clientOpId\"A\n" +
 	"\x0eEnrollResponse\x12/\n" +
-	"\x04self\x18\x01 \x01(\v2\x1b.zedhub.control.v1.SelfNodeR\x04self\"\x92\x03\n" +
+	"\x04self\x18\x01 \x01(\v2\x1b.zedhub.control.v1.SelfNodeR\x04self\"\xea\x03\n" +
 	"\fAgentMessage\x12>\n" +
 	"\x05hello\x18\x01 \x01(\v2&.zedhub.control.v1.VersionHelloRequestH\x00R\x05hello\x12^\n" +
 	"\x11challenge_request\x18\x02 \x01(\v2/.zedhub.control.v1.IssueMachineChallengeRequestH\x00R\x10challengeRequest\x12G\n" +
 	"\x05proof\x18\x03 \x01(\v2/.zedhub.control.v1.ProveMachineChallengeRequestH\x00R\x05proof\x12:\n" +
 	"\x06enroll\x18\x04 \x01(\v2 .zedhub.control.v1.EnrollRequestH\x00R\x06enroll\x12R\n" +
-	"\x0enetmap_request\x18\x05 \x01(\v2).zedhub.control.v1.SubscribeNetmapRequestH\x00R\rnetmapRequestB\t\n" +
-	"\apayload\"\xc0\x03\n" +
+	"\x0enetmap_request\x18\x05 \x01(\v2).zedhub.control.v1.SubscribeNetmapRequestH\x00R\rnetmapRequest\x12V\n" +
+	"\x13relay_token_request\x18\x06 \x01(\v2$.zedhub.control.v1.RelayTokenRequestH\x00R\x11relayTokenRequestB\t\n" +
+	"\apayload\"\x9b\x04\n" +
 	"\x11ControllerMessage\x12?\n" +
 	"\x05hello\x18\x01 \x01(\v2'.zedhub.control.v1.VersionHelloResponseH\x00R\x05hello\x12C\n" +
 	"\tchallenge\x18\x02 \x01(\v2#.zedhub.control.v1.MachineChallengeH\x00R\tchallenge\x12U\n" +
 	"\fproof_result\x18\x03 \x01(\v20.zedhub.control.v1.MachineChallengeProofResponseH\x00R\vproofResult\x12H\n" +
 	"\renroll_result\x18\x04 \x01(\v2!.zedhub.control.v1.EnrollResponseH\x00R\fenrollResult\x12;\n" +
 	"\x06netmap\x18\x05 \x01(\v2!.zedhub.control.v1.NetmapEnvelopeH\x00R\x06netmap\x12<\n" +
-	"\tkeepalive\x18\x06 \x01(\v2\x1c.zedhub.control.v1.KeepaliveH\x00R\tkeepaliveB\t\n" +
+	"\tkeepalive\x18\x06 \x01(\v2\x1c.zedhub.control.v1.KeepaliveH\x00R\tkeepalive\x12Y\n" +
+	"\x14relay_token_response\x18\a \x01(\v2%.zedhub.control.v1.RelayTokenResponseH\x00R\x12relayTokenResponseB\t\n" +
 	"\apayload*\x9e\x01\n" +
 	"\x19MachineChallengeOperation\x12+\n" +
 	"'MACHINE_CHALLENGE_OPERATION_UNSPECIFIED\x10\x00\x12,\n" +
@@ -1880,7 +2287,7 @@ func file_zedhub_control_v1_control_proto_rawDescGZIP() []byte {
 }
 
 var file_zedhub_control_v1_control_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_zedhub_control_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_zedhub_control_v1_control_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_zedhub_control_v1_control_proto_goTypes = []any{
 	(MachineChallengeOperation)(0),        // 0: zedhub.control.v1.MachineChallengeOperation
 	(NodeLifecycleState)(0),               // 1: zedhub.control.v1.NodeLifecycleState
@@ -1896,49 +2303,60 @@ var file_zedhub_control_v1_control_proto_goTypes = []any{
 	(*NetmapEnvelope)(nil),                // 11: zedhub.control.v1.NetmapEnvelope
 	(*NetmapSnapshot)(nil),                // 12: zedhub.control.v1.NetmapSnapshot
 	(*NetmapDelta)(nil),                   // 13: zedhub.control.v1.NetmapDelta
-	(*SelfNode)(nil),                      // 14: zedhub.control.v1.SelfNode
-	(*PeerView)(nil),                      // 15: zedhub.control.v1.PeerView
-	(*InboundEchoGrant)(nil),              // 16: zedhub.control.v1.InboundEchoGrant
-	(*InboundFilterUpdate)(nil),           // 17: zedhub.control.v1.InboundFilterUpdate
-	(*EnrollRequest)(nil),                 // 18: zedhub.control.v1.EnrollRequest
-	(*EnrollResponse)(nil),                // 19: zedhub.control.v1.EnrollResponse
-	(*AgentMessage)(nil),                  // 20: zedhub.control.v1.AgentMessage
-	(*ControllerMessage)(nil),             // 21: zedhub.control.v1.ControllerMessage
+	(*RelayMap)(nil),                      // 14: zedhub.control.v1.RelayMap
+	(*RelayEntry)(nil),                    // 15: zedhub.control.v1.RelayEntry
+	(*RelayTokenRequest)(nil),             // 16: zedhub.control.v1.RelayTokenRequest
+	(*RelayTokenResult)(nil),              // 17: zedhub.control.v1.RelayTokenResult
+	(*RelayTokenResponse)(nil),            // 18: zedhub.control.v1.RelayTokenResponse
+	(*SelfNode)(nil),                      // 19: zedhub.control.v1.SelfNode
+	(*PeerView)(nil),                      // 20: zedhub.control.v1.PeerView
+	(*InboundEchoGrant)(nil),              // 21: zedhub.control.v1.InboundEchoGrant
+	(*InboundFilterUpdate)(nil),           // 22: zedhub.control.v1.InboundFilterUpdate
+	(*EnrollRequest)(nil),                 // 23: zedhub.control.v1.EnrollRequest
+	(*EnrollResponse)(nil),                // 24: zedhub.control.v1.EnrollResponse
+	(*AgentMessage)(nil),                  // 25: zedhub.control.v1.AgentMessage
+	(*ControllerMessage)(nil),             // 26: zedhub.control.v1.ControllerMessage
 }
 var file_zedhub_control_v1_control_proto_depIdxs = []int32{
 	0,  // 0: zedhub.control.v1.IssueMachineChallengeRequest.operation:type_name -> zedhub.control.v1.MachineChallengeOperation
 	0,  // 1: zedhub.control.v1.ProveMachineChallengeRequest.operation:type_name -> zedhub.control.v1.MachineChallengeOperation
 	12, // 2: zedhub.control.v1.NetmapEnvelope.snapshot:type_name -> zedhub.control.v1.NetmapSnapshot
 	13, // 3: zedhub.control.v1.NetmapEnvelope.delta:type_name -> zedhub.control.v1.NetmapDelta
-	14, // 4: zedhub.control.v1.NetmapSnapshot.self:type_name -> zedhub.control.v1.SelfNode
-	15, // 5: zedhub.control.v1.NetmapSnapshot.peers:type_name -> zedhub.control.v1.PeerView
-	16, // 6: zedhub.control.v1.NetmapSnapshot.inbound_grants:type_name -> zedhub.control.v1.InboundEchoGrant
-	14, // 7: zedhub.control.v1.NetmapDelta.self_update:type_name -> zedhub.control.v1.SelfNode
-	15, // 8: zedhub.control.v1.NetmapDelta.upsert_peers:type_name -> zedhub.control.v1.PeerView
-	17, // 9: zedhub.control.v1.NetmapDelta.filter_update:type_name -> zedhub.control.v1.InboundFilterUpdate
-	1,  // 10: zedhub.control.v1.SelfNode.lifecycle_state:type_name -> zedhub.control.v1.NodeLifecycleState
-	1,  // 11: zedhub.control.v1.PeerView.lifecycle_state:type_name -> zedhub.control.v1.NodeLifecycleState
-	16, // 12: zedhub.control.v1.InboundFilterUpdate.grants:type_name -> zedhub.control.v1.InboundEchoGrant
-	7,  // 13: zedhub.control.v1.EnrollRequest.proof:type_name -> zedhub.control.v1.ProveMachineChallengeRequest
-	14, // 14: zedhub.control.v1.EnrollResponse.self:type_name -> zedhub.control.v1.SelfNode
-	3,  // 15: zedhub.control.v1.AgentMessage.hello:type_name -> zedhub.control.v1.VersionHelloRequest
-	5,  // 16: zedhub.control.v1.AgentMessage.challenge_request:type_name -> zedhub.control.v1.IssueMachineChallengeRequest
-	7,  // 17: zedhub.control.v1.AgentMessage.proof:type_name -> zedhub.control.v1.ProveMachineChallengeRequest
-	18, // 18: zedhub.control.v1.AgentMessage.enroll:type_name -> zedhub.control.v1.EnrollRequest
-	9,  // 19: zedhub.control.v1.AgentMessage.netmap_request:type_name -> zedhub.control.v1.SubscribeNetmapRequest
-	4,  // 20: zedhub.control.v1.ControllerMessage.hello:type_name -> zedhub.control.v1.VersionHelloResponse
-	6,  // 21: zedhub.control.v1.ControllerMessage.challenge:type_name -> zedhub.control.v1.MachineChallenge
-	8,  // 22: zedhub.control.v1.ControllerMessage.proof_result:type_name -> zedhub.control.v1.MachineChallengeProofResponse
-	19, // 23: zedhub.control.v1.ControllerMessage.enroll_result:type_name -> zedhub.control.v1.EnrollResponse
-	11, // 24: zedhub.control.v1.ControllerMessage.netmap:type_name -> zedhub.control.v1.NetmapEnvelope
-	10, // 25: zedhub.control.v1.ControllerMessage.keepalive:type_name -> zedhub.control.v1.Keepalive
-	20, // 26: zedhub.control.v1.ControlService.Connect:input_type -> zedhub.control.v1.AgentMessage
-	21, // 27: zedhub.control.v1.ControlService.Connect:output_type -> zedhub.control.v1.ControllerMessage
-	27, // [27:28] is the sub-list for method output_type
-	26, // [26:27] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	19, // 4: zedhub.control.v1.NetmapSnapshot.self:type_name -> zedhub.control.v1.SelfNode
+	20, // 5: zedhub.control.v1.NetmapSnapshot.peers:type_name -> zedhub.control.v1.PeerView
+	21, // 6: zedhub.control.v1.NetmapSnapshot.inbound_grants:type_name -> zedhub.control.v1.InboundEchoGrant
+	14, // 7: zedhub.control.v1.NetmapSnapshot.relay_map:type_name -> zedhub.control.v1.RelayMap
+	19, // 8: zedhub.control.v1.NetmapDelta.self_update:type_name -> zedhub.control.v1.SelfNode
+	20, // 9: zedhub.control.v1.NetmapDelta.upsert_peers:type_name -> zedhub.control.v1.PeerView
+	22, // 10: zedhub.control.v1.NetmapDelta.filter_update:type_name -> zedhub.control.v1.InboundFilterUpdate
+	14, // 11: zedhub.control.v1.NetmapDelta.relay_map_update:type_name -> zedhub.control.v1.RelayMap
+	15, // 12: zedhub.control.v1.RelayMap.relays:type_name -> zedhub.control.v1.RelayEntry
+	17, // 13: zedhub.control.v1.RelayTokenResponse.results:type_name -> zedhub.control.v1.RelayTokenResult
+	1,  // 14: zedhub.control.v1.SelfNode.lifecycle_state:type_name -> zedhub.control.v1.NodeLifecycleState
+	1,  // 15: zedhub.control.v1.PeerView.lifecycle_state:type_name -> zedhub.control.v1.NodeLifecycleState
+	21, // 16: zedhub.control.v1.InboundFilterUpdate.grants:type_name -> zedhub.control.v1.InboundEchoGrant
+	7,  // 17: zedhub.control.v1.EnrollRequest.proof:type_name -> zedhub.control.v1.ProveMachineChallengeRequest
+	19, // 18: zedhub.control.v1.EnrollResponse.self:type_name -> zedhub.control.v1.SelfNode
+	3,  // 19: zedhub.control.v1.AgentMessage.hello:type_name -> zedhub.control.v1.VersionHelloRequest
+	5,  // 20: zedhub.control.v1.AgentMessage.challenge_request:type_name -> zedhub.control.v1.IssueMachineChallengeRequest
+	7,  // 21: zedhub.control.v1.AgentMessage.proof:type_name -> zedhub.control.v1.ProveMachineChallengeRequest
+	23, // 22: zedhub.control.v1.AgentMessage.enroll:type_name -> zedhub.control.v1.EnrollRequest
+	9,  // 23: zedhub.control.v1.AgentMessage.netmap_request:type_name -> zedhub.control.v1.SubscribeNetmapRequest
+	16, // 24: zedhub.control.v1.AgentMessage.relay_token_request:type_name -> zedhub.control.v1.RelayTokenRequest
+	4,  // 25: zedhub.control.v1.ControllerMessage.hello:type_name -> zedhub.control.v1.VersionHelloResponse
+	6,  // 26: zedhub.control.v1.ControllerMessage.challenge:type_name -> zedhub.control.v1.MachineChallenge
+	8,  // 27: zedhub.control.v1.ControllerMessage.proof_result:type_name -> zedhub.control.v1.MachineChallengeProofResponse
+	24, // 28: zedhub.control.v1.ControllerMessage.enroll_result:type_name -> zedhub.control.v1.EnrollResponse
+	11, // 29: zedhub.control.v1.ControllerMessage.netmap:type_name -> zedhub.control.v1.NetmapEnvelope
+	10, // 30: zedhub.control.v1.ControllerMessage.keepalive:type_name -> zedhub.control.v1.Keepalive
+	18, // 31: zedhub.control.v1.ControllerMessage.relay_token_response:type_name -> zedhub.control.v1.RelayTokenResponse
+	25, // 32: zedhub.control.v1.ControlService.Connect:input_type -> zedhub.control.v1.AgentMessage
+	26, // 33: zedhub.control.v1.ControlService.Connect:output_type -> zedhub.control.v1.ControllerMessage
+	33, // [33:34] is the sub-list for method output_type
+	32, // [32:33] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_zedhub_control_v1_control_proto_init() }
@@ -1950,20 +2368,22 @@ func file_zedhub_control_v1_control_proto_init() {
 		(*NetmapEnvelope_Snapshot)(nil),
 		(*NetmapEnvelope_Delta)(nil),
 	}
-	file_zedhub_control_v1_control_proto_msgTypes[18].OneofWrappers = []any{
+	file_zedhub_control_v1_control_proto_msgTypes[23].OneofWrappers = []any{
 		(*AgentMessage_Hello)(nil),
 		(*AgentMessage_ChallengeRequest)(nil),
 		(*AgentMessage_Proof)(nil),
 		(*AgentMessage_Enroll)(nil),
 		(*AgentMessage_NetmapRequest)(nil),
+		(*AgentMessage_RelayTokenRequest)(nil),
 	}
-	file_zedhub_control_v1_control_proto_msgTypes[19].OneofWrappers = []any{
+	file_zedhub_control_v1_control_proto_msgTypes[24].OneofWrappers = []any{
 		(*ControllerMessage_Hello)(nil),
 		(*ControllerMessage_Challenge)(nil),
 		(*ControllerMessage_ProofResult)(nil),
 		(*ControllerMessage_EnrollResult)(nil),
 		(*ControllerMessage_Netmap)(nil),
 		(*ControllerMessage_Keepalive)(nil),
+		(*ControllerMessage_RelayTokenResponse)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1971,7 +2391,7 @@ func file_zedhub_control_v1_control_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_zedhub_control_v1_control_proto_rawDesc), len(file_zedhub_control_v1_control_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   20,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

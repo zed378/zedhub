@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package zedhub.relay.v1;
+
+option go_package = "github.com/zed378/zedhub/proto/gen/go/zedhub/relay/v1;relayv1";
+
+// FetchStateRequest is sent by a relay: first hello, then proof (ADR-166).
+message FetchStateRequest {
+  oneof payload {
+    RelayHello hello = 1;
+    RelayProof proof = 2;
+  }
+}
+
+// FetchStateResponse is sent by the controller: first challenge, then state.
+message FetchStateResponse {
+  oneof payload {
+    RelayChallenge challenge = 1;
+    RelayState state = 2;
+  }
+}
+
+// RelayHello names the relay and the feed versions it supports.
+message RelayHello {
+  string relay_id = 1;
+  uint32 minimum_major = 2;
+  uint32 maximum_major = 3;
+  uint32 minimum_minor = 4;
+  uint32 maximum_minor = 5;
+}
+
+// RelayChallenge is valid once and only on the stream that carries it.
+message RelayChallenge {
+  // 32 random bytes.
+  bytes nonce = 1;
+  string controller_id = 2;
+  uint32 selected_major = 3;
+  uint32 selected_minor = 4;
+}
+
+// RelayProof signs the canonical transcript with the relay identity key.
+message RelayProof {
+  // Raw Ed25519 signature.
+  bytes signature = 1;
+}
+
+// RelayState is everything a relay needs to verify tokens. It holds public keys
+// and node identifiers only, never a private key, an address or a netmap.
+message RelayState {
+  uint64 revision = 1;
+  repeated RelayVerificationKey keys = 2;
+  // Keys whose open sessions must end. Never also listed in keys.
+  repeated bytes compromised_key_ids = 3;
+  repeated RelayBlock blocks = 4;
+  // Installation-wide cutoff; absent when there is none.
+  optional int64 revoked_before_unix_s = 5;
+  int64 controller_time_unix_s = 6;
+}
+
+// RelayVerificationKey is one public token-signing key.
+message RelayVerificationKey {
+  bytes key_id = 1;
+  bytes public_key = 2;
+  // Absent while no newer key replaces this one.
+  optional int64 not_after_unix_s = 3;
+}
+
+// RelayBlock refuses tokens that name this node and were issued at or before
+// the cutoff.
+message RelayBlock {
+  string network_id = 1;
+  string node_id = 2;
+  int64 revoked_before_unix_s = 3;
+}
+
+// RelayControlService is separate from ControlService: a relay identity gives
+// no access to nodes, netmaps or administration (ADR-166).
+service RelayControlService {
+  rpc FetchState(stream FetchStateRequest) returns (stream FetchStateResponse);
+}

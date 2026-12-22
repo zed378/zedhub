@@ -192,15 +192,21 @@ func TestAB21_ManagedInvalidContextsAndBounds(t *testing.T) {
 	}
 }
 
-func TestAB05_ManagedDownDeadlineRetainsWorkerOwnership(t *testing.T) {
+func TestAB05_ManagedDownAbandonedRetainsWorkerOwnership(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	exited := make(chan struct{})
+	// The caller gives up only after Down has started to stop the worker. A
+	// short deadline could pass before Down is called, and then it does nothing.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var releaseOnce sync.Once
 	defer releaseOnce.Do(func() { close(release) })
-	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, string, []byte) error { return nil }), &fakeInstaller{}, controlSessionFunc(func(context.Context) error {
+	m := managedForTest(t, context.Background(), prepareFunc(func(context.Context, string, string, []byte) error { return nil }), &fakeInstaller{}, controlSessionFunc(func(runCtx context.Context) error {
 		close(entered)
 		defer close(exited)
+		<-runCtx.Done()
+		cancel()
 		<-release
 		return nil
 	}))
@@ -208,9 +214,7 @@ func TestAB05_ManagedDownDeadlineRetainsWorkerOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-entered
-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
-	defer cancel()
-	if err := m.Down(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if err := m.Down(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("down: %v", err)
 	}
 	if err := m.Up(context.Background(), "", "", ""); !errors.Is(err, ErrAlreadyRunning) {

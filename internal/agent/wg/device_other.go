@@ -29,3 +29,6 @@ func (*Manager) Isolate(context.Context) error { return ErrUnsupportedPlatform }
 
 // Teardown returns ErrUnsupportedPlatform.
 func (*Manager) Teardown(context.Context) error { return ErrUnsupportedPlatform }
+
+// MuxBind returns nil because userspace wireguard-go does not run outside Linux.
+func (*Manager) MuxBind() *MuxBind { return nil }

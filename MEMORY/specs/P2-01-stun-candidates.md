@@ -189,9 +189,10 @@ Required `muxBind` behavior:
 - **Side-channel send:** A method outside `conn.Bind` sends one STUN packet (later also a P2-02 disco packet) through the inner `Send`. It refuses IPv4-mapped IPv6, port `0`, unspecified and multicast destinations, and returns an error when the bind is closed. A send error returns to the STUN caller and never closes the WireGuard sockets.
 - **Side-channel receive:** The wrapped `ReceiveFunc` classifies each datagram after the inner read. It copies a matching STUN packet (at most `maxSTUNResponseBytes`) into a bounded queue (`16` slots, `initial value`) without blocking. When the queue is full it drops the packet and increments a counter. **It never blocks the WireGuard receive loop.**
 - **Removal from the batch:** Set the size of an intercepted packet to `0`. The `conn.ReceiveFunc` contract says callers ignore such elements, so no packet has to move.
-- **Extension slot for P2-02:** Accept an optional classifier hook for disco packets. P2-01 registers none and defines no disco wire format.
+- **Extension slot for P2-02:** Accept an optional classifier hook for disco packets. P2-02 adds the hook together with its wire format; P2-01 ships none.
 - **Pass-throughs:** `SetMark`, `ParseEndpoint`, `Send` and `BatchSize` go to the inner bind unchanged. Endpoints stay `*conn.StdNetEndpoint`, which the inner `Send` requires.
-- **Close and reopen:** The device closes and reopens its bind when the port or mark changes. `muxBind` supports this repeatedly; `Close` never panics with concurrent sends and never deadlocks `wgDev.Close()`.
+- **Close and reopen:** The device closes and reopens its bind when the port or mark changes. `muxBind` supports this repeatedly; `Close` never panics with concurrent sends and never deadlocks `wgDev.Close()`. No lock is held during an inner send, because `Close` must be able to end a blocked one.
+- **Source check:** `muxBind` passes the source address on. The STUN client accepts an answer only from the server and family it asked.
 
 ### Safe packet demultiplexing
 
@@ -436,7 +437,7 @@ All tests below are planned; none has run yet. Use synthetic keys, addresses, an
 - `TestSTUNClientDeterministicRetryAndBackoff` — fake monotonic clock verifies `250/500/1000/2000 ms` schedule, reused txID, `30 s` refresh, `5 s`–`60 s` failure backoff, and no goroutine leak.
 - `TestSTUNMappingObservationTwoServers` — `endpoint-independent`, `port-dependent`, `address-dependent`, single-server `indeterminate`, and partial-failure `indeterminate`.
 - `TestCandidateInventoryBoundsAndPriority` — `<= 8` cap, deduplication, canonical IPv4/IPv6, reserved `relay` slot.
-- `TestCandidateInventoryLocalExclusions` — excludes `cfg.InterfaceName`, own overlay IPs, down interfaces, loopback, unspecified, multicast, `169.254.0.0/16`, `fe80::/10`, and v4-mapped IPv6; retains LAN RFC 1918 / ULA.
+- `TestCandidateInventoryLocalExclusions` — excludes `cfg.InterfaceName`, own overlay IPs, down interfaces, loopback, unspecified, multicast, `169.254.0.0/16` and `fe80::/10`; unmaps v4-mapped interface addresses before these checks (section 12); retains LAN RFC 1918 / ULA.
 - `TestCandidateInventoryStalenessAndChangeDetection` — monotonic TTL expiry at `120 s` (`initial value`), version bump only on material set change, non-blocking coalesced notification.
 
 ### Component integration tests

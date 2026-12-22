@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
@@ -43,6 +44,7 @@ type Manager struct {
 	// Userspace wireguard-go ownership (nil for BackendKernel).
 	tunDev     tun.Device
 	wgDev      *device.Device
+	muxBind    atomic.Pointer[MuxBind]
 	uapiLn     net.Listener
 	uapiDone   chan struct{}
 	uapiWG     sync.WaitGroup
@@ -299,10 +301,12 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 		return fmt.Errorf("listen UAPI socket %s: %w", m.ifname, err)
 	}
 
-	wgDev := device.NewDevice(tunDev, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	muxBind := NewMuxBind(conn.NewDefaultBind())
+	wgDev := device.NewDevice(tunDev, muxBind, device.NewLogger(device.LogLevelSilent, ""))
 	done := make(chan struct{})
 	m.tunDev = tunDev
 	m.wgDev = wgDev
+	m.muxBind.Store(muxBind)
 	m.uapiLn = uapiLn
 	m.uapiDone = done
 	m.uapiConnMu.Lock()
@@ -370,6 +374,7 @@ func (m *Manager) stopUserspaceDeviceLocked() {
 		m.uapiLn = nil
 	}
 	m.interruptWGLocked()
+	m.muxBind.Store(nil)
 	if m.wgDev != nil {
 		m.wgDev.Close()
 		m.wgDev = nil
@@ -380,6 +385,12 @@ func (m *Manager) stopUserspaceDeviceLocked() {
 		close(m.uapiDone)
 		m.uapiDone = nil
 	}
+}
+
+// MuxBind returns the shared WireGuard socket multiplexer for the active
+// userspace device, or nil when no userspace device runs (P2-01).
+func (m *Manager) MuxBind() *MuxBind {
+	return m.muxBind.Load()
 }
 
 // Apply installs exact WireGuard keys/peers/AllowedIPs via wgctrl and exact

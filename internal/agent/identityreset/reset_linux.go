@@ -18,8 +18,8 @@ import (
 // fewer than ten files here.
 const maxEntries = 4096
 
-// identityFiles is in removal order: the enrollment goes before the keys, so a
-// daemon that does not know the marker still finds no usable enrollment.
+// identityFiles lists the enrollment before the keys. Only the marker protects
+// an interrupted reset; a filesystem may reorder removals between two syncs.
 var identityFiles = []string{
 	identity.FileName, identity.PendingFileName,
 	"install.state", "install-state.hmac.key",

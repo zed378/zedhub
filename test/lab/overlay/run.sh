@@ -985,6 +985,8 @@ source "$SCRIPT_DIR/s8.sh"
 source "$SCRIPT_DIR/abandon-pending.sh"
 # shellcheck source=p115.sh
 source "$SCRIPT_DIR/p115.sh"
+# shellcheck source=reset-identity.sh
+source "$SCRIPT_DIR/reset-identity.sh"
 
 # P1-13: only the persistent controller/member daemons may survive a scenario.
 # An S4 fault daemon or S6 probe worker must be reaped before S5/S8 begins.

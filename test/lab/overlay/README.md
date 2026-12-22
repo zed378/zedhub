@@ -29,6 +29,17 @@ replacement of the pending operation, fresh enrollment, refusal to abandon an
 enrolled identity, and teardown. Its state directory is removed with the
 runner's private fixtures; its daemon is tracked by the runner's cleanup trap.
 
+The ADR-162 `reset-identity.sh` scenario runs from `s5.sh` on Node E while E is
+connected, immediately before S5's final teardown of E. It checks refusal while
+the daemon runs, removal on the controller (`auth_failed`), a `SIGKILL` crash
+leaving stale host state, fail-closed startup refusal with
+`identity-reset.pending`, removal of all identity and key files by
+`zedhubd --reset-identity`, restart over a possibly stale socket (ADR-059),
+re-enrollment with a distinct node ID and distinct overlay addresses (ADR-031),
+and a 2/2 IPv4 ping from A to the new E. It records
+`overlay_identity_reset=passed` only after those checks succeed; this scenario
+has not been run on the lab VM yet.
+
 `overlay_abandon_pending_lifecycle=passed` covers those stable assertions.
 ADR-143 status evidence is separate: `overlay_abandon_pending_status=passed`
 requires the observer to actually see `state=abandoning` with the optional

@@ -108,7 +108,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, st
 func runReset(ctx context.Context, configPath string, stdout, stderr io.Writer, reset resetRunner) int {
 	err := reset(ctx, configPath)
 	if err == nil {
-		if _, err := fmt.Fprintln(stdout, "zedhubd: identity removed; start zedhubd and enroll with a new pre-auth key"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "zedhubd: no node identity remains; start zedhubd and enroll with a new pre-auth key"); err != nil {
 			return 1
 		}
 		return 0

@@ -13,7 +13,7 @@ import (
 
 // platformReset takes the same lock as the daemon, so a running agent keeps its
 // identity and the reset never races a key user (ADR-111, ADR-162).
-func platformReset(ctx context.Context, configPath string) (result error) {
+func platformReset(ctx context.Context, configPath string) error {
 	if ctx == nil {
 		return ErrConfig
 	}
@@ -28,11 +28,8 @@ func platformReset(ctx context.Context, configPath string) (result error) {
 	if err != nil {
 		return ErrLock
 	}
-	defer func() {
-		if lock.Release() != nil && result == nil {
-			result = ErrShutdown
-		}
-	}()
+	// A failed release does not undo the reset, and process exit frees the lock.
+	defer func() { _ = lock.Release() }()
 	// Cancellation stops a reset before it begins; once begun it runs to the end.
 	if err := ctx.Err(); err != nil {
 		return err

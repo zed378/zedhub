@@ -131,6 +131,26 @@ Removal leaves the old complete file or absence, never partial JSON. A complete 
 
 Address-less legacy v1 records remain readable, use the prior configured origin, and fail closed without configured `controllerURL` even when a flag is supplied. A matching flag cannot backfill them; retrying legacy pending state preserves its address-less form, including the resulting identity. No authenticated backfill/migration is specified. Older binaries reject the additive field, so downgrade compatibility is not claimed.
 
+### Local identity reset (ADR-162)
+
+Use `zedhubd --reset-identity [--config <path>]` when an enrolled node must enroll again as a new node—for example after removal on the controller, node-key expiry, or a controller restore that no longer knows the node (`ADR-161`). `zedhub up --abandon-pending` handles only unenrolled pending state (`ADR-117`).
+
+Run these steps in order:
+1. Remove the old node on the controller with `zedhub-controller admin node remove` (if it still exists there).
+2. Stop `zedhubd`.
+3. Run `zedhubd --reset-identity [--config <path>]` as root. It removes `identity.json`, `enrollment-pending.json`, `install.state`, `install-state.hmac.key`, `machine.key`, `node.key`, `disco.key`, and matching interrupted-write temporaries behind `identity-reset.pending`, then exits without starting the daemon. Exit `0` means done (also when nothing needed removal); exit `1` means refused, failed, or incomplete (repeat the command to finish); exit `2` is a usage error (including combining `--socket`).
+4. Start `zedhubd`. It generates new machine, node, and disco keys.
+5. Enroll again with `zedhub up --network <uuid> --preauth-key-file <path>` (or `--preauth-key-stdin`) and a new pre-auth key.
+6. Set the node's endpoint and grants again for the new node ID and addresses.
+
+What it does not do:
+- It changes only the local host; it does not remove the old node or its grants on the controller.
+- It exposes no local-socket or operator-group operation and refuses while `zedhubd` holds `agent.lock`.
+- It cannot be undone and keeps no copy of the old keys.
+- Removing files does not erase storage blocks under them; if keys may have leaked, the old node must still be removed on the controller.
+- It does not remove filter tables left behind by a killed daemon; the next `up` closes and replaces them. Do not change `interfaceName` between the crash and that `up`.
+- It does not remove unrelated files in `stateDir` (such as `agent.lock`).
+
 ## Verification obligations
 
 | Abuse case | Required evidence | Phase |

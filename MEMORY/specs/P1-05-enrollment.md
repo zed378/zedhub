@@ -114,6 +114,30 @@ Successful abandonment creates a fresh `client_op_id` (ADR-105) for the next ENR
 
 This local operation neither revokes a credential nor deletes controller membership, reverses redemption, recovers a consumed single-use key, removes private keys, or resets an enrolled revision floor. A lost response may already have committed remotely; a new attempt remains subject to ADR-032 identity/tuple and credential checks. Replay of an old operation still requires fresh machine proof, exact binding, credential verification and current membership checks. Local deletion grants no authority.
 
+### Local identity reset (ADR-162)
+
+`zedhubd --reset-identity [--config path]` removes the local enrollment identity, protected record, private keys, and matching interrupted-write temporaries of a stopped agent so the node can enroll again as a new node. It exposes no local-socket or operator-group operation and exits without starting the daemon. Exit codes are `0` when done (also when nothing needed removal), `1` when refused, failed, or incomplete, and `2` on usage error (including `--socket` together with `--reset-identity`).
+
+**Flow:**
+1. Parse flags with parser output discarded (`AB-21`), load configuration, and acquire `agent.lock` (`ADR-111`) so a running daemon keeps its identity.
+2. Open `stateDir` with `O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC`, verify root ownership (`uid == 0`) and exact mode `0700`, and take the state directory lock (`internal/agent/filelock`).
+3. Scan `stateDir` (at most `4096` entries, `initial value`) and verify every candidate before the first change: `identity.json`, `enrollment-pending.json`, `install.state`, `install-state.hmac.key`, `machine.key`, `node.key`, `disco.key`, temporary files matching `.zedhub-key-*.tmp`, `.identity-*.tmp`, or `.install-state-*.tmp`, and `identity-reset.pending`.
+4. If no target and no marker exist, exit `0` without writing anything.
+
+**Crash ordering:**
+1. Create `identity-reset.pending` (`O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC`, mode `0600`) if absent and `fsync` `stateDir`.
+2. Unlink targets in order: `identity.json`, `enrollment-pending.json`, `install.state`, `install-state.hmac.key`, `machine.key`, `node.key`, `disco.key`, then matching `.tmp` leftovers. The enrollment is removed before the keys.
+3. `fsync` `stateDir` so removals are durable before the marker is removed.
+4. Unlink `identity-reset.pending` and `fsync` `stateDir`.
+5. Any error after the first change returns `ErrIncomplete` (exit `1`). Only a failure of the final directory `fsync` occurs after the marker is gone. Repeating `--reset-identity` completes an interrupted reset. On startup, `zedhubd` checks `Lstat` for `identity-reset.pending` and refuses to start while any entry exists under that name (`ADR-162`).
+
+**Refusal rules:**
+- Non-Linux OS, non-root effective UID, invalid configuration, held `agent.lock`, or held directory lock refuses before any change.
+- Non-`0700` or non-root `stateDir`, a directory scan exceeding `4096` entries (`initial value`), or any candidate (including marker or matching `.tmp`) that is a symlink, directory, non-regular file, foreign-owned (`uid != 0`), or has a second hard link (`nlink != 1`) stops the reset before the first change (`ErrUnsafe` -> `ErrResetRefused`, exit `1`).
+- Passing `--socket` with `--reset-identity`, an empty `--config`, or positional arguments exits `2`.
+- Context cancellation stops the reset only before it starts; once begun, it runs to completion.
+- Only local identity files are removed. Unrelated files (including `agent.lock`), leftover filter tables, and controller records remain untouched.
+
 ## 06 — Functional requirements
 
 | Requirement reference | Feature obligation | Observable result | Test reference |
@@ -397,6 +421,13 @@ All tests below use synthetic test keys/sentinels only (never real credentials) 
 - **AB-20:** unauthorized clients cannot invoke abandonment; root/operator-group permissions and peer credentials remain unchanged. Linux abuse runs must pass as root and an ordinary user without skips.
 - **Crash/parser regression:** fault-inject around atomic removal and the next write; assert old complete file or absence, complete new pending state before ENROLL, and no identity/floor reset. Retain existing bounds and fuzz targets, adding boolean payload seeds and malformed-type cases.
 
+### ADR-162 local identity reset abuse cases
+
+- **AB-01:** Reset removes `identity.json`, `enrollment-pending.json`, `install.state`, `install-state.hmac.key`, `machine.key`, `node.key`, `disco.key`, and matching `.tmp` leftovers so the next start creates new keys. The controller still refuses a removed node's old keys; local reset grants no enrollment authority without a valid new pre-auth key.
+- **AB-10:** Interruption at every durable step (sync, each unlink, marker removal) leaves `identity-reset.pending` present (except only the final sync after the marker is gone) and makes `zedhubd` refuse startup until a repeated `--reset-identity` completes. No mixed old/new identity can start.
+- **AB-20:** Reset requires effective UID 0, refuses while `agent.lock` is held, exposes no local-socket or operator-group operation, and refuses symlinks, directories, hard links (`nlink != 1`), foreign owners (`uid != 0`), and non-`0700` state directories before any change.
+- **AB-21:** Success and failure output uses fixed text only and never echoes paths, flag values, or underlying error strings. Unrelated files in `stateDir` remain untouched.
+
 ## 21 — Test plan, acceptance and evidence
 
 Per the Round 16, 18, 20, 24, 25, 27, 29, and 30–33 records (`MEMORY/records/`), controller-side pre-auth key admin CLI, `internal/preauthkey` (`FuzzParse`), `ADR-061`/`076` verifier storage, atomic `ENROLL` transactions with `ADR-095`/`096` node naming, `internal/agent/identity` (`FuzzParse`, `FuzzParsePending`), `internal/agent/enrollflow`, `control.Enroll`, `P1-15` `--controller` binding (`ab_cli_controller_flag_test.go`, `ab_controller_binding_test.go`, `ab_controller_flag_redirect_test.go`), and `ADR-117` abandonment (`ab_abandon_pending_test.go`, `ab_round31_review_test.go`) pass unit and `test/abuse` lab VM runs (`make check`, `make test`, `make test-abuse`, `make build-all`), and overlay lab S1 to S4(d) passed after round 33. However, `run.sh` S1 passes `--controller` alongside a configured `controllerURL` in `agent.json`, so omitted-`controllerURL` real-controller lab verification for `P1-15` remains pending; `daemon`/`bootstrap` `AbandonPending` delegation and `SG-17` Cloudflare Tunnel verification (`P1-14`, `ADR-085`, `ADR-119`) also remain pending. Per [Test Strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [Acceptance Criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), full completion of `P1-05` and integrated enrollment requires passing evidence across:
@@ -412,6 +443,11 @@ Per the Round 16, 18, 20, 24, 25, 27, 29, and 30–33 records (`MEMORY/records/`
 | **Performance** | No P1 performance target claimed (`PG-05` open). | N/A (`PG-05`) |
 
 **Evidence to retain in `MEMORY/records/`:** Exact git commit, host OS/kernel, Go toolchain version, full outputs of `make check`, `make test`, `make test-abuse`, and Linux `make test-lab` (ADR-025), plus synthetic-only redacted logs confirming zero secret leakage.
+
+**ADR-162 test status:**
+- `internal/agent/identityreset`: `TestAB01_ResetRemovesIdentityAndNextStartCreatesNewKeys`, `TestAB10_ResetInterruptedAtEachStepStaysPendingAndResumes`, and `TestAB20_ResetRefusesUnsafeEntriesWithoutChange` passed as root on a Linux VM.
+- `internal/agent/bootstrap`, `cmd/zedhubd`, and `test/abuse`: exit codes (`0`/`1`/`2`), `agent.lock` and `identity-reset.pending` startup refusal, and fixed-text redaction (`AB-21`) coverage are pending (not yet run).
+- Overlay lab: end-to-end reset and re-enrollment scenario is pending (lab run not yet executed).
 
 ## 22 — Delivery, operations, documentation and open decisions
 

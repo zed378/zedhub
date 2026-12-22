@@ -133,7 +133,7 @@ Node machine, WireGuard and disco private keys stay on their generating nodes. B
 
 Under ADR-161, restore sets every active node to `disabled` and revokes every pre-auth key inside the single restore transaction. The administrator reviews nodes and grants, then enables each intended node with the existing command:
 - A node removed after the backup returns as `disabled` and must not be enabled.
-- A node enrolled after the backup is unknown to the restored database and must enroll again. The agent refuses a new enrollment while `identity.json` exists, and a leftover `install.state` fails the identity check, so this needs a reset procedure (PG-48).
+- A node enrolled after the backup is unknown to the restored database and must enroll again. Stop `zedhubd`, run `zedhubd --reset-identity` (`ADR-162`, `PG-48`), start `zedhubd`, and enroll again with a new pre-auth key. A node whose key expired needs the same reset after removal.
 - A node whose key has expired cannot be enabled (`isAllowedP1Transition`). It must be removed and enrolled again. A key with 5 minutes or less left can be enabled but gets no netmap.
 - A grant revoked after the backup returns in the restored snapshot and takes effect once its nodes are enabled, so review must cover grants before enabling.
 
@@ -249,7 +249,7 @@ Open questions that remain (settled items from ADR-159 to ADR-161 are removed):
 
 | Gap family | Open question | Needed before |
 |---|---|---|
-| PG-48 | How does an enrolled agent drop its old identity and enroll again, for a node the restored controller does not know or whose key expired? | P5-03 implementation |
+| PG-48 | **Decided by ADR-162 (2026-12-22):** `zedhubd --reset-identity [--config path]` drops the local identity, protected record, keys, and matching temporaries on a stopped agent. Implementation is in progress; overlay lab run is pending. | P5-03 restore procedure and drill |
 | PG-22 / PG-12 | What shared lock excludes `serve`, `admin restore` and other direct database writers (including concurrent start races and crash while held)? | P5-03 implementation |
 | PG-22 / PG-12 | What are the exact staged-file, fsync, WAL/SHM replacement, cleanup, crash and retry rules when replacing the database after the restore transaction commits? | P5-03 implementation |
 | PG-22 / PG-01 | What are `admin backup` and `admin restore` flags, recipient configuration format, default backup directory path, overwrite/confirmation rules, numeric exit codes, JSON output schema, error vocabulary and operation time budgets? | P5-03 implementation |

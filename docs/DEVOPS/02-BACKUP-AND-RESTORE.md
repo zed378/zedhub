@@ -121,11 +121,14 @@ Planned operator procedure after a restore (ADR-161):
    `disabled` and must not be enabled. A grant revoked after the backup returns
    and takes effect once its nodes are enabled, so the review must cover grants.
 2. Enable approved nodes one by one with the existing admin command. A node whose
-   key has expired cannot be enabled; remove it and enroll it again.
+   key has expired cannot be enabled; remove it, run
+   `zedhubd --reset-identity` on the stopped agent (`ADR-162`), and enroll it
+   again.
 3. Re-enroll nodes that joined after the backup. They are unknown to the
    restored database, and their old address can be assigned to another node
-   (an accepted exception to ADR-031's no-reuse rule). The agent has no command
-   yet to drop its old identity; PG-48 must settle this first.
+   (an accepted exception to ADR-031's no-reuse rule). Stop `zedhubd`, run
+   `zedhubd --reset-identity` (`ADR-162`), start `zedhubd`, and enroll again
+   with a new pre-auth key.
 4. Issue new pre-auth keys. All pre-auth keys are revoked by the restore.
 
 A tested restore drill is required before release 1.0 acceptance (ADR-159) and

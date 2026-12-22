@@ -431,6 +431,9 @@ run_s5_revocation() {
   grep -Fq '2 probes transmitted, 2 replies matched' "$OUTPUT_DIR/s5-ping-a-to-e-v4.log" || \
     lab_die "S5 IPv4 ping A->E did not match 2/2 replies"
 
+  # ADR-162: exercise --reset-identity on Node E before its final teardown.
+  run_identity_reset
+
   s8_down_member "$MEMBER_E_NS" "$SOCK_E" zhlab-wge e s5
   stop_daemon_clean DAEMON_E_PID "$SOCK_E" "member-e"
 

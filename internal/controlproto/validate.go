@@ -17,28 +17,48 @@ var boundedUnmarshal = proto.UnmarshalOptions{
 	RecursionLimit: MaxProtoRecursionDepth,
 }
 
+func validateMinor(minor uint32) error {
+	if minor != MinSupportedProtocolMinor && minor != MaxSupportedProtocolMinor {
+		return fmt.Errorf("%w: unsupported protocol minor version", ErrUnsupportedVersion)
+	}
+	return nil
+}
+
 // DecodeAgentMessage validates wire bounds before unmarshaling and checks all
-// ADR-046 / ADR-054 / ADR-072 / ADR-083 constraints.
+// ADR-046 / ADR-054 / ADR-072 / ADR-083 constraints on a 1.0 stream.
 func DecodeAgentMessage(raw []byte) (*controlv1.AgentMessage, error) {
+	return DecodeAgentMessageForVersion(raw, SupportedProtocolMinor)
+}
+
+// DecodeAgentMessageForVersion validates wire bounds and constraints for minor (0 or 1).
+func DecodeAgentMessageForVersion(raw []byte, minor uint32) (*controlv1.AgentMessage, error) {
 	var msg controlv1.AgentMessage
-	if err := DecodeAgentMessageInto(raw, &msg); err != nil {
+	if err := DecodeAgentMessageIntoForVersion(raw, &msg, minor); err != nil {
 		return nil, err
 	}
 	return &msg, nil
 }
 
-// DecodeAgentMessageInto validates wire bounds before unmarshaling directly into target.
+// DecodeAgentMessageInto validates wire bounds before unmarshaling directly into target on a 1.0 stream.
 func DecodeAgentMessageInto(raw []byte, target *controlv1.AgentMessage) error {
+	return DecodeAgentMessageIntoForVersion(raw, target, SupportedProtocolMinor)
+}
+
+// DecodeAgentMessageIntoForVersion validates wire bounds and unmarshals into target for minor (0 or 1).
+func DecodeAgentMessageIntoForVersion(raw []byte, target *controlv1.AgentMessage, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if target == nil {
 		return fmt.Errorf("%w: nil target", ErrMalformedMessage)
 	}
-	if err := prescanMessage(raw, kindAgentMessage, false); err != nil {
+	if err := prescanMessageForVersion(raw, kindAgentMessage, false, minor); err != nil {
 		return err
 	}
 	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	if err := ValidateAgentMessage(target); err != nil {
+	if err := ValidateAgentMessageForVersion(target, minor); err != nil {
 		proto.Reset(target)
 		return err
 	}
@@ -46,54 +66,80 @@ func DecodeAgentMessageInto(raw []byte, target *controlv1.AgentMessage) error {
 }
 
 // DecodeControllerMessage validates wire bounds before unmarshaling and checks
-// all ADR-046 / ADR-054 / ADR-068 / ADR-083 constraints.
+// all ADR-046 / ADR-054 / ADR-068 / ADR-083 constraints on a 1.0 stream.
 func DecodeControllerMessage(raw []byte) (*controlv1.ControllerMessage, error) {
+	return DecodeControllerMessageForVersion(raw, SupportedProtocolMinor)
+}
+
+// DecodeControllerMessageForVersion validates wire bounds and constraints for minor (0 or 1).
+func DecodeControllerMessageForVersion(raw []byte, minor uint32) (*controlv1.ControllerMessage, error) {
 	var msg controlv1.ControllerMessage
-	if err := DecodeControllerMessageInto(raw, &msg); err != nil {
+	if err := DecodeControllerMessageIntoForVersion(raw, &msg, minor); err != nil {
 		return nil, err
 	}
 	return &msg, nil
 }
 
-// DecodeControllerMessageInto validates wire bounds before unmarshaling directly into target.
+// DecodeControllerMessageInto validates wire bounds before unmarshaling directly into target on a 1.0 stream.
 func DecodeControllerMessageInto(raw []byte, target *controlv1.ControllerMessage) error {
+	return DecodeControllerMessageIntoForVersion(raw, target, SupportedProtocolMinor)
+}
+
+// DecodeControllerMessageIntoForVersion validates wire bounds and unmarshals into target for minor (0 or 1).
+func DecodeControllerMessageIntoForVersion(raw []byte, target *controlv1.ControllerMessage, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if target == nil {
 		return fmt.Errorf("%w: nil target", ErrMalformedMessage)
 	}
-	if err := prescanMessage(raw, kindControllerMessage, false); err != nil {
+	if err := prescanMessageForVersion(raw, kindControllerMessage, false, minor); err != nil {
 		return err
 	}
 	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	if err := ValidateControllerMessage(target); err != nil {
+	if err := ValidateControllerMessageForVersion(target, minor); err != nil {
 		proto.Reset(target)
 		return err
 	}
 	return nil
 }
 
-// DecodeNetmapEnvelope validates wire bounds before unmarshaling a NetmapEnvelope.
+// DecodeNetmapEnvelope validates wire bounds before unmarshaling a 1.0 NetmapEnvelope.
 func DecodeNetmapEnvelope(raw []byte) (*controlv1.NetmapEnvelope, error) {
+	return DecodeNetmapEnvelopeForVersion(raw, SupportedProtocolMinor)
+}
+
+// DecodeNetmapEnvelopeForVersion validates wire bounds and unmarshals a NetmapEnvelope for minor (0 or 1).
+func DecodeNetmapEnvelopeForVersion(raw []byte, minor uint32) (*controlv1.NetmapEnvelope, error) {
 	var env controlv1.NetmapEnvelope
-	if err := DecodeNetmapEnvelopeInto(raw, &env); err != nil {
+	if err := DecodeNetmapEnvelopeIntoForVersion(raw, &env, minor); err != nil {
 		return nil, err
 	}
 	return &env, nil
 }
 
-// DecodeNetmapEnvelopeInto validates wire bounds before unmarshaling directly into target.
+// DecodeNetmapEnvelopeInto validates wire bounds before unmarshaling directly into target on a 1.0 stream.
 func DecodeNetmapEnvelopeInto(raw []byte, target *controlv1.NetmapEnvelope) error {
+	return DecodeNetmapEnvelopeIntoForVersion(raw, target, SupportedProtocolMinor)
+}
+
+// DecodeNetmapEnvelopeIntoForVersion validates wire bounds and unmarshals into target for minor (0 or 1).
+func DecodeNetmapEnvelopeIntoForVersion(raw []byte, target *controlv1.NetmapEnvelope, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if target == nil {
 		return fmt.Errorf("%w: nil target", ErrMalformedMessage)
 	}
-	if err := prescanMessage(raw, kindNetmapEnvelope, false); err != nil {
+	if err := prescanMessageForVersion(raw, kindNetmapEnvelope, false, minor); err != nil {
 		return err
 	}
 	if err := boundedUnmarshal.Unmarshal(raw, target); err != nil {
 		return fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	if err := ValidateNetmapEnvelope(target); err != nil {
+	if err := ValidateNetmapEnvelopeForVersion(target, minor); err != nil {
 		proto.Reset(target)
 		return err
 	}
@@ -117,15 +163,34 @@ func DecodeControlEnvelope(raw []byte) (*controlv1.ControlEnvelope, error) {
 
 // NegotiateVersion selects the protocol version under ADR-083 (P1 supports 1.0 only).
 func NegotiateVersion(req *controlv1.VersionHelloRequest) (ProtocolVersion, error) {
-	if err := ValidateVersionHelloRequest(req); err != nil {
+	return NegotiateVersionForVersion(req, SupportedProtocolMinor)
+}
+
+// NegotiateVersionForVersion selects the highest mutually supported protocol
+// version in 1.0..1.maxMinor (ADR-083, ADR-167). Refuses maxMinor outside 0..1.
+func NegotiateVersionForVersion(req *controlv1.VersionHelloRequest, maxMinor uint32) (ProtocolVersion, error) {
+	if err := ValidateVersionHelloRequestForVersion(req, maxMinor); err != nil {
 		return ProtocolVersion{}, err
 	}
-	return ProtocolVersion{Major: SupportedProtocolMajor, Minor: SupportedProtocolMinor}, nil
+	selectedMinor := req.MaximumMinor
+	if selectedMinor > maxMinor {
+		selectedMinor = maxMinor
+	}
+	return ProtocolVersion{Major: SupportedProtocolMajor, Minor: selectedMinor}, nil
 }
 
 // ValidateVersionHelloRequest checks that the version range is well-formed and
 // contains P1's sole supported version 1.0 (ADR-083).
 func ValidateVersionHelloRequest(req *controlv1.VersionHelloRequest) error {
+	return ValidateVersionHelloRequestForVersion(req, SupportedProtocolMinor)
+}
+
+// ValidateVersionHelloRequestForVersion checks that req overlaps 1.0..1.maxMinor
+// (ADR-083, ADR-167). Refuses maxMinor outside 0..1.
+func ValidateVersionHelloRequestForVersion(req *controlv1.VersionHelloRequest, maxMinor uint32) error {
+	if err := validateMinor(maxMinor); err != nil {
+		return err
+	}
 	if req == nil {
 		return fmt.Errorf("%w: missing hello request", ErrUnsupportedVersion)
 	}
@@ -141,8 +206,8 @@ func ValidateVersionHelloRequest(req *controlv1.VersionHelloRequest) error {
 	if req.MinimumMajor > SupportedProtocolMajor || req.MaximumMajor < SupportedProtocolMajor {
 		return fmt.Errorf("%w: major 1 unsupported by offer", ErrUnsupportedVersion)
 	}
-	if req.MinimumMinor > SupportedProtocolMinor {
-		return fmt.Errorf("%w: minor 0 unsupported by offer", ErrUnsupportedVersion)
+	if req.MinimumMinor > maxMinor {
+		return fmt.Errorf("%w: minor range unsupported by server", ErrUnsupportedVersion)
 	}
 	return nil
 }
@@ -150,7 +215,13 @@ func ValidateVersionHelloRequest(req *controlv1.VersionHelloRequest) error {
 // ValidateVersionHelloResponse checks the controller's selected version against
 // the agent's offered range and P1's supported version 1.0 (ADR-048, ADR-083).
 func ValidateVersionHelloResponse(offered *controlv1.VersionHelloRequest, resp *controlv1.VersionHelloResponse) (ProtocolVersion, error) {
-	if err := ValidateVersionHelloRequest(offered); err != nil {
+	return ValidateVersionHelloResponseForVersion(offered, resp, SupportedProtocolMinor)
+}
+
+// ValidateVersionHelloResponseForVersion checks resp against offered and
+// 1.0..1.maxMinor (ADR-048, ADR-083, ADR-167). Refuses maxMinor outside 0..1.
+func ValidateVersionHelloResponseForVersion(offered *controlv1.VersionHelloRequest, resp *controlv1.VersionHelloResponse, maxMinor uint32) (ProtocolVersion, error) {
+	if err := ValidateVersionHelloRequestForVersion(offered, maxMinor); err != nil {
 		return ProtocolVersion{}, err
 	}
 	if resp == nil {
@@ -159,7 +230,7 @@ func ValidateVersionHelloResponse(offered *controlv1.VersionHelloRequest, resp *
 	if hasUnknownFields(resp.ProtoReflect()) {
 		return ProtocolVersion{}, fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
 	}
-	if resp.SelectedMajor != SupportedProtocolMajor || resp.SelectedMinor != SupportedProtocolMinor {
+	if resp.SelectedMajor != SupportedProtocolMajor || resp.SelectedMinor > maxMinor {
 		return ProtocolVersion{}, fmt.Errorf("%w: unsupported selected version", ErrUnsupportedVersion)
 	}
 	if resp.SelectedMajor < offered.MinimumMajor || resp.SelectedMajor > offered.MaximumMajor {
@@ -171,8 +242,16 @@ func ValidateVersionHelloResponse(offered *controlv1.VersionHelloRequest, resp *
 	return ProtocolVersion{Major: resp.SelectedMajor, Minor: resp.SelectedMinor}, nil
 }
 
-// ValidateAgentMessage checks size, unknown fields, oneof presence, and field rules.
+// ValidateAgentMessage checks size, unknown fields, oneof presence, and field rules on a 1.0 stream.
 func ValidateAgentMessage(msg *controlv1.AgentMessage) error {
+	return ValidateAgentMessageForVersion(msg, SupportedProtocolMinor)
+}
+
+// ValidateAgentMessageForVersion validates msg for protocol minor (0 or 1, ADR-167).
+func ValidateAgentMessageForVersion(msg *controlv1.AgentMessage, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if msg == nil {
 		return fmt.Errorf("%w: nil message", ErrMalformedMessage)
 	}
@@ -187,7 +266,7 @@ func ValidateAgentMessage(msg *controlv1.AgentMessage) error {
 		if p == nil {
 			return fmt.Errorf("%w: nil hello payload", ErrMalformedMessage)
 		}
-		return ValidateVersionHelloRequest(p.Hello)
+		return ValidateVersionHelloRequestForVersion(p.Hello, minor)
 	case *controlv1.AgentMessage_ChallengeRequest:
 		if p == nil {
 			return fmt.Errorf("%w: nil challenge payload", ErrMalformedMessage)
@@ -197,24 +276,40 @@ func ValidateAgentMessage(msg *controlv1.AgentMessage) error {
 		if p == nil {
 			return fmt.Errorf("%w: nil proof payload", ErrMalformedMessage)
 		}
-		return ValidateProveMachineChallengeRequest(p.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_UNSPECIFIED)
+		return ValidateProveMachineChallengeRequestForVersion(p.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_UNSPECIFIED, minor)
 	case *controlv1.AgentMessage_Enroll:
 		if p == nil {
 			return fmt.Errorf("%w: nil enroll payload", ErrMalformedMessage)
 		}
-		return ValidateEnrollRequest(p.Enroll)
+		return ValidateEnrollRequestForVersion(p.Enroll, minor)
 	case *controlv1.AgentMessage_NetmapRequest:
 		if p == nil {
 			return fmt.Errorf("%w: nil netmap payload", ErrMalformedMessage)
 		}
-		return ValidateSubscribeNetmapRequest(p.NetmapRequest)
+		return ValidateSubscribeNetmapRequestForVersion(p.NetmapRequest, minor)
+	case *controlv1.AgentMessage_RelayTokenRequest:
+		if minor < 1 {
+			return fmt.Errorf("%w: relay_token_request prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil relay_token_request payload", ErrMalformedMessage)
+		}
+		return ValidateRelayTokenRequest(p.RelayTokenRequest)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
 }
 
-// ValidateControllerMessage checks size, unknown fields, oneof presence, and field rules.
+// ValidateControllerMessage checks size, unknown fields, oneof presence, and field rules on a 1.0 stream.
 func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
+	return ValidateControllerMessageForVersion(msg, SupportedProtocolMinor)
+}
+
+// ValidateControllerMessageForVersion validates msg for protocol minor (0 or 1, ADR-167).
+func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if msg == nil {
 		return fmt.Errorf("%w: nil message", ErrMalformedMessage)
 	}
@@ -230,7 +325,7 @@ func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
 		if p == nil || p.Hello == nil {
 			return fmt.Errorf("%w: nil hello", ErrMalformedMessage)
 		}
-		if p.Hello.SelectedMajor != SupportedProtocolMajor || p.Hello.SelectedMinor != SupportedProtocolMinor {
+		if p.Hello.SelectedMajor != SupportedProtocolMajor || p.Hello.SelectedMinor != minor {
 			return fmt.Errorf("%w: unsupported selected version", ErrUnsupportedVersion)
 		}
 		return nil
@@ -238,7 +333,7 @@ func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
 		if p == nil {
 			return fmt.Errorf("%w: nil challenge payload", ErrMalformedMessage)
 		}
-		return ValidateMachineChallenge(p.Challenge)
+		return ValidateMachineChallengeForVersion(p.Challenge, minor)
 	case *controlv1.ControllerMessage_ProofResult:
 		if p == nil || p.ProofResult == nil {
 			return fmt.Errorf("%w: nil proof_result", ErrMalformedMessage)
@@ -256,12 +351,20 @@ func ValidateControllerMessage(msg *controlv1.ControllerMessage) error {
 		if p.Netmap != nil && p.Netmap.GetDelta() != nil && size > MaxSerializedDeltaBytes {
 			return ErrDeltaTooLarge
 		}
-		return ValidateNetmapEnvelope(p.Netmap)
+		return ValidateNetmapEnvelopeForVersion(p.Netmap, minor)
 	case *controlv1.ControllerMessage_Keepalive:
 		if p == nil || p.Keepalive == nil || proto.Size(p.Keepalive) != 0 || hasUnknownFields(p.Keepalive.ProtoReflect()) {
 			return fmt.Errorf("%w: keepalive must be empty", ErrMalformedMessage)
 		}
 		return nil
+	case *controlv1.ControllerMessage_RelayTokenResponse:
+		if minor < 1 {
+			return fmt.Errorf("%w: relay_token_response prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil relay_token_response payload", ErrMalformedMessage)
+		}
+		return ValidateRelayTokenResponse(p.RelayTokenResponse)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -294,8 +397,16 @@ func ValidateIssueMachineChallengeRequest(req *controlv1.IssueMachineChallengeRe
 	}
 }
 
-// ValidateMachineChallenge validates controller challenge fields (ADR-040, ADR-054).
+// ValidateMachineChallenge validates controller challenge fields (ADR-040, ADR-054) on a 1.0 stream.
 func ValidateMachineChallenge(ch *controlv1.MachineChallenge) error {
+	return ValidateMachineChallengeForVersion(ch, SupportedProtocolMinor)
+}
+
+// ValidateMachineChallengeForVersion validates controller challenge fields for minor (0 or 1).
+func ValidateMachineChallengeForVersion(ch *controlv1.MachineChallenge, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if ch == nil {
 		return fmt.Errorf("%w: nil challenge", ErrMalformedMessage)
 	}
@@ -314,14 +425,22 @@ func ValidateMachineChallenge(ch *controlv1.MachineChallenge) error {
 	if err := ValidateOpaqueID(ch.ControllerId, 1, MaxControllerIDBytes); err != nil {
 		return err
 	}
-	if ch.SelectedMajor != SupportedProtocolMajor || ch.SelectedMinor != SupportedProtocolMinor {
+	if ch.SelectedMajor != SupportedProtocolMajor || ch.SelectedMinor != minor {
 		return fmt.Errorf("%w: unsupported selected version", ErrUnsupportedVersion)
 	}
 	return nil
 }
 
-// ValidateProveMachineChallengeRequest validates proof fields and optional operation lock.
+// ValidateProveMachineChallengeRequest validates proof fields and optional operation lock on a 1.0 stream.
 func ValidateProveMachineChallengeRequest(req *controlv1.ProveMachineChallengeRequest, expectedOp controlv1.MachineChallengeOperation) error {
+	return ValidateProveMachineChallengeRequestForVersion(req, expectedOp, SupportedProtocolMinor)
+}
+
+// ValidateProveMachineChallengeRequestForVersion validates proof fields for minor (0 or 1).
+func ValidateProveMachineChallengeRequestForVersion(req *controlv1.ProveMachineChallengeRequest, expectedOp controlv1.MachineChallengeOperation, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if req == nil {
 		return fmt.Errorf("%w: nil proof", ErrMalformedMessage)
 	}
@@ -337,7 +456,7 @@ func ValidateProveMachineChallengeRequest(req *controlv1.ProveMachineChallengeRe
 	if len(req.Signature) != Ed25519SignatureSize {
 		return fmt.Errorf("%w: invalid signature length", ErrInvalidField)
 	}
-	if req.SelectedMajor != SupportedProtocolMajor || req.SelectedMinor != SupportedProtocolMinor {
+	if req.SelectedMajor != SupportedProtocolMajor || req.SelectedMinor != minor {
 		return fmt.Errorf("%w: unsupported selected version", ErrUnsupportedVersion)
 	}
 	if err := ValidateCanonicalUUID(req.NetworkId); err != nil {
@@ -359,15 +478,23 @@ func ValidateProveMachineChallengeRequest(req *controlv1.ProveMachineChallengeRe
 	}
 }
 
-// ValidateEnrollRequest validates ENROLL proof and ADR-072 / ADR-061 payload bounds.
+// ValidateEnrollRequest validates ENROLL proof and ADR-072 / ADR-061 payload bounds on a 1.0 stream.
 func ValidateEnrollRequest(req *controlv1.EnrollRequest) error {
+	return ValidateEnrollRequestForVersion(req, SupportedProtocolMinor)
+}
+
+// ValidateEnrollRequestForVersion validates ENROLL proof and payload bounds for minor (0 or 1).
+func ValidateEnrollRequestForVersion(req *controlv1.EnrollRequest, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if req == nil {
 		return fmt.Errorf("%w: nil enroll request", ErrMalformedMessage)
 	}
 	if hasUnknownFields(req.ProtoReflect()) {
 		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
 	}
-	if err := ValidateProveMachineChallengeRequest(req.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL); err != nil {
+	if err := ValidateProveMachineChallengeRequestForVersion(req.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL, minor); err != nil {
 		return err
 	}
 	if len(req.PreauthKey) > MaxPreAuthKeyWireBytes {
@@ -389,12 +516,20 @@ func ValidateEnrollRequest(req *controlv1.EnrollRequest) error {
 	return nil
 }
 
-// ValidateSubscribeNetmapRequest checks version fields on SubscribeNetmapRequest.
+// ValidateSubscribeNetmapRequest checks version fields on a 1.0 SubscribeNetmapRequest.
 func ValidateSubscribeNetmapRequest(req *controlv1.SubscribeNetmapRequest) error {
+	return ValidateSubscribeNetmapRequestForVersion(req, SupportedProtocolMinor)
+}
+
+// ValidateSubscribeNetmapRequestForVersion checks version fields for minor (0 or 1).
+func ValidateSubscribeNetmapRequestForVersion(req *controlv1.SubscribeNetmapRequest, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if req == nil {
 		return fmt.Errorf("%w: nil netmap request", ErrMalformedMessage)
 	}
-	if req.ProtocolMajor != SupportedProtocolMajor || req.ProtocolMinor != SupportedProtocolMinor {
+	if req.ProtocolMajor != SupportedProtocolMajor || req.ProtocolMinor != minor {
 		return fmt.Errorf("%w: unsupported protocol version", ErrUnsupportedVersion)
 	}
 	if hasUnknownFields(req.ProtoReflect()) {
@@ -403,23 +538,39 @@ func ValidateSubscribeNetmapRequest(req *controlv1.SubscribeNetmapRequest) error
 	return nil
 }
 
-// DecodeSubscribeNetmapRequest validates bounded wire input before unmarshaling.
+// DecodeSubscribeNetmapRequest validates bounded wire input before unmarshaling on a 1.0 stream.
 func DecodeSubscribeNetmapRequest(raw []byte) (*controlv1.SubscribeNetmapRequest, error) {
-	if err := prescanMessage(raw, kindSubscribeNetmapRequest, false); err != nil {
+	return DecodeSubscribeNetmapRequestForVersion(raw, SupportedProtocolMinor)
+}
+
+// DecodeSubscribeNetmapRequestForVersion validates bounded wire input for minor (0 or 1).
+func DecodeSubscribeNetmapRequestForVersion(raw []byte, minor uint32) (*controlv1.SubscribeNetmapRequest, error) {
+	if err := validateMinor(minor); err != nil {
+		return nil, err
+	}
+	if err := prescanMessageForVersion(raw, kindSubscribeNetmapRequest, false, minor); err != nil {
 		return nil, err
 	}
 	var req controlv1.SubscribeNetmapRequest
 	if err := boundedUnmarshal.Unmarshal(raw, &req); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	if err := ValidateSubscribeNetmapRequest(&req); err != nil {
+	if err := ValidateSubscribeNetmapRequestForVersion(&req, minor); err != nil {
 		return nil, err
 	}
 	return &req, nil
 }
 
-// ValidateNetmapEnvelope validates envelope bindings, bounds, and snapshot/delta rules.
+// ValidateNetmapEnvelope validates envelope bindings, bounds, and snapshot/delta rules on a 1.0 stream.
 func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
+	return ValidateNetmapEnvelopeForVersion(env, SupportedProtocolMinor)
+}
+
+// ValidateNetmapEnvelopeForVersion validates envelope bindings, bounds, and payload rules for minor (0 or 1).
+func ValidateNetmapEnvelopeForVersion(env *controlv1.NetmapEnvelope, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if env == nil {
 		return fmt.Errorf("%w: nil netmap envelope", ErrMalformedMessage)
 	}
@@ -430,7 +581,7 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 	if hasUnknownFields(env.ProtoReflect()) {
 		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
 	}
-	if env.ProtocolMajor != SupportedProtocolMajor || env.ProtocolMinor != SupportedProtocolMinor {
+	if env.ProtocolMajor != SupportedProtocolMajor || env.ProtocolMinor != minor {
 		return fmt.Errorf("%w: unsupported protocol version", ErrUnsupportedVersion)
 	}
 	if err := ValidateCanonicalUUID(env.NetworkId); err != nil {
@@ -453,7 +604,7 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 		if p.Snapshot == nil {
 			return fmt.Errorf("%w: nil snapshot", ErrMalformedMessage)
 		}
-		return validateNetmapSnapshot(p.Snapshot, env.NetworkId, env.RecipientNodeId)
+		return validateNetmapSnapshotForVersion(p.Snapshot, env.NetworkId, env.RecipientNodeId, minor)
 	case *controlv1.NetmapEnvelope_Delta:
 		if p == nil {
 			return fmt.Errorf("%w: nil delta payload", ErrMalformedMessage)
@@ -470,15 +621,23 @@ func ValidateNetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 		if p.Delta == nil {
 			return fmt.Errorf("%w: nil delta", ErrMalformedMessage)
 		}
-		return validateNetmapDelta(p.Delta, env.NetworkId, env.RecipientNodeId)
+		return validateNetmapDeltaForVersion(p.Delta, env.NetworkId, env.RecipientNodeId, minor)
 	default:
 		return fmt.Errorf("%w: missing netmap payload", ErrMalformedMessage)
 	}
 }
 
-func validateNetmapSnapshot(snap *controlv1.NetmapSnapshot, networkID, recipientID string) error {
+func validateNetmapSnapshotForVersion(snap *controlv1.NetmapSnapshot, networkID, recipientID string, minor uint32) error {
 	if snap == nil || snap.Self == nil {
 		return fmt.Errorf("%w: snapshot missing self", ErrInvalidField)
+	}
+	if snap.RelayMap != nil {
+		if minor < 1 {
+			return fmt.Errorf("%w: relay_map prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if err := ValidateRelayMap(snap.RelayMap); err != nil {
+			return err
+		}
 	}
 	if err := ValidateSelfNode(snap.Self); err != nil {
 		return err
@@ -505,7 +664,15 @@ func validateNetmapSnapshot(snap *controlv1.NetmapSnapshot, networkID, recipient
 	return nil
 }
 
-func validateNetmapDelta(delta *controlv1.NetmapDelta, networkID, recipientID string) error {
+func validateNetmapDeltaForVersion(delta *controlv1.NetmapDelta, networkID, recipientID string, minor uint32) error {
+	if delta.RelayMapUpdate != nil {
+		if minor < 1 {
+			return fmt.Errorf("%w: relay_map_update prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if err := ValidateRelayMap(delta.RelayMapUpdate); err != nil {
+			return err
+		}
+	}
 	if delta.SelfUpdate != nil {
 		if err := ValidateSelfNode(delta.SelfUpdate); err != nil {
 			return err
@@ -673,11 +840,14 @@ func validateHostAddressSet(cidrs []string, requireDualStack bool) error {
 }
 
 // ValidateStrictP1NetmapEnvelope enforces strict ADR-090 / ADR-051 / ADR-045 P1
-// netmap semantics on top of wire-level ValidateNetmapEnvelope: dual-stack
-// addresses, active lifecycle states, unique peer/grant sets, disjoint delta
-// upserts/removals, and valid snapshot lease bounds.
+// netmap semantics on top of wire-level ValidateNetmapEnvelope for a 1.0 stream.
 func ValidateStrictP1NetmapEnvelope(env *controlv1.NetmapEnvelope) error {
-	if err := ValidateNetmapEnvelope(env); err != nil {
+	return ValidateStrictP1NetmapEnvelopeForVersion(env, SupportedProtocolMinor)
+}
+
+// ValidateStrictP1NetmapEnvelopeForVersion enforces strict netmap semantics for minor (0 or 1).
+func ValidateStrictP1NetmapEnvelopeForVersion(env *controlv1.NetmapEnvelope, minor uint32) error {
+	if err := ValidateNetmapEnvelopeForVersion(env, minor); err != nil {
 		return err
 	}
 	if env.GetPolicyRevision() == 0 {
@@ -685,7 +855,7 @@ func ValidateStrictP1NetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 	}
 	switch p := env.GetPayload().(type) {
 	case *controlv1.NetmapEnvelope_Snapshot:
-		if err := ValidateStrictP1Snapshot(p.Snapshot, env.GetNetworkId(), env.GetRecipientNodeId()); err != nil {
+		if err := ValidateStrictP1SnapshotForVersion(p.Snapshot, env.GetNetworkId(), env.GetRecipientNodeId(), minor); err != nil {
 			return err
 		}
 		issued := env.GetLeaseIssuedUnixS()
@@ -711,12 +881,20 @@ func ValidateStrictP1NetmapEnvelope(env *controlv1.NetmapEnvelope) error {
 	}
 }
 
-// ValidateStrictP1Snapshot validates a complete materialized P1 NetmapSnapshot (ADR-090).
+// ValidateStrictP1Snapshot validates a complete materialized P1 NetmapSnapshot (ADR-090) for a 1.0 stream.
 func ValidateStrictP1Snapshot(snap *controlv1.NetmapSnapshot, networkID, recipientID string) error {
+	return ValidateStrictP1SnapshotForVersion(snap, networkID, recipientID, SupportedProtocolMinor)
+}
+
+// ValidateStrictP1SnapshotForVersion validates a complete materialized NetmapSnapshot for minor (0 or 1).
+func ValidateStrictP1SnapshotForVersion(snap *controlv1.NetmapSnapshot, networkID, recipientID string, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if snap != nil && hasUnknownFields(snap.ProtoReflect()) {
 		return fmt.Errorf("%w: unknown fields prohibited", ErrMalformedMessage)
 	}
-	if err := validateNetmapSnapshot(snap, networkID, recipientID); err != nil {
+	if err := validateNetmapSnapshotForVersion(snap, networkID, recipientID, minor); err != nil {
 		return err
 	}
 	self := snap.GetSelf()

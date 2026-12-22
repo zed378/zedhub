@@ -32,9 +32,13 @@ const (
 	KeepaliveInterval          = 30 * time.Second
 	KeepaliveAgentMaxPerMinute = 6
 
-	// P1 supported protocol version (ADR-083: 1.0 only).
+	// P1 supported protocol version (ADR-083: 1.0 only). Existing callers
+	// keep comparing against SupportedProtocolMinor until wired for 1.1.
 	SupportedProtocolMajor uint32 = 1
 	SupportedProtocolMinor uint32 = 0
+	// Negotiable minor range for version-aware entry points (ADR-167).
+	MinSupportedProtocolMinor uint32 = 0
+	MaxSupportedProtocolMinor uint32 = 1
 
 	// Fixed cryptographic and identifier widths (ADR-040, ADR-054, ADR-062, ADR-072).
 	CanonicalUUIDLength     = 36
@@ -57,6 +61,14 @@ const (
 	MaxGrantIDBytes         = 64 // Initial P1 bound
 	MaxCIDRStringBytes      = 64 // Initial P1 bound
 	MaxEndpointStringBytes  = 64 // Initial P1 bound (numeric ip:port or [ipv6]:port <= 47 bytes)
+
+	// Relay map and token message bounds (initial values, P2-04 sections 9.3, 9.4, 13.1, 13.7).
+	MaxEnabledRelays           = 16
+	MaxRelayHostnameBytes      = 253
+	MaxRelayAddresses          = 2
+	MaxRelayAddressStringBytes = 64 // Canonical IPv6 literal is at most 39 bytes
+	MaxRelayTokenPeers         = MaxPeersPerView
+	MaxRelayTokenBytes         = 627
 )
 
 var (

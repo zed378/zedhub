@@ -29,6 +29,11 @@ const (
 	kindEnrollResponse
 	kindControlEnvelope
 	kindKeepalive
+	kindRelayMap
+	kindRelayEntry
+	kindRelayTokenRequest
+	kindRelayTokenResponse
+	kindRelayTokenResult
 )
 
 type fieldRule struct {
@@ -36,6 +41,7 @@ type fieldRule struct {
 	maxBytes int
 	maxCount int
 	nested   wireKind
+	minMinor uint32
 }
 
 var messageRules = map[wireKind]map[protowire.Number]fieldRule{
@@ -49,6 +55,8 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		3: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindProveChallengeRequest},
 		4: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindEnrollRequest},
 		5: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindSubscribeNetmapRequest},
+		// ADR-167: Phase 2 token requests are accepted on protocol 1.1 only.
+		6: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindRelayTokenRequest, minMinor: 1},
 	},
 	kindControllerMessage: {
 		1: {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
@@ -57,6 +65,8 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		4: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindEnrollResponse},
 		5: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, maxCount: 1, nested: kindNetmapEnvelope},
 		6: {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindKeepalive},
+		// ADR-167: Phase 2 token responses are accepted on protocol 1.1 only.
+		7: {wireType: protowire.BytesType, maxBytes: 65536, maxCount: 1, nested: kindRelayTokenResponse, minMinor: 1},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -120,12 +130,43 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
 		2: {wireType: protowire.BytesType, maxBytes: 16384, maxCount: MaxPeersPerView, nested: kindPeerView},
 		3: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: MaxInboundGrantsPerView, nested: kindInboundEchoGrant},
+		// ADR-167: Phase 2 relay_map is accepted on protocol 1.1 only.
+		4: {wireType: protowire.BytesType, maxBytes: 32768, maxCount: 1, nested: kindRelayMap, minMinor: 1},
 	},
 	kindNetmapDelta: {
 		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
 		2: {wireType: protowire.BytesType, maxBytes: 16384, maxCount: MaxPeersPerView, nested: kindPeerView},
 		3: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: MaxPeersPerView},
 		4: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindInboundFilterUpdate},
+		// ADR-167: Phase 2 relay_map_update is accepted on protocol 1.1 only.
+		5: {wireType: protowire.BytesType, maxBytes: 32768, maxCount: 1, nested: kindRelayMap, minMinor: 1},
+	},
+	kindRelayMap: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: MaxEnabledRelays, nested: kindRelayEntry},
+	},
+	kindRelayEntry: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: MaxRelayHostnameBytes, maxCount: 1},
+		3: {wireType: protowire.BytesType, maxBytes: MaxRelayHostnameBytes, maxCount: 1},
+		4: {wireType: protowire.VarintType, maxCount: 1},
+		5: {wireType: protowire.VarintType, maxCount: 1},
+		6: {wireType: protowire.VarintType, maxCount: 1},
+		7: {wireType: protowire.BytesType, maxBytes: MaxRelayAddressStringBytes, maxCount: MaxRelayAddresses},
+	},
+	kindRelayTokenRequest: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		3: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: MaxRelayTokenPeers},
+	},
+	kindRelayTokenResponse: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		3: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: MaxRelayTokenPeers, nested: kindRelayTokenResult},
+	},
+	kindRelayTokenResult: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: MaxRelayTokenBytes, maxCount: 1},
 	},
 	kindSelfNode: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
@@ -173,6 +214,13 @@ type prescanMeta struct {
 // rejecting oversized messages, unknown fields, deep nesting, and oversized
 // repeated collections before allocating slices (Hard rule 9, AB-04).
 func prescanMessage(raw []byte, kind wireKind, allowEmpty bool) error {
+	return prescanMessageForVersion(raw, kind, allowEmpty, SupportedProtocolMinor)
+}
+
+func prescanMessageForVersion(raw []byte, kind wireKind, allowEmpty bool, minor uint32) error {
+	if err := validateMinor(minor); err != nil {
+		return err
+	}
 	if len(raw) > MaxControlMessageBytes {
 		return ErrMessageTooLarge
 	}
@@ -183,7 +231,7 @@ func prescanMessage(raw []byte, kind wireKind, allowEmpty bool) error {
 		return ErrMalformedMessage
 	}
 	var meta prescanMeta
-	if err := prescanFields(raw, kind, 0, &meta); err != nil {
+	if err := prescanFields(raw, kind, minor, 0, &meta); err != nil {
 		return err
 	}
 	if meta.sawDelta && len(raw) > MaxSerializedDeltaBytes {
@@ -192,7 +240,7 @@ func prescanMessage(raw []byte, kind wireKind, allowEmpty bool) error {
 	return nil
 }
 
-func prescanFields(raw []byte, kind wireKind, depth int, meta *prescanMeta) error {
+func prescanFields(raw []byte, kind wireKind, minor uint32, depth int, meta *prescanMeta) error {
 	if depth > MaxProtoRecursionDepth {
 		return fmt.Errorf("%w: recursion limit exceeded", ErrMalformedMessage)
 	}
@@ -215,7 +263,8 @@ func prescanFields(raw []byte, kind wireKind, depth int, meta *prescanMeta) erro
 		}
 
 		rule, known := rules[num]
-		if !known || rule.wireType != typ {
+		// ADR-167: fields with minMinor > minor behave as unknown on older streams.
+		if !known || rule.minMinor > minor || rule.wireType != typ {
 			return fmt.Errorf("%w: unexpected field or wire type", ErrMalformedMessage)
 		}
 
@@ -244,7 +293,7 @@ func prescanFields(raw []byte, kind wireKind, depth int, meta *prescanMeta) erro
 			meta.sawDelta = true
 		}
 
-		valLen, err := consumeFieldPayload(b, typ, rule, depth, meta)
+		valLen, err := consumeFieldPayload(b, typ, rule, minor, depth, meta)
 		if err != nil {
 			return err
 		}
@@ -253,7 +302,7 @@ func prescanFields(raw []byte, kind wireKind, depth int, meta *prescanMeta) erro
 	return nil
 }
 
-func consumeFieldPayload(b []byte, typ protowire.Type, rule fieldRule, depth int, meta *prescanMeta) (int, error) {
+func consumeFieldPayload(b []byte, typ protowire.Type, rule fieldRule, minor uint32, depth int, meta *prescanMeta) (int, error) {
 	switch typ {
 	case protowire.VarintType:
 		_, vn := protowire.ConsumeVarint(b)
@@ -273,7 +322,7 @@ func consumeFieldPayload(b []byte, typ protowire.Type, rule fieldRule, depth int
 			return 0, fmt.Errorf("%w: field bytes exceed %d", ErrMessageTooLarge, rule.maxBytes)
 		}
 		if rule.nested != 0 {
-			if err := prescanFields(payload, rule.nested, depth+1, meta); err != nil {
+			if err := prescanFields(payload, rule.nested, minor, depth+1, meta); err != nil {
 				return 0, err
 			}
 		}

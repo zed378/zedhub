@@ -20,6 +20,10 @@ const (
 	AuthorizationDigestDomain = "zedhub.netmap.v1/authorization-digest/v1"
 	// EnvelopeDigestDomain is the exact ADR-088 domain prefix for EnvelopeDigest.
 	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
+	// AuthorizationDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
+	AuthorizationDigestDomainV2 = "zedhub.netmap.v1/authorization-digest/v2"
+	// EnvelopeDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
+	EnvelopeDigestDomainV2 = "zedhub.netmap.v1/envelope-digest/v2"
 )
 
 var (
@@ -27,11 +31,25 @@ var (
 	ErrInvalidInput = errors.New("netmapdigest: invalid netmap structure")
 )
 
+func validateMinor(minor uint32) error {
+	if minor != controlproto.MinSupportedProtocolMinor && minor != controlproto.MaxSupportedProtocolMinor {
+		return fmt.Errorf("%w: %w", ErrInvalidInput, controlproto.ErrUnsupportedVersion)
+	}
+	return nil
+}
+
 // AuthorizationDigest computes the canonical ADR-088 SHA-256 digest of a
-// materialized NetmapSnapshot, covering identity, keys, addresses, grants,
+// materialized 1.0 NetmapSnapshot, covering identity, keys, addresses, grants,
 // may_initiate_echo, and node-key expiry while excluding peer endpoints.
 func AuthorizationDigest(snap *controlv1.NetmapSnapshot) ([32]byte, error) {
-	preimage, err := authorizationPreimage(snap)
+	return AuthorizationDigestForVersion(snap, controlproto.SupportedProtocolMinor)
+}
+
+// AuthorizationDigestForVersion computes the canonical SHA-256 view digest for
+// protocol minor (0 or 1). When snap.RelayMap is nil the v1 domain and bytes are
+// unchanged; when present on minor 1 the v2 domain is used with the relay map appended.
+func AuthorizationDigestForVersion(snap *controlv1.NetmapSnapshot, minor uint32) ([32]byte, error) {
+	preimage, err := authorizationPreimageForVersion(snap, minor)
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -39,9 +57,16 @@ func AuthorizationDigest(snap *controlv1.NetmapSnapshot) ([32]byte, error) {
 }
 
 // EnvelopeDigest computes the canonical ADR-088 SHA-256 digest over all fields
-// of a NetmapEnvelope, including endpoints, lease metadata, and timestamps.
+// of a 1.0 NetmapEnvelope, including endpoints, lease metadata, and timestamps.
 func EnvelopeDigest(env *controlv1.NetmapEnvelope) ([32]byte, error) {
-	preimage, err := envelopePreimage(env)
+	return EnvelopeDigestForVersion(env, controlproto.SupportedProtocolMinor)
+}
+
+// EnvelopeDigestForVersion computes the canonical SHA-256 envelope digest for
+// protocol minor (0 or 1). When no relay map is present the v1 domain and bytes
+// are unchanged; when present on minor 1 the v2 domain is used with the relay map appended.
+func EnvelopeDigestForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([32]byte, error) {
+	preimage, err := envelopePreimageForVersion(env, minor)
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -49,12 +74,22 @@ func EnvelopeDigest(env *controlv1.NetmapEnvelope) ([32]byte, error) {
 }
 
 func authorizationPreimage(snap *controlv1.NetmapSnapshot) ([]byte, error) {
+	return authorizationPreimageForVersion(snap, controlproto.SupportedProtocolMinor)
+}
+
+func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint32) ([]byte, error) {
+	if err := validateMinor(minor); err != nil {
+		return nil, err
+	}
 	if snap == nil || snap.GetSelf() == nil {
 		return nil, fmt.Errorf("%w: snapshot and self are required", ErrInvalidInput)
 	}
-	// Hard rule 16 / ADR-088: v1 digests cannot silently omit unknown protobuf fields.
+	// Hard rule 16 / ADR-088: digests cannot silently omit unknown protobuf fields.
 	if hasUnknownFields(snap.ProtoReflect()) {
 		return nil, fmt.Errorf("%w: unknown protobuf fields prohibited", ErrInvalidInput)
+	}
+	if snap.GetRelayMap() != nil && minor < 1 {
+		return nil, fmt.Errorf("%w: relay_map prohibited on protocol 1.0", ErrInvalidInput)
 	}
 	if len(snap.GetPeers()) > controlproto.MaxPeersPerView {
 		return nil, fmt.Errorf("%w: peer count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
@@ -63,8 +98,12 @@ func authorizationPreimage(snap *controlv1.NetmapSnapshot) ([]byte, error) {
 		return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
 	}
 
+	domain := AuthorizationDigestDomain
+	if snap.GetRelayMap() != nil {
+		domain = AuthorizationDigestDomainV2
+	}
 	out := make([]byte, 0, 512)
-	out = append(out, AuthorizationDigestDomain...)
+	out = append(out, domain...)
 
 	var err error
 	out, err = appendSelfNode(out, snap.GetSelf())
@@ -79,14 +118,27 @@ func authorizationPreimage(snap *controlv1.NetmapSnapshot) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rm := snap.GetRelayMap(); rm != nil {
+		out, err = appendRelayMap(out, rm)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
 func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
+	return envelopePreimageForVersion(env, controlproto.SupportedProtocolMinor)
+}
+
+func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]byte, error) {
+	if err := validateMinor(minor); err != nil {
+		return nil, err
+	}
 	if env == nil {
 		return nil, fmt.Errorf("%w: nil netmap envelope", ErrInvalidInput)
 	}
-	// Hard rule 16 / ADR-088: v1 digests cannot silently omit unknown protobuf fields.
+	// Hard rule 16 / ADR-088: digests cannot silently omit unknown protobuf fields.
 	if hasUnknownFields(env.ProtoReflect()) {
 		return nil, fmt.Errorf("%w: unknown protobuf fields prohibited", ErrInvalidInput)
 	}
@@ -97,8 +149,27 @@ func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
 		return nil, fmt.Errorf("%w: invalid recipient_node_id", ErrInvalidInput)
 	}
 
+	var payloadRM *controlv1.RelayMap
+	switch p := env.GetPayload().(type) {
+	case *controlv1.NetmapEnvelope_Snapshot:
+		if p != nil && p.Snapshot != nil {
+			payloadRM = p.Snapshot.GetRelayMap()
+		}
+	case *controlv1.NetmapEnvelope_Delta:
+		if p != nil && p.Delta != nil {
+			payloadRM = p.Delta.GetRelayMapUpdate()
+		}
+	}
+	if payloadRM != nil && minor < 1 {
+		return nil, fmt.Errorf("%w: relay map prohibited on protocol 1.0", ErrInvalidInput)
+	}
+	domain := EnvelopeDigestDomain
+	if payloadRM != nil {
+		domain = EnvelopeDigestDomainV2
+	}
+
 	out := make([]byte, 0, 512)
-	out = append(out, EnvelopeDigestDomain...)
+	out = append(out, domain...)
 	out = binary.BigEndian.AppendUint32(out, env.GetProtocolMajor())
 	out = binary.BigEndian.AppendUint32(out, env.GetProtocolMinor())
 	var err error
@@ -141,6 +212,12 @@ func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
 		out, err = appendSortedGrants(out, p.Snapshot.GetInboundGrants())
 		if err != nil {
 			return nil, err
+		}
+		if rm := p.Snapshot.GetRelayMap(); rm != nil {
+			out, err = appendRelayMap(out, rm)
+			if err != nil {
+				return nil, err
+			}
 		}
 		return out, nil
 
@@ -189,11 +266,51 @@ func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
 		} else {
 			out = append(out, 0)
 		}
+		if rm := p.Delta.GetRelayMapUpdate(); rm != nil {
+			out, err = appendRelayMap(out, rm)
+			if err != nil {
+				return nil, err
+			}
+		}
 		return out, nil
 
 	default:
 		return nil, fmt.Errorf("%w: missing netmap payload", ErrInvalidInput)
 	}
+}
+
+func appendRelayMap(dst []byte, rm *controlv1.RelayMap) ([]byte, error) {
+	if err := controlproto.ValidateRelayMap(rm); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+	var err error
+	dst = binary.BigEndian.AppendUint64(dst, rm.GetRevision())
+	dst, err = appendCount(dst, len(rm.GetRelays()))
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rm.GetRelays() {
+		dst, err = appendStr(dst, r.GetRelayId())
+		if err != nil {
+			return nil, err
+		}
+		dst, err = appendStr(dst, r.GetHostname())
+		if err != nil {
+			return nil, err
+		}
+		dst, err = appendStr(dst, r.GetTlsServerName())
+		if err != nil {
+			return nil, err
+		}
+		dst = binary.BigEndian.AppendUint32(dst, r.GetTcpPort())
+		dst = binary.BigEndian.AppendUint32(dst, r.GetUdpRelayPort())
+		dst = binary.BigEndian.AppendUint32(dst, r.GetUdpStunPort())
+		dst, err = appendSortedStrings(dst, r.GetAddresses())
+		if err != nil {
+			return nil, err
+		}
+	}
+	return dst, nil
 }
 
 func appendSelfNode(dst []byte, s *controlv1.SelfNode) ([]byte, error) {

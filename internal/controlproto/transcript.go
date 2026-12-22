@@ -43,7 +43,16 @@ type ChallengeTranscriptParams struct {
 // BuildChallengeTranscript encodes the canonical ADR-054 transcript while
 // enforcing ADR-062 36-char lowercase UUIDs and ADR-083 P1 version 1.0.
 func BuildChallengeTranscript(p ChallengeTranscriptParams) ([]byte, error) {
-	if err := validateChallengeTranscriptParams(p, true); err != nil {
+	return BuildChallengeTranscriptForVersion(p, SupportedProtocolMinor)
+}
+
+// BuildChallengeTranscriptForVersion encodes the canonical ADR-054 transcript
+// enforcing canonical UUIDs and the selected minor version (0 or 1, ADR-167).
+func BuildChallengeTranscriptForVersion(p ChallengeTranscriptParams, minor uint32) ([]byte, error) {
+	if err := validateMinor(minor); err != nil {
+		return nil, err
+	}
+	if err := validateChallengeTranscriptParams(p, true, minor); err != nil {
 		return nil, err
 	}
 	return encodeChallengeTranscript(p), nil
@@ -52,7 +61,7 @@ func BuildChallengeTranscript(p ChallengeTranscriptParams) ([]byte, error) {
 // BuildChallengeTranscriptRaw encodes the ADR-054 transcript using the raw
 // opaque UTF-8 ID bounds (1..255 bytes), preserving synthetic golden vectors.
 func BuildChallengeTranscriptRaw(p ChallengeTranscriptParams) ([]byte, error) {
-	if err := validateChallengeTranscriptParams(p, false); err != nil {
+	if err := validateChallengeTranscriptParams(p, false, 0); err != nil {
 		return nil, err
 	}
 	return encodeChallengeTranscript(p), nil
@@ -61,7 +70,16 @@ func BuildChallengeTranscriptRaw(p ChallengeTranscriptParams) ([]byte, error) {
 // ParseChallengeTranscript decodes and validates an ADR-054 transcript under
 // ADR-062 canonical UUID and ADR-083 P1 version 1.0 constraints.
 func ParseChallengeTranscript(raw []byte) (ChallengeTranscriptParams, error) {
-	p, err := parseChallengeTranscript(raw, true)
+	return ParseChallengeTranscriptForVersion(raw, SupportedProtocolMinor)
+}
+
+// ParseChallengeTranscriptForVersion decodes and validates an ADR-054 transcript
+// under canonical UUID constraints and the selected minor version (0 or 1, ADR-167).
+func ParseChallengeTranscriptForVersion(raw []byte, minor uint32) (ChallengeTranscriptParams, error) {
+	if err := validateMinor(minor); err != nil {
+		return ChallengeTranscriptParams{}, err
+	}
+	p, err := parseChallengeTranscript(raw, true, minor)
 	if err != nil {
 		return ChallengeTranscriptParams{}, err
 	}
@@ -71,14 +89,14 @@ func ParseChallengeTranscript(raw []byte) (ChallengeTranscriptParams, error) {
 // ParseChallengeTranscriptRaw decodes and validates an ADR-054 transcript under
 // raw opaque UTF-8 ID bounds (1..255 bytes).
 func ParseChallengeTranscriptRaw(raw []byte) (ChallengeTranscriptParams, error) {
-	p, err := parseChallengeTranscript(raw, false)
+	p, err := parseChallengeTranscript(raw, false, 0)
 	if err != nil {
 		return ChallengeTranscriptParams{}, err
 	}
 	return p, nil
 }
 
-func validateChallengeTranscriptParams(p ChallengeTranscriptParams, strictP1 bool) error {
+func validateChallengeTranscriptParams(p ChallengeTranscriptParams, strictP1 bool, expectedMinor uint32) error {
 	if err := ValidateOpaqueID(p.ControllerID, 1, MaxControllerIDBytes); err != nil {
 		return err
 	}
@@ -86,7 +104,7 @@ func validateChallengeTranscriptParams(p ChallengeTranscriptParams, strictP1 boo
 		if err := ValidateCanonicalUUID(p.NetworkID); err != nil {
 			return err
 		}
-		if p.SelectedMajor != SupportedProtocolMajor || p.SelectedMinor != SupportedProtocolMinor {
+		if p.SelectedMajor != SupportedProtocolMajor || p.SelectedMinor != expectedMinor {
 			return fmt.Errorf("%w: unsupported selected version", ErrUnsupportedVersion)
 		}
 	} else {
@@ -146,7 +164,7 @@ func encodeChallengeTranscript(p ChallengeTranscriptParams) []byte {
 	return out
 }
 
-func parseChallengeTranscript(raw []byte, strictP1 bool) (ChallengeTranscriptParams, error) {
+func parseChallengeTranscript(raw []byte, strictP1 bool, expectedMinor uint32) (ChallengeTranscriptParams, error) {
 	maxLen := MaxChallengeTranscriptBytes
 	if strictP1 {
 		maxLen = MaxCanonicalChallengeTranscriptBytes
@@ -211,7 +229,7 @@ func parseChallengeTranscript(raw []byte, strictP1 bool) (ChallengeTranscriptPar
 	off += 4
 	p.SelectedMinor = binary.BigEndian.Uint32(raw[off : off+4])
 
-	if err := validateChallengeTranscriptParams(p, strictP1); err != nil {
+	if err := validateChallengeTranscriptParams(p, strictP1, expectedMinor); err != nil {
 		return ChallengeTranscriptParams{}, err
 	}
 	return p, nil

@@ -214,7 +214,7 @@ message RelayMap {
 
 **Digest impact (ADR-088):**
 - `RelayMap` is part of the netmap view on a 1.1 stream. On a 1.0 stream (`relay_map == nil`), `AuthorizationDigest` and `EnvelopeDigest` **must** produce identical bytes and SHA-256 outputs to the P1-08 golden vectors (domain strings unchanged when `relay_map` is absent).
-- On a 1.1 stream both digests use a new domain string that ends in `/v2` and append the canonical relay map (revision, entry count, then each entry in `relay_id` order with length-prefixed fields) after the Phase 1 content. A changed `RelayMap` under the same `policy_revision` is then a conflict. New golden vectors cover it.
+- When a relay map is present, which is possible only on a 1.1 stream, both digests use a new domain string that ends in `/v2` and append the canonical relay map (revision, entry count, then each entry in `relay_id` order with length-prefixed fields) after the Phase 1 content. A changed `RelayMap` under the same `policy_revision` is then a conflict. New golden vectors cover it.
 
 ### 9.4 Token request and delivery
 

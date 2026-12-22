@@ -288,7 +288,9 @@ func performExchange(t *testing.T, client relayv1.RelayControlServiceClient, hel
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := stream.Send(helloMsg(helloRelayID)); err != nil {
+	// Send reports io.EOF when the server has already ended the call; only Recv
+	// returns its status.
+	if err := stream.Send(helloMsg(helloRelayID)); err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, err
 	}
 	chResp, err := stream.Recv()
@@ -299,7 +301,7 @@ func performExchange(t *testing.T, client relayv1.RelayControlServiceClient, hel
 	if ch == nil {
 		t.Fatalf("expected challenge response, got %v", chResp)
 	}
-	if err := stream.Send(signProof(t, priv, ch, proofRelayID)); err != nil {
+	if err := stream.Send(signProof(t, priv, ch, proofRelayID)); err != nil && !errors.Is(err, io.EOF) {
 		return ch, nil, err
 	}
 	stateResp, err := stream.Recv()

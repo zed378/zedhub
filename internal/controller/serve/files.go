@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"errors"
 	"io"
 	"path/filepath"
 	"sync"
@@ -42,7 +43,14 @@ func readTLSFileWithin(f io.ReadCloser, timeout time.Duration) ([]byte, error) {
 	abandoned := make(chan struct{})
 	closeFile := sync.OnceFunc(func() { _ = f.Close() })
 	go func() {
-		b, err := io.ReadAll(io.LimitReader(f, maxTLSFileBytes+1))
+		// AB-21: one allocation, because a growing buffer leaves copies of a
+		// private key that nobody clears.
+		b := make([]byte, maxTLSFileBytes+1)
+		n, err := io.ReadFull(f, b)
+		b = b[:n]
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			err = nil
+		}
 		closeFile()
 		select {
 		case done <- result{b, err}:

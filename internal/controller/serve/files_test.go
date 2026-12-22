@@ -13,7 +13,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 )
 
-// AB-21: check the final ReadAll buffer; Go may copy intermediate read buffers.
+// AB-21: a rejected read must clear its buffer.
 func TestAB21_TLSReadFailureErasesBuffer(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -35,6 +35,35 @@ func TestAB21_TLSReadFailureErasesBuffer(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type sliceRecorder struct {
+	r    io.Reader
+	seen [][]byte
+}
+
+func (s *sliceRecorder) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p[:min(len(p), 256)])
+	s.seen = append(s.seen, p[:n])
+	return n, err
+}
+
+func (*sliceRecorder) Close() error { return nil }
+
+// AB-21: a growing read buffer would leave copies of a private key that the
+// caller's clear cannot reach.
+func TestAB21_TLSReadKeepsOneBuffer(t *testing.T) {
+	r := &sliceRecorder{r: bytes.NewReader(bytes.Repeat([]byte("k"), 5000))}
+	got, err := readTLSFileWithin(r, time.Minute)
+	if err != nil || len(got) != 5000 {
+		t.Fatalf("read = %d bytes, %v", len(got), err)
+	}
+	clear(got)
+	for i, b := range r.seen {
+		if bytes.IndexByte(b, 'k') >= 0 {
+			t.Fatalf("read %d left key bytes outside the returned buffer", i)
+		}
 	}
 }
 

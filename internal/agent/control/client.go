@@ -222,10 +222,10 @@ func newClient(cfg ClientConfig, requireNetmap bool) (*Client, error) {
 		InsecureSkipVerify: false,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if cs.Version != tls.VersionTLS13 {
-				return errors.New("tls 1.3 required")
+				return errTLSPolicy
 			}
 			if cs.NegotiatedProtocol != "h2" {
-				return errors.New("http/2 ALPN negotiation required")
+				return errTLSPolicy
 			}
 			return nil
 		},
@@ -648,7 +648,19 @@ func sanitizeTransportError(op string, err error) error {
 	return &sanitizedLocalError{op: op, err: err}
 }
 
+// errTLSPolicy refuses a verified peer without TLS 1.3 or HTTP/2 ALPN (AB-10).
+var errTLSPolicy = errors.New("tls 1.3 with http/2 required")
+
 func isTypedTLSError(err error) bool {
+	if errors.Is(err, errTLSPolicy) {
+		return true
+	}
+	// crypto/tls reports an alert from either side as an OpError with one of
+	// these operations; its alert type is not exported.
+	var alert *net.OpError
+	if errors.As(err, &alert) && (alert.Op == "remote error" || alert.Op == "local error") {
+		return true
+	}
 	var verification *tls.CertificateVerificationError
 	var unknownAuthority x509.UnknownAuthorityError
 	var hostname x509.HostnameError
@@ -657,18 +669,22 @@ func isTypedTLSError(err error) bool {
 	return errors.As(err, &verification) || errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalidCertificate) || errors.As(err, &record)
 }
 
-type handshakeErrorBox struct {
+// dialErrorBox keeps the first typed failure of one dial. The dial ends at the
+// first failure, so a retry that gRPC starts meanwhile must not replace it.
+type dialErrorBox struct {
 	mu  sync.Mutex
 	err error
 }
 
-func (b *handshakeErrorBox) set(err error) {
+func (b *dialErrorBox) record(err error) {
 	b.mu.Lock()
-	b.err = err
+	if b.err == nil {
+		b.err = err
+	}
 	b.mu.Unlock()
 }
 
-func (b *handshakeErrorBox) get() error {
+func (b *dialErrorBox) get() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.err
@@ -678,13 +694,13 @@ func (b *handshakeErrorBox) get() error {
 // otherwise hides behind connectivity.TransientFailure (AB-10, AB-21).
 type captureHandshakeCreds struct {
 	credentials.TransportCredentials
-	box *handshakeErrorBox
+	box *dialErrorBox
 }
 
 func (c captureHandshakeCreds) ClientHandshake(ctx context.Context, authority string, rawConn net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	conn, info, err := c.TransportCredentials.ClientHandshake(ctx, authority, rawConn)
-	if err == nil || isTypedTLSError(err) {
-		c.box.set(err)
+	if isTypedTLSError(err) {
+		c.box.record(err)
 	}
 	return conn, info, err
 }
@@ -695,12 +711,15 @@ func (c captureHandshakeCreds) Clone() credentials.TransportCredentials {
 
 func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
 	target := c.endpoint.Authority()
-	hsErrs := &handshakeErrorBox{}
+	dialErrs := &dialErrorBox{}
 	dialer := func(dialCtx context.Context, addr string) (net.Conn, error) {
-		hsErrs.set(nil)
 		if c.cfg.Proxy != nil {
 			// ADR-050 / ADR-081: zero fallback to direct on proxy failure.
-			return DialHTTPConnect(dialCtx, c.cfg.Proxy, addr)
+			conn, err := DialHTTPConnect(dialCtx, c.cfg.Proxy, addr)
+			if err != nil {
+				dialErrs.record(ErrProxyConnectFailed)
+			}
+			return conn, err
 		}
 		d := &net.Dialer{Timeout: c.cfg.DialTimeout}
 		return d.DialContext(dialCtx, "tcp", addr)
@@ -709,7 +728,7 @@ func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
 	cc, err := grpc.NewClient(
 		"passthrough:///"+target,
 		grpc.WithContextDialer(dialer),
-		grpc.WithTransportCredentials(captureHandshakeCreds{credentials.NewTLS(c.tlsCfg), hsErrs}),
+		grpc.WithTransportCredentials(captureHandshakeCreds{credentials.NewTLS(c.tlsCfg), dialErrs}),
 		grpc.WithDefaultCallOptions(
 			grpc.ForceCodecV2(controlproto.BoundedCodec{}),
 			grpc.MaxCallRecvMsgSize(controlproto.MaxControlMessageBytes),
@@ -732,8 +751,12 @@ func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
 		}
 		if st == connectivity.TransientFailure || st == connectivity.Shutdown {
 			_ = cc.Close()
-			if hsErr := hsErrs.get(); hsErr != nil {
-				return nil, hsErr
+			// A stop can fail the handshake too; it is still a stop.
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := dialErrs.get(); err != nil {
+				return nil, err
 			}
 			return nil, errors.New("tls 1.3 control connection failed")
 		}

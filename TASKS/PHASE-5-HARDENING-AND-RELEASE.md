@@ -54,7 +54,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 | Status / surface | TODO / db, controller, infra, docs |
 | Depends on | Phase 4 exit gate; selected backend work if applicable |
 | Specification required | Yes — backup contents, protection, and restored authority |
-| References | [Backup and restore](../docs/DEVOPS/02-BACKUP-AND-RESTORE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [data model](../docs/DATABASE/00-DATA-MODEL.md) |
+| References | [Specification](../MEMORY/specs/P1-01b-backup-restore.md), ADR-122, ADR-123, ADR-159, ADR-160, ADR-161, [backup and restore](../docs/DEVOPS/02-BACKUP-AND-RESTORE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [data model](../docs/DATABASE/00-DATA-MODEL.md) |
 | Goal | Recover the installation using protected, verified backups and document the consequences of database theft. |
 | Definition of done | Restore onto a clean host and verify membership, policy, IPAM, accounts, and audit integrity with synthetic data. Exercise the specified backup access controls and secret/key recovery procedure. No backup contains node private keys. Test stale-state consequences for revoked credentials and nodes; recovery must follow the approved contract rather than silently re-authorizing them. Record measured recovery results separately from targets and retention decisions from Q-10. |
 | Abuse cases / evidence | AB-22, AB-13, AB-15, AB-21; clean-host restore evidence and a database-theft response exercise document residual exposure. |

@@ -115,11 +115,14 @@ Offline expiry and key overlap are SG-01 and PG-08.
 Public-key-only controller storage concerns node identity and traffic keys.
 It does not eliminate the controller's own TLS and relay-signing secrets.
 That distinction never permits importing a node private key.
-Under ADR-037, operators must run the live database on an operator-managed
-full-volume-encrypted filesystem. Every backup must be encrypted with a
-separate offline operator-held key. Supported volume mechanisms, key custody
-operations, key loss and recovery behavior, and tested restore evidence remain
-SG-05.
+Under ADR-037 and ADR-160, operators must run the live database on an
+operator-managed full-volume-encrypted filesystem. Every backup (planned for
+`P5-03`, ADR-159) is encrypted in the `age` format (`filippo.io/age`) to one or
+more operator-configured X25519 recipients; the host holds public recipients
+only and the identity stays offline, with no unencrypted mode. Daily backups go
+to a local root-only directory, keeping the newest 14 (`initial value`).
+Supported volume mechanisms, key custody operations, key loss and recovery
+behavior, and tested restore evidence remain SG-05.
 Database theft remains AB-22 even when passwords are hashed.
 
 ### Pre-auth credential representation (ADR-061)
@@ -137,8 +140,8 @@ transaction. An identical committed identity-bound retry returns the existing
 non-secret result without consuming again; a distinct second enrollment fails
 for a consumed key (ADR-032, ADR-061). Never persist or log the token or pepper.
 Losing the pepper invalidates outstanding pre-auth keys. Volume encryption
-remains an operator duty and the full restore test is P5 (ADR-037, ADR-076,
-SG-05).
+remains an operator duty and the full restore drill is required before release 1.0 acceptance (ADR-037,
+ADR-076, ADR-159, SG-05).
 
 ## P1 physical schema (ADR-061, ADR-062, ADR-071)
 
@@ -299,8 +302,8 @@ Do not promise automatic downgrade after a destructive migration.
 
 Backups contain sensitive membership and account state.
 Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
-**Restoring `history_epoch` (ADR-114, ADR-123)**
-Restoring an older database backup can lower the durable base. Agents refuse snapshots with a lower `history_epoch` than they already installed (ADR-030, AB-10). Restore must raise the base above every base the lost database could have issued. A single startup increment may be insufficient if the controller restarted multiple times after the snapshot. Restore must also revoke all admin sessions and API tokens, reject pre-restore netmaps and reconcile post-snapshot revocations from the external admin audit record (ADR-123).
+**Restoring `history_epoch` (ADR-114, ADR-123, ADR-159, ADR-161)**
+Restoring an older database backup can lower the durable base. Agents refuse snapshots with a lower `history_epoch` than they already installed (ADR-030, AB-10) and a `policy_revision` below their stored floor. Under ADR-161 (amending ADR-123), restore adds `1,048,576` (`2^20`, `initial value`) to the `history_epoch` base (refusing on 32-bit overflow), raises every network's `policy_revision` by `4,294,967,296` (`2^32`, `initial value`), sets every active node to `disabled`, and revokes every pre-auth key, admin session and API token. All of this commits with its audit events in one transaction before serving. Pre-restore netmaps are rejected. An audit record outside the database is not required. A node enrolled after the backup is unknown and must re-enroll; its old address can be assigned to another node (an accepted exception to ADR-031's no-reuse rule). Backup and restore are planned for `P5-03`, with the restore drill required before release 1.0 acceptance (ADR-159).
 Q-10 accepts audit retention of one year and operational logs of 30 days, both initial values.
 Node/address and retry/outbox retention follow the separate ADR-061 rules above.
 
@@ -379,7 +382,7 @@ These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and 
 | PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
 | PG-12 | ADR-061/062 settle P1 schema/settings/verifier/retention/recovery; ADR-066 selects the driver; ADR-069 fixes pool/immediate-write/no-retry/distinct-busy policy; ADR-080 fixes daemon forward migrations and CLI schema refusal. Still verify pinned-driver/Goose behavior and define the supported multi-version upgrade matrix | This document and P1-01 section 16 |
 | PG-01 | ADR-070/075/080 settle root-only direct-DB CLI, effective-UID-0 check, host-command attribution, schema refusal, no admin socket and daemon polling. P1-to-P3 bootstrap handoff remains open | P1-03 sections 11, 16, 17, 22 |
-| SG-05 | Supported encrypted volumes, encrypted backup/restore evidence and key-loss/recovery remain open. ADR-076 fixes the root-only external pepper file; full restore testing (AB-22) is P5 | At-rest storage and operations |
+| SG-05 | Supported encrypted volumes, tested backup/restore evidence and key-loss/recovery remain open. ADR-076 fixes the root-only external pepper file; ADR-160 sets `age` backup encryption and 14-day retention (`initial value`); backup/restore are built in `P5-03` with the restore drill (`AB-22`) required before release 1.0 acceptance (ADR-159) | At-rest storage and operations |
 | SG-01 | Offline expiry, revocation, cached authority, clocks, rotation overlap | Control, netmap, relay, lifecycle |
 | SG-14 | P3 test matrix for minimal reciprocal visibility under directed grants (ADR-029, ADR-043) | Netmap and policy compilation |
 | SG-03 | Message, queue, connection, probe, timing, rate-limit budgets | All [protocol documents](../PROTOCOL/00-CONTROL-PROTOCOL.md) |

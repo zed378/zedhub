@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Backup and restore decisions
+
+- ADR-159: backup and restore are built in P5-03 and are not a Phase 1 exit condition. The restore drill is due before release 1.0.
+- ADR-160: backups use the `age` format, the identity stays offline, and 14 daily copies are kept (initial value).
+- ADR-161: a restore raises the history epoch and every policy revision, disables every node and revokes every credential. The administrator then enables nodes one by one. No audit record outside the database is needed.
+
+Nothing is implemented. Specification: [P1-01b](specs/P1-01b-backup-restore.md).
+
 ## 2026-12-22: Round 68, tunnel run and stalled streams
 
 - ADR-156: the coordinator ran the P1-14 tunnel test on `be62601`. Update delivery and the five-minute idle window passed. This is no claim about origin authentication (Phase 5).

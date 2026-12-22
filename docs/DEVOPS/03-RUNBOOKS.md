@@ -1,6 +1,6 @@
 # 03 — Runbooks
 
-**Status:** Specified: ADR-122, ADR-123, and ADR-130 applied; P4 alert thresholds and service-specific bindings remain open
+**Status:** Specified: ADR-122, ADR-123, ADR-130, and ADR-159 to ADR-161 applied; P4 alert thresholds and service-specific bindings remain open
 
 This document specifies operational diagnosis and recovery procedures for Zedhub as of 2026-12-02. Commands are named only where the specification defines their interface; implementation-specific flags, alert thresholds and service commands remain unresolved. These procedures require future tests and operator evidence before use as verified runbooks.
 
@@ -44,10 +44,16 @@ Do not rebuild the controller database merely to clear a process failure.
 If host or database recovery is needed, use the isolated restore process in
 [backup and restore](02-BACKUP-AND-RESTORE.md) (`target` values for 1.0: `24 h`
 RPO via daily backups and `4 h` RTO, ADR-122, unmeasured until the restore drill).
-Under ADR-123, restore must raise `history_epoch` (ADR-114) above any value the
-lost database could have issued, revoke all admin sessions and API tokens, reject
-pre-restore netmaps, and reconcile post-snapshot revocations from the external
-admin audit record.
+Backup and restore are planned for `P5-03` (ADR-159). Under ADR-123 as amended
+by ADR-161, restore commits in one transaction with its audit events before
+serving: add `1,048,576` (`2^20`, `initial value`) to the `history_epoch` base
+(ADR-114), refusing on 32-bit overflow; raise every network's `policy_revision`
+by `4,294,967,296` (`2^32`, `initial value`); set every active node to
+`disabled`; and revoke every pre-auth key, admin session and API token.
+Pre-restore netmaps are rejected. An external admin audit record is not
+required. The operator reviews nodes and grants, enables approved nodes one by
+one, re-enrolls nodes that joined after the backup, and issues new pre-auth
+keys.
 A controller outage must not cause expired credentials to be accepted.
 
 ## Direct path unavailable or node roams

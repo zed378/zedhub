@@ -60,7 +60,7 @@ Specifications describe the target design. REVIEW and WIP refer to the [task boa
 | Date | Task | Specification | Status |
 |---|---|---|---|
 |  | P1-01 | [Repository and atomic audit](specs/P1-01-repository-and-audit.md) | REVIEW |
-| 2026-12-07 | P1-01b | [Controller backup and restore](specs/P1-01b-backup-restore.md) | Specified, needs owner decision on section 22 contracts (PG-22, SG-05, PG-12); no implementation or restore drill |
+| 2026-12-07 | P1-01b | [Controller backup and restore](specs/P1-01b-backup-restore.md) | Specification for P5-03 (ADR-159 to ADR-161); no implementation or restore drill |
 |  | P1-02 | [Node keys](specs/P1-02-node-keys.md) | REVIEW |
 |  | P1-03 | [Bootstrap administration](specs/P1-03-bootstrap-admin.md) | REVIEW |
 |  | P1-04 | [IP allocation](specs/P1-04-ip-allocation.md) | REVIEW |

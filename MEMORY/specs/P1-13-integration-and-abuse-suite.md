@@ -148,8 +148,13 @@ high 32 bits; the hub adds a low-32-bit per-subscription counter starting at
 increasing across subscriptions and restarts, post-restart snapshot acceptance,
 older-epoch refusal, and an open gate through controller loss within the valid
 lease (AB-10/AB-12/AB-13). Agent ordering rules are unchanged. A restored
-backup can lower the counter; the operator must raise it beyond agents'
-installed history before they can accept it. One startup alone need not suffice.
+backup can lower the counter; under ADR-161 (amending ADR-123), restore adds
+`1,048,576` (`2^20`, `initial value`) to the `history_epoch` base (refusing on
+32-bit overflow), raises every network's `policy_revision` by `4,294,967,296`
+(`2^32`, `initial value`), sets every active node to `disabled`, and revokes
+every pre-auth key, admin session and API token in one transaction with audit
+events before serving. This bound fails only if the controller started more
+than `2^20` times after the backup.
 
 The first real tunnel stream experiment is separately allowed by ADR-119:
 test origin `127.0.0.1:9999`, TLS 1.3 with an operator private CA verified by

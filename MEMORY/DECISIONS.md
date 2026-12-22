@@ -2866,3 +2866,54 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Another value for the limit, and leaving the workers until the client disconnects (an enrolled node can accumulate them).
 
 **Consequences**: A client that reads nothing for that time sees a stream reset instead of the status code. When the whole connection is stalled, `crypto/tls` can add up to 5 s before it closes, so a `StreamJoinTimeout` can still be counted.
+
+## ADR-159 — Backup and restore are built in Phase 5 (amends ADR-123)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-01b, P5-03 (PG-22) |
+| Decision maker | Product owner |
+
+**Context**: The roadmap, FR-44 and AC-24 place backup and restore in Phase 5, while the `P1-01b` specification and ADR-123 suggested earlier work and a drill before Phase 5. Admin sessions, API tokens and accounts, which a restore must invalidate, arrive in Phases 3 and 4.
+
+**Decision**: Backup and restore are implemented in P5-03. `P1-01b` is not a separate Phase 1 card; its specification becomes the P5-03 specification. The restore drill of ADR-123 is required before release 1.0 acceptance instead of before Phase 5.
+
+**Alternatives considered**: The backup command now and restore in Phase 5 (a backup nobody can restore yet), and both now (delays Phase 1, and restore must be extended again later).
+
+**Consequences**: Phase 1 exit does not depend on backup. Until P5-03 ships there is no supported recovery from the loss of the controller database, so an installation must not hold data its operator cannot afford to lose.
+
+## ADR-160 — Backups are encrypted with age and kept for 14 days (refines ADR-037)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P5-03 (SG-05) |
+| Decision maker | Product owner |
+
+**Context**: ADR-037 requires a separate, offline, operator-held key for every backup, but names no format, tool or retention.
+
+**Decision**: `zedhub-controller admin backup` writes one file, encrypted in the `age` format (Go module `filippo.io/age`) to one or more X25519 recipients that the operator configures. The controller host holds public recipients only; the identity stays offline. The command refuses to run without a recipient, and it has no unencrypted mode. Backups are daily (ADR-122), go to a local root-only directory, and the newest 14 are kept (initial value). The operator copies them off the host.
+
+**Alternatives considered**: GPG (an external program and more key handling), encryption left to the operator (a backup can stay unencrypted), and 30 daily copies or operator-managed retention.
+
+**Consequences**: One new dependency. The host cannot decrypt its own backups, so the command can check the snapshot before encryption but only a drill shows that a backup restores. A lost identity makes every backup made for it useless; a second recipient guards against that. The pepper stays outside backups (ADR-076).
+
+## ADR-161 — A restore raises epoch and revisions and starts with every node disabled (amends ADR-123)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P5-03 (PG-22, SG-16) |
+| Decision maker | Product owner |
+
+**Context**: ADR-123 asks for an epoch above any value the lost database issued, and for reconciliation from an audit record outside the database. No such record exists. Agents also refuse a `policy_revision` below their stored floor, even in a higher epoch, so raising the epoch alone would make them refuse the restored controller.
+
+**Decision**: (1) A restore adds 1,048,576 (2^20, initial value) to the stored `history_epoch` base and refuses when the 32-bit base would overflow. (2) It raises the `policy_revision` of every network by 4,294,967,296 (2^32, initial value). (3) It sets every active node to `disabled` and revokes every pre-auth key, admin session and API token. (4) The administrator reviews nodes and grants and enables each node with the existing command. (5) All of this commits with its audit events in one transaction before the controller can serve. An audit record outside the database is not required.
+
+**Alternatives considered**: An epoch record outside the host (stronger evidence, but the controller then depends on other storage), replaying an external audit record (needs a format, delivery and proof of completeness), and a combination of both.
+
+**Consequences**: The epoch margin is a bound, not a proof: it fails only if the controller started more than 2^20 times after the backup. It allows about 4,000 restores. Recovery needs manual work for each node. A node removed after the backup returns as disabled and must not be enabled. A grant revoked after the backup returns and takes effect once its nodes are enabled, so the review must cover grants. A node enrolled after the backup is unknown and must enroll again, and its old address can be assigned to another node; this is an accepted exception to the no-reuse rule of ADR-031. Agents that are offline keep their last netmap until its lease ends (24 h, ADR-045).

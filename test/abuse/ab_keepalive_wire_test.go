@@ -29,7 +29,7 @@ func TestAB26_ControlKeepalive_UnknownAgentMessageClosesStream(t *testing.T) {
 				ChallengeHandler: newMockChallengeHandler(abCtrlNodeUUID),
 				NetmapStreamer: &mockNetmapStreamer{onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 					defer close(stopped)
-					if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+					if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 						return err
 					}
 					<-ctx.Done()
@@ -52,7 +52,7 @@ func TestAB26_ControlKeepalive_UnknownAgentMessageClosesStream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			compatCheckEnvelope(t, first.GetNetmap(), 1)
+			compatCheckEnvelope(t, first.GetNetmap(), 1, 0)
 			hostile := &controlv1.AgentMessage{}
 			unknown := protowire.AppendBytes(protowire.AppendTag(nil, 99, protowire.BytesType), nil)
 			if !payloadOnly {

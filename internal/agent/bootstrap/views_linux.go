@@ -61,7 +61,7 @@ func (a installedApplier) ApplyView(ctx context.Context, c agentnetmap.Candidate
 // additionally projects the same verified generation for local adapters.
 func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (admission.View, []agentnetmap.AuthorizedPeer, time.Time, error) {
 	s := c.EffectiveView
-	if s == nil || controlproto.ValidateStrictP1Snapshot(s, local.NetworkID, local.NodeID) != nil {
+	if s == nil || controlproto.ValidateStrictP1SnapshotForVersion(s, local.NetworkID, local.NodeID, c.ProtocolMinor) != nil {
 		return admission.View{}, nil, time.Time{}, ErrStartup
 	}
 	v := admission.View{NetworkID: local.NetworkID, RecipientNodeID: local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}

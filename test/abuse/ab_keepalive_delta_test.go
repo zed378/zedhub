@@ -54,7 +54,9 @@ func TestAB13_KeepalivesThenConsecutiveDelta(t *testing.T) {
 	_, ln := startABServer(t, transport.ServerConfig{
 		Certificates: []tls.Certificate{pki.serverCert}, Admission: metrics,
 		ChallengeHandler: newMockChallengeHandler(abRuntimeNodeUUID),
-		NetmapStreamer: &mockNetmapStreamer{onSubscribe: func(ctx context.Context, _ *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
+		NetmapStreamer: &mockNetmapStreamer{onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
+			snapshot.ProtocolMinor = session.SelectedVersion.Minor
+			delta.ProtocolMinor = session.SelectedVersion.Minor
 			if err := sender.Send(snapshot); err != nil {
 				return err
 			}

@@ -93,7 +93,7 @@ func TestAB05_ControlTransport_StalledSend(t *testing.T) {
 						// Match netmap.Hub.StreamNetmap so Connect returns the writer's deadline error.
 						return nil
 					}
-					if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+					if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 						return err
 					}
 					replOnce.Do(func() { close(replReady) })
@@ -101,7 +101,7 @@ func TestAB05_ControlTransport_StalledSend(t *testing.T) {
 					return nil
 
 				case abCtrlPeerUUID:
-					if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+					if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 						return err
 					}
 					healthyInitOnce.Do(func() { close(healthyInitCh) })
@@ -111,7 +111,7 @@ func TestAB05_ControlTransport_StalledSend(t *testing.T) {
 						case <-sCtx.Done():
 							return nil
 						case seq := <-healthySendCh:
-							if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, seq)); err != nil {
+							if err := sender.Send(makeSessionSnapshot(session, seq)); err != nil {
 								return err
 							}
 						}

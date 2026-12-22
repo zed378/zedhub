@@ -256,7 +256,7 @@ func TestAB05_Agent_ReconnectBackoffAndSingleStreamUnderControllerChurn(t *testi
 			onSubscribe: func(sCtx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 				done := recordStreamOpen()
 				defer done()
-				if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+				if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 					return err
 				}
 				<-sCtx.Done()
@@ -334,7 +334,7 @@ func TestAB05_Agent_ReconnectBackoffAndSingleStreamUnderControllerChurn(t *testi
 			onSubscribe: func(sCtx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 				done := recordStreamOpen()
 				defer done()
-				env := makeValidSnapshot(session.NetworkID, session.NodeID, 1)
+				env := makeSessionSnapshot(session, 1)
 				env.HistoryEpoch = 2
 				if err := sender.Send(env); err != nil {
 					return err
@@ -448,8 +448,8 @@ type trackingNetmap struct {
 	calls atomic.Int32
 }
 
-func (n *trackingNetmap) BuildSubscribeRequest(context.Context, controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
-	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0}, nil
+func (n *trackingNetmap) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor}, nil
 }
 
 func (n *trackingNetmap) HandleNetmap(context.Context, *controlv1.NetmapEnvelope) error {

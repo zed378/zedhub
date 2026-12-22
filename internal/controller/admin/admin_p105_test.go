@@ -131,7 +131,7 @@ func (*snapshotProbe) BuildSubscribeRequest(_ context.Context, ver controlproto.
 }
 
 func (p *snapshotProbe) HandleNetmap(_ context.Context, env *controlv1.NetmapEnvelope) error {
-	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(env, env.GetProtocolMinor()); err != nil {
 		return err
 	}
 	if env.NetworkId != p.networkID || env.GetSnapshot() == nil || env.Seq != 1 || env.BaseSeq != 0 {

@@ -24,7 +24,7 @@ func TestAB05_Netmap_ConcurrentSubscriptionFlood(t *testing.T) {
 		Certificates: []tls.Certificate{pki.serverCert}, Admission: adm, ChallengeHandler: newMockChallengeHandler(abCtrlNodeUUID),
 		NetmapStreamer: &mockNetmapStreamer{onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 			subscriptions.Add(1)
-			if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+			if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 				return err
 			}
 			<-ctx.Done()

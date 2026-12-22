@@ -92,7 +92,7 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 					// Small snapshots fit the HTTP/2 flow-control window, so keep sending until the
 					// 8-entry queue overflows; a fixed small count made this test flaky (AB-05).
 					for seq := uint64(1); seq <= 20000; seq++ {
-						if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, seq)); err != nil {
+						if err := sender.Send(makeSessionSnapshot(session, seq)); err != nil {
 							slowOverflowed.Store(true)
 							return err
 						}
@@ -100,7 +100,7 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 					<-sCtx.Done()
 					return nil
 				}
-				if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+				if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 					return err
 				}
 				<-sCtx.Done()

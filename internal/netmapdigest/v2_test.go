@@ -117,8 +117,8 @@ func TestV2NoRelayMapMatchesV1GoldenVectors(t *testing.T) {
 }
 
 func TestV2GoldenVectors_ADR167(t *testing.T) {
-	if !strings.HasSuffix(AuthorizationDigestDomainV2, "/v2") || !strings.HasSuffix(EnvelopeDigestDomainV2, "/v2") {
-		t.Fatal("v2 domains must end in /v2")
+	if !strings.HasSuffix(EnvelopeDigestDomainV2, "/v2") {
+		t.Fatal("v2 domain must end in /v2")
 	}
 
 	env := buildGoldenSnapshot()
@@ -130,38 +130,17 @@ func TestV2GoldenVectors_ADR167(t *testing.T) {
 	rmSorted := proto.Clone(rm).(*controlv1.RelayMap)
 	rmSorted.Relays[0].Addresses = []string{"198.51.100.10", "2001:db8::10"}
 
-	// AuthorizationDigest v2 vector.
+	// ADR-171: the relay map leaves the authorization preimage unchanged.
 	baseAuthPre, err := authorizationPreimage(buildGoldenSnapshot().GetSnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAuthPre := append([]byte(AuthorizationDigestDomainV2), baseAuthPre[len(AuthorizationDigestDomain):]...)
-	wantAuthPre = appendExpectedRelayMap(wantAuthPre, rmSorted)
-	wantAuthSum := sha256.Sum256(wantAuthPre)
-
 	gotAuthPre, err := authorizationPreimageForVersion(env.GetSnapshot(), 1)
 	if err != nil {
 		t.Fatalf("authorizationPreimageForVersion(1): %v", err)
 	}
-	if !bytes.Equal(gotAuthPre, wantAuthPre) {
-		t.Fatalf("auth v2 preimage mismatch: got len %d, want len %d", len(gotAuthPre), len(wantAuthPre))
-	}
-	gotAuth, err := AuthorizationDigestForVersion(env.GetSnapshot(), 1)
-	if err != nil {
-		t.Fatalf("AuthorizationDigestForVersion(1): %v", err)
-	}
-	if gotAuth != wantAuthSum {
-		t.Fatalf("auth v2 digest = %s, want %s", hex.EncodeToString(gotAuth[:]), hex.EncodeToString(wantAuthSum[:]))
-	}
-	if len(gotAuthPre) != 619 {
-		t.Fatalf("auth v2 preimage len = %d, want 619", len(gotAuthPre))
-	}
-	if string(gotAuthPre[:len(AuthorizationDigestDomainV2)]) != AuthorizationDigestDomainV2 {
-		t.Fatalf("auth v2 domain mismatch: %q", gotAuthPre[:len(AuthorizationDigestDomainV2)])
-	}
-	const wantAuthV2Hex = "d34cb2c2bb89aa7a6c4a82a532fa12f1928687598befdb02b3e88e40e0056dfb" // gitleaks:allow -- golden SHA-256, not a secret.
-	if got := hex.EncodeToString(gotAuth[:]); got != wantAuthV2Hex {
-		t.Fatalf("auth v2 digest = %s, want %s", got, wantAuthV2Hex)
+	if !bytes.Equal(gotAuthPre, baseAuthPre) {
+		t.Fatal("relay_map changed the authorization preimage")
 	}
 
 	// EnvelopeDigest v2 snapshot vector.
@@ -254,7 +233,7 @@ func TestV2GoldenVectors_ADR167(t *testing.T) {
 	}
 }
 
-func TestV2DeltaEquivalenceAndSensitivity(t *testing.T) {
+func TestV2RelayMapChangesOnlyTheEnvelopeDigest(t *testing.T) {
 	rm1 := buildGoldenRelayMap()
 	rm2 := &controlv1.RelayMap{
 		Revision: 4,
@@ -277,72 +256,40 @@ func TestV2DeltaEquivalenceAndSensitivity(t *testing.T) {
 		},
 	}
 
-	// Applying relay_map_update from a delta yields the exact same view digest as a snapshot with that map.
-	baseSnap := buildGoldenSnapshot().GetSnapshot()
-	delta := &controlv1.NetmapDelta{RelayMapUpdate: rm2}
-	materialized := proto.Clone(baseSnap).(*controlv1.NetmapSnapshot)
-	if delta.GetRelayMapUpdate() != nil {
-		materialized.RelayMap = proto.Clone(delta.GetRelayMapUpdate()).(*controlv1.RelayMap)
+	// Envelope digest of a 1.1 snapshot that carries rm.
+	envDigest := func(rm *controlv1.RelayMap) [32]byte {
+		t.Helper()
+		env := buildGoldenSnapshot()
+		env.ProtocolMinor = 1
+		env.GetSnapshot().RelayMap = rm
+		before := proto.Clone(env)
+		d, err := EnvelopeDigestForVersion(env, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(env, before) {
+			t.Fatal("EnvelopeDigestForVersion mutated the caller's message")
+		}
+		return d
 	}
-	snapDirect := proto.Clone(baseSnap).(*controlv1.NetmapSnapshot)
-	snapDirect.RelayMap = proto.Clone(rm2).(*controlv1.RelayMap)
+	wantAuth, err := AuthorizationDigest(buildGoldenSnapshot().GetSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	dMat, err := AuthorizationDigestForVersion(materialized, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dDir, err := AuthorizationDigestForVersion(snapDirect, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dMat != dDir {
-		t.Fatal("delta relay_map_update did not produce the same view digest as snapshot with that map")
-	}
-
-	// Address order invariance without mutating caller slice.
-	aSnap := buildGoldenSnapshot().GetSnapshot()
-	aSnap.RelayMap = proto.Clone(rm1).(*controlv1.RelayMap)
-	bSnap := buildGoldenSnapshot().GetSnapshot()
-	bSnap.RelayMap = proto.Clone(rm1).(*controlv1.RelayMap)
-	bSnap.RelayMap.Relays[0].Addresses = []string{"198.51.100.10", "2001:db8::10"}
-	before := proto.Clone(aSnap)
-	da, err := AuthorizationDigestForVersion(aSnap, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := AuthorizationDigestForVersion(bSnap, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if da != db {
+	// Address order has no meaning.
+	reordered := proto.Clone(rm1).(*controlv1.RelayMap)
+	reordered.Relays[0].Addresses = []string{"198.51.100.10", "2001:db8::10"}
+	if envDigest(rm1) != envDigest(reordered) {
 		t.Fatal("relay address order altered digest")
 	}
-	if !proto.Equal(aSnap, before) {
-		t.Fatal("AuthorizationDigestForVersion mutated caller slice")
-	}
-
-	// Nil map vs empty map (revision 1) produce distinct digests.
-	nilAuth, err := AuthorizationDigestForVersion(buildGoldenSnapshot().GetSnapshot(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	emptySnap := buildGoldenSnapshot().GetSnapshot()
-	emptySnap.RelayMap = &controlv1.RelayMap{Revision: 1}
-	emptyAuth, err := AuthorizationDigestForVersion(emptySnap, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if nilAuth == emptyAuth {
+	if envDigest(nil) == envDigest(&controlv1.RelayMap{Revision: 1}) {
 		t.Fatal("nil relay_map and empty relay_map collided")
 	}
 
-	// Every field mutation changes the digest.
-	baseSnap1 := buildGoldenSnapshot().GetSnapshot()
-	baseSnap1.RelayMap = proto.Clone(rm1).(*controlv1.RelayMap)
-	baseDigest, err := AuthorizationDigestForVersion(baseSnap1, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Every field mutation changes the envelope digest and never the
+	// authorization digest (ADR-171).
+	baseDigest := envDigest(rm1)
 	for _, tc := range []struct {
 		name   string
 		mutate func(*controlv1.RelayMap)
@@ -356,32 +303,26 @@ func TestV2DeltaEquivalenceAndSensitivity(t *testing.T) {
 		{"addresses", func(m *controlv1.RelayMap) { m.Relays[0].Addresses = []string{"198.51.100.11", "2001:db8::10"} }},
 		{"add_relay", func(m *controlv1.RelayMap) { m.Relays = rm2.Relays }},
 	} {
+		m := proto.Clone(rm1).(*controlv1.RelayMap)
+		tc.mutate(m)
+		if envDigest(m) == baseDigest {
+			t.Fatalf("%s mutation did not alter the envelope digest", tc.name)
+		}
 		s := buildGoldenSnapshot().GetSnapshot()
-		s.RelayMap = proto.Clone(rm1).(*controlv1.RelayMap)
-		tc.mutate(s.RelayMap)
+		s.RelayMap = m
 		got, err := AuthorizationDigestForVersion(s, 1)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got == baseDigest {
-			t.Fatalf("%s mutation did not alter v2 AuthorizationDigest", tc.name)
+		if got != wantAuth {
+			t.Fatalf("%s mutation altered the authorization digest", tc.name)
 		}
 	}
 
 	// Injectivity across adjacent length-prefixed host/tls_server_name fields.
-	injA := buildGoldenSnapshot().GetSnapshot()
-	injA.RelayMap = &controlv1.RelayMap{Revision: 1, Relays: []*controlv1.RelayEntry{{RelayId: vecRelay1ID, Hostname: "a.test", TlsServerName: "bc.test", TcpPort: 443}}}
-	injB := buildGoldenSnapshot().GetSnapshot()
-	injB.RelayMap = &controlv1.RelayMap{Revision: 1, Relays: []*controlv1.RelayEntry{{RelayId: vecRelay1ID, Hostname: "ab.test", TlsServerName: "c.test", TcpPort: 443}}}
-	dA, err := AuthorizationDigestForVersion(injA, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dB, err := AuthorizationDigestForVersion(injB, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dA == dB {
+	injA := &controlv1.RelayMap{Revision: 1, Relays: []*controlv1.RelayEntry{{RelayId: vecRelay1ID, Hostname: "a.test", TlsServerName: "bc.test", TcpPort: 443}}}
+	injB := &controlv1.RelayMap{Revision: 1, Relays: []*controlv1.RelayEntry{{RelayId: vecRelay1ID, Hostname: "ab.test", TlsServerName: "c.test", TcpPort: 443}}}
+	if envDigest(injA) == envDigest(injB) {
 		t.Fatal("adjacent variable fields collided")
 	}
 }

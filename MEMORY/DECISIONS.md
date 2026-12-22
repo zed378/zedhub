@@ -3076,13 +3076,13 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 | Field | Value |
 |---|---|
 | Date | 2026-12-22 |
-| Status | Proposed |
+| Status | Accepted |
 | Task | P2-04 (PG-51) |
-| Decision maker | Product owner (decision pending) |
+| Decision maker | Product owner |
 
 **Context**: The agent stores the authorization digest of its last netmap. It refuses a netmap that has the same `policy_revision` and a different digest (ADR-051, ADR-088). Section 9.3 of the P2-04 specification puts the relay map of a 1.1 stream into this digest. The same policy then has one digest on a 1.0 stream and another on a 1.1 stream. An agent that moves between the two versions while a relay is configured refuses every netmap until the policy changes, and it stays without a tunnel. An agent upgrade, an agent downgrade and a controller downgrade all cause this.
 
-**Decision (proposed)**: The authorization digest never covers the relay map, as it never covers endpoints (ADR-088). It is the same on both versions. The envelope digest still covers the whole message. The agent checks the relay map separately in memory: within one history epoch, a lower relay-map revision, or the same revision with other content, is refused like a policy conflict.
+**Decision**: The authorization digest never covers the relay map, as it never covers endpoints (ADR-088). It is the same on both versions. The envelope digest still covers the whole message. The agent checks the relay map separately in memory: within one history epoch, a lower relay-map revision, or the same revision with other content, is refused like a policy conflict.
 
 **Alternatives considered**: Storing the protocol version in the protected record and skipping the comparison after a version change (a new record format, and no conflict check exactly at the change). Raising the policy revision by hand after each upgrade (every upgraded node loses its tunnel until then).
 

@@ -505,11 +505,8 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	if rev < sub.policyRevision {
 		return status.Error(codes.Internal, "policy revision regression")
 	}
-	if prevRM := sub.lastView.GetRelayMap(); prevRM != nil {
-		nextRM := nextSnap.GetRelayMap()
-		if nextRM == nil || nextRM.GetRevision() < prevRM.GetRevision() {
-			return status.Error(codes.Internal, "relay map revision regression")
-		}
+	if err := checkRelayMapSuccessor(sub.lastView.GetRelayMap(), nextSnap.GetRelayMap()); err != nil {
+		return err
 	}
 	// ADR-051/067: a read-ahead snapshot must not skip queued revocations
 	// of this stream, even if membership has since become active again.
@@ -704,6 +701,22 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		InboundGrants: grants,
 		RelayMap:      relayMap,
 	}, nil
+}
+
+// checkRelayMapSuccessor refuses to send a relay map that is older than the last
+// one on the stream, or that differs under the same revision. The authorization
+// digest does not cover the relay map, so this check stands alone (ADR-171).
+func checkRelayMapSuccessor(prev, next *controlv1.RelayMap) error {
+	if prev == nil {
+		return nil
+	}
+	if next == nil || next.GetRevision() < prev.GetRevision() {
+		return status.Error(codes.Internal, "relay map revision regression")
+	}
+	if next.GetRevision() == prev.GetRevision() && !proto.Equal(prev, next) {
+		return status.Error(codes.Aborted, "relay map changed without revision increment")
+	}
+	return nil
 }
 
 // compileRelayMap builds a validated protocol 1.1 RelayMap containing only public

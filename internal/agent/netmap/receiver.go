@@ -47,6 +47,7 @@ var (
 type CandidateView struct {
 	SourceEnvelope    *controlv1.NetmapEnvelope
 	EffectiveView     *controlv1.NetmapSnapshot
+	ProtocolMinor     uint32
 	EnvelopeDigest    [32]byte
 	AuthDigest        [32]byte
 	HistoryEpoch      uint64
@@ -114,6 +115,10 @@ type Receiver struct {
 	nodeIDMu sync.RWMutex
 	nodeID   string
 
+	versionMu      sync.Mutex
+	hasStreamMinor bool
+	streamMinor    uint32
+
 	applyMu             contextMutex
 	hasInstalled        bool
 	installedEpoch      uint64
@@ -131,6 +136,10 @@ type Receiver struct {
 	peersAvailable      bool
 	peerDeadline        time.Time
 	expiredView         *viewReplayFence
+	// ADR-171: the last relay map accepted in relayMapEpoch. It outlives lease
+	// expiry and 1.0 snapshots, which carry no map, but not Detach.
+	lastRelayMap  *controlv1.RelayMap
+	relayMapEpoch uint64
 
 	statusMu sync.RWMutex
 	status   StatusSnapshot
@@ -147,7 +156,43 @@ func (r *Receiver) replayFenceLocked() *viewReplayFence {
 	if !r.hasInstalled {
 		return r.expiredView
 	}
-	return &viewReplayFence{r.installedEpoch, r.installedSeq, r.installedRevision, r.installedEnvDigest, r.installedAuthDigest}
+	return &viewReplayFence{
+		r.installedEpoch,
+		r.installedSeq,
+		r.installedRevision,
+		r.installedEnvDigest,
+		r.installedAuthDigest,
+	}
+}
+
+// relayMapConflictsLocked reports whether next is older than the last relay map
+// accepted in the same history epoch, or has its revision with other content.
+// The authorization digest does not cover the relay map (ADR-171).
+func (r *Receiver) relayMapConflictsLocked(epoch uint64, next *controlv1.RelayMap) bool {
+	prev := r.lastRelayMap
+	if next == nil || prev == nil || epoch != r.relayMapEpoch {
+		return false
+	}
+	if next.GetRevision() != prev.GetRevision() {
+		return next.GetRevision() < prev.GetRevision()
+	}
+	return !proto.Equal(canonicalRelayMap(next), prev)
+}
+
+func (r *Receiver) rememberRelayMapLocked(epoch uint64, m *controlv1.RelayMap) {
+	if m != nil {
+		r.lastRelayMap, r.relayMapEpoch = canonicalRelayMap(m), epoch
+	}
+}
+
+// canonicalRelayMap copies m with sorted addresses, whose order has no meaning.
+// Relay entries are already in relay_id order (controlproto.ValidateRelayMap).
+func canonicalRelayMap(m *controlv1.RelayMap) *controlv1.RelayMap {
+	out := proto.Clone(m).(*controlv1.RelayMap)
+	for _, e := range out.GetRelays() {
+		slices.Sort(e.Addresses)
+	}
+	return out
 }
 
 func (r *Receiver) clearInstalledLocked() {
@@ -276,6 +321,23 @@ func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
 	return peers
 }
 
+// RelayMap returns a defensive copy of the current protocol 1.1 relay map from
+// the installed, still-valid view, or nil if none is installed, the view was
+// invalidated, or the lease has expired (P2-04 §§9.3, 11, AB-12).
+// Note: relaying, tokens, and the relay feed are part of an unreleased phase.
+func (r *Receiver) RelayMap() *controlv1.RelayMap {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	if !r.hasInstalled || !r.peersAvailable || r.leaseExpired || !r.monoNow().Before(r.monoDeadline) {
+		return nil
+	}
+	rm := r.installedView.GetRelayMap()
+	if rm == nil {
+		return nil
+	}
+	return proto.Clone(rm).(*controlv1.RelayMap)
+}
+
 // Detach discards volatile authorization after runtime down or device isolation
 // (ADR-057, AB-12). Call after stopping the control writer and before teardown;
 // it does not perform host operations. A new full snapshot is required to install
@@ -297,7 +359,12 @@ func (r *Receiver) DetachContext(ctx context.Context) error {
 	defer r.applyMu.Unlock()
 	r.clearInstalledLocked()
 	r.expiredView = nil
+	r.lastRelayMap, r.relayMapEpoch = nil, 0
 	r.leaseExpired = false
+	r.versionMu.Lock()
+	r.hasStreamMinor = false
+	r.streamMinor = 0
+	r.versionMu.Unlock()
 	r.updateStatusLocked()
 	return nil
 }
@@ -321,9 +388,15 @@ func (r *Receiver) updatePeerDeadlineLocked(monoNow time.Time, wallNow int64, sn
 // BuildSubscribeRequest returns the in-stream SubscribeNetmapRequest carrying
 // diagnostic-only last-observed epoch/seq (ADR-030, ADR-067).
 func (r *Receiver) BuildSubscribeRequest(_ context.Context, selectedVer controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
-	if selectedVer.Major != controlproto.SupportedProtocolMajor || selectedVer.Minor != controlproto.SupportedProtocolMinor {
+	if selectedVer.Major != controlproto.SupportedProtocolMajor ||
+		selectedVer.Minor < controlproto.MinSupportedProtocolMinor ||
+		selectedVer.Minor > controlproto.MaxSupportedProtocolMinor {
 		return nil, controlproto.ErrUnsupportedVersion
 	}
+	r.versionMu.Lock()
+	r.hasStreamMinor = true
+	r.streamMinor = selectedVer.Minor
+	r.versionMu.Unlock()
 	st := r.Status()
 	return &controlv1.SubscribeNetmapRequest{
 		ProtocolMajor:    selectedVer.Major,
@@ -331,6 +404,21 @@ func (r *Receiver) BuildSubscribeRequest(_ context.Context, selectedVer controlp
 		LastHistoryEpoch: st.HistoryEpoch,
 		LastSeq:          st.Seq,
 	}, nil
+}
+
+func (r *Receiver) resolveEnvelopeMinor(env *controlv1.NetmapEnvelope) (uint32, error) {
+	envMinor := env.GetProtocolMinor()
+	if envMinor < controlproto.MinSupportedProtocolMinor || envMinor > controlproto.MaxSupportedProtocolMinor {
+		return 0, fmt.Errorf("%w: unsupported envelope minor version", controlproto.ErrUnsupportedVersion)
+	}
+	r.versionMu.Lock()
+	hasStream := r.hasStreamMinor
+	streamMinor := r.streamMinor
+	r.versionMu.Unlock()
+	if hasStream && envMinor != streamMinor {
+		return 0, fmt.Errorf("%w: envelope minor does not match negotiated stream", controlproto.ErrUnsupportedVersion)
+	}
+	return envMinor, nil
 }
 
 // HandleNetmap validates one NetmapEnvelope, verifies sequence/epoch/digest/revision/lease
@@ -351,7 +439,11 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 	if err != nil {
 		return err
 	}
-	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+	minor, err := r.resolveEnvelopeMinor(env)
+	if err != nil {
+		return err
+	}
+	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(env, minor); err != nil {
 		return err
 	}
 	if env.GetHistoryEpoch() == 0 {
@@ -363,7 +455,7 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 		return ErrIdentityMismatch
 	}
 
-	envDigest, err := netmapdigest.EnvelopeDigest(env)
+	envDigest, err := netmapdigest.EnvelopeDigestForVersion(env, minor)
 	if err != nil {
 		return err
 	}
@@ -385,9 +477,9 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 
 	switch p := env.GetPayload().(type) {
 	case *controlv1.NetmapEnvelope_Snapshot:
-		return r.handleSnapshotLocked(ctx, env, p.Snapshot, envDigest, expectedNodeID)
+		return r.handleSnapshotLocked(ctx, env, p.Snapshot, envDigest, expectedNodeID, minor)
 	case *controlv1.NetmapEnvelope_Delta:
-		return r.handleDeltaLocked(ctx, env, p.Delta, envDigest, expectedNodeID)
+		return r.handleDeltaLocked(ctx, env, p.Delta, envDigest, expectedNodeID, minor)
 	default:
 		return controlproto.ErrMalformedMessage
 	}
@@ -399,6 +491,7 @@ func (r *Receiver) handleSnapshotLocked(
 	snap *controlv1.NetmapSnapshot,
 	envDigest [32]byte,
 	expectedNodeID string,
+	minor uint32,
 ) error {
 	// A fresh snapshot may reset sequencing only when the controller starts a
 	// new history epoch; within one epoch, accepting an older sequence rolls the
@@ -418,11 +511,18 @@ func (r *Receiver) handleSnapshotLocked(
 	if fence != nil && env.GetHistoryEpoch() < fence.epoch {
 		return fmt.Errorf("%w: snapshot history_epoch regressed", ErrSequenceDivergence)
 	}
+	if r.relayMapConflictsLocked(env.GetHistoryEpoch(), snap.GetRelayMap()) {
+		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
+		return ErrPolicyRevisionConflict
+	}
 
-	authDigest, err := netmapdigest.AuthorizationDigest(snap)
+	authDigest, err := netmapdigest.AuthorizationDigestForVersion(snap, minor)
 	if err != nil {
 		return err
 	}
+	// Fail closed on equal policy_revision with a different digest. The digest
+	// leaves out the relay map, so this also holds across a 1.0 <-> 1.1 change
+	// (ADR-171).
 	if fence != nil && env.GetPolicyRevision() == fence.revision && authDigest != fence.authDigest {
 		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
 		return ErrPolicyRevisionConflict
@@ -453,6 +553,7 @@ func (r *Receiver) handleSnapshotLocked(
 	cand := CandidateView{
 		SourceEnvelope:    srcClone,
 		EffectiveView:     effective,
+		ProtocolMinor:     minor,
 		EnvelopeDigest:    envDigest,
 		AuthDigest:        authDigest,
 		HistoryEpoch:      env.GetHistoryEpoch(),
@@ -476,6 +577,7 @@ func (r *Receiver) handleSnapshotLocked(
 	r.installedEnvDigest = envDigest
 	r.installedAuthDigest = authDigest
 	r.installedView = effective
+	r.rememberRelayMapLocked(env.GetHistoryEpoch(), effective.GetRelayMap())
 	r.sourceSnapshot = srcClone
 	r.leaseIssuedUnixS = env.GetLeaseIssuedUnixS()
 	r.leaseExpiresUnixS = env.GetLeaseExpiresUnixS()
@@ -494,6 +596,7 @@ func (r *Receiver) handleDeltaLocked(
 	delta *controlv1.NetmapDelta,
 	envDigest [32]byte,
 	expectedNodeID string,
+	minor uint32,
 ) error {
 	if !r.hasInstalled {
 		return fmt.Errorf("%w: delta before initial snapshot", ErrSequenceDivergence)
@@ -520,11 +623,16 @@ func (r *Receiver) handleDeltaLocked(
 		return ErrLeaseExpired
 	}
 
-	candidate, err := materializeDelta(r.installedView, delta, r.networkID, expectedNodeID, r.selfNodePubKey)
+	if r.relayMapConflictsLocked(env.GetHistoryEpoch(), delta.GetRelayMapUpdate()) {
+		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
+		return ErrPolicyRevisionConflict
+	}
+
+	candidate, err := materializeDeltaForVersion(r.installedView, delta, r.networkID, expectedNodeID, r.selfNodePubKey, minor)
 	if err != nil {
 		return err
 	}
-	authDigest, err := netmapdigest.AuthorizationDigest(candidate)
+	authDigest, err := netmapdigest.AuthorizationDigestForVersion(candidate, minor)
 	if err != nil {
 		return err
 	}
@@ -554,6 +662,7 @@ func (r *Receiver) handleDeltaLocked(
 	cand := CandidateView{
 		SourceEnvelope:    proto.Clone(r.sourceSnapshot).(*controlv1.NetmapEnvelope),
 		EffectiveView:     candidate,
+		ProtocolMinor:     minor,
 		EnvelopeDigest:    envDigest,
 		AuthDigest:        authDigest,
 		HistoryEpoch:      env.GetHistoryEpoch(),
@@ -575,6 +684,7 @@ func (r *Receiver) handleDeltaLocked(
 	r.installedEnvDigest = envDigest
 	r.installedAuthDigest = authDigest
 	r.installedView = candidate
+	r.rememberRelayMapLocked(env.GetHistoryEpoch(), candidate.GetRelayMap())
 	r.monoDeadline = candidateDeadline
 	r.updatePeerDeadlineLocked(monoNow, wallNow, false)
 	r.updateStatusLocked()
@@ -700,6 +810,17 @@ func materializeDelta(
 	recipientID string,
 	selfPub [controlproto.WireGuardPublicKeySize]byte,
 ) (*controlv1.NetmapSnapshot, error) {
+	return materializeDeltaForVersion(base, delta, networkID, recipientID, selfPub, controlproto.SupportedProtocolMinor)
+}
+
+func materializeDeltaForVersion(
+	base *controlv1.NetmapSnapshot,
+	delta *controlv1.NetmapDelta,
+	networkID string,
+	recipientID string,
+	selfPub [controlproto.WireGuardPublicKeySize]byte,
+	minor uint32,
+) (*controlv1.NetmapSnapshot, error) {
 	next := proto.Clone(base).(*controlv1.NetmapSnapshot)
 	if su := delta.GetSelfUpdate(); su != nil {
 		if !bytes.Equal(su.GetNodePublicKey(), selfPub[:]) {
@@ -736,8 +857,12 @@ func materializeDelta(
 		next.InboundGrants = grants
 	}
 
+	if rmu := delta.GetRelayMapUpdate(); rmu != nil {
+		next.RelayMap = proto.Clone(rmu).(*controlv1.RelayMap)
+	}
+
 	canonicalizeSnapshot(next)
-	if err := controlproto.ValidateStrictP1Snapshot(next, networkID, recipientID); err != nil {
+	if err := controlproto.ValidateStrictP1SnapshotForVersion(next, networkID, recipientID, minor); err != nil {
 		return nil, err
 	}
 	return next, nil

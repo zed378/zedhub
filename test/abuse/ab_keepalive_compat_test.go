@@ -18,13 +18,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// ADR-139 keeps negotiation at 1.0. The legacy server below deliberately ignores
+// ADR-139 adds keepalives without a version change. The legacy server below deliberately ignores
 // the additive subscription flag; it is a semantic stand-in, not an old binary.
 func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
-		name := "new_agent_new_controller"
+		name, minor := "new_agent_new_controller", uint32(1)
 		if legacy {
-			name = "new_agent_old_controller_semantics"
+			name, minor = "new_agent_old_controller_semantics", 0
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -70,7 +70,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("subscription deadline")
 			}
-			compatReceiveEnvelope(t, ctx, handler.ch, 1)
+			compatReceiveEnvelope(t, ctx, handler.ch, 1, minor)
 			if legacy {
 				timer := time.NewTimer(controlproto.KeepaliveInterval)
 				defer timer.Stop()
@@ -90,7 +90,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 				t.Fatalf("idle keepalive frames = %d, legacy=%v", got, legacy)
 			}
 			close(flow.release)
-			compatReceiveEnvelope(t, ctx, handler.ch, 2)
+			compatReceiveEnvelope(t, ctx, handler.ch, 2, minor)
 		})
 	}
 	for _, accepts := range []bool{false, true} {
@@ -123,7 +123,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			compatCheckEnvelope(t, first.GetNetmap(), 1)
+			compatCheckEnvelope(t, first.GetNetmap(), 1, 0)
 			if accepts {
 				idle, err := stream.Recv()
 				if err != nil || idle.GetKeepalive() == nil {
@@ -147,7 +147,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 			if second.GetKeepalive() != nil {
 				t.Fatal("old-style agent received keepalive")
 			}
-			compatCheckEnvelope(t, second.GetNetmap(), 2)
+			compatCheckEnvelope(t, second.GetNetmap(), 2, 0)
 		})
 	}
 	t.Run("hostile_unknown_fields", func(t *testing.T) {
@@ -187,7 +187,7 @@ func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		compatCheckEnvelope(t, msg.GetNetmap(), 1)
+		compatCheckEnvelope(t, msg.GetNetmap(), 1, 0)
 	})
 }
 
@@ -233,7 +233,10 @@ func (f *compatKeepaliveFlow) StreamNetmap(ctx context.Context, session *transpo
 	if err := f.notifySubscription(ctx, req.GetAcceptsKeepalive()); err != nil {
 		return err
 	}
-	return f.send(ctx, session.NetworkID, session.NodeID, sender.Send)
+	return f.send(ctx, session.NetworkID, session.NodeID, func(env *controlv1.NetmapEnvelope) error {
+		env.ProtocolMinor = session.SelectedVersion.Minor
+		return sender.Send(env)
+	})
 }
 
 // AB-26: a full receipt channel must not keep a cancelled test stream alive.
@@ -269,19 +272,19 @@ func (f *compatKeepaliveFlow) send(ctx context.Context, network, node string, se
 	return ctx.Err()
 }
 
-func compatReceiveEnvelope(t *testing.T, ctx context.Context, ch <-chan *controlv1.NetmapEnvelope, seq uint64) {
+func compatReceiveEnvelope(t *testing.T, ctx context.Context, ch <-chan *controlv1.NetmapEnvelope, seq uint64, minor uint32) {
 	t.Helper()
 	select {
 	case env := <-ch:
-		compatCheckEnvelope(t, env, seq)
+		compatCheckEnvelope(t, env, seq, minor)
 	case <-ctx.Done():
 		t.Fatal("netmap receive deadline")
 	}
 }
 
-func compatCheckEnvelope(t *testing.T, env *controlv1.NetmapEnvelope, seq uint64) {
+func compatCheckEnvelope(t *testing.T, env *controlv1.NetmapEnvelope, seq uint64, minor uint32) {
 	t.Helper()
-	if env == nil || env.GetSeq() != seq || env.GetHistoryEpoch() != 1 || env.GetProtocolMajor() != 1 || env.GetProtocolMinor() != 0 {
+	if env == nil || env.GetSeq() != seq || env.GetHistoryEpoch() != 1 || env.GetProtocolMajor() != 1 || env.GetProtocolMinor() != minor {
 		t.Fatal("netmap sequence, epoch or version changed")
 	}
 	if seq == 1 && (env.GetSnapshot() == nil || env.GetBaseSeq() != 0) {

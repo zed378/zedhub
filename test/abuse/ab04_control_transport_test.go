@@ -187,7 +187,7 @@ func TestAB04_ControlTransport_OversizedMessageRejected(t *testing.T) {
 			streamer := &ab04CountingNetmapStreamer{
 				inner: &mockNetmapStreamer{
 					onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
-						if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+						if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 							return err
 						}
 						// Wait until the client observes snapshot seq=1 so the

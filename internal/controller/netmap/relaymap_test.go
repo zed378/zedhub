@@ -281,8 +281,8 @@ func TestNetmap_RelayMapPresentOn11AbsentOn10AndDeltaFanout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d11 == d10a {
-		t.Fatal("1.1 digest with relay map must differ from 1.0 digest")
+	if d11 != d10a {
+		t.Fatal("the relay map changed the 1.1 authorization digest (ADR-171)")
 	}
 }
 
@@ -414,5 +414,27 @@ func TestStreamNetmap_RejectsSubscriptionMinorMismatchAndUnsupported(t *testing.
 				t.Fatalf("StreamNetmap(%s) err = %v, want %v", tc.name, err, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestCheckRelayMapSuccessor(t *testing.T) {
+	relayMap := func(rev uint64, host string) *controlv1.RelayMap {
+		return &controlv1.RelayMap{Revision: rev, Relays: []*controlv1.RelayEntry{{Hostname: host}}}
+	}
+	for _, tc := range []struct {
+		name       string
+		prev, next *controlv1.RelayMap
+		want       codes.Code
+	}{
+		{"first", nil, relayMap(1, "a.test"), codes.OK},
+		{"unchanged", relayMap(2, "a.test"), relayMap(2, "a.test"), codes.OK},
+		{"newer", relayMap(2, "a.test"), relayMap(3, "b.test"), codes.OK},
+		{"older", relayMap(2, "a.test"), relayMap(1, "a.test"), codes.Internal},
+		{"removed", relayMap(2, "a.test"), nil, codes.Internal},
+		{"changed_without_revision", relayMap(2, "a.test"), relayMap(2, "b.test"), codes.Aborted},
+	} {
+		if got := status.Code(checkRelayMapSuccessor(tc.prev, tc.next)); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

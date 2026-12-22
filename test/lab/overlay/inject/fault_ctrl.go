@@ -94,7 +94,8 @@ func (s *faultNetmapStreamer) StreamNetmap(
 	if err != nil {
 		return status.Error(codes.Internal, err.Error())
 	}
-	if err := controlproto.ValidateStrictP1NetmapEnvelope(snapEnv); err != nil {
+	snapEnv.ProtocolMinor = session.SelectedVersion.Minor
+	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(snapEnv, snapEnv.ProtocolMinor); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err := sender.Send(snapEnv); err != nil {
@@ -118,7 +119,8 @@ func (s *faultNetmapStreamer) StreamNetmap(
 	if err != nil {
 		return status.Error(codes.Internal, err.Error())
 	}
-	if err := controlproto.ValidateStrictP1NetmapEnvelope(deltaEnv); err != nil {
+	deltaEnv.ProtocolMinor = session.SelectedVersion.Minor
+	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(deltaEnv, deltaEnv.ProtocolMinor); err != nil {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	if err := sender.Send(deltaEnv); err != nil {

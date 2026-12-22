@@ -172,9 +172,11 @@ type Client struct {
 	endpoint *ControllerEndpoint
 	tlsCfg   *tls.Config
 
-	mu      sync.Mutex
-	running bool
-	status  ClientStatus
+	mu           sync.Mutex
+	running      bool
+	status       ClientStatus
+	tokenSession *relayTokenSession
+	now          func() time.Time
 }
 
 // NewClient constructs a fail-closed TLS 1.3 control client.
@@ -205,8 +207,8 @@ func newClient(cfg ClientConfig, requireNetmap bool) (*Client, error) {
 		cfg.OfferHello = &controlv1.VersionHelloRequest{
 			MinimumMajor: controlproto.SupportedProtocolMajor,
 			MaximumMajor: controlproto.SupportedProtocolMajor,
-			MinimumMinor: controlproto.SupportedProtocolMinor,
-			MaximumMinor: controlproto.SupportedProtocolMinor,
+			MinimumMinor: controlproto.MinSupportedProtocolMinor,
+			MaximumMinor: controlproto.MaxSupportedProtocolMinor,
 		}
 	} else {
 		// Clone caller-provided OfferHello so later external mutations cannot alter
@@ -444,6 +446,10 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	}
 	// ADR-139: opt in only after the authentication proof has succeeded.
 	subReq.AcceptsKeepalive = true
+	if err := controlproto.ValidateSubscribeNetmapRequestForVersion(subReq, selectedVer.Minor); err != nil {
+		cancelStream(ErrCauseReconnect)
+		return false, sanitizeTransportError("validate netmap subscription", err)
+	}
 	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: subReq},
 	}, "send netmap request"); err != nil {
@@ -452,6 +458,15 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	}
 
 	c.setStatus(ClientStatus{State: StateConnected})
+
+	var tokenSession *relayTokenSession
+	defer func() {
+		if tokenSession != nil {
+			c.clearTokenSession(tokenSession)
+			cancelStream(streamCause)
+			tokenSession.closeAndWait(ErrRelayTokenStreamClosed)
+		}
+	}()
 
 	healthy := false
 	keepalives := keepaliveState{}
@@ -464,11 +479,22 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 			}
 			return healthy, sanitizeTransportError("receive netmap", err)
 		}
-		if err := controlproto.ValidateControllerMessage(msg); err != nil {
+		if err := controlproto.ValidateControllerMessageForVersion(msg, selectedVer.Minor); err != nil {
+			zeroRelayTokenResponse(msg.GetRelayTokenResponse())
 			return healthy, sanitizeTransportError("invalid controller message", err)
 		}
 		if ka := msg.GetKeepalive(); ka != nil {
 			if err := keepalives.accept(subscriptionReady, time.Now()); err != nil {
+				return healthy, err
+			}
+			continue
+		}
+		if resp := msg.GetRelayTokenResponse(); resp != nil {
+			if selectedVer.Minor < 1 || !subscriptionReady || tokenSession == nil {
+				zeroRelayTokenResponse(resp)
+				return healthy, errUnexpectedRelayTokenResponse
+			}
+			if err := tokenSession.handleResponse(resp); err != nil {
 				return healthy, err
 			}
 			continue
@@ -489,6 +515,10 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		if err := c.cfg.NetmapHandler.HandleNetmap(streamCtx, env); err != nil {
 			streamCause = ErrCauseApplyFailed
 			return healthy, sanitizeTransportError("handle netmap", err)
+		}
+		if !subscriptionReady && selectedVer.Minor >= 1 {
+			tokenSession = newRelayTokenSession(stream, cancelStream)
+			c.setTokenSession(tokenSession)
 		}
 		healthy = true
 		subscriptionReady = true
@@ -537,16 +567,20 @@ func (c *Client) runHandshakeSteps(
 	if err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("receive hello", err)
 	}
-	if err := controlproto.ValidateControllerMessage(helloMsg); err != nil {
-		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate hello", err)
+	if helloMsg == nil {
+		return controlproto.ProtocolVersion{}, errors.New("unexpected nil hello message")
 	}
 	// Distinguish out-of-order non-hello frames from server version refusal (AB-10).
 	if helloMsg.GetHello() == nil {
+		zeroRelayTokenResponse(helloMsg.GetRelayTokenResponse())
 		return controlproto.ProtocolVersion{}, errors.New("unexpected non-hello message during version negotiation")
 	}
-	selectedVer, err := controlproto.ValidateVersionHelloResponse(c.cfg.OfferHello, helloMsg.GetHello())
+	selectedVer, err := controlproto.ValidateVersionHelloResponseForVersion(c.cfg.OfferHello, helloMsg.GetHello(), controlproto.MaxSupportedProtocolMinor)
 	if err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("negotiate version", err)
+	}
+	if err := controlproto.ValidateControllerMessageForVersion(helloMsg, selectedVer.Minor); err != nil {
+		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate hello", err)
 	}
 
 	chalReq, err := c.cfg.Authenticator.PrepareChallenge(ctx, selectedVer)
@@ -566,7 +600,8 @@ func (c *Client) runHandshakeSteps(
 	if err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("receive challenge", err)
 	}
-	if err := controlproto.ValidateControllerMessage(chalMsg); err != nil {
+	if err := controlproto.ValidateControllerMessageForVersion(chalMsg, selectedVer.Minor); err != nil {
+		zeroRelayTokenResponse(chalMsg.GetRelayTokenResponse())
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate challenge", err)
 	}
 	ch := chalMsg.GetChallenge()
@@ -578,7 +613,7 @@ func (c *Client) runHandshakeSteps(
 	if err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("sign challenge", err)
 	}
-	if err := controlproto.ValidateAgentMessage(proofMsg); err != nil {
+	if err := controlproto.ValidateAgentMessageForVersion(proofMsg, selectedVer.Minor); err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate proof", err)
 	}
 	if err := sendOrRecvErr(stream, proofMsg, "send proof"); err != nil {
@@ -589,7 +624,8 @@ func (c *Client) runHandshakeSteps(
 	if err != nil {
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("receive auth result", err)
 	}
-	if err := controlproto.ValidateControllerMessage(authResp); err != nil {
+	if err := controlproto.ValidateControllerMessageForVersion(authResp, selectedVer.Minor); err != nil {
+		zeroRelayTokenResponse(authResp.GetRelayTokenResponse())
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate auth result", err)
 	}
 	if authResp.GetProofResult() == nil && authResp.GetEnrollResult() == nil {

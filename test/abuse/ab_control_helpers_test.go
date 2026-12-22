@@ -227,12 +227,19 @@ func (m *mockNetmapStreamer) StreamNetmap(ctx context.Context, session *transpor
 	if m.onSubscribe != nil {
 		return m.onSubscribe(ctx, session, sender)
 	}
-	env := makeValidSnapshot(session.NetworkID, session.NodeID, 1)
+	env := makeSessionSnapshot(session, 1)
 	if err := sender.Send(env); err != nil {
 		return err
 	}
 	<-ctx.Done()
 	return nil
+}
+
+// makeSessionSnapshot returns a valid snapshot in the version the session selected.
+func makeSessionSnapshot(session *transport.AuthenticatedSession, seq uint64) *controlv1.NetmapEnvelope {
+	env := makeValidSnapshot(session.NetworkID, session.NodeID, seq)
+	env.ProtocolMinor = session.SelectedVersion.Minor
+	return env
 }
 
 func makeValidSnapshot(netID, nodeID string, seq uint64) *controlv1.NetmapEnvelope {
@@ -310,8 +317,8 @@ type mockAgentNetmap struct {
 	ch chan *controlv1.NetmapEnvelope
 }
 
-func (n *mockAgentNetmap) BuildSubscribeRequest(context.Context, controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
-	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0}, nil
+func (n *mockAgentNetmap) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor}, nil
 }
 
 func (n *mockAgentNetmap) HandleNetmap(_ context.Context, env *controlv1.NetmapEnvelope) error {

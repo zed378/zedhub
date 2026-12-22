@@ -308,7 +308,7 @@ func buildSignedChallengeProof(
 	selectedVer controlproto.ProtocolVersion,
 	ch *controlv1.MachineChallenge,
 ) (*controlv1.ProveMachineChallengeRequest, error) {
-	if err := controlproto.ValidateMachineChallenge(ch); err != nil {
+	if err := controlproto.ValidateMachineChallengeForVersion(ch, selectedVer.Minor); err != nil {
 		return nil, err
 	}
 	// ADR-054: byte-for-byte controller_id comparison against configured identity.
@@ -327,7 +327,7 @@ func buildSignedChallengeProof(
 	copy(attemptID[:], ch.GetAttemptId())
 	copy(bootEpoch[:], ch.GetControllerBootEpoch())
 
-	transcript, err := controlproto.BuildChallengeTranscript(controlproto.ChallengeTranscriptParams{
+	transcript, err := controlproto.BuildChallengeTranscriptForVersion(controlproto.ChallengeTranscriptParams{
 		Nonce:         nonce,
 		AttemptID:     attemptID,
 		MachinePubKey: pub.Machine,
@@ -338,7 +338,7 @@ func buildSignedChallengeProof(
 		Operation:     op,
 		SelectedMajor: selectedVer.Major,
 		SelectedMinor: selectedVer.Minor,
-	})
+	}, selectedVer.Minor)
 	if err != nil {
 		return nil, err
 	}

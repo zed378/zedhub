@@ -318,7 +318,7 @@ func TestAB26_ControlKeepalive_EmptyPayloadAndWrapperBounds_Wire(t *testing.T) {
 			NetmapStreamer: &mockNetmapStreamer{
 				onSubscribe: func(_ context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 					streamerCalls.Add(1)
-					return sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1))
+					return sender.Send(makeSessionSnapshot(session, 1))
 				},
 			},
 		})
@@ -589,7 +589,7 @@ func TestAB26_ControlKeepalive_OptInIdleQueueAndDeadline(t *testing.T) {
 				onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 					if session.NodeID == abCtrlNodeUUID {
 						for seq := uint64(1); seq <= 20000; seq++ {
-							if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, seq)); err != nil {
+							if err := sender.Send(makeSessionSnapshot(session, seq)); err != nil {
 								overflowed.Store(true)
 								return err
 							}
@@ -597,7 +597,7 @@ func TestAB26_ControlKeepalive_OptInIdleQueueAndDeadline(t *testing.T) {
 						<-ctx.Done()
 						return nil
 					}
-					if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+					if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 						return err
 					}
 					<-ctx.Done()

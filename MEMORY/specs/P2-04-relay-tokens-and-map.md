@@ -212,9 +212,11 @@ message RelayMap {
 // RelayMap relay_map_update = 5; // Absent = unchanged; present = full replacement
 ```
 
-**Digest impact (ADR-088):**
+**Digest impact (ADR-088, ADR-171):**
 - `RelayMap` is part of the netmap view on a 1.1 stream. On a 1.0 stream (`relay_map == nil`), `AuthorizationDigest` and `EnvelopeDigest` **must** produce identical bytes and SHA-256 outputs to the P1-08 golden vectors (domain strings unchanged when `relay_map` is absent).
-- When a relay map is present, which is possible only on a 1.1 stream, both digests use a new domain string that ends in `/v2` and append the canonical relay map (revision, entry count, then each entry in `relay_id` order with length-prefixed fields) after the Phase 1 content. A changed `RelayMap` under the same `policy_revision` is then a conflict. New golden vectors cover it.
+- `AuthorizationDigest` never covers the relay map (ADR-171). The same policy has the same digest on 1.0 and 1.1 streams, so an agent that changes version keeps its stored digest comparison.
+- When a relay map is present, which is possible only on a 1.1 stream, `EnvelopeDigest` uses a new domain string that ends in `/v2` and appends the canonical relay map (revision, entry count, then each entry in `relay_id` order with length-prefixed fields) after the Phase 1 content. New golden vectors cover it.
+- The agent checks the relay map separately, in memory. Within one `history_epoch`, a lower relay-map revision, or the same revision with other content, is refused like a `policy_revision` conflict. A 1.0 snapshot in between and an expired lease do not reset this check; a restart does. The controller refuses to send such a change.
 
 ### 9.4 Token request and delivery
 

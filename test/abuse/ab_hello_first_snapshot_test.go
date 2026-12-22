@@ -30,11 +30,25 @@ func (h *negotiatedSnapshotHandler) HandleNetmap(_ context.Context, env *control
 }
 
 func TestAB10_CompatibleHelloSelectsSameVersionThroughFirstSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		offer *controlv1.VersionHelloRequest
+		want  controlproto.ProtocolVersion
+	}{
+		{"1.0_only", &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1}, controlproto.ProtocolVersion{Major: 1, Minor: 0}},
+		{"1.0_to_1.1", &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MaximumMinor: 1}, controlproto.ProtocolVersion{Major: 1, Minor: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkHelloThroughFirstSnapshot(t, tc.offer, tc.want) })
+	}
+}
+
+func checkHelloThroughFirstSnapshot(t *testing.T, offer *controlv1.VersionHelloRequest, want controlproto.ProtocolVersion) {
+	t.Helper()
 	pki := newSyntheticPKI(t, "controller.test")
 	sessionVersion := make(chan controlproto.ProtocolVersion, 1)
 	streamer := &mockNetmapStreamer{onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
 		sessionVersion <- session.SelectedVersion
-		if err := sender.Send(makeValidSnapshot(session.NetworkID, session.NodeID, 1)); err != nil {
+		if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 			return err
 		}
 		<-ctx.Done()
@@ -51,7 +65,7 @@ func TestAB10_CompatibleHelloSelectsSameVersionThroughFirstSnapshot(t *testing.T
 	client, err := agentctl.NewClient(agentctl.ClientConfig{
 		ControllerURL: "https://" + ln.Addr().String(),
 		RootCAs:       pki.caPool,
-		OfferHello:    &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 2},
+		OfferHello:    offer,
 		Authenticator: newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID),
 		NetmapHandler: handler,
 	})
@@ -63,8 +77,7 @@ func TestAB10_CompatibleHelloSelectsSameVersionThroughFirstSnapshot(t *testing.T
 	if env.GetSnapshot() == nil || env.GetSeq() != 1 || env.GetRecipientNodeId() != abCtrlNodeUUID {
 		t.Fatalf("expected first snapshot for the authenticated node, stream ended with %v", err)
 	}
-	want := controlproto.ProtocolVersion{Major: 1, Minor: 0}
 	if got := <-sessionVersion; got != want || handler.selected != want || env.GetProtocolMajor() != want.Major || env.GetProtocolMinor() != want.Minor {
-		t.Fatalf("want 1.0 throughout, got session %v, subscription %v, snapshot %d.%d", got, handler.selected, env.GetProtocolMajor(), env.GetProtocolMinor())
+		t.Fatalf("want %v throughout, got session %v, subscription %v, snapshot %d.%d", want, got, handler.selected, env.GetProtocolMajor(), env.GetProtocolMinor())
 	}
 }

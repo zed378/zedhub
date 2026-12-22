@@ -20,8 +20,6 @@ const (
 	AuthorizationDigestDomain = "zedhub.netmap.v1/authorization-digest/v1"
 	// EnvelopeDigestDomain is the exact ADR-088 domain prefix for EnvelopeDigest.
 	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
-	// AuthorizationDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
-	AuthorizationDigestDomainV2 = "zedhub.netmap.v1/authorization-digest/v2"
 	// EnvelopeDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
 	EnvelopeDigestDomainV2 = "zedhub.netmap.v1/envelope-digest/v2"
 )
@@ -46,8 +44,9 @@ func AuthorizationDigest(snap *controlv1.NetmapSnapshot) ([32]byte, error) {
 }
 
 // AuthorizationDigestForVersion computes the canonical SHA-256 view digest for
-// protocol minor (0 or 1). When snap.RelayMap is nil the v1 domain and bytes are
-// unchanged; when present on minor 1 the v2 domain is used with the relay map appended.
+// protocol minor (0 or 1). The relay map is validated but never covered, so a
+// policy has the same digest on 1.0 and 1.1 streams and an agent that changes
+// version keeps its persisted digest comparison (ADR-171).
 func AuthorizationDigestForVersion(snap *controlv1.NetmapSnapshot, minor uint32) ([32]byte, error) {
 	preimage, err := authorizationPreimageForVersion(snap, minor)
 	if err != nil {
@@ -98,12 +97,14 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 		return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
 	}
 
-	domain := AuthorizationDigestDomain
-	if snap.GetRelayMap() != nil {
-		domain = AuthorizationDigestDomainV2
+	if rm := snap.GetRelayMap(); rm != nil {
+		if err := controlproto.ValidateRelayMap(rm); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+		}
 	}
+
 	out := make([]byte, 0, 512)
-	out = append(out, domain...)
+	out = append(out, AuthorizationDigestDomain...)
 
 	var err error
 	out, err = appendSelfNode(out, snap.GetSelf())
@@ -117,12 +118,6 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 	out, err = appendSortedGrants(out, snap.GetInboundGrants())
 	if err != nil {
 		return nil, err
-	}
-	if rm := snap.GetRelayMap(); rm != nil {
-		out, err = appendRelayMap(out, rm)
-		if err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }

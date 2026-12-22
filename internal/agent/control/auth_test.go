@@ -37,8 +37,8 @@ import (
 
 type testFailClosedNetmap struct{}
 
-func (testFailClosedNetmap) BuildSubscribeRequest(context.Context, controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
-	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0}, nil
+func (testFailClosedNetmap) BuildSubscribeRequest(_ context.Context, v controlproto.ProtocolVersion) (*controlv1.SubscribeNetmapRequest, error) {
+	return &controlv1.SubscribeNetmapRequest{ProtocolMajor: v.Major, ProtocolMinor: v.Minor}, nil
 }
 
 func (testFailClosedNetmap) HandleNetmap(context.Context, *controlv1.NetmapEnvelope) error {

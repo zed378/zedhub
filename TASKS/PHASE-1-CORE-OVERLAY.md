@@ -1,6 +1,6 @@
 # 01 — Phase 1: Core Overlay
 
-**Status:** Active phase since 2026-12-03 (Phase 0 exit accepted). Specifications for P1-01 to P1-13, P1-15 and P1-16 are in `MEMORY/specs/`. `P1-01b-backup-restore.md` is now the P5-03 specification (ADR-159) and no Phase 1 work. Owner decisions run to ADR-162 (ADR-152 to ADR-162 accepted 2026-12-22). P1-01 to P1-07 remain REVIEW and P1-16 is in REVIEW; P1-08 to P1-13 and P1-15 remain WIP. The 2026-12-08 shared-VM overlay runs on `ea60464` and `615a4b8` passed controller serve, S1 to S6, S8 and abandonment lifecycle; the latter also passed `p115_omitted_controller_url`. S6 is within ADR-140 in both. `abandon_pending_status` passed on `a4ec6e4` (2026-12-22); S7 remains in process only (ADR-115). The exit tunnel run (ADR-119, ADR-156) passed in both modes on `be62601` (2026-12-22, [record](../MEMORY/records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md)). P1-14 remains TODO; this evidence does not establish Phase 1 exit, which the owner accepts.
+**Status:** Closed. The owner accepted the Phase 1 exit on 2026-12-22 (ADR-163), and all cards are DONE; remaining work is in PG-49. The rest of this paragraph and the card status texts describe the state before the acceptance. Specifications for P1-01 to P1-13, P1-15 and P1-16 are in `MEMORY/specs/`. `P1-01b-backup-restore.md` is now the P5-03 specification (ADR-159) and no Phase 1 work. Owner decisions run to ADR-163 (ADR-152 to ADR-163 accepted 2026-12-22). P1-01 to P1-07 remain REVIEW and P1-16 is in REVIEW; P1-08 to P1-13 and P1-15 remain WIP. The 2026-12-08 shared-VM overlay runs on `ea60464` and `615a4b8` passed controller serve, S1 to S6, S8 and abandonment lifecycle; the latter also passed `p115_omitted_controller_url`. S6 is within ADR-140 in both. `abandon_pending_status` passed on `a4ec6e4` (2026-12-22); S7 remains in process only (ADR-115). The exit tunnel run (ADR-119, ADR-156) passed in both modes on `be62601` (2026-12-22, [record](../MEMORY/records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md)). P1-14 remains TODO; this evidence does not establish Phase 1 exit, which the owner accepts.
 
 This phase plans the first Linux overlay: controller state, pre-auth enrollment, IP allocation, machine-key authentication, netmap streaming, WireGuard configuration, privileged local agent control, and CLI commands. Connectivity is direct when at least one node has a reachable address. Relays, hole punching, full policy compilation, and other later-phase features are not P1 deliverables.
 
@@ -62,7 +62,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW: SQLite repository and atomic audit implemented; U211 added `ab_admin_serve_race_test.go`. ADR-141 bounded resources and ADR-142 removed-node retention with address reservations landed. Linux race passed on `c40ad94` (53 packages ok); latest gates are recorded above. Backup and restore moved to P5-03 (ADR-159) |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW: SQLite repository and atomic audit implemented; U211 added `ab_admin_serve_race_test.go`. ADR-141 bounded resources and ADR-142 removed-node retention with address reservations landed. Linux race passed on `c40ad94` (53 packages ok); latest gates are recorded above. Backup and restore moved to P5-03 (ADR-159) |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-01-repository-and-audit.md), [Backup/restore specification](../MEMORY/specs/P1-01b-backup-restore.md), [ADRs](../MEMORY/DECISIONS.md) ADR-004, ADR-024, ADR-029, ADR-036, ADR-037, ADR-051, ADR-053, ADR-061, ADR-062, ADR-122, ADR-123, [Backlog](BACKLOG.md) Q-04, Q-11, PG-21, PG-22 |
@@ -82,7 +82,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; full gates, AB-20/AB-21 as root and as `nobody`, fuzzing and `test-lab` passed on the lab VM (2026-12-03 record) |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW — implemented; full gates, AB-20/AB-21 as root and as `nobody`, fuzzing and `test-lab` passed on the lab VM (2026-12-03 record) |
 | **Size** | M (estimate) |
 | **Depends on** | P0-10 |
 | **References** | [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-02-node-keys.md), [ADRs](../MEMORY/DECISIONS.md) ADR-006, ADR-038, ADR-053 |
@@ -102,7 +102,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW: implemented; U220 added `admin_surface_test.go` and `ab_admin_surface_test.go`; S1 admin setup passed on `ea60464`; Linux race passed on `c40ad94` (53 packages ok); latest gates recorded above; the daemon poller test waits for P1-08 |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW: implemented; U220 added `admin_surface_test.go` and `ab_admin_surface_test.go`; S1 admin setup passed on `ea60464`; Linux race passed on `c40ad94` (53 packages ok); latest gates recorded above; the daemon poller test waits for P1-08 |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 |
 | **References** | [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md), [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [Specification](../MEMORY/specs/P1-03-bootstrap-admin.md), [ADRs](../MEMORY/DECISIONS.md) ADR-026, ADR-035, ADR-053 |
@@ -122,7 +122,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; lab VM gates passed (2026-12-03 round 17 record) |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW — implemented; lab VM gates passed (2026-12-03 round 17 record) |
 | **Size** | M (estimate) |
 | **Depends on** | P1-01, P1-03 |
 | **References** | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Specification](../MEMORY/specs/P1-04-ip-allocation.md), [ADRs](../MEMORY/DECISIONS.md) ADR-009, ADR-010, ADR-031, ADR-053, ADR-061 |
@@ -142,7 +142,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW: implemented; default node naming resolved (ADR-095, ADR-096); ADR-117 abandonment wired through CLI, socket, daemon, bootstrap, enrollment and identity. S1 enrollment and `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` passed on `a4ec6e4` (ADR-143). Linux race and mapped root abuse evidence recorded above |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW: implemented; default node naming resolved (ADR-095, ADR-096); ADR-117 abandonment wired through CLI, socket, daemon, bootstrap, enrollment and identity. S1 enrollment and `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` passed on `a4ec6e4` (ADR-143). Linux race and mapped root abuse evidence recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-03, P1-04 |
 | **References** | [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Data model](../docs/DATABASE/00-DATA-MODEL.md), [Management API](../docs/API/01-MANAGEMENT-API.md), [Specification](../MEMORY/specs/P1-05-enrollment.md), [ADRs](../MEMORY/DECISIONS.md) ADR-032, ADR-034, ADR-048, ADR-049, ADR-053, ADR-054, ADR-061, ADR-062 |
@@ -162,7 +162,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW: transport implemented; U203 live serve wiring and U215 TLS material bounds are in place; ADR-144/ADR-148 stream worker join after handler return landed. Controller serve passed on `ea60464`; Linux race and latest gates recorded above. Tunnel test (P1-14, ADR-085, ADR-119) passed on `be62601` (ADR-156). A stream whose client stops reading is now reset (round 68); origin mTLS/SG-17 deferred to P5 (ADR-147) |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW: transport implemented; U203 live serve wiring and U215 TLS material bounds are in place; ADR-144/ADR-148 stream worker join after handler return landed. Controller serve passed on `ea60464`; Linux race and latest gates recorded above. Tunnel test (P1-14, ADR-085, ADR-119) passed on `be62601` (ADR-156). A stream whose client stops reading is now reset (round 68); origin mTLS/SG-17 deferred to P5 (ADR-147) |
 | **Size** | L (estimate) |
 | **Depends on** | P0-10, P1-02 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Go standards](../docs/ENGINEERING/00-GO-STANDARDS.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-06-control-transport.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-039, ADR-046, ADR-048, ADR-049, ADR-050, ADR-053, ADR-054, ADR-060, ADR-121 |
@@ -182,7 +182,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW — implemented; lab VM gates and 60 s transcript fuzz passed (2026-12-03 round 18 record) |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW — implemented; lab VM gates and 60 s transcript fuzz passed (2026-12-03 round 18 record) |
 | **Size** | M (estimate) |
 | **Depends on** | P1-05, P1-06 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Specification](../MEMORY/specs/P1-07-machine-key-challenge.md), [ADRs](../MEMORY/DECISIONS.md) ADR-034, ADR-040, ADR-046, ADR-048, ADR-049, ADR-053, ADR-054, ADR-060 |
@@ -202,7 +202,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: netmap delivery, outbox recovery (ADR-103), durable `history_epoch` (ADR-114), exhaustion/WAL durability, policy-revision integrity and apply cancellation tests are in place; ADR-144/ADR-148 bounded stream join landed. S1 to S6 and S8 passed on `ea60464`; S6 `reconnecting_lost=1`, `max_consecutive_lost=1` passes ADR-140. Linux race and latest gates recorded above |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: netmap delivery, outbox recovery (ADR-103), durable `history_epoch` (ADR-114), exhaustion/WAL durability, policy-revision integrity and apply cancellation tests are in place; ADR-144/ADR-148 bounded stream join landed. S1 to S6 and S8 passed on `ea60464`; S6 `reconnecting_lost=1`, `max_consecutive_lost=1` passes ADR-140. Linux race and latest gates recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-07 |
 | **References** | [Netmap](../docs/PROTOCOL/01-NETMAP.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Specification](../MEMORY/specs/P1-08-netmap-delivery.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-030, ADR-045, ADR-046, ADR-051, ADR-053, ADR-055, ADR-057, ADR-058 |
@@ -222,7 +222,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: userspace `wireguard-go` (ADR-118), deny barrier, narrow `AllowedIPs`, version-refusal gate closure (ADR-106), netlink dump ceiling (ADR-120) and apply cancellation causes are in place; S1 to S6 and S8 passed on `ea60464`, including S5 grant and node revocation. Linux race and latest gates recorded above |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: userspace `wireguard-go` (ADR-118), deny barrier, narrow `AllowedIPs`, version-refusal gate closure (ADR-106), netlink dump ceiling (ADR-120) and apply cancellation causes are in place; S1 to S6 and S8 passed on `ea60464`, including S5 grant and node revocation. Linux race and latest gates recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-04, P1-05, P1-07 |
 | **References** | [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-09-peer-admission.md), [ADRs](../MEMORY/DECISIONS.md) ADR-029, ADR-042, ADR-043, ADR-053, ADR-055, ADR-056, ADR-057, ADR-061, ADR-062, ADR-106, ADR-118, ADR-120 |
@@ -242,7 +242,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: daemon bootstrap, gate closure, abandonment, bounded netlink dump, sanitized apply cancellation and ExitObserver/RuntimeExit tests are in place; ADR-143 abandoning state and ADR-145 shutdown budget containment landed. S1 to S6, S8 and `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` passed on `a4ec6e4`. S7 stays in process only (ADR-115); Linux race and latest gates recorded above |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: daemon bootstrap, gate closure, abandonment, bounded netlink dump, sanitized apply cancellation and ExitObserver/RuntimeExit tests are in place; ADR-143 abandoning state and ADR-145 shutdown budget containment landed. S1 to S6, S8 and `abandon_pending_lifecycle` passed on `ea60464`; `abandon_pending_status` passed on `a4ec6e4`. S7 stays in process only (ADR-115); Linux race and latest gates recorded above |
 | **Size** | L (estimate) |
 | **Depends on** | P1-02, P1-06, P1-08, P1-09 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [Enrollment lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-10-linux-agent.md), [ADRs](../MEMORY/DECISIONS.md) ADR-038, ADR-042, ADR-043, ADR-045, ADR-053, ADR-055, ADR-056, ADR-057, ADR-058, ADR-106, ADR-111, ADR-112, ADR-115, ADR-117, ADR-120 |
@@ -262,7 +262,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: restricted local socket, parser fuzz targets, status/ping schemas and peer selectors are in place. S1 to S6, S8 and abandonment lifecycle passed on `ea60464`; abandonment status remains pending. Root mapped abuse gate passed on `ea60464`; unprivileged `infra` gate fails by design on root-only AB-20 skips. Linux race evidence recorded above; Linux `FuzzAgentEventFields` ran 120 s on `4ed4b45` with no failure |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: restricted local socket, parser fuzz targets, status/ping schemas and peer selectors are in place. S1 to S6, S8 and abandonment lifecycle passed on `ea60464`; abandonment status remains pending. Root mapped abuse gate passed on `ea60464`; unprivileged `infra` gate fails by design on root-only AB-20 skips. Linux race evidence recorded above; Linux `FuzzAgentEventFields` ran 120 s on `4ed4b45` with no failure |
 | **Size** | M (estimate) |
 | **Depends on** | P1-10 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Components and boundaries](../docs/ARCHITECTURE/01-COMPONENTS-AND-BOUNDARIES.md), [Security baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [Specification](../MEMORY/specs/P1-11-local-socket.md), [ADRs](../MEMORY/DECISIONS.md) ADR-044, ADR-053, ADR-059 |
@@ -282,7 +282,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: CLI up/down/status/ping, ADR-143 abandoning state and R55 enrollment-refusal exit 5 landed; R56 P1-12 specification updated; R59 (`615a4b8`) fixed `up` exiting 1 after a daemon restart, verified in the lab. S1 to S6, S8 and abandonment lifecycle passed on `ea60464`; abandonment status remains pending. `BUSY` exits `8` (ADR-152); hidden TTY prompt PG-33 deferred to P4 (ADR-147), with file/stdin input only in P1. Linux race and root/unprivileged abuse results recorded above |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: CLI up/down/status/ping, ADR-143 abandoning state and R55 enrollment-refusal exit 5 landed; R56 P1-12 specification updated; R59 (`615a4b8`) fixed `up` exiting 1 after a daemon restart, verified in the lab. S1 to S6, S8 and abandonment lifecycle passed on `ea60464`; abandonment status remains pending. `BUSY` exits `8` (ADR-152); hidden TTY prompt PG-33 deferred to P4 (ADR-147), with file/stdin input only in P1. Linux race and root/unprivileged abuse results recorded above |
 | **Size** | M (estimate) |
 | **Depends on** | P1-11 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md), [Errors and logging](../docs/ENGINEERING/02-ERRORS-LOGGING-AND-CONTEXT.md), [Specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-043, ADR-053, ADR-059 |
@@ -302,7 +302,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: controller serve, S1 to S6, S8 and abandonment lifecycle passed on `ea60464` (run `202612081549301423015`); S6 passes ADR-140 with one lost reconnecting probe and no two consecutive losses. Abandonment status pending; S7 in process only (ADR-115). Root mapped abuse and build-all passed on `ea60464`; unprivileged abuse fails by design on AB-20 skips. Check passed on `4ed4b45`; Linux race passed on `4ed4b45` (53 packages ok). Tunnel stream run passed on `be62601` (ADR-119, ADR-156); unimplemented AB cases remain incomplete |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: controller serve, S1 to S6, S8 and abandonment lifecycle passed on `ea60464` (run `202612081549301423015`); S6 passes ADR-140 with one lost reconnecting probe and no two consecutive losses. Abandonment status pending; S7 in process only (ADR-115). Root mapped abuse and build-all passed on `ea60464`; unprivileged abuse fails by design on AB-20 skips. Check passed on `4ed4b45`; Linux race passed on `4ed4b45` (53 packages ok). Tunnel stream run passed on `be62601` (ADR-119, ADR-156); unimplemented AB cases remain incomplete |
 | **Size** | L (estimate) |
 | **Depends on** | P1-01 through P1-12 |
 | **References** | [Test strategy](../docs/TESTING/00-TEST-STRATEGY.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [Abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |
@@ -322,7 +322,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | WIP: controller flag normalization, optional configured URL, durable enrollment controller binding, active-session override validation and AB-01/AB-21 tests are implemented. S1 enrollment passed on `ea60464`; the omitted-`controllerURL` real-controller lab scenario `p115_omitted_controller_url` passed on `615a4b8` (run `202612081632501643145`). Linux race and latest gates recorded above |
+| **Status** | DONE (ADR-163). Before acceptance, WIP: controller flag normalization, optional configured URL, durable enrollment controller binding, active-session override validation and AB-01/AB-21 tests are implemented. S1 enrollment passed on `ea60464`; the omitted-`controllerURL` real-controller lab scenario `p115_omitted_controller_url` passed on `615a4b8` (run `202612081632501643145`). Linux race and latest gates recorded above |
 | **Size** | S (estimate) |
 | **Depends on** | P1-05, P1-12 |
 | **References** | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Enrollment](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [Specification](../MEMORY/specs/P1-15-controller-flag.md), [CLI specification](../MEMORY/specs/P1-12-cli.md), [ADRs](../MEMORY/DECISIONS.md) ADR-021, ADR-107, ADR-113 |
@@ -342,7 +342,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | REVIEW: opt-in schema fields, controller idle sender, agent receiver with rate cap, validators, fuzz targets, and AB-26 and compatibility tests are implemented (ADR-139, ADR-146). `P114_IDLE=1 P114_DURATION=5m` passed twice through the real tunnel on 2026-12-07 and update delivery was verified twice ([record](../MEMORY/records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The sent and skipped counters are counted in process ([record](../MEMORY/records/2026-12-14-P1-16-keepalive-counters.md)); Linux race, abuse and lab runs on that change are not recorded |
+| **Status** | DONE (ADR-163). Before acceptance, REVIEW: opt-in schema fields, controller idle sender, agent receiver with rate cap, validators, fuzz targets, and AB-26 and compatibility tests are implemented (ADR-139, ADR-146). `P114_IDLE=1 P114_DURATION=5m` passed twice through the real tunnel on 2026-12-07 and update delivery was verified twice ([record](../MEMORY/records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The sent and skipped counters are counted in process ([record](../MEMORY/records/2026-12-14-P1-16-keepalive-counters.md)); Linux race, abuse and lab runs on that change are not recorded |
 | **Size** | M (estimate) |
 | **Depends on** | P1-06, P1-07, P1-08 |
 | **References** | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [Controller](../docs/ARCHITECTURE/02-CONTROLLER.md), [Agent](../docs/ARCHITECTURE/03-AGENT.md), [Observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [Attack surface](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) AB-26, [Specification](../MEMORY/specs/P1-16-netmap-keepalive.md), [Timing analysis](../MEMORY/specs/P1-16-keepalive-analysis.md), [ADRs](../MEMORY/DECISIONS.md) ADR-046, ADR-067, ADR-083, ADR-139, ADR-146, ADR-147 |
@@ -362,7 +362,7 @@ Run `202612081632501643145` on `615a4b8` matched the earlier `ea60464` restart r
 
 | | |
 |---|---|
-| **Status** | TODO |
+| **Status** | DONE: accepted by the owner on 2026-12-22 (ADR-163) |
 | **Size** | S (estimate) |
 | **Depends on** | P1-13, P1-15 |
 | **References** | [Roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [Task conventions](00-TASK-CONVENTIONS.md), [Memory workflow](../MEMORY/README.md), [P1-13 evidence specification](../MEMORY/specs/P1-13-integration-and-abuse-suite.md), [ADRs](../MEMORY/DECISIONS.md) ADR-025, ADR-027, ADR-047, ADR-053, ADR-060 |

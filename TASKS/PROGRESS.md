@@ -18,17 +18,19 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22 after round 69: Owner decisions run to ADR-162. `zedhubd --reset-identity` settles PG-48: a removed, expired or unknown node can enroll again with new keys. All gates and the overlay lab passed on `df3d315` ([round 69 record](../MEMORY/records/2026-12-22-P1-05-round69-identity-reset.md)). Open for the owner: Phase 1 exit acceptance (P1-14). Phase 1 exit is not established.
 
+> State on 2026-12-22, Phase 1 closed: the owner accepted the Phase 1 exit (ADR-163). Remaining items are in PG-49. The active phase is **P2, NAT traversal and relay**. P2-01 and P2-04 have no open card dependency; both need an approved specification first.
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
 |---|---|---|---|---|---|---|---|---|
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
-| **P1 Core overlay (active)** | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 1 | 15 | 0 | 0 | — | P1-14 |
-| P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
+| P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
+| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **41** | **15** | **1** | **9** | **2** | |
+| **Total** | | **68** | **40** | **0** | **1** | **25** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -49,24 +51,26 @@ The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) fro
 
 ## P1 — Core overlay
 
+Closed by ADR-163. The "Waiting on" column shows what each card listed before the acceptance; open rest work is in PG-49.
+
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 (P1-01b spec waits on PG-22) | REVIEW |
-| P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | REVIEW |
-| P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | REVIEW |
-| P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 | REVIEW |
-| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-08, PG-18, PG-39 (`abandon_pending_status` passed on `a4ec6e4`), SG-15; SG-17 deferred to P5 (ADR-147) | REVIEW |
-| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, PG-11, PG-19, PG-36 (`cloudflared` identity check at P1-14), SG-03; SG-17 deferred to P5 (ADR-147) | REVIEW |
-| P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | PG-08, SG-02, SG-03; SG-17 deferred to P5 (ADR-147) | REVIEW |
-| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-03, SG-16; S6 passed under ADR-140 on `ea60464` and `615a4b8`; ADR-148 join timing landed (`8e3983f`) | WIP |
-| P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, PG-09, PG-14, SG-13, SG-14, SG-16; S5 passed on `ea60464` and `615a4b8` | WIP |
-| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, PG-39 (`abandon_pending_status` passed on `a4ec6e4`), SG-01, SG-16; S5/S6/S8 and abandonment lifecycle passed on `ea60464` and `615a4b8` | WIP |
-| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06, PG-39 (`abandon_pending_status` passed on `a4ec6e4`); Linux `FuzzAgentEventFields` ran 120 s on `4ed4b45` with no failure | WIP |
-| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-39 (`abandon_pending_status` passed on `a4ec6e4`); PG-33 deferred to P4 (ADR-147); `up` after a daemon restart fixed and lab-verified on `615a4b8` | WIP |
-| P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | S7 in-process evidence; tunnel run passed on `be62601` (ADR-156); open items of P1-01 to P1-12 | WIP |
-| P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | PG-40 resolved (ADR-113); omitted-`controllerURL` lab scenario (`p115.sh`) passed on `615a4b8` | WIP |
-| P1-16 | Netmap stream keepalive | M | P1-06, P1-07, P1-08 | Implemented (ADR-139, AB-26); five-minute idle run through the real tunnel passed twice and update delivery was verified twice (2026-12-07 record, transport evidence only); counters in process, export waits for PG-27; Linux race, root abuse and lab runs with the counters passed on `9d8a211`; idle and update delivery passed again through the tunnel on `be62601` (ADR-156) | REVIEW |
-| P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence, P1-15 lab evidence, ADR-085 / ADR-119 tunnel stream run passed on `be62601` (ADR-156); origin mTLS/SG-17 deferred to P5 (ADR-147); owner acceptance | TODO |
+| P1-01 | Repository interface, SQLite schema, and atomic audit | L | P0-10 | PG-12, SG-05 (P1-01b spec waits on PG-22) | DONE |
+| P1-02 | Node key generation, local storage, and safe diagnostics | M | P0-10 | SG-10 | DONE |
+| P1-03 | Controller bootstrap administration and network lifecycle | L | P1-01 | PG-01 | DONE |
+| P1-04 | Stable IP allocation per network | M | P1-01, P1-03 | PG-16 | DONE |
+| P1-05 | Pre-auth keys and enrollment | L | P1-02, P1-03, P1-04 | PG-08, PG-18, PG-39 (`abandon_pending_status` passed on `a4ec6e4`), SG-15; SG-17 deferred to P5 (ADR-147) | DONE |
+| P1-06 | Bounded control protocol and TLS transport | L | P0-10, P1-02 | PG-07, PG-08, PG-11, PG-19, PG-36 (`cloudflared` identity check at P1-14), SG-03; SG-17 deferred to P5 (ADR-147) | DONE |
+| P1-07 | Machine-key challenge authentication | M | P1-05, P1-06 | PG-08, SG-02, SG-03; SG-17 deferred to P5 (ADR-147) | DONE |
+| P1-08 | Netmap snapshots, deltas, and reconnect control | L | P1-04, P1-07 | PG-09, SG-01, SG-03, SG-16; S6 passed under ADR-140 on `ea60464` and `615a4b8`; ADR-148 join timing landed (`8e3983f`) | DONE |
+| P1-09 | Authorized peer admission and narrow WireGuard configuration | L | P1-04, P1-05, P1-07 | PG-04, PG-09, PG-14, SG-13, SG-14, SG-16; S5 passed on `ea60464` and `615a4b8` | DONE |
+| P1-10 | Linux agent lifecycle and direct connectivity | L | P1-02, P1-06, P1-08, P1-09 | PG-09, PG-14, PG-39 (`abandon_pending_status` passed on `a4ec6e4`), SG-01, SG-16; S5/S6/S8 and abandonment lifecycle passed on `ea60464` and `615a4b8` | DONE |
+| P1-11 | Restricted Linux local control socket | M | P1-10 | SG-06, PG-39 (`abandon_pending_status` passed on `a4ec6e4`); Linux `FuzzAgentEventFields` ran 120 s on `4ed4b45` with no failure | DONE |
+| P1-12 | CLI up, down, status, and ping | M | P1-11 | SG-06, SG-13, PG-39 (`abandon_pending_status` passed on `a4ec6e4`); PG-33 deferred to P4 (ADR-147); `up` after a daemon restart fixed and lab-verified on `615a4b8` | DONE |
+| P1-13 | Core overlay integration and abuse suite | L | P1-01 to P1-12 | S7 in-process evidence; tunnel run passed on `be62601` (ADR-156); open items of P1-01 to P1-12 | DONE |
+| P1-15 | `zedhub up --controller <domain>` | S | P1-05, P1-12 | PG-40 resolved (ADR-113); omitted-`controllerURL` lab scenario (`p115.sh`) passed on `615a4b8` | DONE |
+| P1-16 | Netmap stream keepalive | M | P1-06, P1-07, P1-08 | Implemented (ADR-139, AB-26); five-minute idle run through the real tunnel passed twice and update delivery was verified twice (2026-12-07 record, transport evidence only); counters in process, export waits for PG-27; Linux race, root abuse and lab runs with the counters passed on `9d8a211`; idle and update delivery passed again through the tunnel on `be62601` (ADR-156) | DONE |
+| P1-14 | Core overlay exit review | S | P1-13, P1-15 | P1-13 evidence, P1-15 lab evidence, ADR-085 / ADR-119 tunnel stream run passed on `be62601` (ADR-156); origin mTLS/SG-17 deferred to P5 (ADR-147); owner acceptance | DONE |
 
 ## P2 — NAT traversal and relay
 

@@ -4,6 +4,10 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Phase 1 exit accepted
+
+- ADR-163: the owner accepted the Phase 1 exit. All Phase 1 cards are DONE, remaining work is in PG-49, and Phase 2 is the active phase.
+
 ## 2026-12-22: Round 69, identity reset
 
 - ADR-162: `zedhubd --reset-identity` lets a stopped agent drop its identity and keys and enroll again as a new node (PG-48). The daemon refuses to start until an interrupted reset is repeated.

@@ -2,7 +2,7 @@
 
 A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where reachable and planned NAT traversal and self-hosted relay fallback in Phase 2.
 
-> **Status: Phase 1, Core overlay, in progress.** Phase 0 exit was accepted (ADR-063). Controller, Linux agent and CLI code exists. The overlay lab passed S1 through S6 and S8 on `9d8a211`. S7 has in-process coverage only (ADR-115). The Cloudflare Tunnel stream run passed on `be62601` (ADR-156). Owner acceptance of the phase exit is pending. This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
+> **Status: Phase 1, Core overlay, is complete; Phase 2, NAT traversal and relay, has started.** The owner accepted the Phase 1 exit (ADR-163). No Phase 2 feature is implemented yet. Controller, Linux agent and CLI code exists. The overlay lab passed S1 through S6 and S8 on `9d8a211`. S7 has in-process coverage only (ADR-115). The Cloudflare Tunnel stream run passed on `be62601` (ADR-156). This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
 
 ## Intended capabilities
 
@@ -83,7 +83,7 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | Path | Contents | State |
 |---|---|---|
 | [`docs/`](docs/README.md) | The specification: plan, architecture, protocol, API, database, security, authorization, observability, console, DevOps, engineering, testing, performance | Specified |
-| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 1 active; see progress board |
+| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 2 active; see progress board |
 | [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
 | `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, console placeholder, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`console/` and `pkg/` are placeholders); capability acceptance remains phase-gated |

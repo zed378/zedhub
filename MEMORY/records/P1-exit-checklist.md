@@ -1,6 +1,6 @@
 # Phase 1 exit checklist mapped to evidence
 
-**Working document for owner review.** Prepared by R39/U244, updated by R57/U572 and reconciled by R66/U564 on 2026-12-15. Phase 1 exit is not established. [R64](2026-12-14-P1-13-round64-lab-script-hygiene.md) and [PROGRESS](../../TASKS/PROGRESS.md) identify `9d8a211` as the tested revision. [R65](2026-12-15-P1-13-round65-document-consolidation.md) changed documentation only. R67 observed the live `abandoning` status on `a4ec6e4`. [R68](2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md) ran the P1-14 tunnel test on `be62601` (ADR-156); both modes passed. S7 stays in process only.
+**Closed: the owner accepted the Phase 1 exit on 2026-12-22 (ADR-163); open rest work is in PG-49. The text below is the review state before that decision.** Working document for owner review. Prepared by R39/U244, updated by R57/U572 and reconciled by R66/U564 on 2026-12-15. Phase 1 exit is not established. [R64](2026-12-14-P1-13-round64-lab-script-hygiene.md) and [PROGRESS](../../TASKS/PROGRESS.md) identify `9d8a211` as the tested revision. [R65](2026-12-15-P1-13-round65-document-consolidation.md) changed documentation only. R67 observed the live `abandoning` status on `a4ec6e4`. [R68](2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md) ran the P1-14 tunnel test on `be62601` (ADR-156); both modes passed. S7 stays in process only.
 
 ## Authority and evidence rules
 

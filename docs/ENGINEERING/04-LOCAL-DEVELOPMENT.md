@@ -67,7 +67,7 @@ Agent control uses outbound gRPC over TLS 1.3 on port 443. Phase 2 relay forward
 
 ## Local agent invocation contract
 
-Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`) and overlay lab scripts exist. The tunnel stream run passed on `be62601` (ADR-156). Phase 1 exit still requires owner acceptance (P1-14).
+Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap`) and overlay lab scripts exist. The tunnel stream run passed on `be62601` (ADR-156). The owner accepted the Phase 1 exit (ADR-163).
 
 - **Daemon invocation and exit codes (`zedhubd`)**. `zedhubd --config <path> --socket <path>` takes two optional flags. `--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`. An explicit empty `--config` or `--socket` is usage error exit `2`. `--socket` defaults to `/run/zedhub/agent.sock` per `ADR-044`. `--version`/`-version` and `--help`/`-h` remain side-effect-free. Clean shutdown on `SIGINT`/`SIGTERM` exits `0`. The control join and teardown containment each get one `ShutdownTimeout` (`10 s` initial value each, `20 s` total, `ADR-145`). Startup failure exits `1`. CLI usage errors exit `2`.
 - **Configuration, state directory, and isolation (`ADR-097`, `ADR-104`, `ADR-111`):**

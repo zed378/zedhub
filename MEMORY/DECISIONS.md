@@ -2934,3 +2934,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: A `zedhub up --reset-enrollment` option (one command, but the running daemon would have to replace the keys held by its session, installer and authenticator, and the operator group could destroy a node identity), keeping the keys (refused by the controller for a removed node), and a documented manual deletion of files (no protection against a running daemon or an interrupted deletion).
 
 **Consequences**: The reset cannot be undone, and there is no copy of the old keys. The new node gets a new node ID and new addresses (ADR-031), so grants and the endpoint must be set again. Until the administrator removes it, the old node stays listed and its grants stay in force for a key that no longer exists on this host. Removing a file does not erase the storage blocks under it; a host whose keys may have leaked still needs the old node removed on the controller. A killed daemon can leave its filter table behind, possibly with an open gate. The userspace tunnel interface ends with the process (ADR-118), the reset does not touch the table, and the next `up` closes and replaces it before it opens the gate. An unenrolled start does not do this earlier. If `interfaceName` was changed after the crash, that `up` refuses the old table after the enrollment has succeeded, and the administrator must remove the table by hand; the same limit already applies to a restart without a reset.
+
+## ADR-163 — Phase 1 exit accepted; Phase 2 starts
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-14 (ADR-115, ADR-147, ADR-156, ADR-162) |
+| Decision maker | Product owner |
+
+**Context**: The Phase 1 gates, the overlay lab and the tunnel run have passed, and PG-48 is settled. S7 (lease expiry and clock skew) has evidence in process only, because the shared lab VM's clock must not change (ADR-115).
+
+**Decision**: The product owner accepts the Phase 1 exit. All Phase 1 cards close as DONE. The items that were still open go to PG-49 and are not Phase 1 exit conditions any more. Deferrals made earlier keep their phase: origin mTLS and SG-17 in Phase 5 and the hidden key prompt in Phase 4 (ADR-147), backup and restore in P5-03 (ADR-159). Phase 2 is the active phase.
+
+**Alternatives considered**: Hold the exit until S7 runs in a lab with its own clock, or until every PG-49 item is fixed.
+
+**Consequences**: A card marked DONE here can still have an entry in PG-49; the entry, not the card, tracks the rest. The acceptance covers the limited Linux overlay of Phase 1. It is no release or production acceptance, and no claim about origin authentication.

@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Round 73, STUN discovery in the agent
+
+- The agent runs STUN discovery beside the control session when it has a relay map. Candidates stay in memory; nothing publishes or uses them.
+- Denied access to the agent's local socket now appears in the agent log.
+- Fixed two limits of the relay state feed for relays that stop reading, and the small Phase 1 follow-ups PG-49 (c) to (f).
+- Added specification drafts for P2-02 and P2-05. Both wait for owner decisions.
+
+Evidence: [round 73 record](records/2026-12-22-P2-01-P2-04-round73-discovery-wiring.md).
+
 ## 2026-12-22: Round 72, agents use protocol 1.1
 
 - Agents offer protocol 1.0 to 1.1 and keep the relay map in memory. Nothing uses the map yet, and no relay forwards traffic.

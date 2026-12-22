@@ -28,6 +28,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22 after round 72: Agents use protocol 1.1 and keep the relay map in memory (ADR-171 accepted, PG-51 closed). Nothing uses the map or requests tokens yet, and no relay forwards traffic, so no Phase 2 capability exists yet ([round 72 record](../MEMORY/records/2026-12-22-P2-04-round72-agent-protocol-11.md)).
 
+> State on 2026-12-22 after round 73: The agent runs STUN discovery when it has a relay map and keeps the candidates in memory. Nothing publishes or uses them, and no relay forwards traffic, so no Phase 2 capability exists yet. The [P2-02](../MEMORY/specs/P2-02-disco-keys-and-probes.md) and [P2-05](../MEMORY/specs/P2-05-relay-forwarding-tcp-tls.md) specification drafts wait for owner decisions ([round 73 record](../MEMORY/records/2026-12-22-P2-01-P2-04-round73-discovery-wiring.md)).
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |

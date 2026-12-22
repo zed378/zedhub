@@ -89,11 +89,13 @@ func TestAB04_LimitParseNetlinkPacketsByteBoundary(t *testing.T) {
 // and rejects one byte more (ADR-120, AB-04).
 func TestAB04_LimitParseAttrsByteBoundary(t *testing.T) {
 	const attrMaxBytes = 64 << 10
-	atLimit := appendAttr(nil, unix.IFLA_IFNAME, make([]byte, attrMaxBytes-4))
+	// One attribute cannot fill the limit: its length field has 16 bits.
+	atLimit := appendAttr(nil, unix.IFLA_IFNAME, make([]byte, attrMaxBytes/2-4))
+	atLimit = appendAttr(atLimit, unix.IFLA_MTU, make([]byte, attrMaxBytes/2-4))
 	if len(atLimit) != attrMaxBytes {
 		t.Fatalf("fixture length = %d, want %d", len(atLimit), attrMaxBytes)
 	}
-	if attrs, err := parseAttrs(atLimit); err != nil || len(attrs) != 1 {
+	if attrs, err := parseAttrs(atLimit); err != nil || len(attrs) != 2 {
 		t.Fatalf("parseAttrs(64 KiB) = (len=%d err=%v)", len(attrs), err)
 	}
 	if _, err := parseAttrs(append(append([]byte(nil), atLimit...), 0)); err == nil {

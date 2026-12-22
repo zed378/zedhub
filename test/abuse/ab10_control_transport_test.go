@@ -57,22 +57,75 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 		return err
 	}
 
-	// (a) Plaintext HTTP/1.1 listener: must fail closed.
+	// (a) Plaintext HTTP/1.1 listener: must fail closed with tls.RecordHeaderError
+	// and never deliver a request or application data to the plaintext handler (AB-10).
 	plainLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = plainLn.Close() }()
+	var plainMu sync.Mutex
+	var plainConns []*handshakeSpyConn
+	plainSpyLn := &spyListener{
+		Listener: plainLn,
+		onAccept: func(raw net.Conn) net.Conn {
+			s := &handshakeSpyConn{Conn: raw}
+			plainMu.Lock()
+			plainConns = append(plainConns, s)
+			plainMu.Unlock()
+			return s
+		},
+	}
+	var plainHandlerHits atomic.Int64
 	plainSrv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			plainHandlerHits.Add(1)
 			w.WriteHeader(http.StatusOK)
 		}),
 		ReadHeaderTimeout: time.Second,
 	}
 	plainDone := make(chan struct{})
-	go func() { defer close(plainDone); _ = plainSrv.Serve(plainLn) }()
+	go func() { defer close(plainDone); _ = plainSrv.Serve(plainSpyLn) }()
 	defer func() { _ = plainSrv.Close(); <-plainDone }()
-	_ = runFailingAgentOnce(t, "https://"+plainLn.Addr().String())
+	plainErr := runFailingAgentOnce(t, "https://"+plainLn.Addr().String())
+	_ = plainSrv.Close()
+	<-plainDone
+
+	var recErr tls.RecordHeaderError
+	if !errors.As(plainErr, &recErr) || agentctl.AttemptCategory(plainErr) != "tls_error" {
+		t.Fatalf("plaintext HTTP/1.1 listener did not return tls.RecordHeaderError: category=%q err=%v", agentctl.AttemptCategory(plainErr), plainErr)
+	}
+	if string(recErr.RecordHeader[:]) != "HTTP/" {
+		t.Fatalf("unexpected plaintext RecordHeader %q, want %q", recErr.RecordHeader, "HTTP/")
+	}
+	if hits := plainHandlerHits.Load(); hits != 0 {
+		t.Fatalf("plaintext HTTP/1.1 handler received %d request(s)", hits)
+	}
+	plainMu.Lock()
+	acceptedPlain := append([]*handshakeSpyConn(nil), plainConns...)
+	plainMu.Unlock()
+	if len(acceptedPlain) == 0 {
+		t.Fatal("plaintext listener did not accept connection; DNS failure is not evidence")
+	}
+	sawClientHello := false
+	for _, s := range acceptedPlain {
+		clientBytes, postFlight := s.snapshot()
+		if len(clientBytes) >= 5 && clientBytes[0] == 0x16 && clientBytes[1] == 0x03 {
+			sawClientHello = true
+		}
+		if bytes.Contains(clientBytes, []byte("PRI * HTTP/2.0")) {
+			t.Fatal("agent sent plaintext HTTP/2 preface on plaintext listener")
+		}
+		if bytes.Contains(clientBytes, []byte("ControlService")) {
+			t.Fatal("agent sent control RPC application data on plaintext listener")
+		}
+		if len(postFlight) != 0 {
+			t.Fatalf("unexpected post-response client bytes on plaintext listener (%d bytes: %x)", len(postFlight), postFlight)
+		}
+	}
+	if !sawClientHello {
+		t.Fatal("plaintext listener did not receive ClientHello; plain connect failure is not evidence")
+	}
 
 	// AB-10: verify TLS rejection on both sides. For TLS 1.3 cert failures the
 	// client rejects Certificate before draining the tail of the server's flight,
@@ -193,6 +246,19 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 func isError[T error](err error) bool {
 	var target T
 	return errors.As(err, &target)
+}
+
+type spyListener struct {
+	net.Listener
+	onAccept func(net.Conn) net.Conn
+}
+
+func (l *spyListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return l.onAccept(c), nil
 }
 
 type handshakeSpyConn struct {

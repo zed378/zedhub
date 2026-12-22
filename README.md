@@ -2,7 +2,7 @@
 
 A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where reachable and planned NAT traversal and self-hosted relay fallback in Phase 2.
 
-> **Status: Phase 1, Core overlay, in progress.** Phase 0 exit was accepted (ADR-063). Controller, Linux agent and CLI code exists. The overlay lab passed S1 through S6 and S8 on `9d8a211`. S7 has in-process coverage only (ADR-115). The operator's Cloudflare Tunnel exit run is pending (ADR-147). This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
+> **Status: Phase 1, Core overlay, in progress.** Phase 0 exit was accepted (ADR-063). Controller, Linux agent and CLI code exists. The overlay lab passed S1 through S6 and S8 on `9d8a211`. S7 has in-process coverage only (ADR-115). The Cloudflare Tunnel stream run passed on `be62601` (ADR-156). Owner acceptance of the phase exit is pending. This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
 
 ## Intended capabilities
 

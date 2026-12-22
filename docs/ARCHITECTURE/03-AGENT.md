@@ -1,6 +1,6 @@
 # 03 — Agent
 
-**Status:** Phase 1 in progress. The coordinator reports that S1 to S6, S8, the abandonment lifecycle and the P1-15 omitted-`controllerURL` scenario passed on `615a4b8`. S6 lost one probe during reconnect, within ADR-140. S7 has in-process coverage only (ADR-115). The P1-14 operator tunnel run remains outstanding. ADR-147 defers ADR-084 origin mTLS verification and SG-17 to Phase 5.
+**Status:** Phase 1 in progress. The coordinator reports that S1 to S6, S8, the abandonment lifecycle and the P1-15 omitted-`controllerURL` scenario passed on `615a4b8`. S6 lost one probe during reconnect, within ADR-140. S7 has in-process coverage only (ADR-115). The P1-14 tunnel stream run passed on `be62601` (ADR-156). ADR-147 defers ADR-084 origin mTLS verification and SG-17 to Phase 5.
 
 This document specifies `zedhubd` as the privileged endpoint agent, updated from the 2026-12-02 baseline for `ADR-104` through `ADR-119` and the P1 process contract. It covers local ownership, control coordination, networking responsibilities, and evidence requirements; detailed transport behavior is in the [data-plane](04-DATA-PLANE-WIREGUARD.md) and [NAT-traversal](05-NAT-TRAVERSAL.md) documents.
 

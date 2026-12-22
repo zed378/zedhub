@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified. Baseline dated 2026-12-02. Records through round 67 on 2026-12-22. Phase 1 exit is not established.
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 68 on 2026-12-22. Phase 1 exit is not established.
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. Owner acceptance remains outstanding. |
+| 2026-12-22 | P1-14 | [Round 68 tunnel run and stalled streams](records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md) | Real tunnel test passed in both modes (ADR-156). Clients that stop reading no longer hold controller goroutines. Parser limit and abuse tests widened. |
 | 2026-12-22 | P1-13 | [Round 67 owner decisions and live abandoning status](records/2026-12-22-P1-13-round67-owner-decisions-and-live-abandoning.md) | ADR-152 to ADR-155 applied, `abandoning` observed in the lab, CLI response checks tightened, tunnel hostname kept out of process arguments. |
 | 2026-12-15 | P1-13 | [Round 66 tests and specification status](records/2026-12-15-P1-13-round66-tests-and-spec-status.md) | Load-dependent test timeout fixed, five test files added, keepalive counters registered, specification status updated. |
 | 2026-12-15 | P1-13 | [Round 65 document consolidation](records/2026-12-15-P1-13-round65-document-consolidation.md) | Documents reconciled with code and accepted ADRs. |

@@ -161,8 +161,8 @@ origin mTLS or `noTLSVerify`. `cloudflare-overwrites-ip` is refused and
 `CF-Connecting-IP` is not trusted. Enrollment through a parameterized hostname,
 a long-lived stream and controller restart must have recorded results before any
 tunnel claim. Such results prove stream behavior only; they do not establish
-ADR-084 compliance or close SG-17. The 2026-12-07 runs provide transport evidence only.
-The operator exit run remains outstanding. ADR-147 defers origin mTLS verification
+ADR-084 compliance or close SG-17. The 2026-12-07 runs and the P1-14
+run of 2026-12-22 (ADR-156) are evidence of stream behavior only. ADR-147 defers origin mTLS verification
 and SG-17 to Phase 5.
 
 Every report records source revision, command, toolchain, host/kernel,

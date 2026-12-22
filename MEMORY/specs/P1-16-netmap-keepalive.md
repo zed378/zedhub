@@ -1,6 +1,6 @@
 # P1-16 — Netmap stream keepalive
 
-**Status:** Design accepted by ADR-139; implemented. The five-minute idle tunnel re-run passed twice on 2026-12-07 ([record](../records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The operator exit run (ADR-147) is outstanding.
+**Status:** Design accepted by ADR-139; implemented. The five-minute idle tunnel re-run passed twice on 2026-12-07 ([record](../records/2026-12-07-P1-rounds36-40-hardening-and-audits.md)); transport evidence only. The exit run on `be62601` (2026-12-22, ADR-156) passed the same idle window.
 
 This specification supplements [P1-08](P1-08-netmap-delivery.md) for application-level liveness on an otherwise idle authenticated netmap stream. It does not revise the netmap authorization, sequencing, lease, or installation contract.
 
@@ -90,7 +90,7 @@ No address, route, DNS, or peer-name behavior changes.
 
 ## 19 — Failures, recovery and compatibility
 
-Queue full skips a keepalive and leaves netmap queue contents intact. A write blocked past the current write deadline closes the stream. Timer cancellation is tied to the stream goroutine. A keepalive arriving before subscription response, nonempty/unknown payload content, or an over-cap rate is a protocol violation and closes the agent stream. Older agents opt out by proto3 default; older controllers ignore the additive field and continue without keepalives. There is no fallback or version renegotiation. Tunnel status remains “implemented in P1-16, awaiting tunnel re-run” until acceptance evidence is recorded.
+Queue full skips a keepalive and leaves netmap queue contents intact. A write blocked past the current write deadline closes the stream. Timer cancellation is tied to the stream goroutine. A keepalive arriving before subscription response, nonempty/unknown payload content, or an over-cap rate is a protocol violation and closes the agent stream. Older agents opt out by proto3 default; older controllers ignore the additive field and continue without keepalives. There is no fallback or version renegotiation. The tunnel evidence is recorded (ADR-156).
 
 ## 20 — Threats, abuse cases, controls and detection
 

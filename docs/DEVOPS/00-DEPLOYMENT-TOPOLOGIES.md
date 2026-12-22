@@ -54,7 +54,7 @@ TCP 443 alone does not guarantee passage through an authenticated HTTP proxy. AD
 
 ## Required origin mTLS certificates (ADR-084)
 
-The December 7 tunnel checks verified idle streams and netmap delivery only. The operator's P1-14 run is still pending. ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5 release acceptance. Whether the installed cloudflared can present the required client certificate remains unverified.
+The tunnel runs of 2026-12-07 and 2026-12-22 (P1-14, ADR-156) verified idle streams and netmap delivery only. ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5 release acceptance. Whether the installed cloudflared can present the required client certificate remains unverified.
 
 The operator's private CA must issue both the controller origin certificate and
 the dedicated `cloudflared` client certificate. Keep the CA signing key outside
@@ -150,7 +150,7 @@ Relay loss affects paths using that relay. See [failure modes](../ARCHITECTURE/1
 | Separation | Controller and relay observe ciphertext only for user traffic |
 | Persistence | Restart and isolated restore checks preserve membership and policy |
 | Recovery | [Runbooks](03-RUNBOOKS.md) exercised against the selected topology |
-| Port allocation | ADR-039 specifies listener ports and endpoints. ADR-084 covers private-CA certificate issuance and rotation. ADR-121 sets a `5 s` shutdown timeout and `64 KiB` cert/CA bounds (`initial value`). ADR-050, ADR-081 and ADR-093 cover TLS and proxy behavior. The operator's tunnel stream run is due at P1 exit. Origin mTLS and header verification are due at P5 release acceptance (ADR-147). Firewall tables remain open. |
+| Port allocation | ADR-039 specifies listener ports and endpoints. ADR-084 covers private-CA certificate issuance and rotation. ADR-121 sets a `5 s` shutdown timeout and `64 KiB` cert/CA bounds (`initial value`). ADR-050, ADR-081 and ADR-093 cover TLS and proxy behavior. The P1 tunnel stream run passed on 2026-12-22 (ADR-156). Origin mTLS and header verification are due at P5 release acceptance (ADR-147). Firewall tables remain open. |
 | HA design | PG-20 closed. Version 1.0 uses a single controller with backup and restore (ADR-024). |
 
 No Kubernetes operator, hosted offering, L2 bridge or other VPN protocol

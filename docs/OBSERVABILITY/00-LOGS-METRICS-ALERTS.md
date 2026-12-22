@@ -78,7 +78,7 @@ Only the enforcing layer can supply those finer categories; never infer
 them from error strings. Production hooks must preserve this boundary and
 avoid duplicate decorator/branch rejection lines.
 
-Per ADR-148 (amending ADR-144), the bounded stream-worker joiner starts as `Connect` returns, when gRPC cancels the RPC context and releases `Send`/`Recv`, so the handler's status code is kept.
+Per ADR-148 (amending ADR-144), the bounded stream-worker joiner starts as `Connect` returns, when gRPC cancels the RPC context and releases `Send`/`Recv`, so the handler's status code is kept. gRPC first writes the remaining data and the status, so the controller limits that write to the shorter of the write deadline and `2 s` (`initial value`) and then resets the stream. When the peer does not read its socket at all, the connection closes after the write deadline plus the 5 s that `crypto/tls` waits to send `close_notify`; a join timeout can be counted in that case.
 
 These events are separate from transactional administrative audit records.
 Under ADR-125 (PG-29), operational logs write `slog` text to `stderr` with UTC

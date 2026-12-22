@@ -2815,3 +2815,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Reading the Linux route table now (new netlink code and a rule for default routes, for an advisory message).
 
 **Consequences**: The absence of a warning does not mean that no route overlaps, and documents must not claim it does. The warning is advice, not a security control. Route inspection stays with PG-16.
+
+## ADR-156 — The coordinator runs the Phase 1 tunnel test (amends ADR-147)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-14 |
+| Decision maker | Product owner |
+
+**Context**: ADR-147 (1) leaves the real tunnel stream run to the operator in their own session. On 2026-12-22 the owner supplied the lab hostname, stated that the tunnel route is unchanged since 2026-12-07, and asked the coordinator to run the tests on the lab VM independently.
+
+**Decision**: The coordinator may run `test/lab/tunnel/run-p1-14.sh` on the lab VM with the hostname the owner supplied. The other parts of ADR-147 stay in force: the hostname never enters the repository, logs, evidence or process arguments, only the fixed sanitized result is recorded, and the run makes no claim about origin authentication or `CF-Connecting-IP`.
+
+**Alternatives considered**: Waiting for an operator run (ADR-147).
+
+**Consequences**: A passing coordinator run meets the tunnel requirement of P1-14. The owner still decides Phase 1 exit.

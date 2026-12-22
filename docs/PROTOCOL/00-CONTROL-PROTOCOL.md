@@ -62,7 +62,7 @@ Transport failure, cancellation, client stream closure, handshake deadline, malf
 
 Errors terminate `Connect` with gRPC status codes under the existing failure/admission semantics (including resource-exhausted for exhausted admission); there is no typed rejection message because the documents do not fix a complete rejection payload/code table. Never put credentials, proofs or raw netmaps in status details. ADR-083 fixes P1 hello validation and support at 1.0 only. Multi-major selection remains PG-08. A client that closes its side before its netmap subscription is accepted receives `Canceled` with the fixed message `stream closed by client` (ADR-150).
 
-Keepalive is an additive field/message under protocol 1.0 (ADR-139). The transcript and golden vectors remain unchanged. Older agents leave `accepts_keepalive` false and are not sent keepalives. ADR-139 requires older controllers to ignore the unknown request field and continue netmap delivery without sending keepalives. `buf breaking` remains required. P1-16 implements keepalives. The P1-14 operator tunnel run remains outstanding (ADR-147).
+Keepalive is an additive field/message under protocol 1.0 (ADR-139). The transcript and golden vectors remain unchanged. Older agents leave `accepts_keepalive` false and are not sent keepalives. ADR-139 requires older controllers to ignore the unknown request field and continue netmap delivery without sending keepalives. `buf breaking` remains required. P1-16 implements keepalives. The tunnel stream run passed on `be62601` (2026-12-22, ADR-156).
 
 ### Defined ENROLL payload and remaining bounds (ADR-032, ADR-054, ADR-061, ADR-067, ADR-072)
 
@@ -277,7 +277,7 @@ Fuzzing is required when a parser is introduced, even though Phase 5 also consol
 |---|---|
 | PG-08 | ADR-054 fixes transcript bytes, operation values, direct Ed25519 input and golden vectors. ADR-067 fixes `Connect` and its wrappers. ADR-083 fixes hello range validation and the P1 support window. Multi-major selection, later support windows and P3 key-rotation messages remain open. |
 | SG-02 | ADR-040 fixes ledger/expiry/consumption/capacity/restart rules, ADR-054 exact bytes and ADR-060 initial admission budgets. AB-02 evidence, SG-03 measurements and SG-17 trusted source/logical connection evidence remain open |
-| SG-17 | The operator must run the real tunnel stream test for P1-14 (ADR-085, ADR-119, ADR-147). ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5. P1 evidence establishes neither origin authentication nor `CF-Connecting-IP` trust. |
+| SG-17 | The real tunnel stream test for P1-14 passed on 2026-12-22 (ADR-085, ADR-119, ADR-156). ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5. P1 evidence establishes neither origin authentication nor `CF-Connecting-IP` trust. |
 | PG-09 | ADR-030 and ADR-051 specify snapshot/delta delivery and durable commit-to-stream ordering. Crash-ordering evidence remains under SG-16. |
 | SG-01 | Cached authorization, key expiry, revocation, and clock skew during outages |
 | SG-03 | ADR-046 and ADR-060 initial control/admission budgets decided; P1-13 measurements, AB-04/AB-05 evidence, remaining field limits and P2 budgets stay open |

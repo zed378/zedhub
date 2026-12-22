@@ -176,7 +176,7 @@ unmodelled conditions.
 
 ### Historical rounds 30 to 33 overlay status and evidence limits
 
-The [VM run on `615a4b8`](../../MEMORY/records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) supersedes the earlier failures below. S1 through S6 and S8 passed. The operator tunnel exit run remains outstanding (ADR-147).
+The [VM run on `615a4b8`](../../MEMORY/records/2026-12-08-P1-rounds41-57-adr141-148-and-lab.md) supersedes the earlier failures below. S1 through S6 and S8 passed. The tunnel stream run passed on `be62601` (2026-12-22, ADR-156).
 
 Historical overlay lab VM evidence after round 33: `test/lab/overlay/run.sh` passed
 controller TLS 1.3 serve, `S1` enrollment, `S2` netmap visibility, `S3` allowed
@@ -242,8 +242,8 @@ enroll with the hostname in the protected agent configuration and protected key 
 observe a long-lived stream, and restart the controller. Retain sanitized
 commands, revision, durations, reconnect/epoch outcomes and failures. Dry run
 does not demonstrate a live stream. The 2026-12-07 runs provide transport
-evidence only. Under ADR-147, the operator runs the exit check in their own
-session and supplies only the fixed sanitized result. Origin mTLS verification
+evidence only. The exit check passed on 2026-12-22, run by the coordinator under
+ADR-156; only the fixed sanitized result is recorded. Origin mTLS verification
 and SG-17 are deferred to Phase 5.
 
 **Historical Round 29 context (superseded by Rounds 30–33):** In Round 28, `negative-test.sh` (5 checks) and `ZHLAB_PREFLIGHT_ONLY=1` passed on the lab VM (`MEMORY/records/2026-12-06-P1-round28-zedhubd-bootstrap.md`). On the first real overlay lab VM run feeding Round 29, `test/lab/overlay/run.sh` passed controller TLS 1.3 startup and `S1`, then failed in `S2`; Round 29 fixes resolved `S2` and `S3` (`MEMORY/records/2026-12-06-P1-round29-overlay-s1-s3.md`), and Rounds 30–33 added `s4.sh`, `s5.sh`, `s6.sh`, `inject/`, and containment fixes leading to the `S1`–`S4(d)` pass / `S4(e1)` failure state above.

@@ -4,7 +4,7 @@
 
 This index maps the Zedhub baseline specification by subject. `docs/` describes what must be true; [`../TASKS/README.md`](../TASKS/README.md) describes the order and completion of work; [`../MEMORY/README.md`](../MEMORY/README.md) records what was decided and done.
 
-Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phase 1 is in progress. NAT traversal and relay (P2), DNS and account login (P3), console (P4), and the updater (P5) remain planned. Network lock is proposed for P5 (ADR-019). Backup/restore implementation and recovery-drill evidence must be checked separately; no recovery guarantee follows from the runbook. The December 7 Cloudflare Tunnel checks cover transport only. The operator's exit run is pending. ADR-147 defers origin mTLS verification (ADR-084) and SG-17 to Phase 5. Performance figures labelled `target` or `initial value` are not measurements.
+Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phase 1 is in progress. NAT traversal and relay (P2), DNS and account login (P3), console (P4), and the updater (P5) remain planned. Network lock is proposed for P5 (ADR-019). Backup/restore implementation and recovery-drill evidence must be checked separately; no recovery guarantee follows from the runbook. The December 7 Cloudflare Tunnel checks cover transport only. The tunnel stream run passed on `be62601` (2026-12-22, ADR-156). ADR-147 defers origin mTLS verification (ADR-084) and SG-17 to Phase 5. Performance figures labelled `target` or `initial value` are not measurements.
 
 ## Project entry points
 

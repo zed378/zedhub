@@ -5,8 +5,6 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,6 +16,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/config"
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/daemon"
+	"github.com/zed378/zedhub/internal/agent/discovery"
 	"github.com/zed378/zedhub/internal/agent/enrollflow"
 	"github.com/zed378/zedhub/internal/agent/filter"
 	"github.com/zed378/zedhub/internal/agent/hostlinux"
@@ -234,8 +233,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	// The handler resolves the supervisor only after Listen; construction itself
 	// must not admit mutations or start a worker (ADR-109, U149).
 	handler := &daemon.ForwardingHandler{}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	socket, err := localapi.NewServer(localapi.Config{Path: opts.SocketPath, OperatorGroup: cfg.OperatorGroup, Logger: logger}, handler)
+	socket, err := localapi.NewServer(localapi.Config{Path: opts.SocketPath, OperatorGroup: cfg.OperatorGroup, Logger: events.logger}, handler)
 	if err != nil {
 		return p, ErrStartup
 	}
@@ -313,6 +311,7 @@ type session struct {
 	receiver  *agentnetmap.Receiver
 	control   *control.Client
 	views     *adapters.Views
+	discovery *discovery.Service
 	recovered bool
 	tornDown  bool
 }
@@ -344,11 +343,14 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	if err != nil {
 		return nil, ErrStartup
 	}
+	overlay, maps := &overlayAddrs{}, &lateRelayMaps{}
+	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay)
 	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: applier, OnLeaseExpired: views.Detach})
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: applier, overlay: overlay, notifier: finder}, OnLeaseExpired: views.Detach})
 	if err != nil {
 		return nil, ErrStartup
 	}
+	maps.receiver = receiver
 	auth, err := control.NewMachineAuthenticator(control.MachineAuthenticatorConfig{Identity: key, ControllerID: cfg.ControllerID, NetworkID: rec.NetworkID, NodeID: rec.NodeID})
 	if err != nil {
 		return nil, ErrStartup
@@ -359,7 +361,7 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	if err != nil {
 		return nil, ErrStartup
 	}
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, tornDown: true}, nil
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -449,7 +451,7 @@ func (s controlSlot) Run(ctx context.Context) error {
 	if v == nil {
 		return ErrStartup
 	}
-	return v.control.Run(ctx)
+	return runWithDiscovery(ctx, v.discovery.Run, v.control.Run)
 }
 func (s controlSlot) Status() control.ClientStatus {
 	if v := s.get(); v != nil {

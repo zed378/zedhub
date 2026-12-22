@@ -247,6 +247,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if errors.Is(err, net.ErrClosed) {
 		err = nil
 	}
+	if err != nil {
+		// A peer that stopped reading holds a response write past ctx, and
+		// grpcServer.Stop would wait for it. Closing its connection ends it (AB-05).
+		_ = s.httpServer.Close()
+	}
 	s.grpcServer.Stop()
 	s.wg.Wait()
 	return err

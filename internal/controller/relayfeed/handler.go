@@ -194,7 +194,10 @@ func (h *Handler) FetchState(stream grpc.BidiStreamingServer[relayv1.FetchStateR
 		outcome = OutcomeLimited
 		return status.Error(codes.ResourceExhausted, errMsgLimited)
 	}
-	defer release()
+	// The response is written after this method returns. The stream context ends
+	// when that write has ended, so a relay that stops reading keeps its slot
+	// until the server aborts the response (AB-05).
+	context.AfterFunc(streamCtx, release)
 
 	exchangeCtx, cancel := context.WithTimeout(streamCtx, h.exchangeTimeout)
 	defer cancel()

@@ -675,7 +675,7 @@ func (s *Store) TransitionNodeState(ctx context.Context, params store.Transition
 		// ADR-136 / ADR-166: record a per-node cutoff in the same transaction as disable,
 		// remove, or expire. Re-enabling leaves the entry in place; the cutoff makes newer tokens valid.
 		if reason, ok := revocationReasonForNodeState(params.ToState); ok {
-			if err := s.insertRelayRevocationTx(ctx, tx, params.NetworkID, params.NodeID, params.NowUnix, reason); err != nil {
+			if _, err := s.insertRelayRevocationTx(ctx, tx, params.NetworkID, params.NodeID, params.NowUnix, reason); err != nil {
 				return err
 			}
 		}

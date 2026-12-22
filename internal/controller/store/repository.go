@@ -46,6 +46,7 @@ type Repository interface {
 	// Relays, signing-key metadata, revocations, and token eligibility (P2-04, ADR-136, ADR-164, ADR-166, ADR-168)
 	AddRelay(ctx context.Context, params CreateRelayParams) (*Relay, error)
 	GetRelay(ctx context.Context, relayID ID) (*Relay, error)
+	GetRelayByName(ctx context.Context, name string) (*Relay, error)
 	GetActiveRelay(ctx context.Context, relayID ID) (*Relay, error)
 	ListRelays(ctx context.Context, req ListRelaysRequest) (*Page[Relay], error)
 	ListEnabledRelays(ctx context.Context) (*RelayMapView, error)
@@ -57,6 +58,8 @@ type Repository interface {
 	ListRelaySigningKeys(ctx context.Context, req PageRequest) (*Page[RelaySigningKey], error)
 	RetireRelaySigningKey(ctx context.Context, params RetireRelaySigningKeyParams) (*RelaySigningKey, error)
 	ReadRelayState(ctx context.Context, nowUnix int64) (*RelayFeedState, error)
+	RevokeRelayTokensForNode(ctx context.Context, params RevokeRelayTokensParams) (*RelayRevocation, error)
+	ListRelayRevocations(ctx context.Context, nowUnix int64, req PageRequest) (*Page[RelayRevocation], error)
 	PruneExpiredRelayRevocations(ctx context.Context, nowUnix int64, limit int) (int64, error)
 	LookupRelayTokenEligibility(ctx context.Context, networkID, sourceNodeID, destNodeID ID, nowUnix int64) (*RelayTokenEligibility, error)
 

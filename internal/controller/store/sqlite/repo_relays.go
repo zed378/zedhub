@@ -73,6 +73,29 @@ func (s *Store) GetRelay(ctx context.Context, relayID store.ID) (*store.Relay, e
 	return out, err
 }
 
+// GetRelayByName looks up a relay by its unique name, removed relays included.
+func (s *Store) GetRelayByName(ctx context.Context, name string) (*store.Relay, error) {
+	if err := store.ValidateRelayName(name); err != nil {
+		return nil, err
+	}
+	var out *store.Relay
+	err := s.withReadTx(ctx, "get relay by name", func(tx *sql.Tx) error {
+		r, err := scanRelay(tx.QueryRowContext(
+			ctx,
+			`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
+			        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
+			 FROM relays WHERE name = ?`,
+			name,
+		))
+		if err != nil {
+			return err
+		}
+		out = r
+		return nil
+	})
+	return out, err
+}
+
 // GetActiveRelay looks up an enabled, non-removed relay with its Ed25519 identity key (ADR-166).
 // Unknown, disabled, and removed relays all return store.ErrNotFound so callers can respond uniformly.
 func (s *Store) GetActiveRelay(ctx context.Context, relayID store.ID) (*store.Relay, error) {
@@ -258,6 +281,9 @@ func (s *Store) UpdateRelay(ctx context.Context, params store.UpdateRelayParams)
 		}
 		if existing.RemovedAt != nil {
 			return store.ErrInvalidTransition
+		}
+		if !existing.SameSettings(params.Expected) {
+			return store.ErrConflict
 		}
 
 		if _, err := tx.ExecContext(
@@ -947,14 +973,14 @@ func revocationReasonForNodeState(state store.NodeState) (store.RelayRevocationR
 // insertRelayRevocationTx inserts a per-node cutoff inside the caller's write transaction.
 // When adding a row would exceed MaxRelayRevocations (4096), it raises the installation-wide
 // cutoff to cover the oldest entries and deletes all rows covered by that cutoff (P2-04 section 13.6).
-func (s *Store) insertRelayRevocationTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID, nowUnix int64, reason store.RelayRevocationReason) error {
+func (s *Store) insertRelayRevocationTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID, nowUnix int64, reason store.RelayRevocationReason) (*store.RelayRevocation, error) {
 	if !reason.IsValid() || nowUnix < 0 || nowUnix > math.MaxInt64-store.RelayRevocationRetentionSeconds {
-		return fmt.Errorf("%w: invalid relay revocation parameters", store.ErrInvalidInput)
+		return nil, fmt.Errorf("%w: invalid relay revocation parameters", store.ErrInvalidInput)
 	}
 
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM relay_revocations`).Scan(&count); err != nil {
-		return err
+		return nil, err
 	}
 	if count >= store.MaxRelayRevocations {
 		overflow := count - store.MaxRelayRevocations + 1
@@ -968,10 +994,10 @@ func (s *Store) insertRelayRevocationTx(ctx context.Context, tx *sql.Tx, network
 			 )`,
 			overflow,
 		).Scan(&maxReplaced); err != nil {
-			return err
+			return nil, err
 		}
 		if !maxReplaced.Valid || maxReplaced.Int64 < 0 {
-			return store.ErrStorage
+			return nil, store.ErrStorage
 		}
 
 		var existingCutoff sql.NullInt64
@@ -979,7 +1005,7 @@ func (s *Store) insertRelayRevocationTx(ctx context.Context, tx *sql.Tx, network
 			ctx,
 			`SELECT revoked_before_unix_s FROM relay_map_state WHERE singleton_key = 1`,
 		).Scan(&existingCutoff); err != nil {
-			return err
+			return nil, err
 		}
 		newCutoff := maxReplaced.Int64
 		if existingCutoff.Valid && existingCutoff.Int64 > newCutoff {
@@ -991,20 +1017,20 @@ func (s *Store) insertRelayRevocationTx(ctx context.Context, tx *sql.Tx, network
 			`UPDATE relay_map_state SET revoked_before_unix_s = ? WHERE singleton_key = 1`,
 			newCutoff,
 		); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`DELETE FROM relay_revocations WHERE revoked_before_unix_s <= ?`,
 			newCutoff,
 		); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	revID, err := store.NewID()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.ExecContext(
 		ctx,
@@ -1012,9 +1038,20 @@ func (s *Store) insertRelayRevocationTx(ctx context.Context, tx *sql.Tx, network
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		revID[:], networkID[:], nodeID[:], nowUnix, nowUnix+store.RelayRevocationRetentionSeconds, string(reason), nowUnix,
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return s.incrementRelayFeedRevisionTx(ctx, tx)
+	if err := s.incrementRelayFeedRevisionTx(ctx, tx); err != nil {
+		return nil, err
+	}
+	return &store.RelayRevocation{
+		RevocationID:       revID,
+		NetworkID:          networkID,
+		NodeID:             nodeID,
+		RevokedBeforeUnixS: nowUnix,
+		ExpiresAt:          nowUnix + store.RelayRevocationRetentionSeconds,
+		Reason:             reason,
+		CreatedAt:          nowUnix,
+	}, nil
 }
 
 func ensureEnabledRelayCapacityTx(ctx context.Context, tx *sql.Tx) error {

@@ -131,7 +131,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant|relay|relay-revoke> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -228,13 +228,17 @@ func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return runAdminNode(ctx, args[1:], stdout, opts)
 	case "grant":
 		return runAdminGrant(ctx, args[1:], stdout, opts)
+	case "relay":
+		return runAdminRelay(ctx, args[1:], stdout, opts)
+	case "relay-revoke":
+		return runAdminRelayRevoke(ctx, args[1:], stdout, opts)
 	default:
 		return fmt.Errorf("%w: unknown admin subcommand", cli.ErrInvalidFlag)
 	}
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant|relay|relay-revoke> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -255,6 +259,15 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  grant create          Grant directed ICMP/ICMPv6 echo initiation")
 	_, _ = fmt.Fprintln(w, "  grant list            List directed echo grants in a network")
 	_, _ = fmt.Fprintln(w, "  grant revoke          Revoke a directed echo grant")
+	_, _ = fmt.Fprintln(w, "  relay add             Register an enabled relay")
+	_, _ = fmt.Fprintln(w, "  relay list            List relays")
+	_, _ = fmt.Fprintln(w, "  relay get             Inspect a relay (alias: inspect)")
+	_, _ = fmt.Fprintln(w, "  relay update          Update relay settings")
+	_, _ = fmt.Fprintln(w, "  relay enable          Enable a disabled relay")
+	_, _ = fmt.Fprintln(w, "  relay disable         Disable an enabled relay")
+	_, _ = fmt.Fprintln(w, "  relay remove          Permanently tombstone and remove a relay")
+	_, _ = fmt.Fprintln(w, "  relay-revoke add      Revoke existing relay tokens for a node (node stays active; new tokens allowed)")
+	_, _ = fmt.Fprintln(w, "  relay-revoke list     List unexpired relay token revocations")
 }
 
 func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {

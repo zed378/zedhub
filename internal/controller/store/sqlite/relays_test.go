@@ -388,9 +388,14 @@ func TestSQLite_RelayCRUD_AuditAndOutboxAtomic(t *testing.T) {
 	}
 
 	// Update with audit failure rolls back cleanly, then clean update succeeds.
+	current, err := s.GetRelay(ctx, relayID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.SetFaultHookForTesting(sqlite.FaultAuditInsert)
 	if _, err := s.UpdateRelay(ctx, store.UpdateRelayParams{
 		RelayID:        relayID,
+		Expected:       current,
 		Name:           "relay-1-renamed",
 		Hostname:       "relay-1b.zhlab.test",
 		TLSServerName:  "relay-1b.zhlab.test",
@@ -409,6 +414,7 @@ func TestSQLite_RelayCRUD_AuditAndOutboxAtomic(t *testing.T) {
 
 	updated, err := s.UpdateRelay(ctx, store.UpdateRelayParams{
 		RelayID:        relayID,
+		Expected:       current,
 		Name:           "relay-1-renamed",
 		Hostname:       "relay-1b.zhlab.test",
 		TLSServerName:  "relay-1b.zhlab.test",
@@ -424,6 +430,27 @@ func TestSQLite_RelayCRUD_AuditAndOutboxAtomic(t *testing.T) {
 	}
 	if updated.Name != "relay-1-renamed" || updated.TCPPort != 8443 || updated.IPv6Addr != nil || !updated.Enabled {
 		t.Fatalf("unexpected updated relay: %+v", updated)
+	}
+
+	// A second edit built from the state before that update is refused and changes nothing.
+	if _, err := s.UpdateRelay(ctx, store.UpdateRelayParams{
+		RelayID:        relayID,
+		Expected:       current,
+		Name:           current.Name,
+		Hostname:       current.Hostname,
+		TLSServerName:  current.TLSServerName,
+		TCPPort:        9443,
+		IdentityPubKey: idPub,
+		NowUnix:        now + 5,
+		Audit:          testAudit(store.AuditActionRelayUpdate, "relay", &relayID, now+5),
+	}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("stale UpdateRelay err = %v, want ErrConflict", err)
+	}
+	if byName, err := s.GetRelayByName(ctx, "relay-1-renamed"); err != nil || byName.RelayID != relayID || !byName.SameSettings(updated) {
+		t.Fatalf("GetRelayByName after stale update = %+v err=%v", byName, err)
+	}
+	if _, err := s.GetRelayByName(ctx, "relay-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetRelayByName(old name) err = %v, want ErrNotFound", err)
 	}
 	posBefore = checkRevisionAndOutbox(2, 2, posBefore)
 
@@ -511,6 +538,7 @@ func TestSQLite_RelayCRUD_AuditAndOutboxAtomic(t *testing.T) {
 	}
 	if _, err := s.UpdateRelay(ctx, store.UpdateRelayParams{
 		RelayID:        relayID,
+		Expected:       current,
 		Name:           "relay-resurrect",
 		Hostname:       "relay-1.zhlab.test",
 		TLSServerName:  "relay-1.zhlab.test",

@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 )
@@ -98,6 +99,22 @@ type Relay struct {
 	RemovedAt      *int64
 }
 
+// SameSettings reports whether two relays have equal admin-editable settings.
+// Enabled state and timestamps are not compared: they have their own transitions.
+func (r *Relay) SameSettings(o *Relay) bool {
+	return r.Name == o.Name && r.Hostname == o.Hostname && r.TLSServerName == o.TLSServerName &&
+		r.TCPPort == o.TCPPort && r.UDPRelayPort == o.UDPRelayPort && r.UDPSTUNPort == o.UDPSTUNPort &&
+		equalOptional(r.IPv4Addr, o.IPv4Addr) && equalOptional(r.IPv6Addr, o.IPv6Addr) &&
+		r.IdentityPubKey == o.IdentityPubKey
+}
+
+func equalOptional[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // RelayMapView pairs the enabled relay list (sorted by relay_id) with the monotonic map revision for netmap compilation.
 type RelayMapView struct {
 	Revision uint64
@@ -183,7 +200,11 @@ func (p CreateRelayParams) Validate() error {
 
 // UpdateRelayParams defines inputs for updating mutable fields of a non-removed relay.
 type UpdateRelayParams struct {
-	RelayID        ID
+	RelayID ID
+	// Expected is the relay the caller read before building this full replacement.
+	// The update fails with ErrConflict when the stored settings differ from it, so
+	// two concurrent partial edits cannot silently undo each other.
+	Expected       *Relay
 	Name           string
 	Hostname       string
 	TLSServerName  string
@@ -201,6 +222,9 @@ type UpdateRelayParams struct {
 func (p UpdateRelayParams) Validate() error {
 	if p.RelayID.IsZero() {
 		return fmt.Errorf("%w: relay_id is required", ErrInvalidInput)
+	}
+	if p.Expected == nil || p.Expected.RelayID != p.RelayID {
+		return fmt.Errorf("%w: the expected current relay is required", ErrInvalidInput)
 	}
 	if err := validateRelayFields(p.Name, p.Hostname, p.TLSServerName, p.TCPPort, p.UDPRelayPort, p.IPv4Addr, p.IPv6Addr, p.IdentityPubKey); err != nil {
 		return err
@@ -261,6 +285,25 @@ type RetireRelaySigningKeyParams struct {
 func (p RetireRelaySigningKeyParams) Validate() error {
 	if p.KeyID == ([RelayKeyIDLength]byte{}) {
 		return fmt.Errorf("%w: signing key_id is required", ErrInvalidInput)
+	}
+	return p.Audit.Validate()
+}
+
+// RevokeRelayTokensParams defines inputs for manual per-node relay token revocation (ADR-136, ADR-166).
+// The node itself stays active, so a new token issued after NowUnix is permitted.
+type RevokeRelayTokensParams struct {
+	NodeID  ID
+	NowUnix int64
+	Audit   AuditInput
+}
+
+// Validate checks manual relay token revocation inputs.
+func (p RevokeRelayTokensParams) Validate() error {
+	if p.NodeID.IsZero() {
+		return fmt.Errorf("%w: node_id is required", ErrInvalidInput)
+	}
+	if p.NowUnix < 0 || p.NowUnix > math.MaxInt64-RelayRevocationRetentionSeconds {
+		return fmt.Errorf("%w: invalid relay revocation timestamp", ErrInvalidInput)
 	}
 	return p.Audit.Validate()
 }

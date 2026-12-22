@@ -1,6 +1,6 @@
 # 02 — Phase 2: NAT Traversal and Relay
 
-**Status:** Active phase since 2026-12-22 (Phase 1 exit accepted, ADR-163); no implementation is complete.
+**Status:** Active phase since 2026-12-22 (Phase 1 exit accepted, ADR-163); no implementation is complete. Owner decisions for this phase: ADR-164 to ADR-170.
 
 This phase plans outbound NAT traversal, authenticated discovery, self-hosted relay forwarding, path selection, network-change recovery, router-assisted mapping, and `zedhub netcheck`. Direct paths carry WireGuard ciphertext between peers; relays forward ciphertext they cannot decrypt. Member nodes need no public IP, but the controller and at least one relay must be reachable by every node. Q-01 and Q-03 retain the deployment and relay-host decisions.
 
@@ -12,7 +12,7 @@ No P2 work starts before the [P1 exit](PHASE-1-CORE-OVERLAY.md) is accepted. Rea
 |---|---|
 | Traversal | Two nodes behind every lab NAT combination connect through authenticated encrypted paths. |
 | Direct-path target | All lab combinations except symmetric-to-symmetric establish direct paths; symmetric-to-symmetric uses relay. This is a lab acceptance target, not a guarantee for arbitrary real NATs. |
-| Relay | TCP/TLS on port 443 and UDP transports forward only authenticated nodes' WireGuard ciphertext. |
+| Relay | TCP/TLS on port 443 (UDP is deferred, ADR-168) forwards only authenticated nodes' WireGuard ciphertext. |
 | Upgrade and roaming | Relay is available from the first packet when direct connectivity is unavailable; working direct paths replace relay paths; network changes recover within the approved target. |
 | Security | Automated AB-06..AB-10 pass and P1 abuse regressions remain green. |
 | Evidence | CI, NAT matrix, fault injection, fuzz targets, and safe captures identify the reviewed commit and environment. |
@@ -70,13 +70,13 @@ P3 starts only after all cards and the P2 exit criteria pass. An unmet traversal
 
 **Abuse cases tested** — AB-08 for open-relay, expired-token, and context-substitution attempts; AB-21 for token/signing diagnostics.
 
-### P2-05 — Relay forwarding over TCP/TLS and UDP
+### P2-05 — Relay forwarding over TCP/TLS
 
 **Size:** L (estimate) · **Depends on:** P2-04 · **References:** [Relay protocol](../docs/PROTOCOL/03-RELAY-PROTOCOL.md), [Relay](../docs/ARCHITECTURE/06-RELAY.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Deployment topologies](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) · **Specification required:** Yes — relay protocol, authentication, and resource accounting · **Surface:** relay, agent, protocol
 
-**Goal** — forward already encrypted WireGuard packets by destination node key over TCP/TLS on port 443 and over UDP.
+**Goal** — forward already encrypted WireGuard packets by destination node key over TCP/TLS on port 443. The UDP transport is deferred to PG-50 (ADR-168).
 
-**DoD** — `zedhub-relay` validates relay authorization before forwarding on either transport. The approved protocol defines framing, association of a connection/datagram with authenticated identity, keepalive, destination lookup, and bounded resource use. Oversized frames, invalid destinations, stalled clients, queue overflow, and disconnects have tested handling. UDP is not an unauthenticated bypass of TCP/TLS. Relay has no WireGuard private key or user-plaintext interface. TCP/TLS and UDP parsers have size limits and fuzz targets. Co-hosting controller and relay on port 443 follows the approved deployment specification; unresolved listener/routing details block that topology rather than creating an undocumented public port.
+**DoD** — `zedhub-relay` validates relay authorization before forwarding. The approved protocol defines framing, association of a connection/datagram with authenticated identity, keepalive, destination lookup, and bounded resource use. Oversized frames, invalid destinations, stalled clients, queue overflow, and disconnects have tested handling. No listener opens on UDP 3479. Relay has no WireGuard private key or user-plaintext interface. Relay parsers have size limits and fuzz targets. Co-hosting controller and relay on port 443 follows the approved deployment specification; unresolved listener/routing details block that topology rather than creating an undocumented public port.
 
 **Abuse cases tested** — AB-08 for unauthenticated use, quota/rate enforcement, and expired authorization; AB-09 for metadata exposure review; AB-10 for no plaintext fallback.
 

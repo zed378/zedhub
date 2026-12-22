@@ -2951,3 +2951,122 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Hold the exit until S7 runs in a lab with its own clock, or until every PG-49 item is fixed.
 
 **Consequences**: A card marked DONE here can still have an entry in PG-49; the entry, not the card, tracks the rest. The acceptance covers the limited Linux overlay of Phase 1. It is no release or production acceptance, and no claim about origin authentication.
+
+## ADR-164 — Relay tokens name one node pair and share one relay connection
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P2-04, P2-05 (SG-04, PG-11) |
+| Decision maker | Product owner |
+
+**Context**: ADR-136 binds a relay token to a node pair, while ADR-008 gives a node one relay connection for all its peers (at most 49 in P1 views). No document said how the two fit together.
+
+**Decision**: A node keeps one connection per relay. For each peer it wants to reach through that relay, it presents a token for the directed pair (itself, that peer) inside the connection. The relay forwards only between pairs admitted this way. The agent requests a token from the controller when it needs one, over the authenticated control stream; tokens are not part of the netmap. ADR-136 stays as written.
+
+**Alternatives considered**: One token per node (fewer tokens, but the relay would carry packets between nodes that have no grant, and ADR-136 would change), and one relay connection per pair (up to 49 connections per node).
+
+**Consequences**: The relay protocol needs a frame that admits a pair (P2-05). Reaching a new peer through a relay needs a reachable controller. The receiving agent still filters every packet.
+
+## ADR-165 — A new relay session needs a reachable controller
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P2-04, P2-06, P2-09 (SG-04) |
+| Decision maker | Product owner |
+
+**Context**: ADR-045 lets an installed netmap work for up to 24 hours without the controller, but a relay token lives 5 minutes (ADR-136). A node that loses its relay connection during a longer outage has no valid token.
+
+**Decision**: ADR-136 stays strict. A relay session that is already open continues until its lease or key cutoff. A new or repeated session after the token has expired fails closed until the controller answers again. Direct paths are not affected. The relay keeps its record of used tokens in memory only.
+
+**Alternatives considered**: A reserve token that lives as long as the 24 hour lease (reconnection during an outage, but a stolen token would be useful for much longer).
+
+**Consequences**: The operator documentation must say that relayed peers can lose their connection during a controller outage longer than 5 minutes. After a relay restart, an unexpired token can be used once more.
+
+## ADR-166 — The relay fetches keys and the block list from the controller
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P2-04, P2-05 (SG-04, PG-11) |
+| Decision maker | Product owner (a relay-initiated connection every 30 s); limits below set by the orchestrator |
+
+**Context**: ADR-136 requires a small revocation list, but the relay had no link to the controller. ADR-021 puts the controller behind Cloudflare Tunnel and the relay on its own VPS.
+
+**Decision**: The relay opens an outbound TLS 1.3 connection to the controller endpoint and authenticates with its own Ed25519 identity key, which it generates locally. The administrator registers the public half on the controller. Every 30 s (`initial value`) the relay fetches the public token verification keys and the block list. Block entries name a node and a cutoff time, not single tokens. A relay that has not yet fetched this state, or whose last successful fetch is more than 5 minutes old (`initial value`), refuses new admissions. Open sessions continue until their cutoff.
+
+**Alternatives considered**: Files copied by the operator (no new connection, but a block takes effect only after the copy), and no block list (a disabled node could use the relay until its session ends, at most 24 hours).
+
+**Consequences**: There is one more credential, one more controller service and one more parser to bound and fuzz. The relay identity gives no access to nodes, netmaps or administration. In the reference deployment the tunnel provider can read and change this traffic, as it can for all control traffic (ADR-034); it could therefore admit traffic to the relay, but not decrypt it. A disabled node loses relay use within about 30 s while the link works.
+
+## ADR-167 — Protocol 1.1 carries the Phase 2 additions; 1.0 stays supported
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted; widens the version window of ADR-083 |
+| Task | P2-02, P2-03, P2-04 (PG-08) |
+| Decision maker | Product owner |
+
+**Context**: Phase 1 agents and controllers reject unknown protocol fields, and both accept version 1.0 only (ADR-083). Phase 2 adds fields and messages.
+
+**Decision**: Phase 2 agents and controllers support 1.0 and 1.1 and select the highest version both sides support. Phase 2 fields and messages are used only when 1.1 was selected. A 1.0 stream looks exactly as in Phase 1, including digests and golden vectors. Unknown fields stay refused in both versions.
+
+**Alternatives considered**: One coordinated upgrade of the controller and all nodes (simpler code, but against hard rule 16).
+
+**Consequences**: Nodes can be upgraded one by one. Tests cover every mix of Phase 1 and Phase 2 agents and controllers. A 1.0 node has no relay and no discovered addresses.
+
+## ADR-168 — Phase 2 ships the TCP/TLS relay; the UDP relay comes later
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted; amends the delivery scope of ADR-008 and ADR-039 for Phase 2 |
+| Task | P2-05, P2-11 (PG-11, PG-50) |
+| Decision maker | Product owner |
+
+**Context**: ADR-008 and ADR-039 plan a relay over TCP/TLS on port 443 and over UDP on port 3479. The UDP transport has no security design: it needs its own session setup, encryption and replay protection.
+
+**Decision**: Phase 2 builds the relay over TCP/TLS only. STUN on UDP 3478 is not affected. The UDP relay moves to PG-50 and is decided with measurements of the TCP/TLS relay.
+
+**Alternatives considered**: Both transports in Phase 2, with QUIC or DTLS for UDP (better on networks that lose many packets, but a new library and a larger security review).
+
+**Consequences**: A relayed path can be slow on a network that loses packets, because TCP repeats data that WireGuard users may repeat as well. No listener opens on UDP 3479, and tokens for UDP are neither issued nor accepted. The P2-05 and P2-11 criteria and the Phase 2 gate name TCP/TLS only.
+
+## ADR-169 — The administrator's endpoint stays as an extra candidate
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted; extends ADR-091 to Phase 2 |
+| Task | P2-03, P2-07 (PG-09, PG-13) |
+| Decision maker | Product owner |
+
+**Context**: In Phase 1 the administrator sets one UDP endpoint per node (ADR-091). In Phase 2 agents discover addresses themselves, and the two can disagree.
+
+**Decision**: The administrator's endpoint stays a separate, audited value that only the administrator changes. Agents try it together with the discovered addresses. The path that is confirmed by an authenticated reply is used. Discovered addresses are never written into the administrator's field.
+
+**Alternatives considered**: The administrator's endpoint always wins (a stale value would block direct paths), and removing it in Phase 2 (no manual way when discovery fails).
+
+**Consequences**: The endpoint counts toward the limit of 8 candidates (ADR-127). In Phase 2 the agent no longer pins it as the only WireGuard endpoint of a peer on a 1.1 stream; a 1.0 stream keeps the Phase 1 behavior.
+
+## ADR-170 — A stable direct path replaces the relay without a speed test
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted; amends the switch rule of ADR-127 |
+| Task | P2-07, P2-11 (PG-13) |
+| Decision maker | Product owner |
+
+**Context**: Under ADR-127 a direct path wins only when its round-trip time is better by 20% for 5 s. A healthy direct path that is only a little faster would never replace the relay, and the Phase 2 gate asks for direct paths in all lab combinations except symmetric-to-symmetric.
+
+**Decision**: A direct path that stays confirmed for 5 s (`initial value`) replaces the relay, whatever its round-trip time. The 20% for 5 s rule applies only between two direct paths. The other values of ADR-127 stay.
+
+**Alternatives considered**: Keep the 20% rule for the relay as well.
+
+**Consequences**: Less traffic and less metadata pass through the relay. A direct path can sometimes be slower than the relay it replaced. The NAT lab checks that the switch does not alternate.

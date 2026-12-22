@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Phase 2 decisions
+
+- ADR-164 to ADR-166: relay tokens name one node pair and share one connection per relay, a new relay session needs a reachable controller, and the relay fetches keys and the block list from the controller.
+- ADR-167: Phase 2 additions use protocol 1.1; 1.0 stays supported.
+- ADR-168: Phase 2 builds the relay over TCP/TLS only. The UDP relay is PG-50.
+- ADR-169, ADR-170: the administrator's endpoint stays as an extra candidate, and a stable direct path replaces the relay without a speed test.
+
+Nothing is implemented. Specifications: [P2-01](specs/P2-01-stun-candidates.md), [P2-04](specs/P2-04-relay-tokens-and-map.md).
+
 ## 2026-12-22: Phase 1 exit accepted
 
 - ADR-163: the owner accepted the Phase 1 exit. All Phase 1 cards are DONE, remaining work is in PG-49, and Phase 2 is the active phase.

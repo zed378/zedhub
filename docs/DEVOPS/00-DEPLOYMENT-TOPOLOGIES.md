@@ -102,7 +102,7 @@ The owner's chosen deployment splits the two reachable components:
 ```
 
 - The controller host opens no inbound port; `cloudflared` keeps an outbound tunnel. Cloudflare must have gRPC enabled for the hostname, and long-lived netmap streams must be tested through it (PG-07).
-- The relay VPS needs TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 (`initial value`), plus its operator-provisioned certificate. The UDP ports are independently configurable and advertised explicitly.
+- The relay VPS needs TCP 443 and STUN UDP 3478 (`initial value`), plus its operator-provisioned certificate and an outbound connection to the controller (ADR-166). Authenticated relay UDP 3479 (`initial value`) is deferred and needs no open port in Phase 2 (ADR-168). The UDP ports are independently configurable and advertised explicitly.
 - Cloudflare terminates public TLS and is trusted for control-plane and console traffic under ADR-034. Private keys and user traffic are not exposed. Under ADR-049, the origin hop must use mutual TLS, and the listener must be restricted to the tunnel host or network, and the Cloudflare client-address header is trusted for admission limits only when the tunnel path is mandatory and the header is overwritten by Cloudflare; under ADR-119 and ADR-121, Phase 1 keeps client address headers untrusted and uses machine-identity and global limits until dedicated `cloudflared` client-certificate identity is verified. This does not add an inner encrypted channel (ADR-034).
 - A deployment without Cloudflare (controller with its own public address) stays supported.
 

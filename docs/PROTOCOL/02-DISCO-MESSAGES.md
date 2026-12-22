@@ -97,7 +97,7 @@ Authenticated messages from compromised members still require resource and polic
 ## Scheduling and selection
 
 Probe candidate pairs concurrently as specified in ADR-007.
-Under ADR-127 (`initial value`, proved in the P2 NAT lab before ratification), agents publish at most `8` candidates, run at most `4` concurrent probes with `250 ms` to `4 s` backoff and `25 s` keepalive, switch to a direct path when its RTT is better by `20%` for `5 s`, and detect roaming within `10 s`.
+Under ADR-127 (`initial value`, proved in the P2 NAT lab before ratification), agents publish at most `8` candidates, run at most `4` concurrent probes with `250 ms` to `4 s` backoff and `25 s` keepalive, switch from a relay to a direct path once it stays confirmed for `5 s` (ADR-170), switch between direct paths when the RTT is better by `20%` for `5 s`, and detect roaming within `10 s`.
 Path failure returns traffic to an authenticated relay without plaintext fallback.
 Changing paths never changes WireGuard's encryption boundary.
 

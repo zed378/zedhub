@@ -23,7 +23,7 @@ See [relay architecture](../ARCHITECTURE/06-RELAY.md) and [trust boundaries](../
 | Transport | Baseline requirement | Unresolved contract |
 |---|---|---|
 | TCP with TLS on TCP 443 (`initial value`) | Outbound relay transport | Independently configurable and advertised; TLS policy, application handshake and HTTP proxy/CONNECT behavior remain PG-11 |
-| Authenticated UDP on UDP 3479 (`initial value`) | Alternative relay transport | Independently configurable and advertised; session establishment, authentication and replay protection remain PG-11 |
+| Authenticated UDP on UDP 3479 (`initial value`) | Alternative relay transport, deferred beyond Phase 2 (ADR-168) | Session establishment, authentication and replay protection are PG-50 |
 | STUN on UDP 3478 (`initial value`) | Discover reflexive agent addresses | Independently configurable and advertised; STUN never authorizes forwarding |
 
 TLS on port 443 alone does not establish HTTP-only proxy compatibility.
@@ -52,11 +52,11 @@ No pre-auth key or node private key is sent to a relay.
 | Concern | Required property | Phase 2 contract (ADR-136) |
 |---|---|---|
 | Signature | Only a trusted controller issuer authorizes forwarding | Controller-signed admission token; algorithm/encoding specified in P2 (PG-11) |
-| Subject and pair | A token cannot authorize an unrelated node identity or pair | Binds the node pair (SG-04, ADR-136) |
+| Subject and pair | A token cannot authorize an unrelated node identity or pair | Binds the node pair (SG-04, ADR-136); one relay connection carries the tokens of all pairs (ADR-164) |
 | Scope | Use cannot exceed intended network and relay authority | Names the relay audience and is used once per session (ADR-136) |
-| Expiry | Reject expired authorization | `5 minutes` lifetime (`initial value`, ADR-136); active sessions end at lease or key expiry (ADR-045) |
-| Revocation | Stale credentials cannot restore revoked authority | Revoked via ADR-045 lease and key cutoff plus a small revocation list (ADR-136) |
-| Transport parity | TCP and UDP enforce the same admission rules | TCP and UDP behave identically (`AB-08`, ADR-136) |
+| Expiry | Reject expired authorization | `5 minutes` lifetime (`initial value`, ADR-136); active sessions end at lease or key expiry (ADR-045); a new session needs an unexpired token, so it fails while the controller is unreachable for longer (ADR-165) |
+| Revocation | Stale credentials cannot restore revoked authority | Revoked via ADR-045 lease and key cutoff plus a small revocation list (ADR-136), which the relay fetches from the controller every `30 s` (`initial value`, ADR-166) |
+| Transport parity | TCP and UDP enforce the same admission rules | A later UDP transport must enforce the TCP rules (`AB-08`, ADR-136, ADR-168) |
 
 The relay protocol document is updated with exact token fields in Phase 2 (`P2`), and relay tokens are not implemented in Phase 1.
 Do not claim replay resistance beyond the chosen construction.

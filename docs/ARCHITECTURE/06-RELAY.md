@@ -8,7 +8,7 @@ This document specifies the self-hosted relay's responsibilities, trust boundary
 
 `zedhub-relay` runs on Linux amd64 or arm64 and forwards encrypted WireGuard packets between nodes that cannot connect directly. It also answers STUN binding requests.
 
-Member nodes need no public IP address. The controller and at least one relay must nevertheless be reachable from every node. The reference deployment places the relay on its own VPS with a public address (ADR-021). Its TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 listeners are `initial value`, independently configurable and advertised explicitly (ADR-039).
+Member nodes need no public IP address. The controller and at least one relay must nevertheless be reachable from every node. The reference deployment places the relay on its own VPS with a public address (ADR-021). Its TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 listeners are `initial value`, independently configurable and advertised explicitly (ADR-039). Phase 2 builds the TCP 443 and STUN listeners only; the UDP relay is deferred (ADR-168, PG-50).
 
 For an optional single-host deployment, controller and relay TCP 443 (`initial value`) bind separate addresses (ADR-039). Additional relays may run on separate hosts. Available regions, hosts, and bandwidth cost remain Q-03.
 
@@ -68,7 +68,7 @@ A compromised controller is fully trusted for membership until the proposed Phas
 
 ## Limits and failure behavior
 
-All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, and rate limits must be specified in Phase 2 before implementation; this architecture does not assign those numeric defaults. Under ADR-136 (SG-04), Phase 2 relay tokens live `5 minutes` (`initial value`), name the relay audience and the node pair, are used once per session, are revoked via ADR-045 lease and key cutoff plus a small revocation list, end active sessions at lease or key expiry, and behave identically on TCP and UDP (`AB-08`).
+All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, and rate limits must be specified in Phase 2 before implementation; this architecture does not assign those numeric defaults. Under ADR-136 (SG-04), Phase 2 relay tokens live `5 minutes` (`initial value`), name the relay audience and the node pair, are used once per session, are revoked via ADR-045 lease and key cutoff plus a small revocation list, end active sessions at lease or key expiry, and behave identically on TCP and UDP (`AB-08`). One relay connection per node carries one token per peer pair (ADR-164). A new session needs a reachable controller (ADR-165). The relay fetches verification keys and the block list from the controller and refuses new admissions when that state is more than `5 minutes` old (`initial value`, ADR-166).
 
 TLS on TCP 443 (`initial value`) is the relay transport specified by ADR-039. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; explicit proxy behavior remains PG-11.
 

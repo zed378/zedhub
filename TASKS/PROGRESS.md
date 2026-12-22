@@ -20,6 +20,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22, Phase 1 closed: the owner accepted the Phase 1 exit (ADR-163). Remaining items are in PG-49. The active phase is **P2, NAT traversal and relay**. P2-01 and P2-04 have no open card dependency; both need an approved specification first.
 
+> State on 2026-12-22, Phase 2 decisions: the owner settled the relay and traversal questions in ADR-164 to ADR-170. The UDP relay is deferred to PG-50. The P2-01 and P2-04 specifications are ready for implementation; no Phase 2 capability exists yet.
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |

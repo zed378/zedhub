@@ -78,7 +78,9 @@ Under ADR-127 (PG-13), the Phase 2 NAT traversal `initial value` constants (to b
 - Probe concurrency: at most `4` concurrent probes (`initial value`).
 - Probe backoff: `250 ms` to `4 s` (`initial value`).
 - Keepalive interval: `25 s` (`initial value`).
-- Direct-path switch threshold: a direct path wins when its RTT is better by `20%` for `5 s` (`initial value`).
+- Relay to direct: a direct path that stays confirmed for `5 s` (`initial value`) replaces the relay, whatever its RTT (ADR-170).
+- Between two direct paths: the other path wins when its RTT is better by `20%` for `5 s` (`initial value`).
+- The administrator's endpoint (ADR-091) is tried as an extra candidate and counts toward the limit (ADR-169).
 - Roaming detection: within `10 s` (`initial value`).
 
 Path success is not permission to bypass the receiving packet filter.

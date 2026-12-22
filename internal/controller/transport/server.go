@@ -147,6 +147,9 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		MaxHeaderBytes:    64 << 10,
 		ConnState:         s.onConnState,
 		ErrorLog:          newHTTPErrorLog(cfg.ErrorLogWriter),
+		// AB-05: a peer that stops reading the socket itself also blocks the
+		// frame that resets a stream, so the connection has to close.
+		HTTP2: &http.HTTP2Config{WriteByteTimeout: cfg.WriteDeadline},
 	}
 	return s, nil
 }
@@ -277,8 +280,9 @@ func (s *Server) routeHTTP2(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		src := resolveHTTPSource(r, s.cfg.SourceAttribution, s.cfg.OriginMTLS, s.cfg.MandatoryTunnelPath, s.cfg.CloudflareOverwritesIP)
-		r = r.WithContext(withSourceInfo(r.Context(), src))
-		s.grpcServer.ServeHTTP(w, r)
+		ctx, limiter := withResponseLimiter(withSourceInfo(r.Context(), src), w)
+		defer limiter.finish()
+		s.grpcServer.ServeHTTP(w, r.WithContext(ctx))
 
 	case path == "/healthz":
 		if isGRPC {

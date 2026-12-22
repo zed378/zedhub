@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -862,9 +864,26 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 // parseOriginClientCAPEM parses the bounded --origin-client-ca bytes without
 // echoing PEM data or parser internals on failure (AB-21).
 func parseOriginClientCAPEM(caPEM []byte) (*x509.CertPool, error) {
+	invalid := fmt.Errorf("%w: invalid --origin-client-ca PEM", store.ErrInvalidInput)
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(caPEM) {
-		return nil, fmt.Errorf("%w: invalid --origin-client-ca PEM", store.ErrInvalidInput)
+	// AppendCertsFromPEM skips blocks it cannot parse, which would silently drop
+	// a CA that the operator configured.
+	parsed, rest := 0, caPEM
+	for {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if block.Type != "CERTIFICATE" || err != nil {
+			return nil, invalid
+		}
+		pool.AddCert(cert)
+		parsed++
+	}
+	// pem.Decode also skips a block with a damaged frame.
+	if parsed == 0 || bytes.Count(caPEM, []byte("-----BEGIN")) != parsed {
+		return nil, invalid
 	}
 	return pool, nil
 }

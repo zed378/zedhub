@@ -310,3 +310,23 @@ func TestServe_RefusesInvalidTLSFiles(t *testing.T) {
 		})
 	}
 }
+
+// A damaged block after a valid certificate must not be dropped silently.
+func TestParseOriginClientCAPEMRefusesPartialBundle(t *testing.T) {
+	ca, key := generateTestCertAndKeyPEM(t, "ca-one.test", true)
+	ca2, _ := generateTestCertAndKeyPEM(t, "ca-two.test", true)
+	join := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	if _, err := parseOriginClientCAPEM(join([]byte("# comment\n"), ca, ca2)); err != nil {
+		t.Fatalf("valid bundle refused: %v", err)
+	}
+	for name, input := range map[string][]byte{
+		"bad base64":    join(ca, []byte("-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----\n")),
+		"bad DER":       join(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")})),
+		"truncated":     join(ca, ca2[:len(ca2)/2]),
+		"private block": join(ca, key),
+	} {
+		if pool, err := parseOriginClientCAPEM(input); pool != nil || !errors.Is(err, store.ErrInvalidInput) {
+			t.Errorf("%s: pool=%t err=%v", name, pool != nil, err)
+		}
+	}
+}

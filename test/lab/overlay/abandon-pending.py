@@ -1,6 +1,7 @@
 """PG-39/ADR-117/143 bounded, secret-free live CLI observation helpers."""
 import hashlib
 import json
+import signal
 import subprocess
 import sys
 import time
@@ -50,6 +51,9 @@ def observe(binary, sock, network, key):
 
 
 def main():
+    # The runner stops owned processes with SIGTERM; the finally block of observe
+    # must still reap its child.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "operation":
             # Compare bindings without retaining their contents as lab artifacts.

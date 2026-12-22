@@ -107,8 +107,9 @@ def command(opts):
 
 def clean_environment():
     env = os.environ.copy()
-    # AB-21: unrelated connector credentials and TLS key logging never propagate.
-    for name in ("TUNNEL_TOKEN", "SSLKEYLOGFILE"):
+    # AB-21: connector credentials, TLS key logging and the public hostname never
+    # propagate; children that need the hostname get it in a file or on stdin.
+    for name in ("TUNNEL_TOKEN", "SSLKEYLOGFILE", "P114_HOSTNAME"):
         env.pop(name, None)
     return env
 

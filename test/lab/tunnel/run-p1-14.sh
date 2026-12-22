@@ -176,11 +176,21 @@ run_experiment() {
   if [[ -z "$ns" ]]; then
     # R39: user-mode egress needs no root veth, NAT, route or sysctl changes.
     ns="zhlab-p114-${work##*.}"
+    # A signal between creation and ownership would leave the object behind on
+    # the shared VM, so it waits until both are recorded (ADR-119).
+    # BEGIN OWNED OBJECTS
+    local pending=0
+    trap 'pending=130' INT
+    trap 'pending=143' TERM
     ip netns add "$ns"
     own_ns=1
     mkdir -p -- /etc/netns
     mkdir -m 700 -- "/etc/netns/$ns"
     own_dns=1
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    ((pending == 0)) || exit "$pending"
+    # END OWNED OBJECTS
     printf '%s\n' 'nameserver 10.0.2.3' > "/etc/netns/$ns/resolv.conf"
     ip netns exec "$ns" sleep 86400 &
     net_pid=$!
@@ -245,15 +255,16 @@ run_experiment() {
   # node A is observed; node B is stopped before the observation (ADR-029).
   for node in a b; do
     cfg="$work/$node/agent.json"; sock="$work/$node/agent.sock"
-    python3 - "$cfg" "$work/$node/state" "$work/edge-ca.pem" <<'PY'
+    python3 - "$cfg" "$work/$node/state" "$work/edge-ca.pem" "zhlab-t${work##*.}" <<'PY'
 import json, os, sys
 os.mkdir(sys.argv[2], 0o700)
 with open(sys.argv[1], 'x', encoding='utf-8') as f:
+    # The interface name is unique per run (ADR-111, as in run-p1-14-direct.sh).
     # AB-21: a protected file, not `up --controller`, so that no process argument
     # shows the hostname to other local users.
     json.dump(dict(controllerURL='https://' + os.environ['P114_HOSTNAME'].lower(),
                    controllerID='controller.zhlab.test', caFile=sys.argv[3],
-                   stateDir=sys.argv[2], listenPort=51820, interfaceName='zhlab-p114'), f)
+                   stateDir=sys.argv[2], listenPort=51820, interfaceName=sys.argv[4]), f)
 PY
     ip netns exec "$ns" "$bin/zedhubd" --config "$cfg" --socket "$sock" &
     daemon_pid=$!

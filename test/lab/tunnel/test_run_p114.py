@@ -261,6 +261,24 @@ timeout() { echo "$*" >&3; exit 124; }
                 self.assertEqual(proc.returncode, status, proc.stderr)
                 self.assertEqual(b'idle_window=true' in proc.stdout, status == 0)
 
+    def test_ADR119_signal_during_creation_keeps_ownership(self):
+        # A signal that arrives while an object is created must reach cleanup
+        # with the ownership flags set, or the object stays on the shared VM.
+        for script in (self.script, self.script.with_name('run-p1-14-direct.sh')):
+            block = script.read_text(encoding='utf-8').split('# BEGIN OWNED OBJECTS\n', 1)[1].split(
+                '# END OWNED OBJECTS', 1)[0]
+            for victim in ('ip', 'mkdir'):
+                with self.subTest(script=script.name, victim=victim):
+                    stubs = 'ip() { :; }\nmkdir() { :; }\n' + victim + '() { kill -TERM "$$"; }\n'
+                    command = ('set -eu\nfail() { exit 9; }\nns=zhlab-test own_ns=0 own_dns=0 own_hosts=0\n'
+                               "trap 'echo \"$own_ns$own_dns$own_hosts\"' EXIT\n"
+                               "trap 'exit 143' TERM\n" + stubs +
+                               'run() {\n' + block + '}\nrun\necho reached-end\n')
+                    proc = subprocess.run(['bash', '-c', command], capture_output=True,
+                                          timeout=10, check=False)
+                    self.assertEqual(proc.returncode, 143, proc.stderr)
+                    self.assertIn(proc.stdout.strip(), (b'110', b'101'))
+
     def test_AB21_fake_evidence_tree_excludes_hostname(self):
         # Exercise the runner's exact evidence writer without any live process,
         # namespace, credential or network. A contaminating write must fail closed.

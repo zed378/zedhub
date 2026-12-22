@@ -12,6 +12,12 @@ import experiment
 
 
 class ExperimentTests(unittest.TestCase):
+    def test_AB21_children_never_inherit_the_hostname_or_credentials(self):
+        inherited = {"P114_HOSTNAME": "test.example", "TUNNEL_TOKEN": "synthetic-canary",
+                     "SSLKEYLOGFILE": "/unsafe/keylog", "PATH": "/bin"}
+        with patch.dict(experiment.os.environ, inherited, clear=True):
+            self.assertEqual(experiment.clean_environment(), {"PATH": "/bin"})
+
     def test_origin_is_fixed_loopback_without_client_auth_or_headers(self):
         args = experiment.parser().parse_args([
             "origin", "--cert-dir", "/secure", "--db", "/state/db",

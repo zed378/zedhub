@@ -69,10 +69,20 @@ trap 'exit 143' TERM
 work=$(mktemp -d /tmp/zhlab-p114d-state.XXXXXXXX) || fail tempdir
 chmod 700 "$work"
 ns="zhlab-p114d-${work##*.}"
+# A signal between creation and ownership would leave the object behind on the
+# shared VM, so it waits until both are recorded (ADR-119).
+# BEGIN OWNED OBJECTS
+pending=0
+trap 'pending=130' INT
+trap 'pending=143' TERM
 ip netns add "$ns" || fail netns
 own_ns=1
 mkdir -p -- /etc/netns && mkdir -m 700 -- "/etc/netns/$ns" || fail netns-dir
 own_hosts=1
+trap 'exit 130' INT
+trap 'exit 143' TERM
+((pending == 0)) || exit "$pending"
+# END OWNED OBJECTS
 printf '%s\n' '127.0.0.1 localhost controller.zhlab.test' > "/etc/netns/$ns/hosts"
 ip -n "$ns" link set lo up || fail lo
 

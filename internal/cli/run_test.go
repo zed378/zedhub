@@ -251,3 +251,129 @@ func TestDefaultCommandTimeouts(t *testing.T) {
 		}
 	}
 }
+
+// AB-21: Unicode format characters can reorder terminal diagnostics just like controls.
+func TestAB21_FormatCharactersReplaced(t *testing.T) {
+	formatChars := []rune{'\u202e', '\u2066', '\u2069', '\u200e', '\u200f', '\u200b', '\u061c', '\ufeff', '\u00ad'}
+	bad := "a\u202eb\u2066c\u2069d\u200ee\u200ff\u200bg\u061ch\ufeffi\u00adj"
+	encodedBad, err := json.Marshal(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := string(encodedBad)
+
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		body   string
+		isJSON bool
+	}{
+		{
+			name: "up-human",
+			args: []string{"up"},
+			body: `{"state":"connected","nodeID":` + b + `,"networkID":` + b + `,"addresses":[` + b + `]}`,
+		},
+		{
+			name:   "up-json",
+			args:   []string{"up", "--json"},
+			body:   `{"state":"connected","nodeID":` + b + `,"networkID":` + b + `,"addresses":[` + b + `],"peers":[{"nodeID":` + b + `,"addresses":[` + b + `],"lastHandshake":1}]}`,
+			isJSON: true,
+		},
+		{
+			name:   "down-json",
+			args:   []string{"down", "--json"},
+			body:   `{"state":"down","nodeID":` + b + `,"networkID":` + b + `,"addresses":[` + b + `],"peers":[{"nodeID":` + b + `,"addresses":[` + b + `],"lastHandshake":1}]}`,
+			isJSON: true,
+		},
+		{
+			name: "status-human",
+			args: []string{"status"},
+			body: `{"state":"connected","controllerConnected":true,"nodeID":` + b + `,"networkID":` + b + `,"addresses":[` + b + `],"gateOpen":true,"leaseExpires":0,"peers":[{"nodeID":` + b + `,"addresses":[` + b + `],"lastHandshake":1}]}`,
+		},
+		{
+			name:   "status-json",
+			args:   []string{"status", "--json"},
+			body:   `{"state":"connected","controllerConnected":true,"nodeID":` + b + `,"networkID":` + b + `,"addresses":[` + b + `],"gateOpen":true,"leaseExpires":0,"peers":[{"nodeID":` + b + `,"addresses":[` + b + `],"lastHandshake":1}]}`,
+			isJSON: true,
+		},
+		{
+			name: "ping-human",
+			args: []string{"ping", bad},
+			body: `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, errout bytes.Buffer
+			r := Runner{
+				Stdout: &out,
+				Stderr: &errout,
+				Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
+					return json.RawMessage(tc.body), nil
+				}),
+			}
+			if code := r.Run(context.Background(), tc.args); code != 0 || errout.Len() != 0 {
+				t.Fatalf("code=%d stderr=%q", code, errout.String())
+			}
+			stdout := out.String()
+			for _, r := range formatChars {
+				if strings.ContainsRune(stdout, r) {
+					t.Fatalf("output retained format character U+%04X: %q", r, stdout)
+				}
+			}
+			if !strings.ContainsRune(stdout, '\ufffd') {
+				t.Fatalf("output did not replace format characters with U+FFFD: %q", stdout)
+			}
+			if tc.isJSON {
+				var doc any
+				if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+					t.Fatalf("invalid json output: %v", err)
+				}
+				checkNoControlInJSON(t, tc.name, doc)
+			}
+		})
+	}
+}
+
+func TestNullSliceElementsRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		method  string
+		body    string
+		wantErr string
+	}{
+		{"up-null-address", "up", `{"state":"connected","addresses":[null]}`, "invalid daemon response"},
+		{"up-mixed-null-address", "up", `{"state":"connected","addresses":["100.64.0.2/32",null]}`, "invalid daemon response"},
+		{"up-null-peer", "up", `{"state":"connected","peers":[null]}`, "invalid daemon response"},
+		{"up-null-peer-address", "up", `{"state":"connected","peers":[{"nodeID":"node-B","addresses":[null],"lastHandshake":0}]}`, "invalid daemon response"},
+		{"down-null-address", "down", `{"state":"down","addresses":[null]}`, "invalid daemon response"},
+		{"down-null-peer", "down", `{"state":"down","peers":[null]}`, "invalid daemon response"},
+		{"down-null-peer-address", "down", `{"state":"down","peers":[{"nodeID":"node-B","addresses":[null],"lastHandshake":0}]}`, "invalid daemon response"},
+		{"status-null-address", "status", `{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":[null],"gateOpen":true,"leaseExpires":0,"peers":[]}`, "invalid daemon status response"},
+		{"status-mixed-null-address", "status", `{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32",null],"gateOpen":true,"leaseExpires":0,"peers":[]}`, "invalid daemon status response"},
+		{"status-null-peer", "status", `{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":[],"gateOpen":true,"leaseExpires":0,"peers":[null]}`, "invalid daemon status response"},
+		{"status-null-peer-address", "status", `{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":[],"gateOpen":true,"leaseExpires":0,"peers":[{"nodeID":"node-B","addresses":[null],"lastHandshake":0}]}`, "invalid daemon status response"},
+	} {
+		for _, mode := range []string{"", "--json"} {
+			name := tc.name
+			args := []string{tc.method}
+			if mode != "" {
+				name += "-json"
+				args = append(args, mode)
+			}
+			t.Run(name, func(t *testing.T) {
+				var out, errout bytes.Buffer
+				r := Runner{
+					Stdout: &out,
+					Stderr: &errout,
+					Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) {
+						return json.RawMessage(tc.body), nil
+					}),
+				}
+				code := r.Run(context.Background(), args)
+				if code != 1 || out.Len() != 0 || !strings.Contains(errout.String(), tc.wantErr) {
+					t.Fatalf("code=%d stdout=%q stderr=%q wantErr=%q", code, out.String(), errout.String(), tc.wantErr)
+				}
+			})
+		}
+	}
+}

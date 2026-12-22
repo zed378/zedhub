@@ -17,7 +17,9 @@ var preauthText = regexp.MustCompile(`zhpa_[A-Za-z0-9_-]{43}`)
 func safeText(s string) string {
 	s = preauthText.ReplaceAllString(diag.Redact(s), diag.Redacted)
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		// AB-21: replace Unicode format characters (category Cf, e.g. bidi overrides)
+		// alongside controls so daemon text cannot reorder terminal diagnostics.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return '\ufffd'
 		}
 		return r
@@ -36,10 +38,27 @@ type operationResult struct {
 	Peers               []peerResult `json:"peers,omitempty"`
 }
 
+type operationWire struct {
+	State               string      `json:"state"`
+	NodeID              string      `json:"nodeID,omitempty"`
+	NetworkID           string      `json:"networkID,omitempty"`
+	Addresses           []*string   `json:"addresses,omitempty"`
+	ControllerConnected *bool       `json:"controllerConnected,omitempty"`
+	GateOpen            *bool       `json:"gateOpen,omitempty"`
+	LeaseExpires        *int64      `json:"leaseExpires,omitempty"`
+	Peers               []*peerWire `json:"peers,omitempty"`
+}
+
 type peerResult struct {
 	NodeID        string   `json:"nodeID"`
 	Addresses     []string `json:"addresses"`
 	LastHandshake int64    `json:"lastHandshake"`
+}
+
+type peerWire struct {
+	NodeID        string    `json:"nodeID"`
+	Addresses     []*string `json:"addresses"`
+	LastHandshake int64     `json:"lastHandshake"`
 }
 
 type statusResult struct {
@@ -55,15 +74,15 @@ type statusResult struct {
 }
 
 type statusWire struct {
-	State               *string       `json:"state"`
-	Abandoning          *bool         `json:"abandoning,omitempty"`
-	ControllerConnected *bool         `json:"controllerConnected"`
-	NodeID              *string       `json:"nodeID"`
-	NetworkID           *string       `json:"networkID"`
-	Addresses           *[]string     `json:"addresses"`
-	GateOpen            *bool         `json:"gateOpen"`
-	LeaseExpires        *int64        `json:"leaseExpires"`
-	Peers               *[]peerResult `json:"peers"`
+	State               *string      `json:"state"`
+	Abandoning          *bool        `json:"abandoning,omitempty"`
+	ControllerConnected *bool        `json:"controllerConnected"`
+	NodeID              *string      `json:"nodeID"`
+	NetworkID           *string      `json:"networkID"`
+	Addresses           *[]*string   `json:"addresses"`
+	GateOpen            *bool        `json:"gateOpen"`
+	LeaseExpires        *int64       `json:"leaseExpires"`
+	Peers               *[]*peerWire `json:"peers"`
 }
 
 type pingResult struct {
@@ -126,8 +145,8 @@ func (r Runner) render(c command, b json.RawMessage) int {
 		return code
 	}
 
-	var s operationResult
-	if localclient.Decode(b, &s) != nil || !validState(s.State) {
+	s, ok := decodeOperation(b)
+	if !ok || !validState(s.State) {
 		return r.failure(c.method, 1, "invalid daemon response")
 	}
 	code := 0
@@ -162,17 +181,84 @@ func (r Runner) render(c command, b json.RawMessage) int {
 	return code
 }
 
+func decodeStrings(in []*string) ([]string, bool) {
+	if in == nil {
+		return nil, true
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		if s == nil {
+			return nil, false
+		}
+		out[i] = *s
+	}
+	return out, true
+}
+
+func decodePeers(in []*peerWire) ([]peerResult, bool) {
+	if in == nil {
+		return nil, true
+	}
+	out := make([]peerResult, len(in))
+	for i, p := range in {
+		if p == nil {
+			return nil, false
+		}
+		addresses, ok := decodeStrings(p.Addresses)
+		if !ok {
+			return nil, false
+		}
+		out[i] = peerResult{NodeID: p.NodeID, Addresses: addresses, LastHandshake: p.LastHandshake}
+	}
+	return out, true
+}
+
+func decodeOperation(b json.RawMessage) (operationResult, bool) {
+	var wire operationWire
+	if localclient.Decode(b, &wire) != nil {
+		return operationResult{}, false
+	}
+	addresses, ok := decodeStrings(wire.Addresses)
+	if !ok {
+		return operationResult{}, false
+	}
+	peers, ok := decodePeers(wire.Peers)
+	if !ok {
+		return operationResult{}, false
+	}
+	return operationResult{
+		State:               wire.State,
+		NodeID:              wire.NodeID,
+		NetworkID:           wire.NetworkID,
+		Addresses:           addresses,
+		ControllerConnected: wire.ControllerConnected,
+		GateOpen:            wire.GateOpen,
+		LeaseExpires:        wire.LeaseExpires,
+		Peers:               peers,
+	}, true
+}
+
 func decodeStatus(b json.RawMessage) (statusResult, bool) {
 	var wire statusWire
 	if localclient.Decode(b, &wire) != nil || wire.State == nil || wire.ControllerConnected == nil || wire.NodeID == nil || wire.NetworkID == nil || wire.Addresses == nil || wire.GateOpen == nil || wire.LeaseExpires == nil || wire.Peers == nil || *wire.State == "" {
 		return statusResult{}, false
 	}
-	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: append([]string{}, (*wire.Addresses)...), GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: append([]peerResult{}, (*wire.Peers)...)}
+	addresses, ok := decodeStrings(*wire.Addresses)
+	if !ok {
+		return statusResult{}, false
+	}
+	peers, ok := decodePeers(*wire.Peers)
+	if !ok {
+		return statusResult{}, false
+	}
+	for i := range peers {
+		if peers[i].Addresses == nil {
+			peers[i].Addresses = []string{}
+		}
+	}
+	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers}
 	if wire.Abandoning != nil {
 		s.Abandoning = *wire.Abandoning
-	}
-	for i := range s.Peers {
-		s.Peers[i].Addresses = append([]string{}, s.Peers[i].Addresses...)
 	}
 	return s, true
 }

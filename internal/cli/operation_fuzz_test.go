@@ -90,14 +90,25 @@ func operationResultSeeds() [][]byte {
 		[]byte(`{"state":"connected","nodeID":"\ud800"}`),
 		[]byte(`{"state":"connected","nodeID":"\udc00"}`),
 		[]byte(`{"state":"connected","\ud800":"x"}`),
-		// Control characters, terminal escapes, and synthetic secrets.
+		// Control characters, Unicode format characters (AB-21), terminal escapes, and synthetic secrets.
 		[]byte(`{"state":"connected","nodeID":"a\u0000b\u0007c\u0008d"}`),
 		[]byte(`{"state":"connected","nodeID":"\u001b[31mred\u001b[0m"}`),
 		[]byte(`{"state":"connected","nodeID":"\u001b]0;title\u0007"}`),
 		[]byte("{\"state\":\"connected\",\"nodeID\":\"del\x7f\"}"),
 		[]byte(`{"state":"connected","networkID":"nel\u0085csi\u009b31m"}`),
 		[]byte(`{"state":"connected","nodeID":"a\r\nOverlay is up"}`),
+		[]byte(`{"state":"connected","nodeID":"node-\u202eb","networkID":"\u2066net\u2069"}`),
+		[]byte(`{"state":"connected","addresses":["100.64.0.2/32\u200e\u200f\u200b\u061c\ufeff\u00ad"]}`),
+		[]byte(`{"state":"connected","peers":[{"nodeID":"\u202epeer\u2066","addresses":["\u2069100.64.0.3/32"],"lastHandshake":1}]}`),
+		[]byte(`{"state":"down","nodeID":"\u202e","networkID":"\u2066","addresses":["\u200b"],"peers":[{"nodeID":"\u2069","addresses":["\ufeff"],"lastHandshake":0}]}`),
 		[]byte(`{"state":"connected","nodeID":"` + syntheticPreauthForTest() + `","networkID":"` + syntheticSentinelForTest() + `"}`),
+		[]byte(`{"state":"connected","addresses":["100.64.0.2/32",null]}`),
+		[]byte(`{"state":"down","addresses":[null]}`),
+		[]byte(`{"state":"down","peers":[null]}`),
+		[]byte(`{"state":"connected","peers":[{"nodeID":"p","addresses":[null],"lastHandshake":0}]}`),
+		[]byte(`{"state":"down","peers":[{"nodeID":"p","addresses":[null],"lastHandshake":0}]}`),
+		[]byte(`{"state":"connected","peers":[{"nodeID":"p","addresses":["100.64.0.3/32",null],"lastHandshake":0}]}`),
+		[]byte(`{"state":"connected","peers":[{"nodeID":"p","addresses":[],"lastHandshake":0},null]}`),
 		// Oversized input (> localclient.MaxResponseBytes).
 		oversized,
 	}
@@ -177,7 +188,7 @@ func checkOperationProperties(t *testing.T, method string, body []byte) {
 			if err := dec.Decode(&extra); err != io.EOF {
 				t.Fatalf("%s json output has trailing token after first document", method)
 			}
-			// Every string value must be free of control characters from the daemon.
+			// Every string value must be free of control and Unicode format characters (AB-21).
 			checkNoControlInJSON(t, method, doc)
 			continue
 		}
@@ -187,11 +198,15 @@ func checkOperationProperties(t *testing.T, method string, body []byte) {
 		}
 		// Human output uses '\n' only as its own line terminator.
 		for _, r := range stdout {
-			if r != '\n' && unicode.IsControl(r) {
-				t.Fatalf("%s human output contains control character U+%04X", method, r)
+			if r != '\n' && isUnsafeTerminalRune(r) {
+				t.Fatalf("%s human output contains unsafe rune U+%04X", method, r)
 			}
 		}
 	}
+}
+
+func isUnsafeTerminalRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 }
 
 func checkNoControlInJSON(t *testing.T, method string, v any) {
@@ -199,8 +214,8 @@ func checkNoControlInJSON(t *testing.T, method string, v any) {
 	switch x := v.(type) {
 	case string:
 		for _, r := range x {
-			if unicode.IsControl(r) {
-				t.Fatalf("%s json output string contains control character U+%04X", method, r)
+			if isUnsafeTerminalRune(r) {
+				t.Fatalf("%s json output string contains unsafe rune U+%04X", method, r)
 			}
 		}
 	case []any:
@@ -210,8 +225,8 @@ func checkNoControlInJSON(t *testing.T, method string, v any) {
 	case map[string]any:
 		for k, item := range x {
 			for _, r := range k {
-				if unicode.IsControl(r) {
-					t.Fatalf("%s json output key contains control character U+%04X", method, r)
+				if isUnsafeTerminalRune(r) {
+					t.Fatalf("%s json output key contains unsafe rune U+%04X", method, r)
 				}
 			}
 			checkNoControlInJSON(t, method, item)
@@ -219,11 +234,51 @@ func checkNoControlInJSON(t *testing.T, method string, v any) {
 	}
 }
 
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func hasNullElement(elems []json.RawMessage) bool {
+	for _, elem := range elems {
+		if isJSONNull(elem) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsNullListElement is an independent oracle for refusing null elements
+// inside addresses, peers, and nested peer addresses.
+func containsNullListElement(b []byte) bool {
+	var probe struct {
+		Addresses []json.RawMessage `json:"addresses"`
+		Peers     []json.RawMessage `json:"peers"`
+	}
+	if json.Unmarshal(b, &probe) != nil {
+		return false
+	}
+	if hasNullElement(probe.Addresses) || hasNullElement(probe.Peers) {
+		return true
+	}
+	for _, rawPeer := range probe.Peers {
+		var peer struct {
+			Addresses []json.RawMessage `json:"addresses"`
+		}
+		if json.Unmarshal(rawPeer, &peer) != nil {
+			continue
+		}
+		if hasNullElement(peer.Addresses) {
+			return true
+		}
+	}
+	return false
+}
+
 // confirmedOperation reports whether a response may produce a success or an
 // inactive-lifecycle exit code at all.
 func confirmedOperation(method string, b []byte) bool {
 	var s operationResult
-	if strictjson.Check(b) != nil || localclient.Decode(b, &s) != nil {
+	if strictjson.Check(b) != nil || localclient.Decode(b, &s) != nil || containsNullListElement(b) {
 		return false
 	}
 	switch s.State {

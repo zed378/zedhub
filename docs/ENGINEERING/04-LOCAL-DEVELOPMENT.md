@@ -100,7 +100,7 @@ ADR-117 `zedhub up --abandon-pending` is implemented and tested in `internal/cli
 (`Supervisor.AbandonPending` / `ForwardingHandler`), `internal/agent/bootstrap`
 (`prepareAndBind.AbandonPending`), and `test/abuse` (`ab_abandon_cli_test.go`,
 `ab_abandon_pending_test.go`, `ab_round31_review_test.go`). The abandonment lifecycle
-passed on `615a4b8`. The live `abandoning` status remains unobserved (PG-39).
+passed on `615a4b8`. The live `abandoning` status was observed on `a4ec6e4` (PG-39).
 
 ADR-113 (`P1-15`) optional `controllerURL` in `agent.json`, additive
 `controller_url` in v1 `identity.json` and `enrollment-pending.json`, CLI

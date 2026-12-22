@@ -168,7 +168,7 @@ ADR-117 `zedhub up --abandon-pending` is implemented and tested in `internal/cli
 In round 33 `internal/agent/daemon` and `internal/agent/bootstrap` did not yet
 delegate `AbandonPending`; `daemon` (`Supervisor`, `ForwardingHandler`) and
 `bootstrap` (`prepareAndBind`) now delegate `AbandonPending`. The lifecycle
-passed on `615a4b8`, but the lab did not observe the transient `abandoning` state (ADR-143).
+passed on `615a4b8`; the lab observed the live `abandoning` state on `a4ec6e4` (ADR-143).
 
 ADR-113 (`P1-15`) optional `controllerURL` in `agent.json`, additive
 `controller_url` in v1 `identity.json` and `enrollment-pending.json`, CLI

@@ -1,6 +1,6 @@
 # Phase 1 exit checklist mapped to evidence
 
-**Working document for owner review.** Prepared by R39/U244, updated by R57/U572 and reconciled by R66/U564 on 2026-12-15. Phase 1 exit is not established. [R64](2026-12-14-P1-13-round64-lab-script-hygiene.md) and [PROGRESS](../../TASKS/PROGRESS.md) identify `9d8a211` as the tested revision. [R65](2026-12-15-P1-13-round65-document-consolidation.md) changed documentation only. Live transient abandonment status and the operator tunnel run remain outstanding. S7 stays in process only.
+**Working document for owner review.** Prepared by R39/U244, updated by R57/U572 and reconciled by R66/U564 on 2026-12-15. Phase 1 exit is not established. [R64](2026-12-14-P1-13-round64-lab-script-hygiene.md) and [PROGRESS](../../TASKS/PROGRESS.md) identify `9d8a211` as the tested revision. [R65](2026-12-15-P1-13-round65-document-consolidation.md) changed documentation only. R67 observed the live `abandoning` status on `a4ec6e4`. The operator tunnel run remains outstanding. S7 stays in process only.
 
 ## Authority and evidence rules
 
@@ -75,7 +75,7 @@ The scenario contract is [P1-13 sections 05, 20 and 21](../specs/P1-13-integrati
 
 | Scenario / obligation | Evidence available | What remains / owner |
 |---|---|---|
-| S1 enrollment and identity-bound retry | R64 S1, abandonment lifecycle and P1-15 omitted `controllerURL` passed. | Retain retry and rejection assertions. `abandon_pending_status` remains pending because the transient `abandoning` state was unobserved (ADR-143). |
+| S1 enrollment and identity-bound retry | R64 S1, abandonment lifecycle and P1-15 omitted `controllerURL` passed. | Retain retry and rejection assertions. `abandon_pending_status` passed in R67 on `a4ec6e4` (ADR-143). |
 | S2 netmap and minimal visibility | R64 S2 passed on rerun. R29 records ungranted C hidden from A/B. | Retain snapshot, delta, revision and visibility assertions for P1-08. |
 | S3 allowed IPv4/IPv6 echo over WireGuard | R64 S3 passed. R29 covers NATed A and reachable B with userspace WireGuard (ADR-118). | Retain encrypted-underlay capture and CLI assertions for this pair. |
 | S4 denial, spoof/fragment/protocol/reply rules and install failure | R64 S4 passed. R39 records S4(a) to S4(e3) including peer removal and barrier-aware waits. | Attach sanitized assertion output alongside the R64 race result. |
@@ -105,7 +105,7 @@ R66/U564 matched all 31 named tests below to Go declarations. Attach individual 
 
 ## Parser and fuzz inventory
 
-R66/U564 found 104 Go `Fuzz*` declarations across the repository, including Linux-only files, tools and property tests. Package paths are relative to the module root. The bounds below are code limits. R27 and R28 record selected 60 s campaigns. R60 to R65 give no per-target campaign results for `9d8a211`. Ordinary test runs exercise seeds and cannot establish campaign duration or coverage.
+R66/U564 found 104 Go `Fuzz*` declarations across the repository and R67 added five, including Linux-only files, tools and property tests. Package paths are relative to the module root. The bounds below are code limits. R27 and R28 record selected 60 s campaigns. R60 to R65 give no per-target campaign results for `9d8a211`. Ordinary test runs exercise seeds and cannot establish campaign duration or coverage.
 
 | Package | Input or property and selected bounds | Functions |
 |---|---|---|
@@ -131,8 +131,9 @@ R66/U564 found 104 Go `Fuzz*` declarations across the repository, including Linu
 | `internal/agent/keys` | Key records (64 KiB file limit) and formatting | `FuzzKeyRecords`, `FuzzIdentityFormatting` |
 | `internal/agent/state` | Protected record (`MaxRecordBytes`), UUID and boot ID | `FuzzProtectedRecord`, `FuzzUUIDDecoders` |
 | `internal/cli/localclient` | Daemon response frame and envelope (1 MiB) | `FuzzLocalClientResponse` |
-| `internal/cli` | Status and ping results, secret input, arguments and URL | `FuzzCLIResult`, `FuzzCLISecretInput`, `FuzzCommandParsing`, `FuzzNormalizeController` |
-| `internal/controller/admin` | Names, credential state and paths | `FuzzNetworkName`, `FuzzCredentialStateMonotonic`, `FuzzStoragePathNormalization` |
+| `internal/strictjson` | Strict JSON check at both ends of the local socket (32 levels) | `FuzzCheck` |
+| `internal/cli` | Up, down, status and ping results, secret input, arguments and URL | `FuzzUpOperationResult`, `FuzzDownOperationResult`, `FuzzCLIResult`, `FuzzCLISecretInput`, `FuzzCommandParsing`, `FuzzNormalizeController` |
+| `internal/controller/admin` | Names, credential state, paths, and TLS certificate, key and client CA contents | `FuzzNetworkName`, `FuzzCredentialStateMonotonic`, `FuzzStoragePathNormalization`, `FuzzParseTLSKeyPairPEM`, `FuzzParseOriginClientCAPEM` |
 | `internal/controller/challenge` | Challenge issue fields | `FuzzValidateIssueInput` |
 | `internal/controller/httpapi` | HTTP requests | `FuzzHTTPBoundary` |
 | `internal/controller/ipam` | IPv4 and IPv6 prefix validation | `FuzzValidateIPv4Prefix`, `FuzzValidateIPv6ULAPrefix` |
@@ -153,10 +154,9 @@ R66/U564 found 104 Go `Fuzz*` declarations across the repository, including Linu
 
 ### Phase 1 inputs without a matching target found
 
-- **Local socket operation results.** [Runner.render](../../internal/cli/output.go) decodes `operationResult` for `up` and `down` and checks the returned state. [FuzzCLIResult](../../internal/cli/security_test.go) selects only status and ping. [FuzzLocalClientResponse](../../internal/cli/localclient/client_test.go) stops at `ReadResponse`, before these method-specific checks.
-- **Controller TLS file contents.** [Controller startup](../../internal/controller/admin/admin.go) passes certificate and key bytes to `tls.X509KeyPair` and optional client CA bytes to `AppendCertsFromPEM`. The [serve targets](../../internal/controller/serve/files_fuzz_test.go) exercise the read limit and buffer cleanup. No target was found for the controller's integration with these standard-library parsers. The agent and lab CA targets exercise separate loaders.
+None known. R66 listed two: the `up` and `down` results in [Runner.render](../../internal/cli/output.go) and the TLS file contents in [controller startup](../../internal/controller/admin/admin.go). R67 added targets for both. The first one found a defect: the CLI accepted repeated keys and damaged text that the agent refuses ([record](2026-12-22-P1-13-round67-owner-decisions-and-live-abandoning.md)).
 
-These are source coverage observations. They establish neither a parser defect nor exhaustive branch coverage. For final review, pair each applicable parser with boundary rejection evidence and record the campaign revision, platform, target, duration and result.
+These are source coverage observations. They do not establish exhaustive branch coverage. For final review, pair each applicable parser with boundary rejection evidence and record the campaign revision, platform, target, duration and result.
 
 ## Card and global DoD review
 
@@ -167,13 +167,13 @@ These are source coverage observations. They establish neither a parser defect n
 | P1-02 keys and storage | Historical root/ordinary-user AB-20/21 and fuzz evidence; R38 non-Linux stubs/builds are compile/refusal evidence only. Private-key locality/no-secrets assertions must stay in latest regression run. | P1-02/coordinator |
 | P1-06/07 transport and identity | Direct TLS/challenge evidence and scoped gates above; retain per-test serve/bounds/source assertions. Required operator tunnel run and Phase 5 origin-trust obligations remain distinct. | P1-06/P1-07/P1-14 |
 | P1-08/09/10 netmap, admission, lifecycle | R64 S1 to S6 and S8 passed within the S6 budget. Retain AllowedIPs, default deny, receiving filter, gate/barrier and release-last assertions. ADR-154 settles PG-43. | Card owners/coordinator |
-| P1-11/12/15 socket, CLI, controller selection | R64 S1, abandonment lifecycle and omitted `controllerURL` passed. Live transient status remains pending. ADR-147 defers PG-33 to Phase 4. ADR-152 settles PG-41. | Card owners/coordinator |
+| P1-11/12/15 socket, CLI, controller selection | R64 S1, abandonment lifecycle and omitted `controllerURL` passed. The live `abandoning` status passed in R67. ADR-147 defers PG-33 to Phase 4. ADR-152 settles PG-41. | Card owners/coordinator |
 | P1-16 keepalive | PROGRESS records in-process counters, R64 race, root abuse and lab passes, and December 7 transport evidence. Export waits for PG-27 and the operator run remains outstanding. | P1-16/P1-14 |
 | Tests and regression layers (global DoD 1 to 2) | R64 records check, race (54 packages), root tests and overlay passes on `9d8a211`. Preserve the R57 build and unprivileged abuse results with their original revisions. | P1-13/coordinator |
 | Contract compatibility and migration (DoD 3, 9) | R64 records a `make check` pass. Retain migration, epoch and durability assertions separately from the aggregate gate. | Coordinator |
 | Atomic audit (DoD 4) | AC-18 table above; state-changing admin operations must roll back audit/outbox/mutation together. | Controller card owners/coordinator |
 | Secret handling and trust (DoD 5–7) | Canary/diagnostic scans, private-key locality, encrypted underlay and no unauthenticated/plaintext fallback remain required. Origin mTLS/SG-17 deferred to Phase 5 (ADR-147); no origin/source-identity claim. | P1-09/P1-14; owner |
-| Parser bounds/fuzz (DoD 8) | Use the inventory above to index one-byte-over-limit refusal tests and campaign results. Review the two uncovered input paths separately. | P1-13/coordinator |
+| Parser bounds/fuzz (DoD 8) | Use the inventory above to index one-byte-over-limit refusal tests and campaign results. R67 added targets for the two input paths that had none. | P1-13/coordinator |
 | Diagnostics and operations (DoD 10) | Fixed-category logging latest canaries; runtime observer shutdown and systemd cleanup evidence. R38 U224 metrics specification is not an exporter or metrics pass. | P1-10; U235/U246/U247/U248/coordinator |
 | Quality/build checks (DoD 11; ADR-025) | Local host/toolchain/commit plus exact commands/exits, no CI claim. Linux privileged/race work not available to this Windows documentation unit. | Coordinator |
 | Numeric claims (DoD 12) | ADR-098/110 budgets remain initial values; ADR-126 setup/fan-out/memory figures are targets. S6 loss is a coordinator-reported observation, not a measured performance acceptance campaign. | Coordinator/reviewer |
@@ -187,7 +187,7 @@ These are source coverage observations. They establish neither a parser defect n
 3. **Coordinator:** preserve root/ordinary-user abuse distinction, incomplete unmapped cases and revision-specific limits. Attach any further parser/socket/systemd evidence without inheriting an old aggregate pass. P0 calibration is not overlay acceptance; root-network changes remain forbidden.
 4. **Operator/coordinator:** obtain the owner's hostname and route confirmation, then execute the required real tunnel stream/update-receipt procedure in the operator's own session (ADR-119/147). Hostname stays in the environment, never repository/logs/evidence; retain fixed sanitized results only.
 5. **Product owner/operator:** carry ADR-084 origin mTLS and SG-17 to Phase 5 release acceptance (ADR-147), without claiming origin authentication or trusted `CF-Connecting-IP` in Phase 1.
-6. The **coordinator and owner** should track the R65 open items, including PG-44 and name and machine-key reuse after pruning (ADR-142). PG-44 concerns P3-04. PG-33 is deferred to Phase 4. Keep live `abandon_pending_status` separate from abandonment lifecycle and S7 in process only (ADR-115). Backup/restore needs its own evidence and owner disposition.
+6. The **coordinator and owner** should track the R65 open items, including PG-44 and name and machine-key reuse after pruning (ADR-142). PG-44 concerns P3-04. PG-33 is deferred to Phase 4. Report `abandon_pending_status` separately from the abandonment lifecycle, and S7 as in process only (ADR-115). Backup/restore needs its own evidence and owner disposition.
 7. **P1-14 reviewer/product owner:** review all above results and explicit unresolved-gap dispositions, then record the phase outcome. This checklist grants no P2 entry. Relay, arbitrary NAT traversal, DNS, accounts/full ACL compiler, console, updater and network lock remain later-phase obligations; ADR-019 stays Proposed.
 
 U564 checked retained records, Go declarations and parser entry points offline. Execution results belong to the cited runs. The owner decides Phase 1 exit.

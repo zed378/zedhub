@@ -200,7 +200,8 @@ names receive a fixed refusal without echo or lookup (not explicitly exercised
 in `run.sh`/`s4.sh`). `up --abandon-pending` (ADR-117) is wired across
 `cli`/`localapi`/`lifecycle`/`daemon`/`bootstrap`/`runtime`/`enrollflow`/`identity`
 and tested in unit and `test/abuse` suites. On `615a4b8`, `abandon-pending.sh`
-passed the lifecycle checks but missed the transient `abandoning` status (ADR-143).
+passed the lifecycle checks but missed the transient `abandoning` status, which
+the run on `a4ec6e4` observed (ADR-143).
 `up --controller <domain|https-url>` (ADR-113) is implemented and tested in unit,
 fuzz, and `test/abuse` suites. S1 also runs `p115.sh` with `controllerURL`
 omitted from `agent.json`. This scenario passed on `615a4b8`.

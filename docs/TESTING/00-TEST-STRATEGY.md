@@ -138,7 +138,8 @@ or performing a name lookup. `up --abandon-pending` (ADR-117) is wired through
 `internal/agent/enrollflow`, `internal/agent/identity`, and `test/abuse`
 (`ab_abandon_cli_test.go`, `ab_abandon_pending_test.go`,
 `ab_round31_review_test.go`, `FuzzLocalSocketDecode`). The VM run on `615a4b8`
-passed the lifecycle checks but missed the transient `abandoning` status.
+passed the lifecycle checks but missed the transient `abandoning` status, which
+the run on `a4ec6e4` observed.
 `up --controller <domain|https-url>` (ADR-113) is
 implemented and tested in unit, fuzz, and `test/abuse` suites
 (`ab_cli_controller_flag_test.go`, `ab_controller_binding_test.go`,

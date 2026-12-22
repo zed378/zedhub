@@ -278,7 +278,7 @@ All tests use generated synthetic keys and `SYNTHETIC_SECRET_*` sentinels only (
 
 ## 21 — Test plan, acceptance and evidence
 
-`MEMORY/records/2026-12-04-P1-round24-bootstrap-parts.md` records component, race, abuse, lab and fuzz checks. At `9d8a211`, the overlay run passed S1 through S6, S8, the abandonment lifecycle and P1-15. S7 has in-process coverage only (`ADR-115`), and the live `abandoning` status remains unobserved (`ADR-143`). The [test strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [acceptance criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) govern the remaining review.
+`MEMORY/records/2026-12-04-P1-round24-bootstrap-parts.md` records component, race, abuse, lab and fuzz checks. At `9d8a211`, the overlay run passed S1 through S6, S8, the abandonment lifecycle and P1-15. S7 has in-process coverage only (`ADR-115`), and the live `abandoning` status was observed on `a4ec6e4` (`ADR-143`). The [test strategy](../../docs/TESTING/00-TEST-STRATEGY.md) and [acceptance criteria](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) govern the remaining review.
 
 | Test layer | Planned cases and assertions | Acceptance / AB mapping |
 |---|---|---|

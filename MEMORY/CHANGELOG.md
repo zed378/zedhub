@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Round 67, owner decisions and the live abandoning status
+
+- ADR-152: `BUSY` exits `8`. ADR-153: failed removed-node maintenance is retried and never stops the controller. ADR-154 and ADR-155 accept the current netmap record, combined deltas and interface-only overlap warning.
+- The overlay lab observed the live `abandoning` status (ADR-143) for the first time, on `a4ec6e4`.
+- `zedhub` refuses daemon responses with repeated keys or damaged text, and `--json` keeps large integers exact. A clean controller stop is no longer logged as a failed maintenance pass, and the agent logs a refused certificate as `tls_error`.
+- The tunnel scripts keep the hostname out of process arguments (AB-21). The operator run (ADR-147) is still outstanding, and Phase 1 exit is not established.
+
+Evidence: [round 67 record](records/2026-12-22-P1-13-round67-owner-decisions-and-live-abandoning.md).
+
 ## 2026-12-15: Round 66, tests and specification status
 
 - `TestAB01_AdminDuringServeCheckpoints` timed out only on an overloaded host; it now limits each admin command instead of the whole run.

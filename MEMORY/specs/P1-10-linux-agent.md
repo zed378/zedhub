@@ -1,6 +1,6 @@
 # 10 — Linux Agent Lifecycle and Direct Connectivity
 
-**Status:** `WIP`. Linux `zedhubd` integrates bootstrap, `agent.lock` and `AbandonPending`. S1 to S6, S8, the abandonment lifecycle and P1-15 passed on `9d8a211` ([round 64 record](../records/2026-12-14-P1-13-round64-lab-script-hygiene.md)). S6 met the ADR-140 budget. S7 has in-process coverage only (ADR-115). Live `abandoning` remains unobserved (ADR-143).
+**Status:** `WIP`. Linux `zedhubd` integrates bootstrap, `agent.lock` and `AbandonPending`. S1 to S6, S8, the abandonment lifecycle and P1-15 passed on `9d8a211` ([round 64 record](../records/2026-12-14-P1-13-round64-lab-script-hygiene.md)). S6 met the ADR-140 budget. S7 has in-process coverage only (ADR-115). The live `abandoning` status was observed on `a4ec6e4` (2026-12-22, ADR-143).
 
 This feature specification defines the Phase 1 (`P1-10`) target contract for the Linux `zedhubd` agent lifecycle and direct WireGuard connectivity. It connects [card P1-10](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-10--linux-agent-lifecycle-and-direct-connectivity), [Agent](../../docs/ARCHITECTURE/03-AGENT.md), [Data plane: WireGuard](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Reliability and failure modes](../../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), and [Enrollment and node lifecycle](../../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md) with [P1-02](P1-02-node-keys.md), [P1-05](P1-05-enrollment.md), [P1-07](P1-07-machine-key-challenge.md), [P1-08](P1-08-netmap-delivery.md), and [P1-09](P1-09-peer-admission.md), incorporating owner decisions `ADR-029`, `ADR-038`, `ADR-042`, `ADR-043`, `ADR-044`, `ADR-045`, `ADR-046`, and `ADR-097`..`ADR-111`. Local evidence is recorded in `MEMORY/records/` (`ADR-025`).
 
@@ -443,7 +443,7 @@ All lab namespaces, links and tables must start with `zhlab-`, including the nam
 **Additional evidence (ADR-055/056/057):** Unit/property tests cover exact bounds, non-refreshing timeout semantics and revision-floor crash ordering; Linux component/lab tests execute every case in section 20 on both backends. P1-13 records occupancy, slab memory, CPU, delayed-reply loss and barrier duration. All are planned, not run; the full local suite and `make test-lab` remain completion gates.
 
 
-[Round 27](../records/2026-12-06-P1-round27-bootstrap-wiring-parts.md) records component, packet and fuzz checks. [Round 64](../records/2026-12-14-P1-13-round64-lab-script-hygiene.md) records `make check`, `go test -race ./...` (54 packages), root agent and abuse tests and overlay run `202612141845291549411` on `9d8a211`. The abandonment lifecycle passed without observing the transient `abandoning` status. `AGENTS.md` requires the **full suite plus Linux `make test-lab`** before completion.
+[Round 27](../records/2026-12-06-P1-round27-bootstrap-wiring-parts.md) records component, packet and fuzz checks. [Round 64](../records/2026-12-14-P1-13-round64-lab-script-hygiene.md) records `make check`, `go test -race ./...` (54 packages), root agent and abuse tests and overlay run `202612141845291549411` on `9d8a211`. The abandonment lifecycle passed; the `abandoning` status itself was first observed on `a4ec6e4`. `AGENTS.md` requires the **full suite plus Linux `make test-lab`** before completion.
 
 | Test layer | Planned cases and assertions | Acceptance / AB mapping |
 |---|---|---|

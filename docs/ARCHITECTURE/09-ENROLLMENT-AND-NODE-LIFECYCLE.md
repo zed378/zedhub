@@ -1,6 +1,6 @@
 # 09 — Enrollment and node lifecycle
 
-**Status:** Phase 1 implementation in progress. The [progress board](../../TASKS/PROGRESS.md) records S1 through S6, S8, `abandon_pending_lifecycle` and `p115_omitted_controller_url` passing on `615a4b8`. S6 lost one probe within the ADR-140 budget. The lab did not observe the transient `abandoning` status (ADR-143). The operator tunnel run remains outstanding (ADR-147).
+**Status:** Phase 1 implementation in progress. The [progress board](../../TASKS/PROGRESS.md) records S1 through S6, S8, `abandon_pending_lifecycle` and `p115_omitted_controller_url` passing on `615a4b8`. S6 lost one probe within the ADR-140 budget. The lab observed the live `abandoning` status on `a4ec6e4` (ADR-143). The operator tunnel run remains outstanding (ADR-147).
 
 This document specifies how a device joins a network, which lifecycle states describe its membership, and how keys and administrative decisions constrain access. Baseline date: 2026-12-02. Wire details belong to the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md); persistence belongs to the [data model](../DATABASE/00-DATA-MODEL.md).
 

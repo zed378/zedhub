@@ -22,7 +22,7 @@ All coordination and relay services are self-hosted. Direct peer traffic is pref
 | Overlay | Linux agent, WireGuard interface, direct connection with a reachable peer | P1 |
 | Local control | `up`, `down`, `status`, `ping <peer>` through the local agent socket | P1 |
 | Traversal | STUN, candidate exchange, encrypted disco probes, hole punching, roaming, port mapping | P2 |
-| Relay | Authenticated TLS/TCP and UDP forwarding, relay map, home-relay selection | P2 |
+| Relay | Authenticated TLS/TCP forwarding, relay map, home-relay selection; UDP forwarding later (ADR-168) | P2 |
 | Diagnostics | `zedhub netcheck` | P2 |
 | Identity | Local accounts, global-admin TOTP, sessions, optional OIDC | P3 |
 | Policy | Admin RBAC, versioned ACLs, policy assertions, peer visibility, receiving-node filtering | P3 |

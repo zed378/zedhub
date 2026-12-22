@@ -48,7 +48,7 @@ See [agent](../ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../ARCHITECTURE
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-23 | `zedhub-relay` forwards already-encrypted WireGuard packets by destination node key over TLS on TCP 443 and over UDP. | P2 |
+| FR-23 | `zedhub-relay` forwards already-encrypted WireGuard packets by destination node key over TLS on TCP 443 and over UDP. | P2 (TCP/TLS); UDP deferred to PG-50 (ADR-168) |
 | FR-24 | Relay use requires a valid controller-signed relay token; unauthenticated or expired-token access is rejected. | P2 |
 | FR-25 | The controller distributes a relay map and agents select a home relay using measured latency. | P2 |
 | FR-26 | Relay forwarding cannot decrypt user traffic; the controller is not a user-traffic forwarding path. | P2 |

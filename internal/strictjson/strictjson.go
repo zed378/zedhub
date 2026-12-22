@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// maxDepth bounds recursion; local protocol messages nest at most five levels.
+// maxDepth is the number of containers that may be open at once; local protocol messages nest at most five levels.
 const maxDepth = 32
 
 // ErrInvalid carries no input text, because messages can hold credentials.
@@ -37,9 +37,6 @@ func Check(data []byte) error {
 }
 
 func value(dec *json.Decoder, depth int) bool {
-	if depth > maxDepth {
-		return false
-	}
 	tok, err := dec.Token()
 	if err != nil {
 		return false
@@ -51,6 +48,9 @@ func value(dec *json.Decoder, depth int) bool {
 	open, ok := tok.(json.Delim)
 	if !ok {
 		return true
+	}
+	if depth >= maxDepth {
+		return false
 	}
 	seen := make(map[string]struct{})
 	for dec.More() {

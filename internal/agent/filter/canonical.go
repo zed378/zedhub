@@ -11,6 +11,9 @@ import (
 	"strings"
 )
 
+// maxNFTObjects bounds the objects read back from one nft listing.
+const maxNFTObjects = 4096
+
 type jsonObject = map[string]any
 
 func payload(protocol, field string) jsonObject {
@@ -221,7 +224,7 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 		return ErrReadbackMismatch
 	}
 	entries, ok := root["nftables"].([]any)
-	if !ok || len(entries) > 4096 {
+	if !ok || len(entries) > maxNFTObjects {
 		return ErrReadbackMismatch
 	}
 	objects, rules := canonicalObjects(table, ifname)

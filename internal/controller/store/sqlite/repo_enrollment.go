@@ -572,12 +572,15 @@ func (s *Store) RenameNode(ctx context.Context, params store.RenameNodeParams) (
 	return out, err
 }
 
+// maxEndpointBytes covers the longest numeric [ipv6]:port with room to spare.
+const maxEndpointBytes = 64
+
 func normalizeNumericEndpoint(endpoint string) (string, error) {
 	if endpoint == "" {
 		return "", nil
 	}
-	if len(endpoint) > 64 {
-		return "", fmt.Errorf("%w: endpoint exceeds 64 bytes", store.ErrInvalidInput)
+	if len(endpoint) > maxEndpointBytes {
+		return "", fmt.Errorf("%w: endpoint exceeds %d bytes", store.ErrInvalidInput, maxEndpointBytes)
 	}
 	ap, err := netip.ParseAddrPort(endpoint)
 	if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.Addr().Zone() != "" || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() || ap.Addr().Is4In6() {

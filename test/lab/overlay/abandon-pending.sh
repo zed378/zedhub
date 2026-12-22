@@ -55,6 +55,13 @@ run_abandon_pending() {
   # SIGTERM makes strace detach and leaves the daemon running. SIGINT would be
   # ignored: a non-interactive shell starts background jobs that way.
   kill -TERM "$tracer" 2>/dev/null || lab_die "abandon: tracing ended early"
+  # PG-49: 10 s (initial value). A held removal lasts 2 s, so a tracer that is
+  # still alive after that is stuck; the EXIT cleanup owns it.
+  for ((attempt=0; attempt<100; attempt++)); do
+    kill -0 "$tracer" 2>/dev/null || break
+    sleep 0.1
+  done
+  ((attempt < 100)) || lab_die "abandon: tracing did not end"
   wait "$tracer" || true
   drop_owned_pid "$tracer"
   grep -Fq 'DELAYED' "$OUTPUT_DIR/abandon-hold.log" || lab_die "abandon: the removal was not held"

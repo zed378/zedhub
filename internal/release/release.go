@@ -34,6 +34,9 @@ var ErrSBOMMismatch = errors.New("SBOM does not match artifact build information
 // maxArtifactSize is an initial P0-09 bound for the test verifier's buffered input.
 const maxArtifactSize int64 = 64 << 20
 
+// maxLicenseBytes bounds how much of a module license file is classified.
+const maxLicenseBytes = 64 << 10
+
 // maxMetadataSize bounds release metadata files (manifests, checksums, SBOMs, bundles).
 const maxMetadataSize int64 = 4 << 20
 
@@ -815,7 +818,7 @@ func licenseFromModuleDir(moduleDir string) (license string, err error) {
 		if err != nil {
 			continue
 		}
-		content, readErr := io.ReadAll(io.LimitReader(file, 64<<10))
+		content, readErr := io.ReadAll(io.LimitReader(file, maxLicenseBytes))
 		closeErr := file.Close()
 		if closeErr != nil {
 			return "unknown", closeErr

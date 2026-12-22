@@ -294,6 +294,21 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 }
 
+var errHandlerPanic = errors.New("localapi: handler panicked")
+
+// dispatch turns a handler panic into a failed request, so that one local
+// request cannot end the daemon and its tunnel (PG-49). The panic value is
+// dropped because it can contain the request payload (AB-21).
+func (s *Server) dispatch(ctx context.Context, req Request) (resp Response, err error) {
+	defer func() {
+		if recover() != nil {
+			resp, err = Response{}, errHandlerPanic
+			s.cfg.Logger.Error("local operation panicked", "event", "local_handler_panic")
+		}
+	}()
+	return s.handler.Handle(ctx, req)
+}
+
 func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
 	defer func() {
 		_ = conn.Close()
@@ -328,7 +343,7 @@ func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
 	}
 	ctx, cancel := context.WithTimeout(parent, s.cfg.OperationDeadline)
 	defer cancel()
-	resp, err := s.handler.Handle(ctx, req)
+	resp, err := s.dispatch(ctx, req)
 	clear(req.Payload)
 	if err != nil {
 		resp = ErrorResponse("INTERNAL", "local operation failed")

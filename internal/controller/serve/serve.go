@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	defaultListenAddr      = "127.0.0.1:8443"
-	defaultShutdownTimeout = 5 * time.Second // ADR-121, PG-36: initial value.
+	defaultListenAddr        = "127.0.0.1:8443"
+	defaultShutdownTimeout   = 5 * time.Second // ADR-121, PG-36: initial value.
+	defaultWorkerJoinTimeout = 5 * time.Second // PG-49(d): initial value.
 )
 
 // Config holds the host-validated runtime dependencies for zedhub-controller serve.
@@ -252,41 +253,72 @@ type controllerPublisher interface {
 }
 
 func runLifecycle(ctx context.Context, srv controllerServer, publisher controllerPublisher, ln net.Listener) error {
+	return runLifecycleWithJoinTimeout(ctx, srv, publisher, ln, defaultWorkerJoinTimeout)
+}
+
+func runLifecycleWithJoinTimeout(ctx context.Context, srv controllerServer, publisher controllerPublisher, ln net.Listener, joinTimeout time.Duration) error {
+	if joinTimeout <= 0 {
+		joinTimeout = defaultWorkerJoinTimeout
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	serverDone := make(chan error, 1)
 	publisherDone := make(chan error, 1)
-	go func() { serverDone <- srv.Serve(runCtx, ln) }()
-	go func() { publisherDone <- publisher.Run(runCtx) }()
+	// Keep serverDone and publisherDone immutable so late worker sends never
+	// race with or block on nil channels after a join timeout (PG-49(d)).
+	go func(ch chan<- error) { ch <- srv.Serve(runCtx, ln) }(serverDone)
+	go func(ch chan<- error) { ch <- publisher.Run(runCtx) }(publisherDone)
 
+	waitServer := serverDone
+	waitPublisher := publisherDone
 	var serverErr, publisherErr error
 	select {
 	case <-ctx.Done():
-	case serverErr = <-serverDone:
-		serverDone = nil
-	case publisherErr = <-publisherDone:
-		publisherDone = nil
+	case serverErr = <-waitServer:
+		waitServer = nil
+	case publisherErr = <-waitPublisher:
+		waitPublisher = nil
 	}
 	// P1-06/P1-08: classify an early publisher exit before our teardown or a
 	// later parent cancellation can hide an independent worker failure.
 	publisherStopErr := ctx.Err()
 	cancel()
 	shutdownErr := shutdownServer(srv)
-	if serverDone != nil {
-		serverErr = <-serverDone
-	}
-	if publisherDone != nil {
-		publisherErr = <-publisherDone
-		publisherStopErr = runCtx.Err()
+
+	// PG-49(d): bound the remaining joins with one shared timer started after
+	// shutdownServer returns. Both channels stay buffered so a late worker can
+	// finish without blocking on its send.
+	var serverTimedOut, publisherTimedOut bool
+	if waitServer != nil || waitPublisher != nil {
+		timer := time.NewTimer(joinTimeout)
+		defer timer.Stop()
+		for waitServer != nil || waitPublisher != nil {
+			select {
+			case serverErr = <-waitServer:
+				waitServer = nil
+			case publisherErr = <-waitPublisher:
+				waitPublisher = nil
+				publisherStopErr = runCtx.Err()
+			case <-timer.C:
+				serverTimedOut = waitServer != nil
+				publisherTimedOut = waitPublisher != nil
+				waitServer = nil
+				waitPublisher = nil
+			}
+		}
 	}
 
 	// AB-21: dependency errors can contain credentials or raw netmap data.
 	// Preserve bounded operation categories and classification, never raw text.
 	var failures []error
-	if serverErr != nil {
+	if serverTimedOut {
+		failures = append(failures, fmt.Errorf("controller HTTPS serve did not stop: %w", store.ErrStorage))
+	} else if serverErr != nil {
 		failures = append(failures, fmt.Errorf("controller HTTPS serve: %w", store.ErrStorage))
 	}
-	if publisherErr != nil && !onlyPublisherStop(publisherErr, publisherStopErr) {
+	if publisherTimedOut {
+		failures = append(failures, fmt.Errorf("controller netmap publisher did not stop: %w", store.ErrStorage))
+	} else if publisherErr != nil && !onlyPublisherStop(publisherErr, publisherStopErr) {
 		failures = append(failures, fmt.Errorf("controller netmap publisher: %w", store.ErrStorage))
 	}
 	return errors.Join(append(failures, shutdownErr)...)

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"testing"
@@ -17,7 +18,7 @@ import (
 // AB-21: socketpair exercises dispatch and kernel credentials without requiring
 // privileged socket-directory setup, so root and ordinary users run the test.
 func TestAB21_ServerErasesDispatchedPayload(t *testing.T) {
-	for _, outcome := range []string{"success", "error", "cancellation"} {
+	for _, outcome := range []string{"success", "error", "cancellation", "panic"} {
 		t.Run(outcome, func(t *testing.T) {
 			fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 			if err != nil {
@@ -40,12 +41,16 @@ func TestAB21_ServerErasesDispatchedPayload(t *testing.T) {
 			}
 			var retained []byte
 			var received bool
-			s, err := NewServer(Config{}, HandlerFunc(func(ctx context.Context, req Request) (Response, error) {
+			var logs bytes.Buffer
+			s, err := NewServer(Config{Logger: slog.New(slog.NewTextHandler(&logs, nil))}, HandlerFunc(func(ctx context.Context, req Request) (Response, error) {
 				retained = req.Payload
 				received = bytes.Contains(retained, []byte("SYNTHETIC_SECRET_test"))
 				if outcome == "cancellation" {
 					<-ctx.Done()
 					return Response{}, ctx.Err()
+				}
+				if outcome == "panic" {
+					panic(string(req.Payload))
 				}
 				if outcome == "error" {
 					return Response{}, errors.New("enrollment failed")
@@ -69,13 +74,23 @@ func TestAB21_ServerErasesDispatchedPayload(t *testing.T) {
 			if outcome == "cancellation" {
 				cancel()
 			}
-			if _, err := ReadFrame(client, MaxResponseBytes); err != nil {
+			frame, err := ReadFrame(client, MaxResponseBytes)
+			if err != nil {
 				t.Fatal(err)
 			}
 			select {
 			case <-done:
 			case <-time.After(5 * time.Second):
 				t.Fatal("handler did not stop")
+			}
+			if outcome == "panic" && !bytes.Contains(frame, []byte("INTERNAL")) {
+				t.Fatal("panic did not give an internal error response")
+			}
+			if panicked := bytes.Contains(logs.Bytes(), []byte("local_handler_panic")); panicked != (outcome == "panic") {
+				t.Fatalf("panic event logged = %t", panicked)
+			}
+			if bytes.Contains(frame, []byte("SYNTHETIC_SECRET")) || bytes.Contains(logs.Bytes(), []byte("SYNTHETIC_SECRET")) {
+				t.Fatal("credential left the server")
 			}
 			if !received {
 				t.Fatal("handler did not receive the credential")

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/lifecycle"
+	"github.com/zed378/zedhub/internal/agent/localapi"
 	"github.com/zed378/zedhub/internal/agent/ping"
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"github.com/zed378/zedhub/internal/agent/wg"
@@ -162,7 +163,7 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 	if err := ctx.Err(); err != nil {
 		return lifecycle.Peer{}, false, err
 	}
-	if len(selector) == 0 || len(selector) > 256 {
+	if len(selector) == 0 || len(selector) > localapi.MaxPeerSelectorBytes {
 		return lifecycle.Peer{}, false, nil
 	}
 	addr, addrErr := netip.ParseAddr(selector)

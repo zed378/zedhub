@@ -23,6 +23,7 @@ const (
 	MaxPeerSelectorBytes         = 256
 	MaxControllerURLBytes        = 2048
 	MaxPreauthKeyBytes           = 128
+	maxErrorMessageBytes         = 512
 )
 
 var (
@@ -282,7 +283,7 @@ func ErrorResponse(code string, message string) Response {
 	// deliberately terse so raw request payloads and secrets are never echoed.
 	message = strings.TrimSpace(message)
 	upper := strings.ToUpper(message)
-	if message == "" || len(message) > 512 || strings.Contains(upper, "SECRET") || strings.Contains(upper, "PRIVATE KEY") || strings.Contains(upper, "PREAUTH") || strings.Contains(upper, "TOKEN") {
+	if message == "" || len(message) > maxErrorMessageBytes || strings.Contains(upper, "SECRET") || strings.Contains(upper, "PRIVATE KEY") || strings.Contains(upper, "PREAUTH") || strings.Contains(upper, "TOKEN") {
 		message = "local operation failed"
 	}
 	return Response{Version: ProtocolVersion, Error: &RPCError{Code: code, Message: message}}

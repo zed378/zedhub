@@ -2832,3 +2832,37 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Waiting for an operator run (ADR-147).
 
 **Consequences**: A passing coordinator run meets the tunnel requirement of P1-14. The owner still decides Phase 1 exit.
+
+## ADR-157 — A failed dial reports its own control state
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-06 (PG-46) |
+| Decision maker | Product owner |
+
+**Context**: The agent reported `control_state` `tls-error` for every failed dial, also for a DNS failure or a refused connection. The `control_attempt` log line already separates `tls_error` from `dial_failed`.
+
+**Decision**: `tls-error` is reported only when TLS refuses the controller. Any other failed dial reports the new state `dial-failed`. A dial that ends because of a stop request reports `disconnected`. The state uses the same classifier as the log line.
+
+**Alternatives considered**: Keeping `tls-error` for every failure (points the operator at certificates when the network is down).
+
+**Consequences**: `control_state` has one more value, and the planned metric (PG-27) gets it too. Log readers that treat `tls-error` as "controller unreachable" must also accept `dial-failed`. Refusal behavior does not change.
+
+## ADR-158 — Bounded final write for a client that stops reading (amends ADR-148)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-06 (PG-47) |
+| Decision maker | Product owner |
+
+**Context**: ADR-148 assumes that gRPC cancels the RPC context when `Connect` returns. gRPC first writes the remaining data and the status, so a client that stopped reading kept both stream workers after the 5 s join (AB-05, round 68).
+
+**Decision**: After `Connect` returns, the rest of the response gets the shorter of the write deadline and 2 s (initial value); then the stream is reset. A connection that accepts no bytes for the write deadline is closed. The join and its 5 s bound from ADR-148 stay.
+
+**Alternatives considered**: Another value for the limit, and leaving the workers until the client disconnects (an enrolled node can accumulate them).
+
+**Consequences**: A client that reads nothing for that time sees a stream reset instead of the status code. When the whole connection is stalled, `crypto/tls` can add up to 5 s before it closes, so a `StreamJoinTimeout` can still be counted.

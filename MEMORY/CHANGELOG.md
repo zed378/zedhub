@@ -9,6 +9,7 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 - ADR-156: the coordinator ran the P1-14 tunnel test on `be62601`. Update delivery and the five-minute idle window passed. This is no claim about origin authentication (Phase 5).
 - A client that stopped reading could hold controller goroutines after its stream slot was free (AB-05). The controller now resets the stream, or closes the connection when nothing can be written.
 - The agent keeps the real cause of a failed dial, the controller refuses a client CA bundle with a damaged block, and `zedhub` refuses null list elements and replaces invisible format characters.
+- ADR-157: a failed dial without a TLS cause reports `dial-failed` instead of `tls-error`. ADR-158 accepts the 2 s limit for a stalled stream.
 - Parser limits are tested at the limit and one past it. Phase 1 exit still needs owner acceptance.
 
 Evidence: [round 68 record](records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md).

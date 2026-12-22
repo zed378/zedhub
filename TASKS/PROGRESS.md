@@ -14,7 +14,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22: Owner decisions run to ADR-155. ADR-152 to ADR-155 settle PG-41, PG-42, PG-43 and PG-45: `BUSY` exits `8`, failed removed-node maintenance retries instead of stopping the controller, and the netmap record, combined deltas and interface-only overlap warning are accepted. On `a4ec6e4` the overlay lab observed the live `abandoning` status for the first time (ADR-143). Still open for Phase 1 exit: the operator tunnel run (ADR-147) and owner acceptance ([round 67 record](../MEMORY/records/2026-12-22-P1-13-round67-owner-decisions-and-live-abandoning.md)).
 
-> State on 2026-12-22 after round 68: Under ADR-156 the coordinator ran the real tunnel test on `be62601`, and both five-minute modes passed. A client that stopped reading could keep controller goroutines after its stream slot was free; this is fixed. Open for the owner: Phase 1 exit acceptance (P1-14), PG-46 and PG-47 ([round 68 record](../MEMORY/records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md)). Phase 1 exit is not established.
+> State on 2026-12-22 after round 68: Under ADR-156 the coordinator ran the real tunnel test on `be62601`, and both five-minute modes passed. A client that stopped reading could keep controller goroutines after its stream slot was free; this is fixed. The owner then settled PG-46 (`dial-failed` state, ADR-157) and PG-47 (2 s write limit, ADR-158). Open for the owner: Phase 1 exit acceptance (P1-14) ([round 68 record](../MEMORY/records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md)). Phase 1 exit is not established.
 
 ## Summary
 

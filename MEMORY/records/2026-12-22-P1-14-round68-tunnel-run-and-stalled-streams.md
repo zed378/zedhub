@@ -62,9 +62,18 @@ Go 1.27.5. `13237b6` differs from `be62601` in three test files only, and the co
 
 ## Open items
 
-- Owner decisions: Phase 1 exit (P1-14), PG-46 (which `control_state` a failed dial without a TLS cause reports) and PG-47.
+- Owner decision: Phase 1 exit (P1-14). PG-46 and PG-47 are settled in the addendum.
 - Many stalled clients at once, and their memory use, are not measured.
 - The agent's local socket server does not recover a panic in a handler, so a panic stops the daemon.
 - The overlay lab delays every removal of the pending file that `strace` matches, not only the first, and waits for the tracer without a limit.
 - Some waits in the controller's `runLifecycle` have no limit of their own.
 - `internal/strictjson` accepts 33 levels where its limit says 32, and some parser limits have no named constant.
+
+## Addendum: PG-46 and PG-47 settled
+
+On 2026-12-22 the owner accepted both.
+
+- ADR-157: a failed dial without a TLS cause now reports `dial-failed`, and a stop request `disconnected`. `TestADR157_DialFailureState` failed before the change for a refused connection, a proxy refusal and a stop request, and passes now.
+- ADR-158: the 2 s limit is accepted. No code change.
+
+Verified on `ba6897e`: `make check`, `go test -race -count=1 ./...` (55 packages) and the root tests of `test/abuse` and `internal/agent` passed on the lab VM. Overlay run `202612220716263132663` passed the same scenarios as before, with one lost probe in S6 (ADR-140). `go test -count=1 ./...` passed on Windows (53 packages with tests). The tunnel test was not repeated, because only the reported state changed.

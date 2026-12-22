@@ -62,6 +62,7 @@ configuration paths are included (AB-21).
 | `history_epoch` | `ADR-114` durable history-epoch reservation outcome during `serve.Run` (wired in `serve`). |
 | `listen` | Listener bind result, without an address or path (wired in `serve`). |
 | `shutdown` | Controller server/publisher teardown outcome at the end of `serve.Run` (wired in `serve`). |
+| `maintenance` | A failed removed-node pruning pass, or the first success after a failure (ADR-153, wired in `serve`). Ordinary passes and passes interrupted by shutdown are not logged. |
 | `auth_rejected`, `challenge_rejected` | Wired through `ObserveChallenge` in `serve` (reports the available error class and preserves the handler result). Enforcing-layer `Rejection` accepts exact reasons `rate`, `capacity`, `identity`, `proof` (unknown phases/reasons map to `unknown`), implemented on the sink and planned for production enforcing-layer wiring. |
 | `stream_open` | Planned production wiring (sink implemented): an actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
 | `stream_close` | Planned production wiring (sink implemented): one admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
@@ -69,7 +70,7 @@ configuration paths are included (AB-21).
 | `transport_error` | HTTP/TLS server error log of the controller listener (ADR-146), or a stream worker not joined within `5 s` (`initial value`, ADR-144): fixed `outcome=failure reason=failure`, never the raw error text (AB-21, ADR-125). |
 
 Error classification permits `none`, `canceled`, `deadline`, `eof`,
-`resource_exhausted`, `queue_overflow`, `unauthenticated`, `permission_denied`,
+`resource_exhausted`, `queue_overflow`, `busy`, `unauthenticated`, `permission_denied`,
 `invalid_argument`, `failed_precondition`, `unavailable`, `aborted`, and
 `failure` for unmapped errors. ResourceExhausted does not distinguish rate
 from capacity; Unauthenticated does not distinguish identity from proof.

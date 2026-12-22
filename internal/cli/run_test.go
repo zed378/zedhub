@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -82,6 +84,7 @@ func TestAgentExitCodes(t *testing.T) {
 		{&localclient.RemoteError{Code: "POLICY_DENIED"}, 6},
 		{&localclient.RemoteError{Code: "GATE_CLOSED"}, 1},
 		{&localclient.RemoteError{Code: "TIMEOUT"}, 7},
+		{&localclient.RemoteError{Code: "BUSY"}, 8},
 		{errors.New("SYNTHETIC_SECRET_error"), 1},
 	} {
 		var out, errout bytes.Buffer
@@ -91,6 +94,27 @@ func TestAgentExitCodes(t *testing.T) {
 		}
 		if err := diag.ScanForSecretPatterns(context.Background(), &errout); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// ADR-152: scripts rely on one code for every command and output mode.
+func TestADR152_BusyExitCodeForEveryCommand(t *testing.T) {
+	busy := fmt.Errorf("wrapped: %w", &localclient.RemoteError{Code: "BUSY"})
+	for _, args := range [][]string{{"up"}, {"down"}, {"status"}, {"ping", "node-A"}} {
+		for _, mode := range []string{"", "--json"} {
+			full := slices.Clone(args)
+			if mode != "" {
+				full = append(full, mode)
+			}
+			var out, errout bytes.Buffer
+			r := Runner{Stdout: &out, Stderr: &errout, Caller: callFunc(func(context.Context, string, string, any) (json.RawMessage, error) { return nil, busy })}
+			if got := r.Run(context.Background(), full); got != 8 {
+				t.Errorf("%v: exit %d, want 8", full, got)
+			}
+			if out.Len() != 0 || !strings.Contains(errout.String(), "daemon is busy with another operation; try again") {
+				t.Errorf("%v: stdout %q, stderr %q", full, &out, &errout)
+			}
 		}
 	}
 }

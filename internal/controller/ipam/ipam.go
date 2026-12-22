@@ -225,8 +225,8 @@ func allocateLowestIPv6(p6 netip.Prefix, used map[[16]byte]struct{}) ([16]byte, 
 }
 
 // DetectHostRouteOverlaps checks whether a network's overlay prefixes overlap any
-// local host interface/route prefixes and returns operator warnings without mutating
-// host routes (ADR-078).
+// of the given local prefixes and returns operator warnings without mutating host
+// routes (ADR-078). In P1 the caller passes interface prefixes only (ADR-155).
 func DetectHostRouteOverlaps(ipv4Prefix, ipv6ULAPrefix string, localPrefixes []netip.Prefix) []string {
 	var warnings []string
 	if p4, err := netip.ParsePrefix(ipv4Prefix); err == nil && p4.Addr().Is4() {

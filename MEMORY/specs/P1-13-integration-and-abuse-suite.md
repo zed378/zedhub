@@ -244,7 +244,7 @@ Not applicable in Phase 1 (`P2` scope: `FR-23`..`FR-26`, `PG-11`, `SG-04`).
 ## 17 — REST API, CLI and console
 
 - **Controller CLI & P1 `/api/v1` boundary (`P1-03`):** `P1-13` drives controller setup through `zedhub-controller admin ...` and asserts `/api/v1/*` returns RFC 9457 fail-closed errors (`AB-15`, `ADR-035`) with zero secret leakage (`AB-21`). Embedded SvelteKit console (`ADR-018`) remains P4.
-- **Agent CLI (`P1-12`):** `P1-13` exercises `zedhub up`, `status`, `ping`, `down`, `--json`, exit codes `0..7`, raw-flag rejection, `0644` key-file rejection, and `zedhub netcheck` P1 rejection (`exit 2`), scanning all `stdout`/`stderr` outputs with `internal/diag.ScanForSecretPatterns`.
+- **Agent CLI (`P1-12`):** `P1-13` exercises `zedhub up`, `status`, `ping`, `down`, `--json`, exit codes `0..8`, raw-flag rejection, `0644` key-file rejection, and `zedhub netcheck` P1 rejection (`exit 2`), scanning all `stdout`/`stderr` outputs with `internal/diag.ScanForSecretPatterns`.
 
 ## 18 — Addressing, routing and DNS
 

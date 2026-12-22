@@ -39,8 +39,10 @@ func (p maintainedPublisher) Run(ctx context.Context) error {
 					p.events.Maintenance(nil)
 				}
 				delay, retry, failing = netmap.DefaultPollInterval, maintenanceRetryMin, false
-			case onlyPublisherStop(err, ctx.Err()):
-				// The select below returns the stop.
+			case ctx.Err() != nil:
+				// The stop interrupts the pass, and SQLite may report that as a
+				// storage error. The next start runs the pass again, and the
+				// select below returns the stop.
 			default:
 				// ADR-153: late pruning is harmless, so a failed pass keeps the controller serving.
 				p.events.Maintenance(err)

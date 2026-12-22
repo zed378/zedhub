@@ -1,6 +1,6 @@
 # 04 — Stable IP Allocation per Network
 
-**Status:** `REVIEW`. `internal/controller/ipam` implements lowest-free dual-stack allocation. SQLite migration 7 preserves address reservations after tombstone pruning (`ADR-142`). `PG-16` still tracks host-route inspection and reporting.
+**Status:** `REVIEW`. `internal/controller/ipam` implements lowest-free dual-stack allocation. SQLite migration 7 preserves address reservations after tombstone pruning (`ADR-142`). The P1 overlap warning covers local interface prefixes only (`ADR-155`); `PG-16` tracks host-route inspection for later phases.
 
 This specification defines [P1-04 stable IP allocation per network](../../TASKS/PHASE-1-CORE-OVERLAY.md#p1-04--stable-ip-allocation-per-network). The controller assigns stable, unique IPv4 and IPv6 addresses per node within a single network, persists them across restarts, and feeds exact peer address ownership into netmaps and WireGuard `AllowedIPs`.
 

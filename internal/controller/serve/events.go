@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc/codes"
@@ -129,6 +130,8 @@ func controllerErrorClass(err error) string {
 		return "resource_exhausted"
 	case errors.Is(err, transport.ErrQueueOverflow):
 		return "queue_overflow"
+	case errors.Is(err, store.ErrBusy):
+		return "busy"
 	}
 	// The current handler deliberately collapses distinct rejection causes into
 	// these codes. Preserve that ambiguity rather than parsing text (AB-21).

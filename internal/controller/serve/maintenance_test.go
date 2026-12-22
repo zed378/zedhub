@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -26,15 +27,16 @@ func (r retentionRepo) PruneRemovedNodes(ctx context.Context, now int64, limit i
 }
 
 type retentionPublisher struct {
-	joined chan struct{}
-	fail   chan error
+	joined  chan struct{}
+	fail    chan error
+	stopErr error // reported in addition to the cancellation
 }
 
 func (p retentionPublisher) Run(ctx context.Context) error {
 	defer close(p.joined)
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Join(ctx.Err(), p.stopErr)
 	case err := <-p.fail:
 		return err
 	}
@@ -89,8 +91,14 @@ func TestADR153_MaintenanceFailureRetriesWithBackoff(t *testing.T) {
 			controllerPublisher: retentionPublisher{joined: joined},
 			repo: retentionRepo{prune: func(context.Context, int64) error {
 				passes = append(passes, time.Since(start))
-				if n := len(passes); n <= failures || n == failures+3 {
+				switch n := len(passes); {
+				case n <= failures:
 					return errors.New("sensitive dependency diagnostic")
+				case n == failures+3:
+					return fmt.Errorf("sensitive lock detail: %w", store.ErrBusy)
+				case n == failures+4:
+					// The publisher is not stopping, so this is a failure too.
+					return context.Canceled
 				}
 				return nil
 			}},
@@ -110,8 +118,8 @@ func TestADR153_MaintenanceFailureRetriesWithBackoff(t *testing.T) {
 		for i := 1; i < len(passes); i++ {
 			gaps = append(gaps, passes[i]-passes[i-1])
 		}
-		// The last pair shows that recovery resets the delay to its minimum.
-		want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 1, 1, 1}
+		// Recovery resets the delay, and later failures back off again.
+		want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 1, 1, 1, 2, 1}
 		for i := range want {
 			want[i] *= time.Second
 		}
@@ -124,8 +132,10 @@ func TestADR153_MaintenanceFailureRetriesWithBackoff(t *testing.T) {
 		}
 		assertJoined(t, joined)
 		out := log.String()
-		if got := strings.Count(out, "event=maintenance outcome=failure reason=failure"); got != failures+1 {
-			t.Errorf("failure events = %d, want %d\n%s", got, failures+1, out)
+		for reason, want := range map[string]int{"failure": failures, "busy": 1, "canceled": 1} {
+			if got := strings.Count(out, "event=maintenance outcome=failure reason="+reason+"\n"); got != want {
+				t.Errorf("%s events = %d, want %d\n%s", reason, got, want, out)
+			}
 		}
 		if got := strings.Count(out, "event=maintenance outcome=success reason=none"); got != 2 {
 			t.Errorf("recovery events = %d, want one per recovery\n%s", got, out)
@@ -140,19 +150,24 @@ func TestADR153_MaintenanceFailureRetriesWithBackoff(t *testing.T) {
 // ADR-153: a long retry delay must not hold up shutdown or hide a publisher failure.
 func TestADR153_MaintenanceBackoffStillStops(t *testing.T) {
 	publisherFailure := errors.New("publisher failed")
-	for _, stop := range []string{"cancel", "cancel during pass", "publisher"} {
+	for _, stop := range []string{"cancel", "cancel during pass", "cancel with failing publisher", "publisher"} {
 		t.Run(stop, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				joined, fail := make(chan struct{}), make(chan error, 1)
 				var log bytes.Buffer
+				publisher := retentionPublisher{joined: joined, fail: fail}
+				if stop == "cancel with failing publisher" {
+					publisher.stopErr = publisherFailure
+				}
 				worker := maintainedPublisher{
-					controllerPublisher: retentionPublisher{joined: joined, fail: fail},
+					controllerPublisher: publisher,
 					repo: retentionRepo{prune: func(ctx context.Context, _ int64) error {
 						if stop == "cancel during pass" {
+							// SQLite reports an interrupted statement as a storage error.
 							<-ctx.Done()
-							return ctx.Err()
+							return store.ErrStorage
 						}
 						return store.ErrStorage
 					}},
@@ -161,7 +176,7 @@ func TestADR153_MaintenanceBackoffStillStops(t *testing.T) {
 				}
 				done := make(chan error, 1)
 				go func() { done <- worker.Run(ctx) }()
-				time.Sleep(40 * time.Second) // inside a 30 s delay
+				time.Sleep(40 * time.Second) // inside a 30 s delay, or still in the first pass
 				synctest.Wait()
 				stopped := time.Now()
 				if stop == "publisher" {
@@ -173,7 +188,7 @@ func TestADR153_MaintenanceBackoffStillStops(t *testing.T) {
 				if waited := time.Since(stopped); waited != 0 {
 					t.Errorf("stop waited %v for the retry delay", waited)
 				}
-				if stop == "publisher" {
+				if stop == "publisher" || stop == "cancel with failing publisher" {
 					if !errors.Is(err, publisherFailure) {
 						t.Errorf("publisher failure = %v", err)
 					}

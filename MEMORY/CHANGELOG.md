@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Round 70, STUN and relay token parts
+
+- Added separately tested parts for P2-01 and P2-04: STUN codec, responder and client, relay tokens, relay storage (migration 8), relay admin commands, signing-key files, and the messages of protocol 1.1 and the relay state feed.
+- The parts are not connected. Streams still select protocol 1.0, and no relay forwards traffic.
+
+Evidence: [round 70 record](records/2026-12-22-P2-01-P2-04-round70-stun-and-relay-token-parts.md).
+
 ## 2026-12-22: Phase 2 decisions
 
 - ADR-164 to ADR-166: relay tokens name one node pair and share one connection per relay, a new relay session needs a reachable controller, and the relay fetches keys and the block list from the controller.

@@ -99,12 +99,7 @@ func AttemptCategory(err error) string {
 	if errors.Is(err, io.EOF) || errors.Is(err, errControlStreamClosed) {
 		return "stream_closed"
 	}
-	var verification *tls.CertificateVerificationError
-	var unknownAuthority x509.UnknownAuthorityError
-	var hostname x509.HostnameError
-	var invalidCertificate x509.CertificateInvalidError
-	var record tls.RecordHeaderError
-	if errors.As(err, &verification) || errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalidCertificate) || errors.As(err, &record) {
+	if isTypedTLSError(err) {
 		return "tls_error"
 	}
 	switch status.Code(err) {
@@ -653,9 +648,56 @@ func sanitizeTransportError(op string, err error) error {
 	return &sanitizedLocalError{op: op, err: err}
 }
 
+func isTypedTLSError(err error) bool {
+	var verification *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalidCertificate x509.CertificateInvalidError
+	var record tls.RecordHeaderError
+	return errors.As(err, &verification) || errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalidCertificate) || errors.As(err, &record)
+}
+
+type handshakeErrorBox struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (b *handshakeErrorBox) set(err error) {
+	b.mu.Lock()
+	b.err = err
+	b.mu.Unlock()
+}
+
+func (b *handshakeErrorBox) get() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.err
+}
+
+// captureHandshakeCreds retains typed TLS/x509 handshake failures that gRPC
+// otherwise hides behind connectivity.TransientFailure (AB-10, AB-21).
+type captureHandshakeCreds struct {
+	credentials.TransportCredentials
+	box *handshakeErrorBox
+}
+
+func (c captureHandshakeCreds) ClientHandshake(ctx context.Context, authority string, rawConn net.Conn) (net.Conn, credentials.AuthInfo, error) {
+	conn, info, err := c.TransportCredentials.ClientHandshake(ctx, authority, rawConn)
+	if err == nil || isTypedTLSError(err) {
+		c.box.set(err)
+	}
+	return conn, info, err
+}
+
+func (c captureHandshakeCreds) Clone() credentials.TransportCredentials {
+	return captureHandshakeCreds{c.TransportCredentials.Clone(), c.box}
+}
+
 func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
 	target := c.endpoint.Authority()
+	hsErrs := &handshakeErrorBox{}
 	dialer := func(dialCtx context.Context, addr string) (net.Conn, error) {
+		hsErrs.set(nil)
 		if c.cfg.Proxy != nil {
 			// ADR-050 / ADR-081: zero fallback to direct on proxy failure.
 			return DialHTTPConnect(dialCtx, c.cfg.Proxy, addr)
@@ -667,7 +709,7 @@ func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
 	cc, err := grpc.NewClient(
 		"passthrough:///"+target,
 		grpc.WithContextDialer(dialer),
-		grpc.WithTransportCredentials(credentials.NewTLS(c.tlsCfg)),
+		grpc.WithTransportCredentials(captureHandshakeCreds{credentials.NewTLS(c.tlsCfg), hsErrs}),
 		grpc.WithDefaultCallOptions(
 			grpc.ForceCodecV2(controlproto.BoundedCodec{}),
 			grpc.MaxCallRecvMsgSize(controlproto.MaxControlMessageBytes),
@@ -690,6 +732,9 @@ func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
 		}
 		if st == connectivity.TransientFailure || st == connectivity.Shutdown {
 			_ = cc.Close()
+			if hsErr := hsErrs.get(); hsErr != nil {
+				return nil, hsErr
+			}
 			return nil, errors.New("tls 1.3 control connection failed")
 		}
 		if !cc.WaitForStateChange(connectCtx, st) {

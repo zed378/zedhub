@@ -2,16 +2,21 @@ package abuse
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,7 +35,7 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 	pki := newSyntheticPKI(t, "controller.test")
 	auth := newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID)
 
-	runFailingAgentOnce := func(t *testing.T, url string) {
+	runFailingAgentOnce := func(t *testing.T, url string) error {
 		t.Helper()
 		netmap := &mockAgentNetmap{}
 		cli, err := agentctl.NewClient(agentctl.ClientConfig{
@@ -45,9 +50,11 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if err := cli.DialAndRunOnce(ctx); err == nil {
+		err = cli.DialAndRunOnce(ctx)
+		if err == nil {
 			t.Fatalf("expected fail-closed failure for %s, got nil", url)
 		}
+		return err
 	}
 
 	// (a) Plaintext HTTP/1.1 listener: must fail closed.
@@ -65,26 +72,41 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 	plainDone := make(chan struct{})
 	go func() { defer close(plainDone); _ = plainSrv.Serve(plainLn) }()
 	defer func() { _ = plainSrv.Close(); <-plainDone }()
-	runFailingAgentOnce(t, "https://"+plainLn.Addr().String())
+	_ = runFailingAgentOnce(t, "https://"+plainLn.Addr().String())
 
-	// AB-10: observe the TLS rejection at the listener, so DNS or client
-	// construction failures cannot satisfy these security assertions.
-	for name, test := range map[string]struct {
+	// AB-10: verify TLS rejection on both sides. For TLS 1.3 cert failures the
+	// client rejects Certificate before draining the tail of the server's flight,
+	// so closing its socket sends a TCP RST that can hide the 30-byte fatal alert
+	// from tls.Server when the server's Read runs late under host load.
+	// The gated cases force that order.
+	for _, test := range []struct {
+		name       string
 		cert       tls.Certificate
 		maxVersion uint16
+		gated      bool
+		rejected   func(error) bool // the exact client-side verification error
 	}{
-		"tls12":     {pki.serverCert, tls.VersionTLS12},
-		"expired":   {pki.expiredCert, tls.VersionTLS13},
-		"wronghost": {pki.wrongHost, tls.VersionTLS13},
-		"untrusted": {pki.untrusted, tls.VersionTLS13},
+		{"tls12", pki.serverCert, tls.VersionTLS12, false, nil},
+		{"expired", pki.expiredCert, tls.VersionTLS13, false, isError[x509.CertificateInvalidError]},
+		{"expired_rst_on_unread_flight", pki.expiredCert, tls.VersionTLS13, true, isError[x509.CertificateInvalidError]},
+		{"wronghost", pki.wrongHost, tls.VersionTLS13, false, isError[x509.HostnameError]},
+		{"wronghost_rst_on_unread_flight", pki.wrongHost, tls.VersionTLS13, true, isError[x509.HostnameError]},
+		{"untrusted", pki.untrusted, tls.VersionTLS13, false, isError[x509.UnknownAuthorityError]},
+		{"untrusted_rst_on_unread_flight", pki.untrusted, tls.VersionTLS13, true, isError[x509.UnknownAuthorityError]},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
+			var gate chan struct{}
+			if test.gated {
+				gate = make(chan struct{})
+			}
 			done := make(chan struct{})
 			handshake := make(chan error, 1)
+			var spy *handshakeSpyConn
+			var spyMu sync.Mutex
 			go func() {
 				defer close(done)
 				raw, err := ln.Accept()
@@ -93,16 +115,55 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 				}
 				defer func() { _ = raw.Close() }()
 				_ = raw.SetDeadline(time.Now().Add(2 * time.Second))
-				tc := tls.Server(raw, &tls.Config{
+				s := &handshakeSpyConn{Conn: raw, gateAfterWrite: gate}
+				spyMu.Lock()
+				spy = s
+				spyMu.Unlock()
+				tc := tls.Server(s, &tls.Config{
 					MinVersion: tls.VersionTLS12, MaxVersion: test.maxVersion,
 					Certificates: []tls.Certificate{test.cert}, NextProtos: []string{"h2"},
 				})
 				handshake <- tc.Handshake()
 			}()
-			t.Cleanup(func() { _ = ln.Close(); <-done })
-			runFailingAgentOnce(t, "https://"+ln.Addr().String())
+			t.Cleanup(func() {
+				if gate != nil {
+					select {
+					case <-gate:
+					default:
+						close(gate)
+					}
+				}
+				_ = ln.Close()
+				<-done
+			})
+			cliErr := runFailingAgentOnce(t, "https://"+ln.Addr().String())
+			if gate != nil {
+				close(gate)
+			}
 			_ = ln.Close()
 			<-done
+
+			if test.rejected != nil && (!test.rejected(cliErr) || agentctl.AttemptCategory(cliErr) != "tls_error") {
+				t.Fatalf("client did not reject the certificate: category=%q err=%v", agentctl.AttemptCategory(cliErr), cliErr)
+			}
+
+			spyMu.Lock()
+			s := spy
+			spyMu.Unlock()
+			if s == nil {
+				t.Fatal("listener did not accept connection; DNS failure is not evidence")
+			}
+			clientBytes, postFlight := s.snapshot()
+			if len(clientBytes) == 0 {
+				t.Fatal("listener did not receive ClientHello; plain connect failure is not evidence")
+			}
+			if bytes.Contains(clientBytes, []byte("PRI * HTTP/2.0")) {
+				t.Fatal("agent sent plaintext HTTP/2 preface on rejected connection")
+			}
+			if !isEmptyOrSingleTLSAlertRecord(postFlight) {
+				t.Fatalf("unexpected post-flight client bytes (%d bytes: %x); expected at most one TLS alert record", len(postFlight), postFlight)
+			}
+
 			select {
 			case err := <-handshake:
 				if err == nil {
@@ -112,14 +173,97 @@ func TestAB10_ControlTransport_NoTLS12OrPlaintextFallback(t *testing.T) {
 				if errors.As(err, &networkError) && networkError.Timeout() {
 					t.Fatal("TLS handshake timed out instead of rejecting the peer")
 				}
-				if !strings.Contains(err.Error(), "tls:") {
-					t.Fatal("connection failed without a TLS rejection")
+				if strings.Contains(err.Error(), "tls:") {
+					return
 				}
+				// On TLS 1.3 cert rejection the client already proved the exact x509
+				// error; allow only a connection reset when the client's unread-flight
+				// RST hides the fatal alert record from tls.Server.
+				if test.rejected != nil && isConnResetError(err) {
+					return
+				}
+				t.Fatalf("connection failed without a TLS rejection: %v", err)
 			default:
 				t.Fatal("listener did not observe a TLS rejection; DNS failure is not evidence")
 			}
 		})
 	}
+}
+
+func isError[T error](err error) bool {
+	var target T
+	return errors.As(err, &target)
+}
+
+type handshakeSpyConn struct {
+	net.Conn
+	gateAfterWrite chan struct{}
+
+	wrote     atomic.Bool
+	mu        sync.Mutex
+	allRead   []byte
+	postWrite []byte
+}
+
+func (c *handshakeSpyConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.wrote.Store(true)
+	}
+	return n, err
+}
+
+func (c *handshakeSpyConn) Read(p []byte) (int, error) {
+	if c.gateAfterWrite != nil && c.wrote.Load() {
+		<-c.gateAfterWrite
+	}
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.mu.Lock()
+		c.allRead = append(c.allRead, p[:n]...)
+		if c.wrote.Load() {
+			c.postWrite = append(c.postWrite, p[:n]...)
+		}
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func (c *handshakeSpyConn) snapshot() (all, postWrite []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.allRead...), append([]byte(nil), c.postWrite...)
+}
+
+func isConnResetError(err error) bool {
+	if errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	// On Windows, net returns WSAECONNRESET (10054), which does not match
+	// Go's syscall.ECONNRESET sentinel in errors.Is.
+	if runtime.GOOS == "windows" {
+		var se syscall.Errno
+		return errors.As(err, &se) && se == 10054
+	}
+	return false
+}
+
+func isEmptyOrSingleTLSAlertRecord(b []byte) bool {
+	if len(b) == 0 {
+		return true
+	}
+	// Go's TLS 1.3 client may emit a middlebox-compatibility ChangeCipherSpec
+	// record (0x14 0x03 0x03 0x00 0x01 0x01) immediately before the fatal alert.
+	if len(b) >= 6 && bytes.Equal(b[:6], []byte{0x14, 0x03, 0x03, 0x00, 0x01, 0x01}) {
+		b = b[6:]
+	}
+	if len(b) < 5 {
+		return false
+	}
+	// TLS 1.3 wraps fatal alerts inside a single ApplicationData (0x17) record
+	// with legacy_record_version 0x0303; no second record or trailing bytes may follow.
+	recLen := int(b[3])<<8 | int(b[4])
+	return b[0] == 0x17 && b[1] == 0x03 && b[2] == 0x03 && recLen > 0 && 5+recLen == len(b)
 }
 
 // (c) Valid cert checks below.

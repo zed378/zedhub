@@ -3,10 +3,16 @@ package control
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net"
 	"strings"
 	"sync"
@@ -751,4 +757,87 @@ func TestClient_CompatibilityAndFraming(t *testing.T) {
 			t.Fatalf("server did not receive Hello: %v (DialAndRunOnce returned %v)", ctx.Err(), runErr)
 		}
 	})
+}
+
+func TestClient_DialControlPreservesTypedTLSError(t *testing.T) {
+	// AB-10 / AB-21: dialGRPCClient must preserve typed TLS verification errors
+	// inside sanitizedLocalError so AttemptCategory reports tls_error instead
+	// of dial_failed while Error() remains redacted.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "wrong.example.test"},
+		DNSNames:     []string{"wrong.example.test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(parsed)
+	cert := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: parsed}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		raw, aErr := ln.Accept()
+		if aErr != nil {
+			return
+		}
+		defer func() { _ = raw.Close() }()
+		_ = raw.SetDeadline(time.Now().Add(2 * time.Second))
+		tc := tls.Server(raw, &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			MaxVersion:   tls.VersionTLS13,
+			Certificates: []tls.Certificate{cert},
+			NextProtos:   []string{"h2"},
+		})
+		_ = tc.Handshake()
+	}()
+
+	cli, err := NewClient(ClientConfig{
+		ControllerURL: "https://" + ln.Addr().String(),
+		RootCAs:       pool,
+		DialTimeout:   time.Second,
+		Authenticator: noopAuthenticator{},
+		NetmapHandler: noopNetmapHandler{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	runErr := cli.DialAndRunOnce(ctx)
+	_ = ln.Close()
+	<-done
+
+	if runErr == nil {
+		t.Fatal("expected wrong-host certificate rejection, got nil")
+	}
+	if got := AttemptCategory(runErr); got != "tls_error" {
+		t.Fatalf("AttemptCategory = %q, want tls_error (err=%v)", got, runErr)
+	}
+	var hostnameErr x509.HostnameError
+	if !errors.As(runErr, &hostnameErr) {
+		t.Fatalf("expected x509.HostnameError in wrapped error, got %T (%v)", runErr, runErr)
+	}
+	if strings.Contains(runErr.Error(), "wrong.example.test") || strings.Contains(runErr.Error(), "127.0.0.1") {
+		t.Fatalf("sanitized error leaked host details: %q", runErr.Error())
+	}
 }

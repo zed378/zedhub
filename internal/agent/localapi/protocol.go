@@ -10,11 +10,10 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
+	"github.com/zed378/zedhub/internal/strictjson"
 )
 
 const (
@@ -154,7 +153,7 @@ func DecodeRequest(data []byte) (Request, error) {
 	if len(data) == 0 || len(data) > MaxRequestBytes {
 		return Request{}, ErrFrameTooLarge
 	}
-	if err := rejectDuplicateJSONFields(data); err != nil {
+	if err := strictjson.Check(data); err != nil {
 		return Request{}, ErrInvalidRequest
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -263,7 +262,7 @@ func decodePayload(data []byte, dst any) error {
 	if trimmed := bytes.TrimSpace(data); len(trimmed) == 0 || trimmed[0] != '{' {
 		return ErrInvalidRequest
 	}
-	if err := rejectDuplicateJSONFields(data); err != nil {
+	if err := strictjson.Check(data); err != nil {
 		return ErrInvalidRequest
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -276,80 +275,6 @@ func decodePayload(data []byte, dst any) error {
 		return ErrInvalidRequest
 	}
 	return nil
-}
-
-// rejectDuplicateJSONFields rejects repeated object keys, including nested
-// payloads. encoding/json otherwise accepts the last value silently.
-func rejectDuplicateJSONFields(data []byte) error {
-	// AB-04/AB-21: encoding/json repairs malformed UTF-8 in strings; reject
-	// it before decoding so local requests retain their exact input bytes.
-	if !utf8.Valid(data) {
-		return ErrInvalidRequest
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := consumeJSONValue(dec); err != nil {
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("trailing JSON")
-	}
-	return nil
-}
-
-func consumeJSONValue(dec *json.Decoder) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	// AB-04/AB-21: JSON repairs unpaired surrogate escapes to RuneError.
-	if s, ok := tok.(string); ok && strings.ContainsRune(s, utf8.RuneError) {
-		return ErrInvalidRequest
-	}
-	if d, ok := tok.(json.Delim); ok {
-		switch d {
-		case '{':
-			seen := make(map[string]struct{})
-			for dec.More() {
-				token, err := dec.Token()
-				key, ok := token.(string)
-				if err != nil || !ok || strings.ContainsRune(key, utf8.RuneError) {
-					return errors.New("invalid object key")
-				}
-				// AB-04: struct decoding matches Unicode case aliases, so exact
-				// spelling alone cannot prevent an earlier field being overridden.
-				key = foldJSONField(key)
-				if _, exists := seen[key]; exists {
-					return errors.New("duplicate object key")
-				}
-				seen[key] = struct{}{}
-				if err := consumeJSONValue(dec); err != nil {
-					return err
-				}
-			}
-			_, err = dec.Token()
-		case '[':
-			for dec.More() {
-				if err := consumeJSONValue(dec); err != nil {
-					return err
-				}
-			}
-			_, err = dec.Token()
-		}
-	}
-	return err
-}
-
-func foldJSONField(key string) string {
-	return strings.Map(func(r rune) rune {
-		folded := r
-		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
-			if next < folded {
-				folded = next
-			}
-		}
-		return folded
-	}, key)
 }
 
 func ErrorResponse(code string, message string) Response {

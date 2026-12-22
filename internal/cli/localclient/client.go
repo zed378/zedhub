@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	"github.com/zed378/zedhub/internal/strictjson"
 )
 
 const (
@@ -135,9 +137,13 @@ func writeAll(w io.Writer, b []byte) error {
 	return nil
 }
 
-// Decode rejects unknown fields and trailing tokens without echoing input (AB-04/21).
+// Decode rejects unknown and repeated fields, repaired text and trailing tokens
+// without echoing input (AB-04/21).
 func Decode(b []byte, dst any) error {
 	if len(b) == 0 || len(b) > MaxResponseBytes || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
+		return ErrProtocol
+	}
+	if strictjson.Check(b) != nil {
 		return ErrProtocol
 	}
 	d := json.NewDecoder(bytes.NewReader(b))

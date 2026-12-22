@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -223,8 +224,11 @@ func (r Runner) jsonOutput(value any, code int) int {
 		return r.failure("command", 1, "cannot encode command result")
 	}
 	// Redact before JSON encoding again to preserve valid JSON if text contains quotes (AB-21).
+	// UseNumber keeps 64-bit timestamps exact instead of rounding through float64.
 	var v any
-	if json.Unmarshal(b, &v) != nil {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
 		return 1
 	}
 	var scrub func(any) any

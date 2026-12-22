@@ -50,7 +50,7 @@ const (
 	AuditActionRelayKeyGenerate = "relay_key.generate"
 	AuditActionRelayKeyRotate   = "relay_key.rotate"
 	AuditActionRelayKeyRetire   = "relay_key.retire"
-	AuditActionRelayTokenRevoke = "relay_token.revoke"
+	AuditActionRelayTokenRevoke = "relay_token.revoke" // #nosec G101 -- audit action name, not a credential
 )
 
 // RelayRevocationReason classifies why a node cutoff was inserted into relay_revocations (ADR-136, P2-04 section 16).

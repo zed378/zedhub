@@ -96,7 +96,7 @@ func (e *EventLogger) Enrollment(err error) { e.emit("enrollment", err) }
 func (e *EventLogger) Control(s control.ClientStatus) {
 	state := s.State
 	switch state {
-	case control.StateDisconnected, control.StateDialing, control.StateAuthenticating, control.StateConnected, control.StateBackoff, control.StateTLSError, control.StateStopped:
+	case control.StateDisconnected, control.StateDialing, control.StateAuthenticating, control.StateConnected, control.StateBackoff, control.StateTLSError, control.StateDialFailed, control.StateStopped:
 	default:
 		state = "unknown"
 	}

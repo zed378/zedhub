@@ -148,3 +148,48 @@ func TestDialCancellationIsNotATLSError(t *testing.T) {
 		}
 	}
 }
+
+// ADR-157: the state names a TLS refusal only when TLS refused the controller.
+func TestADR157_DialFailureState(t *testing.T) {
+	cert, _ := dialErrorPKI(t)
+	untrusted := serveConns(t, func(raw net.Conn) {
+		_ = tls.Server(raw, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}}).Handshake()
+	})
+	proxy := serveConns(t, func(raw net.Conn) {
+		buf := make([]byte, 1024)
+		_, _ = raw.Read(buf)
+		_, _ = io.WriteString(raw, "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := ln.Addr().String()
+	_ = ln.Close()
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		cfg  ClientConfig
+		want ClientState
+	}{
+		{"untrusted certificate", t.Context(), ClientConfig{ControllerURL: "https://" + untrusted}, StateTLSError},
+		{"connection refused", t.Context(), ClientConfig{ControllerURL: "https://" + refused}, StateDialFailed},
+		{"proxy refusal", t.Context(), ClientConfig{
+			ControllerURL: "https://controller.test",
+			Proxy:         &ProxyConfig{ProxyAddr: proxy, ProxyScheme: "http", ProxyHost: "127.0.0.1"},
+		}, StateDialFailed},
+		{"stop request", canceled, ClientConfig{ControllerURL: "https://" + refused}, StateDisconnected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var last ClientState
+			tc.cfg.StateObserver = func(s ClientStatus) { last = s.State }
+			err := dialOnceError(t, tc.ctx, tc.cfg)
+			if last != tc.want {
+				t.Fatalf("state = %q after %v, want %q", last, err, tc.want)
+			}
+		})
+	}
+}

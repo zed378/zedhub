@@ -47,6 +47,7 @@ const (
 	StateConnected      ClientState = "connected"
 	StateBackoff        ClientState = "backoff"
 	StateTLSError       ClientState = "tls-error"
+	StateDialFailed     ClientState = "dial-failed"
 	StateStopped        ClientState = "stopped"
 )
 
@@ -381,6 +382,19 @@ func (c *Client) DialAndRunOnce(ctx context.Context) error {
 	return err
 }
 
+// dialFailureState uses the same classifier as the control_attempt log line, so
+// the state and the log cannot name different causes (ADR-157).
+func dialFailureState(err error) ClientState {
+	switch AttemptCategory(err) {
+	case "tls_error":
+		return StateTLSError
+	case "canceled":
+		return StateDisconnected
+	default:
+		return StateDialFailed
+	}
+}
+
 func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	c.setStatus(ClientStatus{State: StateDialing})
 
@@ -390,7 +404,7 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 
 	conn, err := c.dialGRPCClient(cleanCtx)
 	if err != nil {
-		c.setStatus(ClientStatus{State: StateTLSError})
+		c.setStatus(ClientStatus{State: dialFailureState(err)})
 		return false, sanitizeTransportError("dial control", err)
 	}
 	defer func() { _ = conn.Close() }()
@@ -406,7 +420,7 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	client := controlv1.NewControlServiceClient(conn)
 	stream, err := client.Connect(streamCtx)
 	if err != nil {
-		c.setStatus(ClientStatus{State: StateTLSError})
+		c.setStatus(ClientStatus{State: dialFailureState(err)})
 		return false, sanitizeTransportError("open control stream", err)
 	}
 

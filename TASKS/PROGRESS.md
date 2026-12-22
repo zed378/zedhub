@@ -26,6 +26,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22 after round 71: The controller issues relay tokens on protocol 1.1 streams and serves the relay state feed, and the relay process fetches it. Agents still offer 1.0 only, and no relay forwards traffic, so no Phase 2 capability exists yet. The agent part waits for ADR-171 (PG-51) ([round 71 record](../MEMORY/records/2026-12-22-P2-04-round71-controller-wiring.md)).
 
+> State on 2026-12-22 after round 72: Agents use protocol 1.1 and keep the relay map in memory (ADR-171 accepted, PG-51 closed). Nothing uses the map or requests tokens yet, and no relay forwards traffic, so no Phase 2 capability exists yet ([round 72 record](../MEMORY/records/2026-12-22-P2-04-round72-agent-protocol-11.md)).
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |

@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-22 | P2-04 | [Round 72 agent protocol 1.1](records/2026-12-22-P2-04-round72-agent-protocol-11.md) | Agents use protocol 1.1 and take relay maps (ADR-171, PG-51 closed). VM gate and overlay lab passed. |
 | 2026-12-22 | P2-04 | [Round 71 controller wiring](records/2026-12-22-P2-04-round71-controller-wiring.md) | Token issuance and the relay state feed run in the controller. The agent part is not merged (PG-51, ADR-171 proposed). |
 | 2026-12-22 | P2-01, P2-04 | [Round 70 STUN and relay token parts](records/2026-12-22-P2-01-P2-04-round70-stun-and-relay-token-parts.md) | Separate parts implemented and tested, not connected. VM gates, the overlay lab and the STUN NAT scenario passed. |
 | 2026-12-22 | P1-05 | [Round 69 identity reset](records/2026-12-22-P1-05-round69-identity-reset.md) | `zedhubd --reset-identity` (ADR-162, PG-48) implemented; unit, abuse and overlay lab tests passed. |

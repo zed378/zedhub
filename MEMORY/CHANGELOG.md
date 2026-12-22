@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Round 72, agents use protocol 1.1
+
+- Agents offer protocol 1.0 to 1.1 and keep the relay map in memory. Nothing uses the map yet, and no relay forwards traffic.
+- ADR-171 accepted: the authorization digest leaves out the relay map, so an agent that changes version keeps its tunnel.
+
+Evidence: [round 72 record](records/2026-12-22-P2-04-round72-agent-protocol-11.md).
+
 ## 2026-12-22: Round 71, token issuance and the relay state feed
 
 - The controller serves protocol 1.0 and 1.1. On 1.1 it sends the relay map and issues relay tokens when `serve --relay-key-dir` is set.

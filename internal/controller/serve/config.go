@@ -23,7 +23,7 @@ var ErrConfiguration = errors.New("invalid serve configuration")
 func ValidateArgs(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var db, listen, identity, pepper, cert, key, ca, cidrs, source string
+	var db, listen, identity, pepper, cert, key, ca, cidrs, source, relayKeyDir string
 	var origin, mandatory, overwrite bool
 	fs.StringVar(&db, "db", "/var/lib/zedhub/controller/controller.db", "")
 	fs.StringVar(&listen, "listen", "127.0.0.1:8443", "")
@@ -37,6 +37,7 @@ func ValidateArgs(args []string) error {
 	fs.BoolVar(&origin, "origin-mtls", false, "")
 	fs.BoolVar(&mandatory, "mandatory-tunnel", false, "")
 	fs.BoolVar(&overwrite, "cloudflare-overwrites-ip", false, "")
+	fs.StringVar(&relayKeyDir, "relay-key-dir", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return flag.ErrHelp

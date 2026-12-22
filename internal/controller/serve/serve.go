@@ -17,6 +17,8 @@ import (
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/netmap"
 	"github.com/zed378/zedhub/internal/controller/pepper"
+	"github.com/zed378/zedhub/internal/controller/relayfeed"
+	"github.com/zed378/zedhub/internal/controller/relayissue"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -44,9 +46,12 @@ type Config struct {
 	MonoNow                func() time.Time
 	AllocateIPs            store.IPAllocator
 	RESTHandler            http.Handler
-	Stdout                 io.Writer
-	Stderr                 io.Writer
-	Events                 *EventLogger
+	// RelayKeys enables relay token issuance. When nil, every token request gets
+	// empty results and no relay admits anyone (P2-04 section 14.1).
+	RelayKeys relayissue.KeyLoader
+	Stdout    io.Writer
+	Stderr    io.Writer
+	Events    *EventLogger
 }
 
 // Run starts the controller challenge handler, durable netmap hub, and TLS 1.3
@@ -138,6 +143,29 @@ func Run(ctx context.Context, cfg Config) error {
 		return wrapped
 	}
 
+	feedHandler, err := relayfeed.NewHandler(relayfeed.Config{
+		ControllerID: cfg.ControllerID,
+		Store:        cfg.Repo,
+		SourceIP:     transport.TrustedSourceIP,
+		Observer:     &relayFeedObserver{events: events, now: now},
+		Now:          now,
+	})
+	if err != nil {
+		wrapped := fmt.Errorf("%w: build relay state feed", store.ErrInvalidInput)
+		events.Start(wrapped)
+		return wrapped
+	}
+	var tokenIssuer transport.RelayTokenIssuer
+	if cfg.RelayKeys != nil {
+		issuer, err := newRelayTokenIssuer(ctx, cfg, now)
+		if err != nil {
+			events.Start(err)
+			return err
+		}
+		defer issuer.Close()
+		tokenIssuer = issuer
+	}
+
 	adm := transport.NewAdmissionController(nil)
 	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
 	hub, err := NewNetmapHub(ctx, netmap.HubConfig{
@@ -164,6 +192,8 @@ func Run(ctx context.Context, cfg Config) error {
 		Registry:               reg,
 		ChallengeHandler:       events.ObserveChallenge(challengeHandler),
 		NetmapStreamer:         hub,
+		RelayTokenIssuer:       tokenIssuer,
+		RelayFeed:              feedHandler,
 		RESTHandler:            restHandler,
 		HealthCheck:            cfg.Repo.Ping,
 		ErrorLogWriter:         events.destination,
@@ -191,6 +221,25 @@ func Run(ctx context.Context, cfg Config) error {
 	runErr := runLifecycle(ctx, srv, maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now, events: events}, ln)
 	events.Shutdown(runErr)
 	return runErr
+}
+
+// newRelayTokenIssuer fails closed when a signing key that is in use, or soon
+// will be, cannot be loaded (P2-04 section 14.1).
+func newRelayTokenIssuer(ctx context.Context, cfg Config, now func() time.Time) (*relayissue.Issuer, error) {
+	issuer, err := relayissue.New(relayissue.Config{
+		Store:        cfg.Repo,
+		Keys:         cfg.RelayKeys,
+		ControllerID: cfg.ControllerID,
+		Now:          now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: build relay token issuer", store.ErrInvalidInput)
+	}
+	if err := issuer.CheckKeys(ctx); err != nil {
+		issuer.Close()
+		return nil, fmt.Errorf("%w: relay signing key unavailable", store.ErrInvalidInput)
+	}
+	return issuer, nil
 }
 
 type controllerServer interface {

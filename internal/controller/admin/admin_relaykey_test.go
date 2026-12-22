@@ -109,6 +109,16 @@ func (f *fakeRelayKeyDir) Generate() (relaykey.Key, [relaykey.KeyIDSize]byte, er
 	return key, id, nil
 }
 
+func (f *fakeRelayKeyDir) Load(id [relaykey.KeyIDSize]byte) (relaykey.Key, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seed, ok := f.seeds[id]
+	if !ok {
+		return relaykey.Key{}, relaykey.ErrInvalidFile
+	}
+	return relaykey.FromSeed(seed), nil
+}
+
 func (f *fakeRelayKeyDir) Remove(id [relaykey.KeyIDSize]byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

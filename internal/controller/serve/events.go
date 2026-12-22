@@ -6,7 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"time"
 
+	"github.com/zed378/zedhub/internal/controller/relayfeed"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
@@ -114,6 +116,43 @@ func (e *EventLogger) Publish(err error) {
 // after a failure; ordinary passes are not logged (ADR-153, AB-21).
 func (e *EventLogger) Maintenance(err error) {
 	e.emit("maintenance", controllerErrorClass(err), err != nil)
+}
+
+// relayFeedLimitedInterval bounds log lines for calls refused by the feed's own
+// limits, because those refusals are not rate limited themselves (initial value).
+const relayFeedLimitedInterval = time.Minute
+
+// relayFeedObserver logs refused and failed relay feed calls. Successful calls
+// repeat every 30 s per relay and are not logged (ADR-166, AB-21).
+type relayFeedObserver struct {
+	events *EventLogger
+	now    func() time.Time
+
+	mu          sync.Mutex
+	lastLimited time.Time
+}
+
+func (o *relayFeedObserver) ObserveFetchState(outcome relayfeed.Outcome) {
+	switch outcome {
+	case relayfeed.OutcomeSuccess:
+	case relayfeed.OutcomeLimited:
+		now := o.now()
+		o.mu.Lock()
+		due := o.lastLimited.IsZero() || now.Sub(o.lastLimited) >= relayFeedLimitedInterval
+		if due {
+			o.lastLimited = now
+		}
+		o.mu.Unlock()
+		if due {
+			o.events.emit("relay_feed", "resource_exhausted", true)
+		}
+	case relayfeed.OutcomeUnauthenticated:
+		o.events.emit("relay_feed", "unauthenticated", true)
+	case relayfeed.OutcomeUnavailable:
+		o.events.emit("relay_feed", "unavailable", true)
+	default:
+		o.events.emit("relay_feed", "failure", true)
+	}
 }
 
 func controllerErrorClass(err error) string {

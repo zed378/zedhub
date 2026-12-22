@@ -16,9 +16,15 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/relayproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	relayv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/relay/v1"
 	"google.golang.org/grpc"
 )
+
+// relayFeedResponseTimeout is the 10 s exchange deadline of the relay state feed
+// plus the time to write its status (initial value, P2-04 section 13.8).
+const relayFeedResponseTimeout = 10*time.Second + finalWriteTimeout
 
 // ServerConfig configures the controller's single HTTPS/HTTP/2 endpoint (ADR-039, ADR-049, ADR-084).
 type ServerConfig struct {
@@ -40,8 +46,10 @@ type ServerConfig struct {
 	NetmapStreamer   NetmapStreamer
 	// RelayTokenIssuer handles protocol 1.1 token requests when set (ADR-164, ADR-167).
 	RelayTokenIssuer RelayTokenIssuer
-	RESTHandler      http.Handler
-	HealthCheck      func(context.Context) error
+	// RelayFeed serves the relay state feed when set (ADR-166).
+	RelayFeed   relayv1.RelayControlServiceServer
+	RESTHandler http.Handler
+	HealthCheck func(context.Context) error
 	// ErrorLogWriter receives fixed-category HTTP diagnostics; nil disables output (AB-21).
 	ErrorLogWriter io.Writer
 	// Now optionally overrides the clock used for per-stream rate windows.
@@ -116,7 +124,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 
 	grpcSrv := grpc.NewServer(
-		grpc.ForceServerCodecV2(controlproto.BoundedCodec{}),
+		grpc.ForceServerCodecV2(relayproto.Codec{}),
 		grpc.MaxRecvMsgSize(controlproto.MaxControlMessageBytes),
 		grpc.MaxSendMsgSize(controlproto.MaxControlMessageBytes),
 	)
@@ -131,6 +139,9 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		now:               cfg.Now,
 	}
 	controlv1.RegisterControlServiceServer(grpcSrv, svc)
+	if cfg.RelayFeed != nil {
+		relayv1.RegisterRelayControlServiceServer(grpcSrv, cfg.RelayFeed)
+	}
 
 	s := &Server{
 		cfg:        cfg,
@@ -276,7 +287,8 @@ func (s *Server) routeHTTP2(w http.ResponseWriter, r *http.Request) {
 
 	path := r.URL.Path
 	switch {
-	case strings.HasPrefix(path, "/zedhub.control.v1."):
+	case strings.HasPrefix(path, "/zedhub.control.v1."),
+		s.cfg.RelayFeed != nil && strings.HasPrefix(path, "/zedhub.relay.v1."):
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
@@ -288,6 +300,11 @@ func (s *Server) routeHTTP2(w http.ResponseWriter, r *http.Request) {
 		src := resolveHTTPSource(r, s.cfg.SourceAttribution, s.cfg.OriginMTLS, s.cfg.MandatoryTunnelPath, s.cfg.CloudflareOverwritesIP)
 		ctx, limiter := withResponseLimiter(withSourceInfo(r.Context(), src), w)
 		defer limiter.finish()
+		if strings.HasPrefix(path, "/zedhub.relay.v1.") {
+			// Connect sets its own limits per message. A feed call is one short
+			// exchange, so one limit covers it (AB-05).
+			limitResponse(ctx, relayFeedResponseTimeout)
+		}
 		s.grpcServer.ServeHTTP(w, r.WithContext(ctx))
 
 	case path == "/healthz":

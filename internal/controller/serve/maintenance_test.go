@@ -16,7 +16,8 @@ import (
 
 type retentionRepo struct {
 	store.Repository
-	prune func(ctx context.Context, now int64) error
+	prune            func(ctx context.Context, now int64) error
+	pruneRevocations func(ctx context.Context, now int64) error
 }
 
 func (r retentionRepo) PruneRemovedNodes(ctx context.Context, now int64, limit int) (int64, error) {
@@ -24,6 +25,16 @@ func (r retentionRepo) PruneRemovedNodes(ctx context.Context, now int64, limit i
 		panic("unexpected maintenance limit")
 	}
 	return 0, r.prune(ctx, now)
+}
+
+func (r retentionRepo) PruneExpiredRelayRevocations(ctx context.Context, now int64, limit int) (int64, error) {
+	if limit != 1000 {
+		panic("unexpected maintenance limit")
+	}
+	if r.pruneRevocations == nil {
+		return 0, nil
+	}
+	return 0, r.pruneRevocations(ctx, now)
 }
 
 type retentionPublisher struct {

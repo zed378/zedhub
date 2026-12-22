@@ -1237,3 +1237,50 @@ func TestIssueRelayTokens_ErrorCanaryScan(t *testing.T) {
 	_, err = iss.IssueRelayTokens(context.Background(), netID, srcID, lease, req)
 	checkNoCanary("elig_store_error", err)
 }
+
+func TestCheckKeys_RequiresActiveAndPendingFiles(t *testing.T) {
+	const now = int64(1770000000)
+	active, pending := makeTestKeyPair(t, 0x31), makeTestKeyPair(t, 0x32)
+	activeMeta := store.RelaySigningKey{KeyID: active.id, PublicKey: active.pub, CreatedAt: now - 10, ActivateAt: now - 10}
+	pendingMeta := store.RelaySigningKey{KeyID: pending.id, PublicKey: pending.pub, CreatedAt: now, ActivateAt: now + 60}
+	retiredMeta := pendingMeta
+	retiredMeta.ActivateAt = now - 20
+	retiredMeta.RetiredAt = i64(now - 5)
+
+	for _, tc := range []struct {
+		name  string
+		metas []store.RelaySigningKey
+		files []testKeyPair
+		want  error
+	}{
+		{"no keys yet", nil, nil, nil},
+		{"active present", []store.RelaySigningKey{activeMeta}, []testKeyPair{active}, nil},
+		{"active missing", []store.RelaySigningKey{activeMeta}, nil, relayissue.ErrKeyLoad},
+		{"pending missing", []store.RelaySigningKey{activeMeta, pendingMeta}, []testKeyPair{active}, relayissue.ErrKeyLoad},
+		{"both present", []store.RelaySigningKey{activeMeta, pendingMeta}, []testKeyPair{active, pending}, nil},
+		{"retired file gone", []store.RelaySigningKey{activeMeta, retiredMeta}, []testKeyPair{active}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, kl := newFakeStore(), newFakeKeyLoader()
+			st.signingKeys = tc.metas
+			for _, f := range tc.files {
+				pair := makeTestKeyPair(t, map[[relaykey.KeyIDSize]byte]byte{active.id: 0x31, pending.id: 0x32}[f.id])
+				kl.keys[f.id] = pair.key
+			}
+			iss := newTestIssuer(t, st, kl, func() time.Time { return time.Unix(now, 0) }, nil)
+			defer iss.Close()
+			if err := iss.CheckKeys(t.Context()); !errors.Is(err, tc.want) {
+				t.Fatalf("CheckKeys() = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	st, kl := newFakeStore(), newFakeKeyLoader()
+	st.signingKeys = []store.RelaySigningKey{activeMeta}
+	kl.keys[active.id] = makeTestKeyPair(t, 0x32).key
+	iss := newTestIssuer(t, st, kl, func() time.Time { return time.Unix(now, 0) }, nil)
+	defer iss.Close()
+	if err := iss.CheckKeys(t.Context()); !errors.Is(err, relayissue.ErrKeyMismatch) {
+		t.Fatalf("CheckKeys() with another key's file = %v, want ErrKeyMismatch", err)
+	}
+}

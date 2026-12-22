@@ -19,6 +19,7 @@ import (
 	"github.com/zed378/zedhub/internal/cli"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
+	"github.com/zed378/zedhub/internal/controller/relayissue"
 	"github.com/zed378/zedhub/internal/controller/relaykey"
 	"github.com/zed378/zedhub/internal/controller/serve"
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -776,7 +777,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return err
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID string
+	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID, relayKeyDir string
 	var originClientCA, allowedCIDRsCSV, sourceAttrStr string
 	var originMTLS, mandatoryTunnel, cloudflareOverwritesIP bool
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
@@ -791,6 +792,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	fs.BoolVar(&mandatoryTunnel, "mandatory-tunnel", false, "Enforce tunnel-only origin deployment posture (ADR-084)")
 	fs.BoolVar(&cloudflareOverwritesIP, "cloudflare-overwrites-ip", false, "Acknowledge Cloudflare Tunnel overwrites source TCP IP (ADR-084)")
 	fs.StringVar(&sourceAttrStr, "source-attribution", "none", "Pre-auth IP attribution mode: none|direct-tcp (ADR-060)")
+	fs.StringVar(&relayKeyDir, "relay-key-dir", "", "Relay signing key directory; when empty, no relay tokens are issued")
 	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
 		return err
 	}
@@ -855,6 +857,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	if err != nil {
 		return err
 	}
+	var relayKeys relayissue.KeyLoader
+	if relayKeyDir != "" {
+		relayKeys, err = opts.OpenRelayKeyDir(relayKeyDir, filepath.Dir(dbPath))
+		if err != nil {
+			return err
+		}
+	}
 	certPEM, err := serve.ReadTLSFile(tlsCertPath)
 	if err != nil {
 		return fmt.Errorf("read TLS certificate: %w", store.ErrInvalidInput)
@@ -892,6 +901,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		MandatoryTunnelPath:    mandatoryTunnel,
 		CloudflareOverwritesIP: cloudflareOverwritesIP,
 		SourceAttribution:      srcAttr,
+		RelayKeys:              relayKeys,
 		Now:                    opts.Now,
 		Stdout:                 stdout,
 		Stderr:                 stderr,

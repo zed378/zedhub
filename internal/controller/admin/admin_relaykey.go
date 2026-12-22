@@ -42,6 +42,7 @@ var (
 // permissions (P2-04 section 14.1). *relaykey.Dir implements this interface.
 type RelayKeyDir interface {
 	Generate() (relaykey.Key, [relaykey.KeyIDSize]byte, error)
+	Load(id [relaykey.KeyIDSize]byte) (relaykey.Key, error)
 	Remove(id [relaykey.KeyIDSize]byte) error
 	List() ([][relaykey.KeyIDSize]byte, int, error)
 }

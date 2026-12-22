@@ -24,6 +24,15 @@ type maintainedPublisher struct {
 	events *EventLogger
 }
 
+func (p maintainedPublisher) pass(ctx context.Context) error {
+	now := p.now().Unix()
+	if _, err := p.repo.PruneRemovedNodes(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
+		return err
+	}
+	_, err := p.repo.PruneExpiredRelayRevocations(ctx, now, store.MaxMaintenanceBatchRows)
+	return err
+}
+
 func (p maintainedPublisher) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
@@ -37,7 +46,7 @@ func (p maintainedPublisher) Run(ctx context.Context) error {
 	delay, retry, failing := netmap.DefaultPollInterval, maintenanceRetryMin, false
 	for {
 		if runCtx.Err() == nil {
-			_, err := p.repo.PruneRemovedNodes(runCtx, p.now().Unix(), store.MaxMaintenanceBatchRows)
+			err := p.pass(runCtx)
 			switch {
 			case err == nil:
 				if failing {

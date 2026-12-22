@@ -114,6 +114,38 @@ func New(cfg Config) (*Issuer, error) {
 	}, nil
 }
 
+// CheckKeys loads the active and every pending signing key and compares each
+// with its metadata, so a controller refuses to start with a missing or unsafe
+// key file (P2-04 section 14.1). It succeeds when no key exists yet.
+func (i *Issuer) CheckKeys(ctx context.Context) error {
+	now := i.now().UTC().Unix()
+	keys, err := i.loadSigningKeyMetadata(ctx)
+	if err != nil {
+		return err
+	}
+	sel := relaykey.Select(keys, now)
+	for _, k := range keys {
+		pending := k.ActivateAt > now && k.RetiredAt == nil && k.CompromisedAt == nil
+		if !pending && (!sel.HasActive || k.KeyID != sel.SigningKeyID) {
+			continue
+		}
+		meta, err := findAndValidateKeyMeta(keys, k.KeyID)
+		if err != nil {
+			return err
+		}
+		loaded, err := i.keys.Load(k.KeyID)
+		if err != nil {
+			return ErrKeyLoad
+		}
+		ok := keyMatchesMeta(loaded, meta)
+		loaded.Zero()
+		if !ok {
+			return ErrKeyMismatch
+		}
+	}
+	return nil
+}
+
 // Close marks the issuer closed and zeroes the cached signing key immediately
 // (or as soon as the last in-flight issuance completes). Close is idempotent.
 func (i *Issuer) Close() {

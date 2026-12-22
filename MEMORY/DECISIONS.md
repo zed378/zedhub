@@ -3070,3 +3070,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Keep the 20% rule for the relay as well.
 
 **Consequences**: Less traffic and less metadata pass through the relay. A direct path can sometimes be slower than the relay it replaced. The NAT lab checks that the switch does not alternate.
+
+## ADR-171 — The authorization digest leaves out the relay map
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Proposed |
+| Task | P2-04 (PG-51) |
+| Decision maker | Product owner (decision pending) |
+
+**Context**: The agent stores the authorization digest of its last netmap. It refuses a netmap that has the same `policy_revision` and a different digest (ADR-051, ADR-088). Section 9.3 of the P2-04 specification puts the relay map of a 1.1 stream into this digest. The same policy then has one digest on a 1.0 stream and another on a 1.1 stream. An agent that moves between the two versions while a relay is configured refuses every netmap until the policy changes, and it stays without a tunnel. An agent upgrade, an agent downgrade and a controller downgrade all cause this.
+
+**Decision (proposed)**: The authorization digest never covers the relay map, as it never covers endpoints (ADR-088). It is the same on both versions. The envelope digest still covers the whole message. The agent checks the relay map separately in memory: within one history epoch, a lower relay-map revision, or the same revision with other content, is refused like a policy conflict.
+
+**Alternatives considered**: Storing the protocol version in the protected record and skipping the comparison after a version change (a new record format, and no conflict check exactly at the change). Raising the policy revision by hand after each upgrade (every upgraded node loses its tunnel until then).
+
+**Consequences**: The protected record and the Phase 1 golden vectors do not change. The authorization digest vector with a relay map is removed. After an agent restart, the agent accepts whatever relay map its authenticated controller sends first. A relay map grants no access between nodes, and a relay sees ciphertext only.

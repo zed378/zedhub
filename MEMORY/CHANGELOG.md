@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Round 71, token issuance and the relay state feed
+
+- The controller serves protocol 1.0 and 1.1. On 1.1 it sends the relay map and issues relay tokens when `serve --relay-key-dir` is set.
+- `zedhub-controller admin relay-key` creates, rotates and retires signing keys. `zedhub-relay` fetches keys and revocations from the controller.
+- Agents still use 1.0, and no relay forwards traffic. The agent part waits for ADR-171 (proposed).
+
+Evidence: [round 71 record](records/2026-12-22-P2-04-round71-controller-wiring.md).
+
 ## 2026-12-22: Round 70, STUN and relay token parts
 
 - Added separately tested parts for P2-01 and P2-04: STUN codec, responder and client, relay tokens, relay storage (migration 8), relay admin commands, signing-key files, and the messages of protocol 1.1 and the relay state feed.

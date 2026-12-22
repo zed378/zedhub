@@ -14,6 +14,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -127,7 +128,10 @@ func TestAB05_ControlTransport_StalledSend(t *testing.T) {
 
 	// Separate TLS 1.3 HTTP/2 connections isolate stream flow control from shared-connection HoL.
 	healthyCC, healthyClient := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test")
-	stalledCC, stalledClient := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test")
+	// A fixed window: grpc-go otherwise may grow it from its bandwidth estimate
+	// until all snapshots fit, and then nothing stalls.
+	stalledCC, stalledClient := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test",
+		grpc.WithStaticStreamWindowSize(65535), grpc.WithStaticConnWindowSize(65535))
 
 	healthyAuth := newMockAgentAuth(t, abCtrlNetUUID, abCtrlPeerUUID)
 	stHealthy, err := healthyClient.Connect(ctx)

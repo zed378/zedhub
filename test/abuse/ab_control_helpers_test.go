@@ -324,10 +324,9 @@ func (n *mockAgentNetmap) HandleNetmap(_ context.Context, env *controlv1.NetmapE
 	return nil
 }
 
-func dialABControlClient(t *testing.T, addr string, caPool *x509.CertPool, serverName string) (*grpc.ClientConn, controlv1.ControlServiceClient) {
+func dialABControlClient(t *testing.T, addr string, caPool *x509.CertPool, serverName string, extra ...grpc.DialOption) (*grpc.ClientConn, controlv1.ControlServiceClient) {
 	t.Helper()
-	cc, err := grpc.NewClient(
-		"passthrough:///"+addr,
+	opts := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
 			MinVersion: tls.VersionTLS13,
 			MaxVersion: tls.VersionTLS13,
@@ -340,7 +339,8 @@ func dialABControlClient(t *testing.T, addr string, caPool *x509.CertPool, serve
 			grpc.MaxCallRecvMsgSize(controlproto.MaxControlMessageBytes),
 			grpc.MaxCallSendMsgSize(controlproto.MaxControlMessageBytes),
 		),
-	)
+	}, extra...)
+	cc, err := grpc.NewClient("passthrough:///"+addr, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

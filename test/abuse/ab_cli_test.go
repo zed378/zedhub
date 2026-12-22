@@ -3,10 +3,15 @@ package abuse
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"io"
+	"net"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zed378/zedhub/internal/cli"
 	"github.com/zed378/zedhub/internal/cli/localclient"
@@ -104,6 +109,107 @@ func TestAB21_CLI_OutputAndErrorsRedactSecrets(t *testing.T) {
 			}
 			if diag.ScanForSecretPatterns(context.Background(), &out) != nil || diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
 				t.Fatal("secret leaked")
+			}
+		}
+	}
+
+	// Real localclient framing over in-memory connections (AB-21, AB-04):
+	// error message, malformed JSON frame, and truncated frame carrying a synthetic key.
+	syntheticKey := "zh" + "pa_" + "SYNTHETIC_SECRET_" + "cli_frame_00000000000000"
+	frameCases := []struct {
+		name  string
+		write func(net.Conn)
+	}{
+		{
+			name: "error_frame_message",
+			write: func(conn net.Conn) {
+				payload := []byte(`{"version":1,"ok":false,"error":{"code":"INTERNAL","message":"failed: ` + syntheticKey + `"}}`)
+				var hdr [4]byte
+				binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+				_, _ = conn.Write(hdr[:])
+				_, _ = conn.Write(payload)
+			},
+		},
+		{
+			name: "malformed_frame",
+			write: func(conn net.Conn) {
+				payload := []byte(`{"version":1,"ok":false,"error":{"code":"INTERNAL","message":"` + syntheticKey)
+				var hdr [4]byte
+				binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)))
+				_, _ = conn.Write(hdr[:])
+				_, _ = conn.Write(payload)
+			},
+		},
+		{
+			name: "truncated_frame",
+			write: func(conn net.Conn) {
+				payload := []byte(`{"version":1,"ok":false,"error":{"code":"INTERNAL","message":"` + syntheticKey + `"}}`)
+				var hdr [4]byte
+				binary.BigEndian.PutUint32(hdr[:], uint32(len(payload)+32))
+				_, _ = conn.Write(hdr[:])
+				_, _ = conn.Write(payload)
+			},
+		},
+	}
+
+	for _, tc := range frameCases {
+		for _, machine := range []bool{false, true} {
+			for _, method := range []string{"up", "status", "down", "ping"} {
+				name := tc.name + "/" + method
+				if machine {
+					name += "/json"
+				}
+				t.Run(name, func(t *testing.T) {
+					var wg sync.WaitGroup
+					client := localclient.Client{
+						DialContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+							cConn, sConn := net.Pipe()
+							wg.Add(1)
+							go func() {
+								defer wg.Done()
+								defer func() { _ = sConn.Close() }()
+								_ = sConn.SetDeadline(time.Now().Add(5 * time.Second))
+								var reqHdr [4]byte
+								if _, err := io.ReadFull(sConn, reqHdr[:]); err != nil {
+									return
+								}
+								n := binary.BigEndian.Uint32(reqHdr[:])
+								if n > localclient.MaxRequestBytes {
+									return
+								}
+								buf := make([]byte, n)
+								if _, err := io.ReadFull(sConn, buf); err != nil {
+									return
+								}
+								tc.write(sConn)
+							}()
+							return cConn, nil
+						},
+					}
+					var out, errout bytes.Buffer
+					r := cli.Runner{Stdout: &out, Stderr: &errout, Caller: client}
+					args := []string{method}
+					if method == "ping" {
+						args = append(args, "node-B")
+					}
+					if machine {
+						args = append(args, "--json")
+					}
+					code := r.Run(context.Background(), args)
+					wg.Wait()
+					if code != 1 || out.Len() != 0 || errout.Len() == 0 {
+						t.Fatalf("code=%d stdout=%q stderr=%q, want code=1 empty stdout nonempty stderr", code, out.String(), errout.String())
+					}
+					combined := out.String() + errout.String()
+					for _, forbidden := range []string{syntheticKey, "SYNTHETIC_SECRET_", "zhpa_"} {
+						if strings.Contains(combined, forbidden) {
+							t.Fatal("CLI leaked synthetic key from localclient frame")
+						}
+					}
+					if diag.ScanForSecretPatterns(context.Background(), &out) != nil || diag.ScanForSecretPatterns(context.Background(), &errout) != nil {
+						t.Fatal("secret pattern leaked")
+					}
+				})
 			}
 		}
 	}

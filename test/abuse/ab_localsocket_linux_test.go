@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -268,15 +269,272 @@ func TestAB20_LocalSocket_PeerCredGateAndSanitizedDenialLog(t *testing.T) {
 
 func TestAB20_LocalSocket_OperatorGroupAdmitted(t *testing.T) {
 	requireRootLocalSocketTest(t)
-	group, err := user.LookupGroupId("1")
-	if err != nil {
-		t.Skip("no non-root operator group is available for the peer-credential test")
-	}
-	server, path, _ := startLocalSocketServer(t, localapi.Config{OperatorGroup: group.Name}, localapi.HandlerFunc(func(context.Context, localapi.Request) (localapi.Response, error) {
+	const (
+		testUID   uint32 = 65534
+		deniedGID uint32 = 65534
+	)
+	group, operatorGID := pickOperatorGroup(t, testUID, deniedGID)
+	var (
+		mu     sync.Mutex
+		counts = make(map[string]int)
+	)
+	_, path, _ := startLocalSocketServer(t, localapi.Config{OperatorGroup: group.Name}, localapi.HandlerFunc(func(_ context.Context, req localapi.Request) (localapi.Response, error) {
+		mu.Lock()
+		counts[req.Method]++
+		mu.Unlock()
 		return localapi.Response{Version: localapi.ProtocolVersion, OK: true, Payload: []byte(`{"state":"running"}`)}, nil
 	}))
-	_ = server
-	runLocalSocketClient(t, path, "allowed", 65534, 1)
+	child := prepareLocalSocketClientBinary(t)
+
+	allowed := []struct {
+		name    string
+		method  string
+		payload string
+	}{
+		{name: "up", method: "up", payload: `{"network":"11111111-2222-4333-8444-555555555555"}`},
+		{name: "down", method: "down", payload: `{}`},
+		{name: "status", method: "status", payload: `{}`},
+		{name: "ping", method: "ping", payload: `{"target":"peer-test"}`},
+	}
+	rejected := []struct {
+		name     string
+		method   string
+		payload  string
+		wantCode string
+	}{
+		{name: "export_keys", method: "export_keys", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
+		{name: "empty", method: "", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
+		{name: "wrong_case_Status", method: "Status", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
+		{name: "wrong_case_UP", method: "UP", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
+		{name: "wrong_case_DOWN", method: "DOWN", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
+		{name: "wrong_case_PING", method: "PING", payload: `{"target":"peer-test"}`, wantCode: "INVALID_ARGUMENT"},
+		{name: "netcheck_unimplemented", method: "netcheck", payload: `{}`, wantCode: "UNIMPLEMENTED"},
+	}
+
+	for _, tc := range allowed {
+		t.Run("operator_allowed/"+tc.name, func(t *testing.T) {
+			runLocalSocketClient(t, path, "allowed", testUID, operatorGID,
+				withLocalSocketBinary(child),
+				withLocalSocketRequest(tc.method, tc.payload),
+			)
+		})
+	}
+	mu.Lock()
+	for _, tc := range allowed {
+		if got := counts[tc.method]; got != 1 {
+			t.Errorf("allowed method %q reached handler %d times, want 1", tc.method, got)
+		}
+	}
+	if len(counts) != len(allowed) {
+		t.Errorf("unexpected methods reached handler: %v", counts)
+	}
+	mu.Unlock()
+
+	for _, tc := range rejected {
+		t.Run("operator_rejected/"+tc.name, func(t *testing.T) {
+			runLocalSocketClient(t, path, "rejected", testUID, operatorGID,
+				withLocalSocketBinary(child),
+				withLocalSocketRequest(tc.method, tc.payload),
+				withExpectedErrorCode(tc.wantCode),
+			)
+		})
+	}
+	for _, tc := range allowed {
+		t.Run("without_group_denied/"+tc.name, func(t *testing.T) {
+			runLocalSocketClient(t, path, "denied", testUID, deniedGID,
+				withLocalSocketBinary(child),
+				withLocalSocketRequest(tc.method, tc.payload),
+			)
+		})
+	}
+	for _, tc := range rejected {
+		t.Run("without_group_denied/"+tc.name, func(t *testing.T) {
+			runLocalSocketClient(t, path, "denied", testUID, deniedGID,
+				withLocalSocketBinary(child),
+				withLocalSocketRequest(tc.method, tc.payload),
+			)
+		})
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, tc := range allowed {
+		if got := counts[tc.method]; got != 1 {
+			t.Errorf("after rejected/denied matrix, method %q reached handler %d times, want 1", tc.method, got)
+		}
+	}
+	for _, tc := range rejected {
+		if got := counts[tc.method]; got != 0 {
+			t.Errorf("forbidden/unknown method %q reached handler %d times, want 0", tc.method, got)
+		}
+	}
+	if len(counts) != len(allowed) {
+		t.Errorf("unexpected methods reached handler: %v", counts)
+	}
+}
+
+// pickOperatorGroup finds any existing named non-root group that testUID does
+// not already belong to via deniedGID or supplementary groups (AB-20).
+func pickOperatorGroup(t *testing.T, testUID, deniedGID uint32) (*user.Group, uint32) {
+	t.Helper()
+	excluded := map[string]bool{
+		"0": true,
+		strconv.FormatUint(uint64(deniedGID), 10): true,
+	}
+	var username string
+	if u, err := user.LookupId(strconv.FormatUint(uint64(testUID), 10)); err == nil {
+		username = u.Username
+		excluded[u.Gid] = true
+		if gids, err := u.GroupIds(); err == nil {
+			for _, g := range gids {
+				excluded[g] = true
+			}
+		}
+	}
+	data, err := os.ReadFile("/etc/group")
+	if err != nil {
+		t.Fatalf("read /etc/group: %v", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 3 || fields[0] == "" {
+			continue
+		}
+		name, gidStr := fields[0], fields[2]
+		if excluded[gidStr] {
+			continue
+		}
+		if username != "" && len(fields) >= 4 {
+			listed := false
+			for _, member := range strings.Split(fields[3], ",") {
+				if strings.TrimSpace(member) == username {
+					listed = true
+					break
+				}
+			}
+			if listed {
+				continue
+			}
+		}
+		parsed, err := strconv.ParseUint(gidStr, 10, 32)
+		if err != nil || parsed == 0 {
+			continue
+		}
+		g, err := user.LookupGroup(name)
+		if err != nil || g.Gid != gidStr {
+			continue
+		}
+		return g, uint32(parsed)
+	}
+	t.Fatalf("no existing named non-root operator group found in /etc/group (excluding uid %d groups and gid %d)", testUID, deniedGID)
+	return nil, 0
+}
+
+// TestAB21_LocalSocket_ServerRedactsHandlerFailures checks that handler failure
+// paths reached over a real Unix socket never echo synthetic credentials into
+// response bytes or the server logger (AB-21).
+//
+// Known server limitations intentionally not triggered as crashing assertions:
+// server_linux.go does not recover handler panics (a panic crashes the test
+// process and prints the panic value to stderr) and does not re-sanitize raw
+// Response.Error.Message values that bypass ErrorResponse; ErrorResponse itself
+// only redacts messages matching a fixed keyword list.
+func TestAB21_LocalSocket_ServerRedactsHandlerFailures(t *testing.T) {
+	requireRootLocalSocketTest(t)
+	preauthSuffix := "73a9c1"
+	secretSuffix := "4b82e5"
+	preauthKey := "zh_" + "preauth" + "_canary_" + preauthSuffix
+	secretValue := "zh_" + "secret" + "_canary_" + secretSuffix
+	payload, err := json.Marshal(localapi.UpRequest{
+		NetworkID:  "11111111-2222-4333-8444-555555555555",
+		PreauthKey: preauthKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(localapi.Request{
+		Version: localapi.ProtocolVersion,
+		Method:  "up",
+		Payload: payload,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		handler func(context.Context, localapi.Request) (localapi.Response, error)
+	}{
+		{
+			name: "error_return",
+			handler: func(context.Context, localapi.Request) (localapi.Response, error) {
+				return localapi.Response{}, errors.New("enroll failed: " + preauthKey + " " + secretValue)
+			},
+		},
+		{
+			name: "error_response",
+			handler: func(context.Context, localapi.Request) (localapi.Response, error) {
+				return localapi.ErrorResponse("INTERNAL", "enroll failed: "+preauthKey+" "+secretValue), nil
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			var calls atomic.Int64
+			server, path, _ := startLocalSocketServer(t, localapi.Config{
+				Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+			}, localapi.HandlerFunc(func(ctx context.Context, req localapi.Request) (localapi.Response, error) {
+				calls.Add(1)
+				return tc.handler(ctx, req)
+			}))
+			conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := localapi.WriteFrame(conn, request, localapi.MaxRequestBytes); err != nil {
+				t.Fatal(err)
+			}
+			frame, err := localapi.ReadFrame(conn, localapi.MaxResponseBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var resp localapi.Response
+			if err := json.Unmarshal(frame, &resp); err != nil {
+				t.Fatalf("decode response %s: %v", frame, err)
+			}
+			if resp.OK || resp.Error == nil || resp.Error.Code != "INTERNAL" {
+				t.Fatalf("response = %s, want INTERNAL error", frame)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("handler calls = %d, want 1", calls.Load())
+			}
+			// Shutdown drains the handler goroutine before inspecting the log buffer.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := server.Shutdown(ctx); err != nil {
+				t.Fatalf("Shutdown: %v", err)
+			}
+			logOutput := logs.String()
+			for _, canary := range []string{preauthKey, secretValue, preauthSuffix, secretSuffix} {
+				if bytes.Contains(frame, []byte(canary)) {
+					t.Errorf("response bytes leaked synthetic secret canary")
+				}
+				if strings.Contains(logOutput, canary) {
+					t.Errorf("server log leaked synthetic secret canary")
+				}
+			}
+		})
+	}
 }
 
 func TestAB04_LocalSocket_ConcurrentClientFloodBounded(t *testing.T) {
@@ -431,7 +689,39 @@ func traversableTempDir(t *testing.T) string {
 	return dir
 }
 
-func runLocalSocketClient(t *testing.T, path, mode string, uid, gid uint32) {
+type localSocketClientConfig struct {
+	binary        string
+	method        string
+	hasMethod     bool
+	payload       string
+	hasPayload    bool
+	wantErrorCode string
+}
+
+type localSocketClientOption func(*localSocketClientConfig)
+
+func withLocalSocketBinary(binary string) localSocketClientOption {
+	return func(c *localSocketClientConfig) {
+		c.binary = binary
+	}
+}
+
+func withLocalSocketRequest(method, payload string) localSocketClientOption {
+	return func(c *localSocketClientConfig) {
+		c.method = method
+		c.hasMethod = true
+		c.payload = payload
+		c.hasPayload = true
+	}
+}
+
+func withExpectedErrorCode(code string) localSocketClientOption {
+	return func(c *localSocketClientConfig) {
+		c.wantErrorCode = code
+	}
+}
+
+func prepareLocalSocketClientBinary(t *testing.T) string {
 	t.Helper()
 	// go test builds under a root-only directory, so the child runs from a copy.
 	dir := traversableTempDir(t)
@@ -446,9 +736,36 @@ func runLocalSocketClient(t *testing.T, path, mode string, uid, gid uint32) {
 	if err := os.Chmod(child, 0o755); err != nil { // #nosec G302 -- see above
 		t.Fatal(err)
 	}
+	return child
+}
+
+func runLocalSocketClient(t *testing.T, path, mode string, uid, gid uint32, opts ...localSocketClientOption) {
+	t.Helper()
+	var cfg localSocketClientConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	child := cfg.binary
+	if child == "" {
+		child = prepareLocalSocketClientBinary(t)
+	}
 	command := exec.Command(child, "-test.run=^TestLocalSocketClientProcess$")
-	command.Dir = dir
-	command.Env = append(os.Environ(), "ZEDHUB_LOCALAPI_CHILD=1", "ZEDHUB_LOCALAPI_PATH="+path, "ZEDHUB_LOCALAPI_MODE="+mode)
+	command.Dir = filepath.Dir(child)
+	env := append(os.Environ(),
+		"ZEDHUB_LOCALAPI_CHILD=1",
+		"ZEDHUB_LOCALAPI_PATH="+path,
+		"ZEDHUB_LOCALAPI_MODE="+mode,
+	)
+	if cfg.hasMethod {
+		env = append(env, "ZEDHUB_LOCALAPI_METHOD="+cfg.method)
+	}
+	if cfg.hasPayload {
+		env = append(env, "ZEDHUB_LOCALAPI_PAYLOAD="+cfg.payload)
+	}
+	if cfg.wantErrorCode != "" {
+		env = append(env, "ZEDHUB_LOCALAPI_WANT_ERROR="+cfg.wantErrorCode)
+	}
+	command.Env = env
 	command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{gid}}}
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("local socket client (%s) failed: %v\n%s", mode, err, output)
@@ -459,34 +776,69 @@ func TestLocalSocketClientProcess(t *testing.T) {
 	if os.Getenv("ZEDHUB_LOCALAPI_CHILD") != "1" {
 		return
 	}
+	// LookupEnv distinguishes an intentionally empty method from an unset env var.
+	method := "status"
+	if v, ok := os.LookupEnv("ZEDHUB_LOCALAPI_METHOD"); ok {
+		method = v
+	}
+	payload := `{}`
+	if v, ok := os.LookupEnv("ZEDHUB_LOCALAPI_PAYLOAD"); ok {
+		payload = v
+	}
+	mode := os.Getenv("ZEDHUB_LOCALAPI_MODE")
+	wantErr := os.Getenv("ZEDHUB_LOCALAPI_WANT_ERROR")
+	request, err := json.Marshal(localapi.Request{Version: localapi.ProtocolVersion, Method: method, Payload: []byte(payload)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn, err := net.DialTimeout("unix", os.Getenv("ZEDHUB_LOCALAPI_PATH"), time.Second)
-	if os.Getenv("ZEDHUB_LOCALAPI_MODE") == "denied" {
+	switch mode {
+	case "denied":
 		if err != nil {
 			return
 		}
 		defer func() { _ = conn.Close() }()
 		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
-		request, _ := json.Marshal(localapi.Request{Version: localapi.ProtocolVersion, Method: "status", Payload: []byte(`{}`)})
 		_ = localapi.WriteFrame(conn, request, localapi.MaxRequestBytes)
 		if _, err := localapi.ReadFrame(conn, localapi.MaxResponseBytes); err == nil {
-			t.Fatal("denied peer received a local status response")
+			t.Fatalf("denied peer received a local response for method %q", method)
 		}
-		return
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	request, _ := json.Marshal(localapi.Request{Version: localapi.ProtocolVersion, Method: "status", Payload: []byte(`{}`)})
-	if err := localapi.WriteFrame(conn, request, localapi.MaxRequestBytes); err != nil {
-		t.Fatal(err)
-	}
-	frame, err := localapi.ReadFrame(conn, localapi.MaxResponseBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response localapi.Response
-	if err := json.Unmarshal(frame, &response); err != nil || !response.OK {
-		t.Fatalf("operator group response = %s (%v)", frame, err)
+	case "rejected":
+		if err != nil {
+			t.Fatalf("rejected-method client failed to dial: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		if err := localapi.WriteFrame(conn, request, localapi.MaxRequestBytes); err != nil {
+			t.Fatalf("write rejected method %q: %v", method, err)
+		}
+		frame, err := localapi.ReadFrame(conn, localapi.MaxResponseBytes)
+		if err != nil {
+			t.Fatalf("read rejected method %q response: %v", method, err)
+		}
+		var response localapi.Response
+		if err := json.Unmarshal(frame, &response); err != nil {
+			t.Fatalf("decode rejected method %q response %s: %v", method, frame, err)
+		}
+		if response.OK || response.Error == nil || (wantErr != "" && response.Error.Code != wantErr) {
+			t.Fatalf("method %q response = %s, want error code %q", method, frame, wantErr)
+		}
+	default:
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		if err := localapi.WriteFrame(conn, request, localapi.MaxRequestBytes); err != nil {
+			t.Fatal(err)
+		}
+		frame, err := localapi.ReadFrame(conn, localapi.MaxResponseBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response localapi.Response
+		if err := json.Unmarshal(frame, &response); err != nil || !response.OK {
+			t.Fatalf("operator group response for %q = %s (%v)", method, frame, err)
+		}
 	}
 }

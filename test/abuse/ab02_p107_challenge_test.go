@@ -416,6 +416,74 @@ func TestAB10_P107_RestartInvalidatesBootEpochAndVolatileLedger(t *testing.T) {
 	_, _ = rand.Read(pepRaw[:])
 	pep := pepper.FromBytes(pepRaw)
 	clk := newTestFakeClock()
+	nowUnix := clk.Now().Unix()
+
+	// Enroll a real active node so an unknown-node or expired-key lookup cannot
+	// explain the post-restart refusal (AB-10, ADR-040).
+	netID, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreateNetwork(ctx, store.CreateNetworkParams{
+		NetworkID:        netID,
+		Name:             "ab10-restart-net",
+		IPv4Prefix:       "10.125.0.0/16",
+		IPv6ULAPrefix:    "fd11:2233:4488::/48",
+		NodeKeyLifetimeS: 3600,
+		NowUnix:          nowUnix,
+		Audit:            store.AuditInput{Actor: "test", Action: store.AuditActionNetworkCreate, TargetType: "network", TargetID: &netID, Outcome: "success", MetadataJSON: "{}", OccurredAt: nowUnix},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	k, err := preauthkey.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	salt, tag, verifier, err := store.NewPreAuthVerifierMaterial(pepRaw, []byte(k.WireValue()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	credID, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
+		CredentialID:    credID,
+		NetworkID:       netID,
+		VerifierVersion: store.PreAuthVerifierVersionV1,
+		Salt:            salt,
+		LookupTag:       tag,
+		Verifier:        verifier,
+		Reusable:        false,
+		CreatedAt:       nowUnix,
+		ExpiresAt:       nowUnix + 3600,
+		CreatedBy:       "test",
+		Audit:           store.AuditInput{Actor: "test", Action: "preauth_key.create", TargetType: "preauth_credential", TargetID: &credID, Outcome: "success", MetadataJSON: "{}", OccurredAt: nowUnix},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := keys.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	idPub := id.PublicKeys()
+	enrolled, err := repo.EnrollNode(ctx, store.EnrollNodeParams{
+		NetworkID:      netID,
+		ClientOpID:     []byte("ab10-restart-enroll"),
+		MachinePubKey:  idPub.Machine,
+		NodePubKey:     idPub.Node,
+		NodeName:       "ab10-node",
+		PresentedToken: []byte(k.WireValue()),
+		Pepper:         pepRaw,
+		AllocateIPs:    ipam.AllocateLowestFree,
+		NowUnix:        nowUnix,
+		RetryRetention: store.DefaultRetryRetentionSeconds,
+		Audit:          store.AuditInput{Actor: "test", Action: "node.enroll", TargetType: "node", Outcome: "success", MetadataJSON: "{}", OccurredAt: nowUnix},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeID := enrolled.Node.Node.NodeID
 
 	h1, err := challenge.NewHandler(challenge.HandlerConfig{
 		ControllerID: "controller.test",
@@ -440,39 +508,91 @@ func TestAB10_P107_RestartInvalidatesBootEpochAndVolatileLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if h1.Ledger().BootEpoch() == h2.Ledger().BootEpoch() {
+		t.Fatal("restarted controller reused boot epoch")
+	}
 
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	ver := controlproto.ProtocolVersion{Major: 1, Minor: 0}
 	ch1, err := h1.IssueChallenge(ctx, transport.IssueChallengeInput{
 		StreamID:        1,
-		SelectedVersion: controlproto.ProtocolVersion{Major: 1, Minor: 0},
+		SelectedVersion: ver,
 		Request: &controlv1.IssueMachineChallengeRequest{
-			MachinePublicKey: pub,
+			MachinePublicKey: idPub.Machine[:],
 			Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
-			NetworkId:        abCtrlNetUUID,
-			NodeId:           abCtrlNodeUUID,
+			NetworkId:        netID.String(),
+			NodeId:           nodeID.String(),
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	auth, err := agentctl.NewMachineAuthenticator(agentctl.MachineAuthenticatorConfig{
+		Identity:     id,
+		ControllerID: "controller.test",
+		NetworkID:    netID.String(),
+		NodeID:       nodeID.String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedMsg, err := auth.SignChallenge(ctx, ver, ch1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedProof := signedMsg.GetProof()
+
+	// Independently confirm the signature is valid over ch1's old boot epoch
+	// transcript so a bad signature cannot explain h2's refusal.
+	var nonce [controlproto.NonceSize]byte
+	var attempt [controlproto.AttemptIDSize]byte
+	var epoch [controlproto.BootEpochSize]byte
+	copy(nonce[:], ch1.GetNonce())
+	copy(attempt[:], ch1.GetAttemptId())
+	copy(epoch[:], ch1.GetControllerBootEpoch())
+	transcript, err := controlproto.BuildChallengeTranscript(controlproto.ChallengeTranscriptParams{
+		Nonce:         nonce,
+		AttemptID:     attempt,
+		MachinePubKey: idPub.Machine,
+		BootEpoch:     epoch,
+		ControllerID:  "controller.test",
+		NetworkID:     netID.String(),
+		NodeID:        nodeID.String(),
+		Operation:     controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
+		SelectedMajor: ver.Major,
+		SelectedMinor: ver.Minor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ed25519.Verify(idPub.Machine[:], transcript, signedProof.GetSignature()) {
+		t.Fatal("signed proof did not verify against old boot-epoch transcript")
+	}
+
 	gate := func([32]byte) (func(), error) { return func() {}, nil }
-	// Proof carrying ch1's attempt MUST be rejected on restarted h2.
+	// Proof carrying ch1's validly signed old-epoch attempt MUST be rejected on restarted h2.
 	_, err = h2.VerifyAndConsumeProof(ctx, transport.VerifyProofInput{
 		StreamID:        1,
-		SelectedVersion: controlproto.ProtocolVersion{Major: 1, Minor: 0},
-		Proof: &controlv1.ProveMachineChallengeRequest{
-			AttemptId:        ch1.GetAttemptId(),
-			MachinePublicKey: pub,
-			Signature:        make([]byte, ed25519.SignatureSize),
-			Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE,
-			NetworkId:        abCtrlNetUUID,
-			NodeId:           abCtrlNodeUUID,
-			SelectedMajor:    1,
-			SelectedMinor:    0,
-		},
+		SelectedVersion: ver,
+		Proof:           signedProof,
 	}, gate)
 	if status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("restarted controller accepted stale boot-epoch attempt: %v", err)
+	}
+	h2LedgerMetrics := h2.Ledger().Metrics()
+	h2Metrics := h2.Metrics()
+	if h2LedgerMetrics.RejectedUnknown != 1 || h2Metrics.RejectedSignature != 0 || h2Metrics.RejectedContext != 0 || h2Metrics.AuthDeniedState != 0 || h2Metrics.AuthSucceeded != 0 {
+		t.Fatalf("unexpected h2 rejection reason: ledger=%+v handler=%+v", h2LedgerMetrics, h2Metrics)
+	}
+
+	// The exact same proof is still accepted by pre-restart h1, proving only the
+	// new boot epoch and lost volatile ledger entry explain h2's refusal.
+	sess, err := h1.VerifyAndConsumeProof(ctx, transport.VerifyProofInput{
+		StreamID:        1,
+		SelectedVersion: ver,
+		Proof:           signedProof,
+	}, gate)
+	if err != nil || sess == nil || sess.NodeID != nodeID.String() {
+		t.Fatalf("pre-restart h1 rejected valid proof after h2 refusal: sess=%+v err=%v", sess, err)
 	}
 }
 

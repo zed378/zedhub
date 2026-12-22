@@ -397,6 +397,52 @@ func TestAB01_P105_Enrollment_RequireApprovalRejectedAtGateAndCLI(t *testing.T) 
 	if code != admin.ExitUsage {
 		t.Fatalf("require-approval CLI exit = %d, want %d", code, admin.ExitUsage)
 	}
+
+	// Gate check (AB-01, ADR-032): a require_approval network persisted directly
+	// in the synthetic DB must refuse enrollment through the live RPC path with
+	// FailedPrecondition, consuming no credential and creating no node.
+	h := newP105Harness(t)
+	nowUnix := h.clock.Now().Unix()
+	approvalNetID, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.repo.CreateNetwork(ctx, store.CreateNetworkParams{
+		NetworkID:        approvalNetID,
+		Name:             "ab-net-approval",
+		IPv4Prefix:       "10.122.0.0/16",
+		IPv6ULAPrefix:    "fd11:2233:4477::/48",
+		RequireApproval:  true,
+		NodeKeyLifetimeS: 3600,
+		NowUnix:          nowUnix,
+		Audit:            store.AuditInput{Actor: "test", Action: store.AuditActionNetworkCreate, TargetType: "network", TargetID: &approvalNetID, Outcome: "success", MetadataJSON: "{}", OccurredAt: nowUnix},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	credID, approvalKey := h.issueKey(t, approvalNetID, false, time.Hour)
+	id, err := keys.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runOneEnrollRPC(t, h, id, approvalNetID, approvalKey, []byte("op-approval-gate")); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("approval-required live enroll err = %v (code %v), want FailedPrecondition", err, status.Code(err))
+	}
+
+	cred, err := h.repo.GetPreAuthCredential(ctx, approvalNetID, credID)
+	if err != nil {
+		t.Fatalf("GetPreAuthCredential: %v", err)
+	}
+	if cred.UseCount != 0 || cred.ConsumedAt != nil {
+		t.Fatalf("approval-required enrollment consumed credential: use_count=%d consumed_at=%v", cred.UseCount, cred.ConsumedAt)
+	}
+	nodes, err := h.repo.ListNodes(ctx, approvalNetID, store.PageRequest{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListNodes: %v", err)
+	}
+	if len(nodes.Items) != 0 {
+		t.Fatalf("approval-required enrollment created %d node(s), want 0", len(nodes.Items))
+	}
 }
 
 func TestAB01_P105_Enrollment_CrossNetworkRevokeDeniedNonDisclosing(t *testing.T) {

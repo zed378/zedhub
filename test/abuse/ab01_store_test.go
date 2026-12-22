@@ -254,14 +254,39 @@ func TestAB01_PreAuthExpiryRevocationWrongNetworkAndApproval(t *testing.T) {
 		t.Fatalf("expired key enroll err = %v, want ErrCredentialExpired", err)
 	}
 
-	// Approval-required network fails closed in P1.
+	// Approval-required network fails closed in P1 with a credential scoped to
+	// approvalNet itself (AB-01, ADR-032), rather than a credential from net1.
+	approvalToken := make([]byte, 32)
+	if _, err := rand.Read(approvalToken); err != nil {
+		t.Fatalf("rand approval token: %v", err)
+	}
+	appSalt, appTag, appVerifier, err := store.NewPreAuthVerifierMaterial(pepper, approvalToken)
+	if err != nil {
+		t.Fatalf("NewPreAuthVerifierMaterial(approval): %v", err)
+	}
+	appCredID := newID(t)
+	if _, err := s.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
+		CredentialID:    appCredID,
+		NetworkID:       approvalNet,
+		VerifierVersion: store.PreAuthVerifierVersionV1,
+		Salt:            appSalt,
+		LookupTag:       appTag,
+		Verifier:        appVerifier,
+		Reusable:        false,
+		CreatedAt:       now,
+		ExpiresAt:       now + 100,
+		CreatedBy:       "cli:zedhub-controller-admin",
+		Audit:           auditFor("preauthkey.create", "preauth_credential", &appCredID, now),
+	}); err != nil {
+		t.Fatalf("CreatePreAuthCredential(approvalNet): %v", err)
+	}
 	if _, err := s.EnrollNode(ctx, store.EnrollNodeParams{
 		NetworkID:      approvalNet,
 		ClientOpID:     []byte("ab01-approval"),
 		MachinePubKey:  random32(t),
 		NodePubKey:     random32(t),
 		NodeName:       "approval-node",
-		PresentedToken: token,
+		PresentedToken: approvalToken,
 		Pepper:         pepper,
 		StaticIPv4:     &ip4,
 		StaticIPv6:     &ip6,
@@ -270,6 +295,20 @@ func TestAB01_PreAuthExpiryRevocationWrongNetworkAndApproval(t *testing.T) {
 		Audit:          auditFor("node.enroll", "node", nil, now+10),
 	}); !errors.Is(err, store.ErrApprovalUnsupported) {
 		t.Fatalf("approval-required network err = %v, want ErrApprovalUnsupported", err)
+	}
+	appCred, err := s.GetPreAuthCredential(ctx, approvalNet, appCredID)
+	if err != nil {
+		t.Fatalf("GetPreAuthCredential(approvalNet): %v", err)
+	}
+	if appCred.UseCount != 0 || appCred.ConsumedAt != nil {
+		t.Fatalf("approval-required network consumed credential: use_count=%d consumed_at=%v", appCred.UseCount, appCred.ConsumedAt)
+	}
+	appNodes, err := s.ListNodes(ctx, approvalNet, store.PageRequest{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListNodes(approvalNet): %v", err)
+	}
+	if len(appNodes.Items) != 0 {
+		t.Fatalf("approval-required network created %d node(s), want 0", len(appNodes.Items))
 	}
 
 	// Revoked key rejected.

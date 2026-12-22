@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -1492,6 +1493,66 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 		}
 	}
 
+	// Scan live SQLite DB, -wal, and -shm files BEFORE Close checkpoints the WAL (AB-21, AB-22).
+	// client_op_id is excluded because enrollment_retry_bindings stores it in its primary key (ADR-032, ADR-061).
+	forbiddenEncodings := func(raw []byte) [][]byte {
+		if len(raw) == 0 {
+			return nil
+		}
+		loHex := hex.EncodeToString(raw)
+		return [][]byte{
+			raw,
+			[]byte(loHex),
+			[]byte(strings.ToUpper(loHex)),
+			[]byte(base64.StdEncoding.EncodeToString(raw)),
+			[]byte(base64.RawStdEncoding.EncodeToString(raw)),
+			[]byte(base64.URLEncoding.EncodeToString(raw)),
+			[]byte(base64.RawURLEncoding.EncodeToString(raw)),
+		}
+	}
+	var liveForbidden [][]byte
+	for _, raw := range [][]byte{
+		[]byte(wire),
+		[]byte(bogusWire),
+		[]byte(badTokenCanary),
+		[]byte("zhpa_"),
+		g.pepRaw[:],
+	} {
+		liveForbidden = append(liveForbidden, forbiddenEncodings(raw)...)
+	}
+
+	walPath := g.dbPath + "-wal"
+	walBytes, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("read uncheckpointed WAL file: %v", err)
+	}
+	if len(walBytes) == 0 {
+		t.Fatal("expected nonempty SQLite WAL file before Close checkpoint")
+	}
+	shmPath := g.dbPath + "-shm"
+	shmBytes, err := os.ReadFile(shmPath)
+	if err != nil {
+		t.Fatalf("read live SQLite SHM file: %v", err)
+	}
+	liveDBBytes, err := os.ReadFile(g.dbPath)
+	if err != nil {
+		t.Fatalf("read live SQLite DB file: %v", err)
+	}
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{name: "live SQLite database", data: liveDBBytes},
+		{name: "uncheckpointed SQLite WAL", data: walBytes},
+		{name: "live SQLite SHM", data: shmBytes},
+	} {
+		for _, forbidden := range liveForbidden {
+			if len(forbidden) > 0 && bytes.Contains(f.data, forbidden) {
+				t.Fatalf("%s contained synthetic secret/pepper bytes", f.name)
+			}
+		}
+	}
+
 	// Close repository cleanly (checkpoints WAL) and scan raw SQLite file bytes.
 	if err := g.repo.Close(); err != nil {
 		t.Fatal(err)
@@ -1500,17 +1561,107 @@ func TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetri
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range [][]byte{
-		[]byte(wire),
-		[]byte("zhpa_"),
-		g.pepRaw[:],
-		[]byte(pepHex),
-		[]byte(pepB64),
-		[]byte(pepRawB64),
-	} {
+	for _, forbidden := range liveForbidden {
 		if len(forbidden) > 0 && bytes.Contains(rawBytes, forbidden) {
 			t.Fatal("SQLite database file contained plaintext secret/pepper bytes")
 		}
+	}
+}
+
+type signalLockedBuffer struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	wrote chan struct{}
+}
+
+func (b *signalLockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	n, err := b.buf.Write(p)
+	b.mu.Unlock()
+	select {
+	case b.wrote <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
+func (b *signalLockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestAB21_ControllerTransport_HTTPPanicLogRedactsSecret drives the real
+// net/http HTTP/2 panic-recovery logging boundary configured by transport.NewServer
+// (internal/controller/transport/server.go: newHTTPErrorLog / httpDiagnosticWriter, ADR-125).
+func TestAB21_ControllerTransport_HTTPPanicLogRedactsSecret(t *testing.T) {
+	canary := "zh" + "pa_" + "SYNTHETIC_SECRET_" + "http_panic_00000000000000"
+	pki := newSyntheticPKI(t, "127.0.0.1")
+	logBuf := &signalLockedBuffer{wrote: make(chan struct{}, 1)}
+	panicEntered := make(chan struct{}, 1)
+
+	_, ln := startABServer(t, transport.ServerConfig{
+		Certificates:   []tls.Certificate{pki.serverCert},
+		ErrorLogWriter: logBuf,
+		RESTHandler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			select {
+			case panicEntered <- struct{}{}:
+			default:
+			}
+			panic("handler failure token=" + canary)
+		}),
+	})
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS13,
+				MaxVersion: tls.VersionTLS13,
+				RootCAs:    pki.caPool,
+				ServerName: "127.0.0.1",
+				NextProtos: []string{"h2"},
+			},
+			ForceAttemptHTTP2: true,
+		},
+		Timeout: 5 * time.Second,
+	}
+	defer client.CloseIdleConnections()
+
+	var respBody bytes.Buffer
+	resp, err := client.Get("https://" + ln.Addr().String() + "/api/v1/panic-canary")
+	if err == nil {
+		_, _ = respBody.ReadFrom(resp.Body)
+		_ = resp.Body.Close()
+	}
+
+	select {
+	case <-panicEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("panic handler was not reached")
+	}
+	select {
+	case <-logBuf.wrote:
+	case <-time.After(5 * time.Second):
+		t.Fatal("controller ErrorLogWriter did not record recovered panic")
+	}
+
+	gotLog := logBuf.String()
+	if !strings.Contains(gotLog, "event=transport_error") {
+		t.Fatalf("expected fixed transport_error event in controller error log, got %q", gotLog)
+	}
+	for _, forbidden := range []string{canary, "zhpa_", "SYNTHETIC_SECRET_"} {
+		if strings.Contains(gotLog, forbidden) {
+			t.Fatal("controller panic error log leaked synthetic secret")
+		}
+		if strings.Contains(respBody.String(), forbidden) {
+			t.Fatal("HTTP response leaked synthetic secret after panic")
+		}
+	}
+	if err := diag.ScanForSecretPatterns(context.Background(), strings.NewReader(gotLog)); err != nil {
+		t.Fatal("controller panic error log failed diag scan")
+	}
+	if err := diag.ScanForSecretPatterns(context.Background(), bytes.NewReader(respBody.Bytes())); err != nil {
+		t.Fatal("HTTP response after panic failed diag scan")
 	}
 }
 

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -644,6 +645,336 @@ func (s *Store) RetireRelaySigningKey(ctx context.Context, params store.RetireRe
 		return nil
 	})
 	return out, err
+}
+
+// GenerateRelaySigningKey atomically inserts an immediately active signing key
+// only when no active or pending key exists and fewer than MaxRelaySigningKeys
+// verification keys are advertised (P2-04 section 14.2, 17.1).
+func (s *Store) GenerateRelaySigningKey(ctx context.Context, params store.CreateRelaySigningKeyParams) (*store.RelaySigningKey, error) {
+	if err := params.Validate(); err != nil {
+		return nil, err
+	}
+	if params.ActivateAt != params.CreatedAt {
+		return nil, fmt.Errorf("%w: generated signing key must activate immediately", store.ErrInvalidInput)
+	}
+
+	var out *store.RelaySigningKey
+	err := s.withWriteTx(ctx, "generate relay signing key", func(tx *sql.Tx) error {
+		unretired, err := listUnretiredRelaySigningKeysTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if selectSigningKey(unretired, params.CreatedAt).hasActive ||
+			hasPendingSigningKey(unretired, params.CreatedAt) ||
+			countAdvertisedSigningKeys(unretired, params.CreatedAt, [store.RelayKeyIDLength]byte{}, false) >= store.MaxRelaySigningKeys {
+			return store.ErrConflict
+		}
+
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO relay_signing_keys (key_id, public_key, created_at, activate_at, verify_until, retired_at, compromised_at)
+			 VALUES (?, ?, ?, ?, NULL, NULL, NULL)`,
+			params.KeyID[:], params.PublicKey[:], params.CreatedAt, params.ActivateAt,
+		); err != nil {
+			return err
+		}
+		if err := s.incrementRelayFeedRevisionTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.insertAuditEvent(ctx, tx, nil, params.Audit); err != nil {
+			return err
+		}
+		k, err := getRelaySigningKeyTx(ctx, tx, params.KeyID)
+		if err != nil {
+			return err
+		}
+		out = k
+		return nil
+	})
+	return out, err
+}
+
+// RotateRelaySigningKey atomically inserts a pending replacement key and bounds
+// the current active key's verify_until to activate_at + 10 min (P2-04 section 14.2).
+// Refuses when no active key exists, when a pending key already exists, or when
+// adding the key would exceed MaxRelaySigningKeys advertised verification keys.
+func (s *Store) RotateRelaySigningKey(ctx context.Context, params store.RotateRelaySigningKeyParams) (*store.RelaySigningKeyRotation, error) {
+	if err := params.Validate(); err != nil {
+		return nil, err
+	}
+
+	var out *store.RelaySigningKeyRotation
+	err := s.withWriteTx(ctx, "rotate relay signing key", func(tx *sql.Tx) error {
+		unretired, err := listUnretiredRelaySigningKeysTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if hasPendingSigningKey(unretired, params.CreatedAt) {
+			return store.ErrConflict
+		}
+		sel := selectSigningKey(unretired, params.CreatedAt)
+		if !sel.hasActive {
+			return store.ErrConflict
+		}
+		if params.ExpectedPreviousKeyID != ([store.RelayKeyIDLength]byte{}) && sel.keyID != params.ExpectedPreviousKeyID {
+			return store.ErrConflict
+		}
+		if countAdvertisedSigningKeys(unretired, params.CreatedAt, [store.RelayKeyIDLength]byte{}, false) >= store.MaxRelaySigningKeys {
+			return store.ErrConflict
+		}
+
+		// Preserve any earlier verify_until already scheduled on the active key.
+		overlapUntil := params.ActivateAt + store.RelayKeyVerifyOverlapSeconds
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE relay_signing_keys
+			 SET verify_until = ?
+			 WHERE key_id = ? AND retired_at IS NULL AND verify_until IS NULL`,
+			overlapUntil, sel.keyID[:],
+		); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO relay_signing_keys (key_id, public_key, created_at, activate_at, verify_until, retired_at, compromised_at)
+			 VALUES (?, ?, ?, ?, NULL, NULL, NULL)`,
+			params.KeyID[:], params.PublicKey[:], params.CreatedAt, params.ActivateAt,
+		); err != nil {
+			return err
+		}
+		if err := s.incrementRelayFeedRevisionTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.insertAuditEvent(ctx, tx, nil, params.Audit); err != nil {
+			return err
+		}
+		prevKey, err := getRelaySigningKeyTx(ctx, tx, sel.keyID)
+		if err != nil {
+			return err
+		}
+		newKey, err := getRelaySigningKeyTx(ctx, tx, params.KeyID)
+		if err != nil {
+			return err
+		}
+		out = &store.RelaySigningKeyRotation{New: newKey, Previous: prevKey}
+		return nil
+	})
+	return out, err
+}
+
+// RetireAndReplaceRelaySigningKey retires a signing key immediately inside one
+// BEGIN IMMEDIATE transaction, enforcing sole-active protection unless ForceNoSigning
+// is set, or atomically replacing an active compromised key with zero overlap
+// (P2-04 section 14.2, 17.1).
+func (s *Store) RetireAndReplaceRelaySigningKey(ctx context.Context, params store.RetireAndReplaceRelaySigningKeyParams) (*store.RelaySigningKeyRetireResult, error) {
+	if err := params.Validate(); err != nil {
+		return nil, err
+	}
+
+	var out *store.RelaySigningKeyRetireResult
+	err := s.withWriteTx(ctx, "retire and replace relay signing key", func(tx *sql.Tx) error {
+		existing, err := getRelaySigningKeyTx(ctx, tx, params.KeyID)
+		if err != nil {
+			return err
+		}
+		if existing.CompromisedAt != nil || (existing.RetiredAt != nil && !params.Compromised) {
+			return store.ErrInvalidTransition
+		}
+
+		unretired, err := listUnretiredRelaySigningKeysTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		selBefore := selectSigningKey(unretired, params.NowUnix)
+		isActive := selBefore.hasActive && selBefore.keyID == existing.KeyID
+
+		var compromisedAt any
+		var replKey *store.RelaySigningKey
+		if params.Compromised {
+			// Refuse rather than drop an entry that relays still need.
+			var listed int
+			if err := tx.QueryRowContext(
+				ctx,
+				`SELECT COUNT(*) FROM relay_signing_keys WHERE compromised_at > ?`,
+				params.NowUnix-store.RelayCompromisedKeyRetentionSeconds,
+			).Scan(&listed); err != nil {
+				return err
+			}
+			if listed >= store.MaxRelayCompromisedKeys {
+				return store.ErrConflict
+			}
+			if isActive {
+				if params.Replacement == nil {
+					return store.ErrConflict
+				}
+				// Replacing the active key drops it with zero overlap, so exclude it from the cap check.
+				if countAdvertisedSigningKeys(unretired, params.NowUnix, existing.KeyID, true) >= store.MaxRelaySigningKeys {
+					return store.ErrConflict
+				}
+				if _, err := tx.ExecContext(
+					ctx,
+					`INSERT INTO relay_signing_keys (key_id, public_key, created_at, activate_at, verify_until, retired_at, compromised_at)
+					 VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
+					params.Replacement.KeyID[:], params.Replacement.PublicKey[:], params.Replacement.CreatedAt, params.Replacement.ActivateAt,
+					replacementVerifyUntil(unretired, params.NowUnix),
+				); err != nil {
+					return err
+				}
+			} else if params.Replacement != nil {
+				// Avoid committing stale replacement audit metadata if key state changed concurrently.
+				return store.ErrConflict
+			}
+			compromisedAt = params.NowUnix
+		} else {
+			if isActive && !params.ForceNoSigning {
+				return store.ErrConflict
+			}
+		}
+
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE relay_signing_keys
+			 SET retired_at = COALESCE(retired_at, ?),
+			     compromised_at = ?,
+			     verify_until = CASE WHEN verify_until IS NULL OR verify_until > ? THEN ? ELSE verify_until END
+			 WHERE key_id = ?`,
+			params.NowUnix, compromisedAt, params.NowUnix, params.NowUnix, params.KeyID[:],
+		); err != nil {
+			return err
+		}
+		if existing.RetiredAt == nil && existing.ActivateAt > params.NowUnix {
+			// Rotation bounded the predecessor by this pending key's activation.
+			// Without the successor that bound would leave no signing key at all.
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE relay_signing_keys
+				 SET verify_until = NULL
+				 WHERE key_id <> ? AND retired_at IS NULL AND activate_at <= ? AND verify_until = ?`,
+				params.KeyID[:], params.NowUnix, existing.ActivateAt+store.RelayKeyVerifyOverlapSeconds,
+			); err != nil {
+				return err
+			}
+		}
+
+		if err := s.incrementRelayFeedRevisionTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := s.insertAuditEvent(ctx, tx, nil, params.Audit); err != nil {
+			return err
+		}
+
+		updated, err := getRelaySigningKeyTx(ctx, tx, params.KeyID)
+		if err != nil {
+			return err
+		}
+		if params.Replacement != nil {
+			replKey, err = getRelaySigningKeyTx(ctx, tx, params.Replacement.KeyID)
+			if err != nil {
+				return err
+			}
+		}
+		out = &store.RelaySigningKeyRetireResult{Retired: updated, Replacement: replKey}
+		return nil
+	})
+	return out, err
+}
+
+type signingKeyChoice struct {
+	hasActive bool
+	keyID     [store.RelayKeyIDLength]byte
+}
+
+// selectSigningKey mirrors internal/controller/relaykey.Select without creating
+// a store -> relaykey import cycle (P2-04 section 14.2).
+func selectSigningKey(keys []store.RelaySigningKey, nowUnix int64) signingKeyChoice {
+	var best signingKeyChoice
+	var bestActivate int64
+	for _, k := range keys {
+		if k.KeyID == ([store.RelayKeyIDLength]byte{}) {
+			continue
+		}
+		if k.RetiredAt != nil || k.CompromisedAt != nil || (k.VerifyUntil != nil && nowUnix >= *k.VerifyUntil) {
+			continue
+		}
+		if k.ActivateAt > nowUnix {
+			continue
+		}
+		if !best.hasActive || k.ActivateAt > bestActivate ||
+			(k.ActivateAt == bestActivate && bytes.Compare(k.KeyID[:], best.keyID[:]) > 0) {
+			best.hasActive = true
+			best.keyID = k.KeyID
+			bestActivate = k.ActivateAt
+		}
+	}
+	return best
+}
+
+func hasPendingSigningKey(keys []store.RelaySigningKey, nowUnix int64) bool {
+	for _, k := range keys {
+		if k.RetiredAt == nil && k.CompromisedAt == nil && k.ActivateAt > nowUnix && (k.VerifyUntil == nil || *k.VerifyUntil > nowUnix) {
+			return true
+		}
+	}
+	return false
+}
+
+func countAdvertisedSigningKeys(keys []store.RelaySigningKey, nowUnix int64, exclude [store.RelayKeyIDLength]byte, useExclude bool) int {
+	n := 0
+	for _, k := range keys {
+		if useExclude && k.KeyID == exclude {
+			continue
+		}
+		if k.RetiredAt == nil && (k.VerifyUntil == nil || *k.VerifyUntil > nowUnix) {
+			n++
+		}
+	}
+	return n
+}
+
+// replacementVerifyUntil bounds a compromise replacement by the overlap of an
+// already pending successor, as rotation does for the key it replaces. It
+// returns nil (SQL NULL) when no key is pending.
+func replacementVerifyUntil(keys []store.RelaySigningKey, nowUnix int64) any {
+	for _, k := range keys {
+		if k.RetiredAt == nil && k.CompromisedAt == nil && k.ActivateAt > nowUnix {
+			return k.ActivateAt + store.RelayKeyVerifyOverlapSeconds
+		}
+	}
+	return nil
+}
+
+const maxUnretiredRelaySigningKeys = 4096
+
+func listUnretiredRelaySigningKeysTx(ctx context.Context, tx *sql.Tx) ([]store.RelaySigningKey, error) {
+	rows, err := tx.QueryContext(
+		ctx,
+		`SELECT key_id, public_key, created_at, activate_at, verify_until, retired_at, compromised_at
+		 FROM relay_signing_keys
+		 WHERE retired_at IS NULL
+		 ORDER BY created_at ASC, key_id ASC
+		 LIMIT ?`,
+		maxUnretiredRelaySigningKeys+1,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []store.RelaySigningKey
+	for rows.Next() {
+		k, err := scanRelaySigningKey(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *k)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) > maxUnretiredRelaySigningKeys {
+		return nil, store.ErrStorage
+	}
+	return out, nil
 }
 
 // ReadRelayState reads verification keys, unexpired revocation entries, the optional

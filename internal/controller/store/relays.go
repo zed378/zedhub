@@ -33,6 +33,8 @@ const (
 	RelayRevocationRetentionSeconds = int64(24 * 60 * 60)
 	// RelayKeyExpiryMarginSeconds is the 5 min ADR-045 node-key margin required for relay token issuance.
 	RelayKeyExpiryMarginSeconds = int64(5 * 60)
+	// RelayKeyActivateLeadSeconds is the routine rotation pending lead time before activation (initial value, P2-04 section 14.2).
+	RelayKeyActivateLeadSeconds = int64(2 * 60)
 	// RelayKeyVerifyOverlapSeconds is the routine rotation verify-only overlap window (initial value, P2-04 section 14.2).
 	RelayKeyVerifyOverlapSeconds = int64(10 * 60)
 	// MaxRelayMapNetworks bounds fan-out outbox updates on relay-map mutations (initial value, ADR-141).
@@ -287,6 +289,88 @@ func (p RetireRelaySigningKeyParams) Validate() error {
 		return fmt.Errorf("%w: signing key_id is required", ErrInvalidInput)
 	}
 	return p.Audit.Validate()
+}
+
+// RotateRelaySigningKeyParams defines inputs for atomically rotating from an active
+// signing key to a new pending signing key (P2-04 section 14.2).
+type RotateRelaySigningKeyParams struct {
+	KeyID                 [RelayKeyIDLength]byte
+	PublicKey             [32]byte
+	CreatedAt             int64
+	ActivateAt            int64
+	ExpectedPreviousKeyID [RelayKeyIDLength]byte
+	Audit                 AuditInput
+}
+
+// Validate checks atomic signing-key rotation inputs.
+func (p RotateRelaySigningKeyParams) Validate() error {
+	if p.KeyID == ([RelayKeyIDLength]byte{}) {
+		return fmt.Errorf("%w: signing key_id is required", ErrInvalidInput)
+	}
+	if p.PublicKey == ([32]byte{}) {
+		return fmt.Errorf("%w: signing public_key is required", ErrInvalidInput)
+	}
+	if p.ActivateAt <= p.CreatedAt {
+		return fmt.Errorf("%w: activate_at must follow created_at", ErrInvalidInput)
+	}
+	if p.ActivateAt > math.MaxInt64-RelayKeyVerifyOverlapSeconds {
+		return fmt.Errorf("%w: signing key overlap exceeds timestamp range", ErrInvalidInput)
+	}
+	return p.Audit.Validate()
+}
+
+// RelaySigningKeyRotation holds the new pending key and the previous active key
+// updated in the same transaction.
+type RelaySigningKeyRotation struct {
+	New      *RelaySigningKey
+	Previous *RelaySigningKey
+}
+
+// RetireAndReplaceRelaySigningKeyParams defines inputs for retiring a signing key
+// under BEGIN IMMEDIATE with sole-active protection or atomic compromise replacement
+// (P2-04 section 14.2).
+type RetireAndReplaceRelaySigningKeyParams struct {
+	KeyID          [RelayKeyIDLength]byte
+	NowUnix        int64
+	Compromised    bool
+	ForceNoSigning bool
+	Replacement    *CreateRelaySigningKeyParams
+	Audit          AuditInput
+}
+
+// Validate checks atomic retire/replace inputs.
+func (p RetireAndReplaceRelaySigningKeyParams) Validate() error {
+	if p.KeyID == ([RelayKeyIDLength]byte{}) {
+		return fmt.Errorf("%w: signing key_id is required", ErrInvalidInput)
+	}
+	if p.Compromised && p.ForceNoSigning {
+		return fmt.Errorf("%w: force-no-signing cannot be combined with compromised", ErrInvalidInput)
+	}
+	if !p.Compromised && p.Replacement != nil {
+		return fmt.Errorf("%w: replacement key is valid only for compromised retirement", ErrInvalidInput)
+	}
+	if p.Replacement != nil {
+		if p.Replacement.KeyID == ([RelayKeyIDLength]byte{}) {
+			return fmt.Errorf("%w: replacement signing key_id is required", ErrInvalidInput)
+		}
+		if p.Replacement.PublicKey == ([32]byte{}) {
+			return fmt.Errorf("%w: replacement signing public_key is required", ErrInvalidInput)
+		}
+		if p.Replacement.KeyID == p.KeyID {
+			return fmt.Errorf("%w: replacement key_id must differ from retired key_id", ErrInvalidInput)
+		}
+		if p.Replacement.CreatedAt != p.NowUnix || p.Replacement.ActivateAt != p.NowUnix {
+			return fmt.Errorf("%w: replacement key must activate immediately", ErrInvalidInput)
+		}
+	}
+	return p.Audit.Validate()
+}
+
+// RelaySigningKeyRetireResult holds the retired key and any immediate replacement
+// created in the same transaction.
+type RelaySigningKeyRetireResult struct {
+	Retired     *RelaySigningKey
+	Replacement *RelaySigningKey
 }
 
 // RevokeRelayTokensParams defines inputs for manual per-node relay token revocation (ADR-136, ADR-166).

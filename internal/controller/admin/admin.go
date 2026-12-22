@@ -19,6 +19,7 @@ import (
 	"github.com/zed378/zedhub/internal/cli"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
+	"github.com/zed378/zedhub/internal/controller/relaykey"
 	"github.com/zed378/zedhub/internal/controller/serve"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
@@ -53,15 +54,21 @@ const (
 // Options configures admin execution; production entrypoints pass empty Options
 // so the platform-native root-only HostGuard is always enforced.
 type Options struct {
-	HostGuard     HostGuard
-	Now           func() time.Time
-	LocalPrefixes func() ([]netip.Prefix, error)
-	NewID         func() (store.ID, error)
+	HostGuard       HostGuard
+	OpenRelayKeyDir func(keyDir, dbDir string) (RelayKeyDir, error)
+	Now             func() time.Time
+	LocalPrefixes   func() ([]netip.Prefix, error)
+	NewID           func() (store.ID, error)
 }
 
 func (o Options) resolve() Options {
 	if o.HostGuard == nil {
 		o.HostGuard = newDefaultHostGuard()
+	}
+	if o.OpenRelayKeyDir == nil {
+		o.OpenRelayKeyDir = func(keyDir, dbDir string) (RelayKeyDir, error) {
+			return relaykey.Open(keyDir, dbDir)
+		}
 	}
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
@@ -96,7 +103,7 @@ func RunWithOptions(ctx context.Context, args []string, stdout, stderr io.Writer
 		}
 		return ExitOK
 	case "admin":
-		err := runAdmin(ctx, args[1:], out, opts)
+		err := runAdmin(ctx, args[1:], out, stderr, opts)
 		if err == nil || errors.Is(err, flag.ErrHelp) {
 			err = out.err
 		}
@@ -131,7 +138,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant|relay|relay-revoke> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -154,8 +161,13 @@ func handleExitError(err error, stderr io.Writer) int {
 // AB-21: only known sentinel text crosses the CLI diagnostic boundary.
 func safeExitMessage(err error) string {
 	for _, known := range []error{
+		errRelayKeyCommitFailed,
 		ErrUnsupportedPlatform, ErrPermissionDenied, ErrUnsafeDBStorage,
 		pepper.ErrUnsupportedPlatform, pepper.ErrInvalidFile, pepper.ErrInvalidConfig,
+		relaykey.ErrUnsupportedPlatform, relaykey.ErrInvalidConfig, relaykey.ErrInvalidDir,
+		relaykey.ErrInvalidFile, relaykey.ErrInvalidName, relaykey.ErrInvalidKey,
+		relaykey.ErrKeyIDMismatch, relaykey.ErrKeyExists, relaykey.ErrNotFound,
+		relaykey.ErrMarshalDenied, relaykey.ErrIO,
 		store.ErrBusy, store.ErrSchemaUninitialized, store.ErrSchemaTooOld,
 		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
@@ -179,7 +191,11 @@ func exitCodeForError(err error) int {
 		errors.Is(err, ErrUnsafeDBStorage),
 		errors.Is(err, pepper.ErrUnsupportedPlatform),
 		errors.Is(err, pepper.ErrInvalidFile),
-		errors.Is(err, pepper.ErrInvalidConfig):
+		errors.Is(err, pepper.ErrInvalidConfig),
+		errors.Is(err, relaykey.ErrUnsupportedPlatform),
+		errors.Is(err, relaykey.ErrInvalidConfig),
+		errors.Is(err, relaykey.ErrInvalidDir),
+		errors.Is(err, relaykey.ErrInvalidFile):
 		return ExitDenied
 	case errors.Is(err, store.ErrBusy):
 		return ExitBusy
@@ -192,23 +208,26 @@ func exitCodeForError(err error) int {
 		errors.Is(err, store.ErrConflict),
 		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
-		errors.Is(err, store.ErrPoolExhausted):
+		errors.Is(err, store.ErrPoolExhausted),
+		errors.Is(err, relaykey.ErrKeyExists):
 		return ExitConflict
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, store.ErrNotFound),
+		errors.Is(err, relaykey.ErrNotFound):
 		return ExitNotFound
 	case errors.Is(err, cli.ErrInvalidFlag),
 		errors.Is(err, store.ErrInvalidInput),
 		errors.Is(err, store.ErrApprovalUnsupported),
 		errors.Is(err, preauthkey.ErrInvalid),
 		errors.Is(err, ipam.ErrInvalidIPv4Prefix),
-		errors.Is(err, ipam.ErrInvalidIPv6Prefix):
+		errors.Is(err, ipam.ErrInvalidIPv6Prefix),
+		errors.Is(err, relaykey.ErrInvalidName):
 		return ExitUsage
 	default:
 		return ExitError
 	}
 }
 
-func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
+func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts Options) error {
 	// ADR-070, ADR-075: enforce effective UID 0 (and Linux platform) before any DB access.
 	if err := opts.HostGuard.CheckAdminPrivilege(); err != nil {
 		return err
@@ -230,6 +249,8 @@ func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options
 		return runAdminGrant(ctx, args[1:], stdout, opts)
 	case "relay":
 		return runAdminRelay(ctx, args[1:], stdout, opts)
+	case "relay-key":
+		return runAdminRelayKey(ctx, args[1:], stdout, stderr, opts)
 	case "relay-revoke":
 		return runAdminRelayRevoke(ctx, args[1:], stdout, opts)
 	default:
@@ -238,7 +259,7 @@ func runAdmin(ctx context.Context, args []string, stdout io.Writer, opts Options
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant|relay|relay-revoke> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -266,6 +287,10 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  relay enable          Enable a disabled relay")
 	_, _ = fmt.Fprintln(w, "  relay disable         Disable an enabled relay")
 	_, _ = fmt.Fprintln(w, "  relay remove          Permanently tombstone and remove a relay")
+	_, _ = fmt.Fprintln(w, "  relay-key status      List relay signing key metadata and states")
+	_, _ = fmt.Fprintln(w, "  relay-key generate    Generate and activate the first relay signing key")
+	_, _ = fmt.Fprintln(w, "  relay-key rotate      Generate a pending replacement relay signing key")
+	_, _ = fmt.Fprintln(w, "  relay-key retire      Retire or mark compromised a relay signing key")
 	_, _ = fmt.Fprintln(w, "  relay-revoke add      Revoke existing relay tokens for a node (node stays active; new tokens allowed)")
 	_, _ = fmt.Fprintln(w, "  relay-revoke list     List unexpired relay token revocations")
 }

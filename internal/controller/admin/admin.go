@@ -802,9 +802,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		if err != nil {
 			return fmt.Errorf("read origin client CA: %w", store.ErrInvalidInput)
 		}
-		originCAPool = x509.NewCertPool()
-		if !originCAPool.AppendCertsFromPEM(caPEM) {
-			return fmt.Errorf("%w: invalid --origin-client-ca PEM", store.ErrInvalidInput)
+		originCAPool, err = parseOriginClientCAPEM(caPEM)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -823,10 +823,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	if err != nil {
 		return fmt.Errorf("read TLS key: %w", store.ErrInvalidInput)
 	}
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	clear(keyPEM)
+	cert, err := parseTLSKeyPairPEM(certPEM, keyPEM)
 	if err != nil {
-		return fmt.Errorf("load TLS keypair: %w", store.ErrInvalidInput)
+		return err
 	}
 
 	defer setRestrictiveUmask()()
@@ -858,6 +857,27 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		Stderr:                 stderr,
 		Events:                 events,
 	})
+}
+
+// parseOriginClientCAPEM parses the bounded --origin-client-ca bytes without
+// echoing PEM data or parser internals on failure (AB-21).
+func parseOriginClientCAPEM(caPEM []byte) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("%w: invalid --origin-client-ca PEM", store.ErrInvalidInput)
+	}
+	return pool, nil
+}
+
+// parseTLSKeyPairPEM validates and pairs the bounded server certificate and key
+// bytes, zeroing keyPEM before returning regardless of outcome (AB-21).
+func parseTLSKeyPairPEM(certPEM, keyPEM []byte) (tls.Certificate, error) {
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	clear(keyPEM)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load TLS keypair: %w", store.ErrInvalidInput)
+	}
+	return cert, nil
 }
 
 func openExistingAdminStore(ctx context.Context, dbPath string, guard HostGuard) (*sqlite.Store, error) {

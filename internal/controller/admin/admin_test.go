@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -337,25 +338,109 @@ func TestServe_RequiresPepperAndTLS(t *testing.T) {
 	}
 
 	// Valid serve starts TLS 1.3 and shuts down cleanly on context cancel.
-	serveCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	// Wait for the readiness line instead of using a short startup timeout that
+	// can expire on a loaded host; keep generous hang guards for startup and
+	// shutdown so a stuck run still fails instead of blocking forever.
+	const (
+		startupHangLimit  = 30 * time.Second
+		shutdownHangLimit = 10 * time.Second
+	)
+	serveCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stdout.Reset()
-	stderr.Reset()
-	code = admin.RunWithOptions(serveCtx, []string{
-		"serve",
-		"--controller-id=controller.test",
-		"--db", dbPath,
-		"--pepper-file", pepperPath,
-		"--tls-cert", certPath,
-		"--tls-key", keyPath,
-		"--listen", "127.0.0.1:0",
-	}, &stdout, &stderr, "dev", opts)
+	readyOut := newReadyWriter("TLS 1.3")
+	var serveErrBuf syncBuffer
+	exitCh := make(chan int, 1)
+	go func() {
+		exitCh <- admin.RunWithOptions(serveCtx, []string{
+			"serve",
+			"--controller-id=controller.test",
+			"--db", dbPath,
+			"--pepper-file", pepperPath,
+			"--tls-cert", certPath,
+			"--tls-key", keyPath,
+			"--listen", "127.0.0.1:0",
+		}, readyOut, &serveErrBuf, "dev", opts)
+	}()
+
+	startupTimer := time.NewTimer(startupHangLimit)
+	defer startupTimer.Stop()
+	var codeOnce int
+	exitedEarly := false
+	select {
+	case <-readyOut.ready:
+		cancel()
+	case codeOnce = <-exitCh:
+		exitedEarly = true
+		cancel()
+	case <-startupTimer.C:
+		cancel()
+		t.Fatalf("serve startup hung after %v (stderr=%q)", startupHangLimit, serveErrBuf.String())
+	}
+
+	if !exitedEarly {
+		shutdownTimer := time.NewTimer(shutdownHangLimit)
+		defer shutdownTimer.Stop()
+		select {
+		case codeOnce = <-exitCh:
+		case <-shutdownTimer.C:
+			t.Fatalf("serve shutdown hung after %v (stderr=%q)", shutdownHangLimit, serveErrBuf.String())
+		}
+	}
+	code = codeOnce
 	if code != admin.ExitOK {
-		t.Fatalf("serve exit = %d, stderr=%q", code, stderr.String())
+		t.Fatalf("serve exit = %d, stderr=%q", code, serveErrBuf.String())
 	}
-	if !strings.Contains(stdout.String(), "TLS 1.3") {
-		t.Fatalf("unexpected serve stdout: %q", stdout.String())
+	if !strings.Contains(readyOut.String(), "TLS 1.3") {
+		t.Fatalf("unexpected serve stdout: %q", readyOut.String())
 	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type readyWriter struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	ready chan struct{}
+	once  sync.Once
+	token []byte
+}
+
+func newReadyWriter(token string) *readyWriter {
+	return &readyWriter{
+		ready: make(chan struct{}),
+		token: []byte(token),
+	}
+}
+
+func (w *readyWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	n, err := w.buf.Write(p)
+	if bytes.Contains(w.buf.Bytes(), w.token) {
+		w.once.Do(func() { close(w.ready) })
+	}
+	w.mu.Unlock()
+	return n, err
+}
+
+func (w *readyWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
 }
 
 func writeSelfSignedPair(t *testing.T, dir string) (string, string) {

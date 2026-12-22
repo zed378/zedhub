@@ -37,8 +37,8 @@ leaving stale host state, fail-closed startup refusal with
 `zedhubd --reset-identity`, restart over a possibly stale socket (ADR-059),
 re-enrollment with a distinct node ID and distinct overlay addresses (ADR-031),
 and a 2/2 IPv4 ping from A to the new E. It records
-`overlay_identity_reset=passed` only after those checks succeed; this scenario
-has not been run on the lab VM yet.
+`overlay_identity_reset=passed` only after those checks succeed. It first passed
+on `df3d315`.
 
 `overlay_abandon_pending_lifecycle=passed` covers those stable assertions.
 ADR-143 status evidence is separate: `overlay_abandon_pending_status=passed`

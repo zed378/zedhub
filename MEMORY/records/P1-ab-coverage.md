@@ -2,7 +2,7 @@
 
 Source review: R40 / U253, 2026-12-07, shared working tree. This is a behavioral source map, **not a passing-test record**. No Go tests, race runs, fuzz campaigns, privileged packet tests or lab scenarios were executed by U253. Later parallel edits need reconciliation before using this map for exit review.
 
-Updated by [round 68](2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md) on 2026-12-22 for the tests changed in that round. Its record holds the executed results.
+Updated by [round 69](2026-12-22-P1-05-round69-identity-reset.md) for the identity reset and by [round 68](2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md) on 2026-12-22 for the tests changed in that round. Its record holds the executed results.
 
 Authority: [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [P1-13 specification](../specs/P1-13-integration-and-abuse-suite.md) sections 03, 05 and abuse matrix, [task cards](../../TASKS/PHASE-1-CORE-OVERLAY.md). P1-13 explicitly brings early AB-10/11/12/15 regressions and AB-13/22/24/06 boundaries into scope even where the catalog names a later phase. Names in the specification are target mappings; the names below are actual source declarations. A name match alone earns no coverage credit.
 
@@ -35,6 +35,7 @@ Cards: P1-01, P1-03, P1-05, P1-07, P1-12, P1-15.
 | Same file: `TestAB01_PreAuthKey_ReusableRespectsExpiryAndRevocation`, `TestAB01_AuditFailureRollsBackMutation`, `TestAB01_PreAuthKey_IPAMExhaustionRollsBackAtomically`, `TestAB01_P105_EnrollRetryBoundaryAfterKeyExpiryDisabledRemovedAndRevoked` | Transport/storage coverage of reusable lifetime, rollback and retry eligibility. | Coordinator must attach fresh observed results and transaction outcomes; presence does not close the card. |
 | [ab01_store_test.go](../../test/abuse/ab01_store_test.go): `TestAB01_PreAuthSingleUseRaceAndReplay`, `TestAB01_PreAuthExpiryRevocationWrongNetworkAndApproval` | Storage: one winner and consumed-key denial; expiry/revocation/network and unsupported approval checks. | Not transport or overlay tests. |
 | [ab_p1_01_05_dod_test.go](../../test/abuse/ab_p1_01_05_dod_test.go): `TestAB01_AB03_P10105_DoD_RetryAndRevocationSurviveReopen` | SQLite reopen: stable identity/key/address ownership, single consumption, revoked retry rejection. | Not a hard-kill durability proof for every disk boundary. |
+| [reset_linux_test.go](../../internal/agent/identityreset/reset_linux_test.go): `TestAB01_ResetRemovesIdentityAndNextStartCreatesNewKeys` | A reset leaves no old key or enrollment, and the next start creates new keys (ADR-162). | Root-only. The controller's refusal of old keys has its own tests. |
 
 P1 does not implement manual pending approval/tag-scoped policy. `TestAB01_P105_Enrollment_RequireApprovalRejectedAtGateAndCLI` covers the CLI and, since round 68, a live enrollment RPC against a network that requires approval: it is refused, consumes no credential and creates no node. The storage approval test uses a credential of that same network. Full P3 approval traffic isolation remains deferred.
 
@@ -103,6 +104,8 @@ Installer barrier/refusal tests, including [barrier_test.go](../../internal/agen
 
 The caveat of round 40 about `TestAB10_ControlTransport_NoTLS12OrPlaintextFallback` (a DNS or connection failure could satisfy it) no longer holds. Round 67 made it require the exact verification error, and round 68 checks that the plaintext listener receives no application data.
 
+Identity reset (ADR-162): [reset_linux_test.go](../../internal/agent/identityreset/reset_linux_test.go) `TestAB10_ResetInterruptedAtEachStepStaysPendingAndResumes` and [ab_identity_reset_test.go](../../test/abuse/ab_identity_reset_test.go) `TestAB10_IdentityResetRefusedWhileLocked` show that an interrupted reset stays pending until repeated and that a held `agent.lock` prevents any change. The interruptions are injected errors, not a real crash.
+
 ## AB-11 and AB-12 — receiving authority and minimal visibility
 
 Cards: P1-03, P1-08, P1-09, P1-10.
@@ -143,6 +146,7 @@ Cards: P1-02, P1-03, P1-10, P1-11, P1-12.
 | [ab_localsocket_test.go](../../test/abuse/ab_localsocket_test.go): `TestAB20_LocalSocket_OperatorGroupAuthorizedOnlyForDefinedRPCs` | Unit refusal of undefined methods, including `export_keys`. | The real group principal is covered on Linux by `TestAB20_LocalSocket_OperatorGroupAdmitted`: allowed and refused operations with the group, and denial without it. It needs root. |
 | [ab20_node_key_storage_test.go](../../test/abuse/ab20_node_key_storage_test.go): `TestAB20_KeyStorage_UnprivilegedUserDenied`, `TestAB20_KeyStorage_PermissiveOrWrongOwnerFailsClosed`, `TestAB20_KeyStorage_SymlinkAndHardlinkRejected` | Protected-file and distinct-user access boundary. | Unprivileged-user test explicitly skips without root; Linux execution required. |
 | [ab20_admin_cli_linux_test.go](../../test/abuse/ab20_admin_cli_linux_test.go): `TestAB20_ControllerAdminCLI_UnprivilegedUserDenied`; [ab20_admin_cli_test.go](../../test/abuse/ab20_admin_cli_test.go): `TestAB20_AdminCLI_NonZeroEUIDDeniedBeforeDBAccess` | Linux real user boundary plus injected guard denial before DB access. | Real-UID test can skip without root. Fake EUID alone is insufficient OS proof. |
+| [reset_linux_test.go](../../internal/agent/identityreset/reset_linux_test.go): `TestAB20_ResetRefusesUnsafeEntriesWithoutChange`; [ab_identity_reset_test.go](../../test/abuse/ab_identity_reset_test.go): `TestAB20_IdentityResetUnprivilegedChangesNothing` | Unsafe entries stop the reset before any change; an unprivileged process changes nothing. | The unprivileged process fails at the root-only configuration file, before the later root checks. |
 
 S8 full-daemon CLI/privilege scenario remains unrun as reported by R39. Windows local transport repeats in P4; cross-compilation is not equivalent evidence.
 
@@ -155,6 +159,8 @@ Cards: all P1 security surfaces.
 Behavioral canary sources include [ab_enroll_gaps_test.go](../../test/abuse/ab_enroll_gaps_test.go) `TestAB21_EnrollmentAndChallenge_CanariesNoSecretsInStorageLogsErrorsOrMetrics`; [ab01_p105_enrollment_test.go](../../test/abuse/ab01_p105_enrollment_test.go) `TestAB21_P105_PreAuthKey_UnprintableRedactedAndNeverLogged`; [ab21_node_key_diagnostics_test.go](../../test/abuse/ab21_node_key_diagnostics_test.go) `TestAB21_KeyDiagnostics_SuccessAndRestartNoSecretLeak`, `TestAB21_KeyDiagnostics_StartupAndPermissionFailureNoSecretLeak`, `TestAB21_KeyDiagnostics_MalformedInputAndReconnectNoSecretLeak`; [ab15_admin_remote_test.go](../../test/abuse/ab15_admin_remote_test.go) `TestAB21_AdminAndAPIDenial_NoSecretsOrInternalsInOutput`; [ab_log_hygiene_test.go](../../test/abuse/ab_log_hygiene_test.go) `TestAB21_LogHygieneLocalDependencies`, `TestAB21_LogHygieneProxyFormatting`, `TestAB21_LogHygieneFailureBoundaries`.
 
 Layers span secret formatters, CLI/localclient injected dependency failures, real SQLite/audit, event sinks and transport status. The enrollment/challenge canary test formats metrics snapshots and scans a checkpointed DB; its panic section calls `diag.Redact` inside a test-local recovery, not a production recovery boundary. Since round 68 it also scans the live database, WAL and SHM files, except for `client_op_id`, which the database stores by design. `TestAB21_ControllerTransport_HTTPPanicLogRedactsSecret` covers the HTTP panic log of the controller, and `TestAB21_LocalSocket_ServerRedactsHandlerFailures` the local socket. No Prometheus endpoint exists. `TestAB21_DiagnosticHarness` is a P0 scanner harness, not production flow coverage. R39 U246 recorded reproduced diagnostic leaks and follow-up boundaries; new canaries are not evidence that every formatter, panic path or transport dependency has been exercised. Production panic handling, full lab artifacts and new metrics exposition need explicit canary checks and observed results. Authorized one-time credential output is functional output and must not be confused with incidental telemetry.
+
+Identity reset (ADR-162): [ab_identity_reset_test.go](../../test/abuse/ab_identity_reset_test.go) `TestAB21_IdentityResetRemovesIdentityAndRedactsOutput` shows that the output contains no path and no state content. It needs root.
 
 ## AB-26 — keepalive
 

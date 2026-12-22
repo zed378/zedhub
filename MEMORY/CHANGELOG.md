@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-22: Round 69, identity reset
+
+- ADR-162: `zedhubd --reset-identity` lets a stopped agent drop its identity and keys and enroll again as a new node (PG-48). The daemon refuses to start until an interrupted reset is repeated.
+- The overlay lab covers a removed node whose daemon was killed, the reset and the new enrollment.
+
+Evidence: [round 69 record](records/2026-12-22-P1-05-round69-identity-reset.md).
+
 ## 2026-12-22: Backup and restore decisions
 
 - ADR-159: backup and restore are built in P5-03 and are not a Phase 1 exit condition. The restore drill is due before release 1.0.

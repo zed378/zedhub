@@ -249,7 +249,7 @@ Open questions that remain (settled items from ADR-159 to ADR-161 are removed):
 
 | Gap family | Open question | Needed before |
 |---|---|---|
-| PG-48 | **Decided by ADR-162 (2026-12-22):** `zedhubd --reset-identity [--config path]` drops the local identity, protected record, keys, and matching temporaries on a stopped agent. Implementation is in progress; overlay lab run is pending. | P5-03 restore procedure and drill |
+| PG-48 | **Decided by ADR-162 (2026-12-22):** `zedhubd --reset-identity [--config path]` drops the local identity, protected record, keys, and matching temporaries on a stopped agent. Implemented; the overlay lab scenario passed on `df3d315`. | P5-03 restore procedure and drill |
 | PG-22 / PG-12 | What shared lock excludes `serve`, `admin restore` and other direct database writers (including concurrent start races and crash while held)? | P5-03 implementation |
 | PG-22 / PG-12 | What are the exact staged-file, fsync, WAL/SHM replacement, cleanup, crash and retry rules when replacing the database after the restore transaction commits? | P5-03 implementation |
 | PG-22 / PG-01 | What are `admin backup` and `admin restore` flags, recipient configuration format, default backup directory path, overwrite/confirmation rules, numeric exit codes, JSON output schema, error vocabulary and operation time budgets? | P5-03 implementation |

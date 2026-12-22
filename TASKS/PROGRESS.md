@@ -16,6 +16,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22 after round 68: Under ADR-156 the coordinator ran the real tunnel test on `be62601`, and both five-minute modes passed. A client that stopped reading could keep controller goroutines after its stream slot was free; this is fixed. The owner then settled PG-46 (`dial-failed` state, ADR-157) and PG-47 (2 s write limit, ADR-158). Backup and restore are P5-03 work and no Phase 1 exit condition (ADR-159 to ADR-161). Open for the owner: Phase 1 exit acceptance (P1-14) ([round 68 record](../MEMORY/records/2026-12-22-P1-14-round68-tunnel-run-and-stalled-streams.md)). Phase 1 exit is not established.
 
+> State on 2026-12-22 after round 69: Owner decisions run to ADR-162. `zedhubd --reset-identity` settles PG-48: a removed, expired or unknown node can enroll again with new keys. All gates and the overlay lab passed on `df3d315` ([round 69 record](../MEMORY/records/2026-12-22-P1-05-round69-identity-reset.md)). Open for the owner: Phase 1 exit acceptance (P1-14). Phase 1 exit is not established.
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |

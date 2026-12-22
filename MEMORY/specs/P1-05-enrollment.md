@@ -446,8 +446,8 @@ Per the Round 16, 18, 20, 24, 25, 27, 29, and 30–33 records (`MEMORY/records/`
 
 **ADR-162 test status:**
 - `internal/agent/identityreset`: `TestAB01_ResetRemovesIdentityAndNextStartCreatesNewKeys`, `TestAB10_ResetInterruptedAtEachStepStaysPendingAndResumes`, and `TestAB20_ResetRefusesUnsafeEntriesWithoutChange` passed as root on a Linux VM.
-- `internal/agent/bootstrap`, `cmd/zedhubd`, and `test/abuse`: exit codes (`0`/`1`/`2`), `agent.lock` and `identity-reset.pending` startup refusal, and fixed-text redaction (`AB-21`) coverage are pending (not yet run).
-- Overlay lab: end-to-end reset and re-enrollment scenario is pending (lab run not yet executed).
+- `internal/agent/bootstrap`, `cmd/zedhubd`, and `test/abuse`: exit codes (`0`/`1`/`2`), `agent.lock` and `identity-reset.pending` startup refusal, and fixed-text redaction (`AB-21`) passed, on Linux as root for the root-only cases.
+- Overlay lab: `overlay_identity_reset` passed on `df3d315` ([round 69 record](../records/2026-12-22-P1-05-round69-identity-reset.md)).
 
 ## 22 — Delivery, operations, documentation and open decisions
 

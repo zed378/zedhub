@@ -218,54 +218,64 @@ func (s *Store) ListRelays(ctx context.Context, req store.ListRelaysRequest) (*s
 func (s *Store) ListEnabledRelays(ctx context.Context) (*store.RelayMapView, error) {
 	var out *store.RelayMapView
 	err := s.withReadTx(ctx, "list enabled relays", func(tx *sql.Tx) error {
-		var rev int64
-		if err := tx.QueryRowContext(
-			ctx,
-			`SELECT revision FROM relay_map_state WHERE singleton_key = 1`,
-		).Scan(&rev); err != nil {
-			return err
-		}
-		if rev < 0 {
-			return store.ErrStorage
-		}
-
-		rows, err := tx.QueryContext(
-			ctx,
-			`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
-			        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
-			 FROM relays
-			 WHERE enabled = 1 AND removed_at IS NULL
-			 ORDER BY relay_id ASC
-			 LIMIT ?`,
-			store.MaxEnabledRelays+1,
-		)
+		view, err := listEnabledRelaysTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = rows.Close() }()
-
-		var items []store.Relay
-		for rows.Next() {
-			r, err := scanRelay(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, *r)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(items) > store.MaxEnabledRelays {
-			return store.ErrStorage
-		}
-
-		out = &store.RelayMapView{
-			Revision: uint64(rev),
-			Relays:   items,
-		}
+		out = view
 		return nil
 	})
 	return out, err
+}
+
+// listEnabledRelaysTx reads the enabled relay list and revision inside the caller's
+// transaction so netmap snapshots observe policy and relay state atomically (ADR-051, ADR-167).
+func listEnabledRelaysTx(ctx context.Context, tx *sql.Tx) (*store.RelayMapView, error) {
+	var rev int64
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT revision FROM relay_map_state WHERE singleton_key = 1`,
+	).Scan(&rev); err != nil {
+		return nil, err
+	}
+	if rev < 0 {
+		return nil, store.ErrStorage
+	}
+
+	rows, err := tx.QueryContext(
+		ctx,
+		`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
+		        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
+		 FROM relays
+		 WHERE enabled = 1 AND removed_at IS NULL
+		 ORDER BY relay_id ASC
+		 LIMIT ?`,
+		store.MaxEnabledRelays+1,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var items []store.Relay
+	for rows.Next() {
+		r, err := scanRelay(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, *r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) > store.MaxEnabledRelays {
+		return nil, store.ErrStorage
+	}
+
+	return &store.RelayMapView{
+		Revision: uint64(rev),
+		Relays:   items,
+	}, nil
 }
 
 func (s *Store) UpdateRelay(ctx context.Context, params store.UpdateRelayParams) (*store.Relay, error) {

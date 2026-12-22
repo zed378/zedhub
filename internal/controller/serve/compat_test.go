@@ -255,7 +255,7 @@ func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
 	// ADR-083: incompatible version offers must fail closed before challenge issuance.
 	for _, offer := range []*controlv1.VersionHelloRequest{
 		{MinimumMajor: 2, MaximumMajor: 2, MinimumMinor: 0, MaximumMinor: 0},
-		{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 1, MaximumMinor: 2},
+		{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 2, MaximumMinor: 3},
 		{MinimumMajor: 0, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
 		{MinimumMajor: 2, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
 	} {
@@ -275,7 +275,7 @@ func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
 		}
 	}
 
-	// Compatible range [1.0, 2.0] selects 1.0 and accepts both pre-ADR-139 (false)
+	// An agent that knows 1.0 only selects 1.0 (ADR-167) and accepts both pre-ADR-139 (false)
 	// and ADR-139 (true) SubscribeNetmapRequest.accepts_keepalive values.
 	enrollAndSubscribe := func(c controlv1.ControlServiceClient, pub ed25519.PublicKey, priv ed25519.PrivateKey, opID []byte, acceptsKeepalive bool) (string, *controlv1.NetmapEnvelope) {
 		t.Helper()
@@ -287,7 +287,7 @@ func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
 			Payload: &controlv1.AgentMessage_Hello{
 				Hello: &controlv1.VersionHelloRequest{
 					MinimumMajor: 1, MaximumMajor: 2,
-					MinimumMinor: 0, MaximumMinor: 3,
+					MinimumMinor: 0, MaximumMinor: 0,
 				},
 			},
 		}); err != nil {

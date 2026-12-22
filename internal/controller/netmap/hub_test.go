@@ -579,7 +579,7 @@ func TestStreamNetmap_RejectsUnnegotiatedOrUnsupportedSessionVersion(t *testing.
 		ver  controlproto.ProtocolVersion
 	}{
 		{"zero_unnegotiated", controlproto.ProtocolVersion{}},
-		{"unsupported_minor", controlproto.ProtocolVersion{Major: 1, Minor: 1}},
+		{"unsupported_minor", controlproto.ProtocolVersion{Major: 1, Minor: 2}},
 		{"unsupported_major", controlproto.ProtocolVersion{Major: 2, Minor: 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

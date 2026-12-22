@@ -123,7 +123,7 @@ func (h *Handler) IssueChallenge(ctx context.Context, in transport.IssueChalleng
 	if err := controlproto.ValidateIssueMachineChallengeRequest(in.Request); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid challenge request")
 	}
-	if in.SelectedVersion.Major != controlproto.SupportedProtocolMajor || in.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+	if !isSupportedProtocolVersion(in.SelectedVersion) {
 		return nil, status.Error(codes.FailedPrecondition, "unsupported protocol version")
 	}
 
@@ -164,11 +164,11 @@ func (h *Handler) IssueChallenge(ctx context.Context, in transport.IssueChalleng
 // verifies its direct Ed25519 signature over the ADR-054 transcript through the
 // ADR-060 admission gate, and verifies active membership and key expiry.
 func (h *Handler) VerifyAndConsumeProof(ctx context.Context, in transport.VerifyProofInput, admit transport.ProofAdmissionGate) (*transport.AuthenticatedSession, error) {
-	if err := controlproto.ValidateProveMachineChallengeRequest(in.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE); err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid challenge proof")
-	}
-	if in.SelectedVersion.Major != controlproto.SupportedProtocolMajor || in.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+	if !isSupportedProtocolVersion(in.SelectedVersion) {
 		return nil, status.Error(codes.FailedPrecondition, "unsupported protocol version")
+	}
+	if err := controlproto.ValidateProveMachineChallengeRequestForVersion(in.Proof, controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_AUTHENTICATE, in.SelectedVersion.Minor); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid challenge proof")
 	}
 
 	claimed, err := h.claimAndVerifyProof(in.StreamID, in.SelectedVersion, in.Proof, admit)
@@ -226,11 +226,11 @@ func (h *Handler) VerifyAndConsumeProof(ctx context.Context, in transport.Verify
 // Ed25519 proof over the empty-node-ID transcript, and executes the ADR-032
 // atomic pre-auth redemption or identical retry transaction.
 func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnrollInput, admit transport.ProofAdmissionGate) (*transport.EnrollAuthResult, error) {
-	if err := controlproto.ValidateEnrollRequest(in.Enroll); err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid enrollment request")
-	}
-	if in.SelectedVersion.Major != controlproto.SupportedProtocolMajor || in.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+	if !isSupportedProtocolVersion(in.SelectedVersion) {
 		return nil, status.Error(codes.FailedPrecondition, "unsupported protocol version")
+	}
+	if err := controlproto.ValidateEnrollRequestForVersion(in.Enroll, in.SelectedVersion.Minor); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid enrollment request")
 	}
 
 	claimed, err := h.claimAndVerifyProof(in.StreamID, in.SelectedVersion, in.Enroll.GetProof(), admit)
@@ -386,8 +386,8 @@ func (h *Handler) claimAndVerifyProof(
 		return nil, status.Error(codes.Unauthenticated, "challenge context mismatch")
 	}
 
-	// Step 4 (ADR-054): reconstruct canonical transcript and verify raw signature with Ed25519 only.
-	transcript, err := controlproto.BuildChallengeTranscript(controlproto.ChallengeTranscriptParams{
+	// Step 4 (ADR-054, ADR-167): reconstruct canonical transcript for the negotiated minor and verify with Ed25519 only.
+	transcript, err := controlproto.BuildChallengeTranscriptForVersion(controlproto.ChallengeTranscriptParams{
 		Nonce:         claimed.Nonce,
 		AttemptID:     claimed.AttemptID,
 		MachinePubKey: claimed.MachinePubKey,
@@ -398,7 +398,7 @@ func (h *Handler) claimAndVerifyProof(
 		Operation:     claimed.Operation,
 		SelectedMajor: claimed.SelectedVersion.Major,
 		SelectedMinor: claimed.SelectedVersion.Minor,
-	})
+	}, claimed.SelectedVersion.Minor)
 	if err != nil {
 		h.rejContext.Add(1)
 		return nil, status.Error(codes.Unauthenticated, "invalid challenge transcript")

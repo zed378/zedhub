@@ -227,6 +227,7 @@ type NetmapSnapshotInput struct {
 	Network            Network
 	Recipient          NodeRecord
 	Peers              []PeerSnapshot
+	RelayMap           *RelayMapView
 	PolicyRevision     uint64
 	HighWaterCommitPos int64
 }

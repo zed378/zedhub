@@ -86,6 +86,7 @@ type subscriberState struct {
 	protocolMajor uint32
 	protocolMinor uint32
 	sender        *transport.SubscriberSender
+	sendFn        func(*controlv1.NetmapEnvelope) error
 	cancel        context.CancelFunc
 
 	mu                 sync.Mutex
@@ -275,12 +276,13 @@ func (h *Hub) StreamNetmap(
 	if session == nil || sender == nil {
 		return status.Error(codes.FailedPrecondition, "netmap session missing")
 	}
-	// ADR-048 / ADR-083: netmap streaming must match the stream's negotiated hello version.
+	// ADR-048 / ADR-083 / ADR-167: netmap streaming must match the stream's negotiated hello version (1.0 or 1.1).
 	if session.SelectedVersion.Major != controlproto.SupportedProtocolMajor ||
-		session.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+		session.SelectedVersion.Minor < controlproto.MinSupportedProtocolMinor ||
+		session.SelectedVersion.Minor > controlproto.MaxSupportedProtocolMinor {
 		return status.Error(codes.FailedPrecondition, "unsupported session protocol version")
 	}
-	if err := controlproto.ValidateSubscribeNetmapRequest(req); err != nil {
+	if err := controlproto.ValidateSubscribeNetmapRequestForVersion(req, session.SelectedVersion.Minor); err != nil {
 		return status.Error(codes.InvalidArgument, "invalid netmap subscription")
 	}
 	if req.GetProtocolMajor() != session.SelectedVersion.Major ||
@@ -367,7 +369,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 		return status.Error(codes.PermissionDenied, "node key expired")
 	}
 
-	snapMsg, err := compileSnapshotView(snapInput, nowUnix)
+	snapMsg, err := compileSnapshotViewForVersion(snapInput, nowUnix, sub.protocolMinor)
 	if err != nil {
 		return err
 	}
@@ -392,7 +394,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 			Snapshot: snapMsg,
 		},
 	}
-	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(env, sub.protocolMinor); err != nil {
 		return status.Error(codes.FailedPrecondition, "compiled snapshot failed P1 bounds")
 	}
 	if err := sub.sender.Send(env); err != nil {
@@ -495,13 +497,19 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 		return status.Error(codes.PermissionDenied, "node membership inactive or key expired")
 	}
 
-	nextSnap, err := compileSnapshotView(snapInput, nowUnix)
+	nextSnap, err := compileSnapshotViewForVersion(snapInput, nowUnix, sub.protocolMinor)
 	if err != nil {
 		return err
 	}
 	rev := snapInput.PolicyRevision
 	if rev < sub.policyRevision {
 		return status.Error(codes.Internal, "policy revision regression")
+	}
+	if prevRM := sub.lastView.GetRelayMap(); prevRM != nil {
+		nextRM := nextSnap.GetRelayMap()
+		if nextRM == nil || nextRM.GetRevision() < prevRM.GetRevision() {
+			return status.Error(codes.Internal, "relay map revision regression")
+		}
 	}
 	// ADR-051/067: a read-ahead snapshot must not skip queued revocations
 	// of this stream, even if membership has since become active again.
@@ -523,8 +531,8 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 
 	nextSeq := sub.seq + 1
 	if rev == sub.policyRevision {
-		prevAuth, errPrev := netmapdigest.AuthorizationDigest(sub.lastView)
-		nextAuth, errNext := netmapdigest.AuthorizationDigest(nextSnap)
+		prevAuth, errPrev := netmapdigest.AuthorizationDigestForVersion(sub.lastView, sub.protocolMinor)
+		nextAuth, errNext := netmapdigest.AuthorizationDigestForVersion(nextSnap, sub.protocolMinor)
 		if errPrev != nil || errNext != nil || prevAuth != nextAuth {
 			// ADR-051: never emit a delta that alters effective authorization under the same revision.
 			return status.Error(codes.Aborted, "policy changed without revision increment")
@@ -545,10 +553,10 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 			Delta: delta,
 		},
 	}
-	if err := controlproto.ValidateStrictP1NetmapEnvelope(env); err != nil {
+	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(env, sub.protocolMinor); err != nil {
 		return status.Error(codes.FailedPrecondition, "compiled delta failed P1 bounds")
 	}
-	if err := sub.sender.Send(env); err != nil {
+	if err := sub.sendEnvelope(env); err != nil {
 		return err
 	}
 
@@ -605,6 +613,10 @@ func (h *Hub) rotateEpoch(oldEpoch uint64) {
 }
 
 func compileSnapshotView(in *store.NetmapSnapshotInput, nowUnix int64) (*controlv1.NetmapSnapshot, error) {
+	return compileSnapshotViewForVersion(in, nowUnix, controlproto.SupportedProtocolMinor)
+}
+
+func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64, minor uint32) (*controlv1.NetmapSnapshot, error) {
 	if in == nil {
 		return nil, status.Error(codes.Internal, "missing snapshot input")
 	}
@@ -676,11 +688,67 @@ func compileSnapshotView(in *store.NetmapSnapshotInput, nowUnix int64) (*control
 		return strings.Compare(a.GetGrantId(), b.GetGrantId())
 	})
 
+	var relayMap *controlv1.RelayMap
+	// ADR-167: protocol 1.0 never carries relay_map so Phase 1 agents and digests stay unchanged.
+	if minor >= 1 {
+		var err error
+		relayMap, err = compileRelayMap(in.RelayMap)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &controlv1.NetmapSnapshot{
 		Self:          self,
 		Peers:         peers,
 		InboundGrants: grants,
+		RelayMap:      relayMap,
 	}, nil
+}
+
+// compileRelayMap builds a validated protocol 1.1 RelayMap containing only public
+// connection metadata (no identity key or internal fields). Revision 0 means no
+// relay was ever configured, so nil is returned (P2-04 section 9.3, ADR-167).
+func compileRelayMap(view *store.RelayMapView) (*controlv1.RelayMap, error) {
+	if view == nil || view.Revision == 0 {
+		return nil, nil
+	}
+	if len(view.Relays) > controlproto.MaxEnabledRelays {
+		return nil, status.Error(codes.FailedPrecondition, "relay count exceeds maximum")
+	}
+	entries := make([]*controlv1.RelayEntry, 0, len(view.Relays))
+	for _, r := range view.Relays {
+		if !r.Enabled || r.RemovedAt != nil {
+			continue
+		}
+		var addrs []string
+		if r.IPv4Addr != nil {
+			addrs = append(addrs, netip.AddrFrom4(*r.IPv4Addr).String())
+		}
+		if r.IPv6Addr != nil {
+			addrs = append(addrs, netip.AddrFrom16(*r.IPv6Addr).String())
+		}
+		entries = append(entries, &controlv1.RelayEntry{
+			RelayId:       r.RelayID.String(),
+			Hostname:      r.Hostname,
+			TlsServerName: r.TLSServerName,
+			TcpPort:       uint32(r.TCPPort),
+			UdpRelayPort:  uint32(r.UDPRelayPort),
+			UdpStunPort:   uint32(r.UDPSTUNPort),
+			Addresses:     addrs,
+		})
+	}
+	slices.SortFunc(entries, func(a, b *controlv1.RelayEntry) int {
+		return strings.Compare(a.GetRelayId(), b.GetRelayId())
+	})
+	rm := &controlv1.RelayMap{
+		Revision: view.Revision,
+		Relays:   entries,
+	}
+	if err := controlproto.ValidateRelayMap(rm); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, "compiled relay map failed bounds")
+	}
+	return rm, nil
 }
 
 func computeSnapshotLease(issuedUnix, nodeKeyExpiresUnix int64) (int64, int64, error) {
@@ -751,6 +819,11 @@ func compileDelta(prev, next *controlv1.NetmapSnapshot) *controlv1.NetmapDelta {
 		changed = true
 	}
 
+	if !proto.Equal(prev.GetRelayMap(), next.GetRelayMap()) && next.GetRelayMap() != nil {
+		delta.RelayMapUpdate = proto.Clone(next.GetRelayMap()).(*controlv1.RelayMap)
+		changed = true
+	}
+
 	if !changed {
 		return nil
 	}
@@ -782,4 +855,11 @@ func mapStoreNetmapError(err error) error {
 	default:
 		return status.Error(codes.Internal, "netmap compilation failed")
 	}
+}
+
+func (sub *subscriberState) sendEnvelope(env *controlv1.NetmapEnvelope) error {
+	if sub.sendFn != nil {
+		return sub.sendFn(env)
+	}
+	return sub.sender.Send(env)
 }

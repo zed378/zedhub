@@ -349,10 +349,16 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			return err
 		}
 
+		relayMap, err := listEnabledRelaysTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+
 		out = &store.NetmapSnapshotInput{
 			Network:            *net,
 			Recipient:          *recipient,
 			Peers:              peers,
+			RelayMap:           relayMap,
 			PolicyRevision:     net.PolicyRevision,
 			HighWaterCommitPos: highWater,
 		}

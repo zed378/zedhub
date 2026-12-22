@@ -51,7 +51,7 @@ func TestAB10_CompatibleHelloSelectsSameVersionThroughFirstSnapshot(t *testing.T
 	client, err := agentctl.NewClient(agentctl.ClientConfig{
 		ControllerURL: "https://" + ln.Addr().String(),
 		RootCAs:       pki.caPool,
-		OfferHello:    &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MaximumMinor: 2},
+		OfferHello:    &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 2},
 		Authenticator: newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID),
 		NetmapHandler: handler,
 	})

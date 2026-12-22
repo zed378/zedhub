@@ -372,8 +372,14 @@ func (l *Ledger) deleteEntryLocked(id [controlproto.AttemptIDSize]byte, e *attem
 	}
 }
 
+func isSupportedProtocolVersion(v controlproto.ProtocolVersion) bool {
+	return v.Major == controlproto.SupportedProtocolMajor &&
+		v.Minor >= controlproto.MinSupportedProtocolMinor &&
+		v.Minor <= controlproto.MaxSupportedProtocolMinor
+}
+
 func validateIssueInput(in IssueInput) error {
-	if in.SelectedVersion.Major != controlproto.SupportedProtocolMajor || in.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+	if !isSupportedProtocolVersion(in.SelectedVersion) {
 		return controlproto.ErrUnsupportedVersion
 	}
 	if err := controlproto.ValidateCanonicalUUID(in.NetworkID); err != nil {

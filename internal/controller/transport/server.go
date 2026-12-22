@@ -38,10 +38,14 @@ type ServerConfig struct {
 	Registry         *StreamRegistry
 	ChallengeHandler ChallengeHandler
 	NetmapStreamer   NetmapStreamer
+	// RelayTokenIssuer handles protocol 1.1 token requests when set (ADR-164, ADR-167).
+	RelayTokenIssuer RelayTokenIssuer
 	RESTHandler      http.Handler
 	HealthCheck      func(context.Context) error
 	// ErrorLogWriter receives fixed-category HTTP diagnostics; nil disables output (AB-21).
 	ErrorLogWriter io.Writer
+	// Now optionally overrides the clock used for per-stream rate windows.
+	Now func() time.Time
 
 	HandshakeDeadline time.Duration // Defaults to 15s (ADR-046)
 	WriteDeadline     time.Duration // Defaults to 5s (ADR-046)
@@ -121,8 +125,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		registry:          cfg.Registry,
 		challengeHandler:  cfg.ChallengeHandler,
 		netmapStreamer:    cfg.NetmapStreamer,
+		relayTokenIssuer:  cfg.RelayTokenIssuer,
 		handshakeDeadline: cfg.HandshakeDeadline,
 		writeDeadline:     cfg.WriteDeadline,
+		now:               cfg.Now,
 	}
 	controlv1.RegisterControlServiceServer(grpcSrv, svc)
 

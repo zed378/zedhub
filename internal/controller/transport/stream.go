@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc"
@@ -21,6 +22,16 @@ import (
 const (
 	// ADR-144 initial value; change only by a later ADR after measurement.
 	streamJoinTimeout = 5 * time.Second
+
+	// RelayTokenRequestsPerWindow limits RelayTokenRequest messages per stream
+	// within RelayTokenRequestWindow (initial value, P2-04 section 9.4, ADR-164).
+	RelayTokenRequestsPerWindow = 10
+	// RelayTokenRequestWindow is the sliding window for RelayTokenRequestsPerWindow
+	// (initial value, P2-04 section 9.4, ADR-164).
+	RelayTokenRequestWindow = 60 * time.Second
+	// RelayTokenIssuerDeadline bounds a single IssueRelayTokens call
+	// (initial value, P2-04, ADR-164).
+	RelayTokenIssuerDeadline = 5 * time.Second
 )
 
 // ErrQueueOverflow indicates a slow subscriber exceeded ADR-046 queue bounds (AB-05).
@@ -80,6 +91,12 @@ type ChallengeHandler interface {
 // NetmapStreamer is the P1-08 seam. Connect fails closed if nil.
 type NetmapStreamer interface {
 	StreamNetmap(ctx context.Context, session *AuthenticatedSession, req *controlv1.SubscribeNetmapRequest, sender *SubscriberSender) error
+}
+
+// RelayTokenIssuer issues protocol 1.1 per-pair relay admission tokens (ADR-164, P2-04).
+// Implementations must never log tokens, relay IDs, or peer IDs (AB-21).
+type RelayTokenIssuer interface {
+	IssueRelayTokens(ctx context.Context, networkID, sourceNodeID store.ID, leaseExpiresUnix int64, req *controlv1.RelayTokenRequest) (*controlv1.RelayTokenResponse, error)
 }
 
 // StreamRegistry bounds total active Connect streams (250) and per-node active
@@ -211,18 +228,21 @@ type queuedEnvelope struct {
 }
 
 type subscriberQueue struct {
-	mu          sync.Mutex
-	cond        *sync.Cond
-	maxEntries  int
-	maxBytes    int
-	entries     []queuedEnvelope
-	queuedBytes int
-	closed      bool
-	changed     chan struct{}
+	mu                sync.Mutex
+	cond              *sync.Cond
+	selectedMinor     uint32
+	lastSnapshotLease atomic.Int64
+	maxEntries        int
+	maxBytes          int
+	entries           []queuedEnvelope
+	queuedBytes       int
+	closed            bool
+	changed           chan struct{} // consumed by the keepalive timer only
+	ready             chan struct{} // consumed by the protocol 1.1 writer only
 }
 
 func (q *subscriberQueue) enqueueMessage(msg *controlv1.ControllerMessage, overflowCloses bool) (bool, error) {
-	if err := controlproto.ValidateControllerMessage(msg); err != nil {
+	if err := controlproto.ValidateControllerMessageForVersion(msg, q.selectedMinor); err != nil {
 		return false, err
 	}
 	wireSize := proto.Size(msg)
@@ -248,11 +268,21 @@ func (q *subscriberQueue) enqueueMessage(msg *controlv1.ControllerMessage, overf
 		q.cond.Broadcast()
 		return false, ErrQueueOverflow
 	}
+	if env := msg.GetNetmap(); env != nil && env.GetSnapshot() != nil && env.GetLeaseExpiresUnixS() > 0 {
+		// Record the snapshot lease before waking the writer so a fast client that
+		// receives the snapshot and immediately requests tokens sees the lease (ADR-164).
+		q.lastSnapshotLease.Store(env.GetLeaseExpiresUnixS())
+	}
 	q.entries = append(q.entries, queuedEnvelope{msg: msg, wireSize: wireSize})
 	q.queuedBytes += wireSize
 	q.cond.Signal()
 	q.notifyChangedLocked()
+	q.notifyReadyLocked()
 	return true, nil
+}
+
+func (q *subscriberQueue) LastSnapshotLease() int64 {
+	return q.lastSnapshotLease.Load()
 }
 
 func newSubscriberQueue(maxEntries, maxBytes int) *subscriberQueue {
@@ -260,13 +290,14 @@ func newSubscriberQueue(maxEntries, maxBytes int) *subscriberQueue {
 		maxEntries: maxEntries,
 		maxBytes:   maxBytes,
 		changed:    make(chan struct{}, 1),
+		ready:      make(chan struct{}, 1),
 	}
 	q.cond = sync.NewCond(&q.mu)
 	return q
 }
 
 func (q *subscriberQueue) Enqueue(env *controlv1.NetmapEnvelope) error {
-	if err := controlproto.ValidateNetmapEnvelope(env); err != nil {
+	if err := controlproto.ValidateNetmapEnvelopeForVersion(env, q.selectedMinor); err != nil {
 		return err
 	}
 	msg := &controlv1.ControllerMessage{
@@ -282,6 +313,23 @@ func (q *subscriberQueue) Enqueue(env *controlv1.NetmapEnvelope) error {
 
 	_, err := q.enqueueMessage(msg, true)
 	return err
+}
+
+func (q *subscriberQueue) tryDequeue() (*controlv1.ControllerMessage, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.entries) == 0 {
+		return nil, false
+	}
+	item := q.entries[0]
+	q.entries[0] = queuedEnvelope{}
+	q.entries = q.entries[1:]
+	if len(q.entries) == 0 {
+		q.entries = nil
+	}
+	q.queuedBytes -= item.wireSize
+	q.notifyChangedLocked()
+	return item.msg, true
 }
 
 func (q *subscriberQueue) EnqueueKeepalive() (bool, error) {
@@ -325,12 +373,23 @@ func (q *subscriberQueue) Close() {
 	q.closed = true
 	q.cond.Broadcast()
 	q.notifyChangedLocked()
+	q.notifyReadyLocked()
 	q.mu.Unlock()
 }
 
 func (q *subscriberQueue) notifyChangedLocked() {
 	select {
 	case q.changed <- struct{}{}:
+	default:
+	}
+}
+
+// notifyReadyLocked wakes the writer. It is separate from changed because one
+// buffered signal shared by two consumers could be taken by the keepalive timer
+// and leave a queued netmap unsent.
+func (q *subscriberQueue) notifyReadyLocked() {
+	select {
+	case q.ready <- struct{}{}:
 	default:
 	}
 }
@@ -370,12 +429,73 @@ type controlService struct {
 	registry          *StreamRegistry
 	challengeHandler  ChallengeHandler
 	netmapStreamer    NetmapStreamer
+	relayTokenIssuer  RelayTokenIssuer
 	handshakeDeadline time.Duration
 	writeDeadline     time.Duration
 	keepaliveInterval time.Duration
 	now               func() time.Time
 	joinTimeout       time.Duration
 	nextStreamID      atomic.Uint64
+}
+
+type relayTokenGate struct {
+	mu            sync.Mutex
+	now           func() time.Time
+	inFlight      bool
+	lastRequestID uint64
+	reqTimes      []time.Time
+}
+
+func newRelayTokenGate(now func() time.Time) *relayTokenGate {
+	if now == nil {
+		now = time.Now
+	}
+	return &relayTokenGate{now: now}
+}
+
+func (g *relayTokenGate) admit(requestID uint64) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.inFlight {
+		return status.Error(codes.ResourceExhausted, "control stream failed")
+	}
+	if requestID == 0 || requestID <= g.lastRequestID {
+		return status.Error(codes.InvalidArgument, "control stream failed")
+	}
+	now := g.now()
+	cutoff := now.Add(-RelayTokenRequestWindow)
+	keep := g.reqTimes[:0]
+	for _, t := range g.reqTimes {
+		if t.After(cutoff) {
+			keep = append(keep, t)
+		}
+	}
+	g.reqTimes = keep
+	if len(g.reqTimes) >= RelayTokenRequestsPerWindow {
+		return status.Error(codes.ResourceExhausted, "control stream failed")
+	}
+	g.reqTimes = append(g.reqTimes, now)
+	g.lastRequestID = requestID
+	g.inFlight = true
+	return nil
+}
+
+func (g *relayTokenGate) release() {
+	g.mu.Lock()
+	g.inFlight = false
+	g.mu.Unlock()
+}
+
+func emptyRelayTokenResponse(req *controlv1.RelayTokenRequest) *controlv1.RelayTokenResponse {
+	results := make([]*controlv1.RelayTokenResult, len(req.GetDestNodeIds()))
+	for i, id := range req.GetDestNodeIds() {
+		results[i] = &controlv1.RelayTokenResult{DestNodeId: id}
+	}
+	return &controlv1.RelayTokenResponse{
+		RequestId: req.GetRequestId(),
+		RelayId:   req.GetRelayId(),
+		Results:   results,
+	}
 }
 
 type streamWorkerTracker struct {
@@ -433,6 +553,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	srcAddr, hasSource := sourceFromContext(streamCtx)
 	recvCh, recvDone := startStreamReaderWithDone(stream)
 	sendWorkers := newStreamWorkerTracker()
+	issuerWorkers := newStreamWorkerTracker()
 	defer func() {
 		cancelStream()
 		limitResponse(stream.Context(), min(s.writeDeadline, finalWriteTimeout))
@@ -440,10 +561,12 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		// Send and Recv are released then. Joining inside the handler would
 		// always wait out the bound; the bounded joiner runs after return.
 		sendDone := sendWorkers.doneChan()
-		go s.joinStreamWorkers(recvDone, sendDone)
+		issuerDone := issuerWorkers.doneChan()
+		go s.joinStreamWorkersAll(recvDone, sendDone, issuerDone)
 	}()
+	var selectedVer controlproto.ProtocolVersion
 	sendWithDeadline := func(ctx context.Context, msg *controlv1.ControllerMessage) error {
-		return s.sendWithDeadlineTracked(ctx, stream, msg, sendWorkers)
+		return s.sendWithDeadlineTrackedVersion(ctx, stream, msg, sendWorkers, selectedVer.Minor)
 	}
 
 	// Non-resetting authentication handshake deadline measured from stream start (ADR-046, ADR-067).
@@ -491,12 +614,12 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		}
 	}
 
-	// Step 1: Admit and validate VersionHelloRequest BEFORE parsing or challenge (ADR-060, ADR-083).
+	// Step 1: Admit and validate VersionHelloRequest BEFORE parsing or challenge (ADR-060, ADR-083, ADR-167).
 	helloMsg, err := s.recvAdmittedHello(streamCtx, recvPreProof, srcAddr, hasSource)
 	if err != nil {
 		return err
 	}
-	selectedVer, err := controlproto.NegotiateVersion(helloMsg.GetHello())
+	selectedVer, err = controlproto.NegotiateVersionForVersion(helloMsg.GetHello(), controlproto.MaxSupportedProtocolMinor)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "unsupported protocol version")
 	}
@@ -512,7 +635,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	}
 
 	// Step 2: Admit and validate IssueMachineChallengeRequest (ADR-060, ADR-067).
-	chalReq, err := s.recvAdmittedChallengeRequest(streamCtx, recvPreProof, srcAddr, hasSource)
+	chalReq, err := s.recvAdmittedChallengeRequest(streamCtx, recvPreProof, srcAddr, hasSource, selectedVer.Minor)
 	if err != nil {
 		return err
 	}
@@ -534,7 +657,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	if err != nil {
 		return authFailure(err)
 	}
-	if err := controlproto.ValidateMachineChallenge(challenge); err != nil {
+	if err := controlproto.ValidateMachineChallengeForVersion(challenge, selectedVer.Minor); err != nil {
 		return status.Error(codes.Internal, "invalid challenge generated")
 	}
 	if err := sendWithDeadline(authCtx, &controlv1.ControllerMessage{
@@ -543,12 +666,12 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		return authFailure(err)
 	}
 
-	// Step 3: Receive Proof or Enroll matching the stream-bound operation (ADR-067).
+	// Step 3: Receive Proof or Enroll matching the stream-bound operation (ADR-067, ADR-167).
 	authMsg, err := recvPreProof()
 	if err != nil {
 		return err
 	}
-	if err := controlproto.ValidateAgentMessage(authMsg); err != nil {
+	if err := controlproto.ValidateAgentMessageForVersion(authMsg, selectedVer.Minor); err != nil {
 		return status.Error(codes.InvalidArgument, "malformed proof submission")
 	}
 
@@ -587,7 +710,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		if res.err != nil {
 			return handshakeReceiveError(res.err)
 		}
-		if err := controlproto.ValidateAgentMessage(res.msg); err != nil {
+		if err := controlproto.ValidateAgentMessageForVersion(res.msg, selectedVer.Minor); err != nil {
 			return status.Error(codes.InvalidArgument, "malformed netmap subscription")
 		}
 		req := res.msg.GetNetmapRequest()
@@ -597,15 +720,39 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		netmapReq = req
 	}
 
+	var sessionNetID, sessionNodeID store.ID
+	if selectedVer.Minor >= 1 {
+		sessionNetID, err = store.ParseID(session.NetworkID)
+		if err != nil {
+			return status.Error(codes.PermissionDenied, "control stream failed")
+		}
+		sessionNodeID, err = store.ParseID(session.NodeID)
+		if err != nil {
+			return status.Error(codes.PermissionDenied, "control stream failed")
+		}
+	}
+
 	queue := newSubscriberQueue(controlproto.MaxSubscriberQueueEntries, controlproto.MaxSubscriberQueueBytes)
+	queue.selectedMinor = selectedVer.Minor
 	defer queue.Close()
 
 	var wg sync.WaitGroup
-	idle := newSendIdleTracker(time.Now)
+	nowFn := time.Now
 	if s.now != nil {
-		idle = newSendIdleTracker(s.now)
+		nowFn = s.now
 	}
-	// Watch incoming stream messages so a post-auth second hello or client EOF ends the stream.
+	idle := newSendIdleTracker(nowFn)
+
+	var tokenGate *relayTokenGate
+	var tokenRespCh chan *controlv1.ControllerMessage
+	readerErrCh := make(chan error, 1)
+	if selectedVer.Minor >= 1 {
+		tokenGate = newRelayTokenGate(nowFn)
+		tokenRespCh = make(chan *controlv1.ControllerMessage, 1)
+	}
+
+	// Watch incoming stream messages: P1 closes on any message after SubscribeNetmapRequest;
+	// P2 (1.1) accepts only RelayTokenRequest under ADR-164 bounds.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -613,17 +760,84 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 			select {
 			case <-streamCtx.Done():
 				return
-			case _, ok := <-recvCh:
+			case res, ok := <-recvCh:
 				if !ok {
 					cancelStream()
 					queue.Close()
 					return
 				}
-				// P1 allows only one SubscribeNetmapRequest; any further message (including a
-				// second hello) ends the stream immediately (ADR-067).
-				cancelStream()
-				queue.Close()
-				return
+				if selectedVer.Minor < 1 {
+					// P1 allows only one SubscribeNetmapRequest; any further message (including a
+					// second hello) ends the stream immediately (ADR-067).
+					cancelStream()
+					queue.Close()
+					return
+				}
+				if res.err != nil {
+					if res.err != io.EOF {
+						readerErrCh <- res.err
+					}
+					cancelStream()
+					queue.Close()
+					return
+				}
+				if err := controlproto.ValidateAgentMessageForVersion(res.msg, selectedVer.Minor); err != nil {
+					readerErrCh <- status.Error(codes.InvalidArgument, "control stream failed")
+					cancelStream()
+					queue.Close()
+					return
+				}
+				tokReq := res.msg.GetRelayTokenRequest()
+				if tokReq == nil {
+					readerErrCh <- status.Error(codes.FailedPrecondition, "control stream failed")
+					cancelStream()
+					queue.Close()
+					return
+				}
+				lease := queue.LastSnapshotLease()
+				if lease <= 0 {
+					readerErrCh <- status.Error(codes.FailedPrecondition, "control stream failed")
+					cancelStream()
+					queue.Close()
+					return
+				}
+				if err := tokenGate.admit(tokReq.GetRequestId()); err != nil {
+					readerErrCh <- err
+					cancelStream()
+					queue.Close()
+					return
+				}
+				issuerWorkers.start()
+				go func(req *controlv1.RelayTokenRequest, leaseExpires int64) {
+					defer issuerWorkers.finish()
+					var resp *controlv1.RelayTokenResponse
+					if s.relayTokenIssuer == nil {
+						resp = emptyRelayTokenResponse(req)
+					} else {
+						issueCtx, cancelIssue := context.WithTimeout(streamCtx, RelayTokenIssuerDeadline)
+						issued, issueErr := s.relayTokenIssuer.IssueRelayTokens(issueCtx, sessionNetID, sessionNodeID, leaseExpires, req)
+						cancelIssue()
+						if issueErr != nil || controlproto.ValidateRelayTokenResponseMatchesRequest(req, issued) != nil {
+							resp = emptyRelayTokenResponse(req)
+						} else {
+							resp = issued
+						}
+					}
+					if streamCtx.Err() != nil {
+						tokenGate.release()
+						return
+					}
+					msg := &controlv1.ControllerMessage{
+						Payload: &controlv1.ControllerMessage_RelayTokenResponse{
+							RelayTokenResponse: resp,
+						},
+					}
+					select {
+					case tokenRespCh <- msg:
+					case <-streamCtx.Done():
+						tokenGate.release()
+					}
+				}(tokReq, lease)
 			}
 		}
 	}()
@@ -644,16 +858,64 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	go func() {
 		defer wg.Done()
 		for {
-			msg, ok := queue.Dequeue(streamCtx)
-			if !ok {
+			if tokenRespCh != nil {
+				select {
+				case <-streamCtx.Done():
+					writerErrCh <- nil
+					return
+				case msg := <-tokenRespCh:
+					// Release the single in-flight slot before Send so an honest client
+					// that receives this response and immediately sends the next request
+					// cannot race ahead of the release (ADR-164).
+					tokenGate.release()
+					if err := sendWithDeadline(streamCtx, msg); err != nil {
+						cancelStream()
+						queue.Close()
+						writerErrCh <- err
+						return
+					}
+					idle.Mark()
+					continue
+				default:
+				}
+			}
+			if msg, ok := queue.tryDequeue(); ok {
+				if err := sendWithDeadline(streamCtx, msg); err != nil {
+					cancelStream()
+					queue.Close()
+					writerErrCh <- err
+					return
+				}
+				continue
+			}
+			if tokenRespCh == nil {
+				msg, ok := queue.Dequeue(streamCtx)
+				if !ok {
+					writerErrCh <- nil
+					return
+				}
+				if err := sendWithDeadline(streamCtx, msg); err != nil {
+					cancelStream()
+					queue.Close()
+					writerErrCh <- err
+					return
+				}
+				continue
+			}
+			select {
+			case <-streamCtx.Done():
 				writerErrCh <- nil
 				return
-			}
-			if err := sendWithDeadline(streamCtx, msg); err != nil {
-				cancelStream()
-				queue.Close()
-				writerErrCh <- err
-				return
+			case msg := <-tokenRespCh:
+				tokenGate.release()
+				if err := sendWithDeadline(streamCtx, msg); err != nil {
+					cancelStream()
+					queue.Close()
+					writerErrCh <- err
+					return
+				}
+				idle.Mark()
+			case <-queue.ready:
 			}
 		}
 	}()
@@ -669,6 +931,13 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	queue.Close()
 	wg.Wait()
 
+	// The reader cancels the stream after a protocol violation, so its error is
+	// the cause and the streamer's cancellation only the effect.
+	select {
+	case rErr := <-readerErrCh:
+		return publicStreamError(rErr)
+	default:
+	}
 	if streamErr != nil {
 		return publicStreamError(streamErr)
 	}
@@ -691,7 +960,7 @@ func (s *controlService) recvAdmittedHello(ctx context.Context, recv func() (*co
 	if err != nil {
 		return nil, err
 	}
-	if err := controlproto.ValidateAgentMessage(msg); err != nil {
+	if err := controlproto.ValidateAgentMessageForVersion(msg, controlproto.MaxSupportedProtocolMinor); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "malformed hello")
 	}
 	if msg.GetHello() == nil {
@@ -700,7 +969,7 @@ func (s *controlService) recvAdmittedHello(ctx context.Context, recv func() (*co
 	return msg, nil
 }
 
-func (s *controlService) recvAdmittedChallengeRequest(ctx context.Context, recv func() (*controlv1.AgentMessage, error), src netip.Addr, hasSrc bool) (*controlv1.IssueMachineChallengeRequest, error) {
+func (s *controlService) recvAdmittedChallengeRequest(ctx context.Context, recv func() (*controlv1.AgentMessage, error), src netip.Addr, hasSrc bool, minor uint32) (*controlv1.IssueMachineChallengeRequest, error) {
 	rel, err := s.admission.AdmitHelloChallenge(src, hasSrc)
 	if err != nil {
 		return nil, status.Error(codes.ResourceExhausted, "challenge admission exhausted")
@@ -711,7 +980,7 @@ func (s *controlService) recvAdmittedChallengeRequest(ctx context.Context, recv 
 	if err != nil {
 		return nil, err
 	}
-	if err := controlproto.ValidateAgentMessage(msg); err != nil {
+	if err := controlproto.ValidateAgentMessageForVersion(msg, minor); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "malformed challenge request")
 	}
 	req := msg.GetChallengeRequest()
@@ -828,7 +1097,11 @@ func (s *controlService) sendWithDeadline(ctx context.Context, stream grpc.BidiS
 }
 
 func (s *controlService) sendWithDeadlineTracked(ctx context.Context, stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage], msg *controlv1.ControllerMessage, tracker *streamWorkerTracker) error {
-	if err := controlproto.ValidateControllerMessage(msg); err != nil {
+	return s.sendWithDeadlineTrackedVersion(ctx, stream, msg, tracker, controlproto.SupportedProtocolMinor)
+}
+
+func (s *controlService) sendWithDeadlineTrackedVersion(ctx context.Context, stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage], msg *controlv1.ControllerMessage, tracker *streamWorkerTracker, minor uint32) error {
+	if err := controlproto.ValidateControllerMessageForVersion(msg, minor); err != nil {
 		return status.Error(codes.Internal, "invalid outbound control message")
 	}
 	errCh := make(chan error, 1)
@@ -858,7 +1131,17 @@ func (s *controlService) sendWithDeadlineTracked(ctx context.Context, stream grp
 }
 
 func (s *controlService) joinStreamWorkers(recvDone, sendDone <-chan struct{}) {
-	if recvDone == nil && sendDone == nil {
+	s.joinStreamWorkersAll(recvDone, sendDone)
+}
+
+func (s *controlService) joinStreamWorkersAll(doneChs ...<-chan struct{}) {
+	pending := make([]<-chan struct{}, 0, len(doneChs))
+	for _, ch := range doneChs {
+		if ch != nil {
+			pending = append(pending, ch)
+		}
+	}
+	if len(pending) == 0 {
 		return
 	}
 	timeout := s.joinTimeout
@@ -867,40 +1150,27 @@ func (s *controlService) joinStreamWorkers(recvDone, sendDone <-chan struct{}) {
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	recvPending := recvDone != nil
-	sendPending := sendDone != nil
+
+	// Wait on each worker channel against the single shared deadline.
 	timedOut := false
-	for recvPending || sendPending {
+	for _, ch := range pending {
+		if timedOut {
+			select {
+			case <-ch:
+			default:
+				s.reportStreamJoinTimeout()
+			}
+			continue
+		}
 		select {
-		case <-recvDone:
-			recvPending = false
-			recvDone = nil
-		case <-sendDone:
-			sendPending = false
-			sendDone = nil
+		case <-ch:
 		case <-timer.C:
 			timedOut = true
-			recvPending = false
-			sendPending = false
-		}
-	}
-	if !timedOut {
-		return
-	}
-	// The timeout path above records only workers that were still blocked at the
-	// bound; a concurrent completion is treated as a successful join.
-	if recvDone != nil {
-		select {
-		case <-recvDone:
-		default:
-			s.reportStreamJoinTimeout()
-		}
-	}
-	if sendDone != nil {
-		select {
-		case <-sendDone:
-		default:
-			s.reportStreamJoinTimeout()
+			select {
+			case <-ch:
+			default:
+				s.reportStreamJoinTimeout()
+			}
 		}
 	}
 }

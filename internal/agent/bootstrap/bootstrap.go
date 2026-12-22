@@ -17,6 +17,10 @@ var (
 	ErrLock        = errors.New("agent bootstrap: state directory unavailable or already held")
 	ErrStartup     = errors.New("agent bootstrap: startup failed")
 	ErrShutdown    = errors.New("agent bootstrap: shutdown incomplete")
+	// ErrResetIncomplete refuses startup until an interrupted reset is repeated (ADR-162).
+	ErrResetIncomplete = errors.New("agent bootstrap: identity reset incomplete")
+	// ErrResetRefused reports a reset that changed nothing (ADR-162).
+	ErrResetRefused = errors.New("agent bootstrap: identity reset refused")
 )
 
 // Options contains process inputs only; credentials enter through the local API.
@@ -59,6 +63,12 @@ func retain(lock ownership, p process) {
 // boundary because they may contain paths or credentials (AB-21).
 func Run(ctx context.Context, opts Options) error { return platformRun(ctx, opts) }
 
+// ResetIdentity removes the local enrollment and keys of a stopped agent, so the
+// next start creates a new node identity (ADR-162).
+func ResetIdentity(ctx context.Context, configPath string) error {
+	return platformReset(ctx, configPath)
+}
+
 func run(ctx context.Context, opts Options, d dependencies) (result error) {
 	if ctx == nil || d.load == nil || d.acquire == nil || d.compose == nil {
 		return ErrConfig
@@ -94,15 +104,19 @@ func run(ctx context.Context, opts Options, d dependencies) (result error) {
 	}
 	p, err = d.compose(ctx, cfg, opts)
 	if err != nil {
+		startup := ErrStartup
+		if errors.Is(err, ErrResetIncomplete) {
+			startup = ErrResetIncomplete
+		}
 		if p != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			if p.Close(cleanup) != nil {
 				release = false
-				return errors.Join(ErrStartup, ErrShutdown)
+				return errors.Join(startup, ErrShutdown)
 			}
 		}
-		return ErrStartup
+		return startup
 	}
 	if p == nil {
 		return ErrStartup

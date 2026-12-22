@@ -17,6 +17,9 @@ const version = "dev"
 
 type bootstrapRunner func(context.Context, string, string, io.Writer) error
 
+// resetRunner removes the identity of a stopped agent (ADR-162).
+type resetRunner func(context.Context, string) error
+
 // defaultConfigPath is the root-owned configuration location used when --config is
 // omitted (ADR-112).
 const defaultConfigPath = "/etc/zedhub/agent.json"
@@ -28,18 +31,27 @@ func runWithSignals(args []string, stdout, stderr io.Writer, start bootstrapRunn
 }
 
 func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, start bootstrapRunner) int {
+	return runCommand(ctx, args, stdout, stderr, start, bootstrap.ResetIdentity)
+}
+
+func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, start bootstrapRunner, reset resetRunner) int {
 	flags := flag.NewFlagSet("zedhubd", flag.ContinueOnError)
 	// AB-21: flag errors may contain arbitrary argument values.
 	flags.SetOutput(io.Discard)
 	var configPath, socketPath string
-	var showVersion, showHelp bool
+	var showVersion, showHelp, resetIdentity bool
 	flags.StringVar(&configPath, "config", defaultConfigPath, "agent configuration path (ADR-112)")
 	flags.StringVar(&socketPath, "socket", "", "local control socket path")
+	flags.BoolVar(&resetIdentity, "reset-identity", false, "remove this node's identity and keys, then exit (ADR-162)")
 	flags.BoolVar(&showVersion, "version", false, "show version")
 	flags.BoolVar(&showHelp, "help", false, "show help")
 	flags.BoolVar(&showHelp, "h", false, "show help")
 	invalid := flags.Parse(args) != nil || flags.NArg() != 0
 	flags.Visit(func(f *flag.Flag) {
+		// The reset never opens a socket, so naming one is a mistaken command.
+		if f.Name == "socket" && resetIdentity {
+			invalid = true
+		}
 		if (f.Name == "config" || f.Name == "socket") && f.Value.String() == "" {
 			invalid = true
 		}
@@ -51,7 +63,7 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, start
 		return 2
 	}
 	if showHelp {
-		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--version|-version|--help]"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--config path] [--socket path]\n       zedhubd --reset-identity [--config path]   remove this node's identity and keys (daemon stopped)\n       zedhubd [--version|-version|--help]"); err != nil {
 			return 1
 		}
 		return 0
@@ -61,6 +73,9 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, start
 			return 1
 		}
 		return 0
+	}
+	if resetIdentity {
+		return runReset(ctx, configPath, stdout, stderr, reset)
 	}
 	if err := start(ctx, configPath, socketPath, stderr); err != nil {
 		// ADR-098: bootstrap owns cleanup. Never hide a joined cleanup failure
@@ -79,6 +94,8 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, start
 			message = "zedhubd: invalid agent configuration"
 		case errors.Is(err, bootstrap.ErrLock):
 			message = "zedhubd: state directory unavailable or already held"
+		case errors.Is(err, bootstrap.ErrResetIncomplete):
+			message = "zedhubd: identity reset incomplete; run --reset-identity again"
 		}
 		if _, writeErr := fmt.Fprintln(stderr, message); writeErr != nil {
 			return 1
@@ -86,4 +103,30 @@ func runWith(ctx context.Context, args []string, stdout, stderr io.Writer, start
 		return 1
 	}
 	return 0
+}
+
+func runReset(ctx context.Context, configPath string, stdout, stderr io.Writer, reset resetRunner) int {
+	err := reset(ctx, configPath)
+	if err == nil {
+		if _, err := fmt.Fprintln(stdout, "zedhubd: identity removed; start zedhubd and enroll with a new pre-auth key"); err != nil {
+			return 1
+		}
+		return 0
+	}
+	// AB-21: only fixed text; causes can carry paths.
+	message := "zedhubd: identity reset failed"
+	switch {
+	case errors.Is(err, bootstrap.ErrUnsupported):
+		message = "zedhubd: unsupported operating system"
+	case errors.Is(err, bootstrap.ErrConfig):
+		message = "zedhubd: invalid agent configuration"
+	case errors.Is(err, bootstrap.ErrLock):
+		message = "zedhubd: state directory unavailable or held; stop zedhubd first"
+	case errors.Is(err, bootstrap.ErrResetRefused):
+		message = "zedhubd: identity reset refused; nothing was removed"
+	case errors.Is(err, bootstrap.ErrResetIncomplete):
+		message = "zedhubd: identity reset incomplete; run --reset-identity again"
+	}
+	_, _ = fmt.Fprintln(stderr, message)
+	return 1
 }

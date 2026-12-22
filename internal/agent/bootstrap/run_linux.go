@@ -22,6 +22,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/filter"
 	"github.com/zed378/zedhub/internal/agent/hostlinux"
 	"github.com/zed378/zedhub/internal/agent/identity"
+	"github.com/zed378/zedhub/internal/agent/identityreset"
 	"github.com/zed378/zedhub/internal/agent/install"
 	"github.com/zed378/zedhub/internal/agent/keys"
 	"github.com/zed378/zedhub/internal/agent/lifecycle"
@@ -111,6 +112,12 @@ func (p *linuxProcess) Close(ctx context.Context) (result error) {
 func compose(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
 	events := NewEventLogger(opts.Stderr)
 	p := &linuxProcess{events: events}
+	// ADR-162: a half-finished reset must not become a mixed or new identity.
+	if pending, err := identityreset.Pending(cfg.StateDir); err != nil {
+		return p, ErrStartup
+	} else if pending {
+		return p, ErrResetIncomplete
+	}
 	ids, err := identity.OpenFileStore(cfg.StateDir)
 	if err != nil {
 		return p, ErrStartup

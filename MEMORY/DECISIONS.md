@@ -2917,3 +2917,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: An epoch record outside the host (stronger evidence, but the controller then depends on other storage), replaying an external audit record (needs a format, delivery and proof of completeness), and a combination of both.
 
 **Consequences**: The epoch margin is a bound, not a proof: it fails only if the controller started more than 2^20 times after the backup. It allows about 4,000 restores. Recovery needs manual work for each node. A node removed after the backup returns as disabled and must not be enabled. A grant revoked after the backup returns and takes effect once its nodes are enabled, so the review must cover grants. A node enrolled after the backup is unknown and must enroll again, and its old address can be assigned to another node; this is an accepted exception to the no-reuse rule of ADR-031. A node whose key has expired cannot be enabled and must be removed and enrolled again. The agent has no command yet to drop its old identity and enroll again (PG-48). Every agent, online or offline, keeps its last netmap until its lease or key cutoff ends (at most 24 h, ADR-045), so tunnels survive the recovery, but access revoked shortly before the loss can last that long.
+
+## ADR-162 — `zedhubd --reset-identity` lets a stopped agent enroll again as a new node
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-05, P1-10 (PG-48) |
+| Decision maker | Product owner (a reset command in Phase 1); the form of the command was delegated to the orchestrator |
+
+**Context**: An enrolled agent has no supported way to enroll again. `zedhub up` reuses `identity.json`, `--abandon-pending` refuses an enrolled node (ADR-117), and a leftover `install.state` fails the identity check for a new node ID. The controller keeps a removed node as a tombstone and refuses its machine and WireGuard keys, so a reset that keeps the keys would not help a removed node.
+
+**Decision**: (1) `zedhubd --reset-identity [--config path]` removes `identity.json`, `enrollment-pending.json`, `install.state`, its HMAC key, `machine.key`, `node.key`, `disco.key` and leftovers of interrupted writes of these files, then exits without starting the daemon. The next start creates new keys, and `zedhub up` enrolls a new node with a new pre-auth key. (2) It takes `agent.lock` (ADR-111), so it refuses while the daemon runs, and it needs root. The local socket and the operator group get no reset operation. (3) It checks every entry first. A link, a directory, a file with a second hard link or a foreign owner stops the reset before any change. (4) It creates `identity-reset.pending` and syncs it before the first removal and deletes it after the removals are synced. The daemon refuses to start while that entry exists, and repeating the command completes the reset. (5) The command changes only the local host. The administrator removes the old node on the controller.
+
+**Alternatives considered**: A `zedhub up --reset-enrollment` option (one command, but the running daemon would have to replace the keys held by its session, installer and authenticator, and the operator group could destroy a node identity), keeping the keys (refused by the controller for a removed node), and a documented manual deletion of files (no protection against a running daemon or an interrupted deletion).
+
+**Consequences**: The reset cannot be undone, and there is no copy of the old keys. The new node gets a new node ID and new addresses (ADR-031), so grants and the endpoint must be set again. Until the administrator removes it, the old node stays listed and its grants stay in force for a key that no longer exists on this host. Removing a file does not erase the storage blocks under it; a host whose keys may have leaked still needs the old node removed on the controller. A daemon that was killed can leave its closed or open filter table behind; the reset does not touch it, and the next `up` recovers it as before.

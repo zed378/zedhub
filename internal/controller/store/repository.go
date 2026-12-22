@@ -43,6 +43,23 @@ type Repository interface {
 	DeleteEchoGrant(ctx context.Context, params DeleteEchoGrantParams) error
 	ListEchoGrants(ctx context.Context, networkID ID, req PageRequest) (*Page[EchoGrant], error)
 
+	// Relays, signing-key metadata, revocations, and token eligibility (P2-04, ADR-136, ADR-164, ADR-166, ADR-168)
+	AddRelay(ctx context.Context, params CreateRelayParams) (*Relay, error)
+	GetRelay(ctx context.Context, relayID ID) (*Relay, error)
+	GetActiveRelay(ctx context.Context, relayID ID) (*Relay, error)
+	ListRelays(ctx context.Context, req ListRelaysRequest) (*Page[Relay], error)
+	ListEnabledRelays(ctx context.Context) (*RelayMapView, error)
+	UpdateRelay(ctx context.Context, params UpdateRelayParams) (*Relay, error)
+	EnableRelay(ctx context.Context, params RelayStateParams) (*Relay, error)
+	DisableRelay(ctx context.Context, params RelayStateParams) (*Relay, error)
+	RemoveRelay(ctx context.Context, params RelayStateParams) (*Relay, error)
+	InsertPendingRelaySigningKey(ctx context.Context, params CreateRelaySigningKeyParams) (*RelaySigningKey, error)
+	ListRelaySigningKeys(ctx context.Context, req PageRequest) (*Page[RelaySigningKey], error)
+	RetireRelaySigningKey(ctx context.Context, params RetireRelaySigningKeyParams) (*RelaySigningKey, error)
+	ReadRelayState(ctx context.Context, nowUnix int64) (*RelayFeedState, error)
+	PruneExpiredRelayRevocations(ctx context.Context, nowUnix int64, limit int) (int64, error)
+	LookupRelayTokenEligibility(ctx context.Context, networkID, sourceNodeID, destNodeID ID, nowUnix int64) (*RelayTokenEligibility, error)
+
 	// Netmap snapshot cutover, outbox, and retention (ADR-030, ADR-051, ADR-061, ADR-070)
 	ReadNetworkSnapshotForNode(ctx context.Context, networkID, recipientNodeID ID) (*NetmapSnapshotInput, error)
 	// ReadNetworkSnapshotForNodeAt filters expired peer keys before bounding rows

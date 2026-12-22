@@ -72,7 +72,7 @@ Relay-map permissions follow the accepted RBAC table in [Admin RBAC](../../docs/
 |---|---|---|---|---|
 | Root admin CLI | No key | `admin relay-key generate` | New `key_id` is `active` | Private key written to root-only `0600` file outside SQLite; public key + `key_id` exported for relays; audit event written. |
 | Root admin CLI | Key K1 `active` | `admin relay-key rotate` | New K2 `active`; K1 moves to `verify-only` with `overlap_until` | Controller signs immediately with K2. Relays accept K1 and K2 until `overlap_until`, then drop K1. |
-| Root admin CLI | K1 `verify-only` (or compromised `active`) | `admin relay-key retire --key-id K1` | K1 removed (zero overlap if compromise) | Relays drop K1 immediately; active sessions authenticated with K1 terminate. |
+| Root admin CLI | K1 `verify-only` (or compromised `active`) | `admin relay-key retire --key-id K1` | K1 removed (zero overlap) | Relays drop K1 with their next fetch. With `--compromised` they also end open sessions admitted under K1. |
 
 ### 5.3 Token issuance, admission, renewal, and failure flows
 
@@ -383,6 +383,8 @@ Under ADR-136, revocation uses two layers:
 
 Each entry is `(node_id, network_id, revoked_before_unix_s, reason)`. The relay rejects a token that names this node as source or destination and whose `issued_at_unix_s <= revoked_before_unix_s`, and it ends matching open pairs at once. The controller writes no row per issued token. The list holds at most `4096` entries (`initial value`). When a disable or removal would exceed that, the mutation still succeeds, and the controller replaces the oldest entries by one installation-wide cutoff, which costs other nodes a new token but never drops a block.
 
+A compromised signing key is not handled by a cutoff time. Whoever holds the key chooses the issue time, and a relay accepts the key until its next fetch, so a session could carry an issue time after the cutoff. The feed therefore names compromised keys (13.8, 14.2).
+
 ### 13.7 Relay-map limits (all `initial value`)
 
 | Bound | Initial value | Rule |
@@ -396,6 +398,7 @@ Each entry is `(node_id, network_id, revoked_before_unix_s, reason)`. The relay 
 | `udp_stun_port` | `0` or `1..65535` | `0` = disabled; default `3478` (`initial value`, ADR-039) |
 | `addresses` | `0..2` entries | At most `1` IPv4 literal and `1` IPv6 literal; no zone ID, unspecified, multicast, or 4-in-6 |
 | Revocation list entries | `4096` max | Reject/alert on overflow; prune strictly after `expires_at + MaxClockSkew` |
+| Compromised keys in the feed | `16` max | Kept for `25 h`: the `24 h` session limit, the `5 min` a relay may trust an old state, and a margin. A further `--compromised` retirement is refused until an entry expires |
 | Signing keys in relay verifier set | `4` max | `1` active + bounded overlap/transition keys (`initial value`) |
 
 ### 13.8 Relay state feed (ADR-166)
@@ -403,7 +406,7 @@ Each entry is `(node_id, network_id, revoked_before_unix_s, reason)`. The relay 
 - A separate service `zedhub.relay.v1.RelayControlService` with one bidirectional method `FetchState` runs on the controller endpoint. It shares no message with `ControlService`.
 - The relay generates an Ed25519 identity key locally on first start (root-only file, same custody rules as section 14.1). `zedhub-relay --print-identity` prints the public half, and the administrator registers it with `admin relay add --identity-key`.
 - Exchange: the relay sends `relay_id` and a version range; the controller answers with a 32-byte random challenge that is valid once and for `30 s` (`initial value`); the relay signs a canonical transcript with the domain `zedhub.relay.v1/relay-challenge/v1`, the controller ID, the relay ID, the challenge and the version; the controller answers with the state and closes the call. An unknown, disabled or removed relay and a wrong signature give the same `Unauthenticated` result.
-- The state holds a non-zero revision, at most `4` verification keys (`key_id`, public key, `not_after`), at most `4096` block entries, the optional installation-wide cutoff and the controller time. It is at most `512 KiB` (`initial value`), parsed with the same prescan and unknown-field rules as control messages, and fuzzed.
+- The state holds a non-zero revision, at most `4` verification keys (`key_id`, public key, `not_after`), at most `16` compromised `key_id` values, at most `4096` block entries, the optional installation-wide cutoff and the controller time. A compromised `key_id` never also appears as a verification key. It is at most `512 KiB` (`initial value`), parsed with the same prescan and unknown-field rules as control messages, and fuzzed.
 - The relay validates the whole state before it replaces the old one. It refuses a revision lower than the last one it accepted in this process.
 - It fetches every `30 s` (`initial value`) with a `10 s` deadline (`initial value`). Before the first success, and when the last success is more than `5 min` old (`initial value`, monotonic time), it refuses new admissions. Open sessions continue until their cutoff.
 - The controller limits unauthenticated attempts with the same admission limits as `Connect` (ADR-046) in a separate budget, so relay attempts cannot use up the agents' budget.
@@ -436,8 +439,8 @@ Each entry is `(node_id, network_id, revoked_before_unix_s, reason)`. The relay 
   A relay that missed the change refuses the new tokens until its next successful fetch.
 - **Compromise / exposure response (zero overlap):**
   1. `admin relay-key retire --key-id K1 --compromised` generates `K2` immediately on the controller host.
-  2. Switch controller signing to `K2` and **remove `K1` immediately** from every relay (zero overlap).
-  3. Relays terminate all active sessions admitted under `K1`.
+  2. Switch controller signing to `K2`, remove `K1` from the verification keys (zero overlap) and list its `key_id` as compromised, in one transaction. A key that is already retired can still be marked.
+  3. With their next fetch (`30 s`, 13.8) relays refuse `K1` and end every open session admitted under it, whatever its issue time. Sessions under other keys stay open.
   4. Record an audited `relay_key.retire` event with `reason="compromise"` and `key_id` (public metadata only).
   5. Assess exposure as unauthorized relay bandwidth and metadata access (`AB-08`, `AB-09`). WireGuard encryption and receiving-agent ACLs remain intact because relay signing keys cannot decrypt user packets or add peers.
 
@@ -447,7 +450,8 @@ Each entry is `(node_id, network_id, revoked_before_unix_s, reason)`. The relay 
 - Under ADR-161 (`P5-03`), restoring a database backup sets every active node to `disabled` and revokes all pre-auth keys, admin sessions, and API tokens.
 - To prevent pre-restore relay tokens (up to `5 min`) and pre-restore active relay sessions (up to `24 h`) from surviving a restore:
   1. The restore procedure MUST rotate the relay-token signing key with **zero overlap** (or emit a global revocation cutoff `revoked_before_unix_s = restore_unix_s` for every network).
-  2. The restored `relays` table may resurrect a relay removed after the backup; the operator MUST review `zedhub-controller admin relay list` before re-enabling nodes (same review rule as ADR-161 for nodes and grants).
+  2. The restore procedure MUST raise `feed_revision` and the relay-map `revision` above every value used before the restore. A running relay refuses a lower feed revision (13.8) and would otherwise keep its old state until a restart.
+  3. The restored `relays` table may resurrect a relay removed after the backup; the operator MUST review `zedhub-controller admin relay list` before re-enabling nodes (same review rule as ADR-161 for nodes and grants).
 
 ## 15 — Identity, admin authorization and network ACL
 
@@ -496,9 +500,11 @@ CREATE INDEX relays_enabled_name ON relays(enabled, name) WHERE removed_at IS NU
 -- Singleton monotonic relay-map revision (mirrors history_epoch in migration 6).
 CREATE TABLE relay_map_state (
     singleton_key INTEGER PRIMARY KEY CHECK (singleton_key = 1),
-    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 0)
+    revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 0),
+    feed_revision INTEGER NOT NULL CHECK (typeof(feed_revision) = 'integer' AND feed_revision >= 0),
+    revoked_before_unix_s INTEGER NULL -- installation-wide cutoff (section 13.6)
 ) STRICT;
-INSERT INTO relay_map_state (singleton_key, revision) VALUES (1, 0);
+INSERT INTO relay_map_state (singleton_key, revision, feed_revision, revoked_before_unix_s) VALUES (1, 0, 0, NULL);
 
 -- Signing-key metadata; never private bytes. The file is named by key_id.
 CREATE TABLE relay_signing_keys (
@@ -507,7 +513,9 @@ CREATE TABLE relay_signing_keys (
     created_at INTEGER NOT NULL,
     activate_at INTEGER NOT NULL,
     verify_until INTEGER NULL, -- set when a newer key replaces this one
-    retired_at INTEGER NULL
+    retired_at INTEGER NULL,
+    compromised_at INTEGER NULL, -- ends relay sessions admitted under this key
+    CHECK (compromised_at IS NULL OR retired_at IS NOT NULL)
 ) STRICT;
 
 -- Small revocation list (ADR-136, ADR-166): a cutoff per node.
@@ -674,6 +682,7 @@ Every test below is **planned** (none exists or has run). Synthetic keys, synthe
 | `OD-08` | Protocol 1.1 | ADR-167 (owner) |
 | `OD-09` | Limits and timings in section 13 are `initial value` until P2-11 measures them | This specification (SG-03) |
 | `OD-10` | An active node without peers also receives the relay map | This specification |
+| `OD-11` | The feed names compromised signing keys; a cutoff time alone cannot end their sessions (13.6, 14.2) | This specification |
 
 ### 22.3 Pre-readiness check
 

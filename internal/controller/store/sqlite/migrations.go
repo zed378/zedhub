@@ -38,6 +38,10 @@ var requiredApplicationTables = []string{
 var laterApplicationTables = map[string]int64{
 	"history_epoch":             6, // ADR-114
 	"node_address_reservations": 7, // ADR-142
+	"relays":                    8, // P2-04
+	"relay_map_state":           8, // P2-04
+	"relay_signing_keys":        8, // P2-04
+	"relay_revocations":         8, // P2-04
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process gate plus
@@ -364,6 +368,18 @@ func validatePostMigrationDB(ctx context.Context, db *sql.DB) error {
 		}
 		if epochRows != 1 {
 			return fmt.Errorf("missing history_epoch singleton row: %w", store.ErrDirtyMigration)
+		}
+	}
+	if version.Valid && version.Int64 >= 8 {
+		var relayStateRows int
+		if err := db.QueryRowContext(
+			ctx,
+			`SELECT COUNT(*) FROM relay_map_state WHERE singleton_key = 1`,
+		).Scan(&relayStateRows); err != nil {
+			return mapSQLiteError("validate relay map state row", err)
+		}
+		if relayStateRows != 1 {
+			return fmt.Errorf("missing relay_map_state singleton row: %w", store.ErrDirtyMigration)
 		}
 	}
 

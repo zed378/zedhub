@@ -52,7 +52,8 @@ A separate physical table is not required for every row.
 Later-phase associations and historical records need separate schema review.
 ADR-091 adds the host-admin-configured P1 numeric UDP endpoint per node (`nodes.endpoint`, migration 4); its change commits with audit, policy revision and outbox.
 Migration 6 initializes `history_epoch` to zero. `NextHistoryEpoch` increments it in one transaction at `zedhub-controller serve` startup and refuses to wrap at `2^32-1` (ADR-114).
-Dynamic candidate persistence (P2), liveness, compiled netmaps, and relay tokens remain undecided.
+Migration 8 adds the relay map, public signing-key metadata and the revocation list (ADR-166, [specification](../../MEMORY/specs/P2-04-relay-tokens-and-map.md)). Issued relay tokens and private signing keys are never stored.
+Dynamic candidate persistence (P2), liveness and compiled netmaps remain undecided.
 Do not persist them merely because they appear on a control stream.
 
 ## Relationship and integrity constraints
@@ -168,6 +169,10 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `echo_grants` (ADR-062) | 16-byte `grant_id` primary key; 16-byte network, source-node and destination-node IDs; creation time and creator; composite source and destination FKs to `(network_id,node_id)`; unique `(network_id,source_node_id,dest_node_id)`; `source_node_id <> dest_node_id` | Unique directed-pair constraint provides lookup index |
 | `history_epoch` (migration 6) | `singleton_key` primary key fixed at `1`, nonnegative integer `value` | None |
 | `node_address_reservations` (migration 7) | `node_id` primary key, network FK with delete restriction, unique `(network_id,ipv4)` and `(network_id,ipv6)` | Unique constraints provide indexes |
+| `relays` (migration 8) | `relay_id` primary key; unique `name` and 32-byte `identity_pubkey`; hostname, TLS server name, ports (`udp_relay_port` fixed at `0`, ADR-168), optional IPv4 and IPv6; a removed relay cannot be enabled | Partial `(enabled,name) WHERE removed_at IS NULL` |
+| `relay_map_state` (migration 8) | `singleton_key` primary key fixed at `1`; nonnegative map `revision` and `feed_revision`; nullable installation-wide revocation cutoff | None |
+| `relay_signing_keys` (migration 8) | 8-byte `key_id` primary key, unique 32-byte `public_key`, creation, activation, verify-until, retirement and compromise times; a compromised key must be retired. Never private bytes | Unique constraints provide indexes |
+| `relay_revocations` (migration 8) | `revocation_id` primary key; network and node ID without foreign keys, so a block survives node pruning (ADR-142); cutoff, expiry, reason CHECK | `(expires_at,revocation_id)`, `(node_id,revoked_before_unix_s)` |
 
 `policy_revision` has unsigned application semantics but SQLite INTEGER is
 signed: reject an increment at `2^63-1` before any mutation. Outbox positions

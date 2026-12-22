@@ -28,11 +28,11 @@ A compact status board for every task card. **Start here** to see what is in sco
 |---|---|---|---|---|---|---|---|---|
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
-| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 12 | 0 | 0 | 0 | — | P2-12 |
+| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 10 | 2 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **40** | **0** | **1** | **25** | **2** | |
+| **Total** | | **68** | **38** | **2** | **1** | **25** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -78,11 +78,11 @@ Closed by ADR-163. The "Waiting on" column shows what each card listed before th
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P2-01 | STUN discovery and candidate inventory | M | P1-14 | PG-07, PG-13 | TODO |
+| P2-01 | STUN discovery and candidate inventory | M | P1-14 | PG-07, PG-13 | WIP |
 | P2-02 | Disco keys and authenticated probe messages | L | P2-01 | PG-10, SG-11 | TODO |
 | P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | PG-13, SG-03 | TODO |
-| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | SG-04 | TODO |
-| P2-05 | Relay forwarding over TCP/TLS and UDP | L | P2-04 | PG-11 | TODO |
+| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | SG-04 | WIP |
+| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | PG-11 | TODO |
 | P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | TODO |
 | P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | PG-13 | TODO |
 | P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | PG-10 | TODO |

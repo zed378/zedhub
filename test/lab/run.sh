@@ -351,6 +351,9 @@ while IFS=$'\t' read -r profile member nat member_ip public_ip service_ip uncont
   fi
 done < "$OUTPUT_DIR/profiles.tsv"
 ip netns list | awk -v prefix="$RUN_TAG-" 'index($1, prefix) == 1 {print}' > "$OUTPUT_DIR/namespaces.txt"
+if [[ "${ZHLAB_TOPOLOGY_ONLY:-0}" == 1 && "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 {
   echo "run_id=$RUN_ID"
   echo "kernel=$(uname -sr)"

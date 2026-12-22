@@ -152,3 +152,32 @@ snapshots. Each stage has a 120-second timeout and a 10-second TERM grace period
 it cannot substitute for the requested self-interruption. No Linux execution
 result is implied by the presence of this test. Shared-VM evidence acceptance
 remains a P0-10 decision (ADR-027 amendment).
+
+## Phase 2 STUN discovery check (P2-01)
+
+From the repository root on the Linux lab VM:
+
+```bash
+sudo bash test/lab/stun.sh
+sudo bash test/lab/stun.sh --output /tmp/zhlab-stun-evidence
+```
+
+`test/lab/stun.sh` sources `test/lab/run.sh` with `ZHLAB_TOPOLOGY_ONLY=1` so it
+reuses all five `zhlab-` NAT profiles and `run.sh`'s cleanup/route-verification
+logic without copying the topology. For each profile, it writes strict
+root-owned mode `0600` JSON configs into a run-owned temporary directory, starts
+two `zedhub-relay` processes in `zhlab-*-svc` on ports `7001` and `7002`
+(ADR-047), and runs `test/lab/cmd/stunprobe` from the member namespace using
+`MuxBind` over `conn.NewDefaultBind()` and `internal/agent/stunclient`.
+
+It checks the reported mapping against P2-01 section 21 (`endpoint-independent`
+for `full-cone`, `restricted-cone`, `port-restricted`, and `cgnat`;
+`port-dependent` for `symmetric`), cross-checks every mapped tuple against the
+router's live conntrack translation (both `cgnat-local` and `cgnat-provider`
+for `cgnat`), verifies that dropping UDP to ports `7001`/`7002` in the
+`port-restricted` router causes a clean timeout with no mapping and nonzero
+`nft` drop counters while both relays stay running, and checks relay logs for
+lifecycle events without client, mapped, or service addresses (AB-21).
+`test/lab/cmd/stunprobe` unit tests run against loopback `stunserver`
+instances; Linux execution of `test/lab/stun.sh` is still required as P2-01
+lab evidence.

@@ -194,7 +194,7 @@ func ReadResponse(r io.Reader) (result json.RawMessage, err error) {
 		}
 		return nil, &RemoteError{Code: response.Error.Code}
 	}
-	if response.Error != nil || len(response.Payload) == 0 || response.Payload[0] != '{' {
+	if response.Error != nil || !bytes.HasPrefix(bytes.TrimSpace(response.Payload), []byte{'{'}) {
 		return nil, ErrProtocol
 	}
 	return response.Payload, nil

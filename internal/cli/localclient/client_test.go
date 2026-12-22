@@ -41,6 +41,10 @@ func TestDecodeResponseBoundsAndStrictness(t *testing.T) {
 	if err != nil || string(got) != `{"state":"down"}` {
 		t.Fatalf("response=%s err=%v", got, err)
 	}
+	// The daemon side accepts the same optional whitespace.
+	if _, err := ReadResponse(bytes.NewReader(frame(`{"version":1,"ok":true,"payload": {"state":"down"}}`))); err != nil {
+		t.Fatalf("whitespace before the payload refused: %v", err)
+	}
 	_, err = ReadResponse(bytes.NewReader(frame(`{"version":1,"ok":false,"error":{"code":"INTERNAL","message":"SYNTHETIC_SECRET_remote"}}`)))
 	if err == nil || strings.Contains(err.Error(), "SYNTHETIC_SECRET") {
 		t.Fatal("unsafe remote error")

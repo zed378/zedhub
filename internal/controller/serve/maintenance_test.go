@@ -1,9 +1,13 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -11,67 +15,176 @@ import (
 
 type retentionRepo struct {
 	store.Repository
-	seen chan int64
-	fail bool
+	prune func(ctx context.Context, now int64) error
 }
 
-func (r retentionRepo) PruneRemovedNodes(_ context.Context, now int64, limit int) (int64, error) {
+func (r retentionRepo) PruneRemovedNodes(ctx context.Context, now int64, limit int) (int64, error) {
 	if limit != 1000 {
 		panic("unexpected maintenance limit")
 	}
-	r.seen <- now
-	if r.fail {
-		return 0, errors.New("sensitive dependency diagnostic")
-	}
-	return 0, nil
+	return 0, r.prune(ctx, now)
 }
 
-func TestADR142_MaintenanceClockFailureAndJoin(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(map[bool]string{false: "cancel", true: "failure"}[fail], func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			seen := make(chan int64, 1)
-			joined := make(chan struct{})
-			publisher := retentionPublisher{joined: joined}
-			worker := maintainedPublisher{controllerPublisher: publisher, repo: retentionRepo{seen: seen, fail: fail}, now: func() time.Time { return time.Unix(123456789, 0) }}
-			done := make(chan error, 1)
-			go func() { done <- worker.Run(ctx) }()
-			select {
-			case got := <-seen:
-				if got != 123456789 {
-					t.Fatalf("maintenance clock = %d", got)
-				}
-			case <-time.After(time.Second * 5):
-				t.Fatal("maintenance did not run")
-			}
-			if !fail {
-				cancel()
-			}
-			select {
-			case err := <-done:
-				if fail && (!errors.Is(err, store.ErrStorage) || err.Error() != "controller tombstone maintenance: "+store.ErrStorage.Error()) {
-					t.Fatalf("maintenance failure = %v", err)
-				}
-				if !fail && !errors.Is(err, context.Canceled) {
-					t.Fatalf("stop = %v", err)
-				}
-			case <-time.After(time.Second * 5):
-				t.Fatal("maintenance did not stop")
-			}
-			select {
-			case <-joined:
-			default:
-				t.Fatal("publisher was not joined")
-			}
-		})
-	}
+type retentionPublisher struct {
+	joined chan struct{}
+	fail   chan error
 }
-
-type retentionPublisher struct{ joined chan struct{} }
 
 func (p retentionPublisher) Run(ctx context.Context) error {
 	defer close(p.joined)
-	<-ctx.Done()
-	return ctx.Err()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-p.fail:
+		return err
+	}
+}
+
+func assertJoined(t *testing.T, joined <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-joined:
+	default:
+		t.Fatal("publisher was not joined")
+	}
+}
+
+func TestADR142_MaintenanceClockAndJoin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var seen []int64
+		joined := make(chan struct{})
+		worker := maintainedPublisher{
+			controllerPublisher: retentionPublisher{joined: joined},
+			repo:                retentionRepo{prune: func(_ context.Context, now int64) error { seen = append(seen, now); return nil }},
+			now:                 func() time.Time { return time.Unix(123456789, 0) },
+		}
+		done := make(chan error, 1)
+		go func() { done <- worker.Run(ctx) }()
+		time.Sleep(2500 * time.Millisecond)
+		synctest.Wait()
+		if !slices.Equal(seen, []int64{123456789, 123456789, 123456789}) {
+			t.Fatalf("maintenance clocks = %v, want one pass at start and one per second", seen)
+		}
+		cancel()
+		if err := <-done; !onlyPublisherStop(err, context.Canceled) {
+			t.Fatalf("stop = %v", err)
+		}
+		assertJoined(t, joined)
+	})
+}
+
+// ADR-153: a failed pass only delays pruning; it never stops the controller.
+func TestADR153_MaintenanceFailureRetriesWithBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		const failures = 7
+		start := time.Now()
+		var passes []time.Duration
+		joined := make(chan struct{})
+		var log bytes.Buffer
+		worker := maintainedPublisher{
+			controllerPublisher: retentionPublisher{joined: joined},
+			repo: retentionRepo{prune: func(context.Context, int64) error {
+				passes = append(passes, time.Since(start))
+				if n := len(passes); n <= failures || n == failures+3 {
+					return errors.New("sensitive dependency diagnostic")
+				}
+				return nil
+			}},
+			now:    time.Now,
+			events: NewEventLogger(&log),
+		}
+		done := make(chan error, 1)
+		go func() { done <- worker.Run(ctx) }()
+		time.Sleep(125 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("maintenance failure stopped the publisher: %v", err)
+		default:
+		}
+		var gaps []time.Duration
+		for i := 1; i < len(passes); i++ {
+			gaps = append(gaps, passes[i]-passes[i-1])
+		}
+		// The last pair shows that recovery resets the delay to its minimum.
+		want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 1, 1, 1}
+		for i := range want {
+			want[i] *= time.Second
+		}
+		if len(gaps) < len(want) || !slices.Equal(gaps[:len(want)], want) {
+			t.Fatalf("delays between passes = %v, want prefix %v", gaps, want)
+		}
+		cancel()
+		if err := <-done; !onlyPublisherStop(err, context.Canceled) {
+			t.Fatalf("stop = %v", err)
+		}
+		assertJoined(t, joined)
+		out := log.String()
+		if got := strings.Count(out, "event=maintenance outcome=failure reason=failure"); got != failures+1 {
+			t.Errorf("failure events = %d, want %d\n%s", got, failures+1, out)
+		}
+		if got := strings.Count(out, "event=maintenance outcome=success reason=none"); got != 2 {
+			t.Errorf("recovery events = %d, want one per recovery\n%s", got, out)
+		}
+		// AB-21: only the category is logged.
+		if strings.Contains(out, "sensitive") {
+			t.Errorf("repository diagnostic reached the log: %s", out)
+		}
+	})
+}
+
+// ADR-153: a long retry delay must not hold up shutdown or hide a publisher failure.
+func TestADR153_MaintenanceBackoffStillStops(t *testing.T) {
+	publisherFailure := errors.New("publisher failed")
+	for _, stop := range []string{"cancel", "cancel during pass", "publisher"} {
+		t.Run(stop, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				joined, fail := make(chan struct{}), make(chan error, 1)
+				var log bytes.Buffer
+				worker := maintainedPublisher{
+					controllerPublisher: retentionPublisher{joined: joined, fail: fail},
+					repo: retentionRepo{prune: func(ctx context.Context, _ int64) error {
+						if stop == "cancel during pass" {
+							<-ctx.Done()
+							return ctx.Err()
+						}
+						return store.ErrStorage
+					}},
+					now:    time.Now,
+					events: NewEventLogger(&log),
+				}
+				done := make(chan error, 1)
+				go func() { done <- worker.Run(ctx) }()
+				time.Sleep(40 * time.Second) // inside a 30 s delay
+				synctest.Wait()
+				stopped := time.Now()
+				if stop == "publisher" {
+					fail <- publisherFailure
+				} else {
+					cancel()
+				}
+				err := <-done
+				if waited := time.Since(stopped); waited != 0 {
+					t.Errorf("stop waited %v for the retry delay", waited)
+				}
+				if stop == "publisher" {
+					if !errors.Is(err, publisherFailure) {
+						t.Errorf("publisher failure = %v", err)
+					}
+				} else if !onlyPublisherStop(err, context.Canceled) {
+					t.Errorf("stop = %v", err)
+				}
+				if stop == "cancel during pass" && log.Len() != 0 {
+					t.Errorf("a clean stop was logged as a failure: %s", log.String())
+				}
+				assertJoined(t, joined)
+			})
+		})
+	}
 }

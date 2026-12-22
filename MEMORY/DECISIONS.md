@@ -2747,3 +2747,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Keeping 10 s and documenting that the user must pass a longer value.
 
 **Consequences**: The agent already allows local operations up to 60 s, so only the CLI default changes. The P1-11 and P1-12 specifications and the development guide cite this ADR.
+
+## ADR-152 — CLI exit code `8` for `BUSY`
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-12 (PG-41) |
+| Decision maker | Product owner |
+
+**Context**: When the daemon refuses a request because another operation is running, `zedhub` exited `1`, the code for an unexpected failure. A script could not tell a refusal worth retrying from a fault.
+
+**Decision**: The remote error `BUSY` exits `8` with the message `daemon is busy with another operation; try again`. Codes `0` to `7` keep their meaning. The CLI does not retry by itself.
+
+**Alternatives considered**: Keeping `1` with a clearer message (scripts still cannot tell), and `4` (mixes a busy daemon with an unavailable one).
+
+**Consequences**: The P1-12 exit code table has a row for `BUSY`. The local protocol does not change. A script that treats every nonzero code as failure behaves as before.
+
+## ADR-153 — Failed removed-node maintenance retries with backoff
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-01, P1-08 (PG-42) |
+| Decision maker | Product owner |
+
+**Context**: One failed pruning pass of ADR-142 stopped the whole controller, also when the database only stayed busy longer than its 5 s timeout. Late pruning harms nothing, but a stopped controller refuses enrollment and closes every stream. ADR-103 already retries a failed outbox poll.
+
+**Decision**: A failed pass is logged as event `maintenance` with its error category and retried after a delay that doubles from 1 s to 30 s (initial values). The first success after a failure is logged and restores the normal interval. A maintenance failure never stops the controller. A stop request or a publisher failure ends the wait at once.
+
+**Alternatives considered**: Stopping after a fixed number of failures (needs a limit that nothing yet justifies), and keeping the stop (a short disturbance ends service).
+
+**Consequences**: Lasting storage damage no longer shows as a stopped controller. The operator sees repeated `maintenance` failures in the log, and the outbox poll closes streams when it fails too (ADR-103). No metric or alert exists until PG-27 is settled.
+
+## ADR-154 — Netmap state record and combined deltas (amends ADR-051)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-08 (PG-43) |
+| Decision maker | Product owner |
+
+**Context**: The code differs from ADR-051 in two points. The ADR-089 agent record does not store the source snapshot or its lease timestamps. The hub compares each view with current committed state, so several commits can arrive as one delta and a commit that leaves a view unchanged sends none.
+
+**Decision**: Both are accepted. (a) The agent record holds the ADR-089 fields only; the lease timestamps live in memory and a restart always needs a fresh authenticated snapshot (ADR-057). (b) The hub must deliver the effect of every relevant commit, in commit order and with consecutive sequence numbers, but it may combine commits into one delta and send nothing when the view is unchanged. The other parts of ADR-051 stay in force.
+
+**Alternatives considered**: Storing the snapshot and lease again (a new record version for data that is never used after a restart), and one delta per commit (intermediate views that are already out of date).
+
+**Consequences**: No code changes. The number of deltas an agent receives says nothing about the number of commits. A revocation still reaches the agent, because the current state it is compiled from already contains it.
+
+## ADR-155 — P1 overlap warning covers interface prefixes only (narrows ADR-078)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-22 |
+| Status | Accepted |
+| Task | P1-04 (PG-45) |
+| Decision maker | Product owner |
+
+**Context**: ADR-078 asks for a warning when the overlay prefix overlaps a local host route. `zedhub-controller admin network` compares the prefixes of local interfaces only, so a static route or a route through a gateway is not reported.
+
+**Decision**: For Phase 1 the warning covers interface prefixes. Reading the host route table is not part of Phase 1. The rest of ADR-078 stays in force.
+
+**Alternatives considered**: Reading the Linux route table now (new netlink code and a rule for default routes, for an advisory message).
+
+**Consequences**: The absence of a warning does not mean that no route overlaps, and documents must not claim it does. The warning is advice, not a security control. Route inspection stays with PG-16.

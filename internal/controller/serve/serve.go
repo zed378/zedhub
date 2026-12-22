@@ -188,7 +188,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	events.Start(nil)
 
-	runErr := runLifecycle(ctx, srv, maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now}, ln)
+	runErr := runLifecycle(ctx, srv, maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now, events: events}, ln)
 	events.Shutdown(runErr)
 	return runErr
 }

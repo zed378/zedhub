@@ -254,7 +254,7 @@ This section defines the core P1 IPAM contract per [Addressing and routing](../.
 
 4. **Host-overlap risk reporting (`R-06`, `PG-16`):**
    - Because `100.64.0.0/10` is shared with ISPs and other VPNs, creation/read of a network inside `100.64.0.0/10` (and agent startup/route checks) must report the known overlap risk clearly to operators without silently altering host routing tables.
-   - **Overlap response (`ADR-078`):** A local host-route overlap is reported as a warning that it may shadow overlay addresses; unrelated host routes are not changed. Exact route inspection and diagnostic details remain open under `PG-16`.
+   - **Overlap response (`ADR-078`):** A local host-route overlap is reported as a warning that it may shadow overlay addresses; unrelated host routes are not changed. In P1 the warning covers local interface prefixes only (`ADR-155`). Route table inspection and diagnostic details remain open under `PG-16`.
 
 5. **Routing and DNS boundaries:**
    - **Phase 4 routing (`PG-16`):** Subnet routes and exit nodes (`0.0.0.0/0`, `::/0`) are out of P1 scope; no peer receives routes wider than its assigned `/32` and `/128`.

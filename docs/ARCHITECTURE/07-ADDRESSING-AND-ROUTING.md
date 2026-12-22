@@ -50,7 +50,7 @@ Once any node record exists, including a removed node, the network prefix is fro
 
 | Conflict | Required design treatment |
 |---|---|
-| Overlay prefix overlaps a local host route | Warn that the local route may shadow overlay addresses without changing unrelated host routes (ADR-078). The P1 check covers local interface prefixes only. |
+| Overlay prefix overlaps a local host route | Warn that the local route may shadow overlay addresses without changing unrelated host routes (ADR-078). The P1 check covers local interface prefixes only (ADR-155). |
 | Advertised LAN prefix overlaps overlay addresses | Define validation and precedence; PG-16 |
 | Multiple nodes advertise the same prefix | Define approval and route-selection behavior; PG-16 |
 | Removed node's address is reassigned | Prohibited in P1 by ADR-031; any later reuse requires PG-16 and SG-01 stale-state rules |

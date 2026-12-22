@@ -272,7 +272,7 @@ enum NodeLifecycleState {
 ```
 
 **Sequencing, serialization, and bounds rules:**
-1. **Per-view sequencer cutover (`ADR-030`, `ADR-051`):** Every committed outbox event has a monotonic commit position. A subscription takes a consistent committed database snapshot and its high-water position under the recipient's sequencer, then queues every later relevant commit as consecutive deltas before releasing the cutover. The dispatcher reads committed state only. This prevents a lost or duplicated update across snapshot-to-delta handoff.
+1. **Per-view sequencer cutover (`ADR-030`, `ADR-051`):** Every committed outbox event has a monotonic commit position. A subscription takes a consistent committed database snapshot and its high-water position under the recipient's sequencer, then queues the effect of every later relevant commit as consecutive deltas before releasing the cutover. Commits may be combined into one delta, and an unchanged view sends none (`ADR-154`). The dispatcher reads committed state only. This prevents a lost or duplicated update across snapshot-to-delta handoff.
 2. **Delta validation on agent:**
    - Reject if `network_id` or `recipient_node_id` does not match the agent's authenticated identity.
    - Reject if `protocol_major` is unsupported.

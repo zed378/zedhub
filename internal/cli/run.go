@@ -291,6 +291,8 @@ func classify(err error) (int, string) {
 			return 6, "peer is not in your authorized peer list or has no active echo grant"
 		case "TIMEOUT":
 			return 7, "operation timed out"
+		case "BUSY":
+			return 8, "daemon is busy with another operation; try again" // ADR-152
 		case "GATE_CLOSED":
 			return 1, "overlay packet gate is closed; inspect daemon status"
 		default:

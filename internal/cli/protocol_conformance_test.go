@@ -140,8 +140,8 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 		{"GATE_CLOSED", 1, "overlay packet gate is closed; inspect daemon status"},
 		{"TIMEOUT", 7, "operation timed out"},
 		{"UNIMPLEMENTED", 2, "daemon rejected an invalid or unsupported operation"},
-		// P1-12 section 11 does not assign BUSY; preserve its existing general-failure fallback.
-		{"BUSY", 1, "daemon rejected the operation; inspect daemon status"},
+		// ADR-152: scripts can tell a retryable refusal from a general failure.
+		{"BUSY", 8, "daemon is busy with another operation; try again"},
 		{"INTERNAL", 1, "daemon rejected the operation; inspect daemon status"},
 		{"SYNTHETIC_SECRET_FUTURE_CODE", 1, "daemon rejected the operation; inspect daemon status"},
 	} {

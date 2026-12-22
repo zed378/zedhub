@@ -264,7 +264,9 @@ addresses atomically. Reservations retain only node ID, network, IPv4 and IPv6
 indefinitely and continue to block both automatic and static address reuse
 (ADR-031, ADR-050). Maintenance deletes dependent detail before the node row,
 with at most 1000 total detail rows per transaction (`initial value`, ADR-141);
-remaining work continues on subsequent controller poll ticks. It uses the
+remaining work continues on subsequent controller poll ticks. A failed pass is
+logged and retried after 1 s to 30 s (initial values) without stopping the
+controller (ADR-153). Maintenance uses the
 injected clock and does not delete or rewrite audit events or policy revisions.
 Retain identity-bound retry bindings for 30 days (`initial
 value`); after expiry the tuple is a new request and a consumed credential still

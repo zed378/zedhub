@@ -109,6 +109,12 @@ func (e *EventLogger) Publish(err error) {
 	e.emit("netmap_publish", controllerErrorClass(err), err != nil)
 }
 
+// Maintenance records a failed removed-node pruning pass, or the first success
+// after a failure; ordinary passes are not logged (ADR-153, AB-21).
+func (e *EventLogger) Maintenance(err error) {
+	e.emit("maintenance", controllerErrorClass(err), err != nil)
+}
+
 func controllerErrorClass(err error) string {
 	switch {
 	case err == nil:

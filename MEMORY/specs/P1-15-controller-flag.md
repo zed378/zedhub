@@ -100,7 +100,7 @@ When `P1-15` is complete, the observable outcomes will be:
 
 After socket authorization and bounded payload validation, the lifecycle handler calls optional runtime capability `AbandonPending(ctx context.Context) error` before `Up` when true and the runtime implements it. A failure stops the request before `Up`. A runtime without that capability retains ordinary `Up` behavior; the handler never deletes files itself.
 
-The runtime removes `stateDir/enrollment-pending.json` only while no enrollment operation is running and the node is not enrolled. Enrolled nodes refuse with a fixed, input-independent `INVALID_ARGUMENT`-class error (CLI exit `2`). A running enrollment refuses without removing or replacing pending state. PG-41 tracks the CLI exit code for `BUSY`.
+The runtime removes `stateDir/enrollment-pending.json` only while no enrollment operation is running and the node is not enrolled. Enrolled nodes refuse with a fixed, input-independent `INVALID_ARGUMENT`-class error (CLI exit `2`). A running enrollment refuses without removing or replacing pending state. The CLI reports `BUSY` with exit `8` (ADR-152).
 
 Successful abandonment creates a fresh `client_op_id` (ADR-105) for the next ENROLL and validates the newly supplied controller/network binding (ADR-113/107); configured controller restrictions remain. Atomic removal leaves either the complete old file or absence, never partial JSON. The next ENROLL still requires a complete atomically saved new pending file and a pre-auth key. A later `up` must re-supply the key because it is never persisted.
 

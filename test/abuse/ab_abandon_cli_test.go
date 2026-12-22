@@ -37,6 +37,8 @@ func TestAB21_AbandonCLI_StrictDispatchAndSecretErasure(t *testing.T) {
 				want = 0
 			case "INVALID_ARGUMENT":
 				want = 2
+			case "BUSY":
+				want = 8 // ADR-152
 			}
 			if exit != want {
 				t.Fatalf("exit=%d want=%d", exit, want)

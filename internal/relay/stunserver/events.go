@@ -58,6 +58,18 @@ func (e *EventLogger) Shutdown(err error) {
 	e.emit("shutdown", errorClass(err), err != nil)
 }
 
+// ClockSkew records a transition to >30 s clock difference between controller
+// and relay without logging any timestamp or difference value (ADR-166, AB-21).
+func (e *EventLogger) ClockSkew() {
+	e.emit("clock_skew", "clock_skew", true)
+}
+
+// FeedState records a change in the outcome of relay state feed fetches. A
+// relay whose feed stays failed refuses new admissions, so operators must see it.
+func (e *EventLogger) FeedState(category string) {
+	e.emit("feed", sanitizeReason(category), category != "none")
+}
+
 func (e *EventLogger) emit(event, reason string, failed bool) {
 	if e == nil {
 		return
@@ -71,7 +83,8 @@ func (e *EventLogger) emit(event, reason string, failed bool) {
 
 func sanitizeReason(reason string) string {
 	switch reason {
-	case "none", "config", "unsupported", "listen", "canceled", "deadline", "failure":
+	case "none", "config", "unsupported", "listen", "identity", "feed", "clock_skew",
+		"tls", "oversized", "unauthenticated", "challenge", "state", "canceled", "deadline", "failure":
 		return reason
 	default:
 		return "failure"

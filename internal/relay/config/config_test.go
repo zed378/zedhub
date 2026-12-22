@@ -177,3 +177,122 @@ func FuzzRelayConfig(f *testing.F) {
 		}
 	})
 }
+
+func TestParseFeedConfigurations(t *testing.T) {
+	const (
+		validRelayID = "55555555-5555-4555-8555-555555555555"
+		validCtrlID  = "controller.test"
+		validCtrlURL = "https://controller.test:8443"
+		validCAFile  = "/etc/zedhub/ca.pem"
+		validIDDir   = "/var/lib/zedhub/relay"
+	)
+	canary := "synth" + "-" + "feed" + "-" + "canary" + "-9f2a"
+
+	t.Run("stun only keeps feed nil", func(t *testing.T) {
+		cfg, err := Parse([]byte(`{"stunListen":["127.0.0.1:3478"]}`))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Feed != nil {
+			t.Fatalf("expected nil Feed, got %+v", cfg.Feed)
+		}
+	})
+
+	t.Run("identityDir alone keeps feed nil", func(t *testing.T) {
+		cfg, err := Parse([]byte(`{"stunListen":["127.0.0.1:3478"],"identityDir":"` + validIDDir + `"}`))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Feed != nil || cfg.IdentityDir != validIDDir {
+			t.Fatalf("unexpected config: %+v", cfg)
+		}
+	})
+
+	t.Run("feed without caFile", func(t *testing.T) {
+		in := `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`
+		cfg, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Feed == nil {
+			t.Fatal("expected non-nil Feed")
+		}
+		if cfg.Feed.RelayID != validRelayID || cfg.Feed.ControllerID != validCtrlID || cfg.Feed.ControllerURL != validCtrlURL || cfg.Feed.CAFile != "" || cfg.IdentityDir != validIDDir {
+			t.Fatalf("unexpected Feed: %+v", cfg.Feed)
+		}
+		// Optional caFile omitted -> RootCAs returns (nil, nil).
+		if pool, err := cfg.Feed.RootCAs(); err != nil || pool != nil {
+			t.Fatalf("RootCAs() = (%v, %v), want (nil, nil)", pool, err)
+		}
+	})
+
+	t.Run("feed with caFile", func(t *testing.T) {
+		in := `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","caFile":"` + validCAFile + `","identityDir":"` + validIDDir + `"}`
+		cfg, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Feed == nil || cfg.Feed.CAFile != validCAFile {
+			t.Fatalf("unexpected Feed: %+v", cfg.Feed)
+		}
+		// Unloaded config with caFile configured must fail closed instead of falling back to system roots.
+		if pool, err := cfg.Feed.RootCAs(); !errors.Is(err, ErrInvalidConfig) || pool != nil {
+			t.Fatalf("unloaded RootCAs() with caFile = (%v, %v), want (nil, ErrInvalidConfig)", pool, err)
+		}
+	})
+
+	t.Run("feed size boundary 4 KiB", func(t *testing.T) {
+		base := `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","caFile":"` + validCAFile + `","identityDir":"` + validIDDir + `"}`
+		atLimit := base + strings.Repeat(" ", MaxConfigBytes-len(base))
+		if _, err := Parse([]byte(atLimit)); err != nil {
+			t.Fatalf("rejected feed config at %d bytes: %v", MaxConfigBytes, err)
+		}
+		if _, err := Parse([]byte(atLimit + " ")); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("accepted oversized feed config: %v", err)
+		}
+	})
+
+	invalid := []struct {
+		name string
+		in   string
+	}{
+		{"only relayId", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `"}`},
+		{"identityDir with caFile only", `{"stunListen":["127.0.0.1:3478"],"caFile":"` + validCAFile + `","identityDir":"` + validIDDir + `"}`},
+		{"identityDir with relayId only", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","identityDir":"` + validIDDir + `"}`},
+		{"relative identityDir alone", `{"stunListen":["127.0.0.1:3478"],"identityDir":"relay"}`},
+		{"only caFile", `{"stunListen":["127.0.0.1:3478"],"caFile":"` + validCAFile + `"}`},
+		{"missing identityDir", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `"}`},
+		{"missing controllerUrl", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","identityDir":"` + validIDDir + `"}`},
+		{"missing controllerId", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"missing relayId", `{"stunListen":["127.0.0.1:3478"],"controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"uppercase relayId", `{"stunListen":["127.0.0.1:3478"],"relayId":"55555555-5555-4555-8555-55555555555A","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"non-uuid relayId", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + canary + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"empty controllerId", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"http controllerUrl", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"http://controller.test:8080","identityDir":"` + validIDDir + `"}`},
+		{"controllerUrl with path", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"https://controller.test/path","identityDir":"` + validIDDir + `"}`},
+		{"controllerUrl with userinfo", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"https://u:` + canary + `@controller.test","identityDir":"` + validIDDir + `"}`},
+		{"controllerUrl with query", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"https://controller.test?a=1","identityDir":"` + validIDDir + `"}`},
+		{"relative caFile", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","caFile":"ca.pem","identityDir":"` + validIDDir + `"}`},
+		{"empty caFile", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","caFile":"","identityDir":"` + validIDDir + `"}`},
+		{"null caFile", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","caFile":null,"identityDir":"` + validIDDir + `"}`},
+		{"caFile dotdot", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","caFile":"/etc/../tmp/ca.pem","identityDir":"` + validIDDir + `"}`},
+		{"relative identityDir", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"relay"}`},
+		{"root identityDir", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"/"}`},
+		{"dotdot identityDir", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"/var/lib/../tmp/relay"}`},
+		{"case variant relayID", `{"stunListen":["127.0.0.1:3478"],"relayID":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"case variant controllerURL", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerURL":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"duplicate feed key", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+		{"case-folded duplicate feed key", `{"stunListen":["127.0.0.1:3478"],"relayId":"` + validRelayID + `","RELAYID":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"}`},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte(tc.in))
+			if !errors.Is(err, ErrInvalidConfig) || cfg != nil {
+				t.Fatalf("Parse(%s) = (%v, %v), want (nil, ErrInvalidConfig)", tc.name, cfg, err)
+			}
+			if strings.Contains(err.Error(), canary) {
+				t.Fatalf("AB-21 error leaked canary: %v", err)
+			}
+		})
+	}
+}

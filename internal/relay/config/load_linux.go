@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/zed378/zedhub/internal/agent/cafile"
 )
 
 func loadFile(path string) (*Config, error) {
@@ -15,7 +17,18 @@ func loadFile(path string) (*Config, error) {
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
-	return Parse(data)
+	cfg, err := Parse(data)
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.Feed != nil && cfg.Feed.CAFile != "" {
+		pool, err := cafile.Load(cfg.Feed.CAFile)
+		if err != nil {
+			return nil, ErrInvalidConfig
+		}
+		cfg.Feed.rootCAs = pool
+	}
+	return cfg, nil
 }
 
 func readRootConfig(path string) ([]byte, error) {

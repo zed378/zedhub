@@ -4,10 +4,17 @@ package config
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"path"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/strictjson"
 )
 
@@ -29,9 +36,35 @@ var (
 
 var broadcastV4 = netip.AddrFrom4([4]byte{255, 255, 255, 255})
 
-// Config is the non-secret root-owned zedhub-relay configuration (Q-P201-4).
+// FeedConfig holds the optional relay state feed settings (ADR-166).
+type FeedConfig struct {
+	RelayID       string
+	ControllerID  string
+	ControllerURL string
+	CAFile        string
+	rootCAs       *x509.CertPool
+}
+
+// RootCAs returns a clone of the CA bundle loaded by Load when CAFile is set.
+// When CAFile is empty it returns (nil, nil) so Go verifies against system roots.
+// When CAFile is set on an unloaded config it fails closed (AB-10).
+func (f *FeedConfig) RootCAs() (*x509.CertPool, error) {
+	if f == nil || f.CAFile == "" {
+		return nil, nil
+	}
+	if f.rootCAs == nil {
+		return nil, ErrInvalidConfig
+	}
+	return f.rootCAs.Clone(), nil
+}
+
+// Config is the non-secret root-owned zedhub-relay configuration (Q-P201-4, ADR-166).
 type Config struct {
 	STUNListen []netip.AddrPort
+	// IdentityDir may be set without Feed: the controller assigns relayId only
+	// after it is given the public key that --print-identity prints.
+	IdentityDir string
+	Feed        *FeedConfig
 }
 
 // Parse decodes a bounded strict JSON relay configuration. Unknown and duplicate
@@ -51,8 +84,15 @@ func Parse(data []byte) (*Config, error) {
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
 		return nil, ErrInvalidConfig
 	}
-	var rawListen json.RawMessage
-	seen := make(map[string]struct{}, 1)
+	var (
+		rawListen        json.RawMessage
+		rawRelayID       json.RawMessage
+		rawControllerID  json.RawMessage
+		rawControllerURL json.RawMessage
+		rawCAFile        json.RawMessage
+		rawIdentityDir   json.RawMessage
+	)
+	seen := make(map[string]struct{}, 6)
 	for d.More() {
 		keyTok, err := d.Token()
 		if err != nil {
@@ -73,6 +113,16 @@ func Parse(data []byte) (*Config, error) {
 		switch key {
 		case "stunListen":
 			rawListen = val
+		case "relayId":
+			rawRelayID = val
+		case "controllerId":
+			rawControllerID = val
+		case "controllerUrl":
+			rawControllerURL = val
+		case "caFile":
+			rawCAFile = val
+		case "identityDir":
+			rawIdentityDir = val
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -85,7 +135,93 @@ func Parse(data []byte) (*Config, error) {
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
-	return &Config{STUNListen: addrs}, nil
+	var identityDir string
+	if len(rawIdentityDir) != 0 {
+		identityDir, err = parseRequiredString(rawIdentityDir)
+		if err != nil || !validAbsolutePath(identityDir) {
+			return nil, ErrInvalidConfig
+		}
+	}
+	feedCfg, err := parseFeedConfig(rawRelayID, rawControllerID, rawControllerURL, rawCAFile)
+	if err != nil || (feedCfg != nil && identityDir == "") {
+		return nil, ErrInvalidConfig
+	}
+	return &Config{STUNListen: addrs, IdentityDir: identityDir, Feed: feedCfg}, nil
+}
+
+func parseFeedConfig(rawRelayID, rawControllerID, rawControllerURL, rawCAFile json.RawMessage) (*FeedConfig, error) {
+	reqCount := 0
+	for _, r := range []json.RawMessage{rawRelayID, rawControllerID, rawControllerURL} {
+		if len(r) != 0 {
+			reqCount++
+		}
+	}
+	if reqCount == 0 {
+		if len(rawCAFile) != 0 {
+			return nil, ErrInvalidConfig
+		}
+		return nil, nil
+	}
+	if reqCount != 3 {
+		return nil, ErrInvalidConfig
+	}
+	relayID, err := parseRequiredString(rawRelayID)
+	if err != nil || controlproto.ValidateCanonicalUUID(relayID) != nil {
+		return nil, ErrInvalidConfig
+	}
+	controllerID, err := parseRequiredString(rawControllerID)
+	if err != nil || controlproto.ValidateOpaqueID(controllerID, 1, controlproto.MaxControllerIDBytes) != nil {
+		return nil, ErrInvalidConfig
+	}
+	controllerURL, err := parseRequiredString(rawControllerURL)
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if _, err := control.ParseControllerURL(controllerURL); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	var caFile string
+	if len(rawCAFile) != 0 {
+		caFile, err = parseRequiredString(rawCAFile)
+		if err != nil || !validAbsolutePath(caFile) {
+			return nil, ErrInvalidConfig
+		}
+	}
+	return &FeedConfig{
+		RelayID:       relayID,
+		ControllerID:  controllerID,
+		ControllerURL: controllerURL,
+		CAFile:        caFile,
+	}, nil
+}
+
+func parseRequiredString(raw json.RawMessage) (string, error) {
+	e := bytes.TrimSpace(raw)
+	if len(e) == 0 || e[0] != '"' {
+		return "", ErrInvalidConfig
+	}
+	var s string
+	if err := json.Unmarshal(e, &s); err != nil || s == "" || strings.IndexByte(s, 0) >= 0 || strings.ContainsRune(s, utf8.RuneError) {
+		return "", ErrInvalidConfig
+	}
+	return s, nil
+}
+
+func validAbsolutePath(s string) bool {
+	if !strings.HasPrefix(s, "/") {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	return path.Clean(s) != "/"
 }
 
 // Load reads and validates a root-owned relay configuration file on Linux.

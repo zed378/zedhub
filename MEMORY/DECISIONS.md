@@ -3308,3 +3308,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: A bounded port guessing design. It sends many probes to one host, works only some of the time, and is excluded by the P2-03 card.
 
 **Consequences**: Traffic between such nodes always depends on a relay. The lab expects 36 of its 45 member pairs to open directly and 9 to stay closed.
+
+## ADR-185 — Path selection between relay and direct paths
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (all values are `initial value`); ends the interim rule of ADR-181 |
+| Task | P2-07, P2-11 (PG-13, SG-03; OD-P207-1 to OD-P207-8) |
+| Decision maker | Product owner |
+
+**Context**: ADR-170 replaces the relay with a stable direct path. Still open were how to prove stability, how to notice a dead path, and what happens to the relay pair and to an administrator's endpoint. The prober drops a silent path only after 75 s, and ADR-127 asks for 10 s.
+
+**Decision**: The relay pair of a peer stays open while the peer uses a direct path. Every direct path needs an authenticated confirmation, also the administrator's endpoint and also when the relay is down. An agent checks its active direct path when it has sent traffic for 5 s and received none; without an answer in 2 s it returns to the relay. A direct path must answer a second probe near the end of its 5 s trial. Another direct path wins only when it is 20% and 5 ms faster for 5 s. A lost path waits 30 s before its next trial, and two changes between direct paths are at least 15 s apart. The path manager checks each address again before use. Networks without a relay keep the Phase 1 behavior.
+
+**Alternatives considered**: Closing idle relay pairs (slower fallback, more token requests). Using the unconfirmed administrator's endpoint while the relay is down (a stale address could be used). A probe every 5 s for every peer (constant extra traffic). Shorter waiting times (more risk of flapping).
+
+**Consequences**: Each relay holds a pair for every peer, also when unused. A peer whose path died while idle is noticed only when traffic starts, or by the 75 s limit. When the relay is down and no direct path is confirmed, the peer is not reachable. P2-11 measures the values.

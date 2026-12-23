@@ -520,6 +520,47 @@ func TestHomeIsAnnouncedOnlyOnceConnected(t *testing.T) {
 	})
 }
 
+// A slow report of an old home state must not arrive after a newer one, or the
+// selector would replace a connected relay.
+func TestHomeStatesAreReportedInOrder(t *testing.T) {
+	f := newFixture(t)
+	a := rid(t, relayA)
+	view := viewOf([]string{relayA}, peerView(1, ""))
+	f.Prepare(view, 1)
+	f.Installed(view, 1)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	var got []relayselect.HomeState
+	f.cfg.OnHomeState = func(s relayselect.HomeConnState) {
+		if s.State == relayselect.HomeStateDown {
+			close(entered)
+			<-release
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, s.State)
+	}
+	f.sender.Store(&relayBox{f.relay})
+
+	var wg sync.WaitGroup
+	wg.Go(func() { f.SetHome(relayA) })
+	<-entered
+	f.relay.mu.Lock()
+	f.relay.pairs[pairID{a, pkey(1)}] = true
+	f.relay.mu.Unlock()
+	newer := make(chan struct{})
+	wg.Go(func() { f.refresh(nil); close(newer) })
+	select {
+	case <-newer:
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	wg.Wait()
+	if len(got) != 2 || got[1] != relayselect.HomeStateUp {
+		t.Fatalf("reported states = %v, want the newest last", got)
+	}
+}
+
 func TestMissingControllerIsNoRelayFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)

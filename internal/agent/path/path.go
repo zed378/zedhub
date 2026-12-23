@@ -150,6 +150,9 @@ type Manager struct {
 	noTokens atomic.Bool
 	retryNow atomic.Bool
 
+	// reportMu is held during a state report, and mu is taken inside it.
+	reportMu sync.Mutex
+
 	mu     sync.Mutex
 	known  map[string]string // last home relay per visible peer (SC-P206-2)
 	peers  []peer            // sorted by node ID
@@ -159,6 +162,8 @@ type Manager struct {
 	oldHomeUntil             time.Time
 	homeState                relayselect.HomeConnState
 	relayPathUp              bool
+	reportedHome             relayselect.HomeConnState
+	reportedPathUp           bool
 
 	selectors map[peerKey]*selector // path-managed peers only
 	selecting bool                  // a peer has or tries a direct path
@@ -277,6 +282,7 @@ func (m *Manager) SetHome(relayID string) {
 	if m.home != relayID {
 		m.home = relayID
 		m.homeState = relayselect.HomeConnState{}
+		m.reportedHome = relayselect.HomeConnState{}
 	}
 	done := m.refreshLocked(time.Now(), nil)
 	m.mu.Unlock()
@@ -466,10 +472,7 @@ func (m *Manager) refreshLocked(now time.Time, counters map[peerKey]wg.PeerTraff
 
 	homeUp := box != nil && m.connectedLocked(box, m.home)
 	announced := m.announceLocked(homeUp, now)
-	state := m.homeStateLocked(box, homeUp, now)
-	stateChanged := state != m.homeState
-	m.homeState = state
-	pathChanged := relayUp != m.relayPathUp
+	m.homeState = m.homeStateLocked(box, homeUp, now)
 	m.relayPathUp = relayUp
 	if rejected && !m.rejected {
 		after = append(after, func() { m.cfg.OnSelect(EventDirectRejected) })
@@ -483,12 +486,26 @@ func (m *Manager) refreshLocked(now time.Time, counters map[peerKey]wg.PeerTraff
 			m.cfg.OnAnnounce()
 			m.signal()
 		}
-		if stateChanged {
-			m.cfg.OnHomeState(state)
-		}
-		if pathChanged {
-			m.cfg.OnRelayPath(relayUp)
-		}
+		m.reportStates()
+	}
+}
+
+// reportStates reports the current states, not those of the refresh that calls
+// it. Refreshes overlap, and an old state that arrives last would make the
+// selector replace a connected relay.
+func (m *Manager) reportStates() {
+	m.reportMu.Lock()
+	defer m.reportMu.Unlock()
+	m.mu.Lock()
+	home, pathUp := m.homeState, m.relayPathUp
+	homeChanged, pathChanged := home != m.reportedHome, pathUp != m.reportedPathUp
+	m.reportedHome, m.reportedPathUp = home, pathUp
+	m.mu.Unlock()
+	if homeChanged {
+		m.cfg.OnHomeState(home)
+	}
+	if pathChanged {
+		m.cfg.OnRelayPath(pathUp)
 	}
 }
 

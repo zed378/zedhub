@@ -141,3 +141,42 @@ func TestAB10_LoadRetainsIndependentExplicitTrust(t *testing.T) {
 		t.Fatal("caller mutation changed configuration trust")
 	}
 }
+
+func TestAB10_LoadRelayCAFile(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root for configuration ownership")
+	}
+	ca, _ := configCA(t, 1, true)
+	relayCA, _ := configCA(t, 2, true)
+	path, caPath := configFile(t, ca)
+	relayPath := filepath.Join(filepath.Dir(caPath), "relay-ca.pem")
+	data, err := json.Marshal(Config{ControllerURL: "https://controller.example", ControllerID: "controller.example", CAFile: caPath, RelayCAFile: relayPath, StateDir: filepath.Dir(caPath), ListenPort: 51820})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// ADR-177: a configured but missing or invalid bundle fails closed.
+	if cfg, err := Load(path); cfg != nil || err != ErrInvalidConfig {
+		t.Fatal("missing relay CA bundle accepted")
+	}
+	if err := os.WriteFile(relayPath, []byte("SYNTHETIC_SECRET_CA"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load(path); cfg != nil || err != ErrInvalidConfig {
+		t.Fatal("malformed relay CA bundle accepted")
+	}
+	if err := os.WriteFile(relayPath, relayCA, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := cfg.RelayRootCAs()
+	want := x509.NewCertPool()
+	if err != nil || !want.AppendCertsFromPEM(relayCA) || !pool.Equal(want) {
+		t.Fatal("relay trust differs from the configured bundle")
+	}
+}

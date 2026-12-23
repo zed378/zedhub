@@ -30,6 +30,14 @@ func loadFile(path string) (*Config, error) {
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
+	// ADR-177: a configured relay bundle must load; there is no fallback to the
+	// system roots.
+	if cfg.RelayCAFile != "" {
+		cfg.relayRootCAs, err = cafile.Load(cfg.RelayCAFile)
+		if err != nil {
+			return nil, ErrInvalidConfig
+		}
+	}
 	return cfg, nil
 }
 

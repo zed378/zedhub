@@ -32,12 +32,14 @@ type Config struct {
 	ControllerURL string `json:"controllerURL,omitempty"`
 	ControllerID  string `json:"controllerID"`
 	CAFile        string `json:"caFile"`
+	RelayCAFile   string `json:"relayCAFile,omitempty"`
 	ProxyFile     string `json:"proxyFile,omitempty"`
 	StateDir      string `json:"stateDir,omitempty"`
 	OperatorGroup string `json:"operatorGroup,omitempty"`
 	ListenPort    uint16 `json:"listenPort"`
 	InterfaceName string `json:"interfaceName,omitempty"`
 	rootCAs       *x509.CertPool
+	relayRootCAs  *x509.CertPool
 }
 
 // Parse decodes a bounded strict JSON configuration. Values are never included
@@ -58,13 +60,14 @@ func Parse(data []byte) (*Config, error) {
 		ControllerURL json.RawMessage
 		ControllerID  json.RawMessage
 		CAFile        json.RawMessage
+		RelayCAFile   json.RawMessage
 		ProxyFile     json.RawMessage
 		StateDir      json.RawMessage
 		OperatorGroup json.RawMessage
 		ListenPort    json.RawMessage
 		InterfaceName json.RawMessage
 	}
-	seen := make(map[string]struct{}, 7)
+	seen := make(map[string]struct{}, 9)
 	for d.More() {
 		keyToken, err := d.Token()
 		if err != nil {
@@ -89,6 +92,8 @@ func Parse(data []byte) (*Config, error) {
 			raw.ControllerID = value
 		case "caFile":
 			raw.CAFile = value
+		case "relayCAFile":
+			raw.RelayCAFile = value
 		case "proxyFile":
 			raw.ProxyFile = value
 		case "stateDir":
@@ -139,6 +144,9 @@ func Parse(data []byte) (*Config, error) {
 	if cfg.CAFile, err = requiredString(raw.CAFile); err != nil {
 		return nil, ErrInvalidConfig
 	}
+	if cfg.RelayCAFile, err = optionalString(raw.RelayCAFile); err != nil {
+		return nil, ErrInvalidConfig
+	}
 	if cfg.ProxyFile, err = optionalString(raw.ProxyFile); err != nil {
 		return nil, ErrInvalidConfig
 	}
@@ -158,7 +166,7 @@ func Parse(data []byte) (*Config, error) {
 			return nil, ErrInvalidConfig
 		}
 	}
-	if !validAbsolutePath(cfg.CAFile) || !validAbsolutePath(cfg.StateDir) || (cfg.ProxyFile != "" && !validAbsolutePath(cfg.ProxyFile)) || !validGroup(cfg.OperatorGroup) {
+	if !validAbsolutePath(cfg.CAFile) || (cfg.RelayCAFile != "" && !validAbsolutePath(cfg.RelayCAFile)) || !validAbsolutePath(cfg.StateDir) || (cfg.ProxyFile != "" && !validAbsolutePath(cfg.ProxyFile)) || !validGroup(cfg.OperatorGroup) {
 		return nil, ErrInvalidConfig
 	}
 	return &cfg, nil
@@ -176,6 +184,23 @@ func (c *Config) RootCAs() (*x509.CertPool, error) {
 		return nil, ErrInvalidConfig
 	}
 	return c.rootCAs.Clone(), nil
+}
+
+// RelayRootCAs returns a copy of the optional relay trust bundle validated by
+// Load (ADR-177, OD-P205-07). When RelayCAFile is omitted, it returns (nil, nil)
+// so callers verify relays against OS system roots. When RelayCAFile is set
+// without a loaded bundle, it fails closed instead of falling back to system roots.
+func (c *Config) RelayRootCAs() (*x509.CertPool, error) {
+	if c == nil {
+		return nil, ErrInvalidConfig
+	}
+	if c.RelayCAFile == "" {
+		return nil, nil
+	}
+	if c.relayRootCAs == nil {
+		return nil, ErrInvalidConfig
+	}
+	return c.relayRootCAs.Clone(), nil
 }
 
 func requiredString(raw json.RawMessage) (string, error) {

@@ -9,23 +9,29 @@ import (
 )
 
 func TestParseAcceptsDocumentedFieldsAndDefaults(t *testing.T) {
-	cfg, err := Parse([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","proxyFile":"/etc/zedhub/proxy.json","stateDir":"/var/lib/zedhub/agent","operatorGroup":"zedhub","listenPort":65535}`))
+	cfg, err := Parse([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":"/etc/zedhub/relay-ca.pem","proxyFile":"/etc/zedhub/proxy.json","stateDir":"/var/lib/zedhub/agent","operatorGroup":"zedhub","listenPort":65535}`))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if cfg.ControllerURL != "https://controller.example" || cfg.CAFile != "/etc/zedhub/ca.pem" || cfg.ProxyFile != "/etc/zedhub/proxy.json" || cfg.StateDir != "/var/lib/zedhub/agent" || cfg.OperatorGroup != "zedhub" {
+	if cfg.ControllerURL != "https://controller.example" || cfg.CAFile != "/etc/zedhub/ca.pem" || cfg.RelayCAFile != "/etc/zedhub/relay-ca.pem" || cfg.ProxyFile != "/etc/zedhub/proxy.json" || cfg.StateDir != "/var/lib/zedhub/agent" || cfg.OperatorGroup != "zedhub" {
 		t.Fatalf("unexpected config: %+v", cfg)
 	}
 
 	if cfg.ControllerID != "controller.example" || cfg.ListenPort != 65535 {
 		t.Fatal("ADR-097 fields were not preserved")
 	}
+	if pool, err := cfg.RelayRootCAs(); err != ErrInvalidConfig || pool != nil {
+		t.Fatalf("unloaded config with relayCAFile must fail closed, got pool=%v err=%v", pool, err)
+	}
 	cfg, err = Parse([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem"}`))
 	if err != nil {
 		t.Fatalf("Parse() with defaults error = %v", err)
 	}
-	if cfg.StateDir != DefaultStateDir || cfg.ProxyFile != "" || cfg.OperatorGroup != "" || cfg.ListenPort != 51820 {
+	if cfg.StateDir != DefaultStateDir || cfg.RelayCAFile != "" || cfg.ProxyFile != "" || cfg.OperatorGroup != "" || cfg.ListenPort != 51820 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	if pool, err := cfg.RelayRootCAs(); err != nil || pool != nil {
+		t.Fatalf("omitted relayCAFile must return nil pool for OS roots, got pool=%v err=%v", pool, err)
 	}
 
 	omitted := Config{ControllerID: "controller.example", CAFile: "/etc/zedhub/ca.pem", ListenPort: DefaultListenPort}
@@ -121,6 +127,15 @@ func TestParseRejectsInvalidControllerAndPaths(t *testing.T) {
 		`{"controllerURL":"http://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem"}`,
 		`{"controllerURL":"https://controller.example/path","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem"}`,
 		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"relative.pem"}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":"relative.pem"}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":""}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":null}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":123}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":"/etc/zedhub/a\n.pem"}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":"/etc/zedhub/\u0000.pem"}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":"/etc/zedhub/\ud800.pem"}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","relayCAFile":"/a.pem","relayCAFile":"/b.pem"}`,
+		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","RelayCAFile":"/a.pem"}`,
 		`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/etc/zedhub/ca.pem","operatorGroup":"bad/group"}`,
 	} {
 		if _, err := Parse([]byte(input)); err == nil {
@@ -132,6 +147,8 @@ func TestParseRejectsInvalidControllerAndPaths(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca-\ud800.pem"}`))
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca-\ud83d\ude00.pem"}`))
+	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca","relayCAFile":"/relay-ca.pem"}`))
+	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca","relayCAFile":"relative.pem"}`))
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca"}`))
 	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","interfaceName":"zhlab-agent0"}`))
 	f.Add([]byte(`{"controllerURL":"https://controller.example","controllerID":"controller.example","caFile":"/ca","interfaceName":null}`))
@@ -151,6 +168,9 @@ func FuzzParse(f *testing.F) {
 		}
 		if !validInterfaceName(cfg.InterfaceName) {
 			t.Fatal("accepted configuration violates ADR-104 interface bounds")
+		}
+		if cfg.RelayCAFile != "" && !validAbsolutePath(cfg.RelayCAFile) {
+			t.Fatal("accepted configuration violates ADR-177 relayCAFile path rules")
 		}
 		if err := controlproto.ValidateOpaqueID(cfg.ControllerID, 1, controlproto.MaxControllerIDBytes); err != nil {
 			t.Fatal("accepted invalid controller identity")

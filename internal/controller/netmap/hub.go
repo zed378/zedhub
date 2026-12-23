@@ -4,6 +4,7 @@
 package netmap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -534,6 +535,9 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 			// ADR-051: never emit a delta that alters effective authorization under the same revision.
 			return status.Error(codes.Aborted, "policy changed without revision increment")
 		}
+		if discoKeysChanged(sub.lastView, nextSnap) {
+			return status.Error(codes.Aborted, "disco key changed without revision increment")
+		}
 	}
 
 	env := &controlv1.NetmapEnvelope{
@@ -650,7 +654,7 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		if p.Node.Endpoint != "" {
 			endpoints = []string{p.Node.Endpoint}
 		}
-		peers = append(peers, &controlv1.PeerView{
+		view := &controlv1.PeerView{
 			NodeId:              p.Node.NodeID.String(),
 			NodePublicKey:       append([]byte(nil), p.ActiveKey.NodePubKey[:]...),
 			AllowedIps:          []string{p4, p6},
@@ -658,7 +662,12 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 			LifecycleState:      controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
 			NodeKeyExpiresUnixS: p.ActiveKey.ExpiresAt,
 			MayInitiateEcho:     p.MayInitiateEcho,
-		})
+		}
+		// ADR-167: a 1.0 stream never carries the field.
+		if minor >= 1 && p.ActiveKey.DiscoPubKey != nil {
+			view.DiscoPublicKey = append([]byte(nil), p.ActiveKey.DiscoPubKey[:]...)
+		}
+		peers = append(peers, view)
 		if p.InboundGrantID != nil {
 			grants = append(grants, &controlv1.InboundEchoGrant{
 				GrantId:      p.InboundGrantID.String(),
@@ -717,6 +726,21 @@ func checkRelayMapSuccessor(prev, next *controlv1.RelayMap) error {
 		return status.Error(codes.Aborted, "relay map changed without revision increment")
 	}
 	return nil
+}
+
+// discoKeysChanged reports whether a peer that is in both views has another disco
+// key. The authorization digest does not cover these keys (ADR-174).
+func discoKeysChanged(prev, next *controlv1.NetmapSnapshot) bool {
+	keys := make(map[string][]byte, len(prev.GetPeers()))
+	for _, p := range prev.GetPeers() {
+		keys[p.GetNodeId()] = p.GetDiscoPublicKey()
+	}
+	for _, p := range next.GetPeers() {
+		if old, ok := keys[p.GetNodeId()]; ok && !bytes.Equal(old, p.GetDiscoPublicKey()) {
+			return true
+		}
+	}
+	return false
 }
 
 // compileRelayMap builds a validated protocol 1.1 RelayMap containing only public

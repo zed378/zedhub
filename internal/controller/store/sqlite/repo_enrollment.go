@@ -18,6 +18,9 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 	if params.AllocateIPs == nil && (params.StaticIPv4 == nil || params.StaticIPv6 == nil) {
 		return nil, fmt.Errorf("%w: IP allocator or static addresses are required", store.ErrInvalidInput)
 	}
+	if params.DiscoPubKey != nil && *params.DiscoPubKey == ([32]byte{}) {
+		return nil, fmt.Errorf("%w: invalid disco key", store.ErrInvalidInput)
+	}
 	if err := params.Audit.Validate(); err != nil {
 		return nil, err
 	}
@@ -161,6 +164,9 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 
 		var discoArg any
 		if params.DiscoPubKey != nil {
+			if err := requireUnusedDiscoKey(ctx, tx, params.NetworkID, nodeID, *params.DiscoPubKey); err != nil {
+				return err
+			}
 			discoArg = params.DiscoPubKey[:]
 		}
 		if _, err := tx.ExecContext(
@@ -357,6 +363,11 @@ func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store
 	// A replay admits the node like AUTHENTICATE does, so an expired key fails closed (AB-13).
 	if rec.Node.State != store.NodeStateActive || rec.ActiveKey.ExpiresAt <= params.NowUnix {
 		return nil, store.ErrInvalidTransition
+	}
+	// ADR-173: a retry never changes a stored disco key. A node without one
+	// registers it later on its stream, so a missing side is no conflict.
+	if params.DiscoPubKey != nil && rec.ActiveKey.DiscoPubKey != nil && *params.DiscoPubKey != *rec.ActiveKey.DiscoPubKey {
+		return nil, store.ErrConflict
 	}
 
 	return &store.EnrollResult{
@@ -642,6 +653,85 @@ func (s *Store) SetNodeEndpoint(ctx context.Context, params store.SetNodeEndpoin
 		return nil
 	})
 	return out, err
+}
+
+// SetNodeDiscoKey registers a disco key once (ADR-173).
+func (s *Store) SetNodeDiscoKey(ctx context.Context, params store.SetNodeDiscoKeyParams) (bool, error) {
+	if params.NetworkID.IsZero() || params.NodeID.IsZero() || params.DiscoPubKey == ([32]byte{}) {
+		return false, fmt.Errorf("%w: invalid disco key parameters", store.ErrInvalidInput)
+	}
+	if err := params.Audit.Validate(); err != nil {
+		return false, err
+	}
+
+	changed := false
+	err := s.withWriteTx(ctx, "set node disco key", func(tx *sql.Tx) error {
+		rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+		if err != nil {
+			return err
+		}
+		if rec.Node.State != store.NodeStateActive || rec.ActiveKey.ExpiresAt <= params.NowUnix {
+			return store.ErrInvalidTransition
+		}
+		if stored := rec.ActiveKey.DiscoPubKey; stored != nil {
+			if *stored != params.DiscoPubKey {
+				return store.ErrConflict
+			}
+			return nil
+		}
+		if err := requireUnusedDiscoKey(ctx, tx, params.NetworkID, params.NodeID, params.DiscoPubKey); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE node_public_keys SET disco_pubkey = ? WHERE key_id = ? AND network_id = ? AND disco_pubkey IS NULL`,
+			params.DiscoPubKey[:], rec.ActiveKey.KeyID[:], params.NetworkID[:],
+		); err != nil {
+			return err
+		}
+
+		// The revision must rise: agents refuse a peer whose disco key changes
+		// under the same policy revision (ADR-174).
+		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.NowUnix)
+		if err != nil {
+			return err
+		}
+		netID, nodeID := params.NetworkID, params.NodeID
+		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+			return err
+		}
+		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.disco_key.set", params.NowUnix); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return changed, nil
+}
+
+// requireUnusedDiscoKey refuses a key that another node of the network holds.
+// Disco keys are public to peers, and agents refuse a netmap in which two peers
+// share one, so a copied key could otherwise cut off every node that sees both
+// (AB-06, AB-12). Removed nodes no longer reach any netmap.
+func requireUnusedDiscoKey(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID, key [32]byte) error {
+	var used bool
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM node_public_keys k
+		   JOIN nodes n ON n.network_id = k.network_id AND n.node_id = k.node_id
+		   WHERE k.network_id = ? AND k.disco_pubkey = ? AND k.node_id <> ? AND k.superseded_at IS NULL AND n.state <> 'removed')`,
+		networkID[:], key[:], nodeID[:],
+	).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return store.ErrConflict
+	}
+	return nil
 }
 
 func (s *Store) TransitionNodeState(ctx context.Context, params store.TransitionNodeStateParams) (*store.NodeRecord, error) {

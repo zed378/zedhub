@@ -36,6 +36,10 @@ type Repository interface {
 	ListNodes(ctx context.Context, networkID ID, req PageRequest) (*Page[NodeRecord], error)
 	RenameNode(ctx context.Context, params RenameNodeParams) (*NodeRecord, error)
 	SetNodeEndpoint(ctx context.Context, params SetNodeEndpointParams) (*NodeRecord, error)
+	// SetNodeDiscoKey stores the disco key of an active node that has none and
+	// reports whether it changed anything. The same key again is a no-op; any
+	// other key, or a key of another node, returns ErrConflict (ADR-173).
+	SetNodeDiscoKey(ctx context.Context, params SetNodeDiscoKeyParams) (bool, error)
 	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
 
 	// Echo grants (ADR-029, ADR-043, ADR-062)

@@ -365,6 +365,16 @@ type SetNodeEndpointParams struct {
 	Audit     AuditInput
 }
 
+// SetNodeDiscoKeyParams defines inputs for the one-time registration of a node's
+// disco public key (ADR-173).
+type SetNodeDiscoKeyParams struct {
+	NetworkID   ID
+	NodeID      ID
+	DiscoPubKey [32]byte
+	NowUnix     int64
+	Audit       AuditInput
+}
+
 // CreateEchoGrantParams defines inputs for creating a directed P1 echo grant (ADR-062).
 type CreateEchoGrantParams struct {
 	GrantID      ID

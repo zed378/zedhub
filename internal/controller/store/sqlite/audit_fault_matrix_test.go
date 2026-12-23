@@ -167,6 +167,15 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 			return err
 		}
 	})
+	run("SetNodeDiscoKey", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		id := node(t, s, "disco", 1)
+		params := discoParams(network, id, randBytes32(t), now+2)
+		return func(s *sqlite.Store) error {
+			_, err := s.SetNodeDiscoKey(ctx, params)
+			return err
+		}
+	})
 	run("TransitionNodeState", policy, func(t *testing.T, s *sqlite.Store) mutation {
 		withNetwork(t, s)
 		id := node(t, s, "active", 1)

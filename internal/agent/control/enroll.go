@@ -69,7 +69,7 @@ func Enroll(ctx context.Context, cfg EnrollmentConfig) (*controlv1.SelfNode, err
 	auth, err := NewEnrollAuthenticator(EnrollAuthenticatorConfig{
 		Identity: cfg.Identity, PreAuthKey: credential,
 		ControllerID: cfg.ControllerID, NetworkID: cfg.NetworkID,
-		ClientOpID: cfg.ClientOpID,
+		ClientOpID: cfg.ClientOpID, IncludeDiscoKey: true,
 	})
 	if err != nil {
 		return nil, err

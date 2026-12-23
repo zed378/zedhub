@@ -199,3 +199,46 @@ It does not start `zedhubd` or a controller, because the agent only answers
 probes until P2-03. Key distribution, restart with a captured probe, and traffic
 of a running tunnel (P2-02 section 21.3, items 1, 4 and 5) are not covered here.
 
+## Relay-first agents (P2-06 U7)
+
+```bash
+sudo bash test/lab/relay.sh --output /tmp/zhlab-relay-evidence
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/relay.sh --output /tmp/zhlab-relay-evidence
+```
+
+`test/lab/relay.sh` (with helpers in `test/lab/lib/relay.sh`) sources
+`test/lab/run.sh` with `ZHLAB_TOPOLOGY_ONLY=1` and adds a second symmetric NAT
+pair for member B, a symmetric NAT pair for ungranted member C, and two
+separate `zhlab-` namespaces for `zedhub-relay`. It builds or reuses
+(`ZHLAB_BIN_DIR`) `zedhub-controller`, `zedhubd`, `zedhub`, and `zedhub-relay`,
+generates a throw-away ECDSA P-256 lab CA and non-CA server leaf certificates
+with `openssl` (without touching host networking, DNS, or `/etc/hosts`), and
+checks:
+
+1. Direct-UDP-blocked kernel `ping` from A to B over a relay (measuring time
+   to the first reply).
+2. Home-relay selection with `80 ms` `tc netem` delay on `relay1` before agents
+   start, comparing per-relay interface byte deltas and `ss` established TCP
+   counts. Because `zedhub-relay` does not expose metrics or connection/pair
+   counts (`forward.Server.Stats()` is internal only), the metrics sub-check is
+   marked `SKIP`.
+3. Failover to `relay1` within `60 s` after stopping `relay2`, recording the
+   measured recovery time.
+4. Stopping both relays: ping fails and uplink captures on A and B contain no
+   packet between A and B and no WireGuard packet to any other address.
+5. Relay captures are non-empty and contain no canary payload bytes from the
+   ping traffic.
+6. After restarting both relays so A->B works again, ungranted member C has an
+   empty peer list and receives no answer from A or B. Because `zedhub-relay`
+   exposes no pair-list/pair-count interface and logs no node or pair
+   identifiers (AB-09, AB-21), the relay pair-absence sub-check is marked
+   `SKIP`.
+
+Each step prints `PASS`, `FAIL`, or `SKIP` with a reason; any `FAIL` exits
+non-zero, and the cleanup trap removes all run-owned processes, temporary
+fixtures/keys, and `zhlab-` namespaces while verifying root links and the
+stateless nftables hash are unchanged. The script requires root on Linux with
+`ip`, `nft`, `go`, `openssl`, `python3`, `tcpdump`, `tc`, `ss`, and `ping`.
+Linux execution evidence is still required; `internal/agent/bootstrap/run_linux.go`
+does not yet wire `relayclient` or `internal/agent/path` on this branch.
+

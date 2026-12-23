@@ -709,6 +709,7 @@ func TestRelayClient_TLS13AndALPN(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("EnsurePair() error = %v, want %v", err, tc.wantErr)
 			}
+			c.Close()
 			if !fetcher.allTokensZeroed() {
 				t.Fatal("issued token was not zeroed after TLS failure")
 			}
@@ -859,6 +860,7 @@ func TestRelayClient_HTTPConnectNoDirectFallback(t *testing.T) {
 		if afterConns != beforeConns {
 			t.Fatalf("relay received direct connection after proxy failure: before=%d after=%d", beforeConns, afterConns)
 		}
+		c.Close()
 		if !fetcher.allTokensZeroed() {
 			t.Fatal("token was not zeroed after proxy failure")
 		}
@@ -912,9 +914,6 @@ func TestRelayClient_OneConnManyPairsAndTokenZeroing(t *testing.T) {
 	conns, auths, admits, _ := srv.stats()
 	if conns != 1 || auths != 1 || admits != 1 {
 		t.Fatalf("expected 1 conn / 1 CLIENT_AUTH / 1 PAIR_ADMIT, got conns=%d auths=%d admits=%d", conns, auths, admits)
-	}
-	if !fetcher.allTokensZeroed() {
-		t.Fatal("tokens were not zeroed after CLIENT_AUTH and PAIR_ADMIT")
 	}
 
 	// SendPacket must copy pkt before returning.
@@ -985,10 +984,15 @@ func TestRelayClient_OneConnManyPairsAndTokenZeroing(t *testing.T) {
 		if !errors.Is(err, ErrProtocolError) {
 			t.Fatalf("expected ErrProtocolError on relay_id mismatch, got %v", err)
 		}
+		c2.Close()
 		if !fetcher.allTokensZeroed() {
 			t.Fatal("token was not zeroed on relay_id mismatch")
 		}
 	})
+	c.Close()
+	if !fetcher.allTokensZeroed() {
+		t.Fatal("tokens were not zeroed after CLIENT_AUTH and PAIR_ADMIT")
+	}
 }
 
 func TestRelayClient_PairAdmitRenewAndRefusedRenewal(t *testing.T) {
@@ -1071,6 +1075,7 @@ func TestRelayClient_PairAdmitRenewAndRefusedRenewal(t *testing.T) {
 	if expiringCalled.Load() == 0 {
 		t.Fatal("expected OnPairExpiring to be invoked")
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("renewal tokens were not zeroed")
 	}
@@ -1159,6 +1164,7 @@ func TestRelayClient_ReconnectAndControllerOutage(t *testing.T) {
 		t.Fatal("expected full-jitter backoff hook to be called on reconnect")
 	}
 	backoffMu.Unlock()
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("tokens were not zeroed across reconnect")
 	}
@@ -1285,6 +1291,7 @@ func TestRelayClient_CloseReasonsAndKeepalive(t *testing.T) {
 			if got := c.ConnectionState(testRelayIDBytes); got != tc.wantState {
 				t.Fatalf("ConnectionState() = %q, want %q", got, tc.wantState)
 			}
+			c.Close()
 			if !fetcher.allTokensZeroed() {
 				t.Fatal("token was not zeroed on CLOSE")
 			}
@@ -1514,6 +1521,7 @@ func TestRelayClient_EnsurePairRefusesMismatchedTokenClaims(t *testing.T) {
 	if !errors.Is(err, ErrAuthFailed) {
 		t.Fatalf("expected ErrAuthFailed on mismatched token relay_id, got %v", err)
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("mismatched token was not zeroed")
 	}

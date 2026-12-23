@@ -96,6 +96,8 @@ func (f *batchTestFetcher) snapshot() (reqs []recordedTokenReq, maxInFlight int)
 	return out, f.maxInFlight
 }
 
+// allTokensZeroed is only reliable after the client or coordinator has closed:
+// it clears its tokens after the delivery, and the test can be faster.
 func (f *batchTestFetcher) allTokensZeroed() bool {
 	return f.base.allTokensZeroed()
 }
@@ -210,6 +212,7 @@ func TestTokenBatch_FortyNinePeersOneRequest(t *testing.T) {
 	if conns != 1 || auths != 1 || admits != total-1 {
 		t.Fatalf("stats = conns:%d auths:%d admits:%d, want 1/1/%d", conns, auths, admits, total-1)
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("not all issued tokens were zeroed")
 	}
@@ -306,6 +309,7 @@ func TestTokenBatch_PeersDuringOpenRequestGoNext(t *testing.T) {
 	if len(reqs[0].peers) != 2 || len(reqs[1].peers) != 2 {
 		t.Fatalf("request sizes = [%d, %d], want [2, 2]", len(reqs[0].peers), len(reqs[1].peers))
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("not all issued tokens were zeroed")
 	}
@@ -384,6 +388,7 @@ func TestTokenBatch_OneRefusedPeerAmongSeveral(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("per-peer backoff violated: got %d requests, want 1", len(reqs))
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("tokens were not zeroed")
 	}
@@ -482,6 +487,7 @@ func TestTokenBatch_RemovedPeerBetweenRequestAndAnswer(t *testing.T) {
 	if conns != 1 || auths != 1 || admits != 1 {
 		t.Fatalf("stats = conns:%d auths:%d admits:%d, want 1/1/1 (removed peer never sent)", conns, auths, admits)
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("tokens (including removed peer's token) were not zeroed")
 	}
@@ -507,10 +513,13 @@ func TestTokenBatch_RenewalBatchesMultiplePairs(t *testing.T) {
 	}
 
 	var seq atomic.Int32
+	// One value for all pairs: deadlines are whole seconds, and pairs on both
+	// sides of a second would renew one second apart.
+	firstDeadline := sync.OnceValue(func() int64 { return time.Now().Add(2 * time.Second).UTC().Unix() })
 	srv.sessionMaxFn = func() int64 {
 		n := seq.Add(1)
 		if n <= total {
-			return time.Now().Add(2 * time.Second).UTC().Unix()
+			return firstDeadline()
 		}
 		return time.Now().Add(600 * time.Second).UTC().Unix()
 	}
@@ -571,6 +580,7 @@ func TestTokenBatch_RenewalBatchesMultiplePairs(t *testing.T) {
 	if len(reqs[0].peers) != total || len(reqs[1].peers) != total {
 		t.Fatalf("request sizes = [%d, %d], want [%d, %d]", len(reqs[0].peers), len(reqs[1].peers), total, total)
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("renewal tokens were not zeroed")
 	}
@@ -740,6 +750,7 @@ func TestTokenBatch_SixtyPeersTwoRequests(t *testing.T) {
 	if len(reqs[0].peers) != 49 || len(reqs[1].peers) != 11 {
 		t.Fatalf("request sizes = [%d, %d], want [49, 11]", len(reqs[0].peers), len(reqs[1].peers))
 	}
+	coord.stopAndWait()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("tokens were not zeroed")
 	}
@@ -828,6 +839,7 @@ func TestTokenBatch_RateLimitBackoffRespectsServerWindow(t *testing.T) {
 	if gap < minServerInterval {
 		t.Fatalf("rate-limit retry gap = %v, want >= %v", gap, minServerInterval)
 	}
+	coord.stopAndWait()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("tokens were not zeroed")
 	}
@@ -960,6 +972,7 @@ func TestTokenBatch_FirstRequestBoundedAndNoTokenLeak(t *testing.T) {
 	if got := fmt.Sprint(c); got != diag.Redacted {
 		t.Fatalf("Client string = %q, want %q", got, diag.Redacted)
 	}
+	c.Close()
 	if !fetcher.allTokensZeroed() {
 		t.Fatal("tokens were not zeroed")
 	}

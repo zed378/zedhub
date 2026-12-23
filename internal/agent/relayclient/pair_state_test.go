@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -278,10 +279,11 @@ func TestUnreachableRelayKeepsTheUnusedToken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, srv, fetcher := newPairStateFixture(t)
 		dial := c.cfg.Dialer
-		down, dials := true, 0
+		down := true
+		var dials atomic.Int32
 		c.cfg.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dials.Add(1)
 			srv.mu.Lock()
-			defer func() { dials++ }()
 			refuse := down
 			srv.mu.Unlock()
 			if refuse {
@@ -293,8 +295,8 @@ func TestUnreachableRelayKeepsTheUnusedToken(t *testing.T) {
 			ensureTestPair(t, c, srv, testPeerBWGKey, testPeerBID, ErrDialFailed)
 			time.Sleep(5 * time.Second)
 		}
-		if got := fetcher.callCount(); got != 1 || dials < 8 {
-			t.Fatalf("%d token requests for %d dials, want 1", got, dials)
+		if got := fetcher.callCount(); got != 1 || dials.Load() < 8 {
+			t.Fatalf("%d token requests for %d dials, want 1", got, dials.Load())
 		}
 		time.Sleep(tokenKeepTime)
 		ensureTestPair(t, c, srv, testPeerBWGKey, testPeerBID, ErrDialFailed)

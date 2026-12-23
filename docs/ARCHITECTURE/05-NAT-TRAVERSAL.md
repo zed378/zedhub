@@ -1,6 +1,6 @@
 # 05 — NAT Traversal
 
-**Status:** Phase 2 design. The agent implements candidate exchange, probing and path selection (P2-03, P2-07), verified only in the NAT lab. Router port mapping and roaming recovery are not implemented. Present-tense behavior below is required behavior, not connectivity evidence.
+**Status:** Phase 2 design. The agent implements candidate exchange, probing, path selection and router port mapping (P2-03, P2-07, P2-08), verified only in the NAT lab. Roaming recovery is not implemented. Present-tense behavior below is required behavior, not connectivity evidence.
 
 This document specifies how Zedhub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
 
@@ -82,6 +82,7 @@ Under ADR-127 (PG-13), the Phase 2 NAT traversal `initial value` constants (to b
 - Between two direct paths: the other path wins when its RTT is better by `20%` for `5 s` (`initial value`).
 - The administrator's endpoint (ADR-091) is tried as an extra candidate and counts toward the limit (ADR-169).
 - Roaming detection: within `10 s` (`initial value`).
+- Learned candidates: the source of an authenticated ping is probed too, at most `2` per peer, until `75 s` after its last ping (`initial value`, ADR-188). They are never published.
 
 Path success is not permission to bypass the receiving packet filter.
 
@@ -89,8 +90,18 @@ Path success is not permission to bypass the receiving packet filter.
 
 The agent attempts UPnP-IGD, NAT-PMP, and PCP port mapping when offered by the local router.
 These attempts supplement STUN and hole punching; deployment must still work by relay when mappings are unavailable.
-The baseline does not choose protocol preference, lease duration, retry timing, or cleanup behavior.
-Those details are part of PG-13 and must be resolved before the port-mapping feature is built.
+ADR-187 sets the rules (`initial value`):
+
+- On by default; `"portMapping": false` in the agent configuration turns it off. Only the WireGuard UDP port of the agent is mapped, over IPv4.
+- PCP, then NAT-PMP, then UPnP-IGD, one at a time. The next one is tried only when the previous one is not offered. A refusal ends the attempt.
+- Answers count only from the default gateway, and never authorize a peer or change what is forwarded.
+- The lease is 1 hour, renewed at half its time and deleted when the agent stops or the network changes. Permanent mappings are refused.
+- The external address is published as a reflexive candidate. Private, CGNAT and forbidden addresses are not published.
+- After a failure the agent waits 1 minute, doubled up to 30 minutes.
+
+A router keeps an existing flow on its old port when a mapping is added, and many UPnP routers forward only inbound packets. The mapped node then sees its peer at an address that the peer did not publish, and learns it from the peer's ping (ADR-188).
+
+The gateway lookup exists for Linux only. On other systems the agent makes no mapping.
 Manual router configuration is not a prerequisite for membership.
 
 ## Relay and restricted egress
@@ -119,6 +130,6 @@ Roaming recovery time is a target to be defined through Q-02 and the [performanc
 
 ## Unresolved contract
 
-PG-13 (direction decided in ADR-127 for Phase 2): ADR-127 sets the `initial value` candidate, probe concurrency, backoff, keepalive, direct-switch hysteresis, and roaming-detection bounds above, to be proved in the P2 NAT lab before ratification. Router port-mapping lifecycle (UPnP-IGD, NAT-PMP, PCP) and remaining P2 HTTP-only egress/proxy compatibility details (alongside ADR-050's CONNECT contract) are specified in Phase 2 (`P2`).
+PG-13 (direction decided in ADR-127 for Phase 2): ADR-127 sets the `initial value` candidate, probe concurrency, backoff, keepalive, direct-switch hysteresis, and roaming-detection bounds above, to be proved in the P2 NAT lab before ratification. ADR-187 defines the port-mapping lifecycle. The remaining P2 HTTP-only egress/proxy compatibility details (alongside ADR-050's CONNECT contract) are specified in Phase 2 (`P2`).
 All selected operational numbers are labelled `target` or `initial value` until measured, and none are implemented in Phase 1.
 The gap is tracked in the [backlog](../../TASKS/BACKLOG.md); this list does not approve an unspecified probing algorithm.

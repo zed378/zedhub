@@ -38,6 +38,7 @@ type Config struct {
 	OperatorGroup string `json:"operatorGroup,omitempty"`
 	ListenPort    uint16 `json:"listenPort"`
 	InterfaceName string `json:"interfaceName,omitempty"`
+	PortMapping   bool   `json:"portMapping"` // default true (ADR-187)
 	rootCAs       *x509.CertPool
 	relayRootCAs  *x509.CertPool
 }
@@ -66,8 +67,9 @@ func Parse(data []byte) (*Config, error) {
 		OperatorGroup json.RawMessage
 		ListenPort    json.RawMessage
 		InterfaceName json.RawMessage
+		PortMapping   json.RawMessage
 	}
-	seen := make(map[string]struct{}, 9)
+	seen := make(map[string]struct{}, 10)
 	for d.More() {
 		keyToken, err := d.Token()
 		if err != nil {
@@ -104,6 +106,8 @@ func Parse(data []byte) (*Config, error) {
 			raw.ListenPort = value
 		case "interfaceName":
 			raw.InterfaceName = value
+		case "portMapping":
+			raw.PortMapping = value
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -134,6 +138,13 @@ func Parse(data []byte) (*Config, error) {
 			return nil, ErrInvalidConfig
 		}
 		cfg.ListenPort = port
+	}
+	switch string(raw.PortMapping) {
+	case "", "true":
+		cfg.PortMapping = true
+	case "false":
+	default:
+		return nil, ErrInvalidConfig // also null, which must not mean a default
 	}
 	cfg.InterfaceName = DefaultInterfaceName
 	if len(raw.InterfaceName) != 0 {

@@ -130,7 +130,8 @@ os.mkdir(sys.argv[2], 0o700)
 with open(sys.argv[1], 'x', encoding='utf-8') as f:
     # Like run-p1-14.sh: the address comes from the configuration.
     json.dump(dict(controllerURL='https://controller.zhlab.test', controllerID='controller.zhlab.test', caFile=sys.argv[3],
-                   stateDir=sys.argv[2], listenPort=51820, interfaceName=sys.argv[4]), f)
+                   stateDir=sys.argv[2], listenPort=51820, interfaceName=sys.argv[4],
+                   portMapping=False), f)
 PY
   ip netns exec "$ns" "$bin/zedhubd" --config "$cfg" --socket "$sock" >/dev/null 2>&1 &
   daemon_pid=$!

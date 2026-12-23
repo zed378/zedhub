@@ -264,7 +264,8 @@ with open(sys.argv[1], 'x', encoding='utf-8') as f:
     # shows the hostname to other local users.
     json.dump(dict(controllerURL='https://' + os.environ['P114_HOSTNAME'].lower(),
                    controllerID='controller.zhlab.test', caFile=sys.argv[3],
-                   stateDir=sys.argv[2], listenPort=51820, interfaceName=sys.argv[4]), f)
+                   stateDir=sys.argv[2], listenPort=51820, interfaceName=sys.argv[4],
+                   portMapping=False), f)
 PY
     ip netns exec "$ns" "$bin/zedhubd" --config "$cfg" --socket "$sock" &
     daemon_pid=$!

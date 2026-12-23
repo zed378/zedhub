@@ -6,7 +6,31 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/zed378/zedhub/internal/agent/portmap"
 )
+
+func TestAB21_PortMappingEventsUseFixedCategories(t *testing.T) {
+	var out bytes.Buffer
+	e := NewEventLogger(&out)
+	e.PortMapping(portmap.ProtocolPCP, portmap.ReasonActive)
+	e.PortMapping(portmap.ProtocolUPnP, portmap.ReasonRefused)
+	e.PortMapping(portmap.Protocol(99), portmap.Reason("SYNTHETIC-CANARY 203.0.113.9"))
+	(*EventLogger)(nil).PortMapping(portmap.ProtocolPCP, portmap.ReasonLost)
+	got := out.String()
+	if strings.Contains(got, "CANARY") || strings.Count(got, "\n") != 3 {
+		t.Fatal("a free-form value reached the log, or an event is missing")
+	}
+	for _, want := range []string{
+		"event=port_mapping outcome=success reason=active protocol=pcp",
+		"event=port_mapping outcome=failure reason=refused protocol=upnp",
+		"event=port_mapping outcome=failure reason=other protocol=none",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+}
 
 func TestAB21_DiscoEventsUseFixedCategories(t *testing.T) {
 	var out bytes.Buffer

@@ -267,7 +267,7 @@ func zedhubdProcessFixture(t *testing.T) (string, string, string) {
 	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(map[string]any{"controllerURL": "https://127.0.0.1:7001", "controllerID": "u162-controller", "caFile": caPath, "stateDir": state, "interfaceName": "zhlab-u162", "listenPort": 40062})
+	data, err := json.Marshal(map[string]any{"controllerURL": "https://127.0.0.1:7001", "controllerID": "u162-controller", "caFile": caPath, "stateDir": state, "interfaceName": "zhlab-u162", "portMapping": false, "listenPort": 40062})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/filter"
 	"github.com/zed378/zedhub/internal/agent/install"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
+	"github.com/zed378/zedhub/internal/agent/portmap"
 	"github.com/zed378/zedhub/internal/agent/wg"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -150,6 +151,16 @@ func (e *EventLogger) Apply(err error) { e.emit("apply", err) }
 // candidates (P2-02, P2-03 and P2-06 section 20, AB-09, AB-21). Anything outside
 // the lists becomes "other".
 func (e *EventLogger) Disco(event, reason string, failed bool) {
+	e.disco(event, reason, failed)
+}
+
+// PortMapping reports the state of the router mapping (P2-08 section 20, AB-21).
+func (e *EventLogger) PortMapping(p portmap.Protocol, r portmap.Reason) {
+	failed := r != portmap.ReasonActive && r != portmap.ReasonRemoved && r != portmap.ReasonNotOffered
+	e.disco("port_mapping", string(r), failed, "protocol", p.String())
+}
+
+func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 	if e == nil {
 		return
 	}
@@ -171,6 +182,8 @@ func (e *EventLogger) Disco(event, reason string, failed bool) {
 		allowed = []string{"accepted", "rejected", "rate_limited", "unavailable"}
 	case "prober":
 		allowed = []string{"confirmed", "dormant", "stale_evicted", "candidate_refused", "probe_rate_limited", "hint_requested"}
+	case "port_mapping":
+		allowed = []string{"active", "not_offered", "refused", "unusable", "lost", "removed"}
 	default:
 		return
 	}
@@ -181,7 +194,8 @@ func (e *EventLogger) Disco(event, reason string, failed bool) {
 	if failed {
 		level, outcome = slog.LevelWarn, "failure"
 	}
-	e.logger.Log(context.Background(), level, "agent event", "event", event, "outcome", outcome, "reason", reason)
+	attrs = append([]any{"event", event, "outcome", outcome, "reason", reason}, attrs...)
+	e.logger.Log(context.Background(), level, "agent event", attrs...)
 }
 
 // Gate records reported installation state transitions only. A failed isolation

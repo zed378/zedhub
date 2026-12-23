@@ -144,7 +144,23 @@ func TestParseRejectsInvalidControllerAndPaths(t *testing.T) {
 	}
 }
 
+func TestParsePortMapping(t *testing.T) {
+	const head = `{"controllerID":"controller.example","caFile":"/ca"`
+	for tail, want := range map[string]bool{`}`: true, `,"portMapping":true}`: true, `,"portMapping":false}`: false} {
+		cfg, err := Parse([]byte(head + tail))
+		if err != nil || cfg.PortMapping != want {
+			t.Fatalf("Parse(%s) = %v, want portMapping %v", tail, err, want)
+		}
+	}
+	for _, tail := range []string{`null`, `0`, `"false"`, `[]`, `{}`, `false,"portMapping":true`} {
+		if _, err := Parse([]byte(head + `,"portMapping":` + tail + `}`)); err == nil {
+			t.Fatalf("accepted portMapping %s", tail)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
+	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca","portMapping":false}`))
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca-\ud800.pem"}`))
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca-\ud83d\ude00.pem"}`))
 	f.Add([]byte(`{"controllerID":"controller.example","caFile":"/ca","relayCAFile":"/relay-ca.pem"}`))

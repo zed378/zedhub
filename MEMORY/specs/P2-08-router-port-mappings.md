@@ -12,7 +12,7 @@ This specification defines the target contract for Phase 2 card [`P2-08`](../../
 |---|---|
 | Task and phase | `P2-08`, Phase 2. Surfaces: `agent`, `lab`. Depends on `P2-03` (candidates and probing) and `P2-07` (path selection), both implemented. |
 | Baseline and authoring date | Zedhub baseline 2026-12-02; authored 2026-12-23. |
-| Decision status | Accepted: `ADR-007`, `ADR-127`, `ADR-182`, `ADR-183`, `ADR-185` to `ADR-187`. The owner settled `OD-P208-1` to `OD-P208-4` in `ADR-187`. |
+| Decision status | Accepted: `ADR-007`, `ADR-127`, `ADR-182`, `ADR-183`, `ADR-185` to `ADR-188`. The owner settled `OD-P208-1` to `OD-P208-4` in `ADR-187`, and the use of ping source addresses in `ADR-188`. |
 | Traceability | `FR-18`, `C-11`, `AC-11`; abuse cases `AB-04`, `AB-06`, `AB-07`, `AB-10`, `AB-21`; closes the port-mapping part of `PG-10` and `PG-13`. |
 | Standards | PCP: RFC 6887. NAT-PMP: RFC 6886. UPnP: Device Architecture 1.0/1.1, WANIPConnection 1 and 2, WANPPPConnection 1. Written from the standards; no code of other projects (hard rule 17). |
 | Review roles | Agent reviewer, security reviewer, NAT-lab operator. No named assignees. |
@@ -158,6 +158,7 @@ The agent changes no route and resolves no name. A UPnP location with a host nam
 | `AB-06` | A false mapped address is used as a path | The address is only a candidate; disco authentication is unchanged | abuse suite |
 | `AB-07` | A malicious router names a third party, so that peers probe it | `candidateaddr.Check`, private and CGNAT refusal, probe limits of ADR-183. A router on the path can already falsify STUN answers, so this gives it no new power | abuse suite |
 | `AB-07` | A device in the LAN answers instead of the router, or sends the agent to another host | PCP and NAT-PMP use a connected socket to the gateway, and PCP answers must repeat the nonce. SSDP answers count only from the gateway address. Location and control URL must be `http` with the gateway's numeric address and the same port; no redirect, no proxy, no DNS | client tests, abuse suite |
+| `AB-06` | A captured ping is delivered from another address (ADR-188) | The address becomes a temporary candidate only: at most 2 per peer, the usual address checks and probe limits, removal after 75 s, no path without a pong to the agent's own ping | `test/abuse/ab_ping_source_test.go`, prober tests |
 | `AB-10` | A failed mapping leads to an insecure path | Failure only removes a candidate | abuse suite, `portmap.sh` |
 | `AB-21` | Addresses in logs | Events carry protocol and category only; types that hold addresses format as redacted | client and service tests |
 | Exposed services | A router answer changes what is forwarded | The internal address and port always come from the agent. UPnP mappings are read back and must name the agent's address and port | UPnP tests |
@@ -171,8 +172,8 @@ Event `port_mapping` with `protocol` (`pcp`, `nat_pmp`, `upnp`, `none`) and reas
 - **Clients:** responders on loopback for grant, renewal, deletion, refusal, wrong nonce, wrong port, short, long and random answers, silence, permanent-only leases, conflicts, redirects and foreign hosts.
 - **Fuzz:** PCP answer, NAT-PMP answer, SSDP answer, device description, SOAP answer, route table.
 - **Service:** order, stop at refusal, renewal times, lease end, network change, deletion within the time limit, back-off, event deduplication, with a synctest clock.
-- **Abuse suite:** `test/abuse/ab_portmap_test.go`.
-- **Lab:** `test/lab/portmap.sh` with `test/lab/cmd/portmapd` as the router service. Per protocol: the symmetric member becomes reachable directly, a renewal is seen or the lease is read back, and the mapping is deleted when the agent stops. A refusing router leaves the pair on the relay without packet loss.
+- **Abuse suite:** `test/abuse/ab_portmap_test.go`, `test/abuse/ab_ping_source_test.go`.
+- **Lab:** `test/lab/portmap.sh` with `test/lab/cmd/portmapd` as the router service. Per protocol: the symmetric member becomes reachable directly, a renewal is seen or the lease is read back, and the mapping is deleted when the agent stops. A refusing router leaves the pair on the relay without packet loss. A flow from before the mapping does not keep one direction on the relay (ADR-188).
 - Full gate of `AGENTS.md` before the push.
 
 ## 22 — Delivery, operations, documentation and open decisions

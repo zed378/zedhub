@@ -319,6 +319,7 @@ type session struct {
 	control   *control.Client
 	views     *adapters.Views
 	discovery *discovery.Service
+	ports     *portMapping
 	disco     *discoService
 	paths     *pathService
 	recovered bool
@@ -364,8 +365,9 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	}
 	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay, paths.selector.NotifySTUNRound)
 	paths.discovery = finder
+	ports := newPortMapping(cfg, dp, finder, paths.overlayPrefixes, events.PortMapping)
 	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local, managed: paths.prepare}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: finder}, OnLeaseExpired: func() {
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}, OnLeaseExpired: func() {
 		views.Detach()
 		paths.clear()
 		prober.clearPeers()
@@ -392,7 +394,7 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	}
 	hints.client.Store(client)
 	paths.client.Store(client)
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, disco: prober, paths: paths, tornDown: true}, nil
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -484,7 +486,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 	}
 	return runWithDiscovery(ctx, v.discovery.Run, func(ctx context.Context) error {
 		return runWithDiscovery(ctx, v.disco.Run, func(ctx context.Context) error {
-			return runWithDiscovery(ctx, v.paths.Run, v.control.Run)
+			return runWithDiscovery(ctx, v.paths.Run, func(ctx context.Context) error {
+				return runWithDiscovery(ctx, v.ports.Run, v.control.Run)
+			})
 		})
 	})
 }

@@ -124,6 +124,7 @@ type Inventory struct {
 	changes chan struct{}
 	local   []Candidate
 	servers map[netip.AddrPort]reflexiveObs
+	mapped  Candidate // router mapping; a zero AddrPort means none
 	active  []Candidate
 }
 
@@ -196,6 +197,21 @@ func (inv *Inventory) ObserveReflexive(addr, server netip.AddrPort) bool {
 	}
 	inv.recomputeLocked(now)
 	return true
+}
+
+// SetMapped sets the address that the local router forwards to this node until
+// expires (ADR-187). It is published like a reflexive one. An unusable address
+// clears the entry.
+func (inv *Inventory) SetMapped(addr netip.AddrPort, expires time.Time) {
+	inv.mu.Lock()
+	defer inv.mu.Unlock()
+
+	now := inv.now()
+	inv.mapped = Candidate{}
+	if norm, ok := normalizeReflexiveAddrPort(addr); ok {
+		inv.mapped = Candidate{Class: ClassReflexive, AddrPort: norm, ObservedAt: now, ExpiresAt: expires}
+	}
+	inv.recomputeLocked(now)
 }
 
 // SetLocal replaces the current local candidate addresses using port. A zero
@@ -293,6 +309,14 @@ func (inv *Inventory) recomputeLocked(now time.Time) {
 		}
 	}
 
+	if !now.Before(inv.mapped.ExpiresAt) {
+		inv.mapped = Candidate{}
+	}
+	limit := MaxReflexiveCandidates
+	if inv.mapped.AddrPort.IsValid() {
+		limit--
+	}
+
 	// Deduplicate active reflexive observations by canonical AddrPort, keeping
 	// the newest timestamp and insertion sequence per address.
 	best := make(map[netip.AddrPort]reflexiveObs, len(inv.servers))
@@ -305,7 +329,9 @@ func (inv *Inventory) recomputeLocked(now time.Time) {
 
 	refl := make([]reflexiveObs, 0, len(best))
 	for _, obs := range best {
-		refl = append(refl, obs)
+		if obs.addr != inv.mapped.AddrPort {
+			refl = append(refl, obs)
+		}
 	}
 	slices.SortFunc(refl, func(a, b reflexiveObs) int {
 		if newerObs(a, b) {
@@ -317,9 +343,10 @@ func (inv *Inventory) recomputeLocked(now time.Time) {
 		return a.addr.Compare(b.addr)
 	})
 
-	if len(refl) > MaxReflexiveCandidates {
-		refl = refl[:MaxReflexiveCandidates]
-		kept := make(map[netip.AddrPort]struct{}, len(refl))
+	if len(refl) > limit {
+		refl = refl[:limit]
+		kept := make(map[netip.AddrPort]struct{}, len(refl)+1)
+		kept[inv.mapped.AddrPort] = struct{}{} // still valid when the mapping ends
 		for _, obs := range refl {
 			kept[obs.addr] = struct{}{}
 		}
@@ -331,7 +358,10 @@ func (inv *Inventory) recomputeLocked(now time.Time) {
 		}
 	}
 
-	next := make([]Candidate, 0, min(len(refl)+len(inv.local), MaxCandidates))
+	next := make([]Candidate, 0, min(1+len(refl)+len(inv.local), MaxCandidates))
+	if inv.mapped.AddrPort.IsValid() {
+		next = append(next, inv.mapped)
+	}
 	for _, obs := range refl {
 		next = append(next, Candidate{
 			Class:      ClassReflexive,

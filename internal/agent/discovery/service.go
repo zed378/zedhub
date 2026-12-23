@@ -104,6 +104,12 @@ func (s *Service) Changes() <-chan struct{} {
 	return s.inv.Changes()
 }
 
+// SetMapped sets the address that the local router forwards to this node until
+// expires; an invalid address clears it (ADR-187).
+func (s *Service) SetMapped(addr netip.AddrPort, expires time.Time) {
+	s.inv.SetMapped(addr, expires)
+}
+
 // NotifyRelayMapChanged signals that the underlying RelayMapReader may have changed.
 // It never blocks and coalesces bursts.
 func (s *Service) NotifyRelayMapChanged() {

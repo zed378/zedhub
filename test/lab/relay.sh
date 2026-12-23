@@ -332,13 +332,15 @@ start_relay_proc() {
 }
 
 extract_uuid_field() {
-  local text=$1 key=$2 pat="(^|[[:space:]])${key}=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})([[:space:]]|$)"
+  local text=$1 key=$2 pat
+  pat="(^|[[:space:]])${key}=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})([[:space:]]|$)"
   [[ $text =~ $pat ]] || { lab_die "could not parse $key"; return 1; }
   printf '%s\n' "${BASH_REMATCH[2]}"
 }
 
 extract_kv() {
-  local text=$1 key=$2 pat="(^|[[:space:]])${key}=([^[:space:]]+)"
+  local text=$1 key=$2 pat
+  pat="(^|[[:space:]])${key}=([^[:space:]]+)"
   [[ $text =~ $pat ]] || { lab_die "could not parse $key"; return 1; }
   printf '%s\n' "${BASH_REMATCH[2]}"
 }

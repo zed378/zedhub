@@ -239,6 +239,61 @@ non-zero, and the cleanup trap removes all run-owned processes, temporary
 fixtures/keys, and `zhlab-` namespaces while verifying root links and the
 stateless nftables hash are unchanged. The script requires root on Linux with
 `ip`, `nft`, `go`, `openssl`, `python3`, `tcpdump`, `tc`, `ss`, and `ping`.
-Linux execution evidence is still required; `internal/agent/bootstrap/run_linux.go`
-does not yet wire `relayclient` or `internal/agent/path` on this branch.
+
+## Candidate exchange and probing (P2-03 §21.2)
+
+```bash
+sudo bash test/lab/candidates.sh --output /tmp/zhlab-candidates-evidence
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/candidates.sh --output /tmp/zhlab-candidates-evidence
+```
+
+`test/lab/candidates.sh` (with helpers in `test/lab/lib/candidates.sh` and the
+`test/lab/cmd/candidatepub` command) sources `test/lab/run.sh` with
+`ZHLAB_TOPOLOGY_ONLY=1` and reuses helpers from `test/lab/lib/common.sh` and
+`test/lab/lib/relay.sh`. It patches `run.sh`'s five NAT profiles to forward TCP
+controller TLS (plus a distinct STUN port `42001` on `symmetric`), adds a second
+member+NAT fixture per profile (10 granted members total, `listenPort: 40000`
+aligned with `run.sh`), one ungranted member C, one STUN-only `zedhub-relay`,
+and one sink namespace (`198.18.99.2/24`).
+
+Three separate throw-away ECDSA P-256 CAs are generated: one signs the
+controller cert (trusted by agents and the relay feed), a second signs the relay
+TLS cert, and a third unrelated CA is placed in agents' `relayCAFile` so no
+relay pair can ever come up and only STUN is used. The script checks:
+
+1. **All 45 unordered member pairs on the wire:** captures each member's
+   uplink inside its namespace and marks a pair open in both directions when
+   both members receive at least one 126-byte `ZHD1` packet from the public
+   address of the other NAT, recording time-to-open per pair. Compares every
+   pair against the expected matrix derived from `run.sh`'s mapping and
+   filtering rules (`open` for all 36 pairs except `port-restricted` / `cgnat`
+   / `symmetric` paired with `symmetric`, 9 pairs `closed`) and reports `FAIL`
+   on any mismatch. For `symmetric <-> symmetric`, asserts zero packets to any
+   port of the other NAT other than the controller-distributed STUN port
+   (`42001`).
+2. **Ungranted member C:** empty peer list in `zedhub status` and zero `ZHD1`
+   packets sent on C's uplink.
+3. **Controller restart:** restarts `zedhub-controller` and checks for
+   `event=candidate_publish` with `reason=accepted` in each agent log after the
+   restart. On builds whose `zedhubd` does not yet emit `candidate_publish`, it
+   reports `SKIP` with the post-restart wire `ZHD1` packet count.
+4. **AB-07 sink bounds (`test/lab/cmd/candidatepub`):** stops member `fc2`'s
+   daemon and runs `candidatepub` with `fc2`'s enrolled state directory and
+   config. Publishing `198.18.99.2:9999` must print only `1`, and every packet
+   arriving at the sink must be an exact 126-byte `ZHD1` datagram within
+   2 packets/s (burst 2) per victim. Publishing `127.0.0.1:9999`,
+   `224.0.0.1:9999`, `169.254.1.1:9999`, `192.0.2.1:9999`, `[100::1]:9999`, and
+   `[2001:db8::1]:9999` must print only `0` and produce zero UDP packets to any
+   of them across all victim uplinks and the sink. That list also replaces the
+   earlier one, so from 3 seconds after its acceptance no victim may probe the
+   sink.
+5. **AB-21 evidence scan:** verifies no pre-auth keys or private key headers
+   appear in saved logs/JSON/text, and that `candidatepub` prints no addresses,
+   IDs, or keys.
+
+The whole run enforces a 270-second budget (inside 5 minutes) with parallel
+agent startup and enrollment, and the cleanup trap removes all run-owned
+processes, temporary fixtures/keys, and `zhlab-` namespaces while verifying root
+links and the stateless nftables hash are unchanged. A run takes about one
+minute on the lab VM.
 

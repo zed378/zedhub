@@ -154,10 +154,10 @@ nft --stateless list ruleset | sha256sum > "$OUTPUT_DIR/root-nft.before.sha256"
 : > "$OUTPUT_DIR/result.txt"
 
 # Keep the whole run inside the 5-minute budget (initial value, P2-06 U7).
-RUN_DEADLINE=$((SECONDS + 270))
+RUN_DEADLINE=$((SECONDS + ${ZHLAB_RELAY_BUDGET:-270}))
 check_budget() {
   local label=$1
-  ((SECONDS < RUN_DEADLINE)) || { relay_record "$label" "FAIL" "run exceeded 270s budget"; exit 1; }
+  ((SECONDS < RUN_DEADLINE)) || { relay_record "$label" "FAIL" "run exceeded its time budget"; exit 1; }
 }
 
 SHORT_ID=${RUN_ID:0:5}
@@ -221,6 +221,10 @@ table ip zhlab-${RUN_ID}-block-direct {
   }
 }
 EOF
+# upgrade.sh changes the NATs here, before any agent creates a mapping.
+if declare -F relay_topology_hook >/dev/null; then
+  relay_topology_hook
+fi
 
 IF_R1="zhlab-r1-$SHORT_ID"
 IF_SVC_R1="zhlab-t1-$SHORT_ID"
@@ -454,6 +458,9 @@ lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
 relay_wait_for_status "$MEMBER_A_NS" "$SOCK_A" "$DAEMON_A_PID" "$OUTPUT_DIR/status-a.json" present "\"nodeID\":\"$NODE_B_ID\"" 20 "member-a peer view"
 relay_wait_for_status "$MEMBER_B_NS" "$SOCK_B" "$DAEMON_B_PID" "$OUTPUT_DIR/status-b.json" present "\"nodeID\":\"$NODE_A_ID\"" 20 "member-b peer view"
 relay_record "step1_setup" "PASS" "controller, two relays, A/B/C behind symmetric NAT enrolled, grant A->B active"
+if [[ "${ZHLAB_RELAY_SETUP_ONLY:-0}" == 1 && "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 
 check_budget "step2_first_ping"
 

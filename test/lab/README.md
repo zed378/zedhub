@@ -297,3 +297,25 @@ processes, temporary fixtures/keys, and `zhlab-` namespaces while verifying root
 links and the stateless nftables hash are unchanged. A run takes about one
 minute on the lab VM.
 
+## Relay-to-direct upgrade (P2-07)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/upgrade.sh --output /tmp/zhlab-upgrade-evidence
+```
+
+`test/lab/upgrade.sh` reuses the setup of `test/lab/relay.sh`, but gives A and B
+port-restricted NATs that can open a direct path. C stays behind a symmetric NAT.
+Do not run it beside another agent lab: the agents share the socket names of
+their tunnel interfaces. It checks (ADR-185):
+
+1. The relay carries the first traffic while direct UDP is blocked.
+2. After the block is removed, both agents move to the direct path without a lost ping.
+3. Forged packets from the address of B change nothing (AB-06).
+4. When direct UDP is blocked again, traffic returns to the relay within 15 s.
+5. A reaches C only through the relay and probes few ports (ADR-184).
+6. The lost path waits 30 s and passes a new trial before it is used again.
+7. Without relays and direct UDP, no WireGuard packet leaves (AB-10).
+8. No plaintext on the uplinks, and no address or identifier in the path events (AB-21).
+
+A run takes about three minutes, mostly the waiting times of ADR-185.
+

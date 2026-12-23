@@ -1,6 +1,6 @@
 # 05 — NAT Traversal
 
-**Status:** Phase 2 design; NAT traversal and router port mapping are not implemented in Phase 1. Present-tense behavior below is required behavior, not connectivity evidence.
+**Status:** Phase 2 design. The agent implements candidate exchange, probing and path selection (P2-03, P2-07), verified only in the NAT lab. Router port mapping and roaming recovery are not implemented. Present-tense behavior below is required behavior, not connectivity evidence.
 
 This document specifies how Zedhub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
 
@@ -58,7 +58,7 @@ No stage sends plaintext user packets to the controller or relay.
 ## Probing and path selection
 
 Agents probe candidate pairs concurrently using authenticated, encrypted disco ping/pong messages.
-The best working pair wins and may upgrade an active relayed flow to direct transport.
+The best working pair wins and may upgrade an active relayed flow to direct transport. ADR-170 and ADR-185 give the rules for the change to a direct path and back.
 Call-me-maybe style coordination belongs to the disco contract; it does not authorize accepting unauthenticated path changes.
 Disco uses Curve25519 key material distinct from the WireGuard node key (ADR-006).
 

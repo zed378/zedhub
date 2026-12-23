@@ -39,7 +39,7 @@ relay_valid_bin_dir() {
 # relay_record prints and saves one step outcome without identifiers or secrets (AB-21).
 relay_record() {
   local step=$1 status=$2 reason=$3
-  local line="relay_${step}=${status} (${reason})"
+  local line="${ZHLAB_RESULT_PREFIX:-relay}_${step}=${status} (${reason})"
   printf '%s\n' "$line" | tee -a "$OUTPUT_DIR/result.txt"
   if [[ "$status" == "FAIL" ]]; then
     STEP_FAILURES=$((STEP_FAILURES + 1))

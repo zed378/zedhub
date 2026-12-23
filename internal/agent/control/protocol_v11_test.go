@@ -45,20 +45,21 @@ func testSignRelayToken(t *testing.T, seedByte byte, relayID, srcID, dstID strin
 	}
 	now := time.Now().UTC().Unix()
 	claims := relaytoken.Claims{
-		Version:          relaytoken.Version,
-		TokenID:          tokID,
-		ControllerID:     testV11CtrlID,
-		RelayID:          relayID,
-		NetworkID:        testV11NetID,
-		SourceNodeID:     srcID,
-		SourceNodePubKey: [32]byte{1},
-		DestNodeID:       dstID,
-		DestNodePubKey:   [32]byte{2},
-		TransportScope:   relaytoken.TransportScopeTCPTLS,
-		IssuedAt:         now,
-		NotBefore:        now,
-		ExpiresAt:        now + 300,
-		SessionMax:       now + 3600,
+		Version:             relaytoken.Version,
+		TokenID:             tokID,
+		ControllerID:        testV11CtrlID,
+		RelayID:             relayID,
+		NetworkID:           testV11NetID,
+		SourceNodeID:        srcID,
+		SourceMachinePubKey: [32]byte{3},
+		SourceNodePubKey:    [32]byte{1},
+		DestNodeID:          dstID,
+		DestNodePubKey:      [32]byte{2},
+		TransportScope:      relaytoken.TransportScopeTCPTLS,
+		IssuedAt:            now,
+		NotBefore:           now,
+		ExpiresAt:           now + 300,
+		SessionMax:          now + 3600,
 	}
 	tok, err := claims.Sign(priv)
 	if err != nil {

@@ -43,8 +43,11 @@ var (
 )
 
 // Store is the narrow persistence boundary required to issue relay tokens.
+// GetNode supplies the authenticated source node's stored Ed25519 machine
+// public key because RelayTokenEligibility does not include it (ADR-176).
 type Store interface {
 	GetActiveRelay(ctx context.Context, relayID store.ID) (*store.Relay, error)
+	GetNode(ctx context.Context, networkID, nodeID store.ID) (*store.NodeRecord, error)
 	ListRelaySigningKeys(ctx context.Context, req store.PageRequest) (*store.Page[store.RelaySigningKey], error)
 	LookupRelayTokenEligibility(ctx context.Context, networkID, sourceNodeID, destNodeID store.ID, nowUnix int64) (*store.RelayTokenEligibility, error)
 }
@@ -203,6 +206,25 @@ func (i *Issuer) IssueRelayTokens(
 		return nil, ErrStore
 	}
 
+	// Load the authenticated source node's stored Ed25519 machine key (ADR-176).
+	srcNode, err := i.store.GetNode(ctx, networkID, sourceNodeID)
+	if errors.Is(err, store.ErrNotFound) {
+		return emptyResponse(req), nil
+	}
+	if err != nil {
+		return nil, mapStoreErr(err)
+	}
+	if srcNode == nil || srcNode.Node.NetworkID != networkID || srcNode.Node.NodeID != sourceNodeID {
+		return nil, ErrStore
+	}
+	if srcNode.Node.State != store.NodeStateActive {
+		return emptyResponse(req), nil
+	}
+	if srcNode.Node.MachinePubKey == ([relaytoken.PublicKeySize]byte{}) {
+		return nil, ErrStore
+	}
+	srcMachinePubKey := srcNode.Node.MachinePubKey
+
 	// Read signing-key metadata on every call so retired or compromised keys
 	// stop signing at once (P2-04 section 14.2).
 	entry, err := i.acquireKey(ctx, now)
@@ -267,21 +289,22 @@ func (i *Issuer) IssueRelayTokens(
 		}
 
 		claims := relaytoken.Claims{
-			Version:          relaytoken.Version,
-			KeyID:            entry.id,
-			TokenID:          tokenID,
-			ControllerID:     i.controllerID,
-			RelayID:          req.RelayId,
-			NetworkID:        netIDStr,
-			SourceNodeID:     srcIDStr,
-			SourceNodePubKey: el.SourceNodePubKey,
-			DestNodeID:       destStr,
-			DestNodePubKey:   el.DestNodePubKey,
-			TransportScope:   relaytoken.TransportScopeTCPTLS, // ADR-168: TCP/TLS only in Phase 2.
-			IssuedAt:         now,
-			NotBefore:        now,
-			ExpiresAt:        expiresAt,
-			SessionMax:       sessionMax,
+			Version:             relaytoken.Version,
+			KeyID:               entry.id,
+			TokenID:             tokenID,
+			ControllerID:        i.controllerID,
+			RelayID:             req.RelayId,
+			NetworkID:           netIDStr,
+			SourceNodeID:        srcIDStr,
+			SourceMachinePubKey: srcMachinePubKey,
+			SourceNodePubKey:    el.SourceNodePubKey,
+			DestNodeID:          destStr,
+			DestNodePubKey:      el.DestNodePubKey,
+			TransportScope:      relaytoken.TransportScopeTCPTLS, // ADR-168: TCP/TLS only in Phase 2.
+			IssuedAt:            now,
+			NotBefore:           now,
+			ExpiresAt:           expiresAt,
+			SessionMax:          sessionMax,
 		}
 		clear(tokenID[:])
 

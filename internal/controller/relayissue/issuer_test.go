@@ -79,6 +79,9 @@ type fakeStore struct {
 	activeRelays map[store.ID]*store.Relay
 	relayErr     error
 
+	nodes   map[nodeLookupKey]*store.NodeRecord
+	nodeErr error
+
 	signingKeys    []store.RelaySigningKey
 	signingKeyPage int // 0 means all in one page
 	keyListCalls   int
@@ -91,6 +94,11 @@ type fakeStore struct {
 	eligCalls   int
 }
 
+type nodeLookupKey struct {
+	netID  store.ID
+	nodeID store.ID
+}
+
 type eligKey struct {
 	netID store.ID
 	srcID store.ID
@@ -100,9 +108,24 @@ type eligKey struct {
 func newFakeStore() *fakeStore {
 	return &fakeStore{
 		activeRelays: make(map[store.ID]*store.Relay),
+		nodes:        make(map[nodeLookupKey]*store.NodeRecord),
 		eligibility:  make(map[eligKey]*store.RelayTokenEligibility),
 		eligErr:      make(map[store.ID]error),
 	}
+}
+
+func (f *fakeStore) GetNode(_ context.Context, networkID, nodeID store.ID) (*store.NodeRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.nodeErr != nil {
+		return nil, f.nodeErr
+	}
+	rec, ok := f.nodes[nodeLookupKey{netID: networkID, nodeID: nodeID}]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	cp := *rec
+	return &cp, nil
 }
 
 func (f *fakeStore) GetActiveRelay(_ context.Context, relayID store.ID) (*store.Relay, error) {
@@ -263,6 +286,19 @@ func setupActive(st *fakeStore, kl *fakeKeyLoader, relayID store.ID, kp testKeyP
 	kl.keys[kp.id] = kp.key
 }
 
+func addActiveSourceNode(st *fakeStore, netID, srcID store.ID, machinePub [32]byte) {
+	st.nodes[nodeLookupKey{netID: netID, nodeID: srcID}] = &store.NodeRecord{
+		Node: store.Node{
+			NodeID:        srcID,
+			NetworkID:     netID,
+			MachinePubKey: machinePub,
+			State:         store.NodeStateActive,
+		},
+	}
+}
+
+func acceptProof(relaytoken.Claims) error { return nil }
+
 func TestNewIssuer_ConfigValidation(t *testing.T) {
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
@@ -411,6 +447,22 @@ func TestIssueRelayTokens_RefusalShapesIdentical(t *testing.T) {
 				return dstID, lease
 			},
 		},
+		{
+			name: "source_node_missing",
+			setup: func(st *fakeStore, kl *fakeKeyLoader, kp testKeyPair) (store.ID, int64) {
+				setupActive(st, kl, relayID, kp, now-10)
+				delete(st.nodes, nodeLookupKey{netID: netID, nodeID: srcID})
+				return dstID, lease
+			},
+		},
+		{
+			name: "source_node_inactive",
+			setup: func(st *fakeStore, kl *fakeKeyLoader, kp testKeyPair) (store.ID, int64) {
+				setupActive(st, kl, relayID, kp, now-10)
+				st.nodes[nodeLookupKey{netID: netID, nodeID: srcID}].Node.State = store.NodeStateDisabled
+				return dstID, lease
+			},
+		},
 	}
 
 	var refWire []byte
@@ -419,6 +471,8 @@ func TestIssueRelayTokens_RefusalShapesIdentical(t *testing.T) {
 			kp := makeTestKeyPair(t, 0x10)
 			st := newFakeStore()
 			kl := newFakeKeyLoader()
+			setupActive(st, kl, relayID, kp, now-10)
+			addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 			peerID, leaseExp := tc.setup(st, kl, kp)
 			// Use the same dest_node_id string for wire comparison across all cases except node_itself.
 			destStr := peerID.String()
@@ -460,6 +514,7 @@ func TestIssueRelayTokens_ClaimsAndVerifierAdmit(t *testing.T) {
 	srcID := makeTestID(t, 0x22)
 	dstID := makeTestID(t, 0x33)
 	relayID := makeTestID(t, 0x55)
+	srcMach := makeTestPubKey(0x30)
 	srcPub := makeTestPubKey(0x10)
 	dstPub := makeTestPubKey(0x20)
 	now := testNowUnix
@@ -469,6 +524,7 @@ func TestIssueRelayTokens_ClaimsAndVerifierAdmit(t *testing.T) {
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	setupActive(st, kl, relayID, kp, now-100)
+	addActiveSourceNode(st, netID, srcID, srcMach)
 	st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: dstID}] = &store.RelayTokenEligibility{
 		NetworkID:        netID,
 		SourceNodeID:     srcID,
@@ -506,6 +562,7 @@ func TestIssueRelayTokens_ClaimsAndVerifierAdmit(t *testing.T) {
 		c.RelayID != relayID.String() ||
 		c.NetworkID != netID.String() ||
 		c.SourceNodeID != srcID.String() ||
+		c.SourceMachinePubKey != srcMach ||
 		c.SourceNodePubKey != srcPub ||
 		c.DestNodeID != dstID.String() ||
 		c.DestNodePubKey != dstPub ||
@@ -514,7 +571,7 @@ func TestIssueRelayTokens_ClaimsAndVerifierAdmit(t *testing.T) {
 		c.NotBefore != now ||
 		c.ExpiresAt != now+relaytoken.MaxTokenTTLSeconds ||
 		c.SessionMax != lease {
-		t.Fatalf("unexpected claims: got %+v", c)
+		t.Fatalf("unexpected claims")
 	}
 
 	verifier := relaytoken.NewVerifier()
@@ -526,13 +583,13 @@ func TestIssueRelayTokens_ClaimsAndVerifierAdmit(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SetState: %v", err)
 	}
-	adm, err := verifier.Admit(tokWire, time.Unix(now+5, 0))
+	adm, err := verifier.AdmitWithProof(tokWire, time.Unix(now+5, 0), acceptProof)
 	if err != nil {
-		t.Fatalf("Admit: %v", err)
+		t.Fatalf("AdmitWithProof: %v", err)
 	}
 	if adm.KeyID != kp.id || adm.NetworkID != netID.String() || adm.SourceNodeID != srcID.String() ||
-		adm.DestNodeID != dstID.String() || adm.SessionMax != lease {
-		t.Fatalf("unexpected admission: %+v", adm)
+		adm.SourceMachinePubKey != srcMach || adm.DestNodeID != dstID.String() || adm.SessionMax != lease {
+		t.Fatalf("unexpected admission")
 	}
 
 	// Second call mints a distinct TokenID.
@@ -585,6 +642,7 @@ func TestIssueRelayTokens_SessionMaxBounds(t *testing.T) {
 			st := newFakeStore()
 			kl := newFakeKeyLoader()
 			setupActive(st, kl, relayID, kp, now-10)
+			addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 			st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: dstID}] = &store.RelayTokenEligibility{
 				NetworkID:        netID,
 				SourceNodeID:     srcID,
@@ -638,6 +696,7 @@ func TestIssueRelayTokens_KeyCachingRotationRetireCompromiseClose(t *testing.T) 
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	st.activeRelays[relayID] = &store.Relay{RelayID: relayID, Enabled: true}
+	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 	st.signingKeys = []store.RelaySigningKey{
 		{KeyID: k1.id, PublicKey: k1.pub, CreatedAt: now - 100, ActivateAt: now - 100},
 	}
@@ -752,6 +811,7 @@ func TestIssueRelayTokens_KeyMetadataPaginationAndCompromisedFallback(t *testing
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	st.activeRelays[relayID] = &store.Relay{RelayID: relayID, Enabled: true}
+	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 	st.signingKeyPage = 1
 	st.signingKeys = []store.RelaySigningKey{
 		{KeyID: kOld.id, PublicKey: kOld.pub, CreatedAt: now - 500, ActivateAt: now - 500, RetiredAt: i64(now - 200)},
@@ -811,6 +871,7 @@ func TestIssueRelayTokens_KeyMismatchAndLoadFailure(t *testing.T) {
 		st := newFakeStore()
 		kl := newFakeKeyLoader()
 		setupActive(st, kl, relayID, k1, now-10)
+		addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 		kl.keys[k1.id] = wrong.key
 
 		iss := newTestIssuer(t, st, kl, func() time.Time { return time.Unix(now, 0) }, &seqRand{})
@@ -831,6 +892,7 @@ func TestIssueRelayTokens_KeyMismatchAndLoadFailure(t *testing.T) {
 		st := newFakeStore()
 		kl := newFakeKeyLoader()
 		st.activeRelays[relayID] = &store.Relay{RelayID: relayID, Enabled: true}
+		addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 		st.signingKeys = []store.RelaySigningKey{
 			{KeyID: k1.id, PublicKey: other.pub, CreatedAt: now - 10, ActivateAt: now - 10},
 		}
@@ -851,6 +913,7 @@ func TestIssueRelayTokens_KeyMismatchAndLoadFailure(t *testing.T) {
 		st := newFakeStore()
 		kl := newFakeKeyLoader()
 		setupActive(st, kl, relayID, k1, now-10)
+		addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 		st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: dstID}] = &store.RelayTokenEligibility{
 			NetworkID:        netID,
 			SourceNodeID:     srcID,
@@ -882,6 +945,7 @@ func TestIssueRelayTokens_KeyMismatchAndLoadFailure(t *testing.T) {
 		st := newFakeStore()
 		kl := newFakeKeyLoader()
 		setupActive(st, kl, relayID, k1, now-10)
+		addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 		kl.err = relaykey.ErrInvalidFile
 
 		iss := newTestIssuer(t, st, kl, func() time.Time { return time.Unix(now, 0) }, &seqRand{})
@@ -897,6 +961,7 @@ func TestIssueRelayTokens_KeyMismatchAndLoadFailure(t *testing.T) {
 		st := newFakeStore()
 		kl := newFakeKeyLoader()
 		setupActive(st, kl, relayID, k1, now-10)
+		addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 		kl.keys[k1.id] = relaykey.Key{}
 
 		iss := newTestIssuer(t, st, kl, func() time.Time { return time.Unix(now, 0) }, &seqRand{})
@@ -926,6 +991,7 @@ func TestIssueRelayTokens_StoreFailureMidListAndErrors(t *testing.T) {
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	setupActive(st, kl, relayID, kp, now-10)
+	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 	for _, p := range peers {
 		st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: p}] = &store.RelayTokenEligibility{
 			NetworkID:        netID,
@@ -981,6 +1047,23 @@ func TestIssueRelayTokens_StoreFailureMidListAndErrors(t *testing.T) {
 		t.Fatalf("zero clock got (%v, %v), want (nil, ErrClock)", resp, err)
 	}
 
+	// Zero or mismatched stored machine key / node identity fails closed with ErrStore.
+	st.nodes[nodeLookupKey{netID: netID, nodeID: srcID}].Node.MachinePubKey = [32]byte{}
+	if resp, err := iss.IssueRelayTokens(context.Background(), netID, srcID, lease, req); !errors.Is(err, relayissue.ErrStore) || resp != nil {
+		t.Fatalf("zero machine key got (%v, %v), want (nil, ErrStore)", resp, err)
+	}
+	st.nodes[nodeLookupKey{netID: netID, nodeID: srcID}].Node.MachinePubKey = makeTestPubKey(0xaa)
+	st.nodes[nodeLookupKey{netID: netID, nodeID: srcID}].Node.NetworkID = makeTestID(t, 0x99)
+	if resp, err := iss.IssueRelayTokens(context.Background(), netID, srcID, lease, req); !errors.Is(err, relayissue.ErrStore) || resp != nil {
+		t.Fatalf("mismatched node network got (%v, %v), want (nil, ErrStore)", resp, err)
+	}
+	st.nodes[nodeLookupKey{netID: netID, nodeID: srcID}].Node.NetworkID = netID
+	st.nodeErr = store.ErrBusy
+	if resp, err := iss.IssueRelayTokens(context.Background(), netID, srcID, lease, req); !errors.Is(err, relayissue.ErrStore) || resp != nil {
+		t.Fatalf("GetNode failure got (%v, %v), want (nil, ErrStore)", resp, err)
+	}
+	st.nodeErr = nil
+
 	// Mismatched eligibility record from store.
 	st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: peers[0]}].NetworkID = makeTestID(t, 0x99)
 	if resp, err := iss.IssueRelayTokens(context.Background(), netID, srcID, lease, req); !errors.Is(err, relayissue.ErrStore) || resp != nil {
@@ -999,6 +1082,7 @@ func TestIssueRelayTokens_Max49PeersAndOrder(t *testing.T) {
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	setupActive(st, kl, relayID, kp, now-10)
+	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 
 	destStrs := make([]string, controlproto.MaxRelayTokenPeers)
 	eligible := make(map[string]bool, controlproto.MaxRelayTokenPeers)
@@ -1046,9 +1130,9 @@ func TestIssueRelayTokens_Max49PeersAndOrder(t *testing.T) {
 	}
 	for i, res := range resp.Results {
 		if eligible[res.DestNodeId] {
-			adm, err := v.Admit(res.Token, time.Unix(now+1, 0))
+			adm, err := v.AdmitWithProof(res.Token, time.Unix(now+1, 0), acceptProof)
 			if err != nil {
-				t.Fatalf("peer %d Admit: %v", i, err)
+				t.Fatalf("peer %d AdmitWithProof: %v", i, err)
 			}
 			if adm.DestNodeID != res.DestNodeId {
 				t.Fatalf("peer %d DestNodeID mismatch", i)
@@ -1089,6 +1173,7 @@ func TestIssueRelayTokens_ConcurrentCalls(t *testing.T) {
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	setupActive(st, kl, relayID, kp, now-10)
+	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 	st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: dstID}] = &store.RelayTokenEligibility{
 		NetworkID:        netID,
 		SourceNodeID:     srcID,
@@ -1144,7 +1229,7 @@ func TestIssueRelayTokens_ConcurrentCalls(t *testing.T) {
 				errs <- err
 				return
 			}
-			if _, err := v.Admit(resp.Results[0].Token, time.Unix(now+1, 0)); err != nil {
+			if _, err := v.AdmitWithProof(resp.Results[0].Token, time.Unix(now+1, 0), acceptProof); err != nil {
 				errs <- err
 			}
 		}(i)
@@ -1200,6 +1285,7 @@ func TestIssueRelayTokens_ErrorCanaryScan(t *testing.T) {
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
 	setupActive(st, kl, relayID, kp, now-10)
+	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 	iss := newTestIssuer(t, st, kl, func() time.Time { return time.Unix(now, 0) }, &seqRand{})
 	defer iss.Close()
 

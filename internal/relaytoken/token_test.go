@@ -56,22 +56,29 @@ func baseClaims(keyID [KeyIDSize]byte, tokenIDByte byte) Claims {
 		tid[i] = tokenIDByte + byte(i)
 	}
 	return Claims{
-		Version:          Version,
-		KeyID:            keyID,
-		TokenID:          tid,
-		ControllerID:     testControllerID,
-		RelayID:          testRelayID,
-		NetworkID:        testNetworkID,
-		SourceNodeID:     testSourceID,
-		SourceNodePubKey: fill32(0x01),
-		DestNodeID:       testDestID,
-		DestNodePubKey:   fill32(0x02),
-		TransportScope:   TransportScopeTCPTLS,
-		IssuedAt:         testIssuedAt,
-		NotBefore:        testIssuedAt,
-		ExpiresAt:        testExpiresAt,
-		SessionMax:       testSessionMax,
+		Version:             Version,
+		KeyID:               keyID,
+		TokenID:             tid,
+		ControllerID:        testControllerID,
+		RelayID:             testRelayID,
+		NetworkID:           testNetworkID,
+		SourceNodeID:        testSourceID,
+		SourceMachinePubKey: fill32(0x03),
+		SourceNodePubKey:    fill32(0x01),
+		DestNodeID:          testDestID,
+		DestNodePubKey:      fill32(0x02),
+		TransportScope:      TransportScopeTCPTLS,
+		IssuedAt:            testIssuedAt,
+		NotBefore:           testIssuedAt,
+		ExpiresAt:           testExpiresAt,
+		SessionMax:          testSessionMax,
 	}
+}
+
+func acceptProof(Claims) error { return nil }
+
+func admitForTest(v *Verifier, wire []byte, now time.Time) (Admission, error) {
+	return v.AdmitWithProof(wire, now, acceptProof)
 }
 
 func baseState(rev uint64, keyID [KeyIDSize]byte, pub [PublicKeySize]byte) State {
@@ -105,15 +112,16 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 		{"network_id", 112, "31313131313131312d313131312d343131312d383131312d313131313131313131313131"},
 		{"source_node_id_len", 148, "0024"},
 		{"source_node_id", 150, "32323232323232322d323232322d343232322d383232322d323232323232323232323232"},
-		{"source_node_pubkey", 186, "0101010101010101010101010101010101010101010101010101010101010101"},
-		{"dest_node_id_len", 218, "0024"},
-		{"dest_node_id", 220, "33333333333333332d333333332d343333332d383333332d333333333333333333333333"},
-		{"dest_node_pubkey", 256, "0202020202020202020202020202020202020202020202020202020202020202"},
-		{"transport_scope", 288, "01"},
-		{"issued_at_unix_s", 289, "0000000069800e80"},
-		{"not_before_unix_s", 297, "0000000069800e80"},
-		{"expires_at_unix_s", 305, "0000000069800fac"},
-		{"session_max_unix_s", 313, "0000000069816000"},
+		{"source_machine_pubkey", 186, "0303030303030303030303030303030303030303030303030303030303030303"},
+		{"source_node_pubkey", 218, "0101010101010101010101010101010101010101010101010101010101010101"},
+		{"dest_node_id_len", 250, "0024"},
+		{"dest_node_id", 252, "33333333333333332d333333332d343333332d383333332d333333333333333333333333"},
+		{"dest_node_pubkey", 288, "0202020202020202020202020202020202020202020202020202020202020202"},
+		{"transport_scope", 320, "01"},
+		{"issued_at_unix_s", 321, "0000000069800e80"},
+		{"not_before_unix_s", 329, "0000000069800e80"},
+		{"expires_at_unix_s", 337, "0000000069800fac"},
+		{"session_max_unix_s", 345, "0000000069816000"},
 	}
 
 	var specBytes []byte
@@ -127,8 +135,8 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 		}
 		specBytes = append(specBytes, b...)
 	}
-	if len(specBytes) != 321 {
-		t.Fatalf("Vector 1 payload len = %d, want 321", len(specBytes))
+	if len(specBytes) != 353 {
+		t.Fatalf("Vector 1 payload len = %d, want 353", len(specBytes))
 	}
 
 	// Independently assemble Vector 1 bytes from typed field values.
@@ -147,6 +155,9 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 	built = append(built, testNetworkID...)
 	built = binary.BigEndian.AppendUint16(built, 36)
 	built = append(built, testSourceID...)
+	for i := 0; i < 32; i++ {
+		built = append(built, 0x03)
+	}
 	for i := 0; i < 32; i++ {
 		built = append(built, 0x01)
 	}
@@ -172,15 +183,15 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 	if !bytes.Equal(got1, specBytes) {
 		t.Fatalf("Vector 1 Encode mismatch:\ngot:  %x\nwant: %x", got1, specBytes)
 	}
-	// Wire prefix for Vector 1 is 0x0141 (321).
+	// Wire prefix for Vector 1 is 0x0161 (353).
 	priv, pub, keyID := syntheticKeyPair(0x01)
 	sig1 := ed25519.Sign(priv, got1)
 	wire1 := make([]byte, 0, 2+len(got1)+SignatureSize)
 	wire1 = binary.BigEndian.AppendUint16(wire1, uint16(len(got1)))
 	wire1 = append(wire1, got1...)
 	wire1 = append(wire1, sig1...)
-	if len(wire1) != 387 || wire1[0] != 0x01 || wire1[1] != 0x41 {
-		t.Fatalf("Vector 1 wire header/len = %d / %02x%02x, want 387 / 0141", len(wire1), wire1[0], wire1[1])
+	if len(wire1) != 419 || wire1[0] != 0x01 || wire1[1] != 0x61 {
+		t.Fatalf("Vector 1 wire header/len = %d / %02x%02x, want 419 / 0161", len(wire1), wire1[0], wire1[1])
 	}
 	if !ed25519.Verify(ed25519.PublicKey(pub[:]), got1, sig1) {
 		t.Fatalf("Vector 1 signature failed verification")
@@ -198,8 +209,8 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	copy(want2[313:321], wantV2Tail)
-	if !bytes.Equal(got2, want2) || len(got2) != 321 {
+	copy(want2[345:353], wantV2Tail)
+	if !bytes.Equal(got2, want2) || len(got2) != 353 {
 		t.Fatalf("Vector 2 mismatch")
 	}
 
@@ -211,8 +222,8 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 		t.Fatalf("Vector 3 min Sign: %v", err)
 	}
 	rawMin, ok := tokMin.Bytes()
-	if !ok || len(rawMin) != 373 || rawMin[0] != 0x01 || rawMin[1] != 0x33 {
-		t.Fatalf("Vector 3 min wire len/prefix mismatch: len=%d", len(rawMin))
+	if !ok || len(rawMin) != 405 || rawMin[0] != 0x01 || rawMin[1] != 0x53 {
+		t.Fatalf("Vector 3 min wire len/prefix mismatch: len=%d prefix=%02x%02x", len(rawMin), rawMin[0], rawMin[1])
 	}
 
 	cMax := baseClaims(keyID, 0x30)
@@ -222,27 +233,38 @@ func TestRelayToken_GoldenVectors(t *testing.T) {
 		t.Fatalf("Vector 3 max Sign: %v", err)
 	}
 	rawMax, ok := tokMax.Bytes()
-	if !ok || len(rawMax) != 627 || rawMax[0] != 0x02 || rawMax[1] != 0x31 {
-		t.Fatalf("Vector 3 max wire len/prefix mismatch: len=%d", len(rawMax))
+	if !ok || len(rawMax) != 659 || rawMax[0] != 0x02 || rawMax[1] != 0x51 {
+		t.Fatalf("Vector 3 max wire len/prefix mismatch: len=%d prefix=%02x%02x", len(rawMax), rawMax[0], rawMax[1])
 	}
 
-	// Pin deterministic Ed25519 signature bytes generated from syntheticKeyPair(0x01).
-	const (
-		wantVec1Sig = "74b6ebe05c738e423eca04f40eee796125061506ee6c428f1c3379c7b0bd7897" +
-			"9de00c8a678db69d5527040080bd82122310e56d8376fa4d6d7cca802ee32505"
-		wantVec3MinSig = "15a8c15c4ae6f44b677155b29ab4af913d67181b9ccb1174aa34da3ecc7b5b65" +
-			"d4ae963de329906692cf0892db3e7bb202484f98463237d3ee21b7ab7b7df709"
-		wantVec3MaxSig = "e525e4da1ed6e450a4569a347e5271154b5e2668db2b58cf0784c2d2c5ce3c23" +
-			"6d93680ba3c9162c6d84acfbb083770008bdf0fda13735699b99a969512e240d"
-	)
-	if got := hex.EncodeToString(sig1); got != wantVec1Sig {
+	// Derive expected deterministic Ed25519 signatures directly via independent
+	// RFC 8032 signing over the independently built payloads (ADR-176).
+	wantVec1Sig := ed25519.Sign(priv, built)
+	if !bytes.Equal(sig1, wantVec1Sig) {
 		t.Fatalf("Vector 1 signature mismatch")
 	}
-	if got := hex.EncodeToString(rawMin[len(rawMin)-SignatureSize:]); got != wantVec3MinSig {
+	wantVec3MinPayload, err := cMin.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantVec3MinSig := ed25519.Sign(priv, wantVec3MinPayload)
+	if !bytes.Equal(rawMin[len(rawMin)-SignatureSize:], wantVec3MinSig) {
 		t.Fatalf("Vector 3 min signature mismatch")
 	}
-	if got := hex.EncodeToString(rawMax[len(rawMax)-SignatureSize:]); got != wantVec3MaxSig {
+	wantVec3MaxPayload, err := cMax.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantVec3MaxSig := ed25519.Sign(priv, wantVec3MaxPayload)
+	if !bytes.Equal(rawMax[len(rawMax)-SignatureSize:], wantVec3MaxSig) {
 		t.Fatalf("Vector 3 max signature mismatch")
+	}
+	// Independently verify all three wire signatures against the synthetic public key.
+	for name, w := range map[string][]byte{"vec1": wire1, "vec3_min": rawMin, "vec3_max": rawMax} {
+		pLen := int(binary.BigEndian.Uint16(w[:2]))
+		if !ed25519.Verify(ed25519.PublicKey(pub[:]), w[2:2+pLen], w[2+pLen:]) {
+			t.Fatalf("%s Ed25519 verify failed", name)
+		}
 	}
 }
 
@@ -367,6 +389,7 @@ func TestRelayToken_NegativeBoundaries(t *testing.T) {
 		{"dest_id_upper", func(c *Claims) { c.DestNodeID = "33333333-3333-4333-8333-33333333333A" }},
 		{"dest_id_invalid", func(c *Claims) { c.DestNodeID = "not-a-uuid" }},
 		{"src_eq_dst", func(c *Claims) { c.DestNodeID = c.SourceNodeID }},
+		{"zero_source_machine_pubkey", func(c *Claims) { c.SourceMachinePubKey = [PublicKeySize]byte{} }},
 		{"scope_0", func(c *Claims) { c.TransportScope = 0 }},
 		{"scope_2", func(c *Claims) { c.TransportScope = 2 }},
 		{"scope_3", func(c *Claims) { c.TransportScope = 3 }},
@@ -449,7 +472,7 @@ func TestRelayToken_VerifySignatureAndKeyID(t *testing.T) {
 		for bit := 0; bit < 8; bit++ {
 			mut := append([]byte(nil), wire...)
 			mut[i] ^= 1 << bit
-			if _, err := v.Admit(mut, now); err == nil {
+			if _, err := admitForTest(v, mut, now); err == nil {
 				t.Fatalf("mutated wire accepted at byte %d bit %d", i, bit)
 			}
 		}
@@ -467,7 +490,7 @@ func TestRelayToken_VerifySignatureAndKeyID(t *testing.T) {
 	}
 	phWire := append([]byte(nil), wire...)
 	copy(phWire[len(phWire)-SignatureSize:], phSig)
-	if _, err := v.Admit(phWire, now); err != ErrRefused {
+	if _, err := admitForTest(v, phWire, now); err != ErrRefused {
 		t.Fatalf("Ed25519ph accepted: err=%v", err)
 	}
 
@@ -478,7 +501,7 @@ func TestRelayToken_VerifySignatureAndKeyID(t *testing.T) {
 	}
 	ctxWire := append([]byte(nil), wire...)
 	copy(ctxWire[len(ctxWire)-SignatureSize:], ctxSig)
-	if _, err := v.Admit(ctxWire, now); err != ErrRefused {
+	if _, err := admitForTest(v, ctxWire, now); err != ErrRefused {
 		t.Fatalf("Ed25519ctx accepted: err=%v", err)
 	}
 
@@ -489,12 +512,12 @@ func TestRelayToken_VerifySignatureAndKeyID(t *testing.T) {
 		t.Fatal(err)
 	}
 	wireUnknown, _ := tokUnknown.Bytes()
-	if _, err := v.Admit(wireUnknown, now); err != ErrRefused {
+	if _, err := admitForTest(v, wireUnknown, now); err != ErrRefused {
 		t.Fatalf("unknown key_id accepted: err=%v", err)
 	}
 
 	// Valid token still admits cleanly after all rejected attempts.
-	if _, err := v.Admit(wire, now); err != nil {
+	if _, err := admitForTest(v, wire, now); err != nil {
 		t.Fatalf("valid token rejected: %v", err)
 	}
 
@@ -556,7 +579,7 @@ func TestRelayToken_ClockSkewAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire0, _ := tok0.Bytes()
-	if _, err := v.Admit(wire0, time.Unix(testIssuedAt, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, wire0, time.Unix(testIssuedAt, 0)); err != ErrRefused {
 		t.Fatalf("unset state: got %v, want ErrRefused", err)
 	}
 
@@ -579,32 +602,32 @@ func TestRelayToken_ClockSkewAndExpiry(t *testing.T) {
 
 	// nbf skew tolerance: nbf - 31 refused, nbf - 30 accepted.
 	wNBF := makeWire(0x10, func(c *Claims) { c.NotBefore = testIssuedAt + 60 })
-	if _, err := v.Admit(wNBF, time.Unix(testIssuedAt+29, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, wNBF, time.Unix(testIssuedAt+29, 0)); err != ErrRefused {
 		t.Fatalf("nbf-31 accepted: %v", err)
 	}
-	if _, err := v.Admit(wNBF, time.Unix(testIssuedAt+30, 0)); err != nil {
+	if _, err := admitForTest(v, wNBF, time.Unix(testIssuedAt+30, 0)); err != nil {
 		t.Fatalf("nbf-30 refused: %v", err)
 	}
 
 	// exp skew tolerance: exp + 29 accepted, exp + 30 refused.
-	if _, err := v.Admit(makeWire(0x11, nil), time.Unix(testExpiresAt+29, 0)); err != nil {
+	if _, err := admitForTest(v, makeWire(0x11, nil), time.Unix(testExpiresAt+29, 0)); err != nil {
 		t.Fatalf("exp+29 refused: %v", err)
 	}
-	if _, err := v.Admit(makeWire(0x12, nil), time.Unix(testExpiresAt+30, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x12, nil), time.Unix(testExpiresAt+30, 0)); err != ErrRefused {
 		t.Fatalf("exp+30 accepted: %v", err)
 	}
 
 	// Zero positive grace past session_max_unix_s.
 	wCap := makeWire(0x13, func(c *Claims) { c.SessionMax = testExpiresAt })
-	if _, err := v.Admit(wCap, time.Unix(testExpiresAt, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, wCap, time.Unix(testExpiresAt, 0)); err != ErrRefused {
 		t.Fatalf("at session_max accepted: %v", err)
 	}
-	if _, err := v.Admit(wCap, time.Unix(testExpiresAt-1, 0)); err != nil {
+	if _, err := admitForTest(v, wCap, time.Unix(testExpiresAt-1, 0)); err != nil {
 		t.Fatalf("session_max-1 refused: %v", err)
 	}
 
 	// Monotonic deadline ignores wall-clock rewind.
-	adm, err := v.Admit(makeWire(0x14, nil), time.Unix(testIssuedAt+10, 0))
+	adm, err := admitForTest(v, makeWire(0x14, nil), time.Unix(testIssuedAt+10, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -614,10 +637,10 @@ func TestRelayToken_ClockSkewAndExpiry(t *testing.T) {
 	}
 
 	// Extreme wall times do not overflow.
-	if _, err := v.Admit(makeWire(0x15, nil), time.Unix(math.MinInt64+1, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x15, nil), time.Unix(math.MinInt64+1, 0)); err != ErrRefused {
 		t.Fatalf("min int64 accepted: %v", err)
 	}
-	if _, err := v.Admit(makeWire(0x16, nil), time.Unix(math.MaxInt64-1, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x16, nil), time.Unix(math.MaxInt64-1, 0)); err != ErrRefused {
 		t.Fatalf("max int64 accepted: %v", err)
 	}
 
@@ -630,10 +653,10 @@ func TestRelayToken_ClockSkewAndExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(makeWire(0x17, nil), time.Unix(testIssuedAt+99, 0)); err != nil {
+	if _, err := admitForTest(v, makeWire(0x17, nil), time.Unix(testIssuedAt+99, 0)); err != nil {
 		t.Fatalf("key not_after-1 refused: %v", err)
 	}
-	if _, err := v.Admit(makeWire(0x18, nil), time.Unix(testIssuedAt+100, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x18, nil), time.Unix(testIssuedAt+100, 0)); err != ErrRefused {
 		t.Fatalf("key at not_after accepted: %v", err)
 	}
 
@@ -642,18 +665,18 @@ func TestRelayToken_ClockSkewAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	mono = mono.Add(MaxStateAge)
-	if _, err := v.Admit(makeWire(0x19, nil), time.Unix(testIssuedAt+10, 0)); err != nil {
+	if _, err := admitForTest(v, makeWire(0x19, nil), time.Unix(testIssuedAt+10, 0)); err != nil {
 		t.Fatalf("state age == MaxStateAge refused: %v", err)
 	}
 	mono = mono.Add(time.Nanosecond)
-	if _, err := v.Admit(makeWire(0x1a, nil), time.Unix(testIssuedAt+10, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x1a, nil), time.Unix(testIssuedAt+10, 0)); err != ErrRefused {
 		t.Fatalf("state age > MaxStateAge accepted: %v", err)
 	}
 	// Equal revision refreshes monotonic fetch time.
 	if err := v.SetState(baseState(2, keyID, pub)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(makeWire(0x1b, nil), time.Unix(testIssuedAt+10, 0)); err != nil {
+	if _, err := admitForTest(v, makeWire(0x1b, nil), time.Unix(testIssuedAt+10, 0)); err != nil {
 		t.Fatalf("refreshed equal revision refused: %v", err)
 	}
 }
@@ -684,7 +707,7 @@ func TestRelayToken_SingleUseReplay(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if _, err := v.Admit(wire, now); err == nil {
+			if _, err := admitForTest(v, wire, now); err == nil {
 				admitted.Add(1)
 			}
 		}()
@@ -720,7 +743,7 @@ func TestRelayToken_SingleUseReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	wireNew, _ := tokNew.Bytes()
-	if _, err := v.Admit(wireNew, now); err != ErrRefused {
+	if _, err := admitForTest(v, wireNew, now); err != ErrRefused {
 		t.Fatalf("full cache accepted new token: err=%v", err)
 	}
 	if cache.Len() != MaxReplayCacheEntries {
@@ -764,7 +787,7 @@ func TestRelayToken_RevocationList(t *testing.T) {
 		return w
 	}
 
-	adm, err := v.Admit(makeWire(0x01, testIssuedAt), now)
+	adm, err := admitForTest(v, makeWire(0x01, testIssuedAt), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -781,11 +804,11 @@ func TestRelayToken_RevocationList(t *testing.T) {
 	if !v.Revoked(adm) {
 		t.Fatalf("source-blocked admission not revoked")
 	}
-	if _, err := v.Admit(makeWire(0x02, testIssuedAt), now); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x02, testIssuedAt), now); err != ErrRefused {
 		t.Fatalf("source-blocked token admitted: %v", err)
 	}
 	// Token issued strictly after cutoff is allowed.
-	if _, err := v.Admit(makeWire(0x03, testIssuedAt+1), now); err != nil {
+	if _, err := admitForTest(v, makeWire(0x03, testIssuedAt+1), now); err != nil {
 		t.Fatalf("post-cutoff token refused: %v", err)
 	}
 
@@ -818,7 +841,7 @@ func TestRelayToken_RevocationList(t *testing.T) {
 	if err := v.SetState(st); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(makeWire(0x04, testIssuedAt+5), now); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x04, testIssuedAt+5), now); err != ErrRefused {
 		t.Fatalf("max duplicate cutoff ignored: %v", err)
 	}
 
@@ -833,10 +856,10 @@ func TestRelayToken_RevocationList(t *testing.T) {
 	if !v.Revoked(adm) {
 		t.Fatalf("global cutoff did not revoke admission")
 	}
-	if _, err := v.Admit(makeWire(0x05, testIssuedAt), now); err != ErrRefused {
+	if _, err := admitForTest(v, makeWire(0x05, testIssuedAt), now); err != ErrRefused {
 		t.Fatalf("global cutoff did not refuse token: %v", err)
 	}
-	if _, err := v.Admit(makeWire(0x06, testIssuedAt+1), now); err != nil {
+	if _, err := admitForTest(v, makeWire(0x06, testIssuedAt+1), now); err != nil {
 		t.Fatalf("post-global-cutoff token refused: %v", err)
 	}
 
@@ -881,7 +904,7 @@ func TestRelayToken_KeyRotationOverlap(t *testing.T) {
 	if err := v.SetState(baseState(1, keyID1, pub1)); err != nil {
 		t.Fatal(err)
 	}
-	admK1, err := v.Admit(signWith(priv1, keyID1, 0x01), now)
+	admK1, err := admitForTest(v, signWith(priv1, keyID1, 0x01), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -898,10 +921,10 @@ func TestRelayToken_KeyRotationOverlap(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(signWith(priv1, keyID1, 0x02), now); err != nil {
+	if _, err := admitForTest(v, signWith(priv1, keyID1, 0x02), now); err != nil {
 		t.Fatalf("K1 refused during overlap: %v", err)
 	}
-	if _, err := v.Admit(signWith(priv2, keyID2, 0x03), now); err != nil {
+	if _, err := admitForTest(v, signWith(priv2, keyID2, 0x03), now); err != nil {
 		t.Fatalf("K2 refused during overlap: %v", err)
 	}
 
@@ -910,7 +933,7 @@ func TestRelayToken_KeyRotationOverlap(t *testing.T) {
 	if err := v.SetState(baseState(3, keyID2, pub2)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(signWith(priv1, keyID1, 0x04), now); err != ErrRefused {
+	if _, err := admitForTest(v, signWith(priv1, keyID1, 0x04), now); err != ErrRefused {
 		t.Fatalf("retired K1 admitted: %v", err)
 	}
 	if v.Revoked(admK1) {
@@ -952,7 +975,7 @@ func TestRelayToken_CompromisedKeyList(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := tok.Bytes()
-	adm, err := v.Admit(w, time.Unix(testIssuedAt, 0))
+	adm, err := admitForTest(v, w, time.Unix(testIssuedAt, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1007,7 +1030,7 @@ func TestRelayToken_ControllerOutageADR045Conflict(t *testing.T) {
 	}
 
 	// Open session admitted before outage.
-	adm, err := v.Admit(sign(0x01), time.Unix(testIssuedAt+10, 0))
+	adm, err := admitForTest(v, sign(0x01), time.Unix(testIssuedAt+10, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1021,20 +1044,271 @@ func TestRelayToken_ControllerOutageADR045Conflict(t *testing.T) {
 		t.Fatalf("open session falsely revoked during outage")
 	}
 	// Unused token fails closed during outage (ADR-165).
-	if _, err := v.Admit(sign(0x02), time.Unix(testIssuedAt+600, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, sign(0x02), time.Unix(testIssuedAt+600, 0)); err != ErrRefused {
 		t.Fatalf("unused token accepted after 5 min outage: %v", err)
 	}
 	// Even a valid-window token fails closed once the state feed is stale > 5 min.
-	if _, err := v.Admit(sign(0x03), time.Unix(testIssuedAt+10, 0)); err != ErrRefused {
+	if _, err := admitForTest(v, sign(0x03), time.Unix(testIssuedAt+10, 0)); err != ErrRefused {
 		t.Fatalf("token accepted with stale state: %v", err)
+	}
+}
+
+func TestRelayToken_AdmitWithProof_Behavior(t *testing.T) {
+	priv, pub, keyID := syntheticKeyPair(0xd1)
+	now := time.Unix(testIssuedAt+10, 0)
+
+	sign := func(tid byte) []byte {
+		tok, err := baseClaims(keyID, tid).Sign(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, _ := tok.Bytes()
+		return w
+	}
+
+	t.Run("nil_callback_refused_without_panic", func(t *testing.T) {
+		cache := NewReplayCache()
+		v := NewVerifier(WithReplayCache(cache))
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		wire := sign(0x01)
+		if _, err := v.AdmitWithProof(wire, now, nil); err != ErrRefused {
+			t.Fatalf("nil callback: got %v, want ErrRefused", err)
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("nil callback polluted cache: len=%d", cache.Len())
+		}
+		if _, err := admitForTest(v, wire, now); err != nil {
+			t.Fatalf("token unusable after nil callback: %v", err)
+		}
+	})
+
+	t.Run("failed_proof_leaves_token_usable_and_hides_callback_error", func(t *testing.T) {
+		cache := NewReplayCache()
+		v := NewVerifier(WithReplayCache(cache))
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		wire := sign(0x02)
+		canary := "SYNTH" + "_PROOF_" + "CANARY_42"
+		var sawMachineKey [PublicKeySize]byte
+		_, err := v.AdmitWithProof(wire, now, func(c Claims) error {
+			sawMachineKey = c.SourceMachinePubKey
+			return errors.New(canary)
+		})
+		if err != ErrRefused || strings.Contains(err.Error(), canary) {
+			t.Fatalf("failed proof got err=%v, want exact ErrRefused", err)
+		}
+		if sawMachineKey != fill32(0x03) {
+			t.Fatalf("callback did not receive SourceMachinePubKey")
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("failed proof polluted cache: len=%d", cache.Len())
+		}
+		adm, err := admitForTest(v, wire, now)
+		if err != nil {
+			t.Fatalf("token unusable after failed proof: %v", err)
+		}
+		if adm.SourceMachinePubKey != fill32(0x03) {
+			t.Fatalf("admission lost SourceMachinePubKey")
+		}
+	})
+
+	t.Run("proof_does_not_hold_admission_lock", func(t *testing.T) {
+		v := NewVerifier()
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		w1 := sign(0x03)
+		w2 := sign(0x04)
+		inProof := make(chan struct{})
+		release := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			_, err := v.AdmitWithProof(w1, now, func(Claims) error {
+				close(inProof)
+				<-release
+				return nil
+			})
+			done <- err
+		}()
+		<-inProof
+		if _, err := admitForTest(v, w2, now); err != nil {
+			close(release)
+			t.Fatalf("concurrent admission blocked during proof: %v", err)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatalf("first admission failed after release: %v", err)
+		}
+	})
+
+	t.Run("revocation_during_proof_refuses_without_consuming", func(t *testing.T) {
+		cache := NewReplayCache()
+		v := NewVerifier(WithReplayCache(cache))
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		wire := sign(0x05)
+		_, err := v.AdmitWithProof(wire, now, func(Claims) error {
+			st := baseState(2, keyID, pub)
+			st.Blocks = []BlockEntry{{NetworkID: testNetworkID, NodeID: testSourceID, RevokedBefore: testIssuedAt}}
+			return v.SetState(st)
+		})
+		if err != ErrRefused {
+			t.Fatalf("revocation during proof: got %v, want ErrRefused", err)
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("revocation during proof consumed token: len=%d", cache.Len())
+		}
+	})
+
+	t.Run("staleness_during_proof_refuses_without_consuming", func(t *testing.T) {
+		mono := time.Unix(5000, 0)
+		cache := NewReplayCache()
+		v := NewVerifier(WithReplayCache(cache), WithMonotonicClock(func() time.Time { return mono }))
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		wire := sign(0x06)
+		_, err := v.AdmitWithProof(wire, now, func(Claims) error {
+			mono = mono.Add(MaxStateAge + time.Second)
+			return nil
+		})
+		if err != ErrRefused {
+			t.Fatalf("staleness during proof: got %v, want ErrRefused", err)
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("staleness during proof consumed token: len=%d", cache.Len())
+		}
+	})
+
+	t.Run("slow_proof_does_not_extend_session", func(t *testing.T) {
+		mono := time.Unix(5000, 0)
+		v := NewVerifier(WithMonotonicClock(func() time.Time { return mono }))
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		fast, err := admitForTest(v, sign(0x16), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slow, err := v.AdmitWithProof(sign(0x17), now, func(Claims) error {
+			mono = mono.Add(9 * time.Second)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slow.Deadline.Equal(fast.Deadline) {
+			t.Fatalf("slow proof moved the cutoff by %v", slow.Deadline.Sub(fast.Deadline))
+		}
+	})
+
+	t.Run("compromised_key_during_proof_refuses_without_consuming", func(t *testing.T) {
+		_, pub2, keyID2 := syntheticKeyPair(0xe1)
+		cache := NewReplayCache()
+		v := NewVerifier(WithReplayCache(cache))
+		if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+			t.Fatal(err)
+		}
+		wire := sign(0x07)
+		_, err := v.AdmitWithProof(wire, now, func(Claims) error {
+			st := baseState(2, keyID2, pub2)
+			st.CompromisedKeys = [][KeyIDSize]byte{keyID}
+			return v.SetState(st)
+		})
+		if err != ErrRefused {
+			t.Fatalf("compromised key during proof: got %v, want ErrRefused", err)
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("compromised key during proof consumed token: len=%d", cache.Len())
+		}
+	})
+}
+
+func TestRelayToken_AdmitPair_IdentityBinding(t *testing.T) {
+	priv, pub, keyID := syntheticKeyPair(0xf1)
+	cache := NewReplayCache()
+	v := NewVerifier(WithReplayCache(cache))
+	if err := v.SetState(baseState(1, keyID, pub)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(testIssuedAt+10, 0)
+	tok, err := baseClaims(keyID, 0x31).Sign(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := tok.Bytes()
+
+	validID := Identity{
+		NetworkID:           testNetworkID,
+		SourceNodeID:        testSourceID,
+		SourceMachinePubKey: fill32(0x03),
+		SourceNodePubKey:    fill32(0x01),
+	}
+	mismatches := map[string]Identity{
+		"wrong_network": {
+			NetworkID:           testOtherNetID,
+			SourceNodeID:        validID.SourceNodeID,
+			SourceMachinePubKey: validID.SourceMachinePubKey,
+			SourceNodePubKey:    validID.SourceNodePubKey,
+		},
+		"wrong_source_node": {
+			NetworkID:           validID.NetworkID,
+			SourceNodeID:        testDestID,
+			SourceMachinePubKey: validID.SourceMachinePubKey,
+			SourceNodePubKey:    validID.SourceNodePubKey,
+		},
+		"wrong_machine_key": {
+			NetworkID:           validID.NetworkID,
+			SourceNodeID:        validID.SourceNodeID,
+			SourceMachinePubKey: fill32(0x04),
+			SourceNodePubKey:    validID.SourceNodePubKey,
+		},
+		"zero_machine_key": {
+			NetworkID:           validID.NetworkID,
+			SourceNodeID:        validID.SourceNodeID,
+			SourceMachinePubKey: [PublicKeySize]byte{},
+			SourceNodePubKey:    validID.SourceNodePubKey,
+		},
+		"wrong_node_key": {
+			NetworkID:           validID.NetworkID,
+			SourceNodeID:        validID.SourceNodeID,
+			SourceMachinePubKey: validID.SourceMachinePubKey,
+			SourceNodePubKey:    fill32(0x09),
+		},
+	}
+	for name, bad := range mismatches {
+		if _, err := v.AdmitPair(wire, now, bad); err != ErrRefused {
+			t.Fatalf("mismatch %s: got %v, want ErrRefused", name, err)
+		}
+		if cache.Len() != 0 {
+			t.Fatalf("mismatch %s consumed token: len=%d", name, cache.Len())
+		}
+	}
+
+	adm, err := v.AdmitPair(wire, now, validID)
+	if err != nil {
+		t.Fatalf("valid AdmitPair failed: %v", err)
+	}
+	if adm.Identity() != validID {
+		t.Fatalf("admission Identity() mismatch")
+	}
+	if _, err := v.AdmitPair(wire, now, validID); err != ErrRefused {
+		t.Fatalf("replayed AdmitPair admitted: %v", err)
 	}
 }
 
 func TestTokenRedaction(t *testing.T) {
 	priv, _, keyID := syntheticKeyPair(0xc1)
 	canary := "SYNTH" + "_CANARY_" + "ctrl_9f3a"
+	machCanary := fill32(0xab)
+	hexMachCanary := hex.EncodeToString(machCanary[:])
 	c := baseClaims(keyID, 0x77)
 	c.ControllerID = canary
+	c.SourceMachinePubKey = machCanary
 	tok, err := c.Sign(priv)
 	if err != nil {
 		t.Fatal(err)
@@ -1046,6 +1320,24 @@ func TestTokenRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	id := Identity{
+		NetworkID:           c.NetworkID,
+		SourceNodeID:        c.SourceNodeID,
+		SourceMachinePubKey: machCanary,
+		SourceNodePubKey:    c.SourceNodePubKey,
+	}
+	adm := Admission{
+		KeyID:               keyID,
+		NetworkID:           c.NetworkID,
+		SourceNodeID:        c.SourceNodeID,
+		SourceMachinePubKey: machCanary,
+		SourceNodePubKey:    c.SourceNodePubKey,
+		DestNodeID:          c.DestNodeID,
+		DestNodePubKey:      c.DestNodePubKey,
+		IssuedAt:            c.IssuedAt,
+		SessionMax:          c.SessionMax,
+	}
+
 	// Token hides bytes behind two pointer levels, so even struct %+v / %#v
 	// cannot traverse into raw bytes (matching internal/controller/pepper).
 	type tokenWrapper struct {
@@ -1055,7 +1347,7 @@ func TestTokenRedaction(t *testing.T) {
 
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	logger.Info("redaction check", "tok", tok, "claims", c, "parsed", parsed)
+	logger.Info("redaction check", "tok", tok, "claims", c, "parsed", parsed, "id", id, "adm", adm)
 
 	outputs := []string{
 		fmt.Sprintf("%v", tok),
@@ -1069,15 +1361,25 @@ func TestTokenRedaction(t *testing.T) {
 		fmt.Sprintf("%#v", c),
 		fmt.Sprintf("%v", parsed),
 		fmt.Sprintf("%#v", parsed),
+		fmt.Sprintf("%v", id),
+		fmt.Sprintf("%#v", id),
+		fmt.Sprintf("%v", adm),
+		fmt.Sprintf("%#v", adm),
 		buf.String(),
 	}
 	for _, out := range outputs {
-		if strings.Contains(out, canary) || strings.Contains(out, hexWire) || strings.Contains(out, "7778797a") {
+		if strings.Contains(out, canary) || strings.Contains(out, hexWire) || strings.Contains(out, hexMachCanary) || strings.Contains(out, "7778797a") {
 			t.Fatalf("token material leaked in output: %q", out)
 		}
 	}
 	if tok.String() != "[REDACTED]" || tok.GoString() != "[REDACTED]" {
 		t.Fatalf("unexpected redaction string")
+	}
+	if id.String() != "[REDACTED]" || id.GoString() != "[REDACTED]" {
+		t.Fatalf("unexpected identity redaction string")
+	}
+	if adm.String() != "[REDACTED]" || adm.GoString() != "[REDACTED]" {
+		t.Fatalf("unexpected admission redaction string")
 	}
 
 	tok.Zero()

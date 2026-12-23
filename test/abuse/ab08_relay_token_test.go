@@ -45,28 +45,36 @@ func abClaims(keyID [relaytoken.KeyIDSize]byte, tid byte) relaytoken.Claims {
 	for i := range tokenID {
 		tokenID[i] = tid + byte(i)
 	}
-	var srcPub, dstPub [32]byte
+	var srcMach, srcPub, dstPub [32]byte
 	for i := range srcPub {
+		srcMach[i] = 0x33
 		srcPub[i] = 0x11
 		dstPub[i] = 0x22
 	}
 	return relaytoken.Claims{
-		Version:          relaytoken.Version,
-		KeyID:            keyID,
-		TokenID:          tokenID,
-		ControllerID:     abControllerID,
-		RelayID:          abRelayID,
-		NetworkID:        abNetworkID,
-		SourceNodeID:     abSourceID,
-		SourceNodePubKey: srcPub,
-		DestNodeID:       abDestID,
-		DestNodePubKey:   dstPub,
-		TransportScope:   relaytoken.TransportScopeTCPTLS,
-		IssuedAt:         abIssuedAt,
-		NotBefore:        abIssuedAt,
-		ExpiresAt:        abExpiresAt,
-		SessionMax:       abSessionMax,
+		Version:             relaytoken.Version,
+		KeyID:               keyID,
+		TokenID:             tokenID,
+		ControllerID:        abControllerID,
+		RelayID:             abRelayID,
+		NetworkID:           abNetworkID,
+		SourceNodeID:        abSourceID,
+		SourceMachinePubKey: srcMach,
+		SourceNodePubKey:    srcPub,
+		DestNodeID:          abDestID,
+		DestNodePubKey:      dstPub,
+		TransportScope:      relaytoken.TransportScopeTCPTLS,
+		IssuedAt:            abIssuedAt,
+		NotBefore:           abIssuedAt,
+		ExpiresAt:           abExpiresAt,
+		SessionMax:          abSessionMax,
 	}
+}
+
+func abAcceptProof(relaytoken.Claims) error { return nil }
+
+func abAdmit(v *relaytoken.Verifier, wire []byte, now time.Time) (relaytoken.Admission, error) {
+	return v.AdmitWithProof(wire, now, abAcceptProof)
 }
 
 func abSignWire(t *testing.T, priv ed25519.PrivateKey, c relaytoken.Claims) []byte {
@@ -101,7 +109,7 @@ func TestAB08_RelayToken_MissingForgedExpiredWrongScope(t *testing.T) {
 	wire := abSignWire(t, priv, abClaims(keyID, 0x01))
 
 	// Refused before any state is loaded.
-	if _, err := v.Admit(wire, now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, wire, now); err != relaytoken.ErrRefused {
 		t.Fatalf("unset state: got %v, want ErrRefused", err)
 	}
 	if err := v.SetState(abState(1, keyID, pub)); err != nil {
@@ -109,37 +117,57 @@ func TestAB08_RelayToken_MissingForgedExpiredWrongScope(t *testing.T) {
 	}
 
 	// Missing, truncated, oversized.
-	if _, err := v.Admit(nil, now); err != relaytoken.ErrMalformed {
+	if _, err := abAdmit(v, nil, now); err != relaytoken.ErrMalformed {
 		t.Fatalf("nil token: got %v", err)
 	}
-	if _, err := v.Admit(wire[:100], now); err != relaytoken.ErrMalformed {
+	if _, err := abAdmit(v, wire[:100], now); err != relaytoken.ErrMalformed {
 		t.Fatalf("truncated token: got %v", err)
 	}
-	if _, err := v.Admit(make([]byte, relaytoken.MaxWireBytes+1), now); err != relaytoken.ErrMalformed {
+	if _, err := abAdmit(v, make([]byte, relaytoken.MaxWireBytes+1), now); err != relaytoken.ErrMalformed {
 		t.Fatalf("oversized token: got %v", err)
 	}
 
 	// Forged signature.
 	forged := append([]byte(nil), wire...)
 	forged[len(forged)-1] ^= 0x01
-	if _, err := v.Admit(forged, now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, forged, now); err != relaytoken.ErrRefused {
 		t.Fatalf("forged signature: got %v", err)
 	}
 
+	// Bit flip inside source_machine_pubkey breaks signature (ADR-176).
+	machFlip := append([]byte(nil), wire...)
+	machOff := len(machFlip) - relaytoken.SignatureSize - 4*8 - 1 - 32 - 38 - 32 - 1
+	machFlip[machOff] ^= 0x01
+	if _, err := abAdmit(v, machFlip, now); err != relaytoken.ErrRefused {
+		t.Fatalf("machine key bit flip: got %v", err)
+	}
+
+	// All-zero machine key is malformed (ADR-176).
+	cZeroMach := abClaims(keyID, 0x09)
+	cZeroMach.SourceMachinePubKey = [relaytoken.PublicKeySize]byte{}
+	if _, err := cZeroMach.Sign(priv); err != relaytoken.ErrMalformed {
+		t.Fatalf("zero machine key accepted: got %v", err)
+	}
+
+	// Nil proof callback is refused without panic (ADR-176).
+	if _, err := v.AdmitWithProof(wire, now, nil); err != relaytoken.ErrRefused {
+		t.Fatalf("nil proof callback: got %v", err)
+	}
+
 	// Unknown signing key.
-	if _, err := v.Admit(abSignWire(t, otherPriv, abClaims(otherKeyID, 0x02)), now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, otherPriv, abClaims(otherKeyID, 0x02)), now); err != relaytoken.ErrRefused {
 		t.Fatalf("unknown key: got %v", err)
 	}
 
 	// Wrong relay audience and wrong controller ID.
 	cWrongRelay := abClaims(keyID, 0x03)
 	cWrongRelay.RelayID = abOtherRelayID
-	if _, err := v.Admit(abSignWire(t, priv, cWrongRelay), now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, priv, cWrongRelay), now); err != relaytoken.ErrRefused {
 		t.Fatalf("wrong relay_id: got %v", err)
 	}
 	cWrongCtrl := abClaims(keyID, 0x04)
 	cWrongCtrl.ControllerID = "other.controller.test"
-	if _, err := v.Admit(abSignWire(t, priv, cWrongCtrl), now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, priv, cWrongCtrl), now); err != relaytoken.ErrRefused {
 		t.Fatalf("wrong controller_id: got %v", err)
 	}
 
@@ -148,22 +176,22 @@ func TestAB08_RelayToken_MissingForgedExpiredWrongScope(t *testing.T) {
 	for _, scope := range []byte{0x00, 0x02, 0x03, 0x04, 0xff} {
 		mut := append([]byte(nil), wire...)
 		mut[scopeOff] = scope
-		if _, err := v.Admit(mut, now); err != relaytoken.ErrMalformed {
+		if _, err := abAdmit(v, mut, now); err != relaytoken.ErrMalformed {
 			t.Fatalf("scope 0x%02x: got %v, want ErrMalformed", scope, err)
 		}
 	}
 
 	// Expired and not-yet-valid tokens.
-	if _, err := v.Admit(wire, time.Unix(abExpiresAt+relaytoken.MaxClockSkewSeconds, 0)); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, wire, time.Unix(abExpiresAt+relaytoken.MaxClockSkewSeconds, 0)); err != relaytoken.ErrRefused {
 		t.Fatalf("expired token: got %v", err)
 	}
-	if _, err := v.Admit(wire, time.Unix(abIssuedAt-relaytoken.MaxClockSkewSeconds-1, 0)); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, wire, time.Unix(abIssuedAt-relaytoken.MaxClockSkewSeconds-1, 0)); err != relaytoken.ErrRefused {
 		t.Fatalf("early token: got %v", err)
 	}
 
 	// Stale state refuses even valid token.
 	mono = mono.Add(relaytoken.MaxStateAge + time.Second)
-	if _, err := v.Admit(wire, now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, wire, now); err != relaytoken.ErrRefused {
 		t.Fatalf("stale state: got %v", err)
 	}
 }
@@ -181,11 +209,19 @@ func TestAB08_RelayToken_ReplaySingleUse(t *testing.T) {
 	// Invalid submission does not consume cache slot.
 	bad := append([]byte(nil), wire...)
 	bad[len(bad)-2] ^= 0x80
-	if _, err := v.Admit(bad, now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, bad, now); err != relaytoken.ErrRefused {
 		t.Fatalf("bad signature: got %v", err)
 	}
 	if cache.Len() != 0 {
 		t.Fatalf("bad signature polluted cache: len=%d", cache.Len())
+	}
+
+	// Failed proof does not consume token_id (SC-P205-04).
+	if _, err := v.AdmitWithProof(wire, now, func(relaytoken.Claims) error { return relaytoken.ErrRefused }); err != relaytoken.ErrRefused {
+		t.Fatalf("failed proof: got %v", err)
+	}
+	if cache.Len() != 0 {
+		t.Fatalf("failed proof polluted cache: len=%d", cache.Len())
 	}
 
 	// Concurrent replay admits strictly once.
@@ -198,7 +234,7 @@ func TestAB08_RelayToken_ReplaySingleUse(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-gate
-			if _, err := v.Admit(wire, now); err == nil {
+			if _, err := abAdmit(v, wire, now); err == nil {
 				okCount.Add(1)
 			}
 		}()
@@ -208,7 +244,7 @@ func TestAB08_RelayToken_ReplaySingleUse(t *testing.T) {
 	if okCount.Load() != 1 {
 		t.Fatalf("concurrent replay admitted %d, want 1", okCount.Load())
 	}
-	if _, err := v.Admit(wire, now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, wire, now); err != relaytoken.ErrRefused {
 		t.Fatalf("sequential replay admitted: %v", err)
 	}
 }
@@ -218,7 +254,7 @@ func TestAB08_RelayToken_RevokedListAndActiveSessionCutoff(t *testing.T) {
 	v := NewVerifierWithState(t, abState(1, keyID, pub))
 	now := time.Unix(abIssuedAt+10, 0)
 
-	adm, err := v.Admit(abSignWire(t, priv, abClaims(keyID, 0x01)), now)
+	adm, err := abAdmit(v, abSignWire(t, priv, abClaims(keyID, 0x01)), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +278,7 @@ func TestAB08_RelayToken_RevokedListAndActiveSessionCutoff(t *testing.T) {
 	if !v.Revoked(adm) {
 		t.Fatalf("source block did not revoke open session")
 	}
-	if _, err := v.Admit(abSignWire(t, priv, abClaims(keyID, 0x02)), now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, priv, abClaims(keyID, 0x02)), now); err != relaytoken.ErrRefused {
 		t.Fatalf("revoked source token admitted: %v", err)
 	}
 
@@ -257,7 +293,7 @@ func TestAB08_RelayToken_RevokedListAndActiveSessionCutoff(t *testing.T) {
 	if !v.Revoked(adm) {
 		t.Fatalf("global cutoff did not revoke open session")
 	}
-	if _, err := v.Admit(abSignWire(t, priv, abClaims(keyID, 0x03)), now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, priv, abClaims(keyID, 0x03)), now); err != relaytoken.ErrRefused {
 		t.Fatalf("pre-global-cutoff token admitted: %v", err)
 	}
 }
@@ -268,7 +304,7 @@ func TestAB08_RelayToken_RotationOverlapAndCompromiseZeroOverlap(t *testing.T) {
 	v := NewVerifierWithState(t, abState(1, keyID1, pub1))
 	now := time.Unix(abIssuedAt+10, 0)
 
-	admK1, err := v.Admit(abSignWire(t, priv1, abClaims(keyID1, 0x01)), now)
+	admK1, err := abAdmit(v, abSignWire(t, priv1, abClaims(keyID1, 0x01)), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,14 +321,14 @@ func TestAB08_RelayToken_RotationOverlapAndCompromiseZeroOverlap(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(abSignWire(t, priv1, abClaims(keyID1, 0x02)), now); err != nil {
+	if _, err := abAdmit(v, abSignWire(t, priv1, abClaims(keyID1, 0x02)), now); err != nil {
 		t.Fatalf("K1 refused in overlap: %v", err)
 	}
-	if _, err := v.Admit(abSignWire(t, priv2, abClaims(keyID2, 0x03)), now); err != nil {
+	if _, err := abAdmit(v, abSignWire(t, priv2, abClaims(keyID2, 0x03)), now); err != nil {
 		t.Fatalf("K2 refused in overlap: %v", err)
 	}
 	// Past not_after rejects K1.
-	if _, err := v.Admit(abSignWire(t, priv1, abClaims(keyID1, 0x04)), time.Unix(abIssuedAt+120, 0)); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, priv1, abClaims(keyID1, 0x04)), time.Unix(abIssuedAt+120, 0)); err != relaytoken.ErrRefused {
 		t.Fatalf("expired K1 admitted: %v", err)
 	}
 
@@ -300,7 +336,7 @@ func TestAB08_RelayToken_RotationOverlapAndCompromiseZeroOverlap(t *testing.T) {
 	if err := v.SetState(abState(3, keyID2, pub2)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.Admit(abSignWire(t, priv1, abClaims(keyID1, 0x05)), now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, abSignWire(t, priv1, abClaims(keyID1, 0x05)), now); err != relaytoken.ErrRefused {
 		t.Fatalf("retired K1 admitted: %v", err)
 	}
 	if v.Revoked(admK1) {
@@ -309,7 +345,7 @@ func TestAB08_RelayToken_RotationOverlapAndCompromiseZeroOverlap(t *testing.T) {
 
 	// Naming K1 as compromised ends its open session at once and leaves K2's
 	// session alone, whatever issue time the holder of K1 wrote in the token.
-	admK2, err := v.Admit(abSignWire(t, priv2, abClaims(keyID2, 0x06)), now)
+	admK2, err := abAdmit(v, abSignWire(t, priv2, abClaims(keyID2, 0x06)), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,13 +369,25 @@ func TestAB08_RelayToken_NodePairCrossPeerDenied(t *testing.T) {
 
 	c := abClaims(keyID, 0x20)
 	wire := abSignWire(t, priv, c)
-	adm, err := v.Admit(wire, now)
+	adm, err := abAdmit(v, wire, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if adm.NetworkID != abNetworkID || adm.SourceNodeID != abSourceID || adm.DestNodeID != abDestID ||
-		adm.SourceNodePubKey != c.SourceNodePubKey || adm.DestNodePubKey != c.DestNodePubKey {
+		adm.SourceMachinePubKey != c.SourceMachinePubKey || adm.SourceNodePubKey != c.SourceNodePubKey || adm.DestNodePubKey != c.DestNodePubKey {
 		t.Fatalf("admission did not preserve exact bound pair and keys")
+	}
+
+	// PAIR_ADMIT mismatch refuses without consuming token_id (P2-05 section 13.5).
+	c2 := abClaims(keyID, 0x22)
+	wire2 := abSignWire(t, priv, c2)
+	badID := adm.Identity()
+	badID.SourceMachinePubKey[0] ^= 0x01
+	if _, err := v.AdmitPair(wire2, now, badID); err != relaytoken.ErrRefused {
+		t.Fatalf("mismatched second pair admitted: %v", err)
+	}
+	if _, err := v.AdmitPair(wire2, now, adm.Identity()); err != nil {
+		t.Fatalf("valid second pair refused after mismatch: %v", err)
 	}
 
 	// Self-pair is malformed.
@@ -353,7 +401,7 @@ func TestAB08_RelayToken_NodePairCrossPeerDenied(t *testing.T) {
 	tampered := append([]byte(nil), wire...)
 	destStart := len(tampered) - relaytoken.SignatureSize - 32 - 1 - 32 - 36
 	tampered[destStart] = '9'
-	if _, err := v.Admit(tampered, now); err != relaytoken.ErrRefused {
+	if _, err := abAdmit(v, tampered, now); err != relaytoken.ErrRefused {
 		t.Fatalf("tampered dest_node_id admitted: %v", err)
 	}
 }
@@ -363,6 +411,11 @@ func TestAB21_RelayToken_NoSecretInLogsErrorsOrMetrics(t *testing.T) {
 	canary := "SYNTH" + "_AB21_" + "canary_7c2e"
 	c := abClaims(keyID, 0xa0)
 	c.ControllerID = canary
+	var machCanary [relaytoken.PublicKeySize]byte
+	for i := range machCanary {
+		machCanary[i] = 0xc5
+	}
+	c.SourceMachinePubKey = machCanary
 	tok, err := c.Sign(priv)
 	if err != nil {
 		t.Fatal(err)
@@ -370,16 +423,35 @@ func TestAB21_RelayToken_NoSecretInLogsErrorsOrMetrics(t *testing.T) {
 	wire, _ := tok.Bytes()
 	hexWire := hex.EncodeToString(wire)
 	hexTokenID := hex.EncodeToString(c.TokenID[:])
+	hexMachKey := hex.EncodeToString(machCanary[:])
+
+	id := relaytoken.Identity{
+		NetworkID:           c.NetworkID,
+		SourceNodeID:        c.SourceNodeID,
+		SourceMachinePubKey: machCanary,
+		SourceNodePubKey:    c.SourceNodePubKey,
+	}
+	adm := relaytoken.Admission{
+		KeyID:               keyID,
+		NetworkID:           c.NetworkID,
+		SourceNodeID:        c.SourceNodeID,
+		SourceMachinePubKey: machCanary,
+		SourceNodePubKey:    c.SourceNodePubKey,
+		DestNodeID:          c.DestNodeID,
+		DestNodePubKey:      c.DestNodePubKey,
+		IssuedAt:            c.IssuedAt,
+		SessionMax:          c.SessionMax,
+	}
 
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	logger.Info("relay token event", "token", tok, "claims", c)
+	logger.Info("relay token event", "token", tok, "claims", c, "identity", id, "admission", adm)
 
 	v := NewVerifierWithState(t, abState(1, keyID, pub))
 	_, parseErr := relaytoken.Parse([]byte(canary))
 	_, encodeErr := relaytoken.Claims{ControllerID: canary}.Encode()
-	// Verify refused Admit returns exact ErrRefused with no canary bytes.
-	_, admitErr := v.Admit(wire, time.Unix(abIssuedAt+10, 0))
+	// Verify refused AdmitWithProof returns exact ErrRefused with no canary bytes.
+	_, admitErr := abAdmit(v, wire, time.Unix(abIssuedAt+10, 0))
 	if admitErr != relaytoken.ErrRefused {
 		t.Fatalf("expected ErrRefused for mismatched controller_id canary, got %v", admitErr)
 	}
@@ -393,6 +465,8 @@ func TestAB21_RelayToken_NoSecretInLogsErrorsOrMetrics(t *testing.T) {
 		fmt.Sprintf("%#v", tok),
 		fmt.Sprintf("%x", tok),
 		fmt.Sprintf("%v", c),
+		fmt.Sprintf("%v", id),
+		fmt.Sprintf("%v", adm),
 		buf.String(),
 		errString(parseErr),
 		errString(encodeErr),
@@ -400,7 +474,7 @@ func TestAB21_RelayToken_NoSecretInLogsErrorsOrMetrics(t *testing.T) {
 		errString(stateErr),
 	}
 	for _, out := range checks {
-		if strings.Contains(out, canary) || strings.Contains(out, hexWire) || strings.Contains(out, hexTokenID) {
+		if strings.Contains(out, canary) || strings.Contains(out, hexWire) || strings.Contains(out, hexTokenID) || strings.Contains(out, hexMachKey) {
 			t.Fatalf("AB-21 leak detected in %q", out)
 		}
 	}

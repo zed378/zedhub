@@ -239,10 +239,10 @@ func TestAB08_RelayIssue_RealStoreEligibilityAndSigningKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire := resp.Results[0].Token
-	if _, err := v.Admit(wire, time.Unix(curNow+1, 0)); err != nil {
+	if _, err := v.AdmitWithProof(wire, time.Unix(curNow+1, 0), func(relaytoken.Claims) error { return nil }); err != nil {
 		t.Fatalf("issued token refused by verifier: %v", err)
 	}
-	if _, err := v.Admit(wire, time.Unix(curNow+2, 0)); !errors.Is(err, relaytoken.ErrRefused) {
+	if _, err := v.AdmitWithProof(wire, time.Unix(curNow+2, 0), func(relaytoken.Claims) error { return nil }); !errors.Is(err, relaytoken.ErrRefused) {
 		t.Fatalf("replayed token admitted: %v", err)
 	}
 

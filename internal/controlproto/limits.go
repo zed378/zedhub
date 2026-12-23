@@ -68,7 +68,7 @@ const (
 	MaxRelayAddresses          = 2
 	MaxRelayAddressStringBytes = 64 // Canonical IPv6 literal is at most 39 bytes
 	MaxRelayTokenPeers         = MaxPeersPerView
-	MaxRelayTokenBytes         = 627
+	MaxRelayTokenBytes         = 659 // ADR-176: includes 32-byte source_machine_pubkey
 )
 
 var (

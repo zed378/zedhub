@@ -43,18 +43,19 @@ const (
 
 	// Fixed overhead inside RelayTokenPayload excluding controller_id bytes:
 	// domain(30) + version(1) + key_id(8) + token_id(16) + controller_id_len(2) +
-	// relay_id(38) + network_id(38) + source_node_id(38) + source_node_pubkey(32) +
-	// dest_node_id(38) + dest_node_pubkey(32) + transport_scope(1) + 4*timestamps(32).
-	payloadTrailerBytes = 4*(2+controlproto.CanonicalUUIDLength) + 2*controlproto.WireGuardPublicKeySize + 1 + 4*8 // 249
-	payloadFixedBytes   = len(Domain) + 1 + KeyIDSize + TokenIDSize + 2 + payloadTrailerBytes                      // 306
+	// relay_id(38) + network_id(38) + source_node_id(38) + source_machine_pubkey(32) +
+	// source_node_pubkey(32) + dest_node_id(38) + dest_node_pubkey(32) +
+	// transport_scope(1) + 4*timestamps(32).
+	payloadTrailerBytes = 4*(2+controlproto.CanonicalUUIDLength) + PublicKeySize + 2*controlproto.WireGuardPublicKeySize + 1 + 4*8 // 281
+	payloadFixedBytes   = len(Domain) + 1 + KeyIDSize + TokenIDSize + 2 + payloadTrailerBytes                                      // 338
 
-	// Derived wire and payload size bounds (initial values, P2-04 section 13.1).
-	MinPayloadBytes    = payloadFixedBytes + 1                    // 307
-	MaxPayloadBytes    = payloadFixedBytes + MaxControllerIDBytes // 561
+	// Derived wire and payload size bounds (initial values, P2-04 section 13.1, ADR-176).
+	MinPayloadBytes    = payloadFixedBytes + 1                    // 339
+	MaxPayloadBytes    = payloadFixedBytes + MaxControllerIDBytes // 593
 	wireLengthBytes    = 2
-	MinWireBytes       = wireLengthBytes + MinPayloadBytes + SignatureSize // 373
-	MaxWireBytes       = wireLengthBytes + MaxPayloadBytes + SignatureSize // 627
-	MaxRelayTokenBytes = MaxWireBytes                                      // 627
+	MinWireBytes       = wireLengthBytes + MinPayloadBytes + SignatureSize // 405
+	MaxWireBytes       = wireLengthBytes + MaxPayloadBytes + SignatureSize // 659
+	MaxRelayTokenBytes = MaxWireBytes                                      // 659
 )
 
 const redactedText = "[REDACTED]"
@@ -128,23 +129,24 @@ func (Token) Format(state fmt.State, _ rune) {
 // LogValue redacts the token when passed to slog (AB-21).
 func (Token) LogValue() slog.Value { return slog.StringValue(redactedText) }
 
-// Claims holds the fields carried in a signed RelayTokenPayload (P2-04 section 13.1).
+// Claims holds the fields carried in a signed RelayTokenPayload (P2-04 section 13.1, ADR-176).
 type Claims struct {
-	Version          uint8
-	KeyID            [KeyIDSize]byte
-	TokenID          [TokenIDSize]byte
-	ControllerID     string
-	RelayID          string
-	NetworkID        string
-	SourceNodeID     string
-	SourceNodePubKey [controlproto.WireGuardPublicKeySize]byte
-	DestNodeID       string
-	DestNodePubKey   [controlproto.WireGuardPublicKeySize]byte
-	TransportScope   uint8
-	IssuedAt         int64
-	NotBefore        int64
-	ExpiresAt        int64
-	SessionMax       int64
+	Version             uint8
+	KeyID               [KeyIDSize]byte
+	TokenID             [TokenIDSize]byte
+	ControllerID        string
+	RelayID             string
+	NetworkID           string
+	SourceNodeID        string
+	SourceMachinePubKey [PublicKeySize]byte
+	SourceNodePubKey    [controlproto.WireGuardPublicKeySize]byte
+	DestNodeID          string
+	DestNodePubKey      [controlproto.WireGuardPublicKeySize]byte
+	TransportScope      uint8
+	IssuedAt            int64
+	NotBefore           int64
+	ExpiresAt           int64
+	SessionMax          int64
 }
 
 // String redacts token claims from ordinary formatting (AB-21).
@@ -224,8 +226,8 @@ func (c Claims) Sign(priv ed25519.PrivateKey) (Token, error) {
 	}
 	sig := ed25519.Sign(priv, payload)
 	wire := make([]byte, 0, wireLengthBytes+len(payload)+SignatureSize)
-	// payload length is validated in 307..561 by validateClaims.
-	wire = binary.BigEndian.AppendUint16(wire, uint16(len(payload))) // #nosec G115 -- validated 307..561
+	// payload length is validated in 339..593 by validateClaims.
+	wire = binary.BigEndian.AppendUint16(wire, uint16(len(payload))) // #nosec G115 -- validated 339..593
 	wire = append(wire, payload...)
 	wire = append(wire, sig...)
 	ptr := &wire
@@ -282,6 +284,8 @@ func Parse(wire []byte) (Parsed, error) {
 	if !ok {
 		return Parsed{}, ErrMalformed
 	}
+	copy(c.SourceMachinePubKey[:], payload[off:off+PublicKeySize])
+	off += PublicKeySize
 	copy(c.SourceNodePubKey[:], payload[off:off+controlproto.WireGuardPublicKeySize])
 	off += controlproto.WireGuardPublicKeySize
 
@@ -352,6 +356,10 @@ func validateClaims(c Claims) error {
 	if c.SourceNodeID == c.DestNodeID {
 		return ErrMalformed
 	}
+	// ADR-176: refuse an all-zero Ed25519 machine public key.
+	if c.SourceMachinePubKey == ([PublicKeySize]byte{}) {
+		return ErrMalformed
+	}
 	// ADR-168: Phase 2 issues and accepts TCP/TLS scope (0x01) only.
 	if c.TransportScope != TransportScopeTCPTLS {
 		return ErrMalformed
@@ -379,6 +387,7 @@ func encodePayload(c Claims) []byte {
 	out = appendUUIDField(out, c.RelayID)
 	out = appendUUIDField(out, c.NetworkID)
 	out = appendUUIDField(out, c.SourceNodeID)
+	out = append(out, c.SourceMachinePubKey[:]...)
 	out = append(out, c.SourceNodePubKey[:]...)
 	out = appendUUIDField(out, c.DestNodeID)
 	out = append(out, c.DestNodePubKey[:]...)

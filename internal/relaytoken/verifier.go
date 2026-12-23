@@ -2,6 +2,10 @@ package relaytoken
 
 import (
 	"crypto/ed25519"
+	"crypto/subtle"
+	"fmt"
+	"io"
+	"log/slog"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -60,19 +64,67 @@ type State struct {
 	CompromisedKeys [][KeyIDSize]byte
 }
 
+// Identity binds an authenticated source node to one open relay connection
+// (P2-05 section 13.5, ADR-164, ADR-176).
+type Identity struct {
+	NetworkID           string
+	SourceNodeID        string
+	SourceMachinePubKey [PublicKeySize]byte
+	SourceNodePubKey    [controlproto.WireGuardPublicKeySize]byte
+}
+
+// String redacts connection identity from ordinary formatting (AB-21).
+func (Identity) String() string { return redactedText }
+
+// GoString redacts connection identity from Go-syntax formatting (AB-21).
+func (Identity) GoString() string { return redactedText }
+
+// Format redacts connection identity for every fmt verb (AB-21).
+func (Identity) Format(state fmt.State, _ rune) {
+	_, _ = io.WriteString(state, redactedText)
+}
+
+// LogValue redacts connection identity when passed to slog (AB-21).
+func (Identity) LogValue() slog.Value { return slog.StringValue(redactedText) }
+
 // Admission describes an accepted directed peer pair bound to a monotonic cutoff.
 // TokenID is intentionally omitted to avoid accidental logging (AB-21).
 type Admission struct {
-	KeyID            [KeyIDSize]byte
-	NetworkID        string
-	SourceNodeID     string
-	SourceNodePubKey [controlproto.WireGuardPublicKeySize]byte
-	DestNodeID       string
-	DestNodePubKey   [controlproto.WireGuardPublicKeySize]byte
-	IssuedAt         int64
-	SessionMax       int64
-	Deadline         time.Time
+	KeyID               [KeyIDSize]byte
+	NetworkID           string
+	SourceNodeID        string
+	SourceMachinePubKey [PublicKeySize]byte
+	SourceNodePubKey    [controlproto.WireGuardPublicKeySize]byte
+	DestNodeID          string
+	DestNodePubKey      [controlproto.WireGuardPublicKeySize]byte
+	IssuedAt            int64
+	SessionMax          int64
+	Deadline            time.Time
 }
+
+// Identity returns the source connection identity carried by a.
+func (a Admission) Identity() Identity {
+	return Identity{
+		NetworkID:           a.NetworkID,
+		SourceNodeID:        a.SourceNodeID,
+		SourceMachinePubKey: a.SourceMachinePubKey,
+		SourceNodePubKey:    a.SourceNodePubKey,
+	}
+}
+
+// String redacts admission metadata from ordinary formatting (AB-21).
+func (Admission) String() string { return redactedText }
+
+// GoString redacts admission metadata from Go-syntax formatting (AB-21).
+func (Admission) GoString() string { return redactedText }
+
+// Format redacts admission metadata for every fmt verb (AB-21).
+func (Admission) Format(state fmt.State, _ rune) {
+	_, _ = io.WriteString(state, redactedText)
+}
+
+// LogValue redacts admission metadata when passed to slog (AB-21).
+func (Admission) LogValue() slog.Value { return slog.StringValue(redactedText) }
 
 type nodeKey struct {
 	networkID string
@@ -329,12 +381,34 @@ func (v *Verifier) SetState(s State) error {
 	return nil
 }
 
-// Admit checks wire in the order required by section 13.4 and inserts token_id
-// into the shared replay cache atomically only after every other check passes.
-// It uses now for UTC wall-clock validity checks and the verifier's monotonic
-// clock for state staleness and the returned Admission.Deadline.
-func (v *Verifier) Admit(wire []byte, now time.Time) (Admission, error) {
-	// 1. Size, format, domain, version, UUIDs, src != dst, transport_scope == 1, internal time rules.
+// AdmitWithProof checks wire in the order required by P2-05 section 13.4, runs
+// proof with no verifier lock held, re-checks state freshness and revocation,
+// and inserts token_id into the shared replay cache atomically only after proof
+// succeeds (SC-P205-04, ADR-176). A nil proof callback or a failed proof refuses
+// with ErrRefused without consuming token_id.
+func (v *Verifier) AdmitWithProof(wire []byte, now time.Time, proof func(Claims) error) (Admission, error) {
+	if proof == nil {
+		return Admission{}, ErrRefused
+	}
+	return v.admit(wire, now, proof)
+}
+
+// AdmitPair admits an additional directed pair on an already-authenticated
+// relay connection without a new proof of possession (P2-05 section 13.5). It
+// compares network, source node, machine key, and node key against conn in
+// constant shape and refuses any mismatch before consuming token_id.
+func (v *Verifier) AdmitPair(wire []byte, now time.Time, conn Identity) (Admission, error) {
+	return v.admit(wire, now, func(c Claims) error {
+		if !sameIdentity(conn, c) {
+			return ErrRefused
+		}
+		return nil
+	})
+}
+
+func (v *Verifier) admit(wire []byte, now time.Time, check func(Claims) error) (Admission, error) {
+	// 1. Size, format, domain, version, UUIDs, non-zero machine key, src != dst,
+	// transport_scope == 1, internal time rules.
 	parsed, err := Parse(wire)
 	if err != nil {
 		return Admission{}, err
@@ -347,8 +421,8 @@ func (v *Verifier) Admit(wire []byte, now time.Time) (Admission, error) {
 	if st == nil {
 		return Admission{}, ErrRefused
 	}
-	monoNow := v.monoNow()
-	if !stateFresh(st, monoNow) {
+	started := v.monoNow()
+	if !stateFresh(st, started) {
 		return Admission{}, ErrRefused
 	}
 
@@ -374,23 +448,37 @@ func (v *Verifier) Admit(wire []byte, now time.Time) (Admission, error) {
 		return Admission{}, ErrRefused
 	}
 
-	// 7. Revocation check before touching the replay cache.
-	if isRevoked(st, c.NetworkID, c.SourceNodeID, c.DestNodeID, c.IssuedAt) {
+	// 7. Revocation and compromised-key check before running proof or touching the replay cache.
+	if _, bad := st.compromised[c.KeyID]; bad || isRevoked(st, c.NetworkID, c.SourceNodeID, c.DestNodeID, c.IssuedAt) {
 		return Admission{}, ErrRefused
 	}
 
-	// 8. Atomic replay-cache check-and-insert, re-checking state if SetState ran concurrently.
+	// 8. Proof of possession (or connection-identity match for PAIR_ADMIT) with no lock held.
+	// Any failure returns fixed ErrRefused without consuming token_id (SC-P205-04, AB-21).
+	if err := check(c); err != nil {
+		return Admission{}, ErrRefused
+	}
+
+	// 9. Re-check freshness and state atomically with replay-cache check-and-insert.
+	// Freshness is checked unconditionally because time can pass during proof.
 	v.replay.mu.Lock()
 	defer v.replay.mu.Unlock()
 
-	if current := v.state.Load(); current != st {
-		if current == nil {
-			return Admission{}, ErrRefused
-		}
-		monoNow = v.monoNow()
-		if !stateFresh(current, monoNow) {
-			return Admission{}, ErrRefused
-		}
+	current := v.state.Load()
+	if current == nil {
+		return Admission{}, ErrRefused
+	}
+	monoNow := v.monoNow()
+	if !stateFresh(current, monoNow) {
+		return Admission{}, ErrRefused
+	}
+	// remainingSec was measured before the proof, so the cutoff counts from there:
+	// a slow proof must not extend the session past session_max.
+	deadline := started.Add(time.Duration(remainingSec) * time.Second)
+	if !monoNow.Before(deadline) {
+		return Admission{}, ErrRefused
+	}
+	if current != st {
 		ck, exists := current.keys[c.KeyID]
 		if !exists || ck.PublicKey != key.PublicKey || (ck.HasNotAfter && nowWall >= ck.NotAfter) {
 			return Admission{}, ErrRefused
@@ -398,7 +486,7 @@ func (v *Verifier) Admit(wire []byte, now time.Time) (Admission, error) {
 		if c.RelayID != current.relayID || c.ControllerID != current.controllerID {
 			return Admission{}, ErrRefused
 		}
-		if isRevoked(current, c.NetworkID, c.SourceNodeID, c.DestNodeID, c.IssuedAt) {
+		if _, bad := current.compromised[c.KeyID]; bad || isRevoked(current, c.NetworkID, c.SourceNodeID, c.DestNodeID, c.IssuedAt) {
 			return Admission{}, ErrRefused
 		}
 	}
@@ -408,16 +496,28 @@ func (v *Verifier) Admit(wire []byte, now time.Time) (Admission, error) {
 	}
 
 	return Admission{
-		KeyID:            c.KeyID,
-		NetworkID:        c.NetworkID,
-		SourceNodeID:     c.SourceNodeID,
-		SourceNodePubKey: c.SourceNodePubKey,
-		DestNodeID:       c.DestNodeID,
-		DestNodePubKey:   c.DestNodePubKey,
-		IssuedAt:         c.IssuedAt,
-		SessionMax:       c.SessionMax,
-		Deadline:         monoNow.Add(time.Duration(remainingSec) * time.Second),
+		KeyID:               c.KeyID,
+		NetworkID:           c.NetworkID,
+		SourceNodeID:        c.SourceNodeID,
+		SourceMachinePubKey: c.SourceMachinePubKey,
+		SourceNodePubKey:    c.SourceNodePubKey,
+		DestNodeID:          c.DestNodeID,
+		DestNodePubKey:      c.DestNodePubKey,
+		IssuedAt:            c.IssuedAt,
+		SessionMax:          c.SessionMax,
+		Deadline:            deadline,
 	}, nil
+}
+
+// sameIdentity compares all four source identity fields without short-circuiting
+// across fields (P2-05 section 13.5). Valid claims always have a non-zero
+// SourceMachinePubKey, so an all-zero conn.SourceMachinePubKey compares unequal.
+func sameIdentity(conn Identity, c Claims) bool {
+	netMatch := subtle.ConstantTimeCompare([]byte(conn.NetworkID), []byte(c.NetworkID))
+	nodeMatch := subtle.ConstantTimeCompare([]byte(conn.SourceNodeID), []byte(c.SourceNodeID))
+	machMatch := subtle.ConstantTimeCompare(conn.SourceMachinePubKey[:], c.SourceMachinePubKey[:])
+	wgMatch := subtle.ConstantTimeCompare(conn.SourceNodePubKey[:], c.SourceNodePubKey[:])
+	return (netMatch & nodeMatch & machMatch & wgMatch) == 1
 }
 
 // Revoked reports whether the current state terminates an already-admitted pair.

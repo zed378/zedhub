@@ -225,6 +225,8 @@ func standardHandler(signerPub [relayproto.PublicKeySize]byte, controllerID stri
 	}
 }
 
+func proofOK(relaytoken.Claims) error { return nil }
+
 func signedTestToken(t *testing.T, priv ed25519.PrivateKey, kid [relaytoken.KeyIDSize]byte, now int64) []byte {
 	t.Helper()
 	var tokenID [relaytoken.TokenIDSize]byte
@@ -235,21 +237,22 @@ func signedTestToken(t *testing.T, priv ed25519.PrivateKey, kid [relaytoken.KeyI
 	srcKey[0] = 1
 	dstKey[0] = 2
 	tok, err := (relaytoken.Claims{
-		Version:          relaytoken.Version,
-		KeyID:            kid,
-		TokenID:          tokenID,
-		ControllerID:     testControllerID,
-		RelayID:          testRelayID,
-		NetworkID:        testNetworkID,
-		SourceNodeID:     testSourceNodeID,
-		SourceNodePubKey: srcKey,
-		DestNodeID:       testDestNodeID,
-		DestNodePubKey:   dstKey,
-		TransportScope:   relaytoken.TransportScopeTCPTLS,
-		IssuedAt:         now,
-		NotBefore:        now,
-		ExpiresAt:        now + 300,
-		SessionMax:       now + 3600,
+		Version:             relaytoken.Version,
+		KeyID:               kid,
+		TokenID:             tokenID,
+		ControllerID:        testControllerID,
+		RelayID:             testRelayID,
+		NetworkID:           testNetworkID,
+		SourceNodeID:        testSourceNodeID,
+		SourceMachinePubKey: [32]byte{3},
+		SourceNodePubKey:    srcKey,
+		DestNodeID:          testDestNodeID,
+		DestNodePubKey:      dstKey,
+		TransportScope:      relaytoken.TransportScopeTCPTLS,
+		IssuedAt:            now,
+		NotBefore:           now,
+		ExpiresAt:           now + 300,
+		SessionMax:          now + 3600,
 	}).Sign(priv)
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +308,7 @@ func TestFetchOnce_ValidExchangeUpdatesVerifier(t *testing.T) {
 		t.Fatalf("unexpected clock skew events: %d", skewEvents.Load())
 	}
 	wire := signedTestToken(t, tokPriv, tokKID, fixedNow.Unix())
-	if _, err := verifier.Admit(wire, fixedNow); err != nil {
+	if _, err := verifier.AdmitWithProof(wire, fixedNow, proofOK); err != nil {
 		t.Fatalf("verifier rejected token admitted under fetched state: %v", err)
 	}
 }
@@ -696,10 +699,10 @@ func TestFetchOnce_LowerRevisionRefusedAndKeepsOldState(t *testing.T) {
 		t.Fatalf("lower revision FetchOnce err=%v, want ErrStateInvalid", err)
 	}
 	// Old state must remain active: token signed by key1 admitted, key2 refused.
-	if _, err := verifier.Admit(signedTestToken(t, priv1, kid1, fixedNow.Unix()), fixedNow); err != nil {
+	if _, err := verifier.AdmitWithProof(signedTestToken(t, priv1, kid1, fixedNow.Unix()), fixedNow, proofOK); err != nil {
 		t.Fatalf("old state lost after refused lower revision: %v", err)
 	}
-	if _, err := verifier.Admit(signedTestToken(t, priv2, kid2, fixedNow.Unix()), fixedNow); err == nil {
+	if _, err := verifier.AdmitWithProof(signedTestToken(t, priv2, kid2, fixedNow.Unix()), fixedNow, proofOK); err == nil {
 		t.Fatal("lower revision key was mistakenly accepted")
 	}
 }

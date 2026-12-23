@@ -131,20 +131,21 @@ func TestKeySignAndZero(t *testing.T) {
 
 	now := int64(1770000000)
 	claims := relaytoken.Claims{
-		Version:          relaytoken.Version,
-		TokenID:          [relaytoken.TokenIDSize]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
-		ControllerID:     "controller.test",
-		RelayID:          "55555555-5555-4555-8555-555555555555",
-		NetworkID:        "11111111-1111-4111-8111-111111111111",
-		SourceNodeID:     "22222222-2222-4222-8222-222222222222",
-		SourceNodePubKey: [32]byte{0x01},
-		DestNodeID:       "33333333-3333-4333-8333-333333333333",
-		DestNodePubKey:   [32]byte{0x02},
-		TransportScope:   relaytoken.TransportScopeTCPTLS,
-		IssuedAt:         now,
-		NotBefore:        now,
-		ExpiresAt:        now + 300,
-		SessionMax:       now + 86400,
+		Version:             relaytoken.Version,
+		TokenID:             [relaytoken.TokenIDSize]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+		ControllerID:        "controller.test",
+		RelayID:             "55555555-5555-4555-8555-555555555555",
+		NetworkID:           "11111111-1111-4111-8111-111111111111",
+		SourceNodeID:        "22222222-2222-4222-8222-222222222222",
+		SourceMachinePubKey: [32]byte{0x03},
+		SourceNodePubKey:    [32]byte{0x01},
+		DestNodeID:          "33333333-3333-4333-8333-333333333333",
+		DestNodePubKey:      [32]byte{0x02},
+		TransportScope:      relaytoken.TransportScopeTCPTLS,
+		IssuedAt:            now,
+		NotBefore:           now,
+		ExpiresAt:           now + 300,
+		SessionMax:          now + 86400,
 	}
 
 	tok, err := k.Sign(claims)
@@ -165,7 +166,7 @@ func TestKeySignAndZero(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SetState: %v", err)
 	}
-	adm, err := v.Admit(wire, time.Unix(now+10, 0))
+	adm, err := v.AdmitWithProof(wire, time.Unix(now+10, 0), func(relaytoken.Claims) error { return nil })
 	if err != nil {
 		t.Fatalf("Admit signed token: %v", err)
 	}

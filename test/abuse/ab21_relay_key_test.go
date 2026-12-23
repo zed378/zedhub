@@ -109,21 +109,22 @@ func TestAB21_RelayKey_NoPrivateBytesInOutput(t *testing.T) {
 
 	// Signed token output must also not expose private bytes.
 	claims := relaytoken.Claims{
-		Version:          relaytoken.Version,
-		KeyID:            keyID,
-		TokenID:          [relaytoken.TokenIDSize]byte{0x10, 0x20, 0x30},
-		ControllerID:     "controller.abuse.test",
-		RelayID:          "55555555-5555-4555-8555-555555555555",
-		NetworkID:        "11111111-1111-4111-8111-111111111111",
-		SourceNodeID:     "22222222-2222-4222-8222-222222222222",
-		SourceNodePubKey: [32]byte{0x01},
-		DestNodeID:       "33333333-3333-4333-8333-333333333333",
-		DestNodePubKey:   [32]byte{0x02},
-		TransportScope:   relaytoken.TransportScopeTCPTLS,
-		IssuedAt:         1770000000,
-		NotBefore:        1770000000,
-		ExpiresAt:        1770000300,
-		SessionMax:       1770086400,
+		Version:             relaytoken.Version,
+		KeyID:               keyID,
+		TokenID:             [relaytoken.TokenIDSize]byte{0x10, 0x20, 0x30},
+		ControllerID:        "controller.abuse.test",
+		RelayID:             "55555555-5555-4555-8555-555555555555",
+		NetworkID:           "11111111-1111-4111-8111-111111111111",
+		SourceNodeID:        "22222222-2222-4222-8222-222222222222",
+		SourceMachinePubKey: [32]byte{3},
+		SourceNodePubKey:    [32]byte{0x01},
+		DestNodeID:          "33333333-3333-4333-8333-333333333333",
+		DestNodePubKey:      [32]byte{0x02},
+		TransportScope:      relaytoken.TransportScopeTCPTLS,
+		IssuedAt:            1770000000,
+		NotBefore:           1770000000,
+		ExpiresAt:           1770000300,
+		SessionMax:          1770086400,
 	}
 	tok, err := key.Sign(claims)
 	if err != nil {

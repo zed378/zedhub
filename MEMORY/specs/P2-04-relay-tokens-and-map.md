@@ -119,7 +119,7 @@ With **one relay connection per node** and **49 peers**, a single token that nam
 
 Exact arithmetic for **Q-02 / ADR-126 scale** (`5` networks, `50` nodes/network = `250` nodes, `49` peers/node, `R = 1` relay, `20` concurrent relayed sessions). All renewal rates are computed for both `300 s` expiry (theoretical floor) and `240 s` renewal interval (`80%` lifetime, `60 s` margin, `initial value`). No CPU timing is assumed or claimed.
 
-| Scenario | Active tokens per node | Active tokens per controller | Renewals per node (at `300 s` / `240 s`) | Renewals per controller (at `300 s` / `240 s`) | Raw token bytes per node (pair token ≈ `387 B` avg) |
+| Scenario | Active tokens per node | Active tokens per controller | Renewals per node (at `300 s` / `240 s`) | Renewals per controller (at `300 s` / `240 s`) | Raw token bytes per node (pair token ≈ `419 B` avg, ADR-176) |
 |---|---|---|---|---|---|
 | Eager directed pair tokens, all 49 peers, 1 relay | `49` | `12,250` | `0.163/s` / `0.204/s` (`9.8` / `12.3` per min) | `40.8/s` / `51.0/s` (`2,450` / `3,063` per min) | `~18.5 KiB` |
 | Eager directed pair tokens, all 49 peers, `R = 3` relays | `147` | `36,750` | `0.490/s` / `0.613/s` (`29.4` / `36.8` per min) | `122.5/s` / `153.1/s` (`7,350` / `9,188` per min) | `~55.6 KiB` |
@@ -230,7 +230,7 @@ message RelayTokenRequest {
 }
 message RelayTokenResult {
   string dest_node_id = 1;
-  bytes token = 2;                  // empty when refused; else at most 627 bytes
+  bytes token = 2;                  // empty when refused; else at most 659 bytes (ADR-176)
 }
 message RelayTokenResponse {
   uint64 request_id = 1;
@@ -274,7 +274,7 @@ Following the exact style of ADR-054 (`internal/controlproto/transcript.go`), th
 
 **Signature algorithm:** Raw RFC 8032 Ed25519 directly over the signed payload bytes below. No pre-hash, no Ed25519ph, no Ed25519ctx, no fallback algorithm (matching ADR-054).
 
-**Signed payload (`RelayTokenPayload`):**
+**Signed payload (`RelayTokenPayload`, amended by ADR-176 before production use):**
 
 | # | Field | Encoding | Bytes | Rule |
 |---|---|---|---:|---|
@@ -286,14 +286,15 @@ Following the exact style of ADR-054 (`internal/controlproto/transcript.go`), th
 | 6 | `relay_id` | `u16be` len (`36`) + canonical UUID | `38` | Audience binding (ADR-136); relay must reject mismatch |
 | 7 | `network_id` | `u16be` len (`36`) + canonical UUID | `38` | Tenant binding (ADR-010, AB-15) |
 | 8 | `source_node_id` | `u16be` len (`36`) + canonical UUID | `38` | Presenting (sending) node UUID |
-| 9 | `source_node_pubkey` | Raw Curve25519 public key | `32` | Presenting node WireGuard public key |
-| 10 | `dest_node_id` | `u16be` len (`36`) + canonical UUID | `38` | Authorized peer UUID (ADR-136); must differ from `source_node_id` |
-| 11 | `dest_node_pubkey` | Raw Curve25519 public key | `32` | Authorized peer WireGuard public key |
-| 12 | `transport_scope` | `u8` bitmask | `1` | `0x01` TCP/TLS. `0x02` UDP is reserved (PG-50). Phase 2 issues `0x01` only and rejects every other value (ADR-168) |
-| 13 | `issued_at_unix_s` | `i64be` (two's complement UTC s) | `8` | Must be `> 0` |
-| 14 | `not_before_unix_s` | `i64be` (two's complement UTC s) | `8` | Must satisfy `not_before_unix_s >= issued_at_unix_s` |
-| 15 | `expires_at_unix_s` | `i64be` (two's complement UTC s) | `8` | Must satisfy `expires_at > not_before` and `expires_at - issued_at <= 300` (`5 min`, `initial value`, ADR-136) |
-| 16 | `session_max_unix_s` | `i64be` (two's complement UTC s) | `8` | Active session hard cutoff: `min(lease_expires_unix_s, src_key_not_after - 300, dst_key_not_after - 300)`. Must satisfy `session_max >= expires_at` and `session_max - issued_at <= 86400` (`24 h`, `initial value`, ADR-045) |
+| 9 | `source_machine_pubkey` | Raw Ed25519 public key | `32` | Presenting node Ed25519 machine public key; must not be all zeros (ADR-176) |
+| 10 | `source_node_pubkey` | Raw Curve25519 public key | `32` | Presenting node WireGuard public key |
+| 11 | `dest_node_id` | `u16be` len (`36`) + canonical UUID | `38` | Authorized peer UUID (ADR-136); must differ from `source_node_id` |
+| 12 | `dest_node_pubkey` | Raw Curve25519 public key | `32` | Authorized peer WireGuard public key |
+| 13 | `transport_scope` | `u8` bitmask | `1` | `0x01` TCP/TLS. `0x02` UDP is reserved (PG-50). Phase 2 issues `0x01` only and rejects every other value (ADR-168) |
+| 14 | `issued_at_unix_s` | `i64be` (two's complement UTC s) | `8` | Must be `> 0` |
+| 15 | `not_before_unix_s` | `i64be` (two's complement UTC s) | `8` | Must satisfy `not_before_unix_s >= issued_at_unix_s` |
+| 16 | `expires_at_unix_s` | `i64be` (two's complement UTC s) | `8` | Must satisfy `expires_at > not_before` and `expires_at - issued_at <= 300` (`5 min`, `initial value`, ADR-136) |
+| 17 | `session_max_unix_s` | `i64be` (two's complement UTC s) | `8` | Active session hard cutoff: `min(lease_expires_unix_s, src_key_not_after - 300, dst_key_not_after - 300)`. Must satisfy `session_max >= expires_at` and `session_max - issued_at <= 86400` (`24 h`, `initial value`, ADR-045) |
 
 The controller always issues the full 5 min. When `session_max` would fall below `expires_at`, it refuses instead of issuing a shorter token. A node whose key expires within 10 min therefore gets no new relay token.
 
@@ -301,21 +302,21 @@ The controller always issues the full 5 min. When `session_max` would fall below
 
 | Field | Encoding | Bytes | Rule |
 |---|---|---:|---|
-| `payload_len` | `u16be` | `2` | Must be in `307..561` and equal `len(raw) - 66` |
-| `payload` | Exact `RelayTokenPayload` bytes | `306 + C` | Min `307` (`C=1`), max `561` (`C=255`) |
+| `payload_len` | `u16be` | `2` | Must be in `339..593` and equal `len(raw) - 66` |
+| `payload` | Exact `RelayTokenPayload` bytes | `338 + C` | Min `339` (`C=1`), max `593` (`C=255`) |
 | `signature` | Raw Ed25519 signature over `payload` | `64` | Verified against the trusted public key selected by `key_id` |
 
-**Size limits (all `initial value` except derived exact widths):**
-- Signed payload: min `307` bytes, max `561` bytes (`306 + 255`).
-- Wire token: min `373` bytes (`2 + 307 + 64`), max `627` bytes (`2 + 561 + 64`).
-- Hard parser cap before allocation: `MaxRelayTokenBytes = 627` bytes (`initial value`). Any trailing bytes or larger buffer is rejected before parsing.
+**Size limits (all `initial value` except derived exact widths; updated by ADR-176):**
+- Signed payload: min `339` bytes, max `593` bytes (`338 + 255`).
+- Wire token: min `405` bytes (`2 + 339 + 64`), max `659` bytes (`2 + 593 + 64`).
+- Hard parser cap before allocation: `MaxRelayTokenBytes = 659` bytes (`initial value`). Any trailing bytes or larger buffer is rejected before parsing.
 - Do not add base64 wrapping on the binary relay wire protocol (`P2-05`). If a future JSON debug/API test fixture encodes a token, it must never log it (`AB-21`).
 
 ### 13.2 Golden payload vectors (synthetic public inputs)
 
-All values below are public synthetic test inputs. No private key or real identity appears. Because Ed25519 signatures depend on a private test seed and must be generated and verified by executable code, the 64-byte signature values are **not** fabricated here; implementation tests must pin them from a fixed synthetic seed in `internal/relaytoken/token_test.go`.
+All values below are public synthetic test inputs. No private key or real identity appears. Because Ed25519 signatures depend on a private test seed and must be generated and verified by executable code, the 64-byte signature values are **not** fabricated here; implementation tests derive and verify them from a fixed synthetic seed in `internal/relaytoken/token_test.go`.
 
-**Vector 1 — standard TCP/TLS pair token (`controller_id = "controller.test"`, `C = 15`, payload = `321` bytes, wire = `387` bytes):**
+**Vector 1 — standard TCP/TLS pair token (`controller_id = "controller.test"`, `C = 15`, payload = `353` bytes, wire = `419` bytes, ADR-176):**
 
 | Field | Offset | Length | Hex value |
 |---|---:|---:|---|
@@ -331,25 +332,26 @@ All values below are public synthetic test inputs. No private key or real identi
 | `network_id` (`"11111111-1111-4111-8111-111111111111"`) | `112` | `36` | `31313131313131312d313131312d343131312d383131312d313131313131313131313131` |
 | `source_node_id_len` (`36`) | `148` | `2` | `0024` |
 | `source_node_id` (`"22222222-2222-4222-8222-222222222222"`) | `150` | `36` | `32323232323232322d323232322d343232322d383232322d323232323232323232323232` |
-| `source_node_pubkey` (`32 * 0x01`) | `186` | `32` | `0101010101010101010101010101010101010101010101010101010101010101` |
-| `dest_node_id_len` (`36`) | `218` | `2` | `0024` |
-| `dest_node_id` (`"33333333-3333-4333-8333-333333333333"`) | `220` | `36` | `33333333333333332d333333332d343333332d383333332d333333333333333333333333` |
-| `dest_node_pubkey` (`32 * 0x02`) | `256` | `32` | `0202020202020202020202020202020202020202020202020202020202020202` |
-| `transport_scope` (`0x01`, TCP/TLS) | `288` | `1` | `01` |
-| `issued_at_unix_s` (`1770000000`) | `289` | `8` | `0000000069800e80` |
-| `not_before_unix_s` (`1770000000`) | `297` | `8` | `0000000069800e80` |
-| `expires_at_unix_s` (`1770000300`) | `305` | `8` | `0000000069800fac` |
-| `session_max_unix_s` (`1770086400`) | `313` | `8` | `0000000069816000` |
+| `source_machine_pubkey` (`32 * 0x03`, ADR-176) | `186` | `32` | `0303030303030303030303030303030303030303030303030303030303030303` |
+| `source_node_pubkey` (`32 * 0x01`) | `218` | `32` | `0101010101010101010101010101010101010101010101010101010101010101` |
+| `dest_node_id_len` (`36`) | `250` | `2` | `0024` |
+| `dest_node_id` (`"33333333-3333-4333-8333-333333333333"`) | `252` | `36` | `33333333333333332d333333332d343333332d383333332d333333333333333333333333` |
+| `dest_node_pubkey` (`32 * 0x02`) | `288` | `32` | `0202020202020202020202020202020202020202020202020202020202020202` |
+| `transport_scope` (`0x01`, TCP/TLS) | `320` | `1` | `01` |
+| `issued_at_unix_s` (`1770000000`) | `321` | `8` | `0000000069800e80` |
+| `not_before_unix_s` (`1770000000`) | `329` | `8` | `0000000069800e80` |
+| `expires_at_unix_s` (`1770000300`) | `337` | `8` | `0000000069800fac` |
+| `session_max_unix_s` (`1770086400`) | `345` | `8` | `0000000069816000` |
 
-Wire prefix (`payload_len` = `321`): `0141`, followed by the `321`-byte payload above, followed by the `64`-byte Ed25519 signature (total `387` bytes).
+Wire prefix (`payload_len` = `353`): `0161`, followed by the `353`-byte payload above, followed by the `64`-byte Ed25519 signature (total `419` bytes).
 
 **Vector 2 — key-expiry-capped session (`session_max == expires_at`):** identical to Vector 1 except:
-- offset `313..321` (`session_max_unix_s` = `1770000300`): `0000000069800fac`
-Payload length remains `321` bytes; wire length remains `387` bytes.
+- offset `345..353` (`session_max_unix_s` = `1770000300`): `0000000069800fac`
+Payload length remains `353` bytes; wire length remains `419` bytes.
 
 **Vector 3 — boundary sizes (no hex dump needed):**
-- `controller_id` of length `1` (`"a"`): payload `307` bytes, wire `373` bytes (`payload_len` = `0133`).
-- `controller_id` of length `255` (`255 * "a"`): payload `561` bytes, wire `627` bytes (`payload_len` = `0231`).
+- `controller_id` of length `1` (`"a"`): payload `339` bytes, wire `405` bytes (`payload_len` = `0153`).
+- `controller_id` of length `255` (`255 * "a"`): payload `593` bytes, wire `659` bytes (`payload_len` = `0251`).
 
 ### 13.3 Clock skew handling
 
@@ -611,10 +613,10 @@ Scenario B is accepted: relay admission fails closed until the controller answer
 
 | AB ID | Scenario in P2-04 | Preventive control | Detection / observability | Planned negative test |
 |---|---|---|---|---|
-| `AB-08` | Forged, truncated, oversized, expired, replayed, wrong-`relay_id`, wrong-`network_id`, wrong-pair, wrong-`transport_scope`, or revoked token; open-relay attempt. | Ed25519 signature over domain-separated canonical bytes; strict pre-allocation size cap (`627 B`); audience/pair/transport checks; atomic shared TCP+UDP replay cache; revocation list; `session_max_unix_s` cutoff (`SC-08`, `SC-09`). | Bounded relay counter `zedhub_relay_token_rejected_total{reason=...}` (no token bytes, IDs, or IPs; `DET-05`, ADR-124). | `TestAB08_RelayToken_*` (section 21) |
+| `AB-08` | Forged, truncated, oversized, expired, replayed, wrong-`relay_id`, wrong-`network_id`, wrong-pair, wrong-`transport_scope`, or revoked token; open-relay attempt. | Ed25519 signature over domain-separated canonical bytes; strict pre-allocation size cap (`659 B`, ADR-176); audience/pair/transport checks; atomic shared TCP+UDP replay cache; revocation list; `session_max_unix_s` cutoff (`SC-08`, `SC-09`). | Bounded relay counter `zedhub_relay_token_rejected_total{reason=...}` (no token bytes, IDs, or IPs; `DET-05`, ADR-124). | `TestAB08_RelayToken_*` (section 21) |
 | `AB-21` | Token bytes, `token_id`, signing private key, or raw untrusted inputs leaked in logs, errors, metrics, CLI output, or test artifacts. | Two-pointer `Secret` wrapper returning `"[REDACTED]"`; fixed sentinel CLI errors; no raw error text in `slog`; bounded metric labels; synthetic canaries (`SC-11`). | Secret-pattern scan in test suite (`DET-08`, ADR-141). | `TestAB21_RelayToken_*`, `TestAB21_RelaySigningKey_*` |
 | `AB-15` | Cross-network token request (`source` in net A, `dest` in net B), or non-owner calling relay management. | Controller binds `source_node_id` and `network_id` from authenticated session; rejects cross-network `dest_node_id`; `relay:manage` restricted to `owner`/root (`SC-10`, `SC-12`). | `auth_rejected` / audit denial categories (`DET-07`). | `TestAB15_RelayMap_NonOwnerDeniedAndCrossNetworkIsolated`, `TestAB08_RelayToken_NodePairCrossPeerDenied` |
-| `AB-04` | Oversized token, oversized `RelayMap`, unknown fields, deep nesting, malformed UUIDs. | Pre-allocation byte cap (`627 B`), `prescanFields` rules, strict field validators, fuzz targets (`SC-08`, ADR-082). | Bounded rejection counters (`DET-02`). | `TestAB04_RelayTokenAndMap_SizeAndCollectionBounds`, `FuzzParseRelayToken`, `FuzzParseRelayMap` |
+| `AB-04` | Oversized token, oversized `RelayMap`, unknown fields, deep nesting, malformed UUIDs. | Pre-allocation byte cap (`659 B`, ADR-176), `prescanFields` rules, strict field validators, fuzz targets (`SC-08`, ADR-082). | Bounded rejection counters (`DET-02`). | `TestAB04_RelayTokenAndMap_SizeAndCollectionBounds`, `FuzzParseRelayToken`, `FuzzParseRelayMap` |
 | `AB-10` | Missing signing key, stale P1 controller rejection, or expired token causing unauthenticated/plaintext relay fallback. | Fail closed everywhere; no unsigned token mode; no unauthenticated UDP bypass (`SC-01`, `SC-02`). | Fixed failure events (`DET-05`). | `TestAB10_RelayToken_NoUnauthenticatedOrPlaintextFallback` |
 | `AB-13` | Pre-restore token or expired node key used to stay on relay after expiry or backup restore. | `session_max_unix_s` capped at `min(lease, not_after - 5m)`; zero-overlap signing-key rotation or global revocation cutoff on restore (`ADR-161`, `SC-04`). | Expiry/revocation counters (`DET-06`). | `TestAB13_RelayToken_RestoreInvalidatesPreRestoreTokens` |
 

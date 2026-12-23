@@ -660,7 +660,7 @@ func TestValidateRelayTokenRequestResponseAndMatch(t *testing.T) {
 		t.Fatalf("49-peer request rejected: %v", err)
 	}
 	if err := ValidateRelayTokenResponse(resp49); err != nil {
-		t.Fatalf("49-peer response with 627B token rejected: %v", err)
+		t.Fatalf("49-peer response with 659B token rejected: %v", err)
 	}
 	if err := ValidateRelayTokenResponseMatchesRequest(req49, resp49); err != nil {
 		t.Fatalf("matching 49-peer response rejected: %v", err)
@@ -674,6 +674,39 @@ func TestValidateRelayTokenRequestResponseAndMatch(t *testing.T) {
 		Payload: &controlv1.ControllerMessage_RelayTokenResponse{RelayTokenResponse: resp49},
 	}), 1); err != nil {
 		t.Fatalf("49-peer response failed 1.1 decode: %v", err)
+	}
+
+	// Worst-case 49-peer response: all 49 results carry MaxRelayTokenBytes (659 B, ADR-176)
+	// and request_id uses the widest varint (math.MaxUint64).
+	if MaxRelayTokenBytes != 659 {
+		t.Fatalf("MaxRelayTokenBytes = %d, want 659", MaxRelayTokenBytes)
+	}
+	fullResp49 := &controlv1.RelayTokenResponse{RequestId: math.MaxUint64, RelayId: testRelayUUID1}
+	for i := 0; i < MaxRelayTokenPeers; i++ {
+		fullResp49.Results = append(fullResp49.Results, &controlv1.RelayTokenResult{
+			DestNodeId: syntheticPeerUUID(i),
+			Token:      bytes.Repeat([]byte{0x5a}, MaxRelayTokenBytes),
+		})
+	}
+	resultSize := proto.Size(fullResp49.Results[0])
+	// 1+1+36 (dest_node_id) + 1+2+659 (token) = 700 bytes per result.
+	if resultSize != 700 || resultSize > 1024 {
+		t.Fatalf("max RelayTokenResult wire size = %d, want 700 (<= 1024)", resultSize)
+	}
+	fullRespRaw := mustMarshal(t, fullResp49)
+	// 1+10 (request_id) + 1+1+36 (relay_id) + 49*(1+2+700) (results) = 34496 bytes.
+	if len(fullRespRaw) != 34496 || len(fullRespRaw) > 65536 {
+		t.Fatalf("max 49-peer RelayTokenResponse wire size = %d, want 34496 (<= 65536)", len(fullRespRaw))
+	}
+	fullMsgRaw := mustMarshal(t, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_RelayTokenResponse{RelayTokenResponse: fullResp49},
+	})
+	// 1+3 (field 7 length-delimited wrapper) + 34496 = 34500 bytes.
+	if len(fullMsgRaw) != 34500 || len(fullMsgRaw) > MaxControlMessageBytes {
+		t.Fatalf("max 49-peer ControllerMessage wire size = %d, want 34500 (<= %d)", len(fullMsgRaw), MaxControlMessageBytes)
+	}
+	if _, err := DecodeControllerMessageForVersion(fullMsgRaw, 1); err != nil {
+		t.Fatalf("max 49-peer 659B response failed 1.1 decode: %v", err)
 	}
 
 	// Request rejections.
@@ -721,7 +754,7 @@ func TestValidateRelayTokenRequestResponseAndMatch(t *testing.T) {
 		{"nil_result", &controlv1.RelayTokenResponse{RequestId: 1, RelayId: testRelayUUID1, Results: []*controlv1.RelayTokenResult{nil}}, ErrInvalidField},
 		{"duplicate_result", &controlv1.RelayTokenResponse{RequestId: 1, RelayId: testRelayUUID1, Results: []*controlv1.RelayTokenResult{{DestNodeId: testPeerUUID}, {DestNodeId: testPeerUUID}}}, ErrInvalidField},
 		{"bad_dest_uuid", &controlv1.RelayTokenResponse{RequestId: 1, RelayId: testRelayUUID1, Results: []*controlv1.RelayTokenResult{{DestNodeId: "nope"}}}, ErrInvalidField},
-		{"token_628_bytes", &controlv1.RelayTokenResponse{RequestId: 1, RelayId: testRelayUUID1, Results: []*controlv1.RelayTokenResult{{DestNodeId: testPeerUUID, Token: make([]byte, MaxRelayTokenBytes+1)}}}, ErrMessageTooLarge},
+		{"token_660_bytes", &controlv1.RelayTokenResponse{RequestId: 1, RelayId: testRelayUUID1, Results: []*controlv1.RelayTokenResult{{DestNodeId: testPeerUUID, Token: make([]byte, MaxRelayTokenBytes+1)}}}, ErrMessageTooLarge},
 	} {
 		if err := ValidateRelayTokenResponse(tc.resp); !errors.Is(err, tc.wantErr) {
 			t.Fatalf("resp %s err = %v, want %v", tc.name, err, tc.wantErr)
@@ -747,7 +780,7 @@ func TestValidateRelayTokenRequestResponseAndMatch(t *testing.T) {
 		},
 	}
 	if _, err := DecodeControllerMessageForVersion(mustMarshal(t, overTok), 1); !errors.Is(err, ErrMessageTooLarge) {
-		t.Fatalf("628B token prescan err = %v, want ErrMessageTooLarge", err)
+		t.Fatalf("660B token prescan err = %v, want ErrMessageTooLarge", err)
 	}
 
 	// Response-matches-request rejections.

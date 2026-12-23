@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/wg"
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/relayproto"
 	"github.com/zed378/zedhub/internal/relaytoken"
@@ -297,7 +298,6 @@ type fakeRelayServer struct {
 	closeOnHello *relayproto.CloseReason
 	refuseAdmit  map[[32]byte]relayproto.PairClosedReason
 	sessionMaxFn func() int64
-	dropFirstOK  atomic.Bool
 
 	mu         sync.Mutex
 	conns      int
@@ -492,7 +492,7 @@ func (s *fakeRelayServer) serveConn(tc *tls.Conn) {
 			if err != nil {
 				return
 			}
-			pong, _ := relayproto.EncodePong(relayproto.PongFrame{Opaque: pf.Opaque})
+			pong, _ := relayproto.EncodePong(relayproto.PongFrame(pf))
 			_ = relayproto.WriteFrameAs(tc, relayproto.DirectionRelayToAgent, pong)
 		case relayproto.FrameTypePong:
 			pf, err := relayproto.DecodePong(fr.Payload)
@@ -895,7 +895,7 @@ func TestRelayClient_OneConnManyPairsAndTokenZeroing(t *testing.T) {
 	defer c.Close()
 
 	// Compile-time check: SendPacket matches wg.RelaySender signature.
-	var _ func([16]byte, [32]byte, []byte) error = c.SendPacket
+	var _ wg.RelaySender = c.SendPacket
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

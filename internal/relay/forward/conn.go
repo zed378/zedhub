@@ -342,7 +342,7 @@ func (c *relayConn) readLoop() {
 				c.requestClose(relayproto.CloseReasonProtocolError)
 				return
 			}
-			pong, err := relayproto.EncodePong(relayproto.PongFrame{Opaque: pf.Opaque})
+			pong, err := relayproto.EncodePong(relayproto.PongFrame(pf))
 			if err != nil || !c.queues.enqueueControl(pong) {
 				c.requestClose(relayproto.CloseReasonTimeout)
 				return

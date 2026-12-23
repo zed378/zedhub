@@ -153,11 +153,9 @@ func Parse(certPEM, keyPEM []byte, now time.Time) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	if err := validateLeaf(leaf, now); err != nil {
-		clearPrivateKey(priv)
 		return tls.Certificate{}, err
 	}
 	if !keyMatchesLeaf(priv, leaf.PublicKey) {
-		clearPrivateKey(priv)
 		return tls.Certificate{}, ErrKeyMismatch
 	}
 	return tls.Certificate{
@@ -240,7 +238,6 @@ func parsePrivateKey(keyPEM []byte) (crypto.Signer, error) {
 
 	signer, ok := allowedPrivateKey(raw)
 	if !ok {
-		clearPrivateKey(raw)
 		return nil, ErrInvalidKey
 	}
 	return signer, nil
@@ -319,48 +316,6 @@ func keyMatchesLeaf(priv crypto.Signer, leafPub crypto.PublicKey) bool {
 	return ok && eq.Equal(leafPub)
 }
 
-func clearPrivateKey(raw any) {
-	switch k := raw.(type) {
-	case ed25519.PrivateKey:
-		clear(k)
-	case *ecdsa.PrivateKey:
-		if k != nil && k.D != nil {
-			k.D.SetInt64(0)
-		}
-	case *rsa.PrivateKey:
-		if k == nil {
-			return
-		}
-		if k.D != nil {
-			k.D.SetInt64(0)
-		}
-		for _, p := range k.Primes {
-			if p != nil {
-				p.SetInt64(0)
-			}
-		}
-		if k.Precomputed.Dp != nil {
-			k.Precomputed.Dp.SetInt64(0)
-		}
-		if k.Precomputed.Dq != nil {
-			k.Precomputed.Dq.SetInt64(0)
-		}
-		if k.Precomputed.Qinv != nil {
-			k.Precomputed.Qinv.SetInt64(0)
-		}
-		for _, c := range k.Precomputed.CRTValues {
-			if c.Exp != nil {
-				c.Exp.SetInt64(0)
-			}
-			if c.Coeff != nil {
-				c.Coeff.SetInt64(0)
-			}
-			if c.R != nil {
-				c.R.SetInt64(0)
-			}
-		}
-	}
-}
 
 // readFileWithin mirrors internal/controller/serve.readTLSFileWithin (ADR-121,
 // ADR-141): it takes ownership of f, reads into one fixed allocation so no

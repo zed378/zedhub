@@ -778,7 +778,7 @@ func (s *relaySession) readLoop(ac *activeConn) {
 				ac.closeWithReason(relayproto.CloseReasonProtocolError, true)
 				return
 			}
-			pong, _ := relayproto.EncodePong(relayproto.PongFrame{Opaque: pf.Opaque})
+			pong, _ := relayproto.EncodePong(relayproto.PongFrame(pf))
 			ac.enqueueCtrl(ctrlMsg{frame: pong})
 		case relayproto.FrameTypePong:
 			if _, err := relayproto.DecodePong(fr.Payload); err != nil {

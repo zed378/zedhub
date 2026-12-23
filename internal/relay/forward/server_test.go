@@ -467,12 +467,12 @@ func TestRelayForward_HandshakeConcurrencyCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("c1: %v", err)
 	}
-	defer c1.Close()
+	defer func() { _ = c1.Close() }()
 	c2, err := env.dialTLS([]string{relayproto.RelayALPN}, tls.VersionTLS13, nil)
 	if err != nil {
 		t.Fatalf("c2: %v", err)
 	}
-	defer c2.Close()
+	defer func() { _ = c2.Close() }()
 
 	// 3rd pre-auth connection must be closed before TLS handshake completes.
 	if c3, err := env.dialTLS([]string{relayproto.RelayALPN}, tls.VersionTLS13, nil); err == nil {
@@ -525,7 +525,7 @@ func TestRelayForward_AuthProofAndStaleState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid proof retry err: %v", err)
 	}
-	defer goodConn.Close()
+	defer func() { _ = goodConn.Close() }()
 	if goodResp.Type != relayproto.FrameTypeServerAuthOK {
 		t.Fatalf("valid retry expected SERVER_AUTH_OK, got %v", goodResp.Type)
 	}
@@ -688,7 +688,7 @@ func TestRelayForward_PairRenewExpiryAndRevocation(t *testing.T) {
 	if err != nil || respA.Type != relayproto.FrameTypeServerAuthOK {
 		t.Fatalf("authA failed: err=%v type=%v", err, respA.Type)
 	}
-	defer connA.Close()
+	defer func() { _ = connA.Close() }()
 
 	// A refused renewal names its pair and leaves A->B open (SC-P205-06).
 	_, rogueCtrl, err := ed25519.GenerateKey(rand.Reader)
@@ -795,7 +795,7 @@ func TestRelayForward_DuplicateReplacesOnlyAfterAuth(t *testing.T) {
 	if err != nil || resp.Type != relayproto.FrameTypeServerAuthOK {
 		t.Fatalf("connA2 auth failed: err=%v type=%v", err, resp.Type)
 	}
-	defer connA2.Close()
+	defer func() { _ = connA2.Close() }()
 
 	expectClose(t, connA1, relayproto.PhaseActive, relayproto.CloseReasonReplaced)
 	_ = connA1.Close()
@@ -1035,7 +1035,7 @@ func TestRelayForward_ConfigValidation(t *testing.T) {
 	cert, _ := makeTestCert(t, 10)
 	v := relaytoken.NewVerifier()
 	ln := newPipeListener()
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	cases := []struct {
 		name string
@@ -1145,8 +1145,8 @@ func TestRelayForward_CtxCancelBlockedWriter(t *testing.T) {
 
 	connA := authPipe(nodeA, nodeB)
 	connB := authPipe(nodeB, nodeA)
-	defer connA.Close()
-	defer connB.Close()
+	defer func() { _ = connA.Close() }()
+	defer func() { _ = connB.Close() }()
 
 	// Send one packet to B without B ever reading: B's writer blocks on net.Pipe().
 	pkt := bytes.Repeat([]byte{0x44}, 64)
@@ -1160,7 +1160,10 @@ func TestRelayForward_CtxCancelBlockedWriter(t *testing.T) {
 	start := time.Now()
 	cancel()
 	select {
-	case <-runDone:
+	case err := <-runDone:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run = %v", err)
+		}
 	case <-time.After(lim.writeDeadline):
 		t.Fatalf("Run did not return within WriteDeadline %v after ctx cancel", lim.writeDeadline)
 	}
@@ -1231,15 +1234,15 @@ func TestRelayForward_AcceptFailureIsNotFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 
 	conn, err := net.DialTimeout("tcp", inner.Addr().String(), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	// #nosec G402 -- synthetic certificate; only the completed handshake counts.
 	tc := tls.Client(conn, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS13, NextProtos: []string{relayproto.RelayALPN}})
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))

@@ -251,9 +251,10 @@ func mustSynthIdentity(t *testing.T, seed byte) (*ecdh.PrivateKey, [disco.Public
 func mustStartManager(t *testing.T, m *Manager) context.CancelFunc {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
-		done <- m.Run(ctx)
+		defer close(done)
+		_ = m.Run(ctx)
 	}()
 	t.Cleanup(func() {
 		cancel()

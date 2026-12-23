@@ -293,14 +293,3 @@ func (r *router) sweep() {
 		cc.conn.requestClose(cc.reason)
 	}
 }
-
-// snapshotConns returns a copy of all currently registered connections for shutdown.
-func (r *router) snapshotConns() []*relayConn {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]*relayConn, 0, len(r.conns))
-	for _, c := range r.conns {
-		out = append(out, c)
-	}
-	return out
-}

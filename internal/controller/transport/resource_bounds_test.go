@@ -45,20 +45,13 @@ func TestAB13_StreamScopedRevokePreservesReplacement(t *testing.T) {
 	}
 	oldCtx, oldCancel := context.WithCancel(t.Context())
 	defer oldCancel()
-	oldUnbind, err := r.bindNode("node", 1, oldCancel)
-	if err != nil {
-		t.Fatal(err)
-	}
+	oldUnbind := r.bindNode("node", 1, oldCancel)
 	if !revoker.RevokeStream("node", 1) || oldCtx.Err() == nil {
 		t.Fatal("current stream was not revoked")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	unbind, err := r.bindNode("node", 2, cancel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unbind()
+	defer r.bindNode("node", 2, cancel)()
 	oldUnbind()
 	if revoker.RevokeStream("node", 1) || ctx.Err() != nil {
 		t.Fatal("stale revoke canceled the replacement")

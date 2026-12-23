@@ -154,16 +154,20 @@ func (r *StreamRegistry) acquireStream() (func(), error) {
 	}, nil
 }
 
-func (r *StreamRegistry) bindNode(nodeID string, streamID uint64, cancel context.CancelFunc) (func(), error) {
+// bindNode makes streamID the only stream of nodeID and ends the previous one,
+// which a node that lost its network cannot close itself (ADR-190). Callers must
+// have verified the machine-key proof first, or anyone could end a stream (AB-02).
+func (r *StreamRegistry) bindNode(nodeID string, streamID uint64, cancel context.CancelFunc) func() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.byNode[nodeID]; exists {
-		if r.admission != nil {
-			r.admission.recordStreamRejected()
-		}
-		return nil, ErrAdmissionExhausted
-	}
+	old, replaced := r.byNode[nodeID]
 	r.byNode[nodeID] = activeNodeStream{streamID: streamID, cancel: cancel}
+	r.mu.Unlock()
+	if replaced {
+		if r.admission != nil {
+			r.admission.recordStreamReplaced()
+		}
+		old.cancel()
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -173,7 +177,7 @@ func (r *StreamRegistry) bindNode(nodeID string, streamID uint64, cancel context
 			}
 			r.mu.Unlock()
 		})
-	}, nil
+	}
 }
 
 // RevokeNodeStream immediately cancels any active Connect stream for nodeID (ADR-048, ADR-067).
@@ -692,15 +696,11 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	}
 	cancelAuth()
 
-	// Step 4: Require P1-08 NetmapStreamer and bind 1 active stream per node (ADR-046).
+	// Step 4: Require P1-08 NetmapStreamer and bind 1 active stream per node (ADR-046, ADR-190).
 	if s.netmapStreamer == nil {
 		return status.Error(codes.FailedPrecondition, "netmap delivery unavailable")
 	}
-	unbindNode, err := s.registry.bindNode(session.NodeID, streamID, cancelStream)
-	if err != nil {
-		return status.Error(codes.ResourceExhausted, "node already has an active stream")
-	}
-	defer unbindNode()
+	defer s.registry.bindNode(session.NodeID, streamID, cancelStream)()
 
 	// Wait for SubscribeNetmapRequest; any second hello or wrong message closes immediately.
 	var netmapReq *controlv1.SubscribeNetmapRequest

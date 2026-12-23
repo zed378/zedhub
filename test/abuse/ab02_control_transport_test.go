@@ -114,3 +114,97 @@ func TestAB02_ControlStream_ForeignAttempt(t *testing.T) {
 	}
 	_ = stA.CloseSend()
 }
+
+// AB-02, ADR-190: a second stream of a node ends the first one, but only after a
+// valid machine-key proof.
+func TestAB02_ControlStream_OnlyAProofReplacesTheStream(t *testing.T) {
+	pki := newSyntheticPKI(t, "controller.test")
+	srv, ln := startABServer(t, transport.ServerConfig{
+		Certificates:     []tls.Certificate{pki.serverCert},
+		ChallengeHandler: newMockChallengeHandler(abCtrlNodeUUID),
+		NetmapStreamer:   &mockNetmapStreamer{},
+	})
+	auth := newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	connect := func() controlv1.ControlService_ConnectClient {
+		t.Helper()
+		// A connection of its own: a node in a new network has no old one.
+		_, client := dialABControlClient(t, ln.Addr().String(), pki.caPool, "controller.test")
+		st, err := client.Connect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	subscribe := func(st controlv1.ControlService_ConnectClient) {
+		t.Helper()
+		authenticateRawStream(t, st, auth)
+		if err := st.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_NetmapRequest{
+			NetmapRequest: &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1, ProtocolMinor: 0},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Recv(); err != nil {
+			t.Fatalf("snapshot: %v", err)
+		}
+	}
+
+	first := connect()
+	subscribe(first)
+	ended := make(chan error, 1)
+	go func() {
+		_, err := first.Recv()
+		ended <- err
+	}()
+
+	// The forged stream names the same node and signs nothing.
+	forged := connect()
+	ver := controlproto.ProtocolVersion{Major: 1, Minor: 0}
+	_ = forged.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Hello{
+		Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1},
+	}})
+	if _, err := forged.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := auth.PrepareChallenge(ctx, ver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = forged.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_ChallengeRequest{ChallengeRequest: req}})
+	challenge, err := forged.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := auth.SignChallenge(ctx, ver, challenge.GetChallenge())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof.GetProof().Signature[0] ^= 0xff
+	_ = forged.Send(proof)
+	if _, err := forged.Recv(); err == nil {
+		t.Fatal("a forged proof was accepted")
+	}
+	select {
+	case err := <-ended:
+		t.Fatalf("a forged proof ended the stream of the node: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := srv.Admission().Snapshot().StreamReplaced; got != 0 {
+		t.Fatalf("%d streams replaced by a forged proof", got)
+	}
+
+	second := connect()
+	subscribe(second)
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Fatal("the first stream got a message instead of its end")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first stream survived its replacement")
+	}
+	if !srv.Registry().RevokeNodeStream(abCtrlNodeUUID) {
+		t.Fatal("the replacement is not the active stream")
+	}
+}

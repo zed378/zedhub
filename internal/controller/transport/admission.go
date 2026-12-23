@@ -94,6 +94,7 @@ type AdmissionSnapshot struct {
 	SourceUnavailableCount    uint64
 	HandshakeDeadlineExpired  uint64
 	StreamCapRejected         uint64
+	StreamReplaced            uint64
 	QueueOverflowClosed       uint64
 	WriteDeadlineClosed       uint64
 	StreamJoinTimeout         uint64
@@ -128,6 +129,7 @@ type AdmissionController struct {
 	srcUnavailCount   uint64
 	deadlineExpired   uint64
 	streamCapReject   uint64
+	streamReplaced    uint64
 	queueOverflow     uint64
 	writeTimeout      uint64
 	streamJoinTimeout uint64
@@ -357,6 +359,12 @@ func (a *AdmissionController) recordStreamRejected() {
 	a.mu.Unlock()
 }
 
+func (a *AdmissionController) recordStreamReplaced() {
+	a.mu.Lock()
+	a.streamReplaced++
+	a.mu.Unlock()
+}
+
 func (a *AdmissionController) recordQueueOverflow() {
 	a.mu.Lock()
 	a.queueOverflow++
@@ -415,6 +423,7 @@ func (a *AdmissionController) Snapshot() AdmissionSnapshot {
 		SourceUnavailableCount:    a.srcUnavailCount,
 		HandshakeDeadlineExpired:  a.deadlineExpired,
 		StreamCapRejected:         a.streamCapReject,
+		StreamReplaced:            a.streamReplaced,
 		QueueOverflowClosed:       a.queueOverflow,
 		WriteDeadlineClosed:       a.writeTimeout,
 		StreamJoinTimeout:         a.streamJoinTimeout,

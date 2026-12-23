@@ -17,13 +17,14 @@ import (
 // AB-05: concurrent authenticated subscriptions cannot fan out a single node's view.
 func TestAB05_Netmap_ConcurrentSubscriptionFlood(t *testing.T) {
 	pki := newSyntheticPKI(t, "controller.test")
-	var subscriptions atomic.Int32
+	var active atomic.Int32
 	clock := newTestFakeClock()
 	adm := transport.NewAdmissionController(clock.Now)
 	_, ln := startABServer(t, transport.ServerConfig{
 		Certificates: []tls.Certificate{pki.serverCert}, Admission: adm, ChallengeHandler: newMockChallengeHandler(abCtrlNodeUUID),
 		NetmapStreamer: &mockNetmapStreamer{onSubscribe: func(ctx context.Context, session *transport.AuthenticatedSession, sender *transport.SubscriberSender) error {
-			subscriptions.Add(1)
+			active.Add(1)
+			defer active.Add(-1)
 			if err := sender.Send(makeSessionSnapshot(session, 1)); err != nil {
 				return err
 			}
@@ -45,9 +46,20 @@ func TestAB05_Netmap_ConcurrentSubscriptionFlood(t *testing.T) {
 	if msg, err := healthy.Recv(); err != nil || msg.GetNetmap().GetSnapshot() == nil {
 		t.Fatal("healthy subscription failed")
 	}
+	const duplicates = 16
+	ended := make(chan struct{}, duplicates+1)
+	drain := func(stream controlv1.ControlService_ConnectClient) {
+		for {
+			if _, err := stream.Recv(); err != nil {
+				ended <- struct{}{}
+				return
+			}
+		}
+	}
+	go drain(healthy)
 	// Separate synthetic machine identities avoid testing the proof-rate limiter in place of the node cap.
 	t.Run("flood", func(t *testing.T) {
-		for i := 0; i < 16; i++ {
+		for range duplicates {
 			t.Run("duplicate", func(t *testing.T) {
 				t.Parallel()
 				stream, err := client.Connect(ctx)
@@ -55,22 +67,30 @@ func TestAB05_Netmap_ConcurrentSubscriptionFlood(t *testing.T) {
 					t.Fatal(err)
 				}
 				authenticateRawStream(t, stream, newMockAgentAuth(t, abCtrlNetUUID, abCtrlNodeUUID))
-				msg, err := stream.Recv()
-				if msg != nil || status.Code(err) != codes.ResourceExhausted {
-					t.Fatalf("duplicate stream code=%v message=%t", status.Code(err), msg != nil)
-				}
+				// A later duplicate may already have ended this stream, so the send may fail.
+				_ = stream.Send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: &controlv1.SubscribeNetmapRequest{ProtocolMajor: 1}}})
+				go drain(stream)
 			})
 		}
 	})
-	if subscriptions.Load() != 1 {
-		t.Fatal("duplicate subscriptions reached netmap publisher")
+	// Each proven stream ends the one before it, so exactly one is left (ADR-190).
+	for i := range duplicates {
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			t.Fatalf("only %d of %d replaced streams ended", i, duplicates)
+		}
 	}
-	if adm.Snapshot().StreamCapRejected != 16 {
-		t.Fatal("missing duplicate subscription rejection metrics")
+	select {
+	case <-ended:
+		t.Fatal("the last stream ended without a replacement")
+	case <-time.After(200 * time.Millisecond):
 	}
-	// Close only the healthy stream; each duplicate must already have ended independently.
-	if err := healthy.CloseSend(); err != nil {
-		t.Fatal(err)
+	if got := active.Load(); got != 1 {
+		t.Fatalf("%d active subscriptions for one node, want 1", got)
+	}
+	if got := adm.Snapshot().StreamReplaced; got != duplicates {
+		t.Fatalf("%d streams replaced, want %d", got, duplicates)
 	}
 }
 

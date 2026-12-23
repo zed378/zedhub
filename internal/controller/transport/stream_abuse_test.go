@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,17 +17,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// AB-05: reconnect churn must release slots exactly once and never evict a live node.
+// AB-05: reconnect churn before authentication must release slots exactly once and
+// never evict a live node. Only a verified stream replaces it (ADR-190).
 func TestAB05_Netmap_ReconnectStormRegistry(t *testing.T) {
 	adm := NewAdmissionController(nil)
 	r := NewStreamRegistry(4, adm)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	unbind, err := r.bindNode("healthy", 1, cancel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unbind()
+	unbind := r.bindNode("healthy", 1, cancel)
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
 		wg.Go(func() {
@@ -37,10 +35,6 @@ func TestAB05_Netmap_ReconnectStormRegistry(t *testing.T) {
 						t.Error("unexpected admission error")
 					}
 					continue
-				}
-				if undo, err := r.bindNode("healthy", 2, func() {}); err == nil {
-					undo()
-					t.Error("duplicate subscription admitted")
 				}
 				release()
 				release()
@@ -55,17 +49,19 @@ func TestAB05_Netmap_ReconnectStormRegistry(t *testing.T) {
 	if metrics.ActiveStreams != 0 || metrics.PeakStreams > 4 || metrics.StreamCapRejected == 0 {
 		t.Fatalf("unexpected stream accounting: %+v", metrics)
 	}
-	unbind()
-	undo, err := r.bindNode("healthy", 3, func() {})
-	if err != nil {
-		t.Fatal("node cannot reconnect after release")
+	var ended atomic.Int32
+	undo := r.bindNode("healthy", 2, func() { ended.Add(1) })
+	if ctx.Err() == nil {
+		t.Fatal("the previous stream kept running beside its replacement")
 	}
-	defer undo()
 	// An old stream cleanup cannot remove the replacement binding (ADR-048).
 	unbind()
-	if stale, err := r.bindNode("healthy", 4, func() {}); err == nil {
-		stale()
+	if ended.Load() != 0 || !r.RevokeNodeStream("healthy") || ended.Load() != 1 {
 		t.Fatal("stale cleanup removed replacement")
+	}
+	undo()
+	if got := adm.Snapshot().StreamReplaced; got != 1 {
+		t.Fatalf("%d replaced streams counted, want 1", got)
 	}
 }
 

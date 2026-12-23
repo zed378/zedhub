@@ -3393,3 +3393,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Recovery in 10 s and 30 s (the measured fallback already takes about 10 s) or 30 s and 60 s (users would notice). Only a check every 5 s (adds up to 5 s to each change). Closing all connections on every change (a new container interface would cut healthy ones). Keeping old addresses until they expire (peers try dead addresses for up to 120 s).
 
 **Consequences**: A mapping in the old router stays until its lease ends, at most 1 h. Windows and macOS have only the 5 s check. The lab measures the targets; until then they are not a promise.
+
+## ADR-190 — A new control stream replaces the old one, and moves during a controller outage
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted |
+| Task | P2-09 (changes ADR-046 and corrects the specification of ADR-189) |
+| Decision maker | Product owner |
+
+**Context**: The controller refused a second stream of a node (ADR-046). A node that changes network cannot close its old stream, so the controller kept it and refused the node for more than 100 s in the lab, and without new relay tokens all its traffic stopped. The P2-09 specification also said that a moved node can use the relay while its token is valid. A token works for one session only (ADR-136), so that needs the controller.
+
+**Decision**: (1) A node still has one stream. When a new stream has passed the machine-key proof, the controller ends the old one, as the relay does with connections (OD-P205-03). An unproven stream changes nothing. (2) A node that changes network while the controller is down may lose its traffic until the controller is back, unless a direct path still works. Nodes that did not move are not affected.
+
+**Alternatives considered**: Refusing the new stream and looking for dead ones more often (recovery then depends on that interval). Keeping the refusal (15 s of ADR-189 cannot be met). A spare relay token for each pair (helps only in the first 5 minutes and costs steady requests). Using a token twice (weakens ADR-136 and AB-08).
+
+**Consequences**: Whoever holds a stolen machine key can end the stream of the real node, within the authentication limits of ADR-060. The counter `StreamReplaced` shows replacements. The abuse test of the refusal now checks that only a proven stream replaces another.

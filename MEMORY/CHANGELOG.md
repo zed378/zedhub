@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-23: Round 77, direct paths
+
+- Traffic between two agents moves from the relay to a confirmed direct path, and back to the relay when that path fails (ADR-185). Verified in the NAT lab only.
+- Fixed a case in which one agent kept sending into a dead path because its peer already used the relay (ADR-186).
+
+Evidence: [round 77 record](records/2026-12-23-P2-07-round77-direct-paths.md).
+
 ## 2026-12-23: Round 76, agents use relays
 
 - Agents choose a home relay, publish their candidate addresses and send traffic through relays. Direct paths are found and confirmed, but not used yet.

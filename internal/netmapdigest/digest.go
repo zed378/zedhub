@@ -22,6 +22,9 @@ const (
 	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
 	// EnvelopeDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
 	EnvelopeDigestDomainV2 = "zedhub.netmap.v1/envelope-digest/v2"
+	// EnvelopeDigestDomainV3 is the P2-02 / ADR-167 / ADR-174 domain prefix used
+	// when any PeerView carries a disco_public_key.
+	EnvelopeDigestDomainV3 = "zedhub.netmap.v1/envelope-digest/v3"
 )
 
 var (
@@ -62,8 +65,12 @@ func EnvelopeDigest(env *controlv1.NetmapEnvelope) ([32]byte, error) {
 }
 
 // EnvelopeDigestForVersion computes the canonical SHA-256 envelope digest for
-// protocol minor (0 or 1). When no relay map is present the v1 domain and bytes
-// are unchanged; when present on minor 1 the v2 domain is used with the relay map appended.
+// protocol minor (0 or 1). Without any relay map or disco key the v1 domain and
+// bytes are unchanged; with only a relay map on minor 1 the v2 domain and bytes
+// are unchanged; when any peer carries a disco_public_key on minor 1 the v3
+// domain is used, appending u32be(len(disco_public_key)) || disco_public_key in
+// canonical node_id order followed by a 1-byte relay-map presence flag (0 or 1)
+// and the RelayMap when present (P2-02 section 9.4, ADR-167, ADR-174).
 func EnvelopeDigestForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([32]byte, error) {
 	preimage, err := envelopePreimageForVersion(env, minor)
 	if err != nil {
@@ -111,7 +118,11 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 	if err != nil {
 		return nil, err
 	}
-	out, err = appendSortedPeers(out, snap.GetPeers(), false)
+	sortedPeers, _, err := sortAndValidatePeers(snap.GetPeers(), minor)
+	if err != nil {
+		return nil, err
+	}
+	out, err = appendPeerFields(out, sortedPeers, false)
 	if err != nil {
 		return nil, err
 	}
@@ -144,22 +155,54 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		return nil, fmt.Errorf("%w: invalid recipient_node_id", ErrInvalidInput)
 	}
 
-	var payloadRM *controlv1.RelayMap
+	var (
+		payloadRM      *controlv1.RelayMap
+		sortedPeers    []*controlv1.PeerView
+		hasAnyDiscoKey bool
+		err            error
+	)
 	switch p := env.GetPayload().(type) {
 	case *controlv1.NetmapEnvelope_Snapshot:
-		if p != nil && p.Snapshot != nil {
-			payloadRM = p.Snapshot.GetRelayMap()
+		if p == nil || p.Snapshot == nil || p.Snapshot.GetSelf() == nil {
+			return nil, fmt.Errorf("%w: nil snapshot or self", ErrInvalidInput)
+		}
+		if len(p.Snapshot.GetPeers()) > controlproto.MaxPeersPerView {
+			return nil, fmt.Errorf("%w: peer count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+		}
+		if len(p.Snapshot.GetInboundGrants()) > controlproto.MaxInboundGrantsPerView {
+			return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
+		}
+		payloadRM = p.Snapshot.GetRelayMap()
+		sortedPeers, hasAnyDiscoKey, err = sortAndValidatePeers(p.Snapshot.GetPeers(), minor)
+		if err != nil {
+			return nil, err
 		}
 	case *controlv1.NetmapEnvelope_Delta:
-		if p != nil && p.Delta != nil {
-			payloadRM = p.Delta.GetRelayMapUpdate()
+		if p == nil || p.Delta == nil {
+			return nil, fmt.Errorf("%w: nil delta", ErrInvalidInput)
 		}
+		if len(p.Delta.GetUpsertPeers()) > controlproto.MaxPeersPerView {
+			return nil, fmt.Errorf("%w: upsert_peers count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+		}
+		if len(p.Delta.GetRemovePeerIds()) > controlproto.MaxPeersPerView {
+			return nil, fmt.Errorf("%w: remove_peer_ids count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
+		}
+		payloadRM = p.Delta.GetRelayMapUpdate()
+		sortedPeers, hasAnyDiscoKey, err = sortAndValidatePeers(p.Delta.GetUpsertPeers(), minor)
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("%w: missing netmap payload", ErrInvalidInput)
 	}
 	if payloadRM != nil && minor < 1 {
 		return nil, fmt.Errorf("%w: relay map prohibited on protocol 1.0", ErrInvalidInput)
 	}
 	domain := EnvelopeDigestDomain
-	if payloadRM != nil {
+	switch {
+	case hasAnyDiscoKey:
+		domain = EnvelopeDigestDomainV3
+	case payloadRM != nil:
 		domain = EnvelopeDigestDomainV2
 	}
 
@@ -167,7 +210,6 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	out = append(out, domain...)
 	out = binary.BigEndian.AppendUint32(out, env.GetProtocolMajor())
 	out = binary.BigEndian.AppendUint32(out, env.GetProtocolMinor())
-	var err error
 	out, err = appendStr(out, env.GetNetworkId())
 	if err != nil {
 		return nil, err
@@ -186,21 +228,12 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 
 	switch p := env.GetPayload().(type) {
 	case *controlv1.NetmapEnvelope_Snapshot:
-		if p == nil || p.Snapshot == nil || p.Snapshot.GetSelf() == nil {
-			return nil, fmt.Errorf("%w: nil snapshot or self", ErrInvalidInput)
-		}
-		if len(p.Snapshot.GetPeers()) > controlproto.MaxPeersPerView {
-			return nil, fmt.Errorf("%w: peer count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
-		}
-		if len(p.Snapshot.GetInboundGrants()) > controlproto.MaxInboundGrantsPerView {
-			return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
-		}
 		out = append(out, 1)
 		out, err = appendSelfNode(out, p.Snapshot.GetSelf())
 		if err != nil {
 			return nil, err
 		}
-		out, err = appendSortedPeers(out, p.Snapshot.GetPeers(), true)
+		out, err = appendPeerFields(out, sortedPeers, true)
 		if err != nil {
 			return nil, err
 		}
@@ -208,24 +241,23 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		if err != nil {
 			return nil, err
 		}
-		if rm := p.Snapshot.GetRelayMap(); rm != nil {
-			out, err = appendRelayMap(out, rm)
+		if hasAnyDiscoKey {
+			out, err = appendPeerDiscoKeys(out, sortedPeers)
 			if err != nil {
 				return nil, err
 			}
+			if payloadRM != nil {
+				out = append(out, 1)
+				return appendRelayMap(out, payloadRM)
+			}
+			return append(out, 0), nil
+		}
+		if payloadRM != nil {
+			return appendRelayMap(out, payloadRM)
 		}
 		return out, nil
 
 	case *controlv1.NetmapEnvelope_Delta:
-		if p == nil || p.Delta == nil {
-			return nil, fmt.Errorf("%w: nil delta", ErrInvalidInput)
-		}
-		if len(p.Delta.GetUpsertPeers()) > controlproto.MaxPeersPerView {
-			return nil, fmt.Errorf("%w: upsert_peers count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
-		}
-		if len(p.Delta.GetRemovePeerIds()) > controlproto.MaxPeersPerView {
-			return nil, fmt.Errorf("%w: remove_peer_ids count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
-		}
 		out = append(out, 2)
 		if su := p.Delta.GetSelfUpdate(); su != nil {
 			out = append(out, 1)
@@ -236,7 +268,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		} else {
 			out = append(out, 0)
 		}
-		out, err = appendSortedPeers(out, p.Delta.GetUpsertPeers(), true)
+		out, err = appendPeerFields(out, sortedPeers, true)
 		if err != nil {
 			return nil, err
 		}
@@ -261,11 +293,19 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		} else {
 			out = append(out, 0)
 		}
-		if rm := p.Delta.GetRelayMapUpdate(); rm != nil {
-			out, err = appendRelayMap(out, rm)
+		if hasAnyDiscoKey {
+			out, err = appendPeerDiscoKeys(out, sortedPeers)
 			if err != nil {
 				return nil, err
 			}
+			if payloadRM != nil {
+				out = append(out, 1)
+				return appendRelayMap(out, payloadRM)
+			}
+			return append(out, 0), nil
+		}
+		if payloadRM != nil {
+			return appendRelayMap(out, payloadRM)
 		}
 		return out, nil
 
@@ -337,45 +377,68 @@ func appendSelfNode(dst []byte, s *controlv1.SelfNode) ([]byte, error) {
 	return dst, nil
 }
 
-func appendSortedPeers(dst []byte, peers []*controlv1.PeerView, includeEndpoints bool) ([]byte, error) {
+func sortAndValidatePeers(peers []*controlv1.PeerView, minor uint32) ([]*controlv1.PeerView, bool, error) {
 	sorted := make([]*controlv1.PeerView, len(peers))
 	copy(sorted, peers)
+	var seenDiscoKeys map[[controlproto.DiscoPublicKeySize]byte]struct{}
+	hasAnyDiscoKey := false
 	for _, p := range sorted {
 		if p == nil {
-			return nil, fmt.Errorf("%w: nil peer view", ErrInvalidInput)
+			return nil, false, fmt.Errorf("%w: nil peer view", ErrInvalidInput)
 		}
 		if err := controlproto.ValidateCanonicalUUID(p.GetNodeId()); err != nil {
-			return nil, fmt.Errorf("%w: invalid peer node_id", ErrInvalidInput)
+			return nil, false, fmt.Errorf("%w: invalid peer node_id", ErrInvalidInput)
 		}
 		if len(p.GetNodePublicKey()) != controlproto.WireGuardPublicKeySize {
-			return nil, fmt.Errorf("%w: invalid peer node_public_key", ErrInvalidInput)
+			return nil, false, fmt.Errorf("%w: invalid peer node_public_key", ErrInvalidInput)
 		}
 		if p.GetLifecycleState() < controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_PENDING ||
 			p.GetLifecycleState() > controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_REMOVED {
-			return nil, fmt.Errorf("%w: invalid peer lifecycle_state", ErrInvalidInput)
+			return nil, false, fmt.Errorf("%w: invalid peer lifecycle_state", ErrInvalidInput)
 		}
 		if len(p.GetAllowedIps()) > controlproto.MaxAddressesPerNode {
-			return nil, fmt.Errorf("%w: peer allowed_ips exceed bound", ErrInvalidInput)
+			return nil, false, fmt.Errorf("%w: peer allowed_ips exceed bound", ErrInvalidInput)
 		}
 		if len(p.GetEndpoints()) > controlproto.MaxEndpointsPerPeer {
-			return nil, fmt.Errorf("%w: peer endpoints exceed bound", ErrInvalidInput)
+			return nil, false, fmt.Errorf("%w: peer endpoints exceed bound", ErrInvalidInput)
 		}
 		// ADR-090 / AB-04: bound field bytes before sorting or encoding them.
 		for _, cidr := range p.GetAllowedIps() {
 			if len(cidr) > controlproto.MaxCIDRStringBytes {
-				return nil, fmt.Errorf("%w: peer allowed_ip exceeds bound", ErrInvalidInput)
+				return nil, false, fmt.Errorf("%w: peer allowed_ip exceeds bound", ErrInvalidInput)
 			}
 		}
 		for _, endpoint := range p.GetEndpoints() {
 			if len(endpoint) > controlproto.MaxEndpointStringBytes {
-				return nil, fmt.Errorf("%w: peer endpoint exceeds bound", ErrInvalidInput)
+				return nil, false, fmt.Errorf("%w: peer endpoint exceeds bound", ErrInvalidInput)
 			}
+		}
+		if dk := p.GetDiscoPublicKey(); len(dk) != 0 {
+			if minor < 1 {
+				return nil, false, fmt.Errorf("%w: disco_public_key prohibited on protocol 1.0", ErrInvalidInput)
+			}
+			if err := controlproto.ValidateDiscoPublicKey(dk); err != nil {
+				return nil, false, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+			}
+			var k [controlproto.DiscoPublicKeySize]byte
+			copy(k[:], dk)
+			if seenDiscoKeys == nil {
+				seenDiscoKeys = make(map[[controlproto.DiscoPublicKeySize]byte]struct{}, len(sorted))
+			}
+			if _, dup := seenDiscoKeys[k]; dup {
+				return nil, false, fmt.Errorf("%w: duplicate peer disco_public_key", ErrInvalidInput)
+			}
+			seenDiscoKeys[k] = struct{}{}
+			hasAnyDiscoKey = true
 		}
 	}
 	slices.SortFunc(sorted, func(a, b *controlv1.PeerView) int {
 		return strings.Compare(a.GetNodeId(), b.GetNodeId())
 	})
+	return sorted, hasAnyDiscoKey, nil
+}
 
+func appendPeerFields(dst []byte, sorted []*controlv1.PeerView, includeEndpoints bool) ([]byte, error) {
 	var err error
 	dst, err = appendCount(dst, len(sorted))
 	if err != nil {
@@ -403,6 +466,17 @@ func appendSortedPeers(dst []byte, peers []*controlv1.PeerView, includeEndpoints
 		dst = binary.BigEndian.AppendUint32(dst, uint32(p.GetLifecycleState()))      // #nosec G115 -- validated 1..5 above
 		dst = binary.BigEndian.AppendUint64(dst, uint64(p.GetNodeKeyExpiresUnixS())) // #nosec G115 -- ADR-088 encodes signed times as two's complement
 		dst = append(dst, boolByte(p.GetMayInitiateEcho()))
+	}
+	return dst, nil
+}
+
+func appendPeerDiscoKeys(dst []byte, sorted []*controlv1.PeerView) ([]byte, error) {
+	var err error
+	for _, p := range sorted {
+		dst, err = appendBytes(dst, p.GetDiscoPublicKey())
+		if err != nil {
+			return nil, err
+		}
 	}
 	return dst, nil
 }

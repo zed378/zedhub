@@ -295,6 +295,22 @@ func ValidateAgentMessageForVersion(msg *controlv1.AgentMessage, minor uint32) e
 			return fmt.Errorf("%w: nil relay_token_request payload", ErrMalformedMessage)
 		}
 		return ValidateRelayTokenRequest(p.RelayTokenRequest)
+	case *controlv1.AgentMessage_SetDiscoKey:
+		if minor < 1 {
+			return fmt.Errorf("%w: set_disco_key prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil set_disco_key payload", ErrMalformedMessage)
+		}
+		return ValidateSetDiscoKeyRequest(p.SetDiscoKey)
+	case *controlv1.AgentMessage_CallMeMaybeRequest:
+		if minor < 1 {
+			return fmt.Errorf("%w: call_me_maybe_request prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil call_me_maybe_request payload", ErrMalformedMessage)
+		}
+		return ValidateCallMeMaybeRequest(p.CallMeMaybeRequest)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -365,6 +381,30 @@ func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor
 			return fmt.Errorf("%w: nil relay_token_response payload", ErrMalformedMessage)
 		}
 		return ValidateRelayTokenResponse(p.RelayTokenResponse)
+	case *controlv1.ControllerMessage_SetDiscoKeyResponse:
+		if minor < 1 {
+			return fmt.Errorf("%w: set_disco_key_response prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil set_disco_key_response payload", ErrMalformedMessage)
+		}
+		return ValidateSetDiscoKeyResponse(p.SetDiscoKeyResponse)
+	case *controlv1.ControllerMessage_CallMeMaybeResponse:
+		if minor < 1 {
+			return fmt.Errorf("%w: call_me_maybe_response prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil call_me_maybe_response payload", ErrMalformedMessage)
+		}
+		return ValidateCallMeMaybeResponse(p.CallMeMaybeResponse)
+	case *controlv1.ControllerMessage_CallMeMaybeHint:
+		if minor < 1 {
+			return fmt.Errorf("%w: call_me_maybe_hint prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil call_me_maybe_hint payload", ErrMalformedMessage)
+		}
+		return ValidateCallMeMaybeHint(p.CallMeMaybeHint)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -507,8 +547,10 @@ func ValidateEnrollRequestForVersion(req *controlv1.EnrollRequest, minor uint32)
 	if len(req.NodePublicKey) != WireGuardPublicKeySize {
 		return fmt.Errorf("%w: invalid node_public_key length", ErrInvalidField)
 	}
-	if len(req.DiscoPublicKey) != 0 && len(req.DiscoPublicKey) != DiscoPublicKeySize {
-		return fmt.Errorf("%w: invalid disco_public_key length", ErrInvalidField)
+	if len(req.DiscoPublicKey) != 0 {
+		if err := ValidateDiscoPublicKey(req.DiscoPublicKey); err != nil {
+			return err
+		}
 	}
 	if len(req.ClientOpId) < MinClientOpIDBytes || len(req.ClientOpId) > MaxClientOpIDBytes {
 		return fmt.Errorf("%w: invalid client_op_id length", ErrInvalidField)
@@ -648,10 +690,8 @@ func validateNetmapSnapshotForVersion(snap *controlv1.NetmapSnapshot, networkID,
 	if len(snap.Peers) > MaxPeersPerView {
 		return fmt.Errorf("%w: peers exceed %d", ErrCollectionLimit, MaxPeersPerView)
 	}
-	for _, peer := range snap.Peers {
-		if err := validatePeerView(peer); err != nil {
-			return err
-		}
+	if err := validatePeerViewSliceForVersion(snap.Peers, minor); err != nil {
+		return err
 	}
 	if len(snap.InboundGrants) > MaxInboundGrantsPerView {
 		return fmt.Errorf("%w: inbound_grants exceed %d", ErrCollectionLimit, MaxInboundGrantsPerView)
@@ -684,10 +724,8 @@ func validateNetmapDeltaForVersion(delta *controlv1.NetmapDelta, networkID, reci
 	if len(delta.UpsertPeers) > MaxPeersPerView {
 		return fmt.Errorf("%w: upsert_peers exceed %d", ErrCollectionLimit, MaxPeersPerView)
 	}
-	for _, peer := range delta.UpsertPeers {
-		if err := validatePeerView(peer); err != nil {
-			return err
-		}
+	if err := validatePeerViewSliceForVersion(delta.UpsertPeers, minor); err != nil {
+		return err
 	}
 	if len(delta.RemovePeerIds) > MaxPeersPerView {
 		return fmt.Errorf("%w: remove_peer_ids exceed %d", ErrCollectionLimit, MaxPeersPerView)
@@ -742,7 +780,28 @@ func ValidateSelfNode(self *controlv1.SelfNode) error {
 	return nil
 }
 
-func validatePeerView(peer *controlv1.PeerView) error {
+func validatePeerViewSliceForVersion(peers []*controlv1.PeerView, minor uint32) error {
+	var seenDiscoKeys map[[DiscoPublicKeySize]byte]struct{}
+	for _, peer := range peers {
+		if err := validatePeerViewForVersion(peer, minor); err != nil {
+			return err
+		}
+		if len(peer.DiscoPublicKey) == DiscoPublicKeySize {
+			var k [DiscoPublicKeySize]byte
+			copy(k[:], peer.DiscoPublicKey)
+			if seenDiscoKeys == nil {
+				seenDiscoKeys = make(map[[DiscoPublicKeySize]byte]struct{}, len(peers))
+			}
+			if _, dup := seenDiscoKeys[k]; dup {
+				return fmt.Errorf("%w: duplicate peer disco_public_key", ErrInvalidField)
+			}
+			seenDiscoKeys[k] = struct{}{}
+		}
+	}
+	return nil
+}
+
+func validatePeerViewForVersion(peer *controlv1.PeerView, minor uint32) error {
 	if peer == nil {
 		return fmt.Errorf("%w: nil peer view", ErrInvalidField)
 	}
@@ -766,6 +825,14 @@ func validatePeerView(peer *controlv1.PeerView) error {
 	}
 	for _, ep := range peer.Endpoints {
 		if err := ValidateEndpoint(ep); err != nil {
+			return err
+		}
+	}
+	if len(peer.DiscoPublicKey) != 0 {
+		if minor < 1 {
+			return fmt.Errorf("%w: disco_public_key prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if err := ValidateDiscoPublicKey(peer.DiscoPublicKey); err != nil {
 			return err
 		}
 	}

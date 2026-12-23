@@ -357,6 +357,16 @@ func FuzzDecodeAgentMessage(f *testing.F) {
 		},
 	})
 	f.Add(helloRaw)
+	f.Add(mustMarshal(f, &controlv1.AgentMessage{
+		Payload: &controlv1.AgentMessage_SetDiscoKey{
+			SetDiscoKey: &controlv1.SetDiscoKeyRequest{DiscoPublicKey: bytes.Repeat([]byte{0x42}, DiscoPublicKeySize)},
+		},
+	}))
+	f.Add(mustMarshal(f, &controlv1.AgentMessage{
+		Payload: &controlv1.AgentMessage_CallMeMaybeRequest{
+			CallMeMaybeRequest: &controlv1.CallMeMaybeRequest{TargetNodeId: testPeerUUID},
+		},
+	}))
 	f.Add([]byte{})
 	f.Add([]byte{0x08, 0xff})
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -379,6 +389,21 @@ func FuzzDecodeControllerMessage(f *testing.F) {
 	f.Add(helloRaw)
 	keepaliveRaw := mustMarshal(f, &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_Keepalive{Keepalive: &controlv1.Keepalive{}}})
 	f.Add(keepaliveRaw)
+	f.Add(mustMarshal(f, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_SetDiscoKeyResponse{
+			SetDiscoKeyResponse: &controlv1.SetDiscoKeyResponse{},
+		},
+	}))
+	f.Add(mustMarshal(f, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_CallMeMaybeResponse{
+			CallMeMaybeResponse: &controlv1.CallMeMaybeResponse{},
+		},
+	}))
+	f.Add(mustMarshal(f, &controlv1.ControllerMessage{
+		Payload: &controlv1.ControllerMessage_CallMeMaybeHint{
+			CallMeMaybeHint: &controlv1.CallMeMaybeHint{SourceNodeId: testPeerUUID},
+		},
+	}))
 	f.Add([]byte{0x32, 0x00, 0x2a, 0x00}) // Keepalive and netmap oneof arms together.
 	f.Add([]byte{})
 	f.Add([]byte{0x12, 0x00})
@@ -493,6 +518,36 @@ func FuzzDecodeNetmapEnvelope(f *testing.F) {
 		},
 	})
 	f.Add(snapRaw)
+	f.Add(mustMarshal(f, &controlv1.NetmapEnvelope{
+		ProtocolMajor:   1,
+		ProtocolMinor:   1,
+		NetworkId:       testNetworkUUID,
+		RecipientNodeId: testNodeUUID,
+		HistoryEpoch:    1,
+		Seq:             1,
+		BaseSeq:         0,
+		PolicyRevision:  1,
+		Payload: &controlv1.NetmapEnvelope_Snapshot{
+			Snapshot: &controlv1.NetmapSnapshot{
+				Self: &controlv1.SelfNode{
+					NodeId:         testNodeUUID,
+					NetworkId:      testNetworkUUID,
+					LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+					NodePublicKey:  bytes.Repeat([]byte{0x01}, WireGuardPublicKeySize),
+					Addresses:      []string{"100.64.0.1/32"},
+				},
+				Peers: []*controlv1.PeerView{
+					{
+						NodeId:         testPeerUUID,
+						NodePublicKey:  bytes.Repeat([]byte{0x02}, WireGuardPublicKeySize),
+						AllowedIps:     []string{"100.64.0.2/32"},
+						LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE,
+						DiscoPublicKey: bytes.Repeat([]byte{0x42}, DiscoPublicKeySize),
+					},
+				},
+			},
+		},
+	}))
 	f.Add([]byte{})
 	f.Add([]byte{0x5a, 0x00})
 	f.Fuzz(func(t *testing.T, data []byte) {

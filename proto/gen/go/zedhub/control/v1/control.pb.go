@@ -1847,9 +1847,11 @@ func (x *SetDiscoKeyRequest) GetDiscoPublicKey() []byte {
 	return nil
 }
 
-// SetDiscoKeyResponse confirms that the key is stored.
+// SetDiscoKeyResponse tells whether the node's stored key is the one it sent.
+// A refusal keeps the stream open; only path discovery stays off.
 type SetDiscoKeyResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Accepted      bool                   `protobuf:"varint,1,opt,name=accepted,proto3" json:"accepted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1882,6 +1884,13 @@ func (x *SetDiscoKeyResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SetDiscoKeyResponse.ProtoReflect.Descriptor instead.
 func (*SetDiscoKeyResponse) Descriptor() ([]byte, []int) {
 	return file_zedhub_control_v1_control_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SetDiscoKeyResponse) GetAccepted() bool {
+	if x != nil {
+		return x.Accepted
+	}
+	return false
 }
 
 // CallMeMaybeRequest asks the controller to wake one visible peer for probing.
@@ -2547,8 +2556,9 @@ const file_zedhub_control_v1_control_proto_rawDesc = "" +
 	"\x0eEnrollResponse\x12/\n" +
 	"\x04self\x18\x01 \x01(\v2\x1b.zedhub.control.v1.SelfNodeR\x04self\">\n" +
 	"\x12SetDiscoKeyRequest\x12(\n" +
-	"\x10disco_public_key\x18\x01 \x01(\fR\x0ediscoPublicKey\"\x15\n" +
-	"\x13SetDiscoKeyResponse\":\n" +
+	"\x10disco_public_key\x18\x01 \x01(\fR\x0ediscoPublicKey\"1\n" +
+	"\x13SetDiscoKeyResponse\x12\x1a\n" +
+	"\baccepted\x18\x01 \x01(\bR\baccepted\":\n" +
 	"\x12CallMeMaybeRequest\x12$\n" +
 	"\x0etarget_node_id\x18\x01 \x01(\tR\ftargetNodeId\"\x15\n" +
 	"\x13CallMeMaybeResponse\"7\n" +

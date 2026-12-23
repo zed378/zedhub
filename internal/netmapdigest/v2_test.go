@@ -397,6 +397,21 @@ func FuzzNetmapDigestsV11(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(raw)
+	envDisco := buildGoldenSnapshot()
+	envDisco.ProtocolMinor = 1
+	envDisco.GetSnapshot().Peers[0].DiscoPublicKey = testDiscoKey(0x42)
+	rawDisco, err := proto.Marshal(envDisco)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(rawDisco)
+	envBoth := proto.Clone(envDisco).(*controlv1.NetmapEnvelope)
+	envBoth.GetSnapshot().RelayMap = buildGoldenRelayMap()
+	rawBoth, err := proto.Marshal(envBoth)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(rawBoth)
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > controlproto.MaxControlMessageBytes {

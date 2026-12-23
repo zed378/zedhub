@@ -34,6 +34,11 @@ const (
 	kindRelayTokenRequest
 	kindRelayTokenResponse
 	kindRelayTokenResult
+	kindSetDiscoKeyRequest
+	kindSetDiscoKeyResponse
+	kindCallMeMaybeRequest
+	kindCallMeMaybeResponse
+	kindCallMeMaybeHint
 )
 
 type fieldRule struct {
@@ -57,6 +62,10 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		5: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindSubscribeNetmapRequest},
 		// ADR-167: Phase 2 token requests are accepted on protocol 1.1 only.
 		6: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindRelayTokenRequest, minMinor: 1},
+		// ADR-167, ADR-173: Phase 2 disco-key registration is accepted on protocol 1.1 only.
+		7: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetDiscoKeyRequest, minMinor: 1},
+		// ADR-167, ADR-175: Phase 2 call-me-maybe requests are accepted on protocol 1.1 only.
+		8: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeRequest, minMinor: 1},
 	},
 	kindControllerMessage: {
 		1: {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
@@ -67,6 +76,11 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		6: {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindKeepalive},
 		// ADR-167: Phase 2 token responses are accepted on protocol 1.1 only.
 		7: {wireType: protowire.BytesType, maxBytes: 65536, maxCount: 1, nested: kindRelayTokenResponse, minMinor: 1},
+		// ADR-167, ADR-173: Phase 2 disco-key responses are accepted on protocol 1.1 only.
+		8: {wireType: protowire.BytesType, maxBytes: 2, maxCount: 1, nested: kindSetDiscoKeyResponse, minMinor: 1},
+		// ADR-167, ADR-175: Phase 2 call-me-maybe responses and hints are accepted on protocol 1.1 only.
+		9:  {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindCallMeMaybeResponse, minMinor: 1},
+		10: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeHint, minMinor: 1},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -168,6 +182,19 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
 		2: {wireType: protowire.BytesType, maxBytes: MaxRelayTokenBytes, maxCount: 1},
 	},
+	kindSetDiscoKeyRequest: {
+		1: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1},
+	},
+	kindSetDiscoKeyResponse: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+	},
+	kindCallMeMaybeRequest: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+	},
+	kindCallMeMaybeResponse: {},
+	kindCallMeMaybeHint: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+	},
 	kindSelfNode: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
 		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
@@ -184,6 +211,8 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		5: {wireType: protowire.VarintType, maxCount: 1},
 		6: {wireType: protowire.VarintType, maxCount: 1},
 		7: {wireType: protowire.VarintType, maxCount: 1},
+		// ADR-167, ADR-174: Phase 2 disco_public_key is accepted on protocol 1.1 only.
+		8: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1, minMinor: 1},
 	},
 	kindInboundEchoGrant: {
 		1: {wireType: protowire.BytesType, maxBytes: MaxGrantIDBytes, maxCount: 1},

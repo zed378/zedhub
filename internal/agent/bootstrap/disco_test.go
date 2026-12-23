@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,9 +26,9 @@ const (
 	discoNodeB = "33333333-3333-4333-8333-333333333333"
 )
 
-type muxHolder struct{ bind *wg.MuxBind }
+type muxHolder struct{ bind atomic.Pointer[wg.MuxBind] }
 
-func (h *muxHolder) MuxBind() *wg.MuxBind { return h.bind }
+func (h *muxHolder) MuxBind() *wg.MuxBind { return h.bind.Load() }
 
 type recordedEvents struct {
 	mu   sync.Mutex
@@ -91,7 +92,7 @@ func (n *discoNode) open(t *testing.T) netip.AddrPort {
 		})
 	}
 	t.Cleanup(func() { _ = bind.Close(); wgroup.Wait() })
-	n.holder.bind = bind
+	n.holder.bind.Store(bind)
 	return netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
 }
 

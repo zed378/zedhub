@@ -190,10 +190,10 @@ sudo bash test/lab/disco.sh --output /tmp/zhlab-disco-evidence
 
 `test/lab/disco.sh` uses the same five NAT profiles. A member behind each NAT
 probes a responder in the service namespace with `test/lab/cmd/discoprobe`,
-which joins the agent's disco manager to a `MuxBind`. A
-third party floods the responder with forged packets. The script checks the confirmation, the public
-address that the responder observed, zero reply bytes for forged packets, and no
-confirmation over a blocked path.
+which joins the agent's disco manager to a `MuxBind`. A third party floods the
+responder with forged packets. The script checks the confirmation, the public
+address that the responder observed, zero reply bytes for forged packets, and
+no confirmation over a blocked path.
 
 It does not start `zedhubd` or a controller, because the agent only answers
 probes until P2-03. Key distribution, restart with a captured probe, and traffic

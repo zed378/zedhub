@@ -70,6 +70,27 @@ func (e *EventLogger) FeedState(category string) {
 	e.emit("feed", sanitizeReason(category), category != "none")
 }
 
+// RelayListen records TCP/TLS forwarding listener bind outcome without
+// addresses or raw error text (P2-05 section 20.1, AB-09, AB-21).
+func (e *EventLogger) RelayListen(reason string, failed bool) {
+	sanitized, outFailed := sanitizeEvent(reason, failed, isRelayListenReason)
+	e.emit("relay_listen", sanitized, outFailed)
+}
+
+// TLSReload records a SIGHUP certificate reload outcome without paths or raw
+// error text (P2-05 sections 13.1 and 20.1, ADR-177, AB-21).
+func (e *EventLogger) TLSReload(reason string, failed bool) {
+	sanitized, outFailed := sanitizeEvent(reason, failed, isTLSReloadReason)
+	e.emit("tls_reload", sanitized, outFailed)
+}
+
+// RelayState records a change in relay verifier state freshness without
+// timestamps, identifiers, or raw errors (P2-05 sections 13.6 and 20.1, AB-21).
+func (e *EventLogger) RelayState(reason string, failed bool) {
+	sanitized, outFailed := sanitizeEvent(reason, failed, isRelayStateReason)
+	e.emit("relay_state", sanitized, outFailed)
+}
+
 func (e *EventLogger) emit(event, reason string, failed bool) {
 	if e == nil {
 		return
@@ -79,6 +100,44 @@ func (e *EventLogger) emit(event, reason string, failed bool) {
 		level, outcome = slog.LevelError, "failure"
 	}
 	e.logger.Log(context.Background(), level, "relay event", "event", event, "outcome", outcome, "reason", reason)
+}
+
+func sanitizeEvent(reason string, failed bool, allow func(string) bool) (string, bool) {
+	if !allow(reason) {
+		return "failure", true
+	}
+	if reason == "none" && failed {
+		return "failure", true
+	}
+	return reason, failed
+}
+
+func isRelayListenReason(reason string) bool {
+	switch reason {
+	case "none", "config", "unsupported", "listen", "tls", "custody", "cert", "key", "failure":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTLSReloadReason(reason string) bool {
+	switch reason {
+	case "none", "custody", "read", "pem", "cert", "key", "mismatch", "expired", "tls", "unsupported", "failure":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRelayStateReason(reason string) bool {
+	switch reason {
+	case "none", "state_stale", "state", "feed", "unauthenticated", "clock_skew",
+		"tls", "oversized", "challenge", "canceled", "deadline", "failure":
+		return true
+	default:
+		return false
+	}
 }
 
 func sanitizeReason(reason string) string {

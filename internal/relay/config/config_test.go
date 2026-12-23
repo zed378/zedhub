@@ -296,3 +296,128 @@ func TestParseFeedConfigurations(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRelayConfigurations(t *testing.T) {
+	const (
+		validRelayID  = "55555555-5555-4555-8555-555555555555"
+		validCtrlID   = "controller.test"
+		validCtrlURL  = "https://controller.test:8443"
+		validIDDir    = "/var/lib/zedhub/relay"
+		validCertFile = "/etc/zedhub/relay/tls.crt"
+		validKeyFile  = "/etc/zedhub/relay/tls.key"
+		feedFields    = `"relayId":"` + validRelayID + `","controllerId":"` + validCtrlID + `","controllerUrl":"` + validCtrlURL + `","identityDir":"` + validIDDir + `"`
+	)
+	canary := "synth" + "-" + "relay" + "-" + "canary" + "-4c8d"
+
+	t.Run("stun only keeps relay nil", func(t *testing.T) {
+		cfg, err := Parse([]byte(`{"stunListen":["127.0.0.1:3478"]}`))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Relay != nil {
+			t.Fatalf("expected nil Relay, got %+v", cfg.Relay)
+		}
+	})
+
+	t.Run("feed only keeps relay nil", func(t *testing.T) {
+		in := `{"stunListen":["127.0.0.1:3478"],` + feedFields + `}`
+		cfg, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Relay != nil {
+			t.Fatalf("expected nil Relay, got %+v", cfg.Relay)
+		}
+	})
+
+	t.Run("valid dual stack relay with feed", func(t *testing.T) {
+		in := `{"stunListen":["0.0.0.0:3478","[::]:3478"],` + feedFields + `,"relay":{"listen":["0.0.0.0:443","[::]:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`
+		cfg, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatalf("Parse() error = %v", err)
+		}
+		if cfg.Relay == nil {
+			t.Fatal("expected non-nil Relay")
+		}
+		if len(cfg.Relay.Listen) != 2 || cfg.Relay.Listen[0].String() != "0.0.0.0:443" || cfg.Relay.Listen[1].String() != "[::]:443" {
+			t.Fatalf("unexpected Relay.Listen: %v", cfg.Relay.Listen)
+		}
+		if cfg.Relay.TLSCertFile != validCertFile || cfg.Relay.TLSKeyFile != validKeyFile {
+			t.Fatalf("unexpected Relay cert/key paths: %+v", cfg.Relay)
+		}
+		if DefaultRelayPort != 443 {
+			t.Fatalf("DefaultRelayPort = %d, want 443", DefaultRelayPort)
+		}
+	})
+
+	t.Run("relay size boundary 4 KiB", func(t *testing.T) {
+		base := `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`
+		atLimit := base + strings.Repeat(" ", MaxConfigBytes-len(base))
+		if _, err := Parse([]byte(atLimit)); err != nil {
+			t.Fatalf("rejected relay config at %d bytes: %v", MaxConfigBytes, err)
+		}
+		if _, err := Parse([]byte(atLimit + " ")); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("accepted oversized relay config: %v", err)
+		}
+	})
+
+	validRelay := `"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}`
+	invalid := []struct {
+		name string
+		in   string
+	}{
+		// ADR-168: no UDP 3479 relay listener configuration is accepted.
+		{"udp3479 udpListen key", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,` + validRelay + `,"udpListen":["127.0.0.1:3479"]}`},
+		{"udp3479 relayUdpListen key", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relayUdpListen":["127.0.0.1:3479"]}`},
+		{"udp3479 nested udpListen key", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"udpListen":["127.0.0.1:3479"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"udp3479 relayUdp key", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relayUdp":["127.0.0.1:3479"]}`},
+		// Forwarding requires feed settings (ADR-166).
+		{"relay without feed", `{"stunListen":["127.0.0.1:3478"],` + validRelay + `}`},
+		{"relay with identityDir only", `{"stunListen":["127.0.0.1:3478"],"identityDir":"` + validIDDir + `",` + validRelay + `}`},
+		// Strictness inside relay object.
+		{"null relay", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":null}`},
+		{"array relay", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":[]}`},
+		{"empty relay", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{}}`},
+		{"missing listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"missing tlsCertFile", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"missing tlsKeyFile", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `"}}`},
+		{"unknown key inside relay", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `","maxConns":10}}`},
+		{"duplicate key inside relay", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"listen":["127.0.0.1:444"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"case-folded duplicate inside relay", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"LISTEN":["127.0.0.1:444"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"wrong key case tlsCertfile", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertfile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"duplicate relay object", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,` + validRelay + `,` + validRelay + `}`},
+		{"case-folded duplicate relay object", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,` + validRelay + `,"RELAY":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		// Path validation.
+		{"relative cert file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"tls.crt","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"relative key file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"tls.key"}}`},
+		{"dotdot cert file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"/etc/../tmp/tls.crt","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"dotdot key file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"/etc/../tmp/tls.key"}}`},
+		{"empty cert file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"null key file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":null}}`},
+		{"root cert file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"/","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"same cert and key file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validCertFile + `"}}`},
+		{"cleaned same cert and key file", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"/etc/zedhub/relay/tls.pem","tlsKeyFile":"/etc/zedhub//relay/tls.pem"}}`},
+		// Listen address validation.
+		{"empty listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":[],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"three listen addrs", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443","[::1]:443","192.0.2.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"duplicate ipv4 listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443","192.0.2.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"4in6 listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["[::ffff:192.0.2.1]:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"zoned ipv6 listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["[fe80::1%eth0]:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"multicast listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["224.0.0.1:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"broadcast listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["255.255.255.255:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"port zero listen", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:0"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"hostname listen with canary", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["` + canary + `:443"],"tlsCertFile":"` + validCertFile + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+		{"canary in cert path", `{"stunListen":["127.0.0.1:3478"],` + feedFields + `,"relay":{"listen":["127.0.0.1:443"],"tlsCertFile":"rel/` + canary + `","tlsKeyFile":"` + validKeyFile + `"}}`},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Parse([]byte(tc.in))
+			if !errors.Is(err, ErrInvalidConfig) || cfg != nil {
+				t.Fatalf("Parse(%s) = (%v, %v), want (nil, ErrInvalidConfig)", tc.name, cfg, err)
+			}
+			if strings.Contains(err.Error(), canary) {
+				t.Fatalf("AB-21 error leaked canary: %v", err)
+			}
+		})
+	}
+}

@@ -24,6 +24,8 @@ const (
 	MaxConfigBytes = 4 << 10
 	// DefaultSTUNPort is the ADR-039 UDP STUN port (initial value).
 	DefaultSTUNPort = 3478
+	// DefaultRelayPort is the ADR-039 TCP/TLS relay forwarding port (initial value).
+	DefaultRelayPort = 443
 )
 
 var (
@@ -58,6 +60,16 @@ func (f *FeedConfig) RootCAs() (*x509.CertPool, error) {
 	return f.rootCAs.Clone(), nil
 }
 
+// RelayConfig holds the optional TCP/TLS forwarding listener settings
+// (ADR-039, ADR-168, ADR-177, SC-P205-10). Callers load and validate the PEM
+// files through internal/relay/certfile before listening. No UDP 3479 relay
+// listener exists in Phase 2 (ADR-168).
+type RelayConfig struct {
+	Listen      []netip.AddrPort
+	TLSCertFile string
+	TLSKeyFile  string
+}
+
 // Config is the non-secret root-owned zedhub-relay configuration (Q-P201-4, ADR-166).
 type Config struct {
 	STUNListen []netip.AddrPort
@@ -65,6 +77,7 @@ type Config struct {
 	// after it is given the public key that --print-identity prints.
 	IdentityDir string
 	Feed        *FeedConfig
+	Relay       *RelayConfig
 }
 
 // Parse decodes a bounded strict JSON relay configuration. Unknown and duplicate
@@ -91,8 +104,9 @@ func Parse(data []byte) (*Config, error) {
 		rawControllerURL json.RawMessage
 		rawCAFile        json.RawMessage
 		rawIdentityDir   json.RawMessage
+		rawRelay         json.RawMessage
 	)
-	seen := make(map[string]struct{}, 6)
+	seen := make(map[string]struct{}, 7)
 	for d.More() {
 		keyTok, err := d.Token()
 		if err != nil {
@@ -123,6 +137,8 @@ func Parse(data []byte) (*Config, error) {
 			rawCAFile = val
 		case "identityDir":
 			rawIdentityDir = val
+		case "relay":
+			rawRelay = val
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -131,7 +147,7 @@ func Parse(data []byte) (*Config, error) {
 	if err != nil || end != json.Delim('}') {
 		return nil, ErrInvalidConfig
 	}
-	addrs, err := parseSTUNListen(rawListen)
+	addrs, err := parseListenAddrs(rawListen)
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
@@ -146,7 +162,91 @@ func Parse(data []byte) (*Config, error) {
 	if err != nil || (feedCfg != nil && identityDir == "") {
 		return nil, ErrInvalidConfig
 	}
-	return &Config{STUNListen: addrs, IdentityDir: identityDir, Feed: feedCfg}, nil
+	relayCfg, err := parseRelayConfig(rawRelay)
+	if err != nil || (relayCfg != nil && feedCfg == nil) {
+		return nil, ErrInvalidConfig
+	}
+	return &Config{STUNListen: addrs, IdentityDir: identityDir, Feed: feedCfg, Relay: relayCfg}, nil
+}
+
+func parseRelayConfig(raw json.RawMessage) (*RelayConfig, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, ErrInvalidConfig
+	}
+	d := json.NewDecoder(bytes.NewReader(trimmed))
+	tok, err := d.Token()
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, ErrInvalidConfig
+	}
+	var (
+		rawListen   json.RawMessage
+		rawCertFile json.RawMessage
+		rawKeyFile  json.RawMessage
+	)
+	seen := make(map[string]struct{}, 3)
+	for d.More() {
+		keyTok, err := d.Token()
+		if err != nil {
+			return nil, ErrInvalidConfig
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, ErrInvalidConfig
+		}
+		if _, dup := seen[key]; dup {
+			return nil, ErrInvalidConfig
+		}
+		seen[key] = struct{}{}
+		var val json.RawMessage
+		if err := d.Decode(&val); err != nil {
+			return nil, ErrInvalidConfig
+		}
+		switch key {
+		case "listen":
+			rawListen = val
+		case "tlsCertFile":
+			rawCertFile = val
+		case "tlsKeyFile":
+			rawKeyFile = val
+		default:
+			return nil, ErrInvalidConfig
+		}
+	}
+	end, err := d.Token()
+	if err != nil || end != json.Delim('}') {
+		return nil, ErrInvalidConfig
+	}
+	if len(rawListen) == 0 || len(rawCertFile) == 0 || len(rawKeyFile) == 0 {
+		return nil, ErrInvalidConfig
+	}
+	listen, err := parseListenAddrs(rawListen)
+	if err != nil {
+		return nil, ErrInvalidConfig
+	}
+	certFile, err := parseRequiredString(rawCertFile)
+	if err != nil || !validAbsolutePath(certFile) {
+		return nil, ErrInvalidConfig
+	}
+	keyFile, err := parseRequiredString(rawKeyFile)
+	if err != nil || !validAbsolutePath(keyFile) {
+		return nil, ErrInvalidConfig
+	}
+	// Refuse identical paths so certificate and private-key custody stay separate.
+	if path.Clean(certFile) == path.Clean(keyFile) {
+		return nil, ErrInvalidConfig
+	}
+	return &RelayConfig{
+		Listen:      listen,
+		TLSCertFile: certFile,
+		TLSKeyFile:  keyFile,
+	}, nil
 }
 
 func parseFeedConfig(rawRelayID, rawControllerID, rawControllerURL, rawCAFile json.RawMessage) (*FeedConfig, error) {
@@ -230,7 +330,7 @@ func Load(path string) (*Config, error) {
 	return loadFile(path)
 }
 
-func parseSTUNListen(raw json.RawMessage) ([]netip.AddrPort, error) {
+func parseListenAddrs(raw json.RawMessage) ([]netip.AddrPort, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '[' {
 		return nil, ErrInvalidConfig

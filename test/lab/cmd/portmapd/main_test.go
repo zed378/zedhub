@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,6 +165,7 @@ func TestRefuseMode(t *testing.T) {
 // --- shared deterministic test helpers ---
 
 type fakeClock struct {
+	mu  sync.Mutex
 	now time.Time
 }
 
@@ -171,8 +173,17 @@ func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)}
 }
 
-func (c *fakeClock) Now() time.Time          { return c.now }
-func (c *fakeClock) advance(d time.Duration) { c.now = c.now.Add(d) }
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
 
 func testConfig(mode, eventsPath string) config {
 	return config{

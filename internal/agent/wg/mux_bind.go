@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/disco"
 	"github.com/zed378/zedhub/internal/stun"
 	"golang.zx2c4.com/wireguard/conn"
 )
@@ -19,6 +20,10 @@ const (
 	// initial value, Q-P201-9).
 	stunQueueSize = 16
 
+	// discoQueueSize caps buffered disco v1 probe datagrams (P2-02 section 07,
+	// initial value, SC-P202-7).
+	discoQueueSize = 16
+
 	// relayInQueueSize caps buffered inbound relayed WireGuard packets per Open
 	// generation (initial value, P2-05 section 10.1 item 2).
 	relayInQueueSize = 256
@@ -27,11 +32,21 @@ const (
 // ErrInvalidSTUNPacket reports a STUN datagram or destination refused by SendSTUN.
 var ErrInvalidSTUNPacket = errors.New("wg: invalid STUN packet or destination")
 
+// ErrInvalidDiscoPacket reports a disco datagram or destination refused by SendDisco.
+var ErrInvalidDiscoPacket = errors.New("wg: invalid disco packet or destination")
+
 // STUNPacket is an intercepted STUN Binding Success Response with its unmapped
 // source address and an owned copy of the datagram bytes.
 type STUNPacket struct {
 	From netip.AddrPort
 	Data []byte
+}
+
+// DiscoPacket is an intercepted 126-byte disco v1 datagram with its unmapped
+// source address and an owned copy of the wire bytes (P2-02 section 10.1).
+type DiscoPacket struct {
+	From netip.AddrPort
+	Data [disco.WireBytes]byte
 }
 
 type relayInPacket struct {
@@ -89,12 +104,15 @@ type MuxBind struct {
 
 	stunCh      chan STUNPacket // capacity stunQueueSize; never closed
 	droppedSTUN atomic.Uint64
+
+	discoCh      chan DiscoPacket // capacity discoQueueSize; never closed
+	droppedDisco atomic.Uint64
 }
 
 var _ conn.Bind = (*MuxBind)(nil)
 
-// NewMuxBind wraps inner and allocates the bounded STUN receive queue and peer
-// path registry.
+// NewMuxBind wraps inner and allocates the bounded STUN and disco receive
+// queues and peer path registry.
 func NewMuxBind(inner conn.Bind) *MuxBind {
 	return &MuxBind{
 		inner:    inner,
@@ -102,6 +120,7 @@ func NewMuxBind(inner conn.Bind) *MuxBind {
 		byKey:    make(map[[KeySize]byte]*PathEndpoint),
 		byAddr:   make(map[netip.AddrPort]*PathEndpoint),
 		stunCh:   make(chan STUNPacket, stunQueueSize),
+		discoCh:  make(chan DiscoPacket, discoQueueSize),
 	}
 }
 
@@ -501,6 +520,36 @@ func (b *MuxBind) STUNPackets() <-chan STUNPacket {
 	return b.stunCh
 }
 
+// SendDisco sends one validated 126-byte disco v1 datagram through the shared
+// WireGuard socket. Send errors return to the caller without closing the bind.
+func (b *MuxBind) SendDisco(dst netip.AddrPort, packet [disco.WireBytes]byte) error {
+	if err := validateDiscoSend(dst, packet); err != nil {
+		return err
+	}
+	if !b.isOpen() {
+		return net.ErrClosed
+	}
+	ep, err := b.inner.ParseEndpoint(dst.String())
+	if err != nil {
+		return err
+	}
+	bufs := [1][]byte{packet[:]}
+	return b.inner.Send(bufs[:], ep)
+}
+
+// DiscoPackets returns the bounded queue of intercepted disco v1 datagrams.
+// The channel has capacity 16 and is never closed; readers must also select on
+// their context.
+func (b *MuxBind) DiscoPackets() <-chan DiscoPacket {
+	return b.discoCh
+}
+
+// DroppedDisco returns the number of disco v1 datagrams dropped because the
+// queue was full or the source endpoint could not be parsed.
+func (b *MuxBind) DroppedDisco() uint64 {
+	return b.droppedDisco.Load()
+}
+
 // Port returns the currently bound UDP port, or 0 while closed.
 func (b *MuxBind) Port() uint16 {
 	return uint16(b.port.Load()) // #nosec G115 -- always populated from uint16
@@ -586,30 +635,57 @@ func (b *MuxBind) demux(packets [][]byte, sizes []int, eps []conn.Endpoint, n in
 		}
 		pkt := packets[i][:size]
 		kind := stun.Classify(pkt)
-		if kind == stun.KindNone {
+		if kind != stun.KindNone {
+			// Remove every STUN packet from WireGuard's batch by zeroing its size.
+			sizes[i] = 0
+			if kind != stun.KindSuccess {
+				continue
+			}
+			if i >= len(eps) {
+				b.droppedSTUN.Add(1)
+				continue
+			}
+			from, ok := endpointAddrPort(eps[i])
+			if !ok {
+				b.droppedSTUN.Add(1)
+				continue
+			}
+			data := make([]byte, size)
+			copy(data, pkt)
+			select {
+			case b.stunCh <- STUNPacket{From: from, Data: data}:
+			default:
+				// Never block the WireGuard receive loop when the queue is full.
+				b.droppedSTUN.Add(1)
+			}
 			continue
 		}
-		// Remove every STUN packet from WireGuard's batch by zeroing its size.
+		dkind := disco.Classify(pkt)
+		if dkind == disco.KindNone {
+			continue
+		}
+		// Remove every ZHD1 packet (including KindMalformed) from WireGuard's batch (P2-02 section 10.1).
 		sizes[i] = 0
-		if kind != stun.KindSuccess {
+		if dkind != disco.KindV1 {
 			continue
 		}
 		if i >= len(eps) {
-			b.droppedSTUN.Add(1)
+			b.droppedDisco.Add(1)
 			continue
 		}
 		from, ok := endpointAddrPort(eps[i])
 		if !ok {
-			b.droppedSTUN.Add(1)
+			b.droppedDisco.Add(1)
 			continue
 		}
-		data := make([]byte, size)
-		copy(data, pkt)
+		var dp DiscoPacket
+		dp.From = from
+		copy(dp.Data[:], pkt)
 		select {
-		case b.stunCh <- STUNPacket{From: from, Data: data}:
+		case b.discoCh <- dp:
 		default:
-			// Never block the WireGuard receive loop when the queue is full.
-			b.droppedSTUN.Add(1)
+			// Never block the WireGuard receive loop when the queue is full (SC-P202-7).
+			b.droppedDisco.Add(1)
 		}
 	}
 }
@@ -637,16 +713,33 @@ func endpointAddrPort(ep conn.Endpoint) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true
 }
 
-func validateSTUNSend(dst netip.AddrPort, packet []byte) error {
-	if len(packet) > stun.MaxMessageBytes || stun.Classify(packet) != stun.KindRequest {
-		return ErrInvalidSTUNPacket
-	}
+func isValidControlDst(dst netip.AddrPort) bool {
 	addr := dst.Addr()
 	if !dst.IsValid() || dst.Port() == 0 ||
 		addr.Is4In6() || addr.Zone() != "" ||
 		addr.IsUnspecified() || addr.IsMulticast() ||
 		addr == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return false
+	}
+	return true
+}
+
+func validateSTUNSend(dst netip.AddrPort, packet []byte) error {
+	if len(packet) > stun.MaxMessageBytes || stun.Classify(packet) != stun.KindRequest {
 		return ErrInvalidSTUNPacket
+	}
+	if !isValidControlDst(dst) {
+		return ErrInvalidSTUNPacket
+	}
+	return nil
+}
+
+func validateDiscoSend(dst netip.AddrPort, packet [disco.WireBytes]byte) error {
+	if disco.Classify(packet[:]) != disco.KindV1 {
+		return ErrInvalidDiscoPacket
+	}
+	if !isValidControlDst(dst) {
+		return ErrInvalidDiscoPacket
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/disco"
 	"github.com/zed378/zedhub/internal/stun"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -1606,5 +1607,270 @@ func TestMuxBindRealDevicePairRelayDirectAndNoRoaming(t *testing.T) {
 	}
 	if relayAtoB.Load() != relayBeforeNone {
 		t.Fatal("PathNone leaked packet to relay")
+	}
+}
+
+func makeTestDiscoPacket(marker byte) [disco.WireBytes]byte {
+	var pkt [disco.WireBytes]byte
+	copy(pkt[:disco.MagicBytes], disco.Magic[:])
+	pkt[4] = disco.Version
+	pkt[5] = disco.Flags
+	pkt[6] = marker
+	if marker == 0 {
+		pkt[6] = 0x09
+	}
+	pkt[disco.HeaderBytes] = marker
+	pkt[disco.WireBytes-1] = marker ^ 0x5a
+	return pkt
+}
+
+func TestMuxBind_DiscoDemuxAndFullQueueNoBlock(t *testing.T) {
+	inner := newFakeBind(51820, 16)
+	mux := NewMuxBind(inner)
+	if cap(mux.DiscoPackets()) != 16 {
+		t.Fatalf("cap(DiscoPackets()) = %d, want 16", cap(mux.DiscoPackets()))
+	}
+	fns, _, err := mux.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+
+	wg1 := makeWGTestPacket(1, 148)
+	wg2 := makeWGTestPacket(4, 64)
+	validDisco := makeTestDiscoPacket(1)
+	validMapped := makeTestDiscoPacket(2)
+	validBadEp := makeTestDiscoPacket(3)
+
+	// Malformed ZHD1 variants must be dropped from WireGuard and NOT queued.
+	shortDisco := bytes.Clone(validDisco[:disco.WireBytes-1])
+	longDisco := append(bytes.Clone(validDisco[:]), 0x00)
+	badVer := validDisco
+	badVer[4] = 0x02
+	badFlags := validDisco
+	badFlags[5] = 0x01
+	tinyMagic := []byte{'Z', 'H', 'D', '1'}
+
+	batch := fakeBatch{
+		packets: [][]byte{
+			wg1,
+			validDisco[:],
+			shortDisco,
+			longDisco,
+			badVer[:],
+			badFlags[:],
+			tinyMagic,
+			validBadEp[:],
+			validMapped[:],
+			wg2,
+		},
+		eps: []conn.Endpoint{
+			fakeEndpoint{raw: "192.0.2.1:51820"},
+			fakeEndpoint{raw: "192.0.2.2:41000"},
+			fakeEndpoint{raw: "192.0.2.3:41000"},
+			fakeEndpoint{raw: "192.0.2.4:41000"},
+			fakeEndpoint{raw: "192.0.2.5:41000"},
+			fakeEndpoint{raw: "192.0.2.6:41000"},
+			fakeEndpoint{raw: "192.0.2.7:41000"},
+			fakeEndpoint{raw: "not-an-addrport"},
+			fakeEndpoint{raw: "[::ffff:192.0.2.8]:41001"},
+			fakeEndpoint{raw: "192.0.2.9:51820"},
+		},
+	}
+	inner.batches <- batch
+
+	bufs := make([][]byte, 16)
+	sizes := make([]int, 16)
+	eps := make([]conn.Endpoint, 16)
+	for i := range bufs {
+		bufs[i] = make([]byte, 2048)
+	}
+	n, err := fns[0](bufs, sizes, eps)
+	if err != nil || n != len(batch.packets) {
+		t.Fatalf("recv: n=%d err=%v, want %d/nil", n, err, len(batch.packets))
+	}
+	wantSizes := []int{len(wg1), 0, 0, 0, 0, 0, 0, 0, 0, len(wg2)}
+	for i, want := range wantSizes {
+		if sizes[i] != want {
+			t.Errorf("sizes[%d] = %d, want %d", i, sizes[i], want)
+		}
+	}
+
+	// Mutate caller buffers to confirm queued disco packets are independent copies.
+	clear(bufs[1])
+	clear(bufs[8])
+
+	p1 := <-mux.DiscoPackets()
+	if p1.From != netip.MustParseAddrPort("192.0.2.2:41000") || p1.Data != validDisco {
+		t.Fatalf("first disco packet mismatch: from=%v", p1.From)
+	}
+	p2 := <-mux.DiscoPackets()
+	if p2.From != netip.MustParseAddrPort("192.0.2.8:41001") || p2.Data != validMapped {
+		t.Fatalf("second disco packet mismatch: from=%v (want unmapped 192.0.2.8:41001)", p2.From)
+	}
+	if len(mux.DiscoPackets()) != 0 {
+		t.Fatalf("unexpected queued disco packets: %d", len(mux.DiscoPackets()))
+	}
+	if got := mux.DroppedDisco(); got != 1 {
+		t.Fatalf("DroppedDisco() = %d, want 1 (bad endpoint)", got)
+	}
+
+	// Fill all 16 slots and verify the 17th drops newest without blocking WG.
+	for i := range 16 {
+		pkt := makeTestDiscoPacket(byte(i + 10))
+		inner.batches <- fakeBatch{
+			packets: [][]byte{pkt[:]},
+			eps:     []conn.Endpoint{fakeEndpoint{raw: "192.0.2.10:41000"}},
+		}
+		n, err := fns[0](bufs, sizes, eps)
+		if err != nil || n != 1 || sizes[0] != 0 {
+			t.Fatalf("fill %d: n=%d size=%d err=%v", i, n, sizes[0], err)
+		}
+	}
+	if len(mux.DiscoPackets()) != 16 || mux.DroppedDisco() != 1 {
+		t.Fatalf("after fill: len=%d dropped=%d, want 16/1", len(mux.DiscoPackets()), mux.DroppedDisco())
+	}
+
+	extra := makeTestDiscoPacket(0xee)
+	wgPkt := makeWGTestPacket(4, 64)
+	inner.batches <- fakeBatch{
+		packets: [][]byte{extra[:], wgPkt},
+		eps: []conn.Endpoint{
+			fakeEndpoint{raw: "192.0.2.10:41000"},
+			fakeEndpoint{raw: "192.0.2.11:51820"},
+		},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		n, err = fns[0](bufs, sizes, eps)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("receive blocked on full disco queue")
+	}
+	if err != nil || n != 2 || sizes[0] != 0 || sizes[1] != len(wgPkt) {
+		t.Fatalf("overflow recv: n=%d sizes=%v err=%v", n, sizes[:2], err)
+	}
+	if got := mux.DroppedDisco(); got != 2 {
+		t.Fatalf("DroppedDisco() = %d, want 2", got)
+	}
+	for i := range 16 {
+		got := <-mux.DiscoPackets()
+		want := makeTestDiscoPacket(byte(i + 10))
+		if got.Data != want {
+			t.Fatalf("queue slot %d mismatch (drop-newest violated)", i)
+		}
+	}
+
+	// Zero heap allocations on WireGuard-only batches.
+	wgOnly := [][]byte{wg1, wg2}
+	wgSizes := []int{len(wg1), len(wg2)}
+	wgEps := []conn.Endpoint{
+		fakeEndpoint{raw: "192.0.2.1:51820"},
+		fakeEndpoint{raw: "192.0.2.1:51820"},
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		mux.demux(wgOnly, wgSizes, wgEps, len(wgOnly))
+	})
+	if allocs != 0 {
+		t.Fatalf("demux allocated %v times per WireGuard batch, want 0", allocs)
+	}
+}
+
+func TestMuxBind_SendDiscoRefusalsAndPassThrough(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	pkt := makeTestDiscoPacket(7)
+	validDst := netip.MustParseAddrPort("192.0.2.1:41000")
+
+	if err := mux.SendDisco(validDst, pkt); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("closed SendDisco err = %v, want net.ErrClosed", err)
+	}
+	if _, _, err := mux.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+
+	var badMagic [disco.WireBytes]byte
+	copy(badMagic[:], makeWGTestPacket(1, disco.WireBytes))
+	badVer := pkt
+	badVer[4] = 0x02
+	badFlags := pkt
+	badFlags[5] = 0x01
+	for name, bad := range map[string][disco.WireBytes]byte{
+		"magic": badMagic,
+		"ver":   badVer,
+		"flags": badFlags,
+	} {
+		if err := mux.SendDisco(validDst, bad); !errors.Is(err, ErrInvalidDiscoPacket) {
+			t.Errorf("bad packet %s: err = %v, want ErrInvalidDiscoPacket", name, err)
+		}
+	}
+
+	badDsts := map[string]netip.AddrPort{
+		"invalid":   {},
+		"port zero": netip.MustParseAddrPort("192.0.2.1:0"),
+		"v4 mapped": netip.MustParseAddrPort("[::ffff:192.0.2.1]:41000"),
+		"zone":      netip.MustParseAddrPort("[fe80::1%eth0]:41000"),
+		"unspec v4": netip.MustParseAddrPort("0.0.0.0:41000"),
+		"unspec v6": netip.MustParseAddrPort("[::]:41000"),
+		"mcast v4":  netip.MustParseAddrPort("224.0.0.1:41000"),
+		"mcast v6":  netip.MustParseAddrPort("[ff02::1]:41000"),
+		"broadcast": netip.MustParseAddrPort("255.255.255.255:41000"),
+	}
+	for name, dst := range badDsts {
+		if err := mux.SendDisco(dst, pkt); !errors.Is(err, ErrInvalidDiscoPacket) {
+			t.Errorf("bad dst %s: err = %v, want ErrInvalidDiscoPacket", name, err)
+		}
+	}
+	if len(inner.sent) != 0 {
+		t.Fatalf("refused SendDisco leaked %d packets", len(inner.sent))
+	}
+
+	wantErr := errors.New("temporary send failure")
+	inner.sendErr = wantErr
+	if err := mux.SendDisco(validDst, pkt); !errors.Is(err, wantErr) {
+		t.Fatalf("inner error = %v, want %v", err, wantErr)
+	}
+	inner.sendErr = nil
+	if err := mux.SendDisco(validDst, pkt); err != nil {
+		t.Fatalf("valid SendDisco failed: %v", err)
+	}
+	if len(inner.sent) != 1 || !bytes.Equal(inner.sent[0], pkt[:]) {
+		t.Fatalf("SendDisco did not forward exact 126-byte packet")
+	}
+}
+
+func TestMuxBind_RelayPacketsNeverTreatedAsDisco(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	peer := makeSyntheticPeerKey(42)
+	relayID := makeSyntheticRelayID(43)
+	if _, err := mux.RegisterPeerPath(peer); err != nil {
+		t.Fatal(err)
+	}
+	fns, _, err := mux.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+
+	pkt := makeTestDiscoPacket(9)
+	mux.EnqueueRelayPacket(relayID, peer, pkt[:])
+
+	bufs := [][]byte{make([]byte, 2048)}
+	sizes := []int{0}
+	eps := []conn.Endpoint{nil}
+	n, err := fns[1](bufs, sizes, eps)
+	if err != nil || n != 1 || sizes[0] != disco.WireBytes {
+		t.Fatalf("relay recv: n=%d size=%d err=%v, want 1/%d/nil", n, sizes[0], err, disco.WireBytes)
+	}
+	if !bytes.Equal(bufs[0][:sizes[0]], pkt[:]) {
+		t.Fatal("relay packet mutated")
+	}
+	if len(mux.DiscoPackets()) != 0 {
+		t.Fatalf("relay packet entered disco queue: %d", len(mux.DiscoPackets()))
 	}
 }

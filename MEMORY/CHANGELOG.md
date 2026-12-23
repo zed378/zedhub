@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-23: Round 74, disco probes and relay forwarding
+
+- The agent answers encrypted disco probes of authorized peers. It does not search for paths yet.
+- The relay can forward packets over TCP/TLS for nodes that prove their machine key. The agent does not use it yet.
+- Fixed a relay connection that ended without a reason when access was revoked during authentication.
+- The owner settled the open decisions of P2-03 and P2-06 (ADR-180 to ADR-183).
+
+Evidence: [round 74 record](records/2026-12-23-P2-02-P2-05-round74-disco-and-relay.md).
+
 ## 2026-12-22: Round 73, STUN discovery in the agent
 
 - The agent runs STUN discovery beside the control session when it has a relay map. Candidates stay in memory; nothing publishes or uses them.

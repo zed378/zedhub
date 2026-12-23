@@ -30,17 +30,19 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-22 after round 73: The agent runs STUN discovery when it has a relay map and keeps the candidates in memory. Nothing publishes or uses them, and no relay forwards traffic, so no Phase 2 capability exists yet. The [P2-02](../MEMORY/specs/P2-02-disco-keys-and-probes.md) and [P2-05](../MEMORY/specs/P2-05-relay-forwarding-tcp-tls.md) specification drafts wait for owner decisions ([round 73 record](../MEMORY/records/2026-12-22-P2-01-P2-04-round73-discovery-wiring.md)).
 
+> State on 2026-12-23 after round 74: The agent answers authenticated disco probes, and the relay can forward packets for authenticated nodes. The agent starts no relay client, publishes no candidates and never switches a path, so no Phase 2 capability exists yet. The [P2-03](../MEMORY/specs/P2-03-candidate-exchange-and-hole-punching.md) and [P2-06](../MEMORY/specs/P2-06-home-relay-and-relay-first.md) specifications are ready for implementation (ADR-180 to ADR-183), and their wire contract is merged ([round 74 record](../MEMORY/records/2026-12-23-P2-02-P2-05-round74-disco-and-relay.md)).
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |
 |---|---|---|---|---|---|---|---|---|
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
-| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 10 | 2 | 0 | 0 | — | P2-12 |
+| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 6 | 6 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **38** | **2** | **1** | **25** | **2** | |
+| **Total** | | **68** | **34** | **6** | **1** | **25** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -87,11 +89,11 @@ Closed by ADR-163. The "Waiting on" column shows what each card listed before th
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
 | P2-01 | STUN discovery and candidate inventory | M | P1-14 | PG-07, PG-13 | WIP |
-| P2-02 | Disco keys and authenticated probe messages | L | P2-01 | PG-10, SG-11 | TODO |
-| P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | PG-13, SG-03 | TODO |
+| P2-02 | Disco keys and authenticated probe messages | L | P2-01 | PG-10, SG-11 | WIP |
+| P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | PG-13, SG-03 | WIP |
 | P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | SG-04 | WIP |
-| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | PG-11 | TODO |
-| P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | TODO |
+| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | PG-11 | WIP |
+| P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | WIP |
 | P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | PG-13 | TODO |
 | P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | PG-10 | TODO |
 | P2-09 | Roaming and secure failure recovery | L | P2-07, P2-08 | PG-13 | TODO |

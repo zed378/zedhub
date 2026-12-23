@@ -1,6 +1,6 @@
 # 02 — Phase 2: NAT Traversal and Relay
 
-**Status:** Active phase since 2026-12-22 (Phase 1 exit accepted, ADR-163); no implementation is complete. Owner decisions for this phase: ADR-164 to ADR-170.
+**Status:** Active phase since 2026-12-22 (Phase 1 exit accepted, ADR-163); no implementation is complete. Owner decisions for this phase: ADR-164 to ADR-183.
 
 This phase plans outbound NAT traversal, authenticated discovery, self-hosted relay forwarding, path selection, network-change recovery, router-assisted mapping, and `zedhub netcheck`. Direct paths carry WireGuard ciphertext between peers; relays forward ciphertext they cannot decrypt. Member nodes need no public IP, but the controller and at least one relay must be reachable by every node. Q-01 and Q-03 retain the deployment and relay-host decisions.
 

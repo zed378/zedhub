@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified. Baseline dated 2026-12-02. Records through round 69 on 2026-12-22. Phase 1 exit was accepted on 2026-12-22 (ADR-163).
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 74 on 2026-12-23. Phase 1 exit was accepted on 2026-12-22 (ADR-163).
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-23 | P2-02, P2-05 | [Round 74 disco and relay](records/2026-12-23-P2-02-P2-05-round74-disco-and-relay.md) | Disco probes and relay forwarding implemented, not connected to path selection. P2-03 and P2-06 decided (ADR-180 to ADR-183). |
 | 2026-12-22 | P2-01, P2-04, P1-13 | [Round 73 discovery wiring](records/2026-12-22-P2-01-P2-04-round73-discovery-wiring.md) | STUN discovery runs in the agent, relay feed limits and PG-49 (c) to (f) fixed. P2-02 and P2-05 drafts wait for the owner. |
 | 2026-12-22 | P2-04 | [Round 72 agent protocol 1.1](records/2026-12-22-P2-04-round72-agent-protocol-11.md) | Agents use protocol 1.1 and take relay maps (ADR-171, PG-51 closed). VM gate and overlay lab passed. |
 | 2026-12-22 | P2-04 | [Round 71 controller wiring](records/2026-12-22-P2-04-round71-controller-wiring.md) | Token issuance and the relay state feed run in the controller. The agent part is not merged (PG-51, ADR-171 proposed). |

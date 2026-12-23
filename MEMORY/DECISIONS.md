@@ -3359,3 +3359,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Off by default (fewer direct paths, most users would never turn it on). All protocols at once (several mappings in one router). Permanent mappings (they stay after the agent is gone). A new candidate class (a protocol change without a benefit for peers).
 
 **Consequences**: The WireGuard port of a node behind such a router receives packets from the internet; WireGuard and disco authentication protect it, as on a host with a public address. After a crash a mapping stays for at most 1 hour. When a router loses its mappings, the agent notices at the next renewal and uses its other paths until then.
+
+## ADR-188 — The source of an authenticated ping is an address to probe
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (all values are `initial value`) |
+| Task | P2-08 (extends ADR-175, ADR-180 and SC-P202-6) |
+| Decision maker | Product owner |
+
+**Context**: Agents probed only addresses that the controller distributed. In the port mapping lab the direct path then worked in one direction only. The first probe of the mapped node left its router before the mapping existed. The router kept that flow on its old port, the retry every 25 s kept it alive, and packets of the peer arrived with a rewritten source port. Nobody can publish such an address, so the mapped node stayed on the relay.
+
+**Decision**: When a ping of an authorized peer passes authentication, the replay check and the rate limits, its source address becomes a temporary candidate of that peer. The agent probes it under the existing limits. The path counts only after a pong to the agent's own ping, so a received ping still never confirms or changes a path. A peer has at most 2 such candidates on top of its 8 published ones. They pass the same address checks as published candidates, are never published, and are removed 75 s after the last ping unless confirmed. A new address replaces the oldest unconfirmed one and never a confirmed one. A ping from an address that is already a candidate, but not confirmed, starts its next probe at once.
+
+**Alternatives considered**: Hold back the first probes until the router has answered (delays every start and does not help with old flows or with routers that only forward inbound packets). Accept one direction over the relay (loads the relay for as long as the pair talks).
+
+**Consequences**: Someone who captures a ping and delivers it first from another address can cause a few 126-byte probes to that address, within the limit per destination. If they also forward the probes both ways, they can become the path of the pair. They then see ciphertext and can drop it, as anyone on the path can, and the existing path checks return the traffic to the relay.

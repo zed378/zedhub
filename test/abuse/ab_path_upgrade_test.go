@@ -82,6 +82,7 @@ func (d *upgradeDisco) setAlive(addr string, alive bool) {
 func (d *upgradeDisco) Confirmations() <-chan disco.PathConfirmation     { return d.confirmed }
 func (d *upgradeDisco) RequestCallMeMaybe(context.Context, string) error { return nil }
 func (d *upgradeDisco) Hints() <-chan disco.CallMeMaybeHint              { return nil }
+func (d *upgradeDisco) PingSources() <-chan disco.PingSource             { return nil }
 func (d *upgradeDisco) CancelPeer(string)                                {}
 
 type upgradeRelayClient struct {

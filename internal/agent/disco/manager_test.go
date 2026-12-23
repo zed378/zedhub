@@ -542,6 +542,16 @@ func TestDiscoManager_PingNeverUpdatesPath(t *testing.T) {
 	if len(m.Confirmations()) != 0 || m.Stats().Confirmed != 0 {
 		t.Fatal("inbound Ping confirmed a path")
 	}
+
+	// The address is only something to probe, reported once per accepted Ping.
+	if got := <-m.PingSources(); got != (PingSource{PeerNodeID: testNodeB, Remote: from}) {
+		t.Fatal("wrong source of the accepted Ping")
+	}
+	src.ch <- Packet{From: netip.MustParseAddrPort("203.0.113.9:7"), Data: wire}
+	waitForStats(t, m, func(s Stats) bool { return s.DroppedReplay == 1 }, "replayed Ping")
+	if len(m.PingSources()) != 0 {
+		t.Fatal("replayed Ping reported a source")
+	}
 }
 
 func TestDiscoManager_PongMismatchRejected(t *testing.T) {

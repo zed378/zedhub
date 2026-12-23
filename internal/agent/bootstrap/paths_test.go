@@ -34,6 +34,7 @@ type idleDisco struct{}
 
 func (idleDisco) SendPing(context.Context, string, netip.AddrPort) error { return nil }
 func (idleDisco) Confirmations() <-chan disco.PathConfirmation           { return nil }
+func (idleDisco) PingSources() <-chan disco.PingSource                   { return nil }
 func (idleDisco) RequestCallMeMaybe(context.Context, string) error       { return nil }
 func (idleDisco) Hints() <-chan disco.CallMeMaybeHint                    { return nil }
 func (idleDisco) CancelPeer(string)                                      {}

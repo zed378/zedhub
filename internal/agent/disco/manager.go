@@ -41,6 +41,8 @@ const (
 	// HintQueueSize caps buffered CallMeMaybeHint items (P2-02 section 12.5,
 	// initial value).
 	HintQueueSize = 16
+	// PingSourceQueueSize caps buffered PingSource items (ADR-188, initial value).
+	PingSourceQueueSize = 32
 	// HintCooldown is the minimum monotonic gap between accepted inbound hints
 	// per authorized peer (P2-02 section 07, initial value, SG-03).
 	HintCooldown = 5 * time.Second
@@ -134,6 +136,14 @@ type CallMeMaybeHint struct {
 	ReceivedAt   time.Time // monotonic timestamp
 }
 
+// PingSource reports where an accepted Ping came from (ADR-188). It proves
+// nothing about reachability: a captured Ping can be sent again from any
+// address, so only a Pong to our own Ping may confirm the address.
+type PingSource struct {
+	PeerNodeID string
+	Remote     netip.AddrPort
+}
+
 // Prober is consumed by P2-03 (hole punching) and P2-07 (path selection/upgrade).
 type Prober interface {
 	SendPing(ctx context.Context, peerNodeID string, dst netip.AddrPort) error
@@ -141,6 +151,7 @@ type Prober interface {
 	Confirmations() <-chan PathConfirmation
 	RequestCallMeMaybe(ctx context.Context, peerNodeID string) error
 	Hints() <-chan CallMeMaybeHint
+	PingSources() <-chan PingSource
 }
 
 // Stats holds bounded aggregate counters without keys, node IDs, or addresses (AB-21).
@@ -160,6 +171,7 @@ type Stats struct {
 	DroppedHintQ      uint64
 	DroppedHintCool   uint64
 	DroppedHintUnk    uint64
+	DroppedSourceQ    uint64
 }
 
 // Option configures a Manager.
@@ -242,6 +254,7 @@ type Manager struct {
 
 	confirmCh chan PathConfirmation // capacity ConfirmQueueSize; never closed
 	hintCh    chan CallMeMaybeHint  // capacity HintQueueSize; never closed
+	sourceCh  chan PingSource       // capacity PingSourceQueueSize; never closed
 
 	// Lock order: setPeersMu -> mu -> (replay.mu, limiter.mu, keyMaterial.mu).
 	// mu is never held during DeriveDiscoPairKeys, SendDisco, Seal, Open,
@@ -281,6 +294,7 @@ type Manager struct {
 	droppedHintQ      atomic.Uint64
 	droppedHintCool   atomic.Uint64
 	droppedHintUnk    atomic.Uint64
+	droppedSourceQ    atomic.Uint64
 }
 
 var _ Prober = (*Manager)(nil)
@@ -308,6 +322,7 @@ func New(sender Sender, source PacketSource, deriver KeyDeriver, hints HintReque
 		bootEpoch:     binary.BigEndian.Uint64(epochBytes[:]),
 		confirmCh:     make(chan PathConfirmation, ConfirmQueueSize),
 		hintCh:        make(chan CallMeMaybeHint, HintQueueSize),
+		sourceCh:      make(chan PingSource, PingSourceQueueSize),
 		byID:          make(map[string]*peerState, maxPeers),
 		byPub:         make(map[[disco.PublicKeyBytes]byte]*peerState, maxPeers),
 		pending:       make(map[disco.TransactionID]pendingProbe, MaxPendingGlobal),
@@ -351,6 +366,13 @@ func (m *Manager) Confirmations() <-chan PathConfirmation {
 // hints. The channel is never closed; readers must also select on their context.
 func (m *Manager) Hints() <-chan CallMeMaybeHint {
 	return m.hintCh
+}
+
+// PingSources returns the bounded queue (capacity 32) of the source addresses of
+// accepted Pings. The channel is never closed; readers must also select on their
+// context.
+func (m *Manager) PingSources() <-chan PingSource {
+	return m.sourceCh
 }
 
 // Stats returns a snapshot of aggregate counters with no identifiers (AB-21).
@@ -859,7 +881,13 @@ func (m *Manager) handlePing(nodeID string, discoPub [disco.PublicKeyBytes]byte,
 		return
 	}
 	m.pongsSent.Add(1)
-	// SC-P202-6: A received Ping never confirms or changes a peer path.
+	// SC-P202-6: A received Ping never confirms or changes a peer path. Its
+	// source is only an address to probe (ADR-188).
+	select {
+	case m.sourceCh <- PingSource{PeerNodeID: nodeID, Remote: from}:
+	default:
+		m.droppedSourceQ.Add(1)
+	}
 }
 
 func (m *Manager) handlePong(nodeID string, gen uint64, from netip.AddrPort, pt disco.Plaintext) {

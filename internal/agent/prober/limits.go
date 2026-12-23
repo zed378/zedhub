@@ -27,6 +27,12 @@ const (
 	// MaxCandidateStringBytes bounds candidate text length before parsing
 	// (exact existing cap, controlproto.MaxEndpointStringBytes / candidateaddr).
 	MaxCandidateStringBytes = candidateaddr.MaxStringBytes
+	// MaxLearnedPerPeer caps candidates learned from accepted Pings, on top of
+	// MaxCandidatesPerPeer (initial value, ADR-188).
+	MaxLearnedPerPeer = 2
+	// LearnedTTL removes an unconfirmed learned candidate this long after the
+	// last Ping from it (initial value, ADR-188, 3 * KeepaliveInterval).
+	LearnedTTL = 75 * time.Second
 	// MaxPeers caps tracked authorized peers (initial value, ADR-126).
 	MaxPeers = 49
 	// MaxHostAddrs caps cached local host addresses (initial value, matches
@@ -108,12 +114,14 @@ var (
 )
 
 // CandidateSource identifies whether a candidate came from the administrator's
-// endpoint field or from discovered peer candidates (ADR-169).
+// endpoint field, from discovered peer candidates (ADR-169), or from the source
+// of an accepted Ping (ADR-188).
 type CandidateSource uint8
 
 const (
 	SourceDiscovered CandidateSource = iota + 1
 	SourceAdminEndpoint
+	SourceLearned
 )
 
 func (s CandidateSource) label() string {
@@ -122,6 +130,8 @@ func (s CandidateSource) label() string {
 		return "discovered"
 	case SourceAdminEndpoint:
 		return "admin"
+	case SourceLearned:
+		return "learned"
 	default:
 		return "unknown"
 	}

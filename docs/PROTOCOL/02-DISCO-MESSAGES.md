@@ -77,6 +77,7 @@ It does not authorize packets denied by the receiving agent's filter.
 | Reflexive | STUN observation from a configured relay | Reachability evidence is not a new peer identity |
 | Relay | Controller-distributed relay map | Authenticate relay access and destination identity |
 | Port-mapped | UPnP-IGD, NAT-PMP, or PCP offered by the local router | Treat as a candidate; confirm the peer path |
+| Learned | Source address of an accepted `Ping` (ADR-188) | Same address checks; at most `2` per peer; never published; confirm the peer path |
 
 Endpoint policy must prevent reflection and scanning services.
 Associate candidates with the correct authorized peer.
@@ -89,6 +90,7 @@ Controller validation does not replace the receiving agent's checks.
 
 Reject malformed, unauthenticated, or undecryptable messages without changing paths.
 Unsolicited pongs cannot establish a path.
+A received `Ping` cannot establish a path either. Its source address is only an address to probe (ADR-188).
 A `Pong` counts only when it matches a live probe in peer, remote address, transaction ID, boot epoch and sequence. The address that it reports is an untrusted hint (ADR-175).
 Bound outstanding probes and discard expired state (`4` concurrent probes, `250 ms` to `4 s` backoff, `25 s` keepalive, `initial value`, ADR-127).
 Disco key rotation is planned for Phase 3 (ADR-173).
@@ -104,7 +106,7 @@ Changing paths never changes WireGuard's encryption boundary.
 Endpoint-dependent mapping at both ends uses relay fallback.
 There is no birthday-paradox port spraying in the baseline.
 Attempt UPnP-IGD, NAT-PMP, and PCP when offered by the local router.
-Discovery details, consent settings, mapping leases, and cleanup are PG-10.
+ADR-187 decides their order, consent, leases and cleanup.
 
 ## Roaming
 
@@ -147,6 +149,6 @@ That exit criterion is required evidence, not a claim about every real-world net
 
 ## Gap handoff
 
-PG-10 and SG-11: ADR-172 to ADR-175 and the P2-02 specification define the message schema, parser bounds and fuzz targets. The port-mapping lifecycle belongs to P2-08.
+PG-10 and SG-11: ADR-172 to ADR-175 and the P2-02 specification define the message schema, parser bounds and fuzz targets. ADR-187 and the P2-08 specification define the port-mapping lifecycle.
 SG-03 covers resource and timing budgets.
 All numeric constants above are `initial value` and require P2 lab verification and AB-06/AB-07 tests.

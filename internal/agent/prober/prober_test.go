@@ -207,6 +207,7 @@ type fakeDisco struct {
 
 	confirmCh chan disco.PathConfirmation
 	hintCh    chan disco.CallMeMaybeHint
+	sourceCh  chan disco.PingSource
 }
 
 func newFakeDisco(clk *fakeClock) *fakeDisco {
@@ -215,6 +216,7 @@ func newFakeDisco(clk *fakeClock) *fakeDisco {
 		hintCalled: make(chan string, 128),
 		confirmCh:  make(chan disco.PathConfirmation, 64),
 		hintCh:     make(chan disco.CallMeMaybeHint, 64),
+		sourceCh:   make(chan disco.PingSource, 64),
 	}
 }
 
@@ -265,6 +267,8 @@ func (f *fakeDisco) RequestCallMeMaybe(ctx context.Context, peerNodeID string) e
 }
 
 func (f *fakeDisco) Hints() <-chan disco.CallMeMaybeHint { return f.hintCh }
+
+func (f *fakeDisco) PingSources() <-chan disco.PingSource { return f.sourceCh }
 
 func (f *fakeDisco) takePings() []recordedPing {
 	f.mu.Lock()

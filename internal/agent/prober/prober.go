@@ -83,11 +83,18 @@ type rawPeerInput struct {
 	candidates    []string
 }
 
+// learnedAddr is the source of an accepted Ping (ADR-188).
+type learnedAddr struct {
+	addr   netip.AddrPort
+	seenAt time.Duration
+}
+
 type peerEntry struct {
 	nodeID      string
 	hasDiscoKey bool
 	raw         rawPeerInput
 	candidates  []*candEntry
+	learned     []learnedAddr // oldest first, at most MaxLearnedPerPeer
 	candRRIndex int
 	inFlight    int
 	bucket      tokenBucket
@@ -257,7 +264,7 @@ func (p *Prober) CheckPath(peerNodeID string, remote netip.AddrPort) {
 		return
 	}
 	p.inputMu.Lock()
-	if len(p.pendingChecks) < MaxPeers*MaxCandidatesPerPeer {
+	if len(p.pendingChecks) < MaxPeers*(MaxCandidatesPerPeer+MaxLearnedPerPeer) {
 		p.pendingChecks[pathCheck{peerNodeID, remote}] = struct{}{}
 	}
 	p.inputMu.Unlock()
@@ -363,6 +370,7 @@ func (p *Prober) Run(ctx context.Context) error {
 
 	confirmCh := p.disco.Confirmations()
 	hintCh := p.disco.Hints()
+	sourceCh := p.disco.PingSources()
 
 	for {
 		if err := runCtx.Err(); err != nil {
@@ -381,9 +389,11 @@ func (p *Prober) Run(ctx context.Context) error {
 			changed = true
 		}
 		p.drainHints(hintCh, elapsed)
+		p.drainSources(sourceCh, elapsed)
 		if p.processExpiries(elapsed) {
 			changed = true
 		}
+		p.expireLearned(elapsed)
 		if changed {
 			p.publishSnapshot()
 			p.signalChanges()
@@ -419,6 +429,8 @@ func (p *Prober) Run(ctx context.Context) error {
 			elapsed = p.monotonicElapsed()
 			p.applyHint(h, elapsed)
 			p.drainHints(hintCh, elapsed)
+		case src := <-sourceCh:
+			p.applySource(src, p.monotonicElapsed())
 		}
 	}
 }
@@ -684,6 +696,7 @@ func (p *Prober) syncPeerCandidates(ps *peerEntry, raw rawPeerInput, elapsed tim
 			p.globalInFlight -= ps.inFlight
 			ps.inFlight = 0
 			ps.candidates = nil
+			ps.learned = nil
 			ps.candRRIndex = 0
 			p.dequeueHint(ps.nodeID)
 			p.disco.CancelPeer(ps.nodeID)
@@ -695,6 +708,7 @@ func (p *Prober) syncPeerCandidates(ps *peerEntry, raw rawPeerInput, elapsed tim
 	if refused > 0 {
 		p.candidatesRefused.Add(uint64(refused))
 	}
+	validated = p.appendLearned(ps, validated)
 
 	if len(validated) == 0 {
 		hadConfirmed := ps.confirmedCount() > 0
@@ -906,6 +920,103 @@ func (p *Prober) applyHint(h disco.CallMeMaybeHint, elapsed time.Duration) {
 	}
 	p.hintsReceived.Add(1)
 	p.resetUnconfirmed(ps, elapsed)
+}
+
+func (p *Prober) drainSources(ch <-chan disco.PingSource, elapsed time.Duration) {
+	for range maxDrainPerTick {
+		select {
+		case src := <-ch:
+			p.applySource(src, elapsed)
+		default:
+			return
+		}
+	}
+}
+
+// applySource adds the source of an accepted Ping as a candidate when the peer
+// did not publish it. NATs that pick a new port per destination, or that rewrite
+// the port of an old flow, show the peer at an address that nobody can publish
+// (ADR-188).
+func (p *Prober) applySource(src disco.PingSource, elapsed time.Duration) {
+	ps, ok := p.peers[src.PeerNodeID]
+	if !ok || !ps.hasDiscoKey {
+		return
+	}
+	for i, l := range ps.learned {
+		if l.addr == src.Remote {
+			ps.learned = append(slices.Delete(ps.learned, i, i+1), learnedAddr{src.Remote, elapsed})
+			break
+		}
+	}
+	if c := ps.candidate(src.Remote); c != nil {
+		// The peer reaches us from here now, so do not wait for the next retry.
+		// One probe per Ping cannot start a loop: an answer confirms the path.
+		if c.state != candConfirmed && !c.inFlight {
+			c.nextProbeAt = min(c.nextProbeAt, elapsed)
+		}
+		return
+	}
+	if !p.usableAddr(src.Remote) {
+		p.candidatesRefused.Add(1)
+		return
+	}
+	if len(ps.learned) >= MaxLearnedPerPeer {
+		// A replayed Ping must not push out a path that answers our own Pings.
+		i := slices.IndexFunc(ps.learned, func(l learnedAddr) bool { return !ps.isConfirmed(l.addr) })
+		if i < 0 {
+			return
+		}
+		ps.learned = slices.Delete(ps.learned, i, i+1)
+	}
+	ps.learned = append(ps.learned, learnedAddr{src.Remote, elapsed})
+	p.syncPeerCandidates(ps, ps.raw, elapsed, false)
+}
+
+// expireLearned drops learned addresses that the peer stopped using. A confirmed
+// one stays until its own keepalive fails.
+func (p *Prober) expireLearned(elapsed time.Duration) {
+	for _, ps := range p.peerOrder {
+		n := len(ps.learned)
+		ps.learned = slices.DeleteFunc(ps.learned, func(l learnedAddr) bool {
+			return elapsed-l.seenAt >= LearnedTTL && !ps.isConfirmed(l.addr)
+		})
+		if len(ps.learned) != n {
+			p.syncPeerCandidates(ps, ps.raw, elapsed, false)
+		}
+	}
+}
+
+// appendLearned adds the learned addresses to the published candidates and
+// forgets those that are published now or no longer allowed.
+func (p *Prober) appendLearned(ps *peerEntry, published []validatedCandidate) []validatedCandidate {
+	out := published
+	ps.learned = slices.DeleteFunc(ps.learned, func(l learnedAddr) bool {
+		if !p.usableAddr(l.addr) || slices.ContainsFunc(published, func(c validatedCandidate) bool { return c.addr == l.addr }) {
+			return true
+		}
+		out = append(out, validatedCandidate{addr: l.addr, source: SourceLearned})
+		return false
+	})
+	return out
+}
+
+func (p *Prober) usableAddr(ap netip.AddrPort) bool {
+	_, isHost := p.hostAddrs[ap.Addr()]
+	return !isHost && candidateaddr.Check(ap, p.overlayPrefixes...) == nil
+}
+
+func (ps *peerEntry) candidate(addr netip.AddrPort) *candEntry {
+	for _, c := range ps.candidates {
+		if c.addr == addr {
+			return c
+		}
+	}
+	return nil
+}
+
+func (ps *peerEntry) isConfirmed(addr netip.AddrPort) bool {
+	c := ps.candidate(addr)
+	return c != nil && c.state == candConfirmed
 }
 
 func (p *Prober) applyRefresh(peerNodeID string, elapsed time.Duration) {

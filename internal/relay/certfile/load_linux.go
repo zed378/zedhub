@@ -24,7 +24,7 @@ func openFile(path string, role FileRole) (io.ReadCloser, error) {
 	if uid < 0 {
 		return nil, ErrInvalidCustody
 	}
-	return openFileForUID(path, role, uint32(uid))
+	return openFileForUID(path, role, uint32(uid)) // #nosec G115 -- Geteuid is not negative on Linux
 }
 
 func openFileForUID(path string, role FileRole, serviceUID uint32) (io.ReadCloser, error) {

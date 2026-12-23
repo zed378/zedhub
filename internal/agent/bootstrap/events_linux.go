@@ -146,8 +146,9 @@ func (e *EventLogger) RuntimeExit(err error) {
 // Apply reports an apply outcome without dumping a candidate or error (AB-21).
 func (e *EventLogger) Apply(err error) { e.emit("apply", err) }
 
-// Disco reports fixed categories of probes, hints and key registration (P2-02
-// section 20, AB-21). Anything outside the lists becomes "other".
+// Disco reports fixed categories of probes, hints, key registration, relays and
+// candidates (P2-02, P2-03 and P2-06 section 20, AB-09, AB-21). Anything outside
+// the lists becomes "other".
 func (e *EventLogger) Disco(event, reason string, failed bool) {
 	if e == nil {
 		return
@@ -160,6 +161,14 @@ func (e *EventLogger) Disco(event, reason string, failed bool) {
 		allowed = []string{"accepted", "cooldown", "unknown_peer"}
 	case "disco_key":
 		allowed = []string{"registered", "refused"}
+	case "home_relay":
+		allowed = []string{"selected", "changed", "lost", "refused", "published"}
+	case "relay_path":
+		allowed = []string{"up", "down"}
+	case "candidate_publish":
+		allowed = []string{"accepted", "rejected", "rate_limited", "unavailable"}
+	case "prober":
+		allowed = []string{"confirmed", "dormant", "stale_evicted", "candidate_refused", "probe_rate_limited", "hint_requested"}
 	default:
 		return
 	}

@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,9 +17,13 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type projectionBarrier struct{ applied, closed int }
+type projectionBarrier struct {
+	applied, closed int
+	view            admission.View
+}
 
-func (b *projectionBarrier) Apply(context.Context, admission.View, [32]byte) error {
+func (b *projectionBarrier) Apply(_ context.Context, v admission.View, _ [32]byte) error {
+	b.view = v
 	b.applied++
 	return nil
 }
@@ -95,6 +100,40 @@ func TestAB13_BootstrapProjectionKeepsEarlierKeyCutoff(t *testing.T) {
 	}
 	if !deadline.Equal(c.MonotonicDeadline) || !v.MonotonicDeadline.Equal(deadline) {
 		t.Fatal("projection and admission did not preserve the receipt cutoff")
+	}
+}
+
+// SC-P206-1: the peers named by the path manager, and only those, are installed
+// with a path that the agent chooses.
+func TestInstalledApplierMarksPathManagedPeers(t *testing.T) {
+	const network = "11111111-1111-4111-8111-111111111111"
+	const node = "22222222-2222-4222-8222-222222222222"
+	now := time.Now()
+	peer := func(id string, k byte) *controlv1.PeerView {
+		key := make([]byte, 32)
+		key[0] = k
+		return &controlv1.PeerView{NodeId: id, NodePublicKey: key, AllowedIps: []string{fmt.Sprintf("100.64.0.%d/32", k), fmt.Sprintf("fd00::%d/128", k)}, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE, NodeKeyExpiresUnixS: now.Add(time.Hour).Unix()}
+	}
+	const managed, other = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+	key := make([]byte, 32)
+	key[0] = 1
+	c := agentnetmap.CandidateView{HistoryEpoch: 1, Seq: 2, PolicyRevision: 3, LeaseIssuedUnixS: now.Unix(), LeaseExpiresUnixS: now.Add(time.Hour).Unix(), MonotonicDeadline: now.Add(5 * time.Minute), EffectiveView: &controlv1.NetmapSnapshot{
+		Self:  &controlv1.SelfNode{NodeId: node, NetworkId: network, NodePublicKey: key, LifecycleState: controlv1.NodeLifecycleState_NODE_LIFECYCLE_STATE_ACTIVE, Addresses: []string{"100.64.0.1/32", "fd00::1/128"}, NodeKeyExpiresUnixS: now.Add(time.Hour).Unix()},
+		Peers: []*controlv1.PeerView{peer(managed, 2), peer(other, 3)},
+	}}
+	views, _ := publishedViews(t)
+	barrier := &projectionBarrier{}
+	a := installedApplier{installer: barrier, views: views, local: admission.LocalIdentity{NetworkID: network, NodeID: node, NodePublicKey: [32]byte{1}},
+		managed: func(agentnetmap.CandidateView) map[string]bool { return map[string]bool{managed: true} }}
+	// Publishing fails, because the barrier reports no installed state.
+	_ = a.ApplyView(t.Context(), c)
+	if barrier.applied != 1 || len(barrier.view.Peers) != 2 {
+		t.Fatalf("applied %d times with %d peers", barrier.applied, len(barrier.view.Peers))
+	}
+	for _, p := range barrier.view.Peers {
+		if p.PathManaged != (p.NodeID == managed) {
+			t.Fatalf("PathManaged = %v for the wrong peer", p.PathManaged)
+		}
 	}
 }
 

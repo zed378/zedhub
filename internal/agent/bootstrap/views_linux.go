@@ -31,6 +31,9 @@ type installedApplier struct {
 	views     *adapters.Views
 	machine   [32]byte
 	local     admission.LocalIdentity
+	// managed names the peers whose path the agent chooses. It is called just
+	// before an install, so that removed peers lose their path first.
+	managed func(agentnetmap.CandidateView) map[string]bool
 }
 
 func (a installedApplier) OnIntegrityError(ctx context.Context, _ error) {
@@ -42,6 +45,12 @@ func (a installedApplier) ApplyView(ctx context.Context, c agentnetmap.Candidate
 	v, peers, deadline, err := materialize(c, a.local)
 	if err != nil {
 		return err
+	}
+	if a.managed != nil {
+		managed := a.managed(c)
+		for i := range v.Peers {
+			v.Peers[i].PathManaged = managed[v.Peers[i].NodeID]
+		}
 	}
 	if err := a.installer.Apply(ctx, v, a.machine); err != nil {
 		return err

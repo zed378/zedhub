@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"sync/atomic"
+	"time"
 
 	"github.com/zed378/zedhub/internal/agent/discovery"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
@@ -71,7 +72,7 @@ func (m *lateRelayMaps) RelayMap() *controlv1.RelayMap {
 	return m.receiver.RelayMap()
 }
 
-func newDiscovery(dataplane any, ifname string, maps discovery.RelayMapReader, overlay *overlayAddrs) *discovery.Service {
+func newDiscovery(dataplane any, ifname string, maps discovery.RelayMapReader, overlay *overlayAddrs, onRound func(map[netip.AddrPort]time.Duration)) *discovery.Service {
 	source, _ := dataplane.(muxBindSource)
 	return discovery.New(discovery.Config{
 		Bind: func() discovery.STUNBind {
@@ -83,6 +84,7 @@ func newDiscovery(dataplane any, ifname string, maps discovery.RelayMapReader, o
 		RelayMaps:        maps,
 		OverlayInterface: ifname,
 		OverlayAddrs:     overlay.get,
+		OnRound:          onRound,
 	})
 }
 

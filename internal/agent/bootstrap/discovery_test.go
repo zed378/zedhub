@@ -73,7 +73,7 @@ func TestDiscoveryApplierReportsOnlyInstalledViews(t *testing.T) {
 }
 
 func TestDiscoveryWithoutDeviceOrReceiverIsIdle(t *testing.T) {
-	s := newDiscovery(struct{}{}, "zhlab-wg", &lateRelayMaps{}, &overlayAddrs{})
+	s := newDiscovery(struct{}{}, "zhlab-wg", &lateRelayMaps{}, &overlayAddrs{}, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	err := runWithDiscovery(ctx, s.Run, func(context.Context) error { cancel(); return nil })
 	if err != nil || len(s.Snapshot().Candidates) != 0 {

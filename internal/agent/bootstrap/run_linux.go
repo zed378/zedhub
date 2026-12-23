@@ -4,6 +4,7 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"os"
 	"path/filepath"
@@ -146,6 +147,10 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
+	relayRoots, err := cfg.RelayRootCAs()
+	if err != nil {
+		return p, ErrStartup
+	}
 	proxy, err := cfg.LoadProxy()
 	if err != nil {
 		return p, ErrStartup
@@ -190,7 +195,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		boundConfig.ControllerURL = origin
 		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events),
 			// Nodes enrolled before P2-02 register their disco key here (ADR-173).
-			Disco: &control.DiscoConfig{PublicKey: keyIdentity.PublicKeys().Disco}}, events)
+			Disco: &control.DiscoConfig{PublicKey: keyIdentity.PublicKeys().Disco}}, relayRoots, events)
 		if err != nil {
 			return err
 		}
@@ -315,6 +320,7 @@ type session struct {
 	views     *adapters.Views
 	discovery *discovery.Service
 	disco     *discoService
+	paths     *pathService
 	recovered bool
 	tornDown  bool
 }
@@ -332,7 +338,7 @@ func (s *sessionSlot) cancelProbes() {
 	}
 }
 
-func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, transport control.ClientConfig, events *EventLogger) (*session, error) {
+func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, transport control.ClientConfig, relayRoots *x509.CertPool, events *EventLogger) (*session, error) {
 	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node}
 	private, err := key.WireGuardPrivateKey()
 	if err != nil {
@@ -347,15 +353,21 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 		return nil, ErrStartup
 	}
 	overlay, maps := &overlayAddrs{}, &lateRelayMaps{}
-	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay)
 	hints := &lateHints{}
 	prober, err := newDisco(rec.NetworkID, rec.NodeID, dp, key, hints, events)
 	if err != nil {
 		return nil, ErrStartup
 	}
-	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, overlay: overlay, notifier: finder}, OnLeaseExpired: func() {
+	paths, err := newPaths(pathDeps{networkID: rec.NetworkID, nodeID: rec.NodeID, dataplane: dp, relayMaps: maps, relayRoots: relayRoots, proxy: transport.Proxy, signer: key, disco: prober.manager, events: events})
+	if err != nil {
+		return nil, ErrStartup
+	}
+	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay, paths.selector.NotifySTUNRound)
+	paths.discovery = finder
+	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local, managed: paths.prepare}, status: installer.Status, events: events}
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: finder}, OnLeaseExpired: func() {
 		views.Detach()
+		paths.clear()
 		prober.clearPeers()
 	}})
 	if err != nil {
@@ -373,12 +385,14 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 		bound.OnHint, bound.OnKeyAnswer = prober.hint, prober.keyAnswer
 		transport.Disco = &bound
 	}
+	transport.Paths = &control.PathsConfig{OnStream: paths.onStream}
 	client, err := control.NewClient(transport)
 	if err != nil {
 		return nil, ErrStartup
 	}
 	hints.client.Store(client)
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, disco: prober, tornDown: true}, nil
+	paths.client.Store(client)
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, disco: prober, paths: paths, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -469,7 +483,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 		return ErrStartup
 	}
 	return runWithDiscovery(ctx, v.discovery.Run, func(ctx context.Context) error {
-		return runWithDiscovery(ctx, v.disco.Run, v.control.Run)
+		return runWithDiscovery(ctx, v.disco.Run, func(ctx context.Context) error {
+			return runWithDiscovery(ctx, v.paths.Run, v.control.Run)
+		})
 	})
 }
 func (s controlSlot) Status() control.ClientStatus {

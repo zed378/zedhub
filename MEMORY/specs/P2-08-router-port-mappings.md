@@ -1,6 +1,6 @@
 # P2-08 — Router Port Mappings
 
-**Status:** Specified, ready for implementation (ADR-187). Nothing in this specification is implemented yet.
+**Status:** Implemented and verified in the NAT lab ([round 78 record](../records/2026-12-23-P2-08-round78-router-port-mappings.md)). Not tested with a real router.
 
 This specification defines the target contract for Phase 2 card [`P2-08`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-08--router-assisted-port-mappings): an agent asks its own router to forward one UDP port to its WireGuard socket, with PCP, NAT-PMP or UPnP-IGD. The mapped address becomes one more candidate for the authenticated probing of P2-03.
 

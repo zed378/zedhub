@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-23: Round 78, router port mappings
+
+- Agents ask the router to forward their WireGuard port with PCP, NAT-PMP or UPnP-IGD (ADR-187). `"portMapping": false` turns it off. Verified against a lab router only.
+- Agents probe the address from which an authenticated ping arrived, so a direct path works in both directions behind routers that rewrite ports (ADR-188).
+
+Evidence: [round 78 record](records/2026-12-23-P2-08-round78-router-port-mappings.md).
+
 ## 2026-12-23: Round 77, direct paths
 
 - Traffic between two agents moves from the relay to a confirmed direct path, and back to the relay when that path fails (ADR-185). Verified in the NAT lab only.

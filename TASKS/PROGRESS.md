@@ -32,6 +32,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-23 after round 74: The agent answers authenticated disco probes, and the relay can forward packets for authenticated nodes. The agent starts no relay client, publishes no candidates and never switches a path, so no Phase 2 capability exists yet. The [P2-03](../MEMORY/specs/P2-03-candidate-exchange-and-hole-punching.md) and [P2-06](../MEMORY/specs/P2-06-home-relay-and-relay-first.md) specifications are ready for implementation (ADR-180 to ADR-183), and their wire contract is merged ([round 74 record](../MEMORY/records/2026-12-23-P2-02-P2-05-round74-disco-and-relay.md)).
 
+> State on 2026-12-23 after round 75: The controller shares published home relays and candidates with authorized peers. No agent publishes them yet, and the relay choice, the token batches and the prober are not connected to the daemon, so no Phase 2 capability exists yet ([round 75 record](../MEMORY/records/2026-12-23-P2-03-P2-06-round75-path-building-blocks.md)).
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |

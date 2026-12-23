@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-23: Round 75, building blocks for direct paths and the home relay
+
+- The controller accepts a node's home relay and candidate addresses and shares them with authorized peers. No agent sends them yet.
+- Added the home relay choice, batched relay token requests and the candidate prober. The agent does not run them yet.
+
+Evidence: [round 75 record](records/2026-12-23-P2-03-P2-06-round75-path-building-blocks.md).
+
 ## 2026-12-23: Round 74, disco probes and relay forwarding
 
 - The agent answers encrypted disco probes of authorized peers. It does not search for paths yet.

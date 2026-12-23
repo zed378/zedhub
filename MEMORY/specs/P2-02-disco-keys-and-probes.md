@@ -1,12 +1,12 @@
 # P2-02 — Disco Keys and Authenticated Probe Messages
 
-**Status:** Specified — needs owner decision (draft waiting for the product owner). Nothing in this specification is implemented yet.
+**Status:** Ready for implementation. The product owner accepted the recommended option of every decision below on 2026-12-23 (ADR-172 to ADR-175). Nothing in this specification is implemented yet.
 
 This specification defines the target contract for Phase 2 card [`P2-02`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-02--disco-keys-and-authenticated-probe-messages): local Curve25519 disco-key custody and distribution to authorized peers, encrypted and authenticated discovery `ping` and `pong` probes, bounded `call-me-maybe` coordination hints, replay and rate-limit rules, wire demultiplexing beside WireGuard and STUN on `MuxBind`, and the interfaces consumed by `P2-03` and `P2-07`. It connects the card to [disco messages](../../docs/PROTOCOL/02-DISCO-MESSAGES.md), [control protocol](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [netmap](../../docs/PROTOCOL/01-NETMAP.md), [NAT traversal](../../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [WireGuard data plane](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [enrollment and node lifecycle](../../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [key management](../../docs/SECURITY/03-KEY-MANAGEMENT.md), [attack surface](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [data model](../../docs/DATABASE/00-DATA-MODEL.md), and accepted decisions `ADR-006`, `ADR-007`, `ADR-041`, `ADR-088`, `ADR-105`, `ADR-127`, `ADR-128`, `ADR-135`, and `ADR-164` to `ADR-171`. Nothing in this document describes working capability (Hard rule 19).
 
-## Owner decisions needed
+## Owner decisions (accepted 2026-12-23)
 
-These choices change behavior, security, schema, dependencies, or operations. Work on the affected unit waits for the product owner's decision.
+The product owner chose the recommended option for each row: ADR-172 (`OD-P202-1`), ADR-173 (`OD-P202-2`, `-6`, `-7`), ADR-174 (`OD-P202-4`) and ADR-175 (`OD-P202-3`, `-5`).
 
 | ID | Question | Options | Recommendation and reason | Cost to change later |
 |---|---|---|---|---|
@@ -584,8 +584,8 @@ Run in isolated `zhlab-` namespaces (never touching root host networking):
 | `docs/PROTOCOL/00-CONTROL-PROTOCOL.md:69`: `"`disco_public_key` is the optional 32-byte P2 slot"` and `internal/agent/control/auth.go:129` (`IncludeDiscoKey bool`) | `internal/agent/control/enroll.go:69-73` (omits `IncludeDiscoKey`) | Field exists in proto, validator, challenge handler, and DB, but real enrollments never send it. |
 | `MEMORY/specs/P2-01-stun-candidates.md` §10 (`conn.NewDefaultBind()` on `device_linux.go:292`) | `internal/agent/wg/device_linux.go:296-297` | Round 70 already wrapped `conn.NewDefaultBind()` in `NewMuxBind(...)`. |
 
-### 22.3 Open decisions and pre-readiness check
+### 22.3 Decisions and pre-readiness check
 
-- **Open owner decisions:** `OD-P202-1` through `OD-P202-7` (top of document). Card `P2-02` cannot move to implementation until they are recorded in `MEMORY/DECISIONS.md` and `PG-10` / `SG-11` are updated.
+- **Owner decisions:** none open. `OD-P202-1` to `OD-P202-7` are recorded in ADR-172 to ADR-175.
 - **Template check:** All 22 sections are filled; inapplicable sections (`13`, `17`, `18`) state why in one sentence.
 - **Safety check:** All unmeasured numbers labelled `initial value`, `target`, or `estimate`; no private keys, real tokens, or fabricated AEAD tags; `ADR-019` remains Proposed; no files other than this specification were modified.

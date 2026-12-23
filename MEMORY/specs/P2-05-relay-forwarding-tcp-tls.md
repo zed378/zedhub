@@ -1,12 +1,14 @@
 # P2-05 — Relay Forwarding over TCP/TLS
 
-**Status:** Draft — waiting for product owner decisions (`Specified — needs owner decision`). Nothing in this specification is implemented.
+**Status:** Ready for implementation. The product owner accepted the recommended option of every decision below on 2026-12-23 (ADR-176 to ADR-179). Nothing in this specification is implemented yet.
 
 This draft defines the target contract for Phase 2 card [`P2-05`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-05--relay-forwarding-over-tcptls): TCP/TLS 1.3 ciphertext forwarding in `zedhub-relay`, TLS-session-bound node authentication, per-pair admission inside one connection per relay, bounded fair queues, resource limits, HTTP `CONNECT` proxy reuse, shared WireGuard bind integration (`MuxBind`), sanitized observability, fuzz targets, and a lab scenario. It builds directly on [`P2-04`](P2-04-relay-tokens-and-map.md), [`docs/PROTOCOL/03-RELAY-PROTOCOL.md`](../../docs/PROTOCOL/03-RELAY-PROTOCOL.md), [`docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md`](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [`docs/ARCHITECTURE/05-NAT-TRAVERSAL.md`](../../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [`docs/ARCHITECTURE/06-RELAY.md`](../../docs/ARCHITECTURE/06-RELAY.md), [`docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md`](../../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), and [`docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md`](../../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md).
 
 Current repository evidence: `zedhub-relay` (`cmd/zedhub-relay/main.go`) serves STUN (`internal/relay/stunserver`) and runs the relay state feed client (`internal/relay/feed`), with no TCP/TLS forwarding listener (`usage` line in `cmd/zedhub-relay/main.go:154` states: `"STUN is served when --config is given; relay forwarding is not implemented."`). `internal/relaytoken` implements token v1 encoding, parsing, Ed25519 verification, replay cache, and revocation checking; `internal/relayproto` implements the `FetchState` feed only. No UDP 3479 relay listener exists or is planned in Phase 2 (ADR-168, `PG-50`). No new Go module dependency is required by this draft.
 
-## Owner decisions needed
+## Owner decisions (accepted 2026-12-23)
+
+The product owner chose the recommended option, (a), for each row: ADR-176 (`OD-P205-02`), ADR-177 (`-01`, `-06`, `-07`), ADR-178 (`-03`, `-04`, `-05`, `-09` to `-12`) and ADR-179 (`-08`).
 
 | ID | Question | Options | Recommendation and reason | Cost to change later |
 |---|---|---|---|---|
@@ -57,7 +59,7 @@ Current repository evidence: `zedhub-relay` (`cmd/zedhub-relay/main.go`) serves 
 |---|---|
 | Task and phase | `P2-05`, Phase 2 (NAT Traversal and Relay). Surfaces: `relay`, `agent`, `protocol`. Prerequisite: `P2-04` (specification accepted via ADR-164 to ADR-168, ADR-171). |
 | Baseline and authoring date | Zedhub baseline 2026-12-02; authored 2026-12-22. |
-| Decision status | Accepted inputs: ADR-002, ADR-006, ADR-008, ADR-020, ADR-021, ADR-025, ADR-029, ADR-039, ADR-045, ADR-046, ADR-050, ADR-054, ADR-055, ADR-060, ADR-062, ADR-081, ADR-082, ADR-091, ADR-092, ADR-093, ADR-094, ADR-097, ADR-102, ADR-104, ADR-118, ADR-121, ADR-124, ADR-125, ADR-126, ADR-127, ADR-136, ADR-141, ADR-164, ADR-165, ADR-166, ADR-167, ADR-168, ADR-169, ADR-170, ADR-171. Proposed (unresolved): ADR-019 (network lock, P5). Owner decisions required: `OD-P205-01`..`OD-P205-12` (top table). |
+| Decision status | Accepted inputs: ADR-002, ADR-006, ADR-008, ADR-020, ADR-021, ADR-025, ADR-029, ADR-039, ADR-045, ADR-046, ADR-050, ADR-054, ADR-055, ADR-060, ADR-062, ADR-081, ADR-082, ADR-091, ADR-092, ADR-093, ADR-094, ADR-097, ADR-102, ADR-104, ADR-118, ADR-121, ADR-124, ADR-125, ADR-126, ADR-127, ADR-136, ADR-141, ADR-164, ADR-165, ADR-166, ADR-167, ADR-168, ADR-169, ADR-170, ADR-171. Proposed (unresolved): ADR-019 (network lock, P5). Owner decisions `OD-P205-01` to `OD-P205-12` are recorded in ADR-176 to ADR-179. |
 | Traceability | Functional: `FR-19`, `FR-22`, `FR-23` (TCP/TLS only per ADR-168), `FR-24`, `FR-26`. Acceptance: `AC-10`, `AC-12`. Abuse cases: `AB-08` (primary), `AB-09` (primary), `AB-10` (primary), `AB-03` (regression), `AB-04` (regression), `AB-05` (regression), `AB-21` (regression). Open gaps: `PG-07`, `PG-11`, `PG-14`, `PG-50` (deferred UDP), `SG-03`, `SG-04`, `Q-02`, `Q-03`. |
 | Review roles | Relay/network reviewer, crypto/protocol reviewer, agent/WireGuard reviewer, security reviewer, operator reviewer. No named assignees. |
 
@@ -480,7 +482,7 @@ Each unit owns disjoint files and communicates only through the interfaces named
 
 ### 22.3 Open decisions summary
 
-All open product-owner choices are in **Owner decisions needed** (`OD-P205-01`..`OD-P205-12`) at the top of this draft. External backlog gaps still open outside `P2-05`: `Q-02`/`Q-03` (measurement scale & production relay hosts), `PG-07` (firewall/cert deployment tables), `PG-11` (remaining cross-relay/proxy ratification), `PG-14` (relay MTU/queue lab evidence), `PG-50` (deferred UDP `3479`), `SG-03` (measured relay budgets), `SG-04` (`AB-08` tests). Proposed `ADR-019` (network lock) stays Proposed.
+No product-owner choice is open: `OD-P205-01` to `OD-P205-12` are recorded in ADR-176 to ADR-179. External backlog gaps still open outside `P2-05`: `Q-02`/`Q-03` (measurement scale & production relay hosts), `PG-07` (firewall/cert deployment tables), `PG-11` (remaining cross-relay/proxy ratification), `PG-14` (relay MTU/queue lab evidence), `PG-50` (deferred UDP `3479`), `SG-03` (measured relay budgets), `SG-04` (`AB-08` tests). Proposed `ADR-019` (network lock) stays Proposed.
 
 ### 22.4 Pre-readiness checklist
 

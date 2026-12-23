@@ -3087,3 +3087,139 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Storing the protocol version in the protected record and skipping the comparison after a version change (a new record format, and no conflict check exactly at the change). Raising the policy revision by hand after each upgrade (every upgraded node loses its tunnel until then).
 
 **Consequences**: The protected record and the Phase 1 golden vectors do not change. The authorization digest vector with a relay map is removed. After an agent restart, the agent accepts whatever relay map its authenticated controller sends first. A relay map grants no access between nodes, and a relay sees ciphertext only.
+
+## ADR-172 — Disco probes use directional XChaCha20-Poly1305 keys
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; refines ADR-135 |
+| Task | P2-02 (PG-10, SG-11; OD-P202-1) |
+| Decision maker | Product owner |
+
+**Context**: ADR-135 seals disco messages with Curve25519 boxes and a random nonce. The NaCl box has no associated data and uses one key for both directions, so a message can be reflected to its sender unless the plaintext prevents it.
+
+**Decision**: X25519 between the two disco keys feeds HKDF-SHA256, which derives one key per direction. Messages are sealed with XChaCha20-Poly1305 and a random 24-byte nonce; the header and the network and node context are bound as the P2-02 specification defines. `golang.org/x/crypto` becomes a direct dependency.
+
+**Alternatives considered**: NaCl box (closest to the text of ADR-135, no associated data, one key for both directions). AES-GCM from the standard library (no XChaCha20, but its short nonce needs stricter handling).
+
+**Consequences**: `golang.org/x/crypto` was already an indirect dependency, so no new module enters the build. The other rules of ADR-135 stay.
+
+## ADR-173 — Existing nodes register a disco key once; unusable keys are refused
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted |
+| Task | P2-02 (PG-10, SG-10; OD-P202-2, OD-P202-6, OD-P202-7) |
+| Decision maker | Product owner |
+
+**Context**: Agents create a disco key but never sent it at enrollment, so every enrolled node has none stored in the controller. No RPC rotates node keys yet (PG-18).
+
+**Decision**: New enrollments send the disco public key. A node without a stored key registers it once with an authenticated `SetDiscoKeyRequest` on a protocol 1.1 stream. The same key again changes nothing; a different key is refused. The change, its audit event and the policy revision are written in one transaction. All-zero and low-order keys are refused wherever a key is received. Online rotation waits for Phase 3 and then happens together with the node key.
+
+**Alternatives considered**: Enrolling every existing node again. A separate disco-key rotation RPC in Phase 2. Checking only the key length and failing later at key agreement.
+
+**Consequences**: No database migration is needed. Until Phase 3, a node changes its disco key only with `zedhubd --reset-identity` (ADR-162) and a new enrollment.
+
+## ADR-174 — The authorization digest leaves out disco keys
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; follows ADR-171 |
+| Task | P2-02 (OD-P202-4) |
+| Decision maker | Product owner |
+
+**Context**: A disco key in the authorization digest would give one policy different digests on 1.0 and 1.1 streams. That is the failure of PG-51. A disco key still identifies a peer, so an unexplained change must not pass unnoticed.
+
+**Decision**: The authorization digest does not cover disco keys. The envelope digest does. The agent keeps the disco key of each peer in memory with the history epoch and policy revision, and refuses a netmap that changes a key without a higher policy revision.
+
+**Alternatives considered**: Including disco keys in the digest on 1.1 only, with a new digest domain and a new protected record.
+
+**Consequences**: The protected record and the Phase 1 golden vectors do not change. After a restart the agent accepts the keys its authenticated controller sends first. A disco key grants no access; WireGuard keys and the packet filter still decide.
+
+## ADR-175 — Disco hints travel on the 1.1 stream and probes have one size
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; refines ADR-135 |
+| Task | P2-02 (PG-10; OD-P202-3, OD-P202-5) |
+| Decision maker | Product owner |
+
+**Context**: ADR-135 sends hints through the controller but left the message open. A reply that is larger than its request could be used for amplification.
+
+**Decision**: `call-me-maybe` is a rate-limited message on the existing protocol 1.1 stream, forwarded only between active peers that may see each other. It carries no addresses from third parties. `Ping` and `Pong` are both exactly 126 bytes, and `Pong` returns the source address it saw. That address is an untrusted hint and never confirms a path.
+
+**Alternatives considered**: Hints over UDP to known candidates (cannot wake a peer behind NAT). A `Pong` without the observed address, 107 bytes.
+
+**Consequences**: Hints need a reachable controller; probes between peers that already know each other do not.
+
+## ADR-176 — Relay tokens carry the machine key, and the node proves it in the TLS session
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; amends the token contract of ADR-164 |
+| Task | P2-04, P2-05 (SG-04; OD-P205-02) |
+| Decision maker | Product owner |
+
+**Context**: The P2-04 token names the WireGuard key of the source node only and defines no proof of possession. A stolen unused token would be enough to open a relay connection. No relay accepts tokens yet, so the format can still change at low cost.
+
+**Decision**: The token payload adds the Ed25519 machine public key of the source node. To open a relay connection, the node signs a transcript that includes the TLS 1.3 exporter value, a relay nonce and the token hash. The relay checks the signature before it marks the token as used.
+
+**Alternatives considered**: Proof with the WireGuard key and an unchanged token (uses the data key for authentication, against the key separation of ADR-006). A temporary proof key inside each token request.
+
+**Consequences**: Tokens grow by 32 bytes. Development builds before this change issue tokens that the relay refuses, so controller, relay and agents are updated together. The relay learns the machine public key of connected nodes and neither stores nor logs it.
+
+## ADR-177 — Relay TLS uses operator files, and agents can set a relay CA
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; narrows ADR-017 for the relay |
+| Task | P2-05 (PG-11; OD-P205-01, OD-P205-06, OD-P205-07) |
+| Decision maker | Product owner |
+
+**Context**: The relay runs on its own VPS (ADR-021) and needs a certificate. The agent's `caFile` belongs to the controller, which may use a different CA.
+
+**Decision**: The operator supplies PEM certificate and key files, and `SIGHUP` reloads them. The agent gets an optional `relayCAFile` with the file rules of ADR-102; without it, the system CA roots are used. Relay connections use the existing `proxyFile`, with no fallback to a direct connection.
+
+**Alternatives considered**: A built-in ACME client (needs port 80 or DNS credentials on the relay). Reusing the controller `caFile`. A separate relay proxy file.
+
+**Consequences**: Certificate renewal stays with the operator's own tools. ACME and a separate relay proxy can be added later without a change of protocol.
+
+## ADR-178 — Relay connection, pair and drop rules
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; extends ADR-164 |
+| Task | P2-05 (PG-11; OD-P205-03, -04, -05, -09, -10, -11, -12) |
+| Decision maker | Product owner |
+
+**Context**: ADR-164 gives a node one connection per relay. The relay still needs rules for duplicate connections, peers on other relays, full queues and absent peers.
+
+**Decision**: A new connection replaces the old one of the same node only after token and proof are valid. Relays do not talk to each other: an agent connects to the relay of its peer. Queues are bounded, drop the newest packet and are served round-robin between pairs. Before authentication only the handshake frames are accepted. A packet is forwarded when the sender's pair is admitted and the receiver is connected. Packets for an absent peer are dropped and counted, without a reply. Inside WireGuard a relayed peer has a synthetic numeric endpoint that is never shown as its address.
+
+**Alternatives considered**: A relay-to-relay mesh. Refusing the new connection until the old one times out. Dropping the oldest packet. Admission from both sides. An offline notice to the sender (would reveal who is online).
+
+**Consequences**: An agent can hold connections to several relays. The receiving agent's WireGuard and packet filter still check every packet.
+
+## ADR-179 — Initial relay limits
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (all values are `initial value`) |
+| Task | P2-05, P2-11 (SG-03; OD-P205-08) |
+| Decision maker | Product owner |
+
+**Context**: The relay needs limits for connections, pairs, queues, rates and timers before it accepts traffic. Nothing has been measured yet.
+
+**Decision**: The table in section 13.7 of the [P2-05 specification](specs/P2-05-relay-forwarding-tcp-tls.md) applies. Among others: 512 connections, 49 pairs per connection, 4096 pairs in total, 10 MiB/s per node, 50 MiB/s in total and 64 MiB for all queues.
+
+**Alternatives considered**: No bandwidth limit in Phase 2 (one node could use the whole relay).
+
+**Consequences**: P2-11 measures the values, and they change with that evidence. They are not capacity claims.

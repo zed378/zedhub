@@ -166,6 +166,8 @@ type PathSource interface {
 	AllConfirmedPaths() []ConfirmedPath               // sorted by RTT, then PeerNodeID, then Remote
 	Changes() <-chan struct{}                         // capacity-1 coalesced notification
 	RefreshPeer(peerNodeID string)
+	// CheckPath probes one confirmed path now. No answer removes it.
+	CheckPath(peerNodeID string, remote netip.AddrPort)
 }
 
 // PeerInput supplies one authorized peer's probe inputs from the netmap.

@@ -1295,3 +1295,112 @@ func FuzzSetPeerCandidates(f *testing.F) {
 		}
 	})
 }
+
+func confirmOnePath(t *testing.T, p *Prober, clk *fakeClock, fd *fakeDisco) (disco.PathConfirmation, func()) {
+	t.Helper()
+	remote := netip.MustParseAddrPort("198.18.4.1:51820")
+	prev := clk.resetCount()
+	p.SetPeers([]PeerInput{{NodeID: testPeerA, HasDiscoKey: true, Candidates: []string{remote.String()}}}, nil)
+	clk.waitResetAfter(t, prev)
+	fd.waitHint(t, testPeerA)
+	conf := disco.PathConfirmation{PeerNodeID: testPeerA, Remote: remote, LocalPort: 40010, RTT: 10 * time.Millisecond}
+	confirm := func() {
+		t.Helper()
+		conf.ConfirmedAt = clk.Now()
+		prev := clk.resetCount()
+		fd.confirmCh <- conf
+		clk.waitResetAfter(t, prev)
+	}
+	confirm()
+	<-p.Changes()
+	_ = fd.takePings()
+	return conf, confirm
+}
+
+func checkPath(t *testing.T, p *Prober, clk *fakeClock, remote netip.AddrPort) {
+	t.Helper()
+	prev := clk.resetCount()
+	p.CheckPath(testPeerA, remote)
+	clk.waitResetAfter(t, prev)
+}
+
+func TestProber_TrialReprobe(t *testing.T) {
+	p, clk, fd, stop := startProber(t)
+	defer stop()
+	conf, confirm := confirmOnePath(t, p, clk, fd)
+
+	advanceAndSettle(t, clk, 3*time.Second)
+	if n := len(fd.takePings()); n != 0 {
+		t.Fatalf("pings before the check = %d, want 0", n)
+	}
+	checkPath(t, p, clk, conf.Remote)
+	if pings := fd.takePings(); len(pings) != 1 || pings[0].dst != conf.Remote {
+		t.Fatalf("pings after the check = %d, want one to the checked path", len(pings))
+	}
+	// The same RTT and port must still announce the new confirmation time.
+	confirm()
+	select {
+	case <-p.Changes():
+	default:
+		t.Fatal("answered check was not announced")
+	}
+	paths := p.ConfirmedPaths(testPeerA)
+	if len(paths) != 1 || !paths[0].ConfirmedAt.Equal(clk.Now()) {
+		t.Fatal("answered check did not renew the confirmation time")
+	}
+}
+
+func TestProber_ActivePathLossDetection(t *testing.T) {
+	for name, sendErr := range map[string]error{"no answer": nil, "cannot send": errors.New("no route")} {
+		t.Run(name, func(t *testing.T) {
+			p, clk, fd, stop := startProber(t)
+			defer stop()
+			conf, _ := confirmOnePath(t, p, clk, fd)
+			advanceAndSettle(t, clk, 3*time.Second)
+			fd.mu.Lock()
+			fd.pingErr = func(string, netip.AddrPort) error { return sendErr }
+			fd.mu.Unlock()
+			checkPath(t, p, clk, conf.Remote)
+			advanceAndSettle(t, clk, ProbeTimeout)
+			waitFor(t, "removal of the unanswered path", func() bool { return len(p.ConfirmedPaths(testPeerA)) == 0 })
+			fd.waitHint(t, testPeerA)
+		})
+	}
+}
+
+// A missed keepalive alone must not remove a path; only a requested check does.
+func TestProber_CheckDuringKeepalive(t *testing.T) {
+	p, clk, fd, stop := startProber(t)
+	defer stop()
+	conf, _ := confirmOnePath(t, p, clk, fd)
+	advanceAndSettle(t, clk, KeepaliveInterval)
+	waitFor(t, "keepalive", func() bool { return fd.pingCount() == 1 })
+	checkPath(t, p, clk, conf.Remote)
+	if fd.pingCount() != 1 {
+		t.Fatal("check sent a second probe while one was open")
+	}
+	advanceAndSettle(t, clk, ProbeTimeout)
+	waitFor(t, "removal", func() bool { return len(p.ConfirmedPaths(testPeerA)) == 0 })
+}
+
+func TestAB07_Prober_CheckPathStaysWithinConfirmedPathsAndLimits(t *testing.T) {
+	p, clk, fd, stop := startProber(t)
+	defer stop()
+	conf, confirm := confirmOnePath(t, p, clk, fd)
+	advanceAndSettle(t, clk, 3*time.Second)
+
+	checkPath(t, p, clk, netip.MustParseAddrPort("198.18.9.9:51820"))
+	p.CheckPath("unknown", conf.Remote)
+	p.CheckPath("", conf.Remote)
+	p.CheckPath(testPeerA, netip.AddrPort{})
+	if n := len(fd.takePings()); n != 0 {
+		t.Fatalf("pings to unconfirmed paths = %d, want 0", n)
+	}
+	for range 10 {
+		checkPath(t, p, clk, conf.Remote)
+		if n := fd.pingCount(); n > DestProbeBurst {
+			t.Fatalf("pings without time passing = %d, limit is %d", n, DestProbeBurst)
+		}
+		confirm()
+	}
+}

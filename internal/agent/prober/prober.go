@@ -73,6 +73,8 @@ type candEntry struct {
 	rtt              time.Duration
 	confirmedAt      time.Time
 	confirmedElapsed time.Duration
+	// checking is set while a requested check of a confirmed path is open.
+	checking bool
 }
 
 type rawPeerInput struct {
@@ -106,6 +108,11 @@ type peerUpdate struct {
 	overlayPrefixes []netip.Prefix
 }
 
+type pathCheck struct {
+	peerNodeID string
+	remote     netip.AddrPort
+}
+
 type pathSnapshot struct {
 	byPeer map[string][]ConfirmedPath
 	all    []ConfirmedPath
@@ -126,6 +133,7 @@ type Prober struct {
 	hasPendingUpdate bool
 	pendingUpdate    peerUpdate
 	pendingRefreshes map[string]struct{}
+	pendingChecks    map[pathCheck]struct{}
 
 	runMu   sync.Mutex
 	running bool
@@ -177,6 +185,7 @@ func New(d disco.Prober, opts ...Option) (*Prober, error) {
 		changesCh:        make(chan struct{}, 1),
 		wakeCh:           make(chan struct{}, 1),
 		pendingRefreshes: make(map[string]struct{}, MaxPeers),
+		pendingChecks:    make(map[pathCheck]struct{}),
 		peers:            make(map[string]*peerEntry, MaxPeers),
 		peerOrder:        make([]*peerEntry, 0, MaxPeers),
 		destLimiter:      newDestRateLimiter(MaxDestRateEntries),
@@ -235,6 +244,21 @@ func (p *Prober) RefreshPeer(peerNodeID string) {
 	p.inputMu.Lock()
 	if len(p.pendingRefreshes) < MaxPeers {
 		p.pendingRefreshes[peerNodeID] = struct{}{}
+	}
+	p.inputMu.Unlock()
+	p.signalWake()
+}
+
+// CheckPath probes one confirmed path now instead of at its next keepalive,
+// within the usual rate limits. A probe without an answer removes the
+// confirmation. Paths that are not confirmed are left to the scheduler.
+func (p *Prober) CheckPath(peerNodeID string, remote netip.AddrPort) {
+	if peerNodeID == "" || !remote.IsValid() {
+		return
+	}
+	p.inputMu.Lock()
+	if len(p.pendingChecks) < MaxPeers*MaxCandidatesPerPeer {
+		p.pendingChecks[pathCheck{peerNodeID, remote}] = struct{}{}
 	}
 	p.inputMu.Unlock()
 	p.signalWake()
@@ -482,6 +506,8 @@ func (p *Prober) drainInputs(elapsed time.Duration) bool {
 		}
 		clear(p.pendingRefreshes)
 	}
+	checks := slices.Collect(maps.Keys(p.pendingChecks))
+	clear(p.pendingChecks)
 	p.inputMu.Unlock()
 
 	changed := false
@@ -493,7 +519,26 @@ func (p *Prober) drainInputs(elapsed time.Duration) bool {
 	for _, id := range refreshes {
 		p.applyRefresh(id, elapsed)
 	}
+	for _, check := range checks {
+		p.applyCheck(check, elapsed)
+	}
 	return changed
+}
+
+func (p *Prober) applyCheck(check pathCheck, elapsed time.Duration) {
+	ps, ok := p.peers[check.peerNodeID]
+	if !ok {
+		return
+	}
+	for _, c := range ps.candidates {
+		if c.addr != check.remote || c.state != candConfirmed {
+			continue
+		}
+		c.checking = true
+		if !c.inFlight {
+			c.nextProbeAt = min(c.nextProbeAt, elapsed)
+		}
+	}
 }
 
 func (p *Prober) maybeRefreshHostAddrs(elapsed time.Duration) bool {
@@ -812,6 +857,8 @@ func (p *Prober) applyConfirmation(conf disco.PathConfirmation, elapsed time.Dur
 	wasConfirmed := target.state == candConfirmed
 	prevRTT := target.rtt
 	prevPort := target.localPort
+	wasChecking := target.checking
+	target.checking = false
 
 	if target.inFlight {
 		target.inFlight = false
@@ -832,7 +879,8 @@ func (p *Prober) applyConfirmation(conf disco.PathConfirmation, elapsed time.Dur
 	target.nextProbeAt = elapsed + KeepaliveInterval
 	p.confirmed.Add(1)
 
-	return !wasConfirmed || prevRTT != rtt || prevPort != conf.LocalPort
+	// The caller of CheckPath waits for the new ConfirmedAt.
+	return !wasConfirmed || wasChecking || prevRTT != rtt || prevPort != conf.LocalPort
 }
 
 func (p *Prober) drainHints(ch <-chan disco.CallMeMaybeHint, elapsed time.Duration) {
@@ -887,7 +935,9 @@ func (p *Prober) processExpiries(elapsed time.Duration) bool {
 	for _, ps := range p.peerOrder {
 		hadConfirmed := ps.confirmedCount() > 0
 		for _, c := range ps.candidates {
+			missedCheck := false
 			if c.inFlight && elapsed >= c.probeExpiresAt {
+				missedCheck = c.checking
 				c.inFlight = false
 				ps.inFlight--
 				p.globalInFlight--
@@ -912,7 +962,7 @@ func (p *Prober) processExpiries(elapsed time.Duration) bool {
 					c.nextProbeAt = next
 				}
 			}
-			if c.state == candConfirmed && elapsed-c.confirmedElapsed >= ConfirmedStaleTimeout {
+			if c.state == candConfirmed && (missedCheck || elapsed-c.confirmedElapsed >= ConfirmedStaleTimeout) {
 				c.state = candProbing
 				c.failures = 0
 				c.backoff = BackoffInitial
@@ -920,6 +970,7 @@ func (p *Prober) processExpiries(elapsed time.Duration) bool {
 				c.rtt = 0
 				c.confirmedAt = time.Time{}
 				c.confirmedElapsed = 0
+				c.checking = false
 				if !c.inFlight {
 					c.nextProbeAt = elapsed
 				}
@@ -1001,6 +1052,15 @@ func (p *Prober) findEligibleCandidate(ps *peerEntry, elapsed time.Duration) int
 
 func (p *Prober) sendProbe(ctx context.Context, ps *peerEntry, c *candEntry, elapsed time.Duration) {
 	err := p.disco.SendPing(ctx, ps.nodeID, c.addr)
+	limited := errors.Is(err, disco.ErrProbeLimit) || errors.Is(err, disco.ErrUnknownPeer) || errors.Is(err, disco.ErrInvalidTarget)
+	if err != nil && ctx.Err() == nil && !limited && c.checking {
+		// A checked path that cannot send counts as one that does not answer.
+		c.inFlight = true
+		c.probeExpiresAt = elapsed
+		ps.inFlight++
+		p.globalInFlight++
+		return
+	}
 	if err == nil {
 		c.inFlight = true
 		c.probeSentAt = elapsed

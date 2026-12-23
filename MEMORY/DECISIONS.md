@@ -3223,3 +3223,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: No bandwidth limit in Phase 2 (one node could use the whole relay).
 
 **Consequences**: P2-11 measures the values, and they change with that evidence. They are not capacity claims.
+
+## ADR-180 — Candidates and home relays live in controller memory
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; extends ADR-088, ADR-169 and ADR-174 |
+| Task | P2-03, P2-06 (PG-13; OD-P203-1, -3, -4, -7, -9, -10; OD-P206-2) |
+| Decision maker | Product owner |
+
+**Context**: Agents publish their candidate addresses and their home relay, and the controller shows both to authorized peers. Both change with the network and are not decisions of an administrator.
+
+**Decision**: The controller keeps both values in memory, bound to the stream that published them, and writes neither a table nor an audit event. Agents publish again on every new stream. A changed value reaches peers as a normal delta: the policy revision and the authorization digest stay the same, and one new envelope digest domain, `v4`, covers both fields. The controller refuses candidates inside the exact overlay prefixes of the network; the agent refuses its own address, the addresses of its peers and its own IPv6 `/48`. The administrator's endpoint counts toward the 8 candidates of a peer, so the controller sends at most 7 others with it. Candidates are sent before the disco key of a peer is known. The address that a peer reports back in a pong is never published.
+
+**Alternatives considered**: Storing the values in SQLite, with or without audit events (a write for every roaming step). A new field with the network prefixes for the agent. Separate digest versions for the two cards.
+
+**Consequences**: No migration is needed. After a controller restart the candidates of a node are unknown until it connects again. Peers keep the last known home relay while the relay stays in the map.
+
+## ADR-181 — Relay first, with a home relay chosen by measured time
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; implements the order of ADR-169 and ADR-170 |
+| Task | P2-06 (OD-P206-1, -3, -4) |
+| Decision maker | Product owner |
+
+**Context**: The relay accepts no ping before authentication (ADR-178), so an agent needs another way to measure it. The time between P2-06 and P2-07 also needs a rule for peers that have both a relay and an endpoint set by the administrator.
+
+**Decision**: An agent measures a relay by the round-trip time of its STUN answer. It measures a TCP connect only for a relay that gives no STUN answer. With a configured proxy it measures the time until `CONNECT` succeeds, for every relay, and never dials a relay directly. It opens the relay pairs of all visible peers that have a home relay at once. Until P2-07 exists, such a peer uses the relay, and the administrator's endpoint is used while the relay pair is not usable.
+
+**Alternatives considered**: TCP connect only, or STUN only. Opening a pair with the first packet (the first handshake is lost and repeated after about 5 s). Keeping the administrator's endpoint fixed as in Phase 1 (a stale endpoint blocks the peer).
+
+**Consequences**: Development builds between P2-06 and P2-07 relay traffic that could go directly. Networks without a relay keep the Phase 1 behavior.
+
+## ADR-182 — Agents publish LAN addresses, and probes have limits per peer and per host
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; extends ADR-127 |
+| Task | P2-03 (SG-03; OD-P203-2, -5, -8) |
+| Decision maker | Product owner |
+
+**Context**: Two nodes in one LAN can connect directly only when they know their LAN addresses. A hostile member can publish the address of a third party and try to direct probes there (AB-07).
+
+**Decision**: Agents publish global unicast addresses, RFC 1918 addresses, IPv6 ULA and `100.64.0.0/10`, except overlay addresses and the ranges that section 12.2 of the [P2-03 specification](specs/P2-03-candidate-exchange-and-hole-punching.md) refuses. Per peer an agent handles at most 8 candidates and 4 probes at a time. Per host it sends at most 32 probes per second, and at most 2 per second to one destination address. The lab runs the real controller and agent, with a separate namespace that counts what an injected candidate causes.
+
+**Alternatives considered**: Publishing LAN addresses only after a configuration option is set. Leaving out `100.64.0.0/10`. Limits per peer only (many peers could be directed at one address).
+
+**Consequences**: Authorized peers see the LAN addresses of a node. A third party can still receive up to 2 small probes per second from each agent that sees the hostile member.
+
+## ADR-183 — Initial values for candidate exchange and relay choice
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (all values are `initial value`) |
+| Task | P2-03, P2-06, P2-11 (PG-13, SG-03; OD-P203-6, OD-P206-5) |
+| Decision maker | Product owner |
+
+**Context**: Both cards need intervals, limits and thresholds before anything has been measured.
+
+**Decision**: The values in section 07 of the [P2-03](specs/P2-03-candidate-exchange-and-hole-punching.md) and [P2-06](specs/P2-06-home-relay-and-relay-first.md) specifications apply. Among others: one candidate update per 2 s, a new home relay when it is faster by 20% and 10 ms in three rounds in a row or when the old one is lost for 15 s, and at least 5 min between two changes for speed.
+
+**Alternatives considered**: Tighter limits, with one candidate update per 5 s (slower recovery after a network change).
+
+**Consequences**: Each value is a named constant. P2-11 measures them, and they change with that evidence. They are not performance claims.

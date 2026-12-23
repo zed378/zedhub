@@ -1,10 +1,10 @@
 # P2-06 — Home Relay Selection and Relay-First Delivery
 
-**Status:** Draft — Specified — needs owner decision. Nothing in this specification is implemented yet.
+**Status:** Specified — ready for implementation. The product owner chose option (a) for every decision below on 2026-12-23 (ADR-180, ADR-181 and ADR-183). Nothing in this specification is implemented yet.
 
-This draft defines the target contract for card [`P2-06`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md): how an agent measures the relays of its map and chooses a home relay, how authorized peers learn that choice, and how WireGuard packets use the relay from the first packet. It joins the parts of [P2-04](P2-04-relay-tokens-and-map.md) (tokens and relay map) and [P2-05](P2-05-relay-forwarding-tcp-tls.md) (relay, relay client, path endpoints) in the running agent. [P2-03](P2-03-candidate-exchange-and-hole-punching.md) finds direct paths, and P2-07 switches to them.
+This specification defines the target contract for card [`P2-06`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md): how an agent measures the relays of its map and chooses a home relay, how authorized peers learn that choice, and how WireGuard packets use the relay from the first packet. It joins the parts of [P2-04](P2-04-relay-tokens-and-map.md) (tokens and relay map) and [P2-05](P2-05-relay-forwarding-tcp-tls.md) (relay, relay client, path endpoints) in the running agent. [P2-03](P2-03-candidate-exchange-and-hole-punching.md) finds direct paths, and P2-07 switches to them.
 
-## Owner decisions needed
+## Owner decisions (all decided: option (a))
 
 | ID | Question | Options | Recommendation and reason | Cost to change later |
 |---|---|---|---|---|
@@ -32,7 +32,7 @@ This draft defines the target contract for card [`P2-06`](../../TASKS/PHASE-2-NA
 |---|---|
 | Task and phase | P2-06, Phase 2. Surfaces: agent, controller, protocol, lab. Needs P2-04 and P2-05. |
 | Baseline and authoring date | Baseline 2026-12-02; authored 2026-12-23. |
-| Decision status | Uses ADR-029, ADR-045, ADR-046, ADR-050, ADR-051, ADR-088, ADR-091, ADR-127, ADR-164 to ADR-171, ADR-174, ADR-176 to ADR-179. Needs `OD-P206-1` to `OD-P206-5`. ADR-019 stays Proposed and is not used. |
+| Decision status | Uses ADR-029, ADR-045, ADR-046, ADR-050, ADR-051, ADR-088, ADR-091, ADR-127, ADR-164 to ADR-171, ADR-174, ADR-176 to ADR-179. `OD-P206-1` to `OD-P206-5` are decided in ADR-180, ADR-181 and ADR-183. ADR-019 stays Proposed and is not used. |
 | Traceability | FR-25 (home relay by measured latency), FR-19, FR-22, FR-24. AC-10, AC-12. AB-08, AB-09, AB-10; regressions AB-04, AB-05, AB-12, AB-21. |
 | Review roles | Agent and WireGuard, control protocol, security, lab operator. |
 
@@ -177,7 +177,7 @@ The home relay is visible only in a `PeerView` that the recipient receives anywa
 
 ## 16 — Data model, transactions and migration
 
-No change with `OD-P206-2` (a). With (b), a nullable column on `nodes` and an outbox event would be needed.
+No change: the home relay of a node lives in controller memory (ADR-180).
 
 ## 17 — REST API, CLI and console
 
@@ -237,5 +237,5 @@ The change touches the protocol, the netmap and the data plane, so it needs the 
 | Order | P2-06 before P2-07. P2-03 may be built at the same time after U1 |
 | Operation | Runbook entry "peer has no relay path". An operator with one relay sees no choice at all |
 | Documentation | After approval: `docs/PROTOCOL/01-NETMAP.md` (field, unknown relay rule), `docs/ARCHITECTURE/05` and `06` (choice and change rules), `docs/ARCHITECTURE/03-AGENT.md` |
-| Open decisions | `OD-P206-1` to `OD-P206-5`; Q-02 and Q-03 for targets and relay locations |
+| Open decisions | Q-02 and Q-03 for targets and relay locations |
 | Completion record | `MEMORY/records/`, `TASKS/PROGRESS.md` and the phase file in the implementation commit |

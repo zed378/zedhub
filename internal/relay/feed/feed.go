@@ -86,6 +86,9 @@ type Config struct {
 	// OnFetchState is called from Run when the outcome of a fetch differs from
 	// the previous one: FetchStateOK, or a fixed failure category.
 	OnFetchState func(category string)
+	// OnStateUpdate is called after the Verifier accepted a fetched state, so
+	// that open pairs are checked against it at once (ADR-166). It must not block.
+	OnStateUpdate func()
 }
 
 // Client performs one FetchState exchange at a time over TLS 1.3 gRPC and
@@ -405,6 +408,9 @@ func (c *Client) runExchange(
 	// without disturbing the previously accepted state (ADR-166).
 	if err := c.cfg.Verifier.SetState(tokenState); err != nil {
 		return 0, ErrStateInvalid
+	}
+	if c.cfg.OnStateUpdate != nil {
+		c.cfg.OnStateUpdate()
 	}
 	return st.ControllerTimeUnixS, nil
 }

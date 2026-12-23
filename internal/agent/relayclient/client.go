@@ -135,6 +135,11 @@ type Config struct {
 	// Dialer optionally overrides direct TCP dialing when Proxy is nil (tests).
 	// It is ignored whenever Proxy != nil (ADR-050, ADR-081, AB-10).
 	Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+	// AuthorizedPeer reports whether the current netmap contains the peer. The
+	// relay delivers the first packet of a peer before this node holds a pair for
+	// it (ADR-178), so such a packet is passed on only for an authorized peer.
+	// Without it only admitted pairs are delivered. It must not block.
+	AuthorizedPeer func(peerKey [PeerKeySize]byte) bool
 	// OnPairExpiring is called when an admitted pair enters its renewal window
 	// (P2-05 section 22.1 item 4). It must not block.
 	OnPairExpiring func(relayID [RelayIDSize]byte, peerKey [PeerKeySize]byte, sessionMax time.Time)
@@ -244,7 +249,7 @@ func (c *Client) Packets() <-chan RelayPacket {
 }
 
 // DroppedInbound returns the count of inbound DATA_RECV packets dropped because
-// the peer had no admitted pair or the bounded inbound queue was full.
+// the peer was neither admitted nor authorized or the bounded inbound queue was full.
 func (c *Client) DroppedInbound() uint64 {
 	return c.droppedInbound.Load()
 }

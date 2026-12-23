@@ -539,6 +539,24 @@ func (v *Verifier) Revoked(adm Admission) bool {
 	return isRevoked(st, adm.NetworkID, adm.SourceNodeID, adm.DestNodeID, adm.IssuedAt)
 }
 
+// KeyCompromised reports whether the key that admitted adm is on the current
+// compromised-key list. It only refines the reason of a Revoked result.
+func (v *Verifier) KeyCompromised(adm Admission) bool {
+	st := v.state.Load()
+	if st == nil {
+		return false
+	}
+	_, bad := st.compromised[adm.KeyID]
+	return bad
+}
+
+// StateFresh reports whether a state is loaded and at most MaxStateAge old, so
+// that new admissions are possible at all (ADR-166).
+func (v *Verifier) StateFresh() bool {
+	st := v.state.Load()
+	return st != nil && stateFresh(st, v.monoNow())
+}
+
 func stateFresh(st *verifiedState, monoNow time.Time) bool {
 	age := monoNow.Sub(st.fetchedAt)
 	return age >= 0 && age <= MaxStateAge

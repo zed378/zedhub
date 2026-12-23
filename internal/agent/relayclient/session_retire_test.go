@@ -129,3 +129,51 @@ func TestRelayClient_IdleSessionIsReplaced(t *testing.T) {
 		t.Fatal("an idle session still holds the relay slot")
 	}
 }
+
+func TestRelayClient_FirstPacketOfAuthorizedPeerIsDelivered(t *testing.T) {
+	c, srv, _ := newRetireFixture(t)
+	// ADR-178: peer C may send before this node holds a pair for it.
+	c.cfg.AuthorizedPeer = func(key [PeerKeySize]byte) bool { return key == testPeerCWGKey }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.EnsurePair(ctx, srv.entry(), testPeerBWGKey, testPeerBID); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.sendDataRecv(testUnadmittedK, makePacket(1, 64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.sendDataRecv(testPeerCWGKey, makePacket(2, 64)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-c.Packets():
+		if got.PeerKey != testPeerCWGKey {
+			t.Fatal("a packet of an unauthorized peer was delivered")
+		}
+	case <-ctx.Done():
+		t.Fatal("the first packet of an authorized peer was dropped")
+	}
+	if c.DroppedInbound() != 1 {
+		t.Fatalf("DroppedInbound = %d, want 1", c.DroppedInbound())
+	}
+}
+
+func TestRelayClient_RefusedRenewalKeepsPair(t *testing.T) {
+	c, _, _ := newRetireFixture(t)
+	now := time.Now()
+	s := newRelaySession(c, testRelayIDBytes, nil)
+	ac := newActiveConn(nil, 1, now)
+	ac.setAdmitted(testPeerBWGKey, now.Add(time.Hour))
+	p := &pairState{peerKey: testPeerBWGKey, admitted: true, inFlightRenew: true, sessionMax: now.Add(time.Hour)}
+	s.pairs[testPeerBWGKey] = p
+
+	if s.handleConnEvent(ac, connEvent{kind: eventPairClosed, peerKey: testPeerBWGKey, reason: relayproto.PairClosedReasonRefused}) {
+		t.Fatal("a refused renewal closes the connection")
+	}
+	if !ac.isPairAdmitted(testPeerBWGKey, now) || p.inFlightRenew || p.nextRetryAt.IsZero() {
+		t.Fatal("a refused renewal must keep the pair and schedule a retry")
+	}
+	if !s.handleConnEvent(ac, connEvent{kind: eventPairClosed, peerKey: testPeerBWGKey, reason: relayproto.PairClosedReasonRevoked}) || ac.isPairAdmitted(testPeerBWGKey, now) {
+		t.Fatal("a revoked pair stays open")
+	}
+}

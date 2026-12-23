@@ -810,7 +810,11 @@ func (s *relaySession) readLoop(ac *activeConn) {
 				ac.closeWithReason(relayproto.CloseReasonProtocolError, true)
 				return
 			}
-			ac.removeAdmitted(pc.DestNodePubKey)
+			// A refused renewal leaves the open pair valid until its session limit
+			// (SC-P205-06); handleConnEvent decides about it.
+			if pc.Reason != relayproto.PairClosedReasonRefused {
+				ac.removeAdmitted(pc.DestNodePubKey)
+			}
 			select {
 			case ac.events <- connEvent{kind: eventPairClosed, peerKey: pc.DestNodePubKey, reason: pc.Reason}:
 			case <-ac.done:
@@ -823,8 +827,8 @@ func (s *relaySession) readLoop(ac *activeConn) {
 				ac.closeWithReason(relayproto.CloseReasonProtocolError, true)
 				return
 			}
-			if !ac.isPairAdmitted(df.SrcNodePubKey, now) {
-				// Requirement 5: deliver only for an admitted unexpired pair.
+			if !ac.isPairAdmitted(df.SrcNodePubKey, now) &&
+				(s.client.cfg.AuthorizedPeer == nil || !s.client.cfg.AuthorizedPeer(df.SrcNodePubKey)) {
 				s.client.droppedInbound.Add(1)
 				continue
 			}
@@ -1105,7 +1109,15 @@ func (s *relaySession) handleConnEvent(ac *activeConn, ev connEvent) (closeConn 
 		notifyWaitersLocked(p, nil)
 		return false
 	case eventPairClosed:
-		// Refused renewal or server-side close removes ONLY this pair (req 3).
+		if ev.reason == relayproto.PairClosedReasonRefused && p.admitted && now.Before(p.sessionMax) {
+			// The relay keeps the pair until its session limit. Try again with a
+			// new token instead of ending a healthy path.
+			p.inFlightRenew = false
+			p.nextRetryAt = now.Add(s.client.cfg.BackoffJitter(nextBackoffCap(p.renewAttempt)))
+			p.renewAttempt++
+			return false
+		}
+		// Any other close removes only this pair.
 		ac.removeAdmitted(ev.peerKey)
 		notifyWaitersLocked(p, pairClosedErr(ev.reason))
 		delete(s.pairs, ev.peerKey)

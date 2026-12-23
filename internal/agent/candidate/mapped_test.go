@@ -68,3 +68,20 @@ func TestMappedAddressEndsWithItsLease(t *testing.T) {
 		}
 	}
 }
+
+func TestDropReflexiveKeepsLocalAddresses(t *testing.T) {
+	inv := New(nil)
+	inv.SetLocal([]netip.Addr{netip.MustParseAddr("192.168.1.20")}, 51820)
+	inv.ObserveReflexive(netip.MustParseAddrPort("8.8.8.8:100"), netip.MustParseAddrPort("9.9.9.9:3478"))
+	inv.SetMapped(netip.MustParseAddrPort("8.8.4.4:47000"), time.Now().Add(time.Hour))
+	<-inv.Changes()
+	inv.DropReflexive()
+	if c := inv.Snapshot().Candidates; len(c) != 1 || c[0].Class != ClassLocal {
+		t.Fatalf("%d candidates left, want the local one only", len(c))
+	}
+	select {
+	case <-inv.Changes():
+	default:
+		t.Fatal("the change was not announced")
+	}
+}

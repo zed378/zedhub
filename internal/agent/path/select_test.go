@@ -335,3 +335,35 @@ func TestAB21_PathSelect_Redacted(t *testing.T) {
 		}
 	}
 }
+
+// After a move the same peer address needs only a new trial: the loss came from
+// this host, not from the path (ADR-189).
+func TestPathSelect_NetworkChangeEndsTheWait(t *testing.T) {
+	for name, lostFirst := range map[string]bool{"lost before the change": true, "lost after the change": false} {
+		t.Run(name, func(t *testing.T) {
+			m := onA(t, 20*time.Millisecond)
+			lose := func() { m.lose(pathA); m.step() }
+			if lostFirst {
+				lose()
+			}
+			m.s.networkChanged(m.now)
+			if !lostFirst {
+				m.run(2 * time.Second)
+				lose()
+			}
+			m.want(netip.AddrPort{}, selectFallback)
+			m.confirm(pathA, 20*time.Millisecond)
+			m.run(trialHold - time.Second)
+			m.want(netip.AddrPort{}, selectFallback)
+			m.run(2 * time.Second)
+			m.want(pathA, selectFallback, selectUpgraded)
+
+			// Later losses wait again.
+			m.run(movedGrace)
+			lose()
+			m.confirm(pathA, 20*time.Millisecond)
+			m.run(lostCooldown - time.Second)
+			m.want(netip.AddrPort{}, selectFallback, selectUpgraded, selectFallback)
+		})
+	}
+}

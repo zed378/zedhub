@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -96,6 +97,7 @@ type fakeRelay struct {
 	changes  chan struct{}
 	packets  chan relayclient.RelayPacket
 	closed   bool
+	moved    int // NetworkChanged calls that named a connection
 }
 
 func (r *fakeRelay) EnsurePair(_ context.Context, e *controlv1.RelayEntry, k [relayclient.PeerKeySize]byte, _ string) error {
@@ -132,6 +134,13 @@ func (r *fakeRelay) ConnectionState(relay [relayclient.RelayIDSize]byte) relaycl
 
 func (r *fakeRelay) SendPacket([relayclient.RelayIDSize]byte, [relayclient.PeerKeySize]byte, []byte) error {
 	return nil
+}
+func (r *fakeRelay) NetworkChanged(affected func(local, remote net.Addr) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if affected(nil, nil) {
+		r.moved++
+	}
 }
 func (r *fakeRelay) Packets() <-chan relayclient.RelayPacket { return r.packets }
 func (r *fakeRelay) Changes() <-chan struct{}                { return r.changes }
@@ -605,6 +614,30 @@ func TestPairsShareTheBackoffOfADeadRelay(t *testing.T) {
 		// Steps of 1, 2, 4, ... 60 s give at most 16 rounds of 49 pairs.
 		if got := f.relay.tries(a); got > 16*49 {
 			t.Fatalf("%d attempts in 10 minutes", got)
+		}
+	})
+}
+
+// A relay that failed in the old network is tried at once in the new one (ADR-189).
+func TestNetworkChangeRetriesRelaysAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		yes := func(_, _ net.Addr) bool { return true }
+		f.NetworkChanged(yes) // before Run there is nothing to close
+		f.relay.fail[rid(t, relayA)] = relayclient.ErrDialFailed
+		stop := f.run(t)
+		defer stop()
+		f.install(viewOf([]string{relayA}, peerView(1, relayA)))
+		time.Sleep(5 * time.Minute) // the back-off is at its maximum
+		f.relay.mu.Lock()
+		delete(f.relay.fail, rid(t, relayA))
+		f.relay.mu.Unlock()
+		f.want(t, 1, wg.PathNone)
+		f.NetworkChanged(yes)
+		synctest.Wait()
+		f.want(t, 1, wg.PathRelay)
+		if f.relay.moved != 1 {
+			t.Fatalf("relay client was told %d times, want 1", f.relay.moved)
 		}
 	})
 }

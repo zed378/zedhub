@@ -868,3 +868,44 @@ func hasCandidate(snap candidate.Snapshot, class candidate.Class, ap netip.AddrP
 	}
 	return false
 }
+
+func TestNetworkChangeDropsOldAddressesAndAsksAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clk := newFakeClock()
+		bind := newFakeBind(51820)
+		reader := &fakeRelayMapReader{rm: &controlv1.RelayMap{Revision: 1, Relays: []*controlv1.RelayEntry{relay("r1", 3478, "9.9.9.1")}}}
+		svc := New(Config{Bind: func() STUNBind { return bind }, RelayMaps: reader, Interfaces: &fakeInterfaces{}, Clock: clk})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- svc.Run(ctx) }()
+		defer func() {
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Errorf("run ended with %v", err)
+			}
+		}()
+		answer := func(addr string) {
+			t.Helper()
+			synctest.Wait()
+			sent := bind.Sent()
+			if len(sent) != 1 {
+				t.Fatalf("%d STUN requests, want 1", len(sent))
+			}
+			bind.ClearSent()
+			bind.ch <- wg.STUNPacket{From: mustAP("9.9.9.1:3478"), Data: makeResponse(t, sent[0].data, mustAP(addr))}
+			synctest.Wait()
+		}
+		answer("8.8.8.8:40001")
+		clk.Advance(stunclient.MinTriggerInterval)
+		synctest.Wait()
+
+		svc.NetworkChanged()
+		if n := len(svc.Snapshot().Candidates); n != 0 {
+			t.Fatalf("%d old addresses left", n)
+		}
+		answer("8.8.4.4:40002")
+		if c := svc.Snapshot().Candidates; len(c) != 1 || c[0].AddrPort != mustAP("8.8.4.4:40002") {
+			t.Fatal("the new address was not found")
+		}
+	})
+}

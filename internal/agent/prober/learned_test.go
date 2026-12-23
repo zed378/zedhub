@@ -150,3 +150,35 @@ func TestAB07_Prober_LearnedAddressesStayBounded(t *testing.T) {
 		t.Fatal("wrong addresses probed after the evictions")
 	}
 }
+
+// ADR-189: after a move a confirmed path must answer again at once, a probe from
+// the old network counts for nothing, and unconfirmed learned addresses go.
+func TestProber_NetworkChangeChecksPaths(t *testing.T) {
+	const learned = "198.18.4.1:13060"
+	for name, answers := range map[string]bool{"path works": true, "path is gone": false} {
+		t.Run(name, func(t *testing.T) {
+			p, clk, fd, stop := startProber(t)
+			defer stop()
+			conf, confirm := confirmOnePath(t, p, clk, fd)
+			pingFrom(t, clk, fd, testPeerA, learned)
+			advanceAndSettle(t, clk, KeepaliveInterval) // a keepalive is open
+			_, _ = fd.takePings(), fd.takeCancels()
+
+			prev := clk.resetCount()
+			p.NetworkChanged()
+			clk.waitResetAfter(t, prev)
+			fd.waitHint(t, testPeerA)
+			if c := fd.takeCancels(); len(c) == 0 {
+				t.Fatal("probes of the old network are still open")
+			}
+			if pings := fd.takePings(); len(pings) != 1 || pings[0].dst != conf.Remote {
+				t.Fatalf("%d probes after the change, want one to the confirmed path", len(pings))
+			}
+			if answers {
+				confirm()
+			}
+			advanceAndSettle(t, clk, ProbeTimeout)
+			waitFor(t, "result of the check", func() bool { return (len(p.ConfirmedPaths(testPeerA)) == 1) == answers })
+		})
+	}
+}

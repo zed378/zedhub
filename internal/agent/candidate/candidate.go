@@ -214,6 +214,16 @@ func (inv *Inventory) SetMapped(addr netip.AddrPort, expires time.Time) {
 	inv.recomputeLocked(now)
 }
 
+// DropReflexive removes everything that belongs to the NAT of a network that the
+// host left (ADR-189).
+func (inv *Inventory) DropReflexive() {
+	inv.mu.Lock()
+	defer inv.mu.Unlock()
+	clear(inv.servers)
+	inv.mapped = Candidate{}
+	inv.recomputeLocked(inv.now())
+}
+
 // SetLocal replaces the current local candidate addresses using port. A zero
 // port clears local candidates. Addresses are canonicalized, deduplicated,
 // filtered with section 12 exclusions, and bounded in retention order.

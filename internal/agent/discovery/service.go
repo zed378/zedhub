@@ -68,6 +68,7 @@ type Service struct {
 	running     atomic.Bool
 	mapChanged  chan struct{} // capacity 1; coalesced
 	bindChanged chan struct{} // capacity 1; coalesced
+	netChanged  chan struct{} // capacity 1; coalesced
 
 	mu      sync.Mutex
 	adapter *BindAdapter
@@ -90,6 +91,7 @@ func New(cfg Config) *Service {
 		inv:         candidate.New(clk.Now),
 		mapChanged:  make(chan struct{}, 1),
 		bindChanged: make(chan struct{}, 1),
+		netChanged:  make(chan struct{}, 1),
 	}
 }
 
@@ -134,6 +136,16 @@ func (s *Service) NotifyBindChanged() {
 	}
 }
 
+// NetworkChanged drops the addresses of the old network and looks for new ones at
+// once (ADR-189). It never blocks and coalesces bursts.
+func (s *Service) NetworkChanged() {
+	s.inv.DropReflexive()
+	select {
+	case s.netChanged <- struct{}{}:
+	default:
+	}
+}
+
 // String redacts all candidate addresses, ports, interfaces, and relay IDs (AB-21).
 func (s *Service) String() string {
 	snap := s.inv.Snapshot()
@@ -167,6 +179,7 @@ func (s *Service) Run(ctx context.Context) error {
 	// scan and cycle establish the baseline cleanly.
 	drainSignal(s.mapChanged)
 	drainSignal(s.bindChanged)
+	drainSignal(s.netChanged)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	adapter := NewBindAdapter(s.cfg.Bind)
@@ -287,6 +300,13 @@ func (s *Service) runRefreshLoop(
 			return
 		case <-s.bindChanged:
 			adapter.NotifyBindChanged()
+			s.refreshLocal(adapter.Port())
+		case <-s.netChanged:
+			// The client keeps its own minimum distance between cycles.
+			client.Trigger()
+			lastTrigger, triggerPending = s.clock.Now(), false
+			// Again, because an answer to the old address may have come in between.
+			s.inv.DropReflexive()
 			s.refreshLocal(adapter.Port())
 		case <-s.mapChanged:
 			checkMap(s.clock.Now())

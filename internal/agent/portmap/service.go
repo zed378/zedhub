@@ -84,6 +84,7 @@ type Service struct {
 	cfg     Config
 	running atomic.Bool
 	wake    chan struct{} // capacity 1
+	moved   atomic.Bool   // the host changed network since the last look
 }
 
 // New constructs a Service without starting anything.
@@ -97,6 +98,13 @@ func (s *Service) NotifyBindChanged() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// NetworkChanged asks for a new mapping even when gateway and own address look the
+// same, because another router can use the same addresses (ADR-189).
+func (s *Service) NetworkChanged() {
+	s.moved.Store(true)
+	s.NotifyBindChanged()
 }
 
 // target is what a mapping is made for. A change makes the mapping useless.
@@ -136,7 +144,8 @@ func (s *Service) Run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if t := s.currentTarget(); t != st.target {
+		moved := s.moved.Swap(false)
+		if t := s.currentTarget(); moved || t != st.target {
 			s.remove(ctx, st)
 			*st = session{target: t}
 			_, _ = rand.Read(st.nonce[:]) // never fails

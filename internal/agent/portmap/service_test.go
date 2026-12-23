@@ -360,3 +360,21 @@ func TestService_RunsOnce(t *testing.T) {
 		}
 	})
 }
+
+// Another router can use the same addresses, so the target alone does not show
+// the change (ADR-189).
+func TestService_SameAddressesInAnotherNetworkMapAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, stop := start(t, func(f *fixture) { f.pcp.set(Mapping{extHome, time.Hour}, nil) })
+		defer stop()
+		f.NetworkChanged()
+		f.want(t, none, "pcp:active", "pcp:removed")
+		time.Sleep(minAttemptGap)
+		f.want(t, extHome, "pcp:active", "pcp:removed", "pcp:active")
+		if f.pcp.calls[0].req.Nonce == f.pcp.calls[2].req.Nonce {
+			t.Fatal("the new mapping reuses the nonce")
+		}
+		time.Sleep(checkInterval)
+		f.want(t, extHome, "pcp:active", "pcp:removed", "pcp:active")
+	})
+}

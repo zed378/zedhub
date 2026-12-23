@@ -21,6 +21,7 @@ const (
 	switchGainMin     = 5 * time.Millisecond
 	switchCooldown    = 15 * time.Second
 	lostCooldown      = 30 * time.Second
+	movedGrace        = 10 * time.Second // ADR-189
 	stallAfter        = 5 * time.Second
 )
 
@@ -64,6 +65,8 @@ type selector struct {
 	// A path that was lost waits here. Losing one takes at least trialHold, so
 	// lostCooldown/trialHold bounds the size.
 	lost map[netip.AddrPort]time.Time
+	// Until then a lost path says nothing about the path, only that this host moved.
+	movedUntil time.Time
 
 	seen         traffic
 	seenValid    bool
@@ -88,10 +91,12 @@ func (s *selector) step(now time.Time, confirmed []prober.ConfirmedPath, counter
 	var d decision
 	active, activeOK := find(confirmed, s.active)
 	if s.active.IsValid() && !activeOK {
-		if s.lost == nil {
-			s.lost = make(map[netip.AddrPort]time.Time)
+		if !now.Before(s.movedUntil) {
+			if s.lost == nil {
+				s.lost = make(map[netip.AddrPort]time.Time)
+			}
+			s.lost[s.active] = now.Add(lostCooldown)
 		}
-		s.lost[s.active] = now.Add(lostCooldown)
 		s.active, s.next = netip.AddrPort{}, trial{}
 		d.refresh, d.event = true, selectFallback
 	}
@@ -135,6 +140,14 @@ func (s *selector) step(now time.Time, confirmed []prober.ConfirmedPath, counter
 	}
 	d.direct = s.active
 	return d
+}
+
+// networkChanged ends the waiting times: they were measured in another network
+// (ADR-189). The trial of a path stays.
+func (s *selector) networkChanged(now time.Time) {
+	clear(s.lost)
+	s.next, s.switchedAt = trial{}, time.Time{}
+	s.movedUntil = now.Add(movedGrace)
 }
 
 // candidate returns the path to try next. A trial keeps its path while that is

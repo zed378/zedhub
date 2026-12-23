@@ -138,6 +138,7 @@ type Prober struct {
 
 	inputMu          sync.Mutex
 	hasPendingUpdate bool
+	networkChanged   bool
 	pendingUpdate    peerUpdate
 	pendingRefreshes map[string]struct{}
 	pendingChecks    map[pathCheck]struct{}
@@ -267,6 +268,15 @@ func (p *Prober) CheckPath(peerNodeID string, remote netip.AddrPort) {
 	if len(p.pendingChecks) < MaxPeers*(MaxCandidatesPerPeer+MaxLearnedPerPeer) {
 		p.pendingChecks[pathCheck{peerNodeID, remote}] = struct{}{}
 	}
+	p.inputMu.Unlock()
+	p.signalWake()
+}
+
+// NetworkChanged checks every confirmed path now and starts all other candidates
+// again, because the host is in another network (ADR-189).
+func (p *Prober) NetworkChanged() {
+	p.inputMu.Lock()
+	p.networkChanged = true
 	p.inputMu.Unlock()
 	p.signalWake()
 }
@@ -520,9 +530,14 @@ func (p *Prober) drainInputs(elapsed time.Duration) bool {
 	}
 	checks := slices.Collect(maps.Keys(p.pendingChecks))
 	clear(p.pendingChecks)
+	moved := p.networkChanged
+	p.networkChanged = false
 	p.inputMu.Unlock()
 
 	changed := false
+	if moved {
+		p.hostAddrsLoaded = false
+	}
 	if hasUpdate {
 		if p.applyPeerUpdate(update, elapsed) {
 			changed = true
@@ -534,7 +549,37 @@ func (p *Prober) drainInputs(elapsed time.Duration) bool {
 	for _, check := range checks {
 		p.applyCheck(check, elapsed)
 	}
+	if moved {
+		if p.maybeRefreshHostAddrs(elapsed) {
+			changed = true
+		}
+		for _, ps := range p.peerOrder {
+			p.recheckPeer(ps, elapsed)
+		}
+	}
 	return changed
+}
+
+func (p *Prober) recheckPeer(ps *peerEntry, elapsed time.Duration) {
+	// An answer to a probe from the old network must not confirm a path (AB-06).
+	p.disco.CancelPeer(ps.nodeID)
+	p.globalInFlight -= ps.inFlight
+	ps.inFlight = 0
+	ps.learned = slices.DeleteFunc(ps.learned, func(l learnedAddr) bool { return !ps.isConfirmed(l.addr) })
+	for _, c := range ps.candidates {
+		c.inFlight = false
+	}
+	p.syncPeerCandidates(ps, ps.raw, elapsed, false)
+	p.resetUnconfirmed(ps, elapsed)
+	for _, c := range ps.candidates {
+		if c.state == candConfirmed {
+			c.checking = true
+			c.nextProbeAt = elapsed
+		}
+	}
+	if len(ps.candidates) > 0 {
+		p.enqueueHint(ps.nodeID)
+	}
 }
 
 func (p *Prober) applyCheck(check pathCheck, elapsed time.Duration) {

@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -70,6 +71,7 @@ type Relay interface {
 	SendPacket(relay [relayclient.RelayIDSize]byte, peer [relayclient.PeerKeySize]byte, packet []byte) error
 	Packets() <-chan relayclient.RelayPacket
 	Changes() <-chan struct{}
+	NetworkChanged(affected func(local, remote net.Addr) bool)
 	Close()
 }
 
@@ -293,6 +295,22 @@ func (m *Manager) SetHome(relayID string) {
 // ControllerReady ends the current back-off of all pairs, because relay tokens
 // are available again.
 func (m *Manager) ControllerReady() {
+	m.retryNow.Store(true)
+	m.signal()
+}
+
+// NetworkChanged ends all waiting times after this host moved to another network
+// and closes the relay connections that affected names (ADR-189).
+func (m *Manager) NetworkChanged(affected func(local, remote net.Addr) bool) {
+	now := time.Now()
+	m.mu.Lock()
+	for _, s := range m.selectors {
+		s.networkChanged(now)
+	}
+	m.mu.Unlock()
+	if box := m.sender.Load(); box != nil {
+		box.NetworkChanged(affected)
+	}
 	m.retryNow.Store(true)
 	m.signal()
 }

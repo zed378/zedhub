@@ -8,6 +8,7 @@ import (
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/zed378/zedhub/internal/agent/control"
@@ -144,6 +145,33 @@ func (e *EventLogger) RuntimeExit(err error) {
 
 // Apply reports an apply outcome without dumping a candidate or error (AB-21).
 func (e *EventLogger) Apply(err error) { e.emit("apply", err) }
+
+// Disco reports fixed categories of probes, hints and key registration (P2-02
+// section 20, AB-21). Anything outside the lists becomes "other".
+func (e *EventLogger) Disco(event, reason string, failed bool) {
+	if e == nil {
+		return
+	}
+	var allowed []string
+	switch event {
+	case "disco_probe":
+		allowed = []string{"none", "malformed", "rate_limited", "unknown_peer", "auth_failed", "replay", "mismatch", "queue_full"}
+	case "disco_hint":
+		allowed = []string{"accepted", "cooldown", "unknown_peer"}
+	case "disco_key":
+		allowed = []string{"registered", "refused"}
+	default:
+		return
+	}
+	if !slices.Contains(allowed, reason) {
+		reason = "other"
+	}
+	level, outcome := slog.LevelInfo, "success"
+	if failed {
+		level, outcome = slog.LevelWarn, "failure"
+	}
+	e.logger.Log(context.Background(), level, "agent event", "event", event, "outcome", outcome, "reason", reason)
+}
 
 // Gate records reported installation state transitions only. A failed isolation
 // is unknown containment, never proof that the kernel gate closed (ADR-055).

@@ -314,6 +314,7 @@ type session struct {
 	control   *control.Client
 	views     *adapters.Views
 	discovery *discovery.Service
+	disco     *discoService
 	recovered bool
 	tornDown  bool
 }
@@ -347,8 +348,16 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	}
 	overlay, maps := &overlayAddrs{}, &lateRelayMaps{}
 	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay)
+	hints := &lateHints{}
+	prober, err := newDisco(rec.NetworkID, rec.NodeID, dp, key, hints, events)
+	if err != nil {
+		return nil, ErrStartup
+	}
 	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: applier, overlay: overlay, notifier: finder}, OnLeaseExpired: views.Detach})
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, overlay: overlay, notifier: finder}, OnLeaseExpired: func() {
+		views.Detach()
+		prober.clearPeers()
+	}})
 	if err != nil {
 		return nil, ErrStartup
 	}
@@ -359,11 +368,17 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	}
 	transport.Authenticator = auth
 	transport.NetmapHandler = receiver
+	if transport.Disco != nil {
+		bound := *transport.Disco
+		bound.OnHint, bound.OnKeyAnswer = prober.hint, prober.keyAnswer
+		transport.Disco = &bound
+	}
 	client, err := control.NewClient(transport)
 	if err != nil {
 		return nil, ErrStartup
 	}
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, tornDown: true}, nil
+	hints.client.Store(client)
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, disco: prober, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -453,7 +468,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 	if v == nil {
 		return ErrStartup
 	}
-	return runWithDiscovery(ctx, v.discovery.Run, v.control.Run)
+	return runWithDiscovery(ctx, v.discovery.Run, func(ctx context.Context) error {
+		return runWithDiscovery(ctx, v.disco.Run, v.control.Run)
+	})
 }
 func (s controlSlot) Status() control.ClientStatus {
 	if v := s.get(); v != nil {

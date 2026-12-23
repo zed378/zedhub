@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-23: Round 76, agents use relays
+
+- Agents choose a home relay, publish their candidate addresses and send traffic through relays. Direct paths are found and confirmed, but not used yet.
+- Fixed old candidate addresses that stayed with peers after a reconnect, and a relay feed success that was logged as a failure.
+- The owner accepted the relay for symmetric NAT with port-restricted NAT or CGNAT (ADR-184).
+
+Evidence: [round 76 record](records/2026-12-23-P2-03-P2-06-round76-agent-paths.md).
+
 ## 2026-12-23: Round 75, building blocks for direct paths and the home relay
 
 - The controller accepts a node's home relay and candidate addresses and shares them with authorized peers. No agent sends them yet.

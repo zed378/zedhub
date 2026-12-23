@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-23 | P2-03, P2-06 | [Round 76 agent paths](records/2026-12-23-P2-03-P2-06-round76-agent-paths.md) | Agents publish candidates and send traffic through relays, verified in the NAT labs. Direct paths are confirmed but not used. |
 | 2026-12-23 | P2-03, P2-06 | [Round 75 path building blocks](records/2026-12-23-P2-03-P2-06-round75-path-building-blocks.md) | The controller shares home relays and candidates. Relay choice, token batches and the prober are written, not connected to the agent. |
 | 2026-12-23 | P2-02, P2-05 | [Round 74 disco and relay](records/2026-12-23-P2-02-P2-05-round74-disco-and-relay.md) | Disco probes and relay forwarding implemented, not connected to path selection. P2-03 and P2-06 decided (ADR-180 to ADR-183). |
 | 2026-12-22 | P2-01, P2-04, P1-13 | [Round 73 discovery wiring](records/2026-12-22-P2-01-P2-04-round73-discovery-wiring.md) | STUN discovery runs in the agent, relay feed limits and PG-49 (c) to (f) fixed. P2-02 and P2-05 drafts wait for the owner. |

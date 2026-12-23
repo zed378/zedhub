@@ -34,6 +34,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-23 after round 75: The controller shares published home relays and candidates with authorized peers. No agent publishes them yet, and the relay choice, the token batches and the prober are not connected to the daemon, so no Phase 2 capability exists yet ([round 75 record](../MEMORY/records/2026-12-23-P2-03-P2-06-round75-path-building-blocks.md)).
 
+> State on 2026-12-23 after round 76: Agents publish a home relay and candidates, and send traffic through relays. This passed in the NAT labs, not in a production deployment. Direct paths are confirmed but not used until P2-07 ([round 76 record](../MEMORY/records/2026-12-23-P2-03-P2-06-round76-agent-paths.md)).
+
 ## Summary
 
 | Phase | File | Cards | TODO | WIP / REVIEW | BLOCKED | DONE | DROPPED | Exit card |

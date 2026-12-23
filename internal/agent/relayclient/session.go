@@ -459,13 +459,15 @@ func (s *relaySession) nextBackoffDelay() time.Duration {
 func (s *relaySession) waitOrWake(delay time.Duration) error {
 	waitCtx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
-	done := make(chan error, 1)
+	var waitErr error
+	done := make(chan struct{})
 	go func() {
-		done <- s.client.cfg.Wait(waitCtx, delay)
+		defer close(done)
+		waitErr = s.client.cfg.Wait(waitCtx, delay)
 	}()
 	select {
-	case err := <-done:
-		return err
+	case <-done:
+		return waitErr
 	case <-s.ctx.Done():
 		cancel()
 		<-done
@@ -482,8 +484,8 @@ func (s *relaySession) waitOrWake(delay time.Duration) error {
 		}
 		// Keep waiting for backoff duration.
 		select {
-		case err := <-done:
-			return err
+		case <-done:
+			return waitErr
 		case <-s.ctx.Done():
 			cancel()
 			<-done

@@ -243,6 +243,11 @@ func (c *relayConn) runPreAuthAndActive(hsDeadline time.Time, releaseHS func()) 
 		return
 	}
 
+	// The router can end this connection as soon as it is registered. From here on
+	// requestClose must leave the socket open, so that the writer started below can
+	// still send the pending PAIR_CLOSED and CLOSE frames.
+	c.active.Store(true)
+
 	// Register authenticated connection (replacing any old connection of the same identity).
 	if err := c.srv.router.registerOrReplace(c, adm); err != nil {
 		c.srv.metrics.rejectedCapacity.Add(1)
@@ -268,7 +273,6 @@ func (c *relayConn) runPreAuthAndActive(hsDeadline time.Time, releaseHS func()) 
 	// Section 13.7: handshake slot is held until CLIENT_AUTH succeeds or closes.
 	releaseHS()
 
-	c.active.Store(true)
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)

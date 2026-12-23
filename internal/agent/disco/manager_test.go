@@ -1285,7 +1285,10 @@ func TestDiscoManager_LifecycleAndCloseJoins(t *testing.T) {
 		t.Fatal("Close did not return promptly")
 	}
 	select {
-	case <-runDone:
+	case err := <-runDone:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run after Close = %v", err)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not exit on Close")
 	}

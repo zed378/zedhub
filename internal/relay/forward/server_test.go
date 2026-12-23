@@ -136,6 +136,12 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, lim limits, loadState bool) *testEnv {
 	t.Helper()
+	return newTestEnvOn(t, lim, loadState, nil)
+}
+
+// newTestEnvOn uses ln when it is set, or a loopback TCP listener.
+func newTestEnvOn(t *testing.T, lim limits, loadState bool, ln net.Listener) *testEnv {
+	t.Helper()
 	clock := newTestClock()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -166,7 +172,7 @@ func newTestEnv(t *testing.T, lim limits, loadState bool) *testEnv {
 	}
 
 	cfg := Config{
-		Addrs:    []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:0")},
+		Listener: ln,
 		TLSCert:  cert,
 		RelayID:  testRelayID,
 		Verifier: v,
@@ -176,6 +182,9 @@ func newTestEnv(t *testing.T, lim limits, loadState bool) *testEnv {
 			env.events = append(env.events, ev)
 			env.eventsMu.Unlock()
 		},
+	}
+	if ln == nil {
+		cfg.Addrs = []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:0")}
 	}
 	srv, err := openWithLimits(cfg, lim, true)
 	if err != nil {
@@ -1031,6 +1040,73 @@ func (l *pipeListener) dial() net.Conn {
 	return c
 }
 
+// sendPipeAuth sends CLIENT_AUTH over an unbuffered pipe and leaves the answer
+// unread, so the relay blocks in its write of SERVER_AUTH_OK.
+func (e *testEnv) sendPipeAuth(ln *pipeListener, src, dst testNode) *tls.Conn {
+	e.t.Helper()
+	tc := tls.Client(ln.dial(), &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		ServerName: "relay-1.zhlab.test",
+		RootCAs:    e.roots,
+		NextProtos: []string{relayproto.RelayALPN},
+	})
+	_ = tc.SetDeadline(time.Now().Add(2 * time.Second))
+	if err := tc.Handshake(); err != nil {
+		e.t.Fatalf("pipe handshake: %v", err)
+	}
+	sh, ekm, err := e.hello(tc)
+	if err != nil {
+		e.t.Fatalf("pipe hello: %v", err)
+	}
+	tok := e.signToken(src, dst, testRelayID, testControllerID, 300, 3600, e.ctrlPriv)
+	sig, err := relayproto.SignProof(src.machPriv, relayproto.ProofTranscriptParams{
+		SelectedMajor: sh.SelectedMajor,
+		SelectedMinor: sh.SelectedMinor,
+		EKM:           ekm,
+		ServerNonce:   sh.ServerNonce,
+		RelayID:       testRelayID,
+		NetworkID:     src.networkID,
+		SourceNodeID:  src.id,
+		TokenSHA256:   sha256.Sum256(tok),
+	})
+	if err != nil {
+		e.t.Fatalf("SignProof: %v", err)
+	}
+	af, _ := relayproto.EncodeClientAuth(relayproto.ClientAuthFrame{TokenWire: tok, ProofSig: sig})
+	if err := relayproto.WriteFrameAs(tc, relayproto.DirectionAgentToRelay, af); err != nil {
+		e.t.Fatalf("WriteFrameAs CLIENT_AUTH: %v", err)
+	}
+	return tc
+}
+
+// A pair that ends while SERVER_AUTH_OK is still being written must reach the
+// agent with its reason, not as a bare disconnect.
+func TestRelayForward_PairEndsWhileAuthOKIsWritten(t *testing.T) {
+	ln := newPipeListener()
+	env := newTestEnvOn(t, defaultLimits(), true, ln)
+	conn := env.sendPipeAuth(ln, env.nodeA, env.nodeB)
+	defer func() { _ = conn.Close() }()
+	for i := 0; env.srv.Stats().ConnectionsActive != 1; i++ {
+		if i == 200 {
+			t.Fatal("connection was not registered")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	env.setState(nil, [][relaytoken.KeyIDSize]byte{relaytoken.KeyID(env.ctrlPub)})
+	env.srv.router.sweep()
+
+	f, err := relayproto.ReadFrameFrom(conn, relayproto.PhaseWaitAuth, relayproto.DirectionRelayToAgent)
+	if err != nil || f.Type != relayproto.FrameTypeServerAuthOK {
+		t.Fatalf("expected SERVER_AUTH_OK, got err=%v type=%v", err, f.Type)
+	}
+	f, err = relayproto.ReadFrameFrom(conn, relayproto.PhaseActive, relayproto.DirectionRelayToAgent)
+	if err != nil || f.Type != relayproto.FrameTypePairClosed {
+		t.Fatalf("expected PAIR_CLOSED, got err=%v type=%v", err, f.Type)
+	}
+	expectClose(t, conn, relayproto.PhaseActive, relayproto.CloseReasonRevoked)
+}
+
 func TestRelayForward_ConfigValidation(t *testing.T) {
 	cert, _ := makeTestCert(t, 10)
 	v := relaytoken.NewVerifier()
@@ -1098,43 +1174,10 @@ func TestRelayForward_CtxCancelBlockedWriter(t *testing.T) {
 
 	nodeA := newTestNode(t, testNodeA, testNetA, 11)
 	nodeB := newTestNode(t, testNodeB, testNetA, 12)
-	env := &testEnv{t: t, clock: clock, ctrlPub: cp, ctrlPriv: priv, verifier: v}
+	env := &testEnv{t: t, clock: clock, ctrlPub: cp, ctrlPriv: priv, verifier: v, roots: roots}
 
 	authPipe := func(src, dst testNode) *tls.Conn {
-		raw := ln.dial()
-		tc := tls.Client(raw, &tls.Config{
-			MinVersion: tls.VersionTLS13,
-			MaxVersion: tls.VersionTLS13,
-			ServerName: "relay-1.zhlab.test",
-			RootCAs:    roots,
-			NextProtos: []string{relayproto.RelayALPN},
-		})
-		_ = tc.SetDeadline(time.Now().Add(2 * time.Second))
-		if err := tc.Handshake(); err != nil {
-			t.Fatalf("pipe handshake: %v", err)
-		}
-		sh, ekm, err := env.hello(tc)
-		if err != nil {
-			t.Fatalf("pipe hello: %v", err)
-		}
-		tok := env.signToken(src, dst, testRelayID, testControllerID, 300, 3600, priv)
-		sig, err := relayproto.SignProof(src.machPriv, relayproto.ProofTranscriptParams{
-			SelectedMajor: sh.SelectedMajor,
-			SelectedMinor: sh.SelectedMinor,
-			EKM:           ekm,
-			ServerNonce:   sh.ServerNonce,
-			RelayID:       testRelayID,
-			NetworkID:     src.networkID,
-			SourceNodeID:  src.id,
-			TokenSHA256:   sha256.Sum256(tok),
-		})
-		if err != nil {
-			t.Fatalf("SignProof: %v", err)
-		}
-		af, _ := relayproto.EncodeClientAuth(relayproto.ClientAuthFrame{TokenWire: tok, ProofSig: sig})
-		if err := relayproto.WriteFrameAs(tc, relayproto.DirectionAgentToRelay, af); err != nil {
-			t.Fatalf("WriteFrameAs CLIENT_AUTH: %v", err)
-		}
+		tc := env.sendPipeAuth(ln, src, dst)
 		resp, err := relayproto.ReadFrameFrom(tc, relayproto.PhaseWaitAuth, relayproto.DirectionRelayToAgent)
 		if err != nil || resp.Type != relayproto.FrameTypeServerAuthOK {
 			t.Fatalf("pipe auth failed: err=%v type=%v", err, resp.Type)

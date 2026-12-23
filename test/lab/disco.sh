@@ -12,7 +12,7 @@ usage() {
   cat <<'EOF'
 Usage: test/lab/disco.sh [--output DIR]
 For each of the five NAT profiles of test/lab/run.sh, a member behind the NAT
-probes a responder with an authenticated Ping while the same member floods the
+probes a responder with an authenticated Ping, and a third party floods the
 responder with forged packets. Checks the confirmation, the address that the
 responder observed, that forged packets get zero bytes back, and that a dropped
 path gives no confirmation. It does not start zedhubd.
@@ -122,10 +122,12 @@ for row in "${PROFILE_ROWS[@]}"; do
   target="$service_ip:$port"
   start_responder "$profile" "$port"
 
-  # The flood shares the member's address, so it also uses the member's budget
-  # for unknown keys; the authenticated probe must still pass (AB-07).
-  lab_ns_exec "$member" "$PROBE" -mode=attack -local-port=40100 -target="$target" -duration=20s \
-    -peer-key="$RUN_TMP/$profile.responder" \
+  # The flood starts in another profile's NAT namespace. A second flow of the
+  # member would share its one fixed public port, and lo is down in SVC_NS.
+  attacker="zhlab-$RUN_ID-full-cone-nat"
+  [[ "$profile" != full-cone ]] || attacker="zhlab-$RUN_ID-port-restricted-nat"
+  lab_ns_exec "$attacker" "$PROBE" -mode=attack -local-port=40100 -target="$target" -duration=20s \
+    -peer-key="$RUN_TMP/$profile.prober" \
     >"$OUTPUT_DIR/disco-$profile-attack.json" 2>"$OUTPUT_DIR/disco-$profile-attack.err" &
   attack_pid=$!
   probe_json="$OUTPUT_DIR/disco-$profile-probe.json"
@@ -145,6 +147,8 @@ for row in "${PROFILE_ROWS[@]}"; do
   expect_int "$OUTPUT_DIR/disco-$profile-attack.json" replyBytes eq 0
   responder_json="$OUTPUT_DIR/disco-$profile-responder.json"
   expect_int "$responder_json" DroppedUnknown gt 0
+  expect_int "$responder_json" DroppedAuthFailed gt 0
+  expect_int "$responder_json" DroppedRateLimit gt 0
   expect_int "$responder_json" Confirmed eq 0
   expect_int "$responder_json" PongsSent gt 0
   echo "disco_profile=${profile}=passed observed=${observed}" | tee -a "$OUTPUT_DIR/result.txt"

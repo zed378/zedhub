@@ -62,6 +62,10 @@ const (
 	MaxCIDRStringBytes      = 64 // Initial P1 bound
 	MaxEndpointStringBytes  = 64 // Initial P1 bound (numeric ip:port or [ipv6]:port <= 47 bytes)
 
+	// MaxCandidatesPerPeer includes the administrator's endpoint (ADR-127,
+	// ADR-169, ADR-180, initial value).
+	MaxCandidatesPerPeer = 8
+
 	// Relay map and token message bounds (initial values, P2-04 sections 9.3, 9.4, 13.1, 13.7).
 	MaxEnabledRelays           = 16
 	MaxRelayHostnameBytes      = 253

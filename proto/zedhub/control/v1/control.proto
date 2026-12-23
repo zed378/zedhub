@@ -205,6 +205,13 @@ message PeerView {
   // Protocol 1.1 only. Empty when the peer has not registered a disco key;
   // otherwise a 32-byte X25519 public key (ADR-172, ADR-174).
   bytes disco_public_key = 8;
+  // Protocol 1.1 only. The relay this peer is connected to; empty when it is
+  // not known now (ADR-180, ADR-181). It may name a relay missing from the
+  // recipient's map, because the map and a peer can change in separate deltas.
+  string home_relay_id = 9;
+  // Protocol 1.1 only. Numeric "ip:port" or "[ipv6]:port", in ascending order.
+  // At most 8 together with endpoints (ADR-180). Never proof of a path.
+  repeated string candidates = 10;
 }
 
 // InboundEchoGrant describes one explicit source grant for echo traffic.
@@ -265,6 +272,43 @@ message CallMeMaybeHint {
   string source_node_id = 1;
 }
 
+// SetHomeRelayRequest publishes the relay this node is connected to. Protocol
+// 1.1 only. An empty relay_id clears the value (ADR-180).
+message SetHomeRelayRequest {
+  string relay_id = 1;
+}
+
+// SetHomeRelayResponse refuses a relay that is not enabled. The stream stays
+// open, because the relay may be removed at the same moment.
+message SetHomeRelayResponse {
+  bool accepted = 1;
+}
+
+// CandidateClass tells how a node found its own candidate.
+enum CandidateClass {
+  CANDIDATE_CLASS_UNSPECIFIED = 0;
+  CANDIDATE_CLASS_LOCAL = 1;
+  CANDIDATE_CLASS_REFLEXIVE = 2;
+}
+
+// PublishedCandidate is one numeric UDP candidate of the sending node.
+message PublishedCandidate {
+  CandidateClass class = 1;
+  string addr_port = 2;
+}
+
+// PublishCandidatesRequest replaces all candidates of the sending node, at most
+// 8. Protocol 1.1 only. The controller keeps them in memory only (ADR-180).
+message PublishCandidatesRequest {
+  repeated PublishedCandidate candidates = 1;
+}
+
+// PublishCandidatesResponse counts the entries that were kept. It says nothing
+// about peers (AB-12).
+message PublishCandidatesResponse {
+  uint32 accepted_count = 1;
+}
+
 // ADR-067: only hello, then challenge request, then proof or ENROLL may
 // precede authorization. Empty/unknown-only and out-of-order payloads close it.
 message AgentMessage {
@@ -277,6 +321,8 @@ message AgentMessage {
     RelayTokenRequest relay_token_request = 6;
     SetDiscoKeyRequest set_disco_key = 7;
     CallMeMaybeRequest call_me_maybe_request = 8;
+    SetHomeRelayRequest set_home_relay = 9;
+    PublishCandidatesRequest publish_candidates = 10;
   }
 }
 
@@ -294,6 +340,8 @@ message ControllerMessage {
     SetDiscoKeyResponse set_disco_key_response = 8;
     CallMeMaybeResponse call_me_maybe_response = 9;
     CallMeMaybeHint call_me_maybe_hint = 10;
+    SetHomeRelayResponse set_home_relay_response = 11;
+    PublishCandidatesResponse publish_candidates_response = 12;
   }
 }
 

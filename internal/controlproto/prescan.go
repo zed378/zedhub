@@ -39,6 +39,11 @@ const (
 	kindCallMeMaybeRequest
 	kindCallMeMaybeResponse
 	kindCallMeMaybeHint
+	kindSetHomeRelayRequest
+	kindSetHomeRelayResponse
+	kindPublishCandidatesRequest
+	kindPublishedCandidate
+	kindPublishCandidatesResponse
 )
 
 type fieldRule struct {
@@ -66,6 +71,9 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		7: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetDiscoKeyRequest, minMinor: 1},
 		// ADR-167, ADR-175: Phase 2 call-me-maybe requests are accepted on protocol 1.1 only.
 		8: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeRequest, minMinor: 1},
+		// ADR-167, ADR-180: the home relay and candidates are published on protocol 1.1 only.
+		9:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetHomeRelayRequest, minMinor: 1},
+		10: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindPublishCandidatesRequest, minMinor: 1},
 	},
 	kindControllerMessage: {
 		1: {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
@@ -81,6 +89,9 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		// ADR-167, ADR-175: Phase 2 call-me-maybe responses and hints are accepted on protocol 1.1 only.
 		9:  {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindCallMeMaybeResponse, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeHint, minMinor: 1},
+		// ADR-167, ADR-180: answers to the messages above.
+		11: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindSetHomeRelayResponse, minMinor: 1},
+		12: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindPublishCandidatesResponse, minMinor: 1},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -195,6 +206,22 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 	kindCallMeMaybeHint: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
 	},
+	kindSetHomeRelayRequest: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+	},
+	kindSetHomeRelayResponse: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+	},
+	kindPublishCandidatesRequest: {
+		1: {wireType: protowire.BytesType, maxBytes: 80, maxCount: MaxCandidatesPerPeer, nested: kindPublishedCandidate},
+	},
+	kindPublishedCandidate: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: 1},
+	},
+	kindPublishCandidatesResponse: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+	},
 	kindSelfNode: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
 		2: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
@@ -213,6 +240,9 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		7: {wireType: protowire.VarintType, maxCount: 1},
 		// ADR-167, ADR-174: Phase 2 disco_public_key is accepted on protocol 1.1 only.
 		8: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1, minMinor: 1},
+		// ADR-167, ADR-180: Phase 2 home_relay_id and candidates are accepted on protocol 1.1 only.
+		9:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1, minMinor: 1},
+		10: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxCandidatesPerPeer, minMinor: 1},
 	},
 	kindInboundEchoGrant: {
 		1: {wireType: protowire.BytesType, maxBytes: MaxGrantIDBytes, maxCount: 1},

@@ -311,6 +311,22 @@ func ValidateAgentMessageForVersion(msg *controlv1.AgentMessage, minor uint32) e
 			return fmt.Errorf("%w: nil call_me_maybe_request payload", ErrMalformedMessage)
 		}
 		return ValidateCallMeMaybeRequest(p.CallMeMaybeRequest)
+	case *controlv1.AgentMessage_SetHomeRelay:
+		if minor < 1 {
+			return fmt.Errorf("%w: set_home_relay prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil set_home_relay payload", ErrMalformedMessage)
+		}
+		return ValidateSetHomeRelayRequest(p.SetHomeRelay)
+	case *controlv1.AgentMessage_PublishCandidates:
+		if minor < 1 {
+			return fmt.Errorf("%w: publish_candidates prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil publish_candidates payload", ErrMalformedMessage)
+		}
+		return ValidatePublishCandidatesRequest(p.PublishCandidates)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -405,6 +421,22 @@ func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor
 			return fmt.Errorf("%w: nil call_me_maybe_hint payload", ErrMalformedMessage)
 		}
 		return ValidateCallMeMaybeHint(p.CallMeMaybeHint)
+	case *controlv1.ControllerMessage_SetHomeRelayResponse:
+		if minor < 1 {
+			return fmt.Errorf("%w: set_home_relay_response prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil set_home_relay_response payload", ErrMalformedMessage)
+		}
+		return ValidateSetHomeRelayResponse(p.SetHomeRelayResponse)
+	case *controlv1.ControllerMessage_PublishCandidatesResponse:
+		if minor < 1 {
+			return fmt.Errorf("%w: publish_candidates_response prohibited on protocol 1.0", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil publish_candidates_response payload", ErrMalformedMessage)
+		}
+		return ValidatePublishCandidatesResponse(p.PublishCandidatesResponse)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -836,7 +868,7 @@ func validatePeerViewForVersion(peer *controlv1.PeerView, minor uint32) error {
 			return err
 		}
 	}
-	return nil
+	return ValidatePeerPathFields(peer, minor)
 }
 
 func validateInboundEchoGrant(g *controlv1.InboundEchoGrant) error {

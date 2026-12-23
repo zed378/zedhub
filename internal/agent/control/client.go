@@ -146,7 +146,9 @@ type ClientConfig struct {
 	Authenticator     Authenticator
 	NetmapHandler     NetmapHandler
 	// Disco enables disco key registration and hints on protocol 1.1 streams.
-	Disco         *DiscoConfig
+	Disco *DiscoConfig
+	// Paths enables home relay and candidate publishing on protocol 1.1 streams.
+	Paths         *PathsConfig
 	StateObserver func(ClientStatus)
 	// AttemptObserver receives the already sanitized error that ended a connect
 	// attempt, for operator diagnostics. It never sees credentials (AB-21).
@@ -179,6 +181,7 @@ type Client struct {
 	status       ClientStatus
 	tokenSession *relayTokenSession
 	discoSession *discoSession
+	pathsSession *pathsSession
 	now          func() time.Time
 }
 
@@ -464,7 +467,13 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 
 	var tokenSession *relayTokenSession
 	var disco *discoSession
+	var paths *pathsSession
 	defer func() {
+		if paths != nil {
+			c.clearPathsSession(paths)
+			cancelStream(streamCause)
+			paths.closeAndWait()
+		}
 		if disco != nil {
 			c.setDiscoSession(nil)
 			cancelStream(streamCause)
@@ -514,6 +523,12 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 			}
 			continue
 		}
+		if isPathMessage(msg) {
+			if err := paths.handle(msg); err != nil {
+				return healthy, err
+			}
+			continue
+		}
 		env := msg.GetNetmap()
 		if env == nil {
 			return healthy, errors.New("unexpected non-netmap message after authentication")
@@ -539,6 +554,11 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 				disco = &discoSession{cfg: *c.cfg.Disco, stream: shared, cancelStream: cancelStream}
 				disco.registerKey(time.Now())
 				c.setDiscoSession(disco)
+			}
+			if c.cfg.Paths != nil {
+				paths = newPathsSession(*c.cfg.Paths, shared, cancelStream)
+				c.setPathsSession(paths)
+				paths.notifyReady()
 			}
 		}
 		healthy = true

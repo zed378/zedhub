@@ -145,7 +145,9 @@ type ClientConfig struct {
 	DialTimeout       time.Duration // Defaults to 10s
 	Authenticator     Authenticator
 	NetmapHandler     NetmapHandler
-	StateObserver     func(ClientStatus)
+	// Disco enables disco key registration and hints on protocol 1.1 streams.
+	Disco         *DiscoConfig
+	StateObserver func(ClientStatus)
 	// AttemptObserver receives the already sanitized error that ended a connect
 	// attempt, for operator diagnostics. It never sees credentials (AB-21).
 	AttemptObserver func(error)
@@ -176,6 +178,7 @@ type Client struct {
 	running      bool
 	status       ClientStatus
 	tokenSession *relayTokenSession
+	discoSession *discoSession
 	now          func() time.Time
 }
 
@@ -460,7 +463,13 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	c.setStatus(ClientStatus{State: StateConnected})
 
 	var tokenSession *relayTokenSession
+	var disco *discoSession
 	defer func() {
+		if disco != nil {
+			c.setDiscoSession(nil)
+			cancelStream(streamCause)
+			disco.closeAndWait()
+		}
 		if tokenSession != nil {
 			c.clearTokenSession(tokenSession)
 			cancelStream(streamCause)
@@ -499,6 +508,12 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 			}
 			continue
 		}
+		if isDiscoMessage(msg) {
+			if err := disco.handle(msg); err != nil {
+				return healthy, err
+			}
+			continue
+		}
 		env := msg.GetNetmap()
 		if env == nil {
 			return healthy, errors.New("unexpected non-netmap message after authentication")
@@ -517,8 +532,14 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 			return healthy, sanitizeTransportError("handle netmap", err)
 		}
 		if !subscriptionReady && selectedVer.Minor >= 1 {
-			tokenSession = newRelayTokenSession(stream, cancelStream)
+			shared := &serialSendStream{BidiStreamingClient: stream}
+			tokenSession = newRelayTokenSession(shared, cancelStream)
 			c.setTokenSession(tokenSession)
+			if c.cfg.Disco != nil {
+				disco = &discoSession{cfg: *c.cfg.Disco, stream: shared, cancelStream: cancelStream}
+				disco.registerKey(time.Now())
+				c.setDiscoSession(disco)
+			}
 		}
 		healthy = true
 		subscriptionReady = true

@@ -188,7 +188,9 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		}
 		boundConfig := *cfg
 		boundConfig.ControllerURL = origin
-		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events)}, events)
+		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events),
+			// Nodes enrolled before P2-02 register their disco key here (ADR-173).
+			Disco: &control.DiscoConfig{PublicKey: keyIdentity.PublicKeys().Disco}}, events)
 		if err != nil {
 			return err
 		}

@@ -85,6 +85,7 @@ type StatusSnapshot struct {
 type AuthorizedPeer struct {
 	NodeID            string
 	NodePublicKey     [controlproto.WireGuardPublicKeySize]byte
+	DiscoPublicKey    [controlproto.DiscoPublicKeySize]byte // Zero when the peer has none.
 	Addresses         []netip.Addr
 	MayInitiateEcho   bool
 	LeaseExpiresUnixS int64
@@ -140,6 +141,11 @@ type Receiver struct {
 	// expiry and 1.0 snapshots, which carry no map, but not Detach.
 	lastRelayMap  *controlv1.RelayMap
 	relayMapEpoch uint64
+	// ADR-174: the disco key of each peer in the last accepted 1.1 view, with the
+	// history epoch and policy revision of that view. The zero key means none.
+	discoKeys     map[string][controlproto.DiscoPublicKeySize]byte
+	discoEpoch    uint64
+	discoRevision uint64
 
 	statusMu sync.RWMutex
 	status   StatusSnapshot
@@ -193,6 +199,36 @@ func canonicalRelayMap(m *controlv1.RelayMap) *controlv1.RelayMap {
 		slices.Sort(e.Addresses)
 	}
 	return out
+}
+
+// discoKeysConflictLocked reports whether a peer's disco key changed without a
+// higher policy revision. The authorization digest does not cover these keys
+// (ADR-174). A 1.0 view carries none, so it is neither checked nor remembered.
+func (r *Receiver) discoKeysConflictLocked(minor uint32, epoch, revision uint64, peers []*controlv1.PeerView) bool {
+	if minor < 1 || epoch != r.discoEpoch || revision > r.discoRevision {
+		return false
+	}
+	for _, p := range peers {
+		var next [controlproto.DiscoPublicKeySize]byte
+		copy(next[:], p.GetDiscoPublicKey())
+		if prev, known := r.discoKeys[p.GetNodeId()]; known && prev != next {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Receiver) rememberDiscoKeysLocked(minor uint32, epoch, revision uint64, peers []*controlv1.PeerView) {
+	if minor < 1 {
+		return
+	}
+	r.discoKeys = make(map[string][controlproto.DiscoPublicKeySize]byte, len(peers))
+	for _, p := range peers {
+		var key [controlproto.DiscoPublicKeySize]byte
+		copy(key[:], p.GetDiscoPublicKey())
+		r.discoKeys[p.GetNodeId()] = key
+	}
+	r.discoEpoch, r.discoRevision = epoch, revision
 }
 
 func (r *Receiver) clearInstalledLocked() {
@@ -308,6 +344,7 @@ func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
 	for _, installed := range r.installedView.GetPeers() {
 		peer := AuthorizedPeer{NodeID: installed.GetNodeId(), MayInitiateEcho: installed.GetMayInitiateEcho(), LeaseExpiresUnixS: r.leaseExpiresUnixS}
 		copy(peer.NodePublicKey[:], installed.GetNodePublicKey())
+		copy(peer.DiscoPublicKey[:], installed.GetDiscoPublicKey())
 		for _, address := range installed.GetAllowedIps() {
 			prefix, err := netip.ParsePrefix(address)
 			if err != nil {
@@ -360,6 +397,7 @@ func (r *Receiver) DetachContext(ctx context.Context) error {
 	r.clearInstalledLocked()
 	r.expiredView = nil
 	r.lastRelayMap, r.relayMapEpoch = nil, 0
+	r.discoKeys, r.discoEpoch, r.discoRevision = nil, 0, 0
 	r.leaseExpired = false
 	r.versionMu.Lock()
 	r.hasStreamMinor = false
@@ -511,7 +549,8 @@ func (r *Receiver) handleSnapshotLocked(
 	if fence != nil && env.GetHistoryEpoch() < fence.epoch {
 		return fmt.Errorf("%w: snapshot history_epoch regressed", ErrSequenceDivergence)
 	}
-	if r.relayMapConflictsLocked(env.GetHistoryEpoch(), snap.GetRelayMap()) {
+	if r.relayMapConflictsLocked(env.GetHistoryEpoch(), snap.GetRelayMap()) ||
+		r.discoKeysConflictLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), snap.GetPeers()) {
 		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
 		return ErrPolicyRevisionConflict
 	}
@@ -578,6 +617,7 @@ func (r *Receiver) handleSnapshotLocked(
 	r.installedAuthDigest = authDigest
 	r.installedView = effective
 	r.rememberRelayMapLocked(env.GetHistoryEpoch(), effective.GetRelayMap())
+	r.rememberDiscoKeysLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), effective.GetPeers())
 	r.sourceSnapshot = srcClone
 	r.leaseIssuedUnixS = env.GetLeaseIssuedUnixS()
 	r.leaseExpiresUnixS = env.GetLeaseExpiresUnixS()
@@ -623,7 +663,8 @@ func (r *Receiver) handleDeltaLocked(
 		return ErrLeaseExpired
 	}
 
-	if r.relayMapConflictsLocked(env.GetHistoryEpoch(), delta.GetRelayMapUpdate()) {
+	if r.relayMapConflictsLocked(env.GetHistoryEpoch(), delta.GetRelayMapUpdate()) ||
+		r.discoKeysConflictLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), delta.GetUpsertPeers()) {
 		r.applier.OnIntegrityError(ctx, ErrPolicyRevisionConflict)
 		return ErrPolicyRevisionConflict
 	}
@@ -685,6 +726,7 @@ func (r *Receiver) handleDeltaLocked(
 	r.installedAuthDigest = authDigest
 	r.installedView = candidate
 	r.rememberRelayMapLocked(env.GetHistoryEpoch(), candidate.GetRelayMap())
+	r.rememberDiscoKeysLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), candidate.GetPeers())
 	r.monoDeadline = candidateDeadline
 	r.updatePeerDeadlineLocked(monoNow, wallNow, false)
 	r.updateStatusLocked()

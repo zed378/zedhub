@@ -230,3 +230,41 @@ func TestAB01_AB02_EnrollRejectsSubstitutedResults(t *testing.T) {
 		})
 	}
 }
+
+func TestEnroll_SendsDiscoKey(t *testing.T) {
+	cfg := enrollmentTestConfig(t)
+	got := make(chan []byte, 1)
+	serveEnrollmentTest(t, &cfg, func(stream grpc.BidiStreamingServer[controlv1.AgentMessage, controlv1.ControllerMessage]) error {
+		for _, msg := range []*controlv1.ControllerMessage{
+			{Payload: &controlv1.ControllerMessage_Hello{Hello: &controlv1.VersionHelloResponse{SelectedMajor: 1}}},
+			{Payload: &controlv1.ControllerMessage_Challenge{Challenge: &controlv1.MachineChallenge{ControllerId: "controller.test", Nonce: make([]byte, 32), AttemptId: make([]byte, 16), ControllerBootEpoch: make([]byte, 16), SelectedMajor: 1}}},
+		} {
+			if _, err := stream.Recv(); err != nil {
+				return err
+			}
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+		}
+		msg, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		got <- msg.GetEnroll().GetDiscoPublicKey()
+		return status.Error(codes.PermissionDenied, "done")
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := Enroll(ctx, cfg); err == nil {
+		t.Fatal("refused enrollment reported success")
+	}
+	want := cfg.Identity.PublicKeys().Disco
+	select {
+	case key := <-got:
+		if !bytes.Equal(key, want[:]) {
+			t.Fatal("enrollment does not carry the node's disco key")
+		}
+	default:
+		t.Fatal("no enrollment request reached the controller")
+	}
+}

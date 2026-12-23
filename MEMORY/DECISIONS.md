@@ -3376,3 +3376,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Hold back the first probes until the router has answered (delays every start and does not help with old flows or with routers that only forward inbound packets). Accept one direction over the relay (loads the relay for as long as the pair talks).
 
 **Consequences**: Someone who captures a ping and delivers it first from another address can cause a few 126-byte probes to that address, within the limit per destination. If they also forward the probes both ways, they can become the path of the pair. They then see ciphertext and can drop it, as anyone on the path can, and the existing path checks return the traffic to the relay.
+
+## ADR-189 — Recovery after a network change
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (all values are `initial value`, the recovery times are `target`) |
+| Task | P2-09 (PG-13, NFR-06; extends ADR-127, ADR-139 and ADR-185) |
+| Decision maker | Product owner |
+
+**Context**: The documents ask for recovery after a network change but set no time. The agent reads its addresses every 30 s, treats a silent relay connection as dead after 60 s, and does not notice a controller stream that went silent.
+
+**Decision**: (1) After a network change, peer traffic works again within 15 s over any path, and within 45 s directly when the NATs allow it. (2) On Linux the agent listens to kernel notifications about addresses and routes, and compares every 5 s as a fallback. Notifications that come together count as one change. (3) The agent closes at once the controller and relay connections whose local address is gone or whose route changed, and reconnects after a random delay. Other connections stay. A control stream that is silent for 90 s, 3 keepalives of ADR-139, is closed too, once it has carried a keepalive. (4) Reflexive and mapped addresses of the old network are dropped and found again. Direct paths are checked at once, and one without an answer in 2 s gives its traffic to the relay. Identity, grants and WireGuard sessions stay.
+
+**Alternatives considered**: Recovery in 10 s and 30 s (the measured fallback already takes about 10 s) or 30 s and 60 s (users would notice). Only a check every 5 s (adds up to 5 s to each change). Closing all connections on every change (a new container interface would cut healthy ones). Keeping old addresses until they expire (peers try dead addresses for up to 120 s).
+
+**Consequences**: A mapping in the old router stays until its lease ends, at most 1 h. Windows and macOS have only the 5 s check. The lab measures the targets; until then they are not a promise.

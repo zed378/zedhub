@@ -157,8 +157,9 @@ type Client struct {
 	rootCAs *x509.CertPool
 	packets chan RelayPacket // bounded; never closed
 
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx        context.Context
+	cancel     context.CancelFunc
+	tokenCoord *tokenCoordinator
 
 	mu       sync.RWMutex
 	closed   bool
@@ -233,11 +234,21 @@ func New(cfg Config) (*Client, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Client{
-		cfg:      cfg,
-		rootCAs:  rootCAs,
-		packets:  make(chan RelayPacket, cfg.InboundQueueSize),
-		ctx:      ctx,
-		cancel:   cancel,
+		cfg:     cfg,
+		rootCAs: rootCAs,
+		packets: make(chan RelayPacket, cfg.InboundQueueSize),
+		ctx:     ctx,
+		cancel:  cancel,
+		tokenCoord: newTokenCoordinator(
+			ctx,
+			cfg.TokenFetcher,
+			cfg.NetworkID,
+			cfg.SourceNodeID,
+			cfg.DialTimeout,
+			cfg.Now,
+			cfg.Wait,
+			cfg.BackoffJitter,
+		),
 		sessions: make(map[[RelayIDSize]byte]*relaySession),
 	}, nil
 }
@@ -355,6 +366,7 @@ func (c *Client) Close() {
 	for _, s := range sessions {
 		s.stopAndWait()
 	}
+	c.tokenCoord.stopAndWait()
 }
 
 func (c *Client) getOrCreateSession(relayID [RelayIDSize]byte, relay *controlv1.RelayEntry) (*relaySession, error) {

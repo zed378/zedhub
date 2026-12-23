@@ -133,7 +133,9 @@ func TestRelayClient_IdleSessionIsReplaced(t *testing.T) {
 func TestRelayClient_FirstPacketOfAuthorizedPeerIsDelivered(t *testing.T) {
 	c, srv, _ := newRetireFixture(t)
 	// ADR-178: peer C may send before this node holds a pair for it.
-	c.cfg.AuthorizedPeer = func(key [PeerKeySize]byte) bool { return key == testPeerCWGKey }
+	// Peer B is in the installed view as well (P2-06 U5 re-checks AuthorizedPeer
+	// before admitting a token).
+	c.cfg.AuthorizedPeer = func(key [PeerKeySize]byte) bool { return key == testPeerBWGKey || key == testPeerCWGKey }
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := c.EnsurePair(ctx, srv.entry(), testPeerBWGKey, testPeerBID); err != nil {

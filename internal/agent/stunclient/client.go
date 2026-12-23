@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"sync"
 	"time"
@@ -123,6 +124,11 @@ type Snapshot struct {
 	LastCycle     CycleCounts
 	Cycles        uint64
 	TotalRejected uint64
+	// LastRTTs holds the measured round-trip time per server address from the
+	// last completed cycle, or no entry when a server did not answer, failed its
+	// initial send, or required retransmission (Karn's rule, P2-06 U2).
+	// Derived from the monotonic clock readings returned by Clock.Now.
+	LastRTTs map[netip.AddrPort]time.Duration
 }
 
 // Option configures a Client.
@@ -169,16 +175,19 @@ func (r realTimer) Reset(d time.Duration) bool { return r.t.Reset(d) }
 func (r realTimer) Stop() bool                 { return r.t.Stop() }
 
 type pendingTx struct {
-	server   netip.AddrPort
-	id       stun.TransactionID
-	packet   []byte
-	attempts int
-	nextAt   time.Time
+	server      netip.AddrPort
+	id          stun.TransactionID
+	packet      []byte
+	attempts    int
+	nextAt      time.Time
+	sentAt      time.Time
+	rttEligible bool
 }
 
 type cycleState struct {
 	servers []netip.AddrPort
 	answers map[netip.AddrPort]netip.AddrPort
+	rtts    map[netip.AddrPort]time.Duration
 	counts  CycleCounts
 }
 
@@ -245,7 +254,9 @@ func (c *Client) Trigger() {
 func (c *Client) Snapshot() Snapshot {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.snapshot
+	snap := c.snapshot
+	snap.LastRTTs = maps.Clone(c.snapshot.LastRTTs)
+	return snap
 }
 
 // Run executes the discovery event loop until ctx is cancelled. It spawns no
@@ -371,13 +382,14 @@ func (c *Client) startCycle(now time.Time) {
 		c.cycle = nil
 		c.failStreak = 0
 		c.nextCycleAt = now.Add(RefreshInterval)
-		c.storeSnapshot(MappingIndeterminate, MappingIndeterminate, CycleCounts{})
+		c.storeSnapshot(MappingIndeterminate, MappingIndeterminate, CycleCounts{}, nil)
 		return
 	}
 
 	cs := &cycleState{
 		servers: servers,
 		answers: make(map[netip.AddrPort]netip.AddrPort, len(servers)),
+		rtts:    make(map[netip.AddrPort]time.Duration, len(servers)),
 		counts:  CycleCounts{Servers: len(servers)},
 	}
 	c.cycle = cs
@@ -402,10 +414,16 @@ func (c *Client) startCycle(now time.Time) {
 			attempts: 1,
 			nextAt:   now.Add(retryWaits[0]),
 		}
-		if c.transport.SendSTUN(srv, bytes.Clone(tx.packet)) != nil {
+		sentAt := c.clock.Now()
+		sendErr := c.transport.SendSTUN(srv, bytes.Clone(tx.packet))
+		if sendErr != nil {
 			// A send error counts as a lost attempt; retry stays on schedule.
 			cs.counts.SendErrors++
 		}
+		tx.sentAt = sentAt
+		// Karn's rule (P2-06 U2): only an unretried, cleanly sent attempt has an
+		// unambiguous transmission timestamp.
+		tx.rttEligible = sendErr == nil
 		c.pending = append(c.pending, tx)
 	}
 
@@ -432,6 +450,9 @@ func (c *Client) handleTimer(now time.Time) {
 			if c.transport.SendSTUN(tx.server, bytes.Clone(tx.packet)) != nil {
 				c.cycle.counts.SendErrors++
 			}
+			// Retries reuse the same transaction ID per RFC 8489 §6.2.1, so Karn's
+			// rule forbids taking an RTT once retransmitted (P2-06 U2).
+			tx.rttEligible = false
 			tx.nextAt = now.Add(retryWaits[tx.attempts])
 			tx.attempts++
 			kept = append(kept, tx)
@@ -485,6 +506,12 @@ func (c *Client) handlePacket(now time.Time, pkt Packet) {
 
 	c.cycle.answers[tx.server] = resp.Mapped
 	c.cycle.counts.Answered++
+	// time.Time.Sub uses monotonic clock readings when both timestamps carry one.
+	if tx.rttEligible && tx.attempts == 1 {
+		if rtt := now.Sub(tx.sentAt); rtt >= 0 {
+			c.cycle.rtts[tx.server] = rtt
+		}
+	}
 
 	if c.observer != nil {
 		c.observer.ObserveReflexive(resp.Mapped, tx.server)
@@ -526,14 +553,19 @@ func (c *Client) finishCycle(now time.Time) {
 		}
 	}
 	c.nextCycleAt = now.Add(delay)
-	c.storeSnapshot(v4, v6, cs.counts)
+	var rtts map[netip.AddrPort]time.Duration
+	if len(cs.rtts) > 0 {
+		rtts = cs.rtts
+	}
+	c.storeSnapshot(v4, v6, cs.counts, rtts)
 }
 
-func (c *Client) storeSnapshot(v4, v6 Mapping, counts CycleCounts) {
+func (c *Client) storeSnapshot(v4, v6 Mapping, counts CycleCounts, rtts map[netip.AddrPort]time.Duration) {
 	c.mu.Lock()
 	c.snapshot.IPv4 = v4
 	c.snapshot.IPv6 = v6
 	c.snapshot.LastCycle = counts
+	c.snapshot.LastRTTs = rtts
 	c.snapshot.Cycles++
 	c.mu.Unlock()
 }

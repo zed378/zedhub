@@ -1,8 +1,8 @@
 # 02 — Disco Messages
 
-**Status:** Specified: ADR-135 and ADR-127 directions accepted for Phase 2; exact wire schema specified in P2.
+**Status:** Specified for Phase 2 (ADR-127, ADR-135, ADR-172 to ADR-175); in development, not released.
 
-This document defines the semantics and security requirements for encrypted, authenticated path-discovery messages between permitted Zedhub peers. Disco establishes which endpoint pair works; WireGuard encrypts user traffic. ADR-007 fixes the traversal approach, while the disco envelope, cryptographic construction, and timing remain explicit plan gaps.
+This document defines the semantics and security requirements for encrypted, authenticated path-discovery messages between permitted Zedhub peers. Disco establishes which endpoint pair works; WireGuard encrypts user traffic. ADR-007 fixes the traversal approach, ADR-172 to ADR-175 fix the envelope, the cryptographic construction and the hint transport. The byte layout and golden vectors are in section 12 of the [P2-02 specification](../../MEMORY/specs/P2-02-disco-keys-and-probes.md).
 
 ## Role and boundaries
 
@@ -27,15 +27,15 @@ Hosting and certificate details remain Q-01 in [the backlog](../../TASKS/BACKLOG
 
 Private keys stay on the node that generated them.
 Only public keys are distributed by the controller.
-Under ADR-135 (PG-10, SG-11), Phase 2 disco messages are sealed with Curve25519 boxes between the peers' disco keys using a random nonce, bound to the node pair and a transaction ID that the reply must repeat, with replays inside a `30 s` window (`initial value`) rejected. Candidate hints travel through the controller, and probes travel over UDP. Exact binary wire encoding, parser limits, and fuzz targets are specified in Phase 2 (`P2`, AB-06 and AB-07 mandatory).
+Phase 2 disco messages are sealed with XChaCha20-Poly1305 and a random 24-byte nonce. Each direction of a node pair has its own key, derived with HKDF-SHA256 from the X25519 agreement of the two disco keys and bound to the network and both nodes (ADR-172). A reply must repeat the transaction ID, and replays inside a `30 s` window (`initial value`) are rejected (ADR-135). Hints travel through the controller and probes travel over UDP.
+A node registers its disco key at enrollment, or once over an authenticated 1.1 stream if it enrolled earlier. The controller refuses a different key later, a key of another node, and zero, low-order or non-canonical keys (ADR-173). Only peers that may see the node receive the key, on 1.1 only.
 Do not invent a cipher suite or copy another VPN's discovery protocol.
 Zedhub is wire-incompatible with other VPN projects.
 See [key management](../SECURITY/03-KEY-MANAGEMENT.md).
 
 ## Logical message catalog
 
-Labels describe semantics, not assigned type numbers or final schema names.
-The envelope and payload encoding are PG-10.
+`Ping` and `Pong` are UDP datagrams of exactly 126 bytes that start with `ZHD1`, so a reply is never larger than its request (ADR-175). The hint is not a UDP message.
 
 | Message | Sender intent | Receiver obligation |
 |---|---|---|
@@ -44,7 +44,7 @@ The envelope and payload encoding are PG-10.
 | Call-me-maybe style hint | Ask a permitted peer to refresh probing | Treat as a bounded hint, never proof of reachability |
 
 A hint cannot grant membership, add a WireGuard peer, approve a route, or relax ACL.
-Its transport and whether it carries candidates or references existing candidates are PG-10.
+It is the rate-limited `CallMeMaybeRequest` of the 1.1 control stream, which the controller forwards as `CallMeMaybeHint` only between active peers that may see each other. It carries a node ID and no addresses, and the sender gets the same answer in every case (ADR-175, AB-12).
 Using this descriptive name does not adopt another project's schema.
 
 ## Probe flow
@@ -89,9 +89,9 @@ Controller validation does not replace the receiving agent's checks.
 
 Reject malformed, unauthenticated, or undecryptable messages without changing paths.
 Unsolicited pongs cannot establish a path.
-Under ADR-135, messages are sealed with Curve25519 boxes between disco keys using a random nonce, bound to the node pair and a transaction ID repeated by the reply, and replays inside `30 s` (`initial value`) are rejected.
+A `Pong` counts only when it matches a live probe in peer, remote address, transaction ID, boot epoch and sequence. The address that it reports is an untrusted hint (ADR-175).
 Bound outstanding probes and discard expired state (`4` concurrent probes, `250 ms` to `4 s` backoff, `25 s` keepalive, `initial value`, ADR-127).
-Exact wire framing and key-rotation overlap are specified in Phase 2 (`P2`, PG-10, SG-03).
+Disco key rotation is planned for Phase 3 (ADR-173).
 Authenticated messages from compromised members still require resource and policy checks.
 
 ## Scheduling and selection
@@ -147,6 +147,6 @@ That exit criterion is required evidence, not a claim about every real-world net
 
 ## Gap handoff
 
-PG-10 and SG-11 (direction decided by ADR-135, ADR-127): Phase 2 specifies the exact binary message schema, parser bounds, fuzz targets, port-mapping lifecycle, and HTTP-only egress details; none are implemented in Phase 1.
+PG-10 and SG-11: ADR-172 to ADR-175 and the P2-02 specification define the message schema, parser bounds and fuzz targets. The port-mapping lifecycle belongs to P2-08.
 SG-03 covers resource and timing budgets.
 All numeric constants above are `initial value` and require P2 lab verification and AB-06/AB-07 tests.

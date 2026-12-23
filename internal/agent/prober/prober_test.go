@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/disco"
@@ -390,112 +391,121 @@ func advanceAndSettle(t *testing.T, clk *fakeClock, d time.Duration) {
 	}
 }
 
+// The bubble makes the test advance the clock only when the prober loop is idle.
+// Otherwise the loop could set its timer from a time before the step.
 func TestProber_PairingConcurrencyBackoffKeepalive(t *testing.T) {
-	p, clk, fd, stop := startProber(t)
-	defer stop()
+	synctest.Test(t, func(t *testing.T) {
+		p, clk, fd, stop := startProber(t)
+		defer stop()
 
-	// 1 admin endpoint + 8 discovered candidates => admin first, total capped at 8,
-	// duplicates removed.
-	cands := []string{
-		"198.18.1.2:51820",
-		"198.18.1.1:51820", // dup of admin
-		"198.18.1.3:51820",
-		"198.18.1.4:51820",
-		"198.18.1.5:51820",
-		"198.18.1.6:51820",
-		"198.18.1.7:51820",
-		"198.18.1.8:51820",
-	}
-	prev := clk.resetCount()
-	p.SetPeers([]PeerInput{{
-		NodeID:        testPeerA,
-		HasDiscoKey:   true,
-		AdminEndpoint: "198.18.1.1:51820",
-		Candidates:    cands,
-	}}, nil)
-	clk.waitResetAfter(t, prev)
-	fd.waitHint(t, testPeerA)
-
-	// At most 4 concurrent probes per peer, admin endpoint first.
-	pings := fd.takePings()
-	if len(pings) != MaxPendingPerPeer {
-		t.Fatalf("initial pings = %d, want %d", len(pings), MaxPendingPerPeer)
-	}
-	if pings[0].dst.String() != "198.18.1.1:51820" {
-		t.Fatalf("first ping = %s, want admin endpoint 198.18.1.1:51820", pings[0].dst)
-	}
-	// Verify backoff sequence on a single dead candidate.
-	p.SetPeers([]PeerInput{{
-		NodeID:      testPeerB,
-		HasDiscoKey: true,
-		Candidates:  []string{"198.18.2.1:51820"},
-	}}, nil)
-	// Remove peerA so only peerB's backoff is observed.
-	prev = clk.resetCount()
-	p.SetPeers([]PeerInput{{
-		NodeID:      testPeerB,
-		HasDiscoKey: true,
-		Candidates:  []string{"198.18.2.1:51820"},
-	}}, nil)
-	clk.waitResetAfter(t, prev)
-	fd.waitHint(t, testPeerB)
-
-	initial := fd.takePings()
-	if len(initial) != 1 {
-		t.Fatalf("peerB initial pings = %d, want 1", len(initial))
-	}
-	wantDelays := []time.Duration{
-		250 * time.Millisecond,
-		500 * time.Millisecond,
-		1 * time.Second,
-		2 * time.Second,
-		4 * time.Second,
-	}
-	for i, wantWait := range wantDelays {
-		// Timeout after ProbeTimeout (2 s).
-		advanceAndSettle(t, clk, ProbeTimeout)
-		if n := fd.pingCount(); n != 0 {
-			t.Fatalf("attempt %d: unexpected early retry before backoff %s (got %d)", i+1, wantWait, n)
+		// 1 admin endpoint + 8 discovered candidates => admin first, total capped at 8,
+		// duplicates removed.
+		cands := []string{
+			"198.18.1.2:51820",
+			"198.18.1.1:51820", // dup of admin
+			"198.18.1.3:51820",
+			"198.18.1.4:51820",
+			"198.18.1.5:51820",
+			"198.18.1.6:51820",
+			"198.18.1.7:51820",
+			"198.18.1.8:51820",
 		}
-		if wantWait > time.Millisecond {
-			advanceAndSettle(t, clk, wantWait-time.Millisecond)
+		prev := clk.resetCount()
+		p.SetPeers([]PeerInput{{
+			NodeID:        testPeerA,
+			HasDiscoKey:   true,
+			AdminEndpoint: "198.18.1.1:51820",
+			Candidates:    cands,
+		}}, nil)
+		clk.waitResetAfter(t, prev)
+		fd.waitHint(t, testPeerA)
+
+		// At most 4 concurrent probes per peer, admin endpoint first.
+		synctest.Wait()
+		pings := fd.takePings()
+		if len(pings) != MaxPendingPerPeer {
+			t.Fatalf("initial pings = %d, want %d", len(pings), MaxPendingPerPeer)
+		}
+		if pings[0].dst.String() != "198.18.1.1:51820" {
+			t.Fatalf("first ping = %s, want admin endpoint 198.18.1.1:51820", pings[0].dst)
+		}
+		// Verify backoff sequence on a single dead candidate.
+		p.SetPeers([]PeerInput{{
+			NodeID:      testPeerB,
+			HasDiscoKey: true,
+			Candidates:  []string{"198.18.2.1:51820"},
+		}}, nil)
+		// Remove peerA so only peerB's backoff is observed.
+		prev = clk.resetCount()
+		p.SetPeers([]PeerInput{{
+			NodeID:      testPeerB,
+			HasDiscoKey: true,
+			Candidates:  []string{"198.18.2.1:51820"},
+		}}, nil)
+		clk.waitResetAfter(t, prev)
+		fd.waitHint(t, testPeerB)
+
+		synctest.Wait()
+		initial := fd.takePings()
+		if len(initial) != 1 {
+			t.Fatalf("peerB initial pings = %d, want 1", len(initial))
+		}
+		wantDelays := []time.Duration{
+			250 * time.Millisecond,
+			500 * time.Millisecond,
+			1 * time.Second,
+			2 * time.Second,
+			4 * time.Second,
+		}
+		for i, wantWait := range wantDelays {
+			// Timeout after ProbeTimeout (2 s).
+			advanceAndSettle(t, clk, ProbeTimeout)
 			if n := fd.pingCount(); n != 0 {
-				t.Fatalf("attempt %d: retried too early before %s", i+1, wantWait)
+				t.Fatalf("attempt %d: unexpected early retry before backoff %s (got %d)", i+1, wantWait, n)
 			}
-			advanceAndSettle(t, clk, time.Millisecond)
-		} else {
-			advanceAndSettle(t, clk, wantWait)
+			if wantWait > time.Millisecond {
+				advanceAndSettle(t, clk, wantWait-time.Millisecond)
+				if n := fd.pingCount(); n != 0 {
+					t.Fatalf("attempt %d: retried too early before %s", i+1, wantWait)
+				}
+				advanceAndSettle(t, clk, time.Millisecond)
+			} else {
+				advanceAndSettle(t, clk, wantWait)
+			}
+			synctest.Wait()
+			got := fd.takePings()
+			if len(got) != 1 {
+				t.Fatalf("attempt %d: after backoff %s got %d pings, want 1", i+2, wantWait, len(got))
+			}
 		}
-		got := fd.takePings()
-		if len(got) != 1 {
-			t.Fatalf("attempt %d: after backoff %s got %d pings, want 1", i+2, wantWait, len(got))
+
+		// Confirm peerB on attempt 6 and verify keepalive every 25 s.
+		fd.confirmCh <- disco.PathConfirmation{
+			PeerNodeID:  testPeerB,
+			Remote:      netip.MustParseAddrPort("198.18.2.1:51820"),
+			LocalPort:   40001,
+			RTT:         12 * time.Millisecond,
+			ConfirmedAt: clk.Now(),
 		}
-	}
+		waitFor(t, "peerB confirmed", func() bool { return len(p.ConfirmedPaths(testPeerB)) == 1 })
 
-	// Confirm peerB on attempt 6 and verify keepalive every 25 s.
-	fd.confirmCh <- disco.PathConfirmation{
-		PeerNodeID:  testPeerB,
-		Remote:      netip.MustParseAddrPort("198.18.2.1:51820"),
-		LocalPort:   40001,
-		RTT:         12 * time.Millisecond,
-		ConfirmedAt: clk.Now(),
-	}
-	waitFor(t, "peerB confirmed", func() bool { return len(p.ConfirmedPaths(testPeerB)) == 1 })
-
-	paths := p.ConfirmedPaths(testPeerB)
-	if len(paths) != 1 || paths[0].RTT != 12*time.Millisecond {
-		t.Fatalf("confirmed paths = %+v, want 1 path with 12ms RTT", paths)
-	}
-	// Just before 25 s: no keepalive yet.
-	advanceAndSettle(t, clk, KeepaliveInterval-time.Millisecond)
-	if n := fd.pingCount(); n != 0 {
-		t.Fatalf("keepalive sent early: %d", n)
-	}
-	advanceAndSettle(t, clk, time.Millisecond)
-	ka := fd.takePings()
-	if len(ka) != 1 || ka[0].dst.String() != "198.18.2.1:51820" {
-		t.Fatalf("keepalive pings = %+v, want 1 ping to 198.18.2.1:51820", ka)
-	}
+		synctest.Wait()
+		paths := p.ConfirmedPaths(testPeerB)
+		if len(paths) != 1 || paths[0].RTT != 12*time.Millisecond {
+			t.Fatalf("confirmed paths = %+v, want 1 path with 12ms RTT", paths)
+		}
+		// Just before 25 s: no keepalive yet.
+		advanceAndSettle(t, clk, KeepaliveInterval-time.Millisecond)
+		if n := fd.pingCount(); n != 0 {
+			t.Fatalf("keepalive sent early: %d", n)
+		}
+		advanceAndSettle(t, clk, time.Millisecond)
+		synctest.Wait()
+		ka := fd.takePings()
+		if len(ka) != 1 || ka[0].dst.String() != "198.18.2.1:51820" {
+			t.Fatalf("keepalive pings = %+v, want 1 ping to 198.18.2.1:51820", ka)
+		}
+	})
 }
 
 func TestProber_DormantAndCallMeMaybeWakeNoPingPong(t *testing.T) {

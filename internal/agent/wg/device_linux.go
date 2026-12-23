@@ -40,6 +40,7 @@ type Manager struct {
 	ctx             context.Context
 	op              operation
 	pinnedEndpoints map[wgtypes.Key]bool
+	pathState       peerPathState
 
 	// Userspace wireguard-go ownership (nil for BackendKernel).
 	tunDev     tun.Device
@@ -381,6 +382,7 @@ func (m *Manager) stopUserspaceDeviceLocked() {
 	}
 	m.interruptWGLocked()
 	m.muxBind.Store(nil)
+	m.pathState = peerPathState{}
 	if m.wgDev != nil {
 		m.wgDev.Close()
 		m.wgDev = nil
@@ -397,6 +399,11 @@ func (m *Manager) stopUserspaceDeviceLocked() {
 // userspace device, or nil when no userspace device runs (P2-01).
 func (m *Manager) MuxBind() *MuxBind {
 	return m.muxBind.Load()
+}
+
+// SupportsPeerPaths reports whether the manager supports path-managed WireGuard peers.
+func (m *Manager) SupportsPeerPaths() bool {
+	return m != nil && m.backend == BackendUserspace
 }
 
 // Apply installs exact WireGuard keys/peers/AllowedIPs via wgctrl and exact
@@ -417,6 +424,10 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 		return err
 	}
 	if err := ValidateDeviceSpec(spec); err != nil {
+		return err
+	}
+	mux := m.MuxBind()
+	if err := checkPathManagedSupport(m.backend, mux, spec.Peers); err != nil {
 		return err
 	}
 	if err := m.ensureClientsLocked(); err != nil {
@@ -443,23 +454,25 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	if err != nil {
 		return err
 	}
-	cfg := peerConfig(dev.Peers, spec.Peers, m.pinnedEndpoints)
+	var extraCfg wgtypes.Config
 	if dev.PublicKey != wgtypes.Key(spec.PublicKey) {
-		cfg.PrivateKey = &privKey
+		extraCfg.PrivateKey = &privKey
 	}
 	// U233: port zero requests initial allocation, not a new socket on reapply.
 	if (spec.ListenPort > 0 && dev.ListenPort != spec.ListenPort) || dev.ListenPort == 0 {
-		cfg.ListenPort = &spec.ListenPort
+		extraCfg.ListenPort = &spec.ListenPort
 	}
-	if cfg.PrivateKey != nil || cfg.ListenPort != nil || len(cfg.Peers) > 0 {
+	configure := func(cfg wgtypes.Config) error {
 		if err := m.wgConfigureLocked(cfg); err != nil {
 			return fmt.Errorf("wgctrl configure %s: %w", m.ifname, err)
 		}
+		return nil
 	}
-	m.pinnedEndpoints = make(map[wgtypes.Key]bool, len(spec.Peers))
-	for _, p := range spec.Peers {
-		m.pinnedEndpoints[wgtypes.Key(p.PublicKey)] = p.Endpoint != nil
+	nextPinned, err := m.pathState.planAndApply(dev.Peers, spec.Peers, m.pinnedEndpoints, mux, extraCfg, configure)
+	if err != nil {
+		return err
 	}
+	m.pinnedEndpoints = nextPinned
 
 	if err := m.reconcileAddrsLocked(info.Index, spec.SelfAddresses); err != nil {
 		return err
@@ -493,6 +506,10 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 	if err := ValidateDeviceSpec(spec); err != nil {
 		return err
 	}
+	mux := m.MuxBind()
+	if err := checkPathManagedSupport(m.backend, mux, spec.Peers); err != nil {
+		return err
+	}
 	if err := m.ensureClientsLocked(); err != nil {
 		return err
 	}
@@ -515,7 +532,11 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 	if spec.ListenPort > 0 && dev.ListenPort != spec.ListenPort {
 		return fmt.Errorf("%w: listen port mismatch", ErrVerificationMismatch)
 	}
-	if err := verifyWGPeers(dev.Peers, spec.Peers); err != nil {
+	resolvedPeers, err := resolveManagedForVerify(mux, spec.Peers)
+	if err != nil {
+		return err
+	}
+	if err := verifyWGPeers(dev.Peers, resolvedPeers); err != nil {
 		return err
 	}
 
@@ -806,7 +827,7 @@ func verifyWGPeers(actual []wgtypes.Peer, expected []admission.WireGuardPeer) er
 				return fmt.Errorf("%w: peer endpoint missing in wgctrl readback", ErrVerificationMismatch)
 			}
 			gotAddr, ok := netip.AddrFromSlice(got.Endpoint.IP)
-			if !ok || got.Endpoint.Port < 0 || got.Endpoint.Port > 65535 ||
+			if !ok || got.Endpoint.Zone != "" || got.Endpoint.Port < 0 || got.Endpoint.Port > 65535 ||
 				netip.AddrPortFrom(gotAddr.Unmap(), uint16(got.Endpoint.Port)) != *want.Endpoint { // #nosec G115 -- port range checked
 				return fmt.Errorf("%w: peer endpoint mismatch in wgctrl readback", ErrVerificationMismatch)
 			}

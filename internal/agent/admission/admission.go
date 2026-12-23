@@ -76,6 +76,7 @@ type PeerConfig struct {
 	LifecycleState      NodeLifecycleState
 	NodeKeyExpiresUnixS int64
 	MayInitiateEcho     bool
+	PathManaged         bool
 }
 
 // InboundGrant holds one explicit inbound ICMP/ICMPv6 Echo Request grant (ADR-043).
@@ -135,10 +136,11 @@ type FilterPolicy struct {
 
 // WireGuardPeer is the validated peer configuration applied via wgctrl (ADR-002, Hard rule 6).
 type WireGuardPeer struct {
-	NodeID     string
-	PublicKey  [32]byte
-	AllowedIPs []netip.Prefix
-	Endpoint   *netip.AddrPort
+	NodeID      string
+	PublicKey   [32]byte
+	AllowedIPs  []netip.Prefix
+	Endpoint    *netip.AddrPort
+	PathManaged bool
 }
 
 // ValidatedView is an immutable, pre-validated admission plan for the deny barrier.
@@ -318,10 +320,11 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 		}
 
 		wgPeers = append(wgPeers, WireGuardPeer{
-			NodeID:     peer.NodeID,
-			PublicKey:  peer.NodePublicKey,
-			AllowedIPs: allowed,
-			Endpoint:   endpointCopy,
+			NodeID:      peer.NodeID,
+			PublicKey:   peer.NodePublicKey,
+			AllowedIPs:  allowed,
+			Endpoint:    endpointCopy,
+			PathManaged: peer.PathManaged,
 		})
 	}
 

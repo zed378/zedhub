@@ -32,3 +32,6 @@ func (*Manager) Teardown(context.Context) error { return ErrUnsupportedPlatform 
 
 // MuxBind returns nil because userspace wireguard-go does not run outside Linux.
 func (*Manager) MuxBind() *MuxBind { return nil }
+
+// SupportsPeerPaths reports whether the manager supports path-managed WireGuard peers.
+func (*Manager) SupportsPeerPaths() bool { return false }

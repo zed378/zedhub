@@ -41,9 +41,9 @@ type pathDeps struct {
 	events            discoEvents
 }
 
-// pathService connects home relay selection, relay paths, candidate probing and
-// publishing to the control stream and the netmap (P2-03 U5, P2-06 U6).
-// Confirmed direct paths are only reported here; P2-07 will use them.
+// pathService connects home relay selection, relay and direct paths, candidate
+// probing and publishing to the control stream and the netmap (P2-03 U5, P2-06
+// U6, P2-07 U5).
 type pathService struct {
 	events    discoEvents
 	discovery candidateSource // set once before Run
@@ -68,7 +68,16 @@ func newPaths(d pathDeps) (*pathService, error) {
 		},
 	})
 	var err error
-	s.manager, err = path.New(path.Config{
+	s.prober, err = prober.New(d.disco, prober.WithHostAddrs(hostAddrs))
+	if err != nil {
+		return nil, err
+	}
+	cfg := path.Config{
+		Direct:  s.prober,
+		Overlay: s.overlayPrefixes,
+		OnSelect: func(e path.Event) {
+			s.event("path_select", string(e), e == path.EventFallback || e == path.EventDirectRejected)
+		},
 		NewRelay: func(authorized func([wg.KeySize]byte) bool) (path.Relay, error) {
 			return relayclient.New(relayclient.Config{
 				NetworkID:      d.networkID,
@@ -98,7 +107,13 @@ func newPaths(d pathDeps) (*pathService, error) {
 				s.event("relay_path", "down", true)
 			}
 		},
-	})
+	}
+	if t, ok := d.dataplane.(interface {
+		Traffic(context.Context) (map[[wg.KeySize]byte]wg.PeerTraffic, error)
+	}); ok {
+		cfg.Traffic = t.Traffic
+	}
+	s.manager, err = path.New(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -117,10 +132,6 @@ func newPaths(d pathDeps) (*pathService, error) {
 		},
 		OnHomeRelayRefused: s.selector.NotifyRefused,
 	})
-	if err != nil {
-		return nil, err
-	}
-	s.prober, err = prober.New(d.disco, prober.WithHostAddrs(hostAddrs))
 	if err != nil {
 		return nil, err
 	}

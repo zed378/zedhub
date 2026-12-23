@@ -7,9 +7,14 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/relayclient"
+	"github.com/zed378/zedhub/internal/agent/wg"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+// selectInterval is how often paths are compared and counters are read while a
+// peer has a direct path (initial value).
+const selectInterval = time.Second
 
 type pairID struct {
 	relay relayKey
@@ -86,19 +91,24 @@ func (m *Manager) Run(ctx context.Context) error {
 			<-w.done
 		}
 		m.sender.Store(nil)
-		m.refresh()
+		m.refresh(nil)
 		relay.Close()
 		pump.Wait()
 	}()
 	m.sender.Store(&relayBox{relay})
 	pump.Go(func() { m.pump(ctx, relay) })
 
+	var directChanges <-chan struct{}
+	if m.cfg.Direct != nil {
+		directChanges = m.cfg.Direct.Changes()
+	}
+	var sampled time.Time
 	gates := make(map[relayKey]*relayGate)
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	for ctx.Err() == nil {
 		// First, so that a lost pair stops carrying packets before anything else.
-		m.refresh()
+		m.refresh(m.readTraffic(ctx, &sampled))
 		wanted, next := m.wantedPairs()
 		var stale []pairID
 		for id, w := range pairs {
@@ -134,7 +144,7 @@ func (m *Manager) Run(ctx context.Context) error {
 			pairs[id] = m.startPair(ctx, relay, id, want, gate)
 		}
 		if len(stale) > 0 {
-			m.refresh()
+			m.refresh(nil)
 		}
 		for _, w := range pairs {
 			select {
@@ -147,17 +157,40 @@ func (m *Manager) Run(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-m.wake:
 		case <-relay.Changes():
+		case <-directChanges:
 		case <-timer.C:
 		}
 	}
 	return ctx.Err()
 }
 
-func (m *Manager) refresh() {
+// readTraffic returns new counters at most once per selectInterval, and only
+// while a direct path could be dead. No reading means no stall.
+func (m *Manager) readTraffic(ctx context.Context, last *time.Time) map[peerKey]wg.PeerTraffic {
 	m.mu.Lock()
-	done := m.refreshLocked(time.Now())
+	needed := m.onDirect
 	m.mu.Unlock()
-	done()
+	now := time.Now()
+	if !needed || m.cfg.Traffic == nil || now.Sub(*last) < selectInterval {
+		return nil
+	}
+	*last = now
+	ctx, cancel := context.WithTimeout(ctx, selectInterval)
+	defer cancel()
+	counters, err := m.cfg.Traffic(ctx)
+	if err != nil {
+		return nil
+	}
+	return counters
+}
+
+func (m *Manager) refresh(counters map[peerKey]wg.PeerTraffic) {
+	report := func() func() {
+		m.mu.Lock()
+		defer m.mu.Unlock() // also after a panic, or Run could not clean up
+		return m.refreshLocked(time.Now(), counters)
+	}()
+	report()
 }
 
 func (m *Manager) pump(ctx context.Context, relay Relay) {
@@ -168,6 +201,10 @@ func (m *Manager) pump(ctx context.Context, relay Relay) {
 		case p := <-relay.Packets():
 			if bind := m.cfg.Bind(); bind != nil {
 				bind.EnqueueRelayPacket(p.RelayID, p.PeerKey, p.Data)
+			}
+			// Wakes only once until the mark is cleared, which needs a direct path.
+			if mark := m.relayed(p.PeerKey); mark != nil && mark.CompareAndSwap(false, true) {
+				m.signal()
 			}
 		}
 	}
@@ -196,10 +233,13 @@ func (m *Manager) wantedPairs() (map[pairID]wantedPair, time.Duration) {
 		}
 	}
 	next := time.Hour
+	if m.selecting {
+		next = selectInterval
+	}
 	homes := []string{m.home, m.announced}
 	if left := time.Until(m.oldHomeUntil); left > 0 {
 		homes = append(homes, m.oldHome)
-		next = left
+		next = min(next, left)
 	}
 	for _, home := range homes {
 		if home != "" && !covered[home] && len(m.peers) > 0 {

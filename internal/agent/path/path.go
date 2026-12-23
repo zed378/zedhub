@@ -20,9 +20,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/prober"
 	"github.com/zed378/zedhub/internal/agent/relayclient"
 	"github.com/zed378/zedhub/internal/agent/relayselect"
 	"github.com/zed378/zedhub/internal/agent/wg"
+	"github.com/zed378/zedhub/internal/candidateaddr"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
@@ -71,6 +73,25 @@ type Relay interface {
 	Close()
 }
 
+// Direct is the part of prober.Prober that finds and checks direct paths.
+type Direct interface {
+	ConfirmedPaths(peerNodeID string) []prober.ConfirmedPath
+	Changes() <-chan struct{}
+	RefreshPeer(peerNodeID string)
+	CheckPath(peerNodeID string, remote netip.AddrPort)
+}
+
+// Event names a change of the selected paths in the log. It never says which
+// peer changed (AB-21).
+type Event string
+
+const (
+	EventUpgraded       Event = "upgraded"
+	EventSwitched       Event = "switched"
+	EventFallback       Event = "fallback"
+	EventDirectRejected Event = "direct_rejected"
+)
+
 // Config configures a Manager. The callbacks run without a lock held and must
 // not block.
 type Config struct {
@@ -82,11 +103,21 @@ type Config struct {
 	// Supported reports whether the data plane can switch paths. The kernel
 	// backend cannot, so all its peers keep the Phase 1 configuration.
 	Supported func() bool
+	// Direct supplies the confirmed direct paths. Without it only relays are used.
+	Direct Direct
+	// Overlay returns the prefixes that no direct path may use (AB-07).
+	Overlay func() []netip.Prefix
+	// Traffic reads the WireGuard counters. Without it a dead direct path is
+	// noticed only by the keepalive of the prober.
+	Traffic func(ctx context.Context) (map[[wg.KeySize]byte]wg.PeerTraffic, error)
+	// OnSelect reports a change between relay and direct paths.
+	OnSelect func(Event)
 	// OnHomeState reports the connection to the selected home relay.
 	OnHomeState func(relayselect.HomeConnState)
 	// OnAnnounce reports that AnnouncedHome has a new value.
 	OnAnnounce func()
-	// OnRelayPath reports that the first relay path came up or the last went down.
+	// OnRelayPath reports that the first relay pair of a peer came up or the last
+	// went down. Pairs stay up while their peers use direct paths (ADR-185).
 	OnRelayPath func(up bool)
 	// Jitter returns a delay in [0, limit]. Defaults to full jitter (ADR-046).
 	Jitter func(limit time.Duration) time.Duration
@@ -98,20 +129,20 @@ func (Config) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redact
 func (Config) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
 type peer struct {
-	nodeID   string
-	key      peerKey
-	relay    string // home relay of the peer; empty when not path-managed
-	endpoint netip.AddrPort
+	nodeID string
+	key    peerKey
+	relay  string // home relay of the peer; empty when not path-managed
 }
 
 // Manager keeps the path of every path-managed peer and the relay pairs behind
 // them. View calls (Prepare, Installed, Clear) must be serialized by the caller,
 // as the netmap receiver does.
 type Manager struct {
-	cfg        Config
-	wake       chan struct{} // capacity 1
-	running    atomic.Bool
-	authorized atomic.Pointer[map[peerKey]struct{}]
+	cfg     Config
+	wake    chan struct{} // capacity 1
+	running atomic.Bool
+	// The values are set when the peer sends through a relay.
+	authorized atomic.Pointer[map[peerKey]*atomic.Bool]
 	sender     atomic.Pointer[relayBox]
 	// noTokens is set while the controller gives no relay tokens. A home relay
 	// that is down then says nothing about the relay, and no other relay would
@@ -128,6 +159,11 @@ type Manager struct {
 	oldHomeUntil             time.Time
 	homeState                relayselect.HomeConnState
 	relayPathUp              bool
+
+	selectors map[peerKey]*selector // path-managed peers only
+	selecting bool                  // a peer has or tries a direct path
+	onDirect  bool
+	rejected  bool
 }
 
 type relayBox struct{ Relay }
@@ -146,12 +182,18 @@ func New(cfg Config) (*Manager, error) {
 	if cfg.OnRelayPath == nil {
 		cfg.OnRelayPath = func(bool) {}
 	}
+	if cfg.OnSelect == nil {
+		cfg.OnSelect = func(Event) {}
+	}
+	if cfg.Overlay == nil {
+		cfg.Overlay = func() []netip.Prefix { return nil }
+	}
 	if cfg.Jitter == nil {
 		cfg.Jitter = func(limit time.Duration) time.Duration {
 			return time.Duration(rand.Int64N(int64(limit) + 1)) // #nosec G404 -- spreads retries, not a secret
 		}
 	}
-	return &Manager{cfg: cfg, wake: make(chan struct{}, 1), known: make(map[string]string)}, nil
+	return &Manager{cfg: cfg, wake: make(chan struct{}, 1), known: make(map[string]string), selectors: make(map[peerKey]*selector)}, nil
 }
 
 func (*Manager) String() string             { return diag.Redacted }
@@ -177,6 +219,7 @@ func (m *Manager) Prepare(view *controlv1.NetmapSnapshot, minor uint32) map[stri
 			return false
 		}
 		gone = append(gone, p)
+		delete(m.selectors, p.key)
 		return true
 	})
 	m.storeAuthorizedLocked()
@@ -203,15 +246,12 @@ func (m *Manager) Installed(view *controlv1.NetmapSnapshot, minor uint32) {
 		if !ok {
 			continue
 		}
-		next := peer{nodeID: p.GetNodeId(), key: k, relay: m.known[p.GetNodeId()]}
-		if eps := p.GetEndpoints(); len(eps) == 1 {
-			next.endpoint, _ = netip.ParseAddrPort(eps[0])
-		}
-		m.peers = append(m.peers, next)
+		m.peers = append(m.peers, peer{nodeID: p.GetNodeId(), key: k, relay: m.known[p.GetNodeId()]})
 	}
+	m.syncSelectorsLocked()
 	slices.SortFunc(m.peers, func(a, b peer) int { return cmp.Compare(a.nodeID, b.nodeID) })
 	m.storeAuthorizedLocked()
-	done := m.refreshLocked(time.Now())
+	done := m.refreshLocked(time.Now(), nil)
 	m.mu.Unlock()
 	done()
 	m.signal()
@@ -223,8 +263,9 @@ func (m *Manager) Clear() {
 	m.blockLocked(m.peers)
 	m.peers = nil
 	m.relays = nil
+	clear(m.selectors)
 	m.storeAuthorizedLocked()
-	done := m.refreshLocked(time.Now())
+	done := m.refreshLocked(time.Now(), nil)
 	m.mu.Unlock()
 	done()
 	m.signal()
@@ -237,7 +278,7 @@ func (m *Manager) SetHome(relayID string) {
 		m.home = relayID
 		m.homeState = relayselect.HomeConnState{}
 	}
-	done := m.refreshLocked(time.Now())
+	done := m.refreshLocked(time.Now(), nil)
 	m.mu.Unlock()
 	done()
 	m.signal()
@@ -280,9 +321,9 @@ func (m *Manager) planLocked(view *controlv1.NetmapSnapshot, minor uint32) map[s
 }
 
 func (m *Manager) storeAuthorizedLocked() {
-	set := make(map[peerKey]struct{}, len(m.peers))
+	set := make(map[peerKey]*atomic.Bool, len(m.peers))
 	for _, p := range m.peers {
-		set[p.key] = struct{}{}
+		set[p.key] = new(atomic.Bool)
 	}
 	m.authorized.Store(&set)
 }
@@ -294,6 +335,14 @@ func (m *Manager) isAuthorized(k peerKey) bool {
 	}
 	_, ok := (*set)[k]
 	return ok
+}
+
+// relayed returns the relay mark of an authorized peer, or nil.
+func (m *Manager) relayed(k peerKey) *atomic.Bool {
+	if set := m.authorized.Load(); set != nil {
+		return (*set)[k]
+	}
+	return nil
 }
 
 func (m *Manager) blockLocked(peers []peer) {
@@ -309,25 +358,105 @@ func (m *Manager) blockLocked(peers []peer) {
 	}
 }
 
+// syncSelectorsLocked keeps one selector per path-managed peer.
+func (m *Manager) syncSelectorsLocked() {
+	keep := make(map[peerKey]*selector, len(m.peers))
+	for _, p := range m.peers {
+		if p.relay == "" {
+			continue
+		}
+		if keep[p.key] = m.selectors[p.key]; keep[p.key] == nil {
+			keep[p.key] = &selector{}
+		}
+	}
+	m.selectors = keep
+}
+
+// directLocked advances the selector of p and returns its direct path, if any.
+func (m *Manager) directLocked(now time.Time, p peer, overlay []netip.Prefix, counters map[peerKey]wg.PeerTraffic, after *[]func()) (netip.AddrPort, bool) {
+	s := m.selectors[p.key]
+	if m.cfg.Direct == nil || s == nil {
+		return netip.AddrPort{}, false
+	}
+	// The prober has checked these addresses. This is the last place before
+	// ciphertext leaves, so they are checked again (AB-07, ADR-185).
+	all := m.cfg.Direct.ConfirmedPaths(p.nodeID)
+	usable := make([]prober.ConfirmedPath, 0, len(all))
+	for _, c := range all {
+		if candidateaddr.Check(c.Remote, overlay...) == nil {
+			usable = append(usable, c)
+		}
+	}
+	rejected := len(usable) != len(all)
+	var seen *traffic
+	if c, ok := counters[p.key]; ok {
+		seen = &traffic{received: c.Received, sent: c.Sent}
+	}
+	mark := m.relayed(p.key)
+	d := s.step(now, usable, seen, mark != nil && mark.Load())
+	if d.relayedSeen && mark != nil {
+		mark.Store(false)
+	}
+	if d.check.IsValid() {
+		*after = append(*after, func() { m.cfg.Direct.CheckPath(p.nodeID, d.check) })
+	}
+	if d.refresh {
+		*after = append(*after, func() { m.cfg.Direct.RefreshPeer(p.nodeID) })
+	}
+	if event := eventOf(d.event); event != "" {
+		*after = append(*after, func() { m.cfg.OnSelect(event) })
+	}
+	m.selecting = m.selecting || len(usable) > 0
+	m.onDirect = m.onDirect || d.direct.IsValid()
+	return d.direct, rejected
+}
+
+func eventOf(e selectEvent) Event {
+	switch e {
+	case selectUpgraded:
+		return EventUpgraded
+	case selectSwitched:
+		return EventSwitched
+	case selectFallback:
+		return EventFallback
+	}
+	return ""
+}
+
 // refreshLocked sets all paths, the announced home relay and the home state from
-// the current relay state. The returned function reports what changed.
-func (m *Manager) refreshLocked(now time.Time) func() {
+// the current relay state and the confirmed direct paths. The returned function
+// reports what changed.
+func (m *Manager) refreshLocked(now time.Time, counters map[peerKey]wg.PeerTraffic) func() {
 	box := m.sender.Load()
-	relayUp := false
+	relayUp, rejected := false, false
+	var after []func()
+	m.selecting, m.onDirect = false, false
+	if box == nil {
+		// Not running: nobody would notice that a direct path died.
+		clear(m.selectors)
+		m.syncSelectorsLocked()
+	}
 	if bind := m.cfg.Bind(); bind != nil {
 		bind.SetRelaySender(m.send)
+		overlay := m.cfg.Overlay()
 		for _, p := range m.peers {
 			if p.relay == "" {
 				continue
 			}
+			var direct netip.AddrPort
+			if box != nil {
+				var bad bool
+				direct, bad = m.directLocked(now, p, overlay, counters, &after)
+				rejected = rejected || bad
+			}
 			choice := wg.PathChoice{Kind: wg.PathNone}
 			id, ok := parseRelayID(p.relay)
-			switch {
-			case ok && box != nil && box.PairAdmitted(id, p.key):
+			if ok && box != nil && box.PairAdmitted(id, p.key) {
 				choice = wg.PathChoice{Kind: wg.PathRelay, RelayID: id}
 				relayUp = true
-			case p.endpoint.IsValid():
-				choice = wg.PathChoice{Kind: wg.PathDirect, Direct: p.endpoint}
+			}
+			if direct.IsValid() {
+				choice = wg.PathChoice{Kind: wg.PathDirect, Direct: direct}
 			}
 			if bind.SetPeerPath(p.key, choice) != nil && choice.Kind != wg.PathNone {
 				_ = bind.SetPeerPath(p.key, wg.PathChoice{Kind: wg.PathNone})
@@ -342,7 +471,14 @@ func (m *Manager) refreshLocked(now time.Time) func() {
 	m.homeState = state
 	pathChanged := relayUp != m.relayPathUp
 	m.relayPathUp = relayUp
+	if rejected && !m.rejected {
+		after = append(after, func() { m.cfg.OnSelect(EventDirectRejected) })
+	}
+	m.rejected = rejected
 	return func() {
+		for _, f := range after {
+			f()
+		}
 		if announced {
 			m.cfg.OnAnnounce()
 			m.signal()

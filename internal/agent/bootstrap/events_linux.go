@@ -165,6 +165,8 @@ func (e *EventLogger) Disco(event, reason string, failed bool) {
 		allowed = []string{"selected", "changed", "lost", "refused", "published"}
 	case "relay_path":
 		allowed = []string{"up", "down"}
+	case "path_select":
+		allowed = []string{"upgraded", "switched", "fallback", "direct_rejected"}
 	case "candidate_publish":
 		allowed = []string{"accepted", "rejected", "rate_limited", "unavailable"}
 	case "prober":

@@ -44,7 +44,8 @@ On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.
 | `prober` | `outcome`, `reason` | Candidate probing, at most one line per reason and minute: `confirmed`, `dormant`, `stale_evicted`, `candidate_refused`, `probe_rate_limited`, `hint_requested`. |
 | `candidate_publish` | `outcome`, `reason` | `accepted`, `rejected` (the controller kept fewer candidates), `rate_limited`, `unavailable`. |
 | `home_relay` | `outcome`, `reason` | `selected`, `changed`, `lost`, `refused`, `published`. Never names a relay (AB-09). |
-| `relay_path` | `outcome`, `reason` | `up` when the first peer gets a path through a relay, `down` when the last one loses it. |
+| `relay_path` | `outcome`, `reason` | `up` when the first relay pair of a peer becomes usable, `down` when the last one is lost. Pairs stay up while their peers use direct paths. |
+| `path_select` | `outcome`, `reason` | A peer changed between relay and direct paths: `upgraded`, `switched` (to another direct path) or `fallback` (the direct path was lost). `direct_rejected` means that a confirmed address failed the last check. It never names the peer. |
 
 Allowlisted `reason` categories (`eventErrorClass`): `none`, `canceled`, `deadline`, `conflicting_duplicate`, `policy_integrity`, `sequence`, `identity`, `lease_expired`, `isolation_failed`, `filter_unavailable`, `credential`, `enrollment`, `identity_state`, `protected_state`, `binding`, `network_required`, `config`, `ownership`, `shutdown`, `startup`, `resource_exhausted`, `unauthenticated`, `permission_denied`, `unavailable`, `failure`. Arbitrary unmapped errors emit `failure`, unrecognized phase/reason/state inputs map to `unknown`, and `runtime_exit` emits `reason=runtime`.
 

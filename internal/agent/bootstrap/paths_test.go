@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/zed378/zedhub/internal/agent/candidate"
 	"github.com/zed378/zedhub/internal/agent/disco"
@@ -37,6 +38,20 @@ func (idleDisco) RequestCallMeMaybe(context.Context, string) error       { retur
 func (idleDisco) Hints() <-chan disco.CallMeMaybeHint                    { return nil }
 func (idleDisco) CancelPeer(string)                                      {}
 
+// answeringDisco confirms every probed path.
+type answeringDisco struct {
+	idleDisco
+	confirmed chan disco.PathConfirmation
+}
+
+func (d answeringDisco) SendPing(_ context.Context, peer string, remote netip.AddrPort) error {
+	time.Sleep(time.Millisecond) // the round trip
+	d.confirmed <- disco.PathConfirmation{PeerNodeID: peer, Remote: remote, RTT: time.Millisecond, ConfirmedAt: time.Now()}
+	return nil
+}
+
+func (d answeringDisco) Confirmations() <-chan disco.PathConfirmation { return d.confirmed }
+
 type refusingSigner struct{}
 
 func (refusingSigner) SignRelayProof(relayproto.ProofTranscriptParams) ([relayproto.SignatureSize]byte, error) {
@@ -59,7 +74,7 @@ func (e *pathEvents) Disco(event, reason string, _ bool) {
 	e.seen = append(e.seen, event+"/"+reason)
 }
 
-func newTestPaths(t *testing.T) (*pathService, *wg.MuxBind) {
+func newTestPaths(t *testing.T, d disco.Prober) (*pathService, *wg.MuxBind) {
 	t.Helper()
 	mux := wg.NewMuxBind(conn.NewDefaultBind())
 	s, err := newPaths(pathDeps{
@@ -68,7 +83,7 @@ func newTestPaths(t *testing.T) (*pathService, *wg.MuxBind) {
 		dataplane: pathDataplane{mux},
 		relayMaps: &lateRelayMaps{},
 		signer:    refusingSigner{},
-		disco:     idleDisco{},
+		disco:     d,
 		events:    &pathEvents{},
 	})
 	if err != nil {
@@ -91,41 +106,68 @@ func pathView(minor uint32) agentnetmap.CandidateView {
 }
 
 func TestPathApplierFollowsInstalledViews(t *testing.T) {
-	s, mux := newTestPaths(t)
-	key := [wg.KeySize]byte(slices.Repeat([]byte{7}, wg.KeySize))
-	view := pathView(1)
-	if managed := s.prepare(view); !managed[testPeerID] {
-		t.Fatalf("managed = %v", managed)
-	}
-	if _, err := mux.RegisterPeerPath(key); err != nil {
-		t.Fatal(err)
-	}
-	if err := (pathApplier{stubApplier{}, s}).ApplyView(t.Context(), view); err != nil {
-		t.Fatal(err)
-	}
-	// Without a relay the peer uses the endpoint of the administrator (ADR-169).
-	if got, _ := mux.PeerPath(key); got.Kind != wg.PathDirect || got.Direct.String() != "198.18.4.2:51820" {
-		t.Fatalf("path = %+v", got)
-	}
-
-	refused := errors.New("refused")
-	for name, stop := range map[string]func(){
-		"refused view": func() {
-			if err := (pathApplier{stubApplier{refused}, s}).ApplyView(t.Context(), view); err != refused {
-				t.Fatalf("err = %v", err)
-			}
-		},
-		"integrity error": func() { (pathApplier{stubApplier{}, s}).OnIntegrityError(t.Context(), refused) },
-	} {
-		s.installed(view)
-		stop()
-		if got, _ := mux.PeerPath(key); got.Kind != wg.PathNone {
-			t.Fatalf("AB-10: path = %+v after %s", got, name)
+	synctest.Test(t, func(t *testing.T) {
+		s, mux := newTestPaths(t, answeringDisco{confirmed: make(chan disco.PathConfirmation, 64)})
+		key := [wg.KeySize]byte(slices.Repeat([]byte{7}, wg.KeySize))
+		view := pathView(1)
+		if managed := s.prepare(view); !managed[testPeerID] {
+			t.Fatalf("managed = %v", managed)
 		}
-	}
-	if managed := s.prepare(pathView(0)); len(managed) != 0 {
-		t.Fatalf("managed = %v on protocol 1.0", managed)
-	}
+		if _, err := mux.RegisterPeerPath(key); err != nil {
+			t.Fatal(err)
+		}
+		kind := func() wg.PathKind {
+			choice, _ := mux.PeerPath(key)
+			return choice.Kind
+		}
+		apply := func() {
+			t.Helper()
+			if err := (pathApplier{stubApplier{}, s}).ApplyView(t.Context(), view); err != nil {
+				t.Fatal(err)
+			}
+		}
+		apply()
+		// The endpoint of the administrator needs a confirmation too (ADR-185).
+		if kind() != wg.PathNone {
+			t.Fatal("path chosen before a probe confirmed it")
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- s.Run(ctx) }()
+		refused := errors.New("refused")
+		for _, stop := range []func(){
+			func() {
+				if err := (pathApplier{stubApplier{refused}, s}).ApplyView(t.Context(), view); err != refused {
+					t.Fatalf("err = %v", err)
+				}
+			},
+			func() { (pathApplier{stubApplier{}, s}).OnIntegrityError(t.Context(), refused) },
+		} {
+			apply()
+			time.Sleep(8 * time.Second) // longer than the trial of a new path
+			synctest.Wait()
+			if kind() != wg.PathDirect {
+				t.Fatal("confirmed direct path is not used")
+			}
+			stop()
+			if kind() != wg.PathNone {
+				t.Fatal("AB-10: path kept after the view was lost")
+			}
+			time.Sleep(8 * time.Second)
+			synctest.Wait()
+			if kind() != wg.PathNone {
+				t.Fatal("AB-10: path came back without a view")
+			}
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run = %v", err)
+		}
+		if managed := s.prepare(pathView(0)); len(managed) != 0 {
+			t.Fatalf("managed = %v on protocol 1.0", managed)
+		}
+	})
 }
 
 func TestProbeInputsAndOverlayExclusions(t *testing.T) {
@@ -151,7 +193,7 @@ func TestProbeInputsAndOverlayExclusions(t *testing.T) {
 // AB-10: without a control session nothing is sent, and Run joins all parts.
 func TestAB10_PathServiceStopsWithTheSession(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, _ := newTestPaths(t)
+		s, _ := newTestPaths(t, idleDisco{})
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- s.Run(ctx) }()

@@ -49,7 +49,7 @@ func TestNATPMP_ExactRequests(t *testing.T) {
 func TestNATPMP_Results(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		stage  int // request that gets the error
+		op     byte // request that gets the error
 		result byte
 		want   error
 	}{
@@ -62,8 +62,8 @@ func TestNATPMP_Results(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := newUDPRouter(t, func(n int, q []byte) [][]byte {
-				if n == tc.stage {
+			r := newUDPRouter(t, func(_ int, q []byte) [][]byte {
+				if q[1] == tc.op { // not by count: a busy host sends a request twice
 					return [][]byte{{0, 0x80 | q[1], 0, tc.result, 0, 0, 0, 0}}
 				}
 				return [][]byte{natpmpAnswer(q, 3600)}

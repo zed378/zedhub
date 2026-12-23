@@ -65,6 +65,12 @@ var ErrClientAlreadyRunning = errors.New("agent control: client already running"
 var errControlStreamClosed = errors.New("control stream closed by controller")
 var errKeepaliveProtocolViolation = errors.New("keepalive protocol violation")
 var errKeepaliveRateCap = errors.New("keepalive rate cap exceeded")
+var errKeepaliveSilence = errors.New("control stream silent after keepalive")
+
+// keepaliveSilenceLimit is how long a stream may stay silent without any
+// controller message after carrying at least one Keepalive (ADR-189, P2-09 §07,
+// §09, 3 keepalives of ADR-139, initial value).
+const keepaliveSilenceLimit = 90 * time.Second
 
 type keepaliveState struct{ received []time.Time }
 
@@ -93,6 +99,9 @@ func AttemptCategory(err error) string {
 	}
 	if errors.Is(err, errKeepaliveRateCap) {
 		return "keepalive_cap"
+	}
+	if errors.Is(err, errKeepaliveSilence) {
+		return "keepalive_silence"
 	}
 	if errors.Is(err, controlproto.ErrUnsupportedVersion) {
 		return "version_refused"
@@ -176,13 +185,19 @@ type Client struct {
 	endpoint *ControllerEndpoint
 	tlsCfg   *tls.Config
 
-	mu           sync.Mutex
-	running      bool
-	status       ClientStatus
-	tokenSession *relayTokenSession
-	discoSession *discoSession
-	pathsSession *pathsSession
-	now          func() time.Time
+	mu              sync.Mutex
+	running         bool
+	status          ClientStatus
+	tokenSession    *relayTokenSession
+	discoSession    *discoSession
+	pathsSession    *pathsSession
+	active          *activeAttempt
+	backoffCancel   context.CancelFunc
+	backoffAuth     bool
+	roamPending     bool
+	roamJitter      func(time.Duration) time.Duration
+	newSilenceTimer func(time.Duration) silenceTimer
+	now             func() time.Time
 }
 
 // NewClient constructs a fail-closed TLS 1.3 control client.
@@ -328,16 +343,34 @@ func (c *Client) Run(ctx context.Context) error {
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
+			c.clearRoamPending()
 			c.setStatus(ClientStatus{State: StateStopped})
 			return ctx.Err()
 		}
-		healthy, err := c.dialAndRunOnce(ctx)
+		healthy, reset, err := c.dialAndRunOnceAttempt(ctx)
 		if ctx.Err() != nil {
+			c.clearRoamPending()
 			c.setStatus(ClientStatus{State: StateStopped})
 			return ctx.Err()
 		}
 		if err != nil && c.cfg.AttemptObserver != nil {
 			c.cfg.AttemptObserver(err)
+		}
+		authBackoff := AttemptCategory(err) == "auth_failed"
+		if reset && !authBackoff {
+			// ADR-189 / AB-05: reset attempt counter and wait a random 0-1 s delay.
+			attempt = 0
+			if waitErr := c.waitRoamDelay(ctx); waitErr != nil {
+				c.setStatus(ClientStatus{State: StateStopped})
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return waitErr
+			}
+			continue
+		}
+		if reset {
+			c.clearRoamPending()
 		}
 		if err == nil || healthy {
 			// P1-06 spec §05: reset backoff attempt counter after healthy stream establishment.
@@ -350,12 +383,23 @@ func (c *Client) Run(ctx context.Context) error {
 			BackoffRemaining: delay,
 			ConsecutiveFails: attempt,
 		})
-		if waitErr := c.waitBackoff(ctx, delay); waitErr != nil {
+		roamed, waitErr := c.waitRoamOrBackoff(ctx, delay, authBackoff)
+		if waitErr != nil {
 			c.setStatus(ClientStatus{State: StateStopped})
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			return waitErr
+		}
+		if roamed {
+			attempt = 0
+			if waitErr := c.waitRoamDelay(ctx); waitErr != nil {
+				c.setStatus(ClientStatus{State: StateStopped})
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return waitErr
+			}
 		}
 	}
 }
@@ -404,20 +448,32 @@ func dialFailureState(err error) ClientState {
 }
 
 func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
+	healthy, _, err := c.dialAndRunOnceAttempt(ctx)
+	return healthy, err
+}
+
+func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset bool, retErr error) {
 	c.setStatus(ClientStatus{State: StateDialing})
 
 	// Strip any caller-context outgoing metadata so untrusted or accidental
 	// headers never leave the agent on Connect.
 	cleanCtx := metadata.NewOutgoingContext(ctx, nil)
+	attemptCtx, cancelAttempt := context.WithCancelCause(cleanCtx)
+	att := c.beginAttempt(cancelAttempt)
+	defer func() {
+		reset = c.attemptWasReset(att)
+		c.finishAttempt(att)
+		cancelAttempt(ErrCauseStreamClosed)
+	}()
 
-	conn, err := c.dialGRPCClient(cleanCtx)
+	conn, err := c.dialGRPCClient(attemptCtx, att)
 	if err != nil {
 		c.setStatus(ClientStatus{State: dialFailureState(err)})
-		return false, sanitizeTransportError("dial control", err)
+		return false, false, sanitizeTransportError("dial control", err)
 	}
 	defer func() { _ = conn.Close() }()
 
-	streamCtx, cancelStream := context.WithCancelCause(cleanCtx)
+	streamCtx, cancelStream := context.WithCancelCause(attemptCtx)
 	streamCause := ErrCauseStreamClosed
 	defer func() { cancelStream(streamCause) }()
 
@@ -429,7 +485,7 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	stream, err := client.Connect(streamCtx)
 	if err != nil {
 		c.setStatus(ClientStatus{State: dialFailureState(err)})
-		return false, sanitizeTransportError("open control stream", err)
+		return false, false, sanitizeTransportError("open control stream", err)
 	}
 
 	c.setStatus(ClientStatus{State: StateAuthenticating})
@@ -438,37 +494,42 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 	cancelHS()
 	if err != nil {
 		cancelStream(ErrCauseReconnect)
-		return false, err
+		return false, false, err
 	}
 
 	subReq, err := c.cfg.NetmapHandler.BuildSubscribeRequest(streamCtx, selectedVer)
 	if err != nil {
 		cancelStream(ErrCauseReconnect)
-		return false, sanitizeTransportError("build netmap subscription", err)
+		return false, false, sanitizeTransportError("build netmap subscription", err)
 	}
 	if subReq == nil {
 		cancelStream(ErrCauseReconnect)
-		return false, sanitizeTransportError("build netmap subscription", errors.New("nil netmap subscription request"))
+		return false, false, sanitizeTransportError("build netmap subscription", errors.New("nil netmap subscription request"))
 	}
 	// ADR-139: opt in only after the authentication proof has succeeded.
 	subReq.AcceptsKeepalive = true
 	if err := controlproto.ValidateSubscribeNetmapRequestForVersion(subReq, selectedVer.Minor); err != nil {
 		cancelStream(ErrCauseReconnect)
-		return false, sanitizeTransportError("validate netmap subscription", err)
+		return false, false, sanitizeTransportError("validate netmap subscription", err)
 	}
 	if err := sendOrRecvErr(stream, &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_NetmapRequest{NetmapRequest: subReq},
 	}, "send netmap request"); err != nil {
 		cancelStream(ErrCauseReconnect)
-		return false, err
+		return false, false, err
 	}
 
+	c.markAttemptConnected(att)
 	c.setStatus(ClientStatus{State: StateConnected})
 
 	var tokenSession *relayTokenSession
 	var disco *discoSession
 	var paths *pathsSession
+	var watchdog *silenceWatchdog
 	defer func() {
+		if watchdog != nil {
+			watchdog.stopAndWait()
+		}
 		if paths != nil {
 			c.clearPathsSession(paths)
 			cancelStream(streamCause)
@@ -486,65 +547,78 @@ func (c *Client) dialAndRunOnce(ctx context.Context) (bool, error) {
 		}
 	}()
 
-	healthy := false
 	keepalives := keepaliveState{}
 	subscriptionReady := false
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return healthy, errControlStreamClosed
+			if watchdog != nil {
+				watchdog.stopAndWait()
+				if watchdog.hasFired() {
+					return healthy, false, errKeepaliveSilence
+				}
 			}
-			return healthy, sanitizeTransportError("receive netmap", err)
+			if errors.Is(err, io.EOF) {
+				return healthy, false, errControlStreamClosed
+			}
+			return healthy, false, sanitizeTransportError("receive netmap", err)
 		}
 		if err := controlproto.ValidateControllerMessageForVersion(msg, selectedVer.Minor); err != nil {
 			zeroRelayTokenResponse(msg.GetRelayTokenResponse())
-			return healthy, sanitizeTransportError("invalid controller message", err)
+			return healthy, false, sanitizeTransportError("invalid controller message", err)
+		}
+		if watchdog != nil {
+			watchdog.reset()
 		}
 		if ka := msg.GetKeepalive(); ka != nil {
 			if err := keepalives.accept(subscriptionReady, time.Now()); err != nil {
-				return healthy, err
+				return healthy, false, err
+			}
+			if watchdog == nil {
+				watchdog = newSilenceWatchdog(keepaliveSilenceLimit, c.newSilenceTimer, func() {
+					cancelStream(ErrCauseStreamClosed)
+				})
 			}
 			continue
 		}
 		if resp := msg.GetRelayTokenResponse(); resp != nil {
 			if selectedVer.Minor < 1 || !subscriptionReady || tokenSession == nil {
 				zeroRelayTokenResponse(resp)
-				return healthy, errUnexpectedRelayTokenResponse
+				return healthy, false, errUnexpectedRelayTokenResponse
 			}
 			if err := tokenSession.handleResponse(resp); err != nil {
-				return healthy, err
+				return healthy, false, err
 			}
 			continue
 		}
 		if isDiscoMessage(msg) {
 			if err := disco.handle(msg); err != nil {
-				return healthy, err
+				return healthy, false, err
 			}
 			continue
 		}
 		if isPathMessage(msg) {
 			if err := paths.handle(msg); err != nil {
-				return healthy, err
+				return healthy, false, err
 			}
 			continue
 		}
 		env := msg.GetNetmap()
 		if env == nil {
-			return healthy, errors.New("unexpected non-netmap message after authentication")
+			return healthy, false, errors.New("unexpected non-netmap message after authentication")
 		}
 		// ADR-048: every envelope on the stream is bound to the negotiated session version.
 		if env.GetProtocolMajor() != selectedVer.Major || env.GetProtocolMinor() != selectedVer.Minor {
-			return healthy, errors.New("netmap protocol version mismatch")
+			return healthy, false, errors.New("netmap protocol version mismatch")
 		}
 		// ADR-030: every stream starts with a full snapshot; retained state
 		// from a preceding stream never authorizes resumable delta replay.
 		if !subscriptionReady && env.GetSnapshot() == nil {
-			return healthy, errors.New("initial netmap must be a snapshot")
+			return healthy, false, errors.New("initial netmap must be a snapshot")
 		}
 		if err := c.cfg.NetmapHandler.HandleNetmap(streamCtx, env); err != nil {
 			streamCause = ErrCauseApplyFailed
-			return healthy, sanitizeTransportError("handle netmap", err)
+			return healthy, false, sanitizeTransportError("handle netmap", err)
 		}
 		if !subscriptionReady && selectedVer.Minor >= 1 {
 			shared := &serialSendStream{BidiStreamingClient: stream}
@@ -800,20 +874,48 @@ func (c captureHandshakeCreds) Clone() credentials.TransportCredentials {
 	return captureHandshakeCreds{c.TransportCredentials.Clone(), c.box}
 }
 
-func (c *Client) dialGRPCClient(ctx context.Context) (*grpc.ClientConn, error) {
+func (c *Client) dialGRPCClient(ctx context.Context, att *activeAttempt) (*grpc.ClientConn, error) {
 	target := c.endpoint.Authority()
 	dialErrs := &dialErrorBox{}
 	dialer := func(dialCtx context.Context, addr string) (net.Conn, error) {
+		var (
+			conn net.Conn
+			err  error
+		)
 		if c.cfg.Proxy != nil {
-			// ADR-050 / ADR-081: zero fallback to direct on proxy failure.
-			conn, err := DialHTTPConnect(dialCtx, c.cfg.Proxy, addr)
-			if err != nil {
-				dialErrs.record(ErrProxyConnectFailed)
+			var raw net.Conn
+			var onRaw func(net.Conn) bool
+			if att != nil {
+				onRaw = func(r net.Conn) bool {
+					raw = r
+					return c.attachAttemptConn(att, r)
+				}
 			}
-			return conn, err
+			// ADR-050 / ADR-081: zero fallback to direct on proxy failure.
+			conn, err = dialHTTPConnect(dialCtx, c.cfg.Proxy, addr, onRaw)
+			if err != nil {
+				if att != nil && raw != nil {
+					c.detachAttemptConn(att, raw)
+				}
+				dialErrs.record(ErrProxyConnectFailed)
+				return nil, err
+			}
+		} else {
+			d := &net.Dialer{Timeout: c.cfg.DialTimeout}
+			conn, err = d.DialContext(dialCtx, "tcp", addr)
+			if err != nil {
+				return nil, err
+			}
 		}
-		d := &net.Dialer{Timeout: c.cfg.DialTimeout}
-		return d.DialContext(dialCtx, "tcp", addr)
+		if att == nil {
+			return conn, nil
+		}
+		tc := c.wrapAttemptConn(att, conn)
+		if tc == nil {
+			_ = conn.Close()
+			return nil, context.Canceled
+		}
+		return tc, nil
 	}
 
 	cc, err := grpc.NewClient(

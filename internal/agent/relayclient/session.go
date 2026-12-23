@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -218,6 +219,11 @@ type relaySession struct {
 	backoffAt             time.Time
 	backoffAtt            int
 	dialing               *dialedConn // protected so Close() unblocks stalled handshakes
+	current               *connTarget
+	waitingBackoff        bool
+	backoffRefusal        bool
+	roamPending           bool
+	roamWake              bool
 }
 
 func newRelaySession(c *Client, relayID [RelayIDSize]byte, entry *controlv1.RelayEntry) *relaySession {
@@ -246,7 +252,14 @@ func (s *relaySession) stopAndWait() {
 	s.client.tokenCoord.cancelRelay(s.relayID)
 	s.mu.Lock()
 	dc := s.dialing
+	var ctCancel context.CancelFunc
+	if s.current != nil {
+		ctCancel = s.current.cancel
+	}
 	s.mu.Unlock()
+	if ctCancel != nil {
+		ctCancel()
+	}
 	if dc != nil {
 		dc.close()
 	}
@@ -637,14 +650,16 @@ func (s *relaySession) runLoop() {
 		s.pendingRateLimitDelay = 0
 		s.mu.Unlock()
 		if batchErr != nil {
-			if err := s.waitOrWake(s.failAttempt(nil, batchErr, rlDelay)); err != nil {
+			refusal := rlDelay > 0 || isRefusalErr(batchErr)
+			if err := s.waitBackoff(s.failAttempt(nil, batchErr, rlDelay), refusal); err != nil {
 				return
 			}
 			continue
 		}
 
-		ac, firstPair, err := s.connectNext()
+		ac, firstPair, ct, roamReset, err := s.connectNext()
 		if s.ctx.Err() != nil {
+			s.clearTarget(ct)
 			s.clearAllPendingTokens()
 			if ac != nil {
 				ac.closeWithReason(relayproto.CloseReasonNormal, true)
@@ -661,7 +676,16 @@ func (s *relaySession) runLoop() {
 			continue
 		}
 		if err != nil {
-			if err := s.waitOrWake(s.failAttempt(firstPair, err, 0)); err != nil {
+			if roamReset && !isRefusalErr(err) {
+				if err := s.waitRoamDelay(); err != nil {
+					return
+				}
+				continue
+			}
+			if roamReset {
+				s.clearRoamPending()
+			}
+			if err := s.waitBackoff(s.failAttempt(firstPair, err, 0), isRefusalErr(err)); err != nil {
 				return
 			}
 			continue
@@ -669,6 +693,20 @@ func (s *relaySession) runLoop() {
 
 		// ClosePair may have removed the first pair during the handshake (AB-04).
 		s.mu.Lock()
+		if s.current != ct || ct.gone || ct.reset {
+			aborted := ct != nil && ct.reset
+			s.mu.Unlock()
+			s.clearTarget(ct)
+			ac.closeWithReason(relayproto.CloseReasonNormal, false)
+			if aborted {
+				if err := s.waitRoamDelay(); err != nil {
+					return
+				}
+			}
+			continue
+		}
+		ct.ac = ac
+		ct.cancel = nil
 		s.backoffAtt = 0
 		s.backoffAt = time.Time{}
 		s.pendingBatchErr = nil
@@ -684,9 +722,13 @@ func (s *relaySession) runLoop() {
 
 		s.startConnWorkers(ac)
 		s.serveActiveConn(ac)
+		roamReset = s.clearTarget(ct)
 		ac.closeWithReason(relayproto.CloseReasonNormal, false)
 		ac.wg.Wait()
 		ac.drainSecrets()
+
+		readErr, _ := ac.readErr.Load().(error)
+		refusal := isRefusalErr(readErr)
 
 		s.clearAllPendingTokens()
 		s.mu.Lock()
@@ -701,9 +743,30 @@ func (s *relaySession) runLoop() {
 			p.nextRetryAt = time.Time{}
 		}
 		hasPairs := len(s.pairs) > 0
+		if roamReset && !refusal {
+			s.backoffAtt = 0
+			s.connState = StateDisconnected
+			s.mu.Unlock()
+			s.client.signalChange()
+			if s.ctx.Err() != nil {
+				return
+			}
+			if hasPairs {
+				if err := s.waitRoamDelay(); err != nil {
+					return
+				}
+			} else {
+				s.clearRoamPending()
+			}
+			continue
+		}
+		if roamReset {
+			s.roamPending = false
+			s.roamWake = false
+		}
 		delay := s.beginBackoffLocked(0)
 		s.connState = StateDisconnected
-		if ac.readErr.Load() == ErrAuthFailed {
+		if readErr == ErrAuthFailed {
 			s.connState = StateAuthRefused
 		}
 		s.mu.Unlock()
@@ -713,7 +776,7 @@ func (s *relaySession) runLoop() {
 			return
 		}
 		if hasPairs {
-			if err := s.waitOrWake(delay); err != nil {
+			if err := s.waitBackoff(delay, refusal); err != nil {
 				return
 			}
 		}
@@ -796,8 +859,10 @@ func (s *relaySession) waitOrWake(delay time.Duration) error {
 			// Left-over wake-ups and token answers do not end the back-off.
 			s.mu.Lock()
 			cleared := s.backoffAt.IsZero()
+			roamWake := s.roamWake
+			s.roamWake = false
 			s.mu.Unlock()
-			if cleared {
+			if cleared || roamWake {
 				cancel()
 				<-done
 				return nil
@@ -843,17 +908,17 @@ func (s *relaySession) takeReadyConnectPair() (pair *pairState, wire []byte, toR
 	return nil, nil, toRequest
 }
 
-func (s *relaySession) connectNext() (*activeConn, *pairState, error) {
+func (s *relaySession) connectNext() (*activeConn, *pairState, *connTarget, bool, error) {
 	for {
 		pair, wire, toRequest := s.takeReadyConnectPair()
 		if len(toRequest) > 0 {
 			for _, p := range toRequest {
 				s.client.tokenCoord.enqueue(s.entry.RelayId, s.relayID, p.peerKey, p.peerNodeID, s)
 			}
-			return nil, nil, nil
+			return nil, nil, nil, false, nil
 		}
 		if pair == nil {
-			return nil, nil, nil
+			return nil, nil, nil, false, nil
 		}
 		// Re-check AuthorizedPeer right before presenting the token in CLIENT_AUTH.
 		if !s.isPeerAuthorized(pair.peerKey) {
@@ -864,26 +929,44 @@ func (s *relaySession) connectNext() (*activeConn, *pairState, error) {
 
 		s.setState(StateConnecting)
 
-		dc, err := dialRelay(s.ctx, dialParams{
+		dialCtx, cancelDial := context.WithCancel(s.ctx)
+		ct := s.beginTarget(cancelDial)
+		dc, err := dialRelay(dialCtx, dialParams{
 			entry:       s.entry,
 			rootCAs:     s.client.rootCAs,
 			proxy:       s.client.cfg.Proxy,
 			dialTimeout: s.client.cfg.DialTimeout,
 			dialer:      s.client.cfg.Dialer,
+			onConn: func(raw net.Conn) bool {
+				return s.attachTargetRaw(ct, raw)
+			},
 		})
 		if err != nil {
+			roamReset := s.clearTarget(ct)
+			cancelDial()
 			s.keepToken(pair, wire)
 			if s.ctx.Err() != nil {
-				return nil, pair, ErrClosed
+				return nil, pair, nil, false, ErrClosed
 			}
-			return nil, pair, err
+			return nil, pair, nil, roamReset, err
 		}
 		defer clear(wire)
+		if !s.attachTargetDialed(ct, dc) {
+			roamReset := s.clearTarget(ct)
+			cancelDial()
+			dc.close()
+			if s.ctx.Err() != nil {
+				return nil, pair, nil, false, ErrClosed
+			}
+			return nil, pair, nil, roamReset, ErrDialFailed
+		}
 		s.mu.Lock()
 		if s.ctx.Err() != nil {
 			s.mu.Unlock()
+			s.clearTarget(ct)
+			cancelDial()
 			dc.close()
-			return nil, pair, ErrClosed
+			return nil, pair, nil, false, ErrClosed
 		}
 		s.dialing = dc
 		s.mu.Unlock()
@@ -897,24 +980,29 @@ func (s *relaySession) connectNext() (*activeConn, *pairState, error) {
 
 		sessionMaxUnix, err := s.handshakeAndAuth(dc, pair.peerKey, wire)
 		if err != nil {
+			roamReset := s.clearTarget(ct)
+			cancelDial()
 			dc.close()
 			if s.ctx.Err() != nil {
-				return nil, pair, ErrClosed
+				return nil, pair, nil, false, ErrClosed
 			}
-			return nil, pair, err
+			return nil, pair, nil, roamReset, err
 		}
 		clear(dc.ekm[:])
 
 		now := s.client.cfg.Now()
 		deadline := sessionDeadline(now, sessionMaxUnix)
 		if !now.Before(deadline) {
+			roamReset := s.clearTarget(ct)
+			cancelDial()
 			dc.close()
-			return nil, pair, ErrAuthFailed
+			return nil, pair, nil, roamReset, ErrAuthFailed
 		}
 
+		cancelDial()
 		pair.sessionMax = deadline
 		pair.renewAt = s.computeRenewAt(now, deadline)
-		return newActiveConn(dc.conn, s.client.cfg.OutboundQueueSize, now), pair, nil
+		return newActiveConn(dc.conn, s.client.cfg.OutboundQueueSize, now), pair, ct, false, nil
 	}
 }
 

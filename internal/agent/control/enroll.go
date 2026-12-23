@@ -90,7 +90,7 @@ func Enroll(ctx context.Context, cfg EnrollmentConfig) (*controlv1.SelfNode, err
 	// invocation owns and closes its connection; no worker goroutine is added.
 	ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(ctx, nil), controlproto.AuthHandshakeDeadline)
 	defer cancel()
-	conn, err := client.dialGRPCClient(ctx)
+	conn, err := client.dialGRPCClient(ctx, nil)
 	if err != nil {
 		return nil, enrollmentError(ctx, err)
 	}

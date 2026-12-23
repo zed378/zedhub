@@ -15,6 +15,7 @@ import (
 )
 
 type dialedConn struct {
+	raw  net.Conn
 	conn *tls.Conn
 	ekm  [relayproto.RelayEKMSize]byte
 }
@@ -23,6 +24,8 @@ func (d *dialedConn) close() {
 	clear(d.ekm[:])
 	if d.conn != nil {
 		_ = d.conn.Close()
+	} else if d.raw != nil {
+		_ = d.raw.Close()
 	}
 }
 
@@ -32,6 +35,7 @@ type dialParams struct {
 	proxy       *control.ProxyConfig
 	dialTimeout time.Duration
 	dialer      func(ctx context.Context, network, addr string) (net.Conn, error)
+	onConn      func(raw net.Conn) bool
 }
 
 // dialRelay opens a TLS 1.3 connection to entry with ALPN "zedhub-relay/1" and
@@ -77,6 +81,10 @@ func dialRelay(ctx context.Context, p dialParams) (*dialedConn, error) {
 			return nil, ErrDialFailed
 		}
 	}
+	if p.onConn != nil && !p.onConn(rawConn) {
+		_ = rawConn.Close()
+		return nil, ErrDialFailed
+	}
 
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS13,
@@ -110,6 +118,7 @@ func dialRelay(ctx context.Context, p dialParams) (*dialedConn, error) {
 	}
 
 	return &dialedConn{
+		raw:  rawConn,
 		conn: tlsConn,
 		ekm:  ekm,
 	}, nil

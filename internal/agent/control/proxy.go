@@ -301,6 +301,10 @@ func buildProxyConfig(rawURL string, auth ProxyAuthScheme, creds *ProxyCredentia
 // explicit proxy, negotiates HTTP CONNECT to targetAuthority, and fails closed
 // on any error with zero fallback to a direct connection (ADR-050, ADR-081).
 func DialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority string) (net.Conn, error) {
+	return dialHTTPConnect(ctx, cfg, targetAuthority, nil)
+}
+
+func dialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority string, onRawConn func(net.Conn) bool) (net.Conn, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("%w: missing proxy config", ErrProxyConnectFailed)
 	}
@@ -311,6 +315,10 @@ func DialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority stri
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	rawConn, err := dialer.DialContext(ctx, "tcp", cfg.ProxyAddr)
 	if err != nil {
+		return nil, ErrProxyConnectFailed
+	}
+	if onRawConn != nil && !onRawConn(rawConn) {
+		_ = rawConn.Close()
 		return nil, ErrProxyConnectFailed
 	}
 

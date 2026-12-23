@@ -112,6 +112,7 @@ type StreamRegistry struct {
 type activeNodeStream struct {
 	streamID uint64
 	cancel   context.CancelFunc
+	hints    chan sideMessage
 }
 
 // NewStreamRegistry creates a StreamRegistry bounded by maxStreams (defaults to 250).
@@ -430,6 +431,8 @@ type controlService struct {
 	challengeHandler  ChallengeHandler
 	netmapStreamer    NetmapStreamer
 	relayTokenIssuer  RelayTokenIssuer
+	disco             DiscoService
+	hints             *hintLimiter
 	handshakeDeadline time.Duration
 	writeDeadline     time.Duration
 	keepaliveInterval time.Duration
@@ -744,15 +747,20 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	idle := newSendIdleTracker(nowFn)
 
 	var tokenGate *relayTokenGate
-	var tokenRespCh chan *controlv1.ControllerMessage
+	var discoReqs *discoGate
+	var replyCh, hintCh chan sideMessage
 	readerErrCh := make(chan error, 1)
 	if selectedVer.Minor >= 1 {
 		tokenGate = newRelayTokenGate(nowFn)
-		tokenRespCh = make(chan *controlv1.ControllerMessage, 1)
+		// One slot each for the token reply and the disco reply that may wait.
+		replyCh = make(chan sideMessage, 2)
+		hintCh = make(chan sideMessage, hintQueueSize)
+		discoReqs = &discoGate{now: nowFn}
+		s.registry.acceptHints(session.NodeID, streamID, hintCh)
 	}
 
 	// Watch incoming stream messages: P1 closes on any message after SubscribeNetmapRequest;
-	// P2 (1.1) accepts only RelayTokenRequest under ADR-164 bounds.
+	// P2 (1.1) accepts RelayTokenRequest (ADR-164) and the disco messages (ADR-173, ADR-175).
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -786,6 +794,20 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 					cancelStream()
 					queue.Close()
 					return
+				}
+				if res.msg.GetSetDiscoKey() != nil || res.msg.GetCallMeMaybeRequest() != nil {
+					if err := discoReqs.admit(res.msg.GetSetDiscoKey() != nil); err != nil {
+						readerErrCh <- err
+						cancelStream()
+						queue.Close()
+						return
+					}
+					select {
+					case replyCh <- sideMessage{msg: s.answerDisco(streamCtx, sessionNetID, sessionNodeID, res.msg), taken: discoReqs.release}:
+					case <-streamCtx.Done():
+						return
+					}
+					continue
 				}
 				tokReq := res.msg.GetRelayTokenRequest()
 				if tokReq == nil {
@@ -833,7 +855,7 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 						},
 					}
 					select {
-					case tokenRespCh <- msg:
+					case replyCh <- sideMessage{msg: msg, taken: tokenGate.release}:
 					case <-streamCtx.Done():
 						tokenGate.release()
 					}
@@ -857,47 +879,59 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		send := func(msg *controlv1.ControllerMessage) bool {
+			if err := sendWithDeadline(streamCtx, msg); err != nil {
+				cancelStream()
+				queue.Close()
+				writerErrCh <- err
+				return false
+			}
+			return true
+		}
+		sendSide := func(side sideMessage) bool {
+			// Release the in-flight slot before Send so an honest client that
+			// receives this response and immediately sends the next request
+			// cannot race ahead of the release (ADR-164).
+			if side.taken != nil {
+				side.taken()
+			}
+			if !send(side.msg) {
+				return false
+			}
+			idle.Mark()
+			return true
+		}
+		// On 1.0 both side channels are nil and never become ready.
 		for {
-			if tokenRespCh != nil {
-				select {
-				case <-streamCtx.Done():
-					writerErrCh <- nil
+			select {
+			case <-streamCtx.Done():
+				writerErrCh <- nil
+				return
+			case side := <-replyCh:
+				if !sendSide(side) {
 					return
-				case msg := <-tokenRespCh:
-					// Release the single in-flight slot before Send so an honest client
-					// that receives this response and immediately sends the next request
-					// cannot race ahead of the release (ADR-164).
-					tokenGate.release()
-					if err := sendWithDeadline(streamCtx, msg); err != nil {
-						cancelStream()
-						queue.Close()
-						writerErrCh <- err
-						return
-					}
-					idle.Mark()
-					continue
-				default:
 				}
+				continue
+			case side := <-hintCh:
+				if !sendSide(side) {
+					return
+				}
+				continue
+			default:
 			}
 			if msg, ok := queue.tryDequeue(); ok {
-				if err := sendWithDeadline(streamCtx, msg); err != nil {
-					cancelStream()
-					queue.Close()
-					writerErrCh <- err
+				if !send(msg) {
 					return
 				}
 				continue
 			}
-			if tokenRespCh == nil {
+			if selectedVer.Minor < 1 {
 				msg, ok := queue.Dequeue(streamCtx)
 				if !ok {
 					writerErrCh <- nil
 					return
 				}
-				if err := sendWithDeadline(streamCtx, msg); err != nil {
-					cancelStream()
-					queue.Close()
-					writerErrCh <- err
+				if !send(msg) {
 					return
 				}
 				continue
@@ -906,15 +940,14 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 			case <-streamCtx.Done():
 				writerErrCh <- nil
 				return
-			case msg := <-tokenRespCh:
-				tokenGate.release()
-				if err := sendWithDeadline(streamCtx, msg); err != nil {
-					cancelStream()
-					queue.Close()
-					writerErrCh <- err
+			case side := <-replyCh:
+				if !sendSide(side) {
 					return
 				}
-				idle.Mark()
+			case side := <-hintCh:
+				if !sendSide(side) {
+					return
+				}
 			case <-queue.ready:
 			}
 		}

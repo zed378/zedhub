@@ -194,6 +194,7 @@ func Run(ctx context.Context, cfg Config) error {
 		ChallengeHandler:       events.ObserveChallenge(challengeHandler),
 		NetmapStreamer:         hub,
 		RelayTokenIssuer:       tokenIssuer,
+		Disco:                  hub,
 		RelayFeed:              feedHandler,
 		RESTHandler:            restHandler,
 		HealthCheck:            cfg.Repo.Ping,

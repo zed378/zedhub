@@ -118,7 +118,7 @@ No REST RBAC role (`owner`, `network-admin`, `network-auditor`, `member`) or `/a
 | New agent (`ENROLL`) | Absent | Valid `ENROLL` proof | `EnrollRequest` with all-zero / low-order / bad-length `disco_public_key` | Unchanged (aborted) | Pre-auth key not consumed; `InvalidArgument` returned (`OD-P202-7`). |
 | P1-enrolled agent (`1.1`, `OD-P202-2` A) | `active`, `disco_pubkey IS NULL` | Authenticated `1.1` `Connect` stream | `SetDiscoKeyRequest` with valid 32-byte `disco_public_key` | `active` with `disco_pubkey` set | Atomic tx updates row (where `disco_pubkey IS NULL`), writes `audit_events` (`node.disco_key.set`), increments `policy_revision`, inserts `netmap_outbox` row; returns empty `SetDiscoKeyResponse`. |
 | Agent (`1.1`, `OD-P202-2` A) | `active`, `disco_pubkey` already set | Authenticated `1.1` `Connect` stream | `SetDiscoKeyRequest` with **identical** key | Unchanged (idempotent no-op) | Returns `SetDiscoKeyResponse`; no audit/revision churn. |
-| Agent (`1.1`, `OD-P202-2` A) | `active`, `disco_pubkey` already set | Authenticated `1.1` `Connect` stream | `SetDiscoKeyRequest` with **different** key | Unchanged (refused) | Returns `FailedPrecondition` (no overwrite; rotation waits for P3, `OD-P202-6`). |
+| Agent (`1.1`, `OD-P202-2` A) | `active`, `disco_pubkey` already set | Authenticated `1.1` `Connect` stream | `SetDiscoKeyRequest` with **different** key | Unchanged (refused) | Returns `SetDiscoKeyResponse{accepted: false}` and the stream stays open (no overwrite; rotation waits for P3, `OD-P202-6`). Closing the stream would cost the node its tunnel over a key that only path discovery needs. A key that another node of the network holds is refused the same way. |
 | Any agent | `active` | Any | Retry `EnrollRequest` with different `disco_public_key` | Unchanged (refused) | `AlreadyExists` (`store.ErrConflict`), matching `ADR-032` identity-bound retry. |
 
 ### 5.2 Probe (`Ping` / `Pong`) lifecycle
@@ -235,7 +235,9 @@ Trust boundaries:
 message SetDiscoKeyRequest {
   bytes disco_public_key = 1; // exactly 32 bytes, validated X25519 public key
 }
-message SetDiscoKeyResponse {}
+message SetDiscoKeyResponse {
+  bool accepted = 1; // false: another key is stored, or another node holds this key
+}
 
 // Optional addition under OD-P202-3 option A (protocol 1.1 only):
 message CallMeMaybeRequest {

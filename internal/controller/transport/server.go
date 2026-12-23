@@ -46,6 +46,9 @@ type ServerConfig struct {
 	NetmapStreamer   NetmapStreamer
 	// RelayTokenIssuer handles protocol 1.1 token requests when set (ADR-164, ADR-167).
 	RelayTokenIssuer RelayTokenIssuer
+	// Disco handles protocol 1.1 disco keys and hints. Without it, keys are
+	// refused and hints are dropped (ADR-173, ADR-175).
+	Disco DiscoService
 	// RelayFeed serves the relay state feed when set (ADR-166).
 	RelayFeed   relayv1.RelayControlServiceServer
 	RESTHandler http.Handler
@@ -134,6 +137,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		challengeHandler:  cfg.ChallengeHandler,
 		netmapStreamer:    cfg.NetmapStreamer,
 		relayTokenIssuer:  cfg.RelayTokenIssuer,
+		disco:             cfg.Disco,
+		hints:             newHintLimiter(time.Now),
 		handshakeDeadline: cfg.HandshakeDeadline,
 		writeDeadline:     cfg.WriteDeadline,
 		now:               cfg.Now,

@@ -49,6 +49,9 @@ type ServerConfig struct {
 	// Disco handles protocol 1.1 disco keys and hints. Without it, keys are
 	// refused and hints are dropped (ADR-173, ADR-175).
 	Disco DiscoService
+	// Paths keeps published home relays and candidates (ADR-180). Without it every
+	// publication is refused and the stream stays open.
+	Paths PathService
 	// RelayFeed serves the relay state feed when set (ADR-166).
 	RelayFeed   relayv1.RelayControlServiceServer
 	RESTHandler http.Handler
@@ -138,6 +141,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		netmapStreamer:    cfg.NetmapStreamer,
 		relayTokenIssuer:  cfg.RelayTokenIssuer,
 		disco:             cfg.Disco,
+		paths:             cfg.Paths,
 		hints:             newHintLimiter(time.Now),
 		handshakeDeadline: cfg.HandshakeDeadline,
 		writeDeadline:     cfg.WriteDeadline,

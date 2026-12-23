@@ -68,6 +68,9 @@ type Hub struct {
 	subs   map[store.ID]*subscriberState
 	// subsMu serializes admission with failure cancellation (ADR-103).
 	pollUnavailable bool
+	// pathsChanged names the networks with a path change that peers do not have
+	// yet. Guarded by subsMu, as is subscriberState.paths.
+	pathsChanged map[store.ID]struct{}
 
 	pollMu        sync.Mutex
 	lastPolledPos int64
@@ -89,6 +92,7 @@ type subscriberState struct {
 	sender        *transport.SubscriberSender
 	sendFn        func(*controlv1.NetmapEnvelope) error
 	cancel        context.CancelFunc
+	paths         publishedPaths
 
 	mu                 sync.Mutex
 	historyEpoch       uint64
@@ -96,6 +100,7 @@ type subscriberState struct {
 	highWaterCommitPos int64
 	policyRevision     uint64
 	lastView           *controlv1.NetmapSnapshot
+	overlay            []netip.Prefix
 	initialized        bool
 }
 
@@ -139,6 +144,7 @@ func NewHubContext(ctx context.Context, cfg HubConfig) (*Hub, error) {
 		newTicker:    newTicker,
 		historyEpoch: epoch,
 		subs:         make(map[store.ID]*subscriberState),
+		pathsChanged: make(map[store.ID]struct{}),
 	}
 	if cfg.Registry != nil {
 		h.registry = cfg.Registry
@@ -202,6 +208,14 @@ func (h *Hub) PollOnce(ctx context.Context) (pollErr error) {
 		}
 	}()
 
+	if err := h.pollOutboxLocked(ctx); err != nil {
+		return err
+	}
+	h.dispatchPathChanges(ctx)
+	return nil
+}
+
+func (h *Hub) pollOutboxLocked(ctx context.Context) error {
 	if err := h.ensureInitialCommitPosLocked(ctx); err != nil {
 		return err
 	}
@@ -374,6 +388,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	if err != nil {
 		return err
 	}
+	h.addPaths(snapMsg, sub.networkID, sub.protocolMinor)
 	issued, expires, err := computeSnapshotLease(nowUnix, snapInput.Recipient.ActiveKey.ExpiresAt)
 	if err != nil {
 		return err
@@ -398,7 +413,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(env, sub.protocolMinor); err != nil {
 		return status.Error(codes.FailedPrecondition, "compiled snapshot failed P1 bounds")
 	}
-	if err := sub.sender.Send(env); err != nil {
+	if err := sub.sendEnvelope(env); err != nil {
 		return err
 	}
 
@@ -406,6 +421,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	sub.highWaterCommitPos = snapInput.HighWaterCommitPos
 	sub.policyRevision = snapInput.PolicyRevision
 	sub.lastView = snapMsg
+	sub.overlay = overlayPrefixes(snapInput.Network)
 	sub.initialized = true
 
 	// Catch up any commits committed between ReadNetworkSnapshotForNode and poller observation.
@@ -502,6 +518,7 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	if err != nil {
 		return err
 	}
+	h.addPaths(nextSnap, sub.networkID, sub.protocolMinor)
 	rev := snapInput.PolicyRevision
 	if rev < sub.policyRevision {
 		return status.Error(codes.Internal, "policy revision regression")
@@ -512,7 +529,11 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	// ADR-051/067: a read-ahead snapshot must not skip queued revocations
 	// of this stream, even if membership has since become active again.
 	sub.highWaterCommitPos = ev.CommitPos
+	return h.sendDeltaLocked(sub, nextSnap, rev, now)
+}
 
+// sendDeltaLocked sends the difference between the last sent view and nextSnap.
+func (h *Hub) sendDeltaLocked(sub *subscriberState, nextSnap *controlv1.NetmapSnapshot, rev uint64, now time.Time) error {
 	delta := compileDelta(sub.lastView, nextSnap)
 	if delta == nil {
 		// ADR-051: unchanged content still establishes the committed revision

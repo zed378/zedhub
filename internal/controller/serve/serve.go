@@ -195,6 +195,7 @@ func Run(ctx context.Context, cfg Config) error {
 		NetmapStreamer:         hub,
 		RelayTokenIssuer:       tokenIssuer,
 		Disco:                  hub,
+		Paths:                  hub,
 		RelayFeed:              feedHandler,
 		RESTHandler:            restHandler,
 		HealthCheck:            cfg.Repo.Ping,

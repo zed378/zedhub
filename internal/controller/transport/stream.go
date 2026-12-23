@@ -432,6 +432,7 @@ type controlService struct {
 	netmapStreamer    NetmapStreamer
 	relayTokenIssuer  RelayTokenIssuer
 	disco             DiscoService
+	paths             PathService
 	hints             *hintLimiter
 	handshakeDeadline time.Duration
 	writeDeadline     time.Duration
@@ -748,19 +749,22 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 
 	var tokenGate *relayTokenGate
 	var discoReqs *discoGate
+	var pathReqs *pathGate
 	var replyCh, hintCh chan sideMessage
 	readerErrCh := make(chan error, 1)
 	if selectedVer.Minor >= 1 {
 		tokenGate = newRelayTokenGate(nowFn)
-		// One slot each for the token reply and the disco reply that may wait.
-		replyCh = make(chan sideMessage, 2)
+		// One slot for each kind of reply that may wait: token, disco, home relay, candidates.
+		replyCh = make(chan sideMessage, 4)
 		hintCh = make(chan sideMessage, hintQueueSize)
 		discoReqs = &discoGate{now: nowFn}
+		pathReqs = &pathGate{now: nowFn}
 		s.registry.acceptHints(session.NodeID, streamID, hintCh)
 	}
 
 	// Watch incoming stream messages: P1 closes on any message after SubscribeNetmapRequest;
-	// P2 (1.1) accepts RelayTokenRequest (ADR-164) and the disco messages (ADR-173, ADR-175).
+	// P2 (1.1) accepts RelayTokenRequest (ADR-164), the disco messages (ADR-173, ADR-175)
+	// and the path messages (ADR-180).
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -804,6 +808,26 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 					}
 					select {
 					case replyCh <- sideMessage{msg: s.answerDisco(streamCtx, sessionNetID, sessionNodeID, res.msg), taken: discoReqs.release}:
+					case <-streamCtx.Done():
+						return
+					}
+					continue
+				}
+				if res.msg.GetSetHomeRelay() != nil || res.msg.GetPublishCandidates() != nil {
+					// Before the first snapshot the hub has no view to check against.
+					err := status.Error(codes.FailedPrecondition, "control stream failed")
+					release := func() {}
+					if queue.LastSnapshotLease() > 0 {
+						release, err = pathReqs.admit(res.msg)
+					}
+					if err != nil {
+						readerErrCh <- err
+						cancelStream()
+						queue.Close()
+						return
+					}
+					select {
+					case replyCh <- sideMessage{msg: s.answerPath(sessionNetID, sessionNodeID, streamID, res.msg), taken: release}:
 					case <-streamCtx.Done():
 						return
 					}

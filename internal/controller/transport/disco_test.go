@@ -63,6 +63,20 @@ type discoHarness struct {
 	logs   *bytes.Buffer
 }
 
+// snapshotStreamer sends one snapshot to the authenticated node and then waits.
+func snapshotStreamer() NetmapStreamer {
+	return &stubNetmapStreamer{fn: func(ctx context.Context, session *AuthenticatedSession, _ *controlv1.SubscribeNetmapRequest, sender *SubscriberSender) error {
+		env := makeSnapshotEnv(session.SelectedVersion.Minor, 1770086400, nil)
+		env.RecipientNodeId = session.NodeID
+		env.GetSnapshot().Self.NodeId = session.NodeID
+		if err := sender.Send(env); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return nil
+	}}
+}
+
 func newDiscoHarness(t *testing.T, disco DiscoService) *discoHarness {
 	t.Helper()
 	h := &discoHarness{t: t, ids: make(chan string, 4), clock: newFakeClock()}
@@ -70,16 +84,7 @@ func newDiscoHarness(t *testing.T, disco DiscoService) *discoHarness {
 		ChallengeHandler: &nodeHandler{ids: h.ids},
 		Now:              h.clock.Now,
 		Disco:            disco,
-		NetmapStreamer: &stubNetmapStreamer{fn: func(ctx context.Context, session *AuthenticatedSession, _ *controlv1.SubscribeNetmapRequest, sender *SubscriberSender) error {
-			env := makeSnapshotEnv(session.SelectedVersion.Minor, 1770086400, nil)
-			env.RecipientNodeId = session.NodeID
-			env.GetSnapshot().Self.NodeId = session.NodeID
-			if err := sender.Send(env); err != nil {
-				return err
-			}
-			<-ctx.Done()
-			return nil
-		}},
+		NetmapStreamer:   snapshotStreamer(),
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)

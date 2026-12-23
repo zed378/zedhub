@@ -906,3 +906,28 @@ func TestHandlerShutdownEndsStalledExchange(t *testing.T) {
 		t.Fatal("shutdown took too long")
 	}
 }
+
+// cancelingStream belongs to a client that hangs up as soon as it has the message.
+type cancelingStream struct {
+	grpc.BidiStreamingServer[relayv1.FetchStateRequest, relayv1.FetchStateResponse]
+	ctx    context.Context
+	cancel context.CancelFunc
+	err    error
+}
+
+func (s cancelingStream) Context() context.Context { return s.ctx }
+
+func (s cancelingStream) Send(*relayv1.FetchStateResponse) error {
+	s.cancel()
+	time.Sleep(time.Millisecond) // the waiting select sees the canceled context first
+	return s.err
+}
+
+func TestSendWithContext_ClientLeavesAfterTheMessage(t *testing.T) {
+	for _, want := range []error{nil, io.ErrClosedPipe} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if err := sendWithContext(ctx, cancelingStream{ctx: ctx, cancel: cancel, err: want}, nil); !errors.Is(err, want) {
+			t.Fatalf("sendWithContext = %v, want %v", err, want)
+		}
+	}
+}

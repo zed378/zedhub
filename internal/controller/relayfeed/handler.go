@@ -370,8 +370,13 @@ func sendWithContext(ctx context.Context, stream grpc.BidiStreamingServer[relayv
 	case err := <-ch:
 		return err
 	case <-ctx.Done():
-		return ctx.Err()
 	}
+	if stream.Context().Err() != nil {
+		// A relay may hang up as soon as it has the state. Send ends with the
+		// stream, and its result says whether the message was accepted.
+		return <-ch
+	}
+	return ctx.Err()
 }
 
 func (h *Handler) contextStatus(exchangeCtx, streamCtx context.Context) error {

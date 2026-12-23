@@ -141,7 +141,7 @@ No REST RBAC role (`owner`, `network-admin`, `network-auditor`, `member`) or `/a
 |---|---|---|---|---|---|
 | Agent (`1.1`, subscribed) | Connected, no candidates published | Authenticated `1.1` stream | `PublishCandidatesRequest` with `0..8` valid `LOCAL`/`REFLEXIVE` entries | Controller replaces sender's in-memory entry for `(streamID, nodeID)` | Controller replies `PublishCandidatesResponse{accepted_count}` (bounded; never reveals peer count or who received updates, `AB-12`). Schedules coalesced delta to visible `1.1` peers. |
 | Agent (`1.1`, subscribed) | Entry stored | Authenticated `1.1` stream | Identical candidate set re-published | Unchanged | Returns `PublishCandidatesResponse`; zero delta fan-out. |
-| Agent (`1.1`, subscribed) | Entry stored | Authenticated `1.1` stream | Empty list (`0` candidates) | Sender's entry cleared | Coalesced delta removes discovered candidates from peers' `PeerView.candidates` (admin endpoint in field `4` untouched). |
+| Agent (`1.1`, subscribed) | Entry stored | Authenticated `1.1` stream | Empty list (`0` candidates) | Sender's entry cleared | Coalesced delta removes discovered candidates from peers' `PeerView.candidates` (admin endpoint in field `4` untouched). An empty list that is the first publish of a new stream does the same, because the end of the previous stream sent no delta. |
 | Agent (`1.1`, subscribed) | Entry stored | Authenticated `1.1` stream | Contains forbidden-range or network-overlay candidate | Rejected entry dropped (or whole request rejected — see section 09.2) | Bounded rejection counter incremented; forbidden address **never** stored or broadcast (`AB-07`). |
 | Agent (`1.1`, subscribed) | Rate budget exhausted | Authenticated `1.1` stream | Excess `PublishCandidatesRequest` (`> 6/min` stream cap or 2nd in-flight) | Stream closed (`ResourceExhausted`) | Mirrors `relayTokenGate` and `discoGate` (`internal/controller/transport/stream.go`, `disco.go`). |
 | Agent stream | Entry stored | Stream closes / revoked / node disabled or removed | `ClearStream(nodeID, streamID)` | Sender's entry deleted immediately (if `streamID` matches, preventing stale cleanup of a replacement stream) | Peers receive updated `PeerView` (or peer removal if node left the view). |
@@ -164,7 +164,7 @@ No REST RBAC role (`owner`, `network-admin`, `network-auditor`, `member`) or `/a
 ### 5.3 Denied, interrupted, and retry flows
 
 - **Denied publish:** Invalid syntax, `> 8` entries, unknown `CandidateClass`, forbidden range, or protocol `1.0` closes the stream (`InvalidArgument`/`FailedPrecondition`) or drops invalid entries per section 09.2; zero unauthorized addresses propagate.
-- **Interrupted controller stream:** Controller drops the disconnected node's candidates immediately (`OD-P203-1`). Meanwhile, **established** peers on the agent continue probing and keeping alive the last installed valid candidates until the `24 h` netmap lease expires (`ADR-045`) or the peer is revoked. On reconnect, the agent re-publishes its current local/reflexive candidates right after the initial `1.1` snapshot.
+- **Interrupted controller stream:** Controller drops the disconnected node's candidates immediately (`OD-P203-1`). Meanwhile, **established** peers on the agent continue probing and keeping alive the last installed valid candidates until the `24 h` netmap lease expires (`ADR-045`) or the peer is revoked. On reconnect, the agent re-publishes its current local/reflexive candidates right after the initial `1.1` snapshot. The end of a stream sends no delta to peers; the first publish of the next stream corrects what they hold.
 - **Stale candidate after peer roam:** Old candidate times out at `75 s` (or earlier when replaced by the peer's coalesced `NetmapDelta`); new candidate is probed immediately on receipt.
 
 ## 06 — Functional requirements
@@ -200,13 +200,13 @@ Scale context (`Q-02`, `ADR-126`): `5` networks, `50` nodes/network (`250` nodes
 | Concurrent outbound probes per peer | `4` max | `initial value` | `ADR-127`, `disco.MaxPendingPerPeer` |
 | Concurrent outbound probes global (per agent) | `32` max | `initial value` | `disco.MaxPendingGlobal` |
 | Probe retry backoff | `250 ms` to `4 s` (doubling, optional `0..+15%` jitter capped at `4 s`) | `initial value` | `ADR-127` |
-| Active probe attempts per unconfirmed candidate before `dormant` | `6` attempts (total span `~11.75 s` if all time out) | `initial value` | `SG-03`, `SC-P203-12` |
+| Active probe attempts per unconfirmed candidate before `dormant` | `6` attempts (total span `~19.75 s` if all time out: `11.75 s` of back-off plus the timeout of each probe) | `initial value` | `SG-03`, `SC-P203-12` |
 | Slow periodic re-probe interval when `dormant` | `25 s` | `initial value` | `SC-P203-12` |
 | Keepalive interval on a confirmed path | `25 s` | `initial value` | `ADR-127` |
 | Confirmed-path staleness timeout | `75 s` (`3 × 25 s` without a valid `Pong`) | `initial value` | `SG-03` |
 | Outbound probe rate limit per peer (agent prober) | `4 pkt/s`, burst `4` | `initial value` | `SG-03`, `AB-07`, `OD-P203-5` |
 | Outbound probe rate limit global (agent prober) | `32 pkt/s`, burst `32` | `initial value` | `SG-03`, `AB-07`, `OD-P203-5` |
-| Outbound probe rate limit per destination IP (`/32` v4, `/64` v6) | `2 pkt/s`, burst `2` (LRU cap `4096` entries) | `initial value` | `SG-03`, `AB-07`, `OD-P203-5` |
+| Outbound probe rate limit per destination IP (`/32` v4, `/64` v6) | `2 pkt/s`, burst `2` (at most `4096` destinations; a full table refuses new ones, because eviction would reset a limit) | `initial value` | `SG-03`, `AB-07`, `OD-P203-5` |
 | Fuzz target duration | Corpus replay + `60 s` per target | `initial value` | `ADR-082` |
 
 **Measurement plan (`P2-11`):** Measure direct setup p50/p95 across all lab NAT pairs, memory and delta count during simultaneous 50-node candidate churn, and sink packet counts under injected third-party candidates. Record host, kernel, Go version, commit, and failures. No unmeasured capacity or latency claim is made here.
@@ -382,7 +382,7 @@ Both controller and agent enforce canonical `netip.ParseAddrPort` (`<= 64` bytes
   - Round-robin across peers with due probes so one peer with `8` unreachable candidates cannot starve `48` other peers.
   - Per peer: at most `4` concurrent in-flight probes (`ADR-127`, `disco.MaxPendingPerPeer = 4`).
   - Global: at most `32` concurrent in-flight probes (`disco.MaxPendingGlobal = 32`).
-  - Rate caps (`OD-P203-5`): `4 pkt/s` burst `4` per peer; `32 pkt/s` burst `32` global; `2 pkt/s` burst `2` per destination IP (`/32` v4, `/64` v6, `4096`-entry LRU).
+  - Rate caps (`OD-P203-5`): `4 pkt/s` burst `4` per peer; `32 pkt/s` burst `32` global; `2 pkt/s` burst `2` per destination IP (`/32` v4, `/64` v6, at most `4096` destinations, no eviction).
   - Unconfirmed candidate backoff: `250 ms -> 500 ms -> 1 s -> 2 s -> 4 s` (`ADR-127`, `initial value`, clamped strictly to `[250 ms, 4 s]`). After `6` consecutive timeouts, enter `dormant` and re-probe every `25 s` (`initial value`, `SC-P203-12`).
   - Confirmed candidate keepalive: `25 s` (`ADR-127`, `initial value`). Stale eviction after `75 s` without a valid `Pong`.
 - **Use of `call-me-maybe` (`ADR-175`):**
@@ -500,6 +500,7 @@ Extends `test/lab/run.sh` (`ZHLAB_TOPOLOGY_ONLY=1`, all objects `zhlab-`-prefixe
    - Start real `zedhub-controller` in `zhlab-$RUN_ID-svc` (`198.18.10.1:443`) and real `zedhubd` agents inside each member pair (no `zedhub-relay`, which belongs to `P2-05`/`P2-06`).
    - Grant `A -> B` and verify:
      - All pairs **except** `symmetric <-> symmetric` reach an authenticated direct `ConfirmedPath` (within the `10 s` `target` recorded as measured vs target, `ADR-126`).
+     - **Measured in round 76:** `symmetric <-> port-restricted` and `symmetric <-> cgnat` stay closed too. The port-restricted side accepts only the exact port it sent to, and the symmetric side uses another port for each destination. Opening them needs port guessing, which this card excludes. The criterion above stands until the owner decides `PG-52`.
      - `symmetric <-> symmetric` records zero `ConfirmedPath`, enters `dormant`, and emits zero adjacent-port guesses.
      - Ungranted member `C` receives zero candidates for `A` or `B` (`AB-12`).
      - Restarting `zedhub-controller` clears controller candidates and agents re-publish upon reconnect (`OD-P203-1`).

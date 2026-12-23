@@ -136,7 +136,7 @@ message SetHomeRelayResponse { bool accepted = 1; }
 - `accepted = false` when the relay is not enabled. The stream stays open, because a relay may be removed at the same moment.
 - The same value again changes nothing and sends nothing to peers.
 - `home_relay_id` in a netmap must name a relay of the relay map in the same view. The controller leaves the field empty when it does not. The agent treats an unknown relay as an empty field and does not refuse the netmap, because delta updates of the map and of a peer may arrive separately.
-- A change produces a normal delta with the same policy revision. The controller compiles it from its memory and the current database view, under the lock of the subscriber (ADR-051).
+- A change produces a normal delta with the same policy revision. The controller compiles it from its memory and the last view sent to the recipient, under the lock of the subscriber (ADR-051). It does not read the database, so a path change can never change an authorization.
 - When a stream ends, the value is removed from memory without a delta. A peer that is gone does not need to be announced, and peers keep the last value (`SC-P206-2`).
 
 ## 10 — Data plane and WireGuard

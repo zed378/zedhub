@@ -319,3 +319,20 @@ their tunnel interfaces. It checks (ADR-185):
 
 A run takes about three minutes, mostly the waiting times of ADR-185.
 
+## Router port mappings (P2-08)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/portmap.sh --output /tmp/zhlab-portmap-evidence
+```
+
+`test/lab/portmap.sh` uses the NATs of `upgrade.sh`. The router of C runs
+`test/lab/cmd/portmapd`, which answers PCP, NAT-PMP or UPnP-IGD and is written
+independently of the agent. Do not run it beside another agent lab. It checks (ADR-187):
+
+1. When the router refuses, the pair A and C stays on the relay without a lost ping (AB-10).
+2. With each protocol, A and C use a direct path although C is behind a symmetric NAT.
+3. A PCP lease of 120 s is renewed at half its time while the path stays direct.
+4. The agent deletes its mapping when it stops.
+5. The path is direct both ways although the router kept a flow of C on its old port (ADR-188).
+6. No address, port or key in the mapping events (AB-21).
+

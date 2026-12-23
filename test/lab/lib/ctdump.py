@@ -3,6 +3,7 @@
 
 The lab host has neither /proc/net/nf_conntrack nor the conntrack tool, so this
 reads the table through ctnetlink. Output uses the field names of `conntrack -L`.
+With the argument "flush" it empties the table instead.
 """
 import socket
 import struct
@@ -10,6 +11,8 @@ import sys
 
 NETLINK_NETFILTER = 12
 CT_GET = (1 << 8) | 1  # NFNL_SUBSYS_CTNETLINK, IPCTNL_MSG_CT_GET
+CT_DELETE = (1 << 8) | 2
+REQUEST_ACK = 0x1 | 0x4
 REQUEST_DUMP = 0x1 | 0x300
 NLMSG_ERROR, NLMSG_DONE = 2, 3
 NLA_TYPE_MASK = 0x3FFF
@@ -38,6 +41,19 @@ def tuple_text(data):
         socket.inet_ntoa(ip[1]), socket.inet_ntoa(ip[2]), sport, dport)
 
 
+def flush():
+    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_NETFILTER) as s:
+        s.settimeout(5)
+        s.bind((0, 0))
+        body = struct.pack("=BBH", socket.AF_INET, 0, 0)
+        s.sendto(struct.pack("=IHHII", 16 + len(body), CT_DELETE, REQUEST_ACK, 1, 0) + body, (0, 0))
+        data = s.recv(1 << 16)
+        kind, code = struct.unpack_from("=H", data, 4)[0], struct.unpack_from("=i", data, 16)[0]
+        if kind != NLMSG_ERROR or code != 0:
+            raise OSError("ctnetlink refused the flush: %d" % code)
+    return 0
+
+
 def main():
     with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_NETFILTER) as s:
         s.settimeout(5)
@@ -64,7 +80,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(flush() if sys.argv[1:] == ["flush"] else main())
     except (KeyError, IndexError, OSError, ValueError, struct.error) as err:
         print("ctdump: %s" % err, file=sys.stderr)
         sys.exit(1)

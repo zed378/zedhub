@@ -42,7 +42,7 @@ The reference topology uses Cloudflare as an accepted trusted edge (ADR-034); no
 |---|---|---|
 | Cloudflare to controller origin | HTTPS over private TCP 8443 (`initial value`), never plaintext | ADR-049 and ADR-084 require origin certificate validation, a dedicated cloudflared client certificate and a private listener. With `--origin-mtls`, the controller requires a client certificate chaining to the configured CA (`<= 64 KiB` cert/CA files, `5 s` shutdown timeout, `initial value`, ADR-121). Verification of the dedicated client identity is deferred to Phase 5 (ADR-147). |
 | Agent to controller | Direct outbound TLS 1.3 or explicitly configured HTTP CONNECT proxy, then gRPC over end-to-end TLS 1.3 through the controller HTTPS endpoint, TCP 443 (`initial value`) | Agent validates the configured server identity; TLS-inspection certificates are rejected; proxy authentication is explicit (ADR-050) |
-| Agent to relay | TLS relay on TCP 443 (`initial value`) and authenticated relay on UDP 3479 (`initial value`) | Both ports are configurable and advertised explicitly |
+| Agent to relay | TLS relay on TCP 443 (`initial value`); the relay on UDP 3479 is deferred (ADR-168, PG-50) | The port is configurable and advertised explicitly |
 | Agent to STUN | STUN on UDP 3478 (`initial value`) | Permit selected port; STUN never authorizes forwarding |
 | Agent to peer | Authenticated traversal and WireGuard UDP | Permit outbound traffic and corresponding return packets |
 | Browser to controller | HTTPS, console and REST API on the same controller endpoint | Distinct paths and correct certificate validation |
@@ -87,7 +87,7 @@ The owner's chosen deployment splits the two reachable components:
 
 ```text
  nodes (behind NAT)                                     nodes (behind NAT)
-      |  HTTPS + gRPC TCP 443 (initial value)                     STUN UDP 3478 and relay TCP 443 / UDP 3479 (`initial value`) |
+      |  HTTPS + gRPC TCP 443 (initial value)                     STUN UDP 3478 and relay TCP 443 (`initial value`)
       v                                                           v
  +-------------------+   outbound tunnel   +----------------------------+
  | Cloudflare edge   | <---------------- + | small VPS, public IP       |

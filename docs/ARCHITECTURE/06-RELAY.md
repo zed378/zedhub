@@ -35,14 +35,14 @@ The relay forwards packets addressed by destination node key. WireGuard encrypti
 
 | Surface | Required behavior | Contract |
 |---|---|---|
-| Relay transport | Forward encrypted WireGuard packets over TLS on TCP 443 (`initial value`) and authenticated UDP 3479 (`initial value`), independently configurable and advertised | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) |
+| Relay transport | Forward encrypted WireGuard packets over TLS 1.3 on TCP 443 (`initial value`), configurable and advertised. UDP 3479 is deferred (ADR-168, PG-50) | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) |
 | Authentication | Verify a controller-signed relay token before allowing node use | [Key management](../SECURITY/03-KEY-MANAGEMENT.md) |
 | STUN | Answer binding requests used to learn reflexive addresses | [NAT traversal](05-NAT-TRAVERSAL.md) |
 | Relay map | Be discoverable through the controller-distributed relay map | [Netmap](../PROTOCOL/01-NETMAP.md) |
 | Home relay | Allow agents to select a home relay by measured latency | [Agent](03-AGENT.md) |
 | Failure handling | Permit path selection to recover through working authorized paths | [Failure modes](10-RELIABILITY-AND-FAILURE-MODES.md) |
 
-Relay TCP 443, STUN UDP 3478 and authenticated relay UDP 3479 are `initial value` (ADR-039). STUN never authorizes forwarding. PG-11 still covers relay protocol details, transport security and proxy support; single-host TCP 443 listeners require separate addresses (ADR-039).
+Relay TCP 443 and STUN UDP 3478 are `initial value` (ADR-039); the relay on UDP 3479 is deferred (ADR-168, PG-50). STUN never authorizes forwarding. The operator provides the relay certificate and key as PEM files, which the relay reads again on SIGHUP (ADR-177). Both must be regular files owned by root or the service user: symbolic links, such as those in certbot's `live/` directory, are refused, so copy the files after each renewal. Single-host TCP 443 listeners require separate addresses (ADR-039).
 
 ## Relationship to direct paths
 

@@ -40,6 +40,10 @@ type Config struct {
 	OverlayAddrs func() []netip.Addr
 	// Clock provides monotonic time and timers. Defaults to time.Now / time.NewTimer.
 	Clock stunclient.Clock
+	// OnRound is called once after every completed STUN round with a copy of
+	// stunclient.Snapshot.LastRTTs (an empty map when no server answered). It
+	// must not block, and is never called under a lock or after Run returns.
+	OnRound func(map[netip.AddrPort]time.Duration)
 	// AllowLoopbackMappedForTest permits loopback XOR-MAPPED-ADDRESS values in
 	// tests. Production callers must leave this false (P2-01 section 13).
 	AllowLoopbackMappedForTest bool
@@ -92,6 +96,12 @@ func New(cfg Config) *Service {
 // Snapshot returns the current active candidate inventory snapshot.
 func (s *Service) Snapshot() candidate.Snapshot {
 	return s.inv.Snapshot()
+}
+
+// Changes returns the inventory's capacity-1 coalesced change signal.
+// Intended for a single consumer.
+func (s *Service) Changes() <-chan struct{} {
+	return s.inv.Changes()
 }
 
 // NotifyRelayMapChanged signals that the underlying RelayMapReader may have changed.
@@ -165,6 +175,9 @@ func (s *Service) Run(ctx context.Context) error {
 	opts := []stunclient.Option{
 		stunclient.WithClock(s.clock),
 		stunclient.WithObserver(inventoryObserver{inv: s.inv}),
+	}
+	if s.cfg.OnRound != nil {
+		opts = append(opts, stunclient.WithOnRound(s.cfg.OnRound))
 	}
 	if s.cfg.AllowLoopbackMappedForTest {
 		opts = append(opts, stunclient.WithAllowLoopbackMappedForTest())

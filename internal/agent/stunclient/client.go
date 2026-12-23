@@ -158,6 +158,16 @@ func WithAllowLoopbackMappedForTest() Option {
 	}
 }
 
+// WithOnRound registers a callback invoked once after each completed STUN
+// round with a copy of Snapshot.LastRTTs (empty non-nil map when no server
+// produced a valid RTT). The callback must not block or call Run; it is never
+// called under a lock or after Run returns.
+func WithOnRound(fn func(map[netip.AddrPort]time.Duration)) Option {
+	return func(c *Client) {
+		c.onRound = fn
+	}
+}
+
 type realClock struct{}
 
 func (realClock) Now() time.Time { return time.Now() }
@@ -198,6 +208,7 @@ type Client struct {
 	transport           Transport
 	source              Source
 	observer            Observer
+	onRound             func(map[netip.AddrPort]time.Duration)
 	clock               Clock
 	allowLoopbackMapped bool
 
@@ -558,6 +569,13 @@ func (c *Client) finishCycle(now time.Time) {
 		rtts = cs.rtts
 	}
 	c.storeSnapshot(v4, v6, cs.counts, rtts)
+	if c.onRound != nil {
+		// Pass a fresh non-nil copy outside c.mu so callers may read Snapshot
+		// or mutate the map without deadlocking or corrupting client state.
+		copied := make(map[netip.AddrPort]time.Duration, len(rtts))
+		maps.Copy(copied, rtts)
+		c.onRound(copied)
+	}
 }
 
 func (c *Client) storeSnapshot(v4, v6 Mapping, counts CycleCounts, rtts map[netip.AddrPort]time.Duration) {

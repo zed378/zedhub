@@ -184,6 +184,8 @@ func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 		allowed = []string{"confirmed", "dormant", "stale_evicted", "candidate_refused", "probe_rate_limited", "hint_requested"}
 	case "port_mapping":
 		allowed = []string{"active", "not_offered", "refused", "unusable", "lost", "removed"}
+	case "network":
+		allowed = []string{"changed", "monitor_degraded"}
 	default:
 		return
 	}

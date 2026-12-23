@@ -1,6 +1,6 @@
 # P2-09 — Roaming and Secure Failure Recovery
 
-**Status:** Specified, ready for implementation (ADR-189). Nothing in this specification is implemented yet.
+**Status:** Implemented in round 79, verified only in the NAT lab (ADR-189, ADR-190).
 
 This specification defines how an agent recovers encrypted peer traffic after its host changes network, or after a direct path, a relay or the controller fails. Card: [`P2-09`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-09--roaming-and-secure-failure-recovery).
 
@@ -12,7 +12,7 @@ This specification defines how an agent recovers encrypted peer traffic after it
 |---|---|
 | Task and phase | `P2-09`, Phase 2. Surfaces: `agent`, `lab`. Depends on `P2-07` and `P2-08`, both implemented. |
 | Baseline and authoring date | Zedhub baseline 2026-12-02; authored 2026-12-23. |
-| Decision status | Accepted: `ADR-045`, `ADR-046`, `ADR-057`, `ADR-127`, `ADR-139`, `ADR-183`, `ADR-185` to `ADR-189`. The owner settled the target, the detection, the old connections and the old addresses in `ADR-189`. |
+| Decision status | Accepted: `ADR-045`, `ADR-046`, `ADR-057`, `ADR-127`, `ADR-139`, `ADR-183`, `ADR-185` to `ADR-190`. The owner settled the target, the detection, the old connections and the old addresses in `ADR-189`, and the replacement of the old control stream in `ADR-190`. |
 | Traceability | `NFR-06`, `NFR-17`, `C-11`; abuse cases `AB-05`, `AB-06`, `AB-08`, `AB-10`, `AB-21`; closes the roaming part of `PG-13`. |
 | Review roles | Agent reviewer, security reviewer, NAT-lab operator. No named assignees. |
 
@@ -26,7 +26,8 @@ Success in the lab: traffic between two nodes works again within the targets of 
 
 - **Included:** detection of network changes on Linux; closing of affected connections; fresh reflexive, mapped and learned addresses; a check of direct paths; the silence limit of the control stream; lab tests of the failure combinations in the card.
 - **Excluded:** change notifications on Windows and macOS, where only the 5 s check runs; any change to the 24 h offline lease (ADR-045); use of a stored netmap after a restart (ADR-057); more than one active uplink at a time.
-- **Unchanged:** the control protocol, the database and the controller.
+- **Controller:** a proven new stream of a node replaces its old one (ADR-190).
+- **Unchanged:** the control protocol messages and the database.
 
 ## 04 — Actors, ownership and permissions
 
@@ -81,6 +82,8 @@ A connection is **affected** when its local address was removed, or when the hos
 
 No message changes. The agent closes a control stream when 90 s pass without any message. The limit applies only after the first `Keepalive` of that stream, so a controller that does not send keepalives (before ADR-139) keeps working.
 
+The controller cannot see that a moved node lost its old stream. When a new stream of the same node has passed the machine-key proof, the controller ends the old one; an unproven stream changes nothing (ADR-190).
+
 ## 10 — Data plane and WireGuard
 
 The WireGuard device, its socket, port, keys and sessions stay. The socket is not bound to an address, so it sends from the new one. `AllowedIPs`, the filter and the gate are not touched.
@@ -99,7 +102,7 @@ On Linux the agent opens a `NETLINK_ROUTE` socket with the groups for IPv4 and I
 
 ## 13 — Relay behavior and resource limits
 
-Relays do not change. Affected relay connections are closed and dialed again with tokens that are still valid. The home relay is measured again by the next STUN round. A reaction runs at most once per 2 s, and each reconnect has its random delay, so a flapping interface or many moving nodes cannot create a reconnect storm (`AB-05`). The limits of ADR-046 and ADR-060 apply unchanged.
+Relays do not change. Affected relay connections are closed and dialed again. A token works for one session only (ADR-136), so the agent first asks the controller for new ones. The home relay is measured again by the next STUN round. A reaction runs at most once per 2 s, and each reconnect has its random delay, so a flapping interface or many moving nodes cannot create a reconnect storm (`AB-05`). The limits of ADR-046 and ADR-060 apply unchanged.
 
 ## 14 — Keys, enrollment and lifecycle
 
@@ -125,7 +128,7 @@ The agent changes no route. Names of the controller and the relays are resolved 
 
 | Failure | Behavior |
 |---|---|
-| Host changes network while the controller is down | The peers cannot get new candidates. Traffic uses the relay while its token is valid, or a direct path found through ADR-188 |
+| Host changes network while the controller is down | No new relay token and no new candidates. Traffic of the moved node may stop until the controller is back, unless a direct path still works or is found through ADR-188 (ADR-190) |
 | Relay token expired and controller down | No new relay connection; direct paths go on; otherwise traffic stops |
 | All relays down and no direct path | Traffic stops, no other path is opened |
 | Clock jumps | Timers use monotonic time; key expiry follows ADR-045 |
@@ -136,6 +139,7 @@ The agent changes no route. Names of the controller and the relays are resolved 
 
 | Case | Exposure | Control | Test |
 |---|---|---|---|
+| `AB-02` | A stream without a valid proof ends the stream of a node | Replacement only after the proof (ADR-190) | abuse suite |
 | `AB-05` | Flapping interface, or many nodes that move together | One reaction per 2 s, random delay, existing limits | netmon tests, abuse suite |
 | `AB-06` | Old or forged path state survives the move | Old addresses are dropped; a path counts only after a new pong | prober tests, abuse suite |
 | `AB-08` | An old relay token is used after its expiry | The token check is unchanged; an expired token is never sent | abuse suite |
@@ -147,10 +151,11 @@ Remaining risk: a local network attacker can cause changes, for example with fal
 ## 21 — Test plan, acceptance and evidence
 
 - **netmon:** comparison, quiet time, rate limit, removed and returned address, lost notifications, overlay ignored, parser bounds and a fuzz target for netlink messages.
+- **controller transport:** only a proven stream replaces another; the old cleanup does not remove the new one.
 - **control, relayclient:** only affected connections close; back-off reset; silence limit only after a first keepalive.
 - **candidate, discovery, prober, portmap, path:** old addresses dropped, paths checked, waiting time ended.
 - **Abuse suite:** `test/abuse/ab_roaming_test.go`.
-- **Lab:** `test/lab/roam.sh`: new address in the same network, new router with another NAT, the same with the controller down, a returned address, and a moved node whose peer has only the relay. Captures show no plaintext.
+- **Lab:** `test/lab/roam.sh`: new address in the same network, new router with another NAT, a move while the controller is down with recovery after its start, a returned address, and a moved node whose peer has only the relay. Captures show no plaintext.
 - Full gate of `AGENTS.md` before the push.
 
 ## 22 — Delivery, operations, documentation and open decisions
@@ -161,6 +166,7 @@ Remaining risk: a local network attacker can cause changes, for example with fal
 | N2 | Affected connections, silence limit | `control`, `relayclient` |
 | N3 | Address and path reaction | `candidate`, `discovery`, `portmap`, `prober`, `path` |
 | N4 | Wiring and event | `bootstrap` |
+| N6 | Replacement of the old stream (ADR-190) | `internal/controller/transport` |
 | N5 | Abuse suite and lab | `test/abuse/ab_roaming_test.go`, `test/lab/roam.sh` |
 
 Documents to update: `docs/ARCHITECTURE/03-AGENT.md`, `docs/ARCHITECTURE/05-NAT-TRAVERSAL.md`, `docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md`, `docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md`, `test/lab/README.md`. No open decision remains.

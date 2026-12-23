@@ -36,7 +36,8 @@ Loss of the control path is distinct from loss of the data path.
 | Home relay fails | A working direct path can continue | Alternate-relay selection and recovery bound: PG-11 and SG-01 |
 | Direct path fails | Relay is the Phase 2 fallback path | Detection and switch timing: SG-01 |
 | All usable paths fail | Connection fails closed | Diagnostic mapping and retry behavior: SG-01 |
-| Node changes networks or public endpoint | Phase 2 roaming must recover a usable authorized path | Recovery target and candidate invalidation: SG-01 |
+| Node changes networks or public endpoint | The agent drops the old addresses, closes affected connections and recovers a usable authorized path within 15 s (`target`, ADR-189, [roaming](05-NAT-TRAVERSAL.md#roaming)). During a controller outage its traffic may stop until the controller is back (ADR-190) | None |
+| Controller stream stays open but silent | Closed after 90 s without a message, once the stream has carried a keepalive (`initial value`, ADR-189) | None |
 | Control-plane partition | Nodes may hold different last-known membership or policy | Revocation and stale-state exposure: SG-01 |
 | Clock skew | Node-key use stops at controller-issued UTC `not_after` minus 5 min (`initial value`); use monotonic time within a process and fail closed after an unsafe backward clock on restart (ADR-045) | Other credential clocks are not settled by ADR-045 |
 | DNS upstream or resolver fails | No authorization broadening | Host restoration and cache behavior: PG-17 |
@@ -89,7 +90,7 @@ The receiving agent always enforces the policy it is required to apply. A networ
 | Capacity and latency | Measured against labelled targets, not assumed from architecture | Q-02; [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md) |
 | Incident diagnosis | Separate control, relay, direct-path, DNS, and authorization failures | [Observability](../OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) |
 
-The ADR-045 offline lease and clock margin are `initial value`, not measured outage or recovery guarantees. This document assigns no numeric recovery time, retry interval, or availability percentage. Roaming and path-setup targets must be labelled and reconciled with [non-functional requirements](../PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md).
+The ADR-045 offline lease and clock margin are `initial value`, not measured outage or recovery guarantees. This document assigns no availability percentage. The roaming targets are those of ADR-189. Path-setup targets must be labelled and reconciled with [non-functional requirements](../PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md).
 
 ## Verification obligations
 
@@ -99,7 +100,7 @@ The ADR-045 offline lease and clock margin are `initial value`, not measured out
 | Agent restart during controller outage | Gate is closed and live request state is empty; no packet passes until a fresh authenticated full snapshot is installed | P1; ADR-057, AB-13 |
 | Many reconnecting agents | Bounded controller resource use under subscription/reconnect pressure | P1; AB-05 |
 | Relay/direct path loss | No downgrade or plaintext fallback | P2; AB-10 |
-| Network change | Authorized connectivity recovers within the defined target | P2 exit criterion; target pending |
+| Network change | Authorized connectivity recovers within 15 s over any path and within 45 s directly (`target`, ADR-189) | P2 exit criterion; `test/lab/roam.sh` |
 | Expiry while disconnected | No expiry bypass under the resolved stale-state contract | P3; AB-13 |
 | Restore or stale update replay | HMAC/tamper, foreign-node/network, future-version, and stale record inputs are rejected; old state cannot silently undo resolved authorization protections | P1; ADR-057/058, AB-04/AB-13 |
 
@@ -107,4 +108,4 @@ Use the [NAT lab](../TESTING/01-NAT-LAB.md) for controlled NAT and path failures
 
 ## Plan gap
 
-ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock behavior. ADR-057 settles that P1 never reopens traffic from disk after restart; ADR-058 settles the HMAC-protected record and atomic write. SG-01 revocation-convergence evidence remains open in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff, path-switch thresholds and roaming targets are not settled by ADR-045. Until resolved, remaining specification gaps cannot be advertised as guarantees.
+ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock behavior. ADR-057 settles that P1 never reopens traffic from disk after restart; ADR-058 settles the HMAC-protected record and atomic write. SG-01 revocation-convergence evidence remains open in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff and path-switch thresholds are not settled by ADR-045; ADR-189 settles the roaming targets. Until resolved, remaining specification gaps cannot be advertised as guarantees.

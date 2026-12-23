@@ -336,3 +336,23 @@ independently of the agent. Do not run it beside another agent lab. It checks (A
 5. The path is direct both ways although the router kept a flow of C on its old port (ADR-188).
 6. No address, port or key in the mapping events (AB-21).
 
+
+## Roaming (P2-09)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/roam.sh --output /tmp/zhlab-roam-evidence
+```
+
+`test/lab/roam.sh` uses the NATs of `upgrade.sh` and adds a second router for A.
+Pings run from A to B (direct path) and to C (relay only) while A moves. Do not
+run it beside another agent lab. Traffic must work again within 15 s, and to B
+directly within 45 s. It checks (ADR-189):
+
+1. A gets another address from the same router.
+2. A moves to another router with another public address.
+3. A moves back while the controller is down. Its traffic may stop, because the
+   relay needs a new token (ADR-190). After the controller starts again, both
+   peers answer and the path to B becomes direct.
+4. The address of A is removed and returns at once.
+5. C is never reached directly, and no plaintext leaves A or B.
+6. No address or interface in the network events, and no lost kernel notification (AB-21).

@@ -27,6 +27,7 @@ func TestPortMappingCanBeTurnedOff(t *testing.T) {
 		}
 		// Without a socket no router is asked, so this needs no network.
 		viewNotifiers{finder, p}.NotifyBindChanged()
+		p.networkChanged()
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if err := p.Run(ctx); !errors.Is(err, context.Canceled) {

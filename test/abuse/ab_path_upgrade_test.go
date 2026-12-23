@@ -3,6 +3,7 @@ package abuse
 import (
 	"context"
 	"errors"
+	"net"
 	"net/netip"
 	"slices"
 	"sync"
@@ -138,9 +139,10 @@ func (r *upgradeRelayClient) take() int {
 	r.sent = 0
 	return n
 }
-func (r *upgradeRelayClient) Packets() <-chan relayclient.RelayPacket { return r.packets }
-func (r *upgradeRelayClient) Changes() <-chan struct{}                { return r.changes }
-func (r *upgradeRelayClient) Close()                                  {}
+func (r *upgradeRelayClient) Packets() <-chan relayclient.RelayPacket          { return r.packets }
+func (r *upgradeRelayClient) Changes() <-chan struct{}                         { return r.changes }
+func (r *upgradeRelayClient) NetworkChanged(func(local, remote net.Addr) bool) {}
+func (r *upgradeRelayClient) Close()                                           {}
 
 // lyingDirect is a source of confirmed paths that skips every address check.
 type lyingDirect struct {
@@ -161,6 +163,7 @@ type upgradeStack struct {
 	mux    *wg.MuxBind
 	ep     conn.Endpoint
 	prober *prober.Prober
+	paths  *path.Manager
 }
 
 var upgradeOverlay = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd12:3456:789a::/48")}
@@ -202,6 +205,7 @@ func startUpgradeStack(t *testing.T, candidates []string, wrap func(path.Direct)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.paths = manager
 	ctx, cancel := context.WithCancel(t.Context())
 	var running sync.WaitGroup
 	running.Go(func() { _ = s.prober.Run(ctx) })

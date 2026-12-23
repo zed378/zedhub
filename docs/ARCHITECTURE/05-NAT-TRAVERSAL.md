@@ -1,6 +1,6 @@
 # 05 — NAT Traversal
 
-**Status:** Phase 2 design. The agent implements candidate exchange, probing, path selection and router port mapping (P2-03, P2-07, P2-08), verified only in the NAT lab. Roaming recovery is not implemented. Present-tense behavior below is required behavior, not connectivity evidence.
+**Status:** Phase 2 design. The agent implements candidate exchange, probing, path selection, router port mapping and roaming (P2-03, P2-07 to P2-09), verified only in the NAT lab. Present-tense behavior below is required behavior, not connectivity evidence.
 
 This document specifies how Zedhub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
 
@@ -81,7 +81,7 @@ Under ADR-127 (PG-13), the Phase 2 NAT traversal `initial value` constants (to b
 - Relay to direct: a direct path that stays confirmed for `5 s` (`initial value`) replaces the relay, whatever its RTT (ADR-170).
 - Between two direct paths: the other path wins when its RTT is better by `20%` for `5 s` (`initial value`).
 - The administrator's endpoint (ADR-091) is tried as an extra candidate and counts toward the limit (ADR-169).
-- Roaming detection: within `10 s` (`initial value`).
+- Roaming detection: within `10 s` (`initial value`); see [roaming](#roaming).
 - Learned candidates: the source of an authenticated ping is probed too, at most `2` per peer, until `75 s` after its last ping (`initial value`, ADR-188). They are never published.
 
 Path success is not permission to bypass the receiving packet filter.
@@ -103,6 +103,19 @@ A router keeps an existing flow on its old port when a mapping is added, and man
 
 The gateway lookup exists for Linux only. On other systems the agent makes no mapping.
 Manual router configuration is not a prerequisite for membership.
+
+## Roaming
+
+ADR-189 sets what happens when the host changes network (numbers are `initial value`):
+
+- On Linux, kernel notifications about addresses and routes start a comparison after 250 ms of quiet, at most 1 s. Every 5 s the agent compares without a notification; other systems have only this check, for addresses.
+- A change is another set of host addresses or another default route, or an address that was removed and came back. The overlay interface and link-local addresses do not count. The agent reacts at most once per 2 s.
+- Reflexive and mapped addresses and unconfirmed learned addresses are dropped. STUN and the port mapping start again.
+- Confirmed direct paths are checked at once. One that does not answer within 2 s gives its traffic to the relay. The 30 s wait after a lost path ends on the node that moved.
+- A controller or relay connection is closed when its local address was removed, or when the host would now use another source address for it. The agent dials again after a random 0 to 1 s with the same TLS, proxy and token rules.
+- The controller ends the old stream of the node once the new one has passed the machine-key proof (ADR-190).
+
+While the controller is down, a moved node gets no new relay token and peers do not receive its new addresses. Its traffic may stop until the controller is back, unless a direct path still works or is learned from a ping (ADR-188, ADR-190).
 
 ## Relay and restricted egress
 
@@ -126,7 +139,7 @@ The [NAT lab](../TESTING/01-NAT-LAB.md) specifies Linux namespaces and nftables 
 P0 proves the lab with raw UDP; P1 proves direct WireGuard when one side is reachable.
 P2 exit target: peers connect across every lab NAT combination, with direct paths except symmetric with symmetric, port-restricted or CGNAT, which use the relay (ADR-184).
 That direct-connectivity statement is an acceptance target, not an observed property of all real NAT devices.
-Roaming recovery time is a target to be defined through Q-02 and the [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
+Roaming recovery: traffic works again over any path within `15 s`, and directly within `45 s` when the NATs allow it (both `target`, ADR-189).
 
 ## Unresolved contract
 

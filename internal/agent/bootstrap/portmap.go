@@ -51,6 +51,12 @@ func (p *portMapping) notifyBindChanged() {
 	}
 }
 
+func (p *portMapping) networkChanged() {
+	if p.service != nil {
+		p.service.NetworkChanged()
+	}
+}
+
 // Run keeps the mapping until ctx ends and deletes it before the device closes.
 func (p *portMapping) Run(ctx context.Context) error {
 	if p.service == nil {

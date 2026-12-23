@@ -322,6 +322,7 @@ type session struct {
 	ports     *portMapping
 	disco     *discoService
 	paths     *pathService
+	roaming   *roaming
 	recovered bool
 	tornDown  bool
 }
@@ -394,7 +395,10 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	}
 	hints.client.Store(client)
 	paths.client.Store(client)
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, tornDown: true}, nil
+	roam := newRoaming(cfg.InterfaceName, events,
+		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged},
+		[]func(affectedFunc){paths.manager.NetworkChanged, client.NetworkChanged})
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -487,7 +491,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 	return runWithDiscovery(ctx, v.discovery.Run, func(ctx context.Context) error {
 		return runWithDiscovery(ctx, v.disco.Run, func(ctx context.Context) error {
 			return runWithDiscovery(ctx, v.paths.Run, func(ctx context.Context) error {
-				return runWithDiscovery(ctx, v.ports.Run, v.control.Run)
+				return runWithDiscovery(ctx, v.ports.Run, func(ctx context.Context) error {
+					return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+				})
 			})
 		})
 	})

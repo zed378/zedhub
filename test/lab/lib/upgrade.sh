@@ -9,6 +9,10 @@ UPGRADE_C_IP=198.18.22.2
 relay_topology_hook() {
   upgrade_open_nat "$NAT_A_NS" "zhlab-${RUN_ID}-4" "$IF_NA_EXT" 10.77.4.0/24 "$UPGRADE_A_IP"
   upgrade_open_nat "$NAT_B_NS" "zhlab-${RUN_ID}-nat-b" "$IF_NB_EXT" 10.77.21.0/24 "$UPGRADE_B_IP"
+  # Without its own port for A, Linux may reuse the STUN mapping, and C would not
+  # be symmetric.
+  lab_ns_exec "$NAT_C_NS" nft insert rule ip "zhlab-${RUN_ID}-nat-c" postrouting oifname "$IF_NC_EXT" \
+    ip saddr 10.77.22.0/24 ip daddr "$UPGRADE_A_IP" meta l4proto udp snat to "${UPGRADE_C_IP}:42003"
   # Only pings of the test exceed 500 bytes, so probes and handshakes do not count.
   # "sent" counts before the block of relay.sh, "passed" after it.
   lab_ns_exec "$SVC_NS" nft -f - <<EOF

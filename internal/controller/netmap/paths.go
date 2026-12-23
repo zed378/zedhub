@@ -23,6 +23,9 @@ type publishedPaths struct {
 	homeRelay string
 	// Accepted entries in canonical text, reflexive before local.
 	candidates []string
+	// The node published on this stream. Until then peers may still hold values
+	// from its previous stream.
+	announced bool
 }
 
 // SetHomeRelay stores the relay that the node of this stream uses. Only a relay
@@ -70,7 +73,9 @@ func (h *Hub) PublishCandidates(networkID, nodeID store.ID, streamID uint64, can
 }
 
 // publish runs set for the current stream of the node and marks the network when
-// the stored value changed.
+// the stored value changed. The first publish of a stream always counts: an empty
+// one equals the initial value, but has to clear what the previous stream left at
+// the peers.
 func (h *Hub) publish(networkID, nodeID store.ID, streamID uint64, set func(*subscriberState, *publishedPaths) bool) bool {
 	h.subsMu.Lock()
 	sub := h.subs[nodeID]
@@ -93,7 +98,8 @@ func (h *Hub) publish(networkID, nodeID store.ID, streamID uint64, set func(*sub
 	if !set(sub, &next) {
 		return false
 	}
-	if next.homeRelay != sub.paths.homeRelay || !slices.Equal(next.candidates, sub.paths.candidates) {
+	next.announced = true
+	if !sub.paths.announced || next.homeRelay != sub.paths.homeRelay || !slices.Equal(next.candidates, sub.paths.candidates) {
 		sub.paths = next
 		h.pathsChanged[networkID] = struct{}{}
 	}

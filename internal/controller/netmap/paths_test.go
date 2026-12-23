@@ -282,6 +282,34 @@ func TestPaths_EndWithTheirStream(t *testing.T) {
 
 // The policy event and the path delta must stay separate changes: a path delta
 // keeps the policy revision and the authorized peers.
+// Peers get no delta when a stream ends, so the first publish of the next stream
+// has to correct what they still hold, also when it is empty.
+func TestPaths_EmptyFirstPublishClearsOldStream(t *testing.T) {
+	f := newPathsFixture(t, true)
+	_, chB, _ := f.subscribe(f.b, 1)
+	streamA, _, _ := f.subscribe(f.a, 1)
+	if !f.hub.SetHomeRelay(f.net, f.a, streamA, f.relay.String()) {
+		t.Fatal("known relay refused")
+	}
+	f.hub.PublishCandidates(f.net, f.a, streamA, reflexive("198.18.4.7:41641"))
+	f.poll()
+	if p := onlyPeer(t, recvEnv(t, chB)); len(p.GetCandidates()) != 1 || p.GetHomeRelayId() == "" {
+		t.Fatalf("peer view = %v, want one candidate and a home relay", p)
+	}
+
+	streamA, _, _ = f.subscribe(f.a, 1)
+	f.poll()
+	wantQuiet(t, chB)
+	f.hub.PublishCandidates(f.net, f.a, streamA, nil)
+	f.poll()
+	if p := onlyPeer(t, recvEnv(t, chB)); len(p.GetCandidates()) != 0 || p.GetHomeRelayId() != "" {
+		t.Fatalf("peer view = %v, want no candidates and no home relay", p)
+	}
+	f.hub.PublishCandidates(f.net, f.a, streamA, nil)
+	f.poll()
+	wantQuiet(t, chB)
+}
+
 func TestPaths_DeltaKeepsPolicyRevision(t *testing.T) {
 	f := newPathsFixture(t, false)
 	stream, _, _ := f.subscribe(f.a, 1)

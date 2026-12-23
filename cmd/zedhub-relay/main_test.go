@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/relay/config"
+	"github.com/zed378/zedhub/internal/relay/feed"
 	"github.com/zed378/zedhub/internal/relay/identity"
 	"github.com/zed378/zedhub/internal/relay/stunserver"
 	"github.com/zed378/zedhub/internal/relayproto"
@@ -73,13 +74,13 @@ func TestVersionInjection(t *testing.T) {
 	}
 }
 
-func TestUsageMentionsSTUNAndNoForwarding(t *testing.T) {
+func TestUsageMentionsSTUNAndUnreleasedListener(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "STUN") || !strings.Contains(out, "relay forwarding is not implemented") {
+	if !strings.Contains(out, "STUN is served when --config is given") || !strings.Contains(out, "optional TCP/TLS relay listener belongs to an unreleased phase") || strings.Contains(out, "relay forwarding is not implemented") {
 		t.Fatalf("usage missing expected text: %q", out)
 	}
 	if !strings.Contains(out, "--config") {
@@ -328,7 +329,7 @@ func TestPrintIdentity_OutputAndRefusals(t *testing.T) {
 					openedSTUN.Store(true)
 					return nil, errors.New("should not open stun")
 				},
-				openFeed: func(*config.Config, relayIdentity, *stunserver.EventLogger) (feedRunner, error) {
+				openFeed: func(feed.Config) (feedRunner, error) {
 					openedFeed.Store(true)
 					return nil, errors.New("should not open feed")
 				},
@@ -461,22 +462,22 @@ func TestPrintIdentity_OutputAndRefusals(t *testing.T) {
 	})
 }
 
-func TestRunWithFeed_LifecycleAndErrorCoordination(t *testing.T) {
-	openTestSTUN := func(t *testing.T) (*stunserver.Server, netip.AddrPort, *net.UDPConn) {
-		t.Helper()
-		conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		bound := conn.LocalAddr().(*net.UDPAddr).AddrPort()
-		srv, err := stunserver.FromConns([]*net.UDPConn{conn}, stunserver.Config{})
-		if err != nil {
-			_ = conn.Close()
-			t.Fatal(err)
-		}
-		return srv, bound, conn
+func openTestSTUN(t *testing.T) (*stunserver.Server, netip.AddrPort, *net.UDPConn) {
+	t.Helper()
+	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	if err != nil {
+		t.Fatal(err)
 	}
+	bound := conn.LocalAddr().(*net.UDPAddr).AddrPort()
+	srv, err := stunserver.FromConns([]*net.UDPConn{conn}, stunserver.Config{})
+	if err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
+	return srv, bound, conn
+}
 
+func TestRunWithFeed_LifecycleAndErrorCoordination(t *testing.T) {
 	t.Run("feed error stops and joins stun and exits 1", func(t *testing.T) {
 		srv, bound, _ := openTestSTUN(t)
 		var stdout, stderr syncBuffer
@@ -492,9 +493,9 @@ func TestRunWithFeed_LifecycleAndErrorCoordination(t *testing.T) {
 					return &fakeIdentity{}, nil
 				},
 				openSTUN: func(*config.Config) (*stunserver.Server, error) { return srv, nil },
-				openFeed: func(_ *config.Config, _ relayIdentity, events *stunserver.EventLogger) (feedRunner, error) {
+				openFeed: func(cfg feed.Config) (feedRunner, error) {
 					return &fakeFeedRunner{runFn: func(context.Context) error {
-						events.ClockSkew()
+						cfg.OnClockSkew()
 						return errors.New(feedErrCanary)
 					}}, nil
 				},
@@ -529,7 +530,7 @@ func TestRunWithFeed_LifecycleAndErrorCoordination(t *testing.T) {
 					loadCfg:      func(string) (*config.Config, error) { return feedTestConfig(bound), nil },
 					loadIdentity: func(string) (relayIdentity, error) { return &fakeIdentity{}, nil },
 					openSTUN:     func(*config.Config) (*stunserver.Server, error) { return srv, nil },
-					openFeed: func(*config.Config, relayIdentity, *stunserver.EventLogger) (feedRunner, error) {
+					openFeed: func(feed.Config) (feedRunner, error) {
 						return &fakeFeedRunner{runFn: func(ctx context.Context) error {
 							<-ctx.Done()
 							feedStopped.Store(true)
@@ -574,7 +575,7 @@ func TestRunWithFeed_LifecycleAndErrorCoordination(t *testing.T) {
 					loadCfg:      func(string) (*config.Config, error) { return feedTestConfig(bound), nil },
 					loadIdentity: func(string) (relayIdentity, error) { return &fakeIdentity{}, nil },
 					openSTUN:     func(*config.Config) (*stunserver.Server, error) { return srv, nil },
-					openFeed: func(*config.Config, relayIdentity, *stunserver.EventLogger) (feedRunner, error) {
+					openFeed: func(feed.Config) (feedRunner, error) {
 						return &fakeFeedRunner{runFn: func(fctx context.Context) error {
 							<-fctx.Done()
 							feedStopped.Store(true)

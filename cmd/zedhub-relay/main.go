@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,8 +13,10 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/zed378/zedhub/internal/relay/certfile"
 	"github.com/zed378/zedhub/internal/relay/config"
 	"github.com/zed378/zedhub/internal/relay/feed"
+	"github.com/zed378/zedhub/internal/relay/forward"
 	"github.com/zed378/zedhub/internal/relay/identity"
 	"github.com/zed378/zedhub/internal/relay/stunserver"
 	"github.com/zed378/zedhub/internal/relayproto"
@@ -42,7 +45,10 @@ type relayDeps struct {
 	loadCfg      func(string) (*config.Config, error)
 	loadIdentity func(string) (relayIdentity, error)
 	openSTUN     func(*config.Config) (*stunserver.Server, error)
-	openFeed     func(*config.Config, relayIdentity, *stunserver.EventLogger) (feedRunner, error)
+	loadCert     func(string, string) (tls.Certificate, error)
+	openRelay    func(forward.Config) (relayServer, error)
+	openFeed     func(feed.Config) (feedRunner, error)
+	reload       <-chan os.Signal
 }
 
 func main() {
@@ -57,7 +63,9 @@ func defaultDeps() relayDeps {
 		loadCfg:      config.Load,
 		loadIdentity: defaultLoadIdentity,
 		openSTUN:     openSTUNServer,
-		openFeed:     defaultOpenFeed,
+		loadCert:     certfile.Load,
+		openRelay:    func(c forward.Config) (relayServer, error) { return forward.Open(c) },
+		openFeed:     func(c feed.Config) (feedRunner, error) { return feed.NewClient(c) },
 	}
 }
 
@@ -69,13 +77,16 @@ func defaultLoadIdentity(dir string) (relayIdentity, error) {
 	return &id, nil
 }
 
-func defaultOpenFeed(cfg *config.Config, id relayIdentity, events *stunserver.EventLogger) (feedRunner, error) {
+func (deps relayDeps) startFeed(cfg *config.Config, id relayIdentity, events *stunserver.EventLogger, verifier *relaytoken.Verifier, relay relayServer) (feedRunner, error) {
 	roots, err := cfg.Feed.RootCAs()
 	if err != nil {
 		return nil, err
 	}
-	verifier := relaytoken.NewVerifier()
-	return feed.NewClient(feed.Config{
+	var update func()
+	if relay != nil {
+		update = relay.OnStateUpdate
+	}
+	return deps.openFeed(feed.Config{
 		RelayID:       cfg.Feed.RelayID,
 		ControllerID:  cfg.Feed.ControllerID,
 		ControllerURL: cfg.Feed.ControllerURL,
@@ -85,6 +96,7 @@ func defaultOpenFeed(cfg *config.Config, id relayIdentity, events *stunserver.Ev
 		Codec:         relayproto.Codec{},
 		OnClockSkew:   events.ClockSkew,
 		OnFetchState:  events.FeedState,
+		OnStateUpdate: update,
 	})
 }
 
@@ -153,7 +165,7 @@ func runWithAllDeps(
 	flags.BoolVar(&help, "h", false, "print help and exit")
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(flags.Output(), "Usage: zedhub-relay [--config path] [--print-identity] [--version] [--help]")
-		_, _ = fmt.Fprintln(flags.Output(), "STUN is served when --config is given; relay forwarding is not implemented.")
+		_, _ = fmt.Fprintln(flags.Output(), "STUN is served when --config is given. The optional TCP/TLS relay listener belongs to an unreleased phase.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -220,6 +232,18 @@ func runWithAllDeps(
 		return exitOK
 	}
 
+	if cfg.Relay != nil {
+		if cfg.Feed == nil {
+			events.Start("config", true)
+			return exitError
+		}
+		if deps.reload == nil {
+			ch := make(chan os.Signal, 1)
+			signal.Notify(ch, syscall.SIGHUP)
+			defer signal.Stop(ch)
+			deps.reload = ch
+		}
+	}
 	var id relayIdentity
 	if cfg.Feed != nil {
 		id, err = deps.loadIdentity(cfg.IdentityDir)
@@ -234,17 +258,47 @@ func runWithAllDeps(
 		defer id.Zero()
 	}
 
+	var cert tls.Certificate
+	if cfg.Relay != nil {
+		cert, err = deps.loadCert(cfg.Relay.TLSCertFile, cfg.Relay.TLSKeyFile)
+		if err != nil {
+			events.RelayListen(listenCertReason(err), true)
+			return exitError
+		}
+	}
 	srv, err := deps.openSTUN(cfg)
 	if err != nil {
 		events.Listen("listen", true)
-		events.Start("listen", true)
+		if cfg.Relay == nil {
+			events.Start("listen", true)
+		}
 		return exitError
 	}
 
+	var relay relayServer
+	var verifier *relaytoken.Verifier
 	var fr feedRunner
 	if cfg.Feed != nil {
-		fr, err = deps.openFeed(cfg, id, events)
+		verifier = relaytoken.NewVerifier()
+		if cfg.Relay != nil {
+			relay, err = deps.openRelay(forward.Config{
+				Addrs: cfg.Relay.Listen, TLSCert: cert, RelayID: cfg.Feed.RelayID, Verifier: verifier,
+			})
+			if err != nil {
+				_ = srv.Close()
+				reason := "listen"
+				if errors.Is(err, forward.ErrInvalidCertificate) {
+					reason = "tls"
+				}
+				events.RelayListen(reason, true)
+				return exitError
+			}
+		}
+		fr, err = deps.startFeed(cfg, id, events, verifier, relay)
 		if err != nil {
+			if relay != nil {
+				_ = relay.Close()
+			}
 			_ = srv.Close()
 			events.Start("feed", true)
 			return exitError
@@ -252,6 +306,9 @@ func runWithAllDeps(
 	}
 
 	events.Listen("none", false)
+	if relay != nil {
+		events.RelayListen("none", false)
+	}
 	events.Start("none", false)
 
 	if fr == nil {
@@ -267,28 +324,34 @@ func runWithAllDeps(
 	defer cancelRun()
 
 	var wg sync.WaitGroup
-	var stunErr, feedErr error
+	var stunErr, feedErr, relayErr error
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer cancelRun()
 		stunErr = srv.Run(runCtx)
-	}()
+	})
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		defer cancelRun()
 		feedErr = fr.Run(runCtx)
-	}()
+	})
 
+	if relay != nil {
+		wg.Go(func() {
+			defer cancelRun()
+			relayErr = relay.Run(runCtx)
+		})
+		wg.Go(func() { deps.watchReload(runCtx, cfg.Relay, relay, events) })
+		wg.Go(func() { watchFreshness(runCtx, verifier, events) })
+	}
 	wg.Wait()
 
 	var exitErr error
 	switch {
 	case stunErr != nil:
 		exitErr = stunErr
+	case relayErr != nil && !errors.Is(relayErr, runCtx.Err()):
+		exitErr = relayErr
 	case feedErr != nil && (ctx.Err() == nil || !errors.Is(feedErr, ctx.Err())):
 		exitErr = feedErr
 	}

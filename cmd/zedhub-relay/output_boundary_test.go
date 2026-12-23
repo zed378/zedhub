@@ -42,6 +42,7 @@ func TestAB21_RelayOutputWriteFailure(t *testing.T) {
 		{"help", []string{"--help"}},
 		{"short help", []string{"-h"}},
 		{"help and version", []string{"--help", "--version"}},
+		{"help with config", []string{"--config", "synthetic-" + "canary", "--help"}},
 		{"version", []string{"--version"}},
 	} {
 		for _, limit := range []int{0, 8, 110} {

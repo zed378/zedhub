@@ -316,7 +316,6 @@ func keyMatchesLeaf(priv crypto.Signer, leafPub crypto.PublicKey) bool {
 	return ok && eq.Equal(leafPub)
 }
 
-
 // readFileWithin mirrors internal/controller/serve.readTLSFileWithin (ADR-121,
 // ADR-141): it takes ownership of f, reads into one fixed allocation so no
 // growing buffer copies key bytes, and fails closed at timeout.

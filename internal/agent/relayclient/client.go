@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"slices"
@@ -156,14 +157,16 @@ type Client struct {
 	cfg     Config
 	rootCAs *x509.CertPool
 	packets chan RelayPacket // bounded; never closed
+	changes chan struct{}
 
 	ctx        context.Context
 	cancel     context.CancelFunc
 	tokenCoord *tokenCoordinator
 
-	mu       sync.RWMutex
-	closed   bool
-	sessions map[[RelayIDSize]byte]*relaySession
+	mu          sync.RWMutex
+	closed      bool
+	sessions    map[[RelayIDSize]byte]*relaySession
+	sessionView atomic.Pointer[map[[RelayIDSize]byte]*relaySession]
 
 	droppedInbound  atomic.Uint64
 	droppedOutbound atomic.Uint64
@@ -237,6 +240,7 @@ func New(cfg Config) (*Client, error) {
 		cfg:     cfg,
 		rootCAs: rootCAs,
 		packets: make(chan RelayPacket, cfg.InboundQueueSize),
+		changes: make(chan struct{}, 1),
 		ctx:     ctx,
 		cancel:  cancel,
 		tokenCoord: newTokenCoordinator(
@@ -257,6 +261,18 @@ func New(cfg Config) (*Client, error) {
 // closed; callers should also select on their own cancellation context.
 func (c *Client) Packets() <-chan RelayPacket {
 	return c.packets
+}
+
+// Changes signals that a pair or a connection may have changed. Capacity 1, coalesced, never closed. One consumer.
+func (c *Client) Changes() <-chan struct{} {
+	return c.changes
+}
+
+func (c *Client) signalChange() {
+	select {
+	case c.changes <- struct{}{}:
+	default:
+	}
 }
 
 // DroppedInbound returns the count of inbound DATA_RECV packets dropped because
@@ -280,6 +296,20 @@ func (c *Client) ConnectionState(relayID [RelayIDSize]byte) ConnState {
 		return StateDisconnected
 	}
 	return s.state()
+}
+
+// PairAdmitted reports whether packets for peerKey can be sent over relayID now.
+func (c *Client) PairAdmitted(relayID [RelayIDSize]byte, peerKey [PeerKeySize]byte) bool {
+	view := c.sessionView.Load()
+	if view == nil || relayID == ([RelayIDSize]byte{}) || peerKey == ([PeerKeySize]byte{}) {
+		return false
+	}
+	s := (*view)[relayID]
+	if s == nil {
+		return false
+	}
+	_, err := s.admittedConn(peerKey)
+	return err == nil
 }
 
 // EnsurePair ensures that the directed pair (self -> peerNodeKey/peerNodeID) is
@@ -355,13 +385,15 @@ func (c *Client) Close() {
 		return
 	}
 	c.closed = true
-	c.cancel()
+	c.sessionView.Store(nil)
 	sessions := make([]*relaySession, 0, len(c.sessions))
 	for _, s := range c.sessions {
 		sessions = append(sessions, s)
 	}
 	c.sessions = make(map[[RelayIDSize]byte]*relaySession)
 	c.mu.Unlock()
+	c.cancel()
+	c.signalChange()
 
 	for _, s := range sessions {
 		s.stopAndWait()
@@ -409,6 +441,8 @@ func (c *Client) getOrCreateSession(relayID [RelayIDSize]byte, relay *controlv1.
 	entryCopy := proto.Clone(relay).(*controlv1.RelayEntry)
 	s := newRelaySession(c, relayID, entryCopy)
 	c.sessions[relayID] = s
+	view := maps.Clone(c.sessions)
+	c.sessionView.Store(&view)
 	s.start()
 	return s, nil
 }

@@ -19,12 +19,17 @@ type peerBackoff struct {
 	until   time.Time
 }
 
+// tokenKeepTime is how long an unused token may wait for a relay that cannot be
+// reached (initial value). Tokens live for 5 minutes (ADR-136).
+const tokenKeepTime = 4 * time.Minute
+
 type pairState struct {
 	peerKey       [PeerKeySize]byte
 	peerNodeID    string
 	admitted      bool
 	tokenInFlight bool
 	pendingToken  []byte // validated wire token waiting for CLIENT_AUTH or PAIR_ADMIT; cleared on use/drop (AB-21)
+	tokenUntil    time.Time
 	inFlightAdmit bool
 	inFlightRenew bool
 	expiringFired bool
@@ -53,10 +58,10 @@ const (
 )
 
 type connEvent struct {
-	kind       connEventKind
-	peerKey    [PeerKeySize]byte
-	sessionMax int64
-	reason     relayproto.PairClosedReason
+	kind     connEventKind
+	peerKey  [PeerKeySize]byte
+	deadline time.Time
+	reason   relayproto.PairClosedReason
 }
 
 type activeConn struct {
@@ -72,8 +77,7 @@ type activeConn struct {
 	lastRecv atomic.Int64 // UnixNano of last valid decoded frame
 	lastSend atomic.Int64 // UnixNano of last written frame
 
-	admitMu  sync.RWMutex
-	admitted map[[PeerKeySize]byte]time.Time // monotonic sessionMax deadline
+	admitted sync.Map // monotonic sessionMax deadline
 
 	writeErr atomic.Value // stores error
 	readErr  atomic.Value // stores error
@@ -89,7 +93,6 @@ func newActiveConn(conn *tls.Conn, outboundSize int, now time.Time) *activeConn 
 		dataOut:  make(chan outboundPacket, outboundSize),
 		events:   make(chan connEvent, defaultMaxPairsPerRelay*2),
 		done:     make(chan struct{}),
-		admitted: make(map[[PeerKeySize]byte]time.Time),
 	}
 	ac.lastRecv.Store(ns)
 	ac.lastSend.Store(ns)
@@ -97,22 +100,16 @@ func newActiveConn(conn *tls.Conn, outboundSize int, now time.Time) *activeConn 
 }
 
 func (ac *activeConn) setAdmitted(peerKey [PeerKeySize]byte, deadline time.Time) {
-	ac.admitMu.Lock()
-	ac.admitted[peerKey] = deadline
-	ac.admitMu.Unlock()
+	ac.admitted.Store(peerKey, deadline)
 }
 
 func (ac *activeConn) removeAdmitted(peerKey [PeerKeySize]byte) {
-	ac.admitMu.Lock()
-	delete(ac.admitted, peerKey)
-	ac.admitMu.Unlock()
+	ac.admitted.Delete(peerKey)
 }
 
 func (ac *activeConn) isPairAdmitted(peerKey [PeerKeySize]byte, now time.Time) bool {
-	ac.admitMu.RLock()
-	deadline, ok := ac.admitted[peerKey]
-	ac.admitMu.RUnlock()
-	return ok && now.Before(deadline)
+	deadline, ok := ac.admitted.Load(peerKey)
+	return ok && now.Before(deadline.(time.Time))
 }
 
 func (ac *activeConn) enqueueCtrl(msg ctrlMsg) bool {
@@ -289,8 +286,12 @@ func (s *relaySession) state() ConnState {
 
 func (s *relaySession) setState(st ConnState) {
 	s.mu.Lock()
+	changed := s.connState != st
 	s.connState = st
 	s.mu.Unlock()
+	if changed && (st == StateFailed || st == StateAuthRefused) {
+		s.client.signalChange()
+	}
 }
 
 func (s *relaySession) isPeerAuthorized(peerKey [PeerKeySize]byte) bool {
@@ -311,21 +312,31 @@ func (s *relaySession) clearAllPendingTokens() {
 	s.mu.Unlock()
 }
 
-func (s *relaySession) recordRefusedBackoffLocked(peerKey [PeerKeySize]byte, now time.Time) {
+func (s *relaySession) tokenRetryDelay(peerKey [PeerKeySize]byte, refused bool, now time.Time) time.Duration {
+	s.mu.Lock()
+	p := s.pairs[peerKey]
+	if p == nil || s.ctx.Err() != nil || (!refused && !p.admitted) {
+		s.mu.Unlock()
+		return 0
+	}
+	attempt := p.renewAttempt
+	if refused {
+		attempt = 0
+		if pb := s.refusedBackoff[peerKey]; now.Before(pb.until) {
+			attempt = pb.attempt
+		}
+	}
+	s.mu.Unlock()
+	return s.backoffDelay(attempt)
+}
+
+func (s *relaySession) recordRefusedBackoffLocked(peerKey [PeerKeySize]byte, now time.Time, delay time.Duration) {
 	for k, pb := range s.refusedBackoff {
 		if !now.Before(pb.until) {
 			delete(s.refusedBackoff, k)
 		}
 	}
 	pb := s.refusedBackoff[peerKey]
-	capDur := nextBackoffCap(pb.attempt)
-	delay := s.client.cfg.BackoffJitter(capDur)
-	if delay < 0 {
-		delay = 0
-	}
-	if delay > capDur {
-		delay = capDur
-	}
 	pb.attempt++
 	pb.until = now.Add(delay)
 	if _, exists := s.refusedBackoff[peerKey]; !exists && len(s.refusedBackoff) >= maxRefusedBackoffEntries {
@@ -427,50 +438,80 @@ func (s *relaySession) removeWaiter(peerKey [PeerKeySize]byte, waiter chan error
 	}
 }
 
-func (s *relaySession) closePair(peerKey [PeerKeySize]byte) {
-	if ac := s.active.Load(); ac != nil {
-		ac.removeAdmitted(peerKey)
+func (s *relaySession) admitPairLocked(p *pairState, deadline, renewAt time.Time) {
+	p.admitted = true
+	p.inFlightAdmit = false
+	p.inFlightRenew = false
+	p.expiringFired = false
+	p.renewAttempt = 0
+	p.nextRetryAt = time.Time{}
+	p.sessionMax = deadline
+	p.renewAt = renewAt
+	delete(s.refusedBackoff, p.peerKey)
+	notifyWaitersLocked(p, nil)
+}
+
+func (s *relaySession) removePairLocked(ac *activeConn, p *pairState, err error) {
+	if ac != nil {
+		ac.removeAdmitted(p.peerKey)
 	}
+	clear(p.pendingToken)
+	p.pendingToken = nil
+	delete(s.pairs, p.peerKey)
+	notifyWaitersLocked(p, err)
+}
+
+func (s *relaySession) refusePair(peerKey [PeerKeySize]byte) (empty bool) {
 	s.mu.Lock()
+	p := s.pairs[peerKey]
+	if p != nil {
+		s.removePairLocked(s.active.Load(), p, ErrPairRefused)
+	}
+	empty = len(s.pairs) == 0
+	s.mu.Unlock()
+	if p != nil {
+		s.client.signalChange()
+	}
+	return empty
+}
+
+func (s *relaySession) closePair(peerKey [PeerKeySize]byte) {
+	s.mu.Lock()
+	ac := s.active.Load()
 	p, ok := s.pairs[peerKey]
 	if ok {
-		if len(p.pendingToken) > 0 {
-			clear(p.pendingToken)
-			p.pendingToken = nil
-		}
-		delete(s.pairs, peerKey)
-		notifyWaitersLocked(p, ErrClosed)
+		s.removePairLocked(ac, p, ErrClosed)
 	}
 	empty := len(s.pairs) == 0
 	s.mu.Unlock()
-	if empty {
-		if ac := s.active.Load(); ac != nil {
-			ac.closeWithReason(relayproto.CloseReasonNormal, true)
-		}
+	if empty && ac != nil {
+		ac.closeWithReason(relayproto.CloseReasonNormal, true)
+	} else if ok {
+		s.client.signalChange()
 	}
 	s.signalWake()
 }
 
 func (s *relaySession) deliverTokenBatch(batch []tokenPeerReq, results []tokenPeerResult) {
+	now := s.client.cfg.Now()
+	var batchRateLimit time.Duration
+	retryDelays := make([]time.Duration, len(batch))
 	// Re-check AuthorizedPeer outside s.mu after receiving the controller answer
 	// and before storing or using any token (P2-06 U5, ADR-178).
 	authorized := make([]bool, len(batch))
 	for i, req := range batch {
-		if results[i].err == nil && len(results[i].wire) > 0 {
-			authorized[i] = s.isPeerAuthorized(req.peerKey)
-		} else {
-			authorized[i] = true
+		res := results[i]
+		authorized[i] = res.err != nil || len(res.wire) == 0 || s.isPeerAuthorized(req.peerKey)
+		if res.err != nil {
+			retryDelays[i] = s.tokenRetryDelay(req.peerKey, errors.Is(res.err, ErrPairRefused), now)
+			if res.rateLimited {
+				batchRateLimit = max(batchRateLimit, res.retryAfter)
+			}
 		}
 	}
 
-	now := s.client.cfg.Now()
-	ac := s.active.Load()
-	hasActiveConn := ac != nil && !ac.closed.Load()
-	var removedAdmitted [][PeerKeySize]byte
-	var renewRetryPeers []*pairState
+	removed := false
 	var batchErr error
-	var batchRateLimit time.Duration
-	batchFailed := false
 
 	s.mu.Lock()
 	if s.ctx.Err() != nil {
@@ -480,6 +521,8 @@ func (s *relaySession) deliverTokenBatch(batch []tokenPeerReq, results []tokenPe
 		}
 		return
 	}
+	ac := s.active.Load()
+	hasActiveConn := ac != nil && !ac.closed.Load()
 	for i, req := range batch {
 		res := results[i]
 		cur, exists := s.pairs[req.peerKey]
@@ -489,16 +532,8 @@ func (s *relaySession) deliverTokenBatch(batch []tokenPeerReq, results []tokenPe
 		}
 		if !authorized[i] {
 			clear(res.wire)
-			if len(cur.pendingToken) > 0 {
-				clear(cur.pendingToken)
-				cur.pendingToken = nil
-			}
-			cur.tokenInFlight = false
-			cur.inFlightAdmit = false
-			cur.inFlightRenew = false
-			notifyWaitersLocked(cur, ErrPairRefused)
-			delete(s.pairs, req.peerKey)
-			removedAdmitted = append(removedAdmitted, req.peerKey)
+			s.removePairLocked(ac, cur, ErrPairRefused)
+			removed = true
 			continue
 		}
 		if res.err != nil {
@@ -507,24 +542,13 @@ func (s *relaySession) deliverTokenBatch(batch []tokenPeerReq, results []tokenPe
 			if errors.Is(res.err, ErrPairRefused) {
 				// Controller refused only this peer: apply per-peer backoff and
 				// leave all other peers in the batch unaffected.
-				if len(cur.pendingToken) > 0 {
-					clear(cur.pendingToken)
-					cur.pendingToken = nil
-				}
-				cur.inFlightAdmit = false
-				cur.inFlightRenew = false
-				s.recordRefusedBackoffLocked(req.peerKey, now)
-				notifyWaitersLocked(cur, ErrPairRefused)
-				delete(s.pairs, req.peerKey)
-				removedAdmitted = append(removedAdmitted, req.peerKey)
+				s.recordRefusedBackoffLocked(req.peerKey, now, retryDelays[i])
+				s.removePairLocked(ac, cur, ErrPairRefused)
+				removed = true
 				continue
 			}
-			batchFailed = true
 			if batchErr == nil || errors.Is(res.err, ErrAuthFailed) {
 				batchErr = res.err
-			}
-			if res.rateLimited && res.retryAfter > batchRateLimit {
-				batchRateLimit = res.retryAfter
 			}
 			if len(cur.pendingToken) > 0 {
 				clear(cur.pendingToken)
@@ -533,11 +557,11 @@ func (s *relaySession) deliverTokenBatch(batch []tokenPeerReq, results []tokenPe
 			if cur.admitted {
 				// Keep admitted pair alive until sessionMax and retry renewal with backoff.
 				cur.inFlightRenew = false
-				renewRetryPeers = append(renewRetryPeers, cur)
+				cur.renewAttempt++
+				cur.nextRetryAt = now.Add(max(retryDelays[i], batchRateLimit))
 			} else if hasActiveConn {
-				cur.inFlightAdmit = false
-				notifyWaitersLocked(cur, res.err)
-				delete(s.pairs, req.peerKey)
+				s.removePairLocked(ac, cur, res.err)
+				removed = true
 			} else {
 				cur.inFlightAdmit = false
 				notifyWaitersLocked(cur, res.err)
@@ -548,51 +572,39 @@ func (s *relaySession) deliverTokenBatch(batch []tokenPeerReq, results []tokenPe
 			clear(cur.pendingToken)
 		}
 		cur.pendingToken = res.wire
+		cur.tokenUntil = now.Add(tokenKeepTime)
 		cur.tokenInFlight = false
 	}
 
-	if batchFailed {
-		for _, cur := range renewRetryPeers {
-			capDur := nextBackoffCap(cur.renewAttempt)
-			d := s.client.cfg.BackoffJitter(capDur)
-			if d < 0 {
-				d = 0
-			}
-			if d > capDur {
-				d = capDur
-			}
-			if d < batchRateLimit {
-				d = batchRateLimit
-			}
-			cur.renewAttempt++
-			cur.nextRetryAt = now.Add(d)
+	if !hasActiveConn && batchErr != nil && !errors.Is(batchErr, ErrClosed) {
+		if s.pendingBatchErr == nil || errors.Is(batchErr, ErrAuthFailed) {
+			s.pendingBatchErr = batchErr
 		}
-		if !hasActiveConn && batchErr != nil && !errors.Is(batchErr, ErrClosed) {
-			if s.pendingBatchErr == nil || errors.Is(batchErr, ErrAuthFailed) {
-				s.pendingBatchErr = batchErr
-			}
-			if batchRateLimit > s.pendingRateLimitDelay {
-				s.pendingRateLimitDelay = batchRateLimit
-			}
-		}
+		s.pendingRateLimitDelay = max(s.pendingRateLimitDelay, batchRateLimit)
 	}
 	s.mu.Unlock()
 
-	if ac != nil {
-		for _, key := range removedAdmitted {
-			ac.removeAdmitted(key)
-		}
+	if removed {
+		s.client.signalChange()
 	}
 	s.signalWake()
 }
 
-func (s *relaySession) sendPacket(peerKey [PeerKeySize]byte, pkt []byte) error {
+func (s *relaySession) admittedConn(peerKey [PeerKeySize]byte) (*activeConn, error) {
 	ac := s.active.Load()
 	if ac == nil || ac.closed.Load() {
-		return ErrNotConnected
+		return nil, ErrNotConnected
 	}
 	if !ac.isPairAdmitted(peerKey, s.client.cfg.Now()) {
-		return ErrPairNotAdmitted
+		return nil, ErrPairNotAdmitted
+	}
+	return ac, nil
+}
+
+func (s *relaySession) sendPacket(peerKey [PeerKeySize]byte, pkt []byte) error {
+	ac, err := s.admittedConn(peerKey)
+	if err != nil {
+		return err
 	}
 	cp := make([]byte, len(pkt))
 	copy(cp, pkt)
@@ -625,21 +637,7 @@ func (s *relaySession) runLoop() {
 		s.pendingRateLimitDelay = 0
 		s.mu.Unlock()
 		if batchErr != nil {
-			s.clearAllPendingTokens()
-			st := StateFailed
-			if errors.Is(batchErr, ErrAuthFailed) {
-				st = StateAuthRefused
-			}
-			s.setState(st)
-			s.failPendingWaiters(nil, batchErr)
-			delay := s.nextBackoffDelay()
-			if rlDelay > delay {
-				delay = rlDelay
-			}
-			s.mu.Lock()
-			s.backoffAt = s.client.cfg.Now().Add(delay)
-			s.mu.Unlock()
-			if err := s.waitOrWake(delay); err != nil {
+			if err := s.waitOrWake(s.failAttempt(nil, batchErr, rlDelay)); err != nil {
 				return
 			}
 			continue
@@ -663,42 +661,36 @@ func (s *relaySession) runLoop() {
 			continue
 		}
 		if err != nil {
-			s.clearAllPendingTokens()
-			st := StateFailed
-			if errors.Is(err, ErrAuthFailed) {
-				st = StateAuthRefused
-			}
-			s.setState(st)
-			s.failPendingWaiters(firstPair, err)
-			delay := s.nextBackoffDelay()
-			s.mu.Lock()
-			s.backoffAt = s.client.cfg.Now().Add(delay)
-			s.mu.Unlock()
-			if err := s.waitOrWake(delay); err != nil {
+			if err := s.waitOrWake(s.failAttempt(firstPair, err, 0)); err != nil {
 				return
 			}
 			continue
 		}
 
-		// Connection authenticated and first pair admitted.
+		// ClosePair may have removed the first pair during the handshake (AB-04).
 		s.mu.Lock()
 		s.backoffAtt = 0
 		s.backoffAt = time.Time{}
 		s.pendingBatchErr = nil
 		s.pendingRateLimitDelay = 0
 		s.connState = StateConnected
-		s.mu.Unlock()
-
 		s.active.Store(ac)
+		if cur := s.pairs[firstPair.peerKey]; cur != nil {
+			ac.setAdmitted(cur.peerKey, firstPair.sessionMax)
+			s.admitPairLocked(cur, firstPair.sessionMax, firstPair.renewAt)
+		}
+		s.mu.Unlock()
+		s.client.signalChange()
+
 		s.startConnWorkers(ac)
 		s.serveActiveConn(ac)
 		ac.closeWithReason(relayproto.CloseReasonNormal, false)
 		ac.wg.Wait()
 		ac.drainSecrets()
-		s.active.Store(nil)
 
 		s.clearAllPendingTokens()
 		s.mu.Lock()
+		s.active.Store(nil)
 		for _, p := range s.pairs {
 			p.admitted = false
 			p.tokenInFlight = false
@@ -709,19 +701,18 @@ func (s *relaySession) runLoop() {
 			p.nextRetryAt = time.Time{}
 		}
 		hasPairs := len(s.pairs) > 0
-		if s.connState == StateConnected {
-			s.connState = StateDisconnected
+		delay := s.beginBackoffLocked(0)
+		s.connState = StateDisconnected
+		if ac.readErr.Load() == ErrAuthFailed {
+			s.connState = StateAuthRefused
 		}
 		s.mu.Unlock()
+		s.client.signalChange()
 
 		if s.ctx.Err() != nil {
 			return
 		}
 		if hasPairs {
-			delay := s.nextBackoffDelay()
-			s.mu.Lock()
-			s.backoffAt = s.client.cfg.Now().Add(delay)
-			s.mu.Unlock()
 			if err := s.waitOrWake(delay); err != nil {
 				return
 			}
@@ -729,22 +720,61 @@ func (s *relaySession) runLoop() {
 	}
 }
 
-func (s *relaySession) nextBackoffDelay() time.Duration {
+// failAttempt reports a failed attempt and returns the time until the next one.
+// Tokens that no relay has seen are kept: the controller answers only 10 requests
+// a minute, so a short relay outage must not use them up (P2-04 section 9.4).
+func (s *relaySession) failAttempt(firstPair *pairState, err error, minDelay time.Duration) time.Duration {
+	st := StateFailed
+	if errors.Is(err, ErrAuthFailed) {
+		// The other tokens probably have the same defect.
+		s.clearAllPendingTokens()
+		st = StateAuthRefused
+	}
+	s.setState(st)
 	s.mu.Lock()
-	att := s.backoffAtt
-	s.backoffAtt++
+	delay := s.beginBackoffLocked(minDelay)
 	s.mu.Unlock()
-	capDur := nextBackoffCap(att)
-	d := s.client.cfg.BackoffJitter(capDur)
-	if d < 0 {
-		return 0
-	}
-	if d > capDur {
-		return capDur
-	}
-	return d
+	s.failPendingWaiters(firstPair, err)
+	return delay
 }
 
+// beginBackoffLocked must run before anyone learns of the failure: a caller that
+// asks again at once ends the back-off, and that request must not be overwritten.
+func (s *relaySession) beginBackoffLocked(minDelay time.Duration) time.Duration {
+	delay := max(s.backoffDelay(s.backoffAtt), minDelay)
+	s.backoffAtt++
+	s.backoffAt = s.client.cfg.Now().Add(delay)
+	return delay
+}
+
+// keepToken returns a token to its pair after an attempt that did not present it.
+func (s *relaySession) keepToken(pair *pairState, wire []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.pairs[pair.peerKey]
+	if s.ctx.Err() != nil || cur == nil || cur.peerNodeID != pair.peerNodeID || cur.tokenInFlight || len(cur.pendingToken) > 0 {
+		clear(wire)
+		return
+	}
+	cur.pendingToken, cur.tokenUntil = wire, pair.tokenUntil
+}
+
+func (s *relaySession) dropOldTokensLocked() {
+	now := s.client.cfg.Now()
+	for _, p := range s.pairs {
+		if len(p.pendingToken) > 0 && !now.Before(p.tokenUntil) {
+			clear(p.pendingToken)
+			p.pendingToken = nil
+		}
+	}
+}
+
+func (s *relaySession) backoffDelay(attempt int) time.Duration {
+	capDur := nextBackoffCap(attempt)
+	return max(0, min(capDur, s.client.cfg.BackoffJitter(capDur)))
+}
+
+// waitOrWake waits for delay, or until a caller clears backoffAt.
 func (s *relaySession) waitOrWake(delay time.Duration) error {
 	waitCtx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
@@ -754,24 +784,7 @@ func (s *relaySession) waitOrWake(delay time.Duration) error {
 		defer close(done)
 		waitErr = s.client.cfg.Wait(waitCtx, delay)
 	}()
-	select {
-	case <-done:
-		return waitErr
-	case <-s.ctx.Done():
-		cancel()
-		<-done
-		return s.ctx.Err()
-	case <-s.wakeCh:
-		// Only break backoff early if a caller explicitly cleared backoffAt.
-		s.mu.Lock()
-		cleared := s.backoffAt.IsZero()
-		s.mu.Unlock()
-		if cleared {
-			cancel()
-			<-done
-			return nil
-		}
-		// Keep waiting for backoff duration.
+	for {
 		select {
 		case <-done:
 			return waitErr
@@ -779,6 +792,16 @@ func (s *relaySession) waitOrWake(delay time.Duration) error {
 			cancel()
 			<-done
 			return s.ctx.Err()
+		case <-s.wakeCh:
+			// Left-over wake-ups and token answers do not end the back-off.
+			s.mu.Lock()
+			cleared := s.backoffAt.IsZero()
+			s.mu.Unlock()
+			if cleared {
+				cancel()
+				<-done
+				return nil
+			}
 		}
 	}
 }
@@ -789,6 +812,7 @@ func (s *relaySession) takeReadyConnectPair() (pair *pairState, wire []byte, toR
 	if len(s.pairs) == 0 {
 		return nil, nil, nil
 	}
+	s.dropOldTokensLocked()
 	// Prefer a pair with an active EnsurePair waiter that already holds a token.
 	for _, p := range s.pairs {
 		if len(p.pendingToken) > 0 && len(p.waiters) > 0 {
@@ -834,17 +858,11 @@ func (s *relaySession) connectNext() (*activeConn, *pairState, error) {
 		// Re-check AuthorizedPeer right before presenting the token in CLIENT_AUTH.
 		if !s.isPeerAuthorized(pair.peerKey) {
 			clear(wire)
-			s.mu.Lock()
-			if cur, exists := s.pairs[pair.peerKey]; exists {
-				notifyWaitersLocked(cur, ErrPairRefused)
-				delete(s.pairs, pair.peerKey)
-			}
-			s.mu.Unlock()
+			s.refusePair(pair.peerKey)
 			continue
 		}
 
 		s.setState(StateConnecting)
-		defer clear(wire)
 
 		dc, err := dialRelay(s.ctx, dialParams{
 			entry:       s.entry,
@@ -854,11 +872,13 @@ func (s *relaySession) connectNext() (*activeConn, *pairState, error) {
 			dialer:      s.client.cfg.Dialer,
 		})
 		if err != nil {
+			s.keepToken(pair, wire)
 			if s.ctx.Err() != nil {
 				return nil, pair, ErrClosed
 			}
 			return nil, pair, err
 		}
+		defer clear(wire)
 		s.mu.Lock()
 		if s.ctx.Err() != nil {
 			s.mu.Unlock()
@@ -892,28 +912,9 @@ func (s *relaySession) connectNext() (*activeConn, *pairState, error) {
 			return nil, pair, ErrAuthFailed
 		}
 
-		ac := newActiveConn(dc.conn, s.client.cfg.OutboundQueueSize, now)
-		ac.setAdmitted(pair.peerKey, deadline)
-
-		s.mu.Lock()
-		if cur, exists := s.pairs[pair.peerKey]; exists {
-			cur.admitted = true
-			cur.inFlightAdmit = false
-			cur.inFlightRenew = false
-			cur.expiringFired = false
-			cur.renewAttempt = 0
-			cur.nextRetryAt = time.Time{}
-			cur.sessionMax = deadline
-			cur.renewAt = s.computeRenewAt(now, deadline)
-			delete(s.refusedBackoff, pair.peerKey)
-			notifyWaitersLocked(cur, nil)
-		} else {
-			// ClosePair ran during the handshake. Do not deliver for that pair (AB-04).
-			ac.removeAdmitted(pair.peerKey)
-		}
-		s.mu.Unlock()
-
-		return ac, pair, nil
+		pair.sessionMax = deadline
+		pair.renewAt = s.computeRenewAt(now, deadline)
+		return newActiveConn(dc.conn, s.client.cfg.OutboundQueueSize, now), pair, nil
 	}
 }
 
@@ -1036,11 +1037,7 @@ func (s *relaySession) readLoop(ac *activeConn) {
 
 		switch fr.Type {
 		case relayproto.FrameTypeClose:
-			err := decodeCloseErr(fr.Payload)
-			ac.readErr.Store(err)
-			if errors.Is(err, ErrAuthFailed) {
-				s.setState(StateAuthRefused)
-			}
+			ac.readErr.Store(decodeCloseErr(fr.Payload))
 			ac.closeWithReason(relayproto.CloseReasonNormal, false)
 			return
 		case relayproto.FrameTypePing:
@@ -1067,11 +1064,17 @@ func (s *relaySession) readLoop(ac *activeConn) {
 				return
 			}
 			deadline := sessionDeadline(now, pa.SessionMaxUnix)
+			s.mu.Lock()
+			if s.pairs[pa.DestNodePubKey] == nil {
+				s.mu.Unlock()
+				continue
+			}
 			if now.Before(deadline) {
 				ac.setAdmitted(pa.DestNodePubKey, deadline)
 			}
+			s.mu.Unlock()
 			select {
-			case ac.events <- connEvent{kind: eventPairAdmitted, peerKey: pa.DestNodePubKey, sessionMax: pa.SessionMaxUnix}:
+			case ac.events <- connEvent{kind: eventPairAdmitted, peerKey: pa.DestNodePubKey, deadline: deadline}:
 			case <-ac.done:
 				return
 			}
@@ -1260,18 +1263,15 @@ func (s *relaySession) processActivePairs(ac *activeConn, now time.Time) (closeC
 	}
 	var ready []readyAdmit
 	var toRequest []requestTask
+	expired := false
 
 	s.mu.Lock()
+	s.dropOldTokensLocked()
 	for key, p := range s.pairs {
 		if p.admitted && !now.Before(p.sessionMax) {
 			// Hard session_max expired without renewal: remove pair and fail closed.
-			if len(p.pendingToken) > 0 {
-				clear(p.pendingToken)
-				p.pendingToken = nil
-			}
-			ac.removeAdmitted(key)
-			notifyWaitersLocked(p, ErrPairRefused)
-			delete(s.pairs, key)
+			s.removePairLocked(ac, p, ErrPairRefused)
+			expired = true
 			continue
 		}
 		if len(p.pendingToken) > 0 {
@@ -1313,6 +1313,9 @@ func (s *relaySession) processActivePairs(ac *activeConn, now time.Time) (closeC
 	empty := len(s.pairs) == 0
 	s.mu.Unlock()
 
+	if expired {
+		s.client.signalChange()
+	}
 	if empty {
 		for _, r := range ready {
 			clear(r.wire)
@@ -1331,15 +1334,7 @@ func (s *relaySession) processActivePairs(ac *activeConn, now time.Time) (closeC
 		// Re-check AuthorizedPeer right before presenting the token in PAIR_ADMIT.
 		if !s.isPeerAuthorized(r.peerKey) {
 			clear(r.wire)
-			ac.removeAdmitted(r.peerKey)
-			s.mu.Lock()
-			if cur, exists := s.pairs[r.peerKey]; exists {
-				notifyWaitersLocked(cur, ErrPairRefused)
-				delete(s.pairs, r.peerKey)
-			}
-			empty = len(s.pairs) == 0
-			s.mu.Unlock()
-			if empty {
+			if s.refusePair(r.peerKey) {
 				return true
 			}
 			continue
@@ -1350,16 +1345,19 @@ func (s *relaySession) processActivePairs(ac *activeConn, now time.Time) (closeC
 		if encErr != nil {
 			clear(fr.Payload)
 			s.mu.Lock()
-			if cur, exists := s.pairs[r.peerKey]; exists {
+			cur := s.pairs[r.peerKey]
+			if cur != nil {
 				cur.inFlightAdmit = false
 				cur.inFlightRenew = false
 				if !r.isRenewal {
-					notifyWaitersLocked(cur, ErrProtocolError)
-					delete(s.pairs, r.peerKey)
+					s.removePairLocked(ac, cur, ErrProtocolError)
 				}
 			}
 			empty = len(s.pairs) == 0
 			s.mu.Unlock()
+			if cur != nil && !r.isRenewal {
+				s.client.signalChange()
+			}
 			if empty {
 				return true
 			}
@@ -1381,52 +1379,49 @@ func (s *relaySession) processActivePairs(ac *activeConn, now time.Time) (closeC
 
 func (s *relaySession) handleConnEvent(ac *activeConn, ev connEvent) (closeConn bool) {
 	now := s.client.cfg.Now()
+	var renewAt time.Time
+	if ev.kind == eventPairAdmitted {
+		renewAt = s.computeRenewAt(now, ev.deadline)
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	p, exists := s.pairs[ev.peerKey]
 	if !exists {
 		ac.removeAdmitted(ev.peerKey)
-		return len(s.pairs) == 0
+		closeConn = len(s.pairs) == 0
+		s.mu.Unlock()
+		return closeConn
 	}
 
 	switch ev.kind {
 	case eventPairAdmitted:
-		deadline := sessionDeadline(now, ev.sessionMax)
-		if !now.Before(deadline) {
-			ac.removeAdmitted(ev.peerKey)
-			notifyWaitersLocked(p, ErrPairRefused)
-			delete(s.pairs, ev.peerKey)
-			return len(s.pairs) == 0
+		if !now.Before(ev.deadline) {
+			s.removePairLocked(ac, p, ErrPairRefused)
+		} else {
+			s.admitPairLocked(p, ev.deadline, renewAt)
 		}
-		p.admitted = true
-		p.inFlightAdmit = false
-		p.inFlightRenew = false
-		p.expiringFired = false
-		p.renewAttempt = 0
-		p.nextRetryAt = time.Time{}
-		p.sessionMax = deadline
-		p.renewAt = s.computeRenewAt(now, deadline)
-		delete(s.refusedBackoff, ev.peerKey)
-		notifyWaitersLocked(p, nil)
-		return false
 	case eventPairClosed:
 		if ev.reason == relayproto.PairClosedReasonRefused && p.admitted && now.Before(p.sessionMax) {
 			// The relay keeps the pair until its session limit. Try again with a
 			// new token instead of ending a healthy path.
-			p.inFlightRenew = false
-			p.nextRetryAt = now.Add(s.client.cfg.BackoffJitter(nextBackoffCap(p.renewAttempt)))
-			p.renewAttempt++
-			return false
+			capDur := nextBackoffCap(p.renewAttempt)
+			s.mu.Unlock()
+			delay := s.client.cfg.BackoffJitter(capDur)
+			s.mu.Lock()
+			if s.pairs[ev.peerKey] == p {
+				p.inFlightRenew = false
+				p.nextRetryAt = now.Add(delay)
+				p.renewAttempt++
+			}
+		} else {
+			s.removePairLocked(ac, p, pairClosedErr(ev.reason))
 		}
-		// Any other close removes only this pair.
-		ac.removeAdmitted(ev.peerKey)
-		notifyWaitersLocked(p, pairClosedErr(ev.reason))
-		delete(s.pairs, ev.peerKey)
-		return len(s.pairs) == 0
-	default:
-		return false
 	}
+	closeConn = len(s.pairs) == 0
+	s.mu.Unlock()
+	if !closeConn {
+		s.client.signalChange()
+	}
+	return closeConn
 }
 
 func (s *relaySession) nextActiveWake(now, lastRecv, lastSend time.Time) time.Duration {

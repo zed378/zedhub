@@ -64,7 +64,7 @@ Run durations, repetition counts, and workload values must be selected and label
 | Capacity and reconnect storm | Resource saturation, rejection behavior, netmap distribution, bounded queues | P5 |
 | Storage and recovery | SQLite restore drill results against the RPO and RTO targets (ADR-122, ADR-123) | P5 acceptance |
 
-The [NAT lab](../TESTING/01-NAT-LAB.md) supplies controlled topologies. Direct paths are expected for the specified lab combinations except symmetric-to-symmetric; capture path evidence and report deviations rather than weakening the exit criterion. Internet NAT behavior outside the lab is not proven by a lab result.
+The [NAT lab](../TESTING/01-NAT-LAB.md) supplies controlled topologies. Direct paths are expected for the specified lab combinations except symmetric with symmetric, port-restricted or CGNAT (ADR-184); capture path evidence and report deviations rather than weakening the exit criterion. Internet NAT behavior outside the lab is not proven by a lab result.
 
 ## Timing and comparison
 

@@ -11,7 +11,7 @@ No P2 work starts before the [P1 exit](PHASE-1-CORE-OVERLAY.md) is accepted. Rea
 | Gate | Required evidence |
 |---|---|
 | Traversal | Two nodes behind every lab NAT combination connect through authenticated encrypted paths. |
-| Direct-path target | All lab combinations except symmetric-to-symmetric establish direct paths; symmetric-to-symmetric uses relay. This is a lab acceptance target, not a guarantee for arbitrary real NATs. |
+| Direct-path target | All lab combinations except symmetric with symmetric, port-restricted or CGNAT establish direct paths; those three use relay (ADR-184). This is a lab acceptance target, not a guarantee for arbitrary real NATs. |
 | Relay | TCP/TLS on port 443 (UDP is deferred, ADR-168) forwards only authenticated nodes' WireGuard ciphertext. |
 | Upgrade and roaming | Relay is available from the first packet when direct connectivity is unavailable; working direct paths replace relay paths; network changes recover within the approved target. |
 | Security | Automated AB-06..AB-10 pass and P1 abuse regressions remain green. |
@@ -136,7 +136,7 @@ P3 starts only after all cards and the P2 exit criteria pass. An unmet traversal
 
 **Goal** — demonstrate the P2 target topology matrix and its abuse-case coverage without overstating real-network reachability.
 
-**DoD** — execute every pairing of full-cone, restricted-cone, port-restricted, symmetric, and CGNAT fixtures, with direction-dependent behavior exercised. Reports distinguish raw mapping observations, authenticated direct success, relay success, and failure. Direct paths meet the lab target for all combinations except symmetric-to-symmetric, which demonstrates relay delivery. A failed direct target is an exit blocker requiring a reviewed gap, not an assumed exception. Tests separately cover UDP blocked, TCP/TLS relay-only reachability, first-packet fallback, relay-to-direct upgrade, roaming, token rejection, and relay/controller outages. Size-limit and fuzz tests cover every introduced parser. Q-02-approved timing/overhead targets are measured with environment and method recorded; missing targets do not become invented thresholds.
+**DoD** — execute every pairing of full-cone, restricted-cone, port-restricted, symmetric, and CGNAT fixtures, with direction-dependent behavior exercised. Reports distinguish raw mapping observations, authenticated direct success, relay success, and failure. Direct paths meet the lab target for all combinations except symmetric with symmetric, port-restricted or CGNAT (ADR-184), which demonstrate relay delivery. A failed direct target is an exit blocker requiring a reviewed gap, not an assumed exception. Tests separately cover UDP blocked, TCP/TLS relay-only reachability, first-packet fallback, relay-to-direct upgrade, roaming, token rejection, and relay/controller outages. Size-limit and fuzz tests cover every introduced parser. Q-02-approved timing/overhead targets are measured with environment and method recorded; missing targets do not become invented thresholds.
 
 **Abuse cases tested** — AB-06, AB-07, AB-08, AB-09, AB-10, plus P1 AB-01..AB-05, AB-20, and AB-21 regressions. AB-09 evidence records observable metadata and verifies the relay receives no plaintext; it does not claim a malicious relay cannot retain metadata.
 

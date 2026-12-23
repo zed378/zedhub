@@ -3291,3 +3291,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Tighter limits, with one candidate update per 5 s (slower recovery after a network change).
 
 **Consequences**: Each value is a named constant. P2-11 measures them, and they change with that evidence. They are not performance claims.
+
+## ADR-184 — The relay carries symmetric NAT with port-restricted NAT and CGNAT
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted; changes the Phase 2 exit criterion |
+| Task | P2-03, P2-11 (PG-52) |
+| Decision maker | Product owner |
+
+**Context**: The Phase 2 exit criterion asked for a direct path for every lab NAT combination except symmetric-to-symmetric. The candidate lab showed that symmetric with port-restricted, and symmetric with CGNAT (port-restricted inside), do not open either. The restricted side accepts only the exact port it sent to, and the symmetric side uses a new port for each destination.
+
+**Decision**: These two combinations use the relay, as symmetric-to-symmetric already does. All other lab combinations still need a direct path. Agents do not guess ports.
+
+**Alternatives considered**: A bounded port guessing design. It sends many probes to one host, works only some of the time, and is excluded by the P2-03 card.
+
+**Consequences**: Traffic between such nodes always depends on a relay. The lab expects 36 of its 45 member pairs to open directly and 9 to stay closed.

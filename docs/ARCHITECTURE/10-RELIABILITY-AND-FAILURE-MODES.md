@@ -63,7 +63,7 @@ In the Phase 2 plan, agents select a home relay by measured latency. They probe 
 |---|---|
 | Direct path works; relay fails | Relay failure must not itself invalidate direct WireGuard authorization |
 | Relay works; direct probing fails | Continue secure relay use rather than plaintext fallback |
-| Symmetric-to-symmetric lab NAT | Use relay under the Phase 2 exit criterion |
+| Symmetric lab NAT with symmetric, port-restricted or CGNAT | Use relay under the Phase 2 exit criterion (ADR-184) |
 | Controller unavailable; endpoint changes | Recovery cannot assume fresh candidate exchange |
 | Relay token expires during controller outage | Do not assume relay access remains authorized; expiry behavior requires PG-11 |
 

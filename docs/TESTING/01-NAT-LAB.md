@@ -100,8 +100,8 @@ and must be approved before acceptance.
 | Different NAT models, raw UDP | Stand up member namespaces and demonstrate intended permitted UDP exchange | P0 |
 | NATed member to reachable member | WireGuard traffic succeeds; restart controller without dropping established tunnel | P1 |
 | Every ordered pair of catalog models | Secure connectivity through direct or authorized relay path | P2 |
-| All combinations except symmetric-to-symmetric | Direct path required by the P2 exit criterion | P2 |
-| Symmetric-to-symmetric | Relay path carries ciphertext; no insecure fallback | P2 |
+| All combinations except symmetric with symmetric, port-restricted or CGNAT | Direct path required by the P2 exit criterion | P2 |
+| Symmetric with symmetric, port-restricted or CGNAT (ADR-184) | Relay path carries ciphertext; no insecure fallback | P2 |
 | Roaming | Path reestablished after address/network change within labelled target | P2 |
 
 The broad direct-path criterion is a target requiring calibration: hard-NAT
@@ -114,7 +114,7 @@ devices behave like a successful lab topology.
 deterministic, non-overlapping UDP port range per run from an operator-
 configured lab pool (the numeric bounds are still open); and use every ordered
 pair of the five catalog profiles for P2, with direct paths for all pairs
-except symmetric-to-symmetric, which uses the relay. The owner must approve
+except symmetric with symmetric, port-restricted or CGNAT, which use the relay (ADR-184). The owner must approve
 the numeric range and the exact treatment of the two CGNAT component profiles
 before the P2 matrix is accepted.
 

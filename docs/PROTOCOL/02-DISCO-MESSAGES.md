@@ -142,7 +142,7 @@ Diagnostics may report aggregate outcomes, never private keys or sensitive paylo
 
 Use [the NAT lab](../TESTING/01-NAT-LAB.md) for repeatable conditions.
 The [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) supplies scenario definitions.
-Phase 2 requires direct paths for lab combinations except symmetric-to-symmetric, which uses relay.
+Phase 2 requires direct paths for lab combinations except symmetric with symmetric, port-restricted or CGNAT, which use relay (ADR-184).
 That exit criterion is required evidence, not a claim about every real-world network.
 
 ## Gap handoff

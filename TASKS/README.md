@@ -43,7 +43,7 @@ ADR-024 drops HA and PostgreSQL for 1.0 (P5-01 and P5-02). Network lock remains 
 |---|---|---|
 | P0 | Establish the repository and verification foundation | Recorded local `make` checks (ADR-025, ADR-063) and a passing raw UDP test between two namespaces behind different NAT types |
 | P1 | Establish core Linux WireGuard overlay | One NATed and one reachable Linux node exchange traffic; controller restart preserves established tunnels |
-| P2 | Establish traversal and relay connectivity | Every lab NAT combination connects; direct except symmetric-to-symmetric relay; roaming meets an approved labelled target |
+| P2 | Establish traversal and relay connectivity | Every lab NAT combination connects; direct except symmetric with symmetric, port-restricted or CGNAT, which use relay (ADR-184); roaming meets an approved labelled target |
 | P3 | Enforce identity and policy | All applicable authentication, authorization, ACL and enrollment AB cases pass |
 | P4 | Deliver management and platform coverage | Console/API parity and Windows/macOS cross-platform E2E evidence |
 | P5 | Prove release readiness | All acceptance criteria pass and no critical/high security finding remains open |

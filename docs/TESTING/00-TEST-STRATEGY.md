@@ -42,7 +42,7 @@ database atomicity. Use the real boundary for those claims.
 |---|---|---|
 | P0 | Recorded local build and protobuf/lab evidence; CI is not used (ADR-025) | No product abuse case claimed complete by scaffolding |
 | P1 | Linux WireGuard exchange with one NATed and one reachable node; controller restart preserves established tunnels | AB-01..AB-05, AB-20, AB-21 |
-| P2 | All lab NAT combinations connect; specified direct combinations use direct, symmetric-to-symmetric uses relay; roaming measured | AB-06..AB-10 |
+| P2 | All lab NAT combinations connect; specified direct combinations use direct, symmetric with symmetric, port-restricted or CGNAT use relay (ADR-184); roaming measured | AB-06..AB-10 |
 | P3 | Identity, authorization, policy and enrollment cases have passing automated tests | AB-11..AB-15, AB-17, AB-25; rerun AB-01 for approval flows |
 | P4 | API/console parity; Windows/macOS cross-platform E2E; approved routing only | AB-16, AB-18, AB-19; platform regressions for AB-20 |
 | P5 | Acceptance criteria met, external review, fuzzing, measured targets, restore/release evidence; no critical/high findings open | AB-22..AB-24 |

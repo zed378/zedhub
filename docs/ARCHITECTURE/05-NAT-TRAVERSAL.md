@@ -113,7 +113,7 @@ Relay token admission and forwarding limits are specified in the [relay architec
 
 The [NAT lab](../TESTING/01-NAT-LAB.md) specifies Linux namespaces and nftables profiles for full-cone, restricted-cone, port-restricted, symmetric NAT, and CGNAT.
 P0 proves the lab with raw UDP; P1 proves direct WireGuard when one side is reachable.
-P2 exit target: peers connect across every lab NAT combination, with direct paths except symmetric-to-symmetric, which uses relay.
+P2 exit target: peers connect across every lab NAT combination, with direct paths except symmetric with symmetric, port-restricted or CGNAT, which use the relay (ADR-184).
 That direct-connectivity statement is an acceptance target, not an observed property of all real NAT devices.
 Roaming recovery time is a target to be defined through Q-02 and the [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 

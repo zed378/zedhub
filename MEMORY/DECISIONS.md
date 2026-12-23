@@ -3342,3 +3342,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Waiting for the 75 s limit (a long one-way outage). Moving to the relay at once without a check (a dishonest relay could move traffic to itself). A check on every relayed packet (no limit on probes).
 
 **Consequences**: The second agent leaves a dead path about 2 s after the first. A dishonest relay can cause one probe per 5 s and peer, and nothing else. In the lab, traffic returned to the relay after 9.2 to 10.6 s; P2-11 measures this against the 10 s of ADR-127.
+
+## ADR-187 — Router port mappings with PCP, NAT-PMP and UPnP-IGD
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (all values are `initial value`) |
+| Task | P2-08 (PG-10, PG-13; OD-P208-1 to OD-P208-4) |
+| Decision maker | Product owner |
+
+**Context**: FR-18 asks the agent to use router port mappings when the router offers them. PG-10 left open the consent, the order of the protocols, the lease and the cleanup. A mapping makes the WireGuard port reachable from the internet, and the answers of a router are not authenticated.
+
+**Decision**: Mapping is on by default; `"portMapping": false` in the agent configuration turns it off. An agent maps only its own WireGuard UDP port. It tries PCP, then NAT-PMP, then UPnP-IGD, one at a time, and stops at the first success. UPnP is tried only when the other two do not answer. Answers count only when they come from the default gateway. A lease is 1 hour, is renewed at half its time, and is deleted when the agent stops or the network changes. A router that offers only permanent mappings is not used. The mapped address is published as a reflexive candidate, so the control protocol does not change. Private and CGNAT external addresses are not published, and peers still confirm the address with an authenticated probe before use.
+
+**Alternatives considered**: Off by default (fewer direct paths, most users would never turn it on). All protocols at once (several mappings in one router). Permanent mappings (they stay after the agent is gone). A new candidate class (a protocol change without a benefit for peers).
+
+**Consequences**: The WireGuard port of a node behind such a router receives packets from the internet; WireGuard and disco authentication protect it, as on a host with a public address. After a crash a mapping stays for at most 1 hour. When a router loses its mappings, the agent notices at the next renewal and uses its other paths until then.

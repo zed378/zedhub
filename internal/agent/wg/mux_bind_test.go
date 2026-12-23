@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/stun"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -54,6 +56,7 @@ type fakeBind struct {
 	closeErr    error
 	openCount   int
 	closeCount  int
+	parseCount  atomic.Int64
 	sent        [][]byte
 	sentEps     []conn.Endpoint
 	batches     chan fakeBatch
@@ -149,6 +152,7 @@ func (f *fakeBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 }
 
 func (f *fakeBind) ParseEndpoint(s string) (conn.Endpoint, error) {
+	f.parseCount.Add(1)
 	if _, err := netip.ParseAddrPort(s); err != nil {
 		return nil, err
 	}
@@ -814,5 +818,793 @@ func TestMuxBindNilInner(t *testing.T) {
 	req, _ := mustSTUNRequest(t, false)
 	if err := mux.SendSTUN(netip.MustParseAddrPort("192.0.2.1:3478"), req); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("SendSTUN(nil): %v", err)
+	}
+}
+
+func makeSyntheticPeerKey(n byte) [KeySize]byte {
+	var k [KeySize]byte
+	k[0] = n
+	k[KeySize-1] = 0x5a
+	return k
+}
+
+func makeSyntheticRelayID(n byte) [RelayIDSize]byte {
+	var id [RelayIDSize]byte
+	id[0] = n
+	id[RelayIDSize-1] = 0xa5
+	return id
+}
+
+func TestMuxBindPeerPathRegistryLimitsAndLifetime(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	if _, _, err := mux.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+
+	// Zero peer key is refused.
+	if _, err := mux.RegisterPeerPath([KeySize]byte{}); !errors.Is(err, ErrInvalidPathChoice) {
+		t.Fatalf("zero peer key err = %v, want ErrInvalidPathChoice", err)
+	}
+
+	seen := make(map[netip.AddrPort]bool, controlproto.MaxPeersPerView)
+	var firstPeer [KeySize]byte
+	var firstAddr netip.AddrPort
+	prefix := netip.MustParsePrefix("100::/64")
+
+	for i := range controlproto.MaxPeersPerView {
+		pk := makeSyntheticPeerKey(byte(i + 1))
+		ap, err := mux.RegisterPeerPath(pk)
+		if err != nil {
+			t.Fatalf("RegisterPeerPath(%d): %v", i+1, err)
+		}
+		if !prefix.Contains(ap.Addr()) || ap.Port() != 1 || ap.Addr().Zone() != "" {
+			t.Fatalf("slot %d gave invalid synthetic addr %v", i+1, ap)
+		}
+		if seen[ap] {
+			t.Fatalf("duplicate synthetic addr %v at slot %d", ap, i+1)
+		}
+		seen[ap] = true
+		if i == 0 {
+			firstPeer = pk
+			firstAddr = ap
+		}
+	}
+
+	// Idempotent re-registration returns the same address without changing choice.
+	relayID := makeSyntheticRelayID(1)
+	if err := mux.SetPeerPath(firstPeer, PathChoice{Kind: PathRelay, RelayID: relayID}); err != nil {
+		t.Fatalf("SetPeerPath(firstPeer): %v", err)
+	}
+	again, err := mux.RegisterPeerPath(firstPeer)
+	if err != nil || again != firstAddr {
+		t.Fatalf("idempotent RegisterPeerPath = (%v, %v), want (%v, nil)", again, err, firstAddr)
+	}
+	ch, ok := mux.PeerPath(firstPeer)
+	if !ok || ch.Kind != PathRelay || ch.RelayID != relayID {
+		t.Fatalf("idempotent RegisterPeerPath altered choice: (%+v, %v)", ch, ok)
+	}
+
+	// 50th active peer is refused.
+	extraPeer := makeSyntheticPeerKey(byte(controlproto.MaxPeersPerView + 1))
+	if _, err := mux.RegisterPeerPath(extraPeer); !errors.Is(err, ErrTooManyPeerPaths) {
+		t.Fatalf("50th peer err = %v, want ErrTooManyPeerPaths", err)
+	}
+
+	// Unregistering while open frees active count but MUST NOT reuse the slot address.
+	mux.UnregisterPeerPath(firstPeer)
+	mux.UnregisterPeerPath(firstPeer) // idempotent
+	if _, ok := mux.PeerPath(firstPeer); ok {
+		t.Fatal("unregistered peer still present in PeerPath")
+	}
+	newAddr, err := mux.RegisterPeerPath(extraPeer)
+	if err != nil {
+		t.Fatalf("RegisterPeerPath(extraPeer) after unregister: %v", err)
+	}
+	if newAddr == firstAddr || seen[newAddr] {
+		t.Fatalf("slot reused while open: got %v, previously used %v", newAddr, firstAddr)
+	}
+
+	// Stale address of unregistered peer must never resolve.
+	if _, err := mux.ParseEndpoint(firstAddr.String()); !errors.Is(err, ErrUnknownPeerPath) {
+		t.Fatalf("stale ParseEndpoint(%v) = %v, want ErrUnknownPeerPath", firstAddr, err)
+	}
+
+	// Registry survives Close and Open.
+	if err := mux.SetPeerPath(extraPeer, PathChoice{Kind: PathDirect, Direct: netip.MustParseAddrPort("198.51.100.10:51820")}); err != nil {
+		t.Fatalf("SetPeerPath(extraPeer): %v", err)
+	}
+	if err := mux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mux.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	gotChoice, ok := mux.PeerPath(extraPeer)
+	if !ok || gotChoice.Kind != PathDirect || gotChoice.Direct != netip.MustParseAddrPort("198.51.100.10:51820") {
+		t.Fatalf("PeerPath did not survive Close/Open: (%+v, %v)", gotChoice, ok)
+	}
+	ep, err := mux.ParseEndpoint(newAddr.String())
+	if err != nil {
+		t.Fatalf("ParseEndpoint after reopen: %v", err)
+	}
+	if _, ok := ep.(*PathEndpoint); !ok {
+		t.Fatalf("ParseEndpoint after reopen returned %T, want *PathEndpoint", ep)
+	}
+}
+
+func TestMuxBindParseEndpointRejectsSyntheticAndBypasses(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	if _, _, err := mux.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+
+	peer := makeSyntheticPeerKey(7)
+	ap, err := mux.RegisterPeerPath(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	beforeParse := inner.parseCount.Load()
+	ep, err := mux.ParseEndpoint(ap.String())
+	if err != nil {
+		t.Fatalf("registered ParseEndpoint(%v): %v", ap, err)
+	}
+	if _, ok := ep.(*PathEndpoint); !ok {
+		t.Fatalf("ParseEndpoint returned %T, want *PathEndpoint", ep)
+	}
+	if inner.parseCount.Load() != beforeParse {
+		t.Fatal("registered synthetic address reached inner.ParseEndpoint")
+	}
+
+	// All unregistered addresses or altered zone/form/port forms inside 100::/64
+	// must fail and never reach the inner bind (SC-P205-08).
+	blocked := []string{
+		"[100::99]:1",
+		"[100::1]:2",
+		"[100::1]:0",
+		"[100::1]:51820",
+		"[100::1%eth0]:1",
+		"[100::1%25eth0]:1",
+		"[100::ffff:192.0.2.1]:1",
+		"[0100:0000:0000:0000:0000:0000:0000:0099]:1",
+		"[0100::0001]:2",
+		"[100::]:1",
+		"100::1",
+	}
+	for _, s := range blocked {
+		got, err := mux.ParseEndpoint(s)
+		if got != nil || !errors.Is(err, ErrUnknownPeerPath) {
+			t.Errorf("ParseEndpoint(%q) = (%v, %v), want (nil, ErrUnknownPeerPath)", s, got, err)
+		}
+	}
+	if inner.parseCount.Load() != beforeParse {
+		t.Fatalf("blocked synthetic addresses reached inner.ParseEndpoint (%d calls)", inner.parseCount.Load()-beforeParse)
+	}
+
+	// Non-synthetic addresses still pass straight through to inner.ParseEndpoint.
+	normal, err := mux.ParseEndpoint("192.0.2.5:51820")
+	if err != nil {
+		t.Fatalf("normal ParseEndpoint: %v", err)
+	}
+	if _, ok := normal.(*PathEndpoint); ok {
+		t.Fatal("normal UDP address returned *PathEndpoint")
+	}
+	if inner.parseCount.Load() != beforeParse+1 {
+		t.Fatalf("normal ParseEndpoint did not delegate to inner bind")
+	}
+}
+
+func TestMuxBindSendPathChoiceCachingAndNoFallback(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	if _, _, err := mux.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+
+	peer := makeSyntheticPeerKey(11)
+	relayID := makeSyntheticRelayID(22)
+	ap, err := mux.RegisterPeerPath(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, err := mux.ParseEndpoint(ap.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default PathNone fails closed with fixed sentinel error.
+	pkt := makeWGTestPacket(4, 64)
+	if err := mux.Send([][]byte{pkt}, ep); !errors.Is(err, ErrNoPeerPath) {
+		t.Fatalf("PathNone Send err = %v, want ErrNoPeerPath", err)
+	}
+	if len(inner.sent) != 0 {
+		t.Fatal("PathNone fell back to inner.Send")
+	}
+
+	// Direct choice refuses 100::/64, zone, 4-in-6, unspecified, multicast, broadcast, port 0.
+	badChoices := map[string]PathChoice{
+		"synthetic":       {Kind: PathDirect, Direct: netip.MustParseAddrPort("[100::2]:1")},
+		"synthetic other": {Kind: PathDirect, Direct: netip.MustParseAddrPort("[100::99]:51820")},
+		"synthetic zone":  {Kind: PathDirect, Direct: netip.MustParseAddrPort("[100::1%eth0]:51820")},
+		"v4 mapped":       {Kind: PathDirect, Direct: netip.MustParseAddrPort("[::ffff:192.0.2.1]:51820")},
+		"zone":            {Kind: PathDirect, Direct: netip.MustParseAddrPort("[fe80::1%eth0]:51820")},
+		"port zero":       {Kind: PathDirect, Direct: netip.MustParseAddrPort("192.0.2.1:0")},
+		"unspecified":     {Kind: PathDirect, Direct: netip.MustParseAddrPort("0.0.0.0:51820")},
+		"multicast":       {Kind: PathDirect, Direct: netip.MustParseAddrPort("224.0.0.1:51820")},
+		"broadcast":       {Kind: PathDirect, Direct: netip.MustParseAddrPort("255.255.255.255:51820")},
+		"relay zero id":   {Kind: PathRelay},
+		"relay + direct":  {Kind: PathRelay, RelayID: relayID, Direct: netip.MustParseAddrPort("192.0.2.1:51820")},
+		"none + direct":   {Kind: PathNone, Direct: netip.MustParseAddrPort("192.0.2.1:51820")},
+		"none + relay":    {Kind: PathNone, RelayID: relayID},
+		"unknown kind":    {Kind: PathKind(99)},
+	}
+	for name, ch := range badChoices {
+		if err := mux.SetPeerPath(peer, ch); !errors.Is(err, ErrInvalidPathChoice) {
+			t.Errorf("SetPeerPath(%s) err = %v, want ErrInvalidPathChoice", name, err)
+		}
+	}
+
+	// Valid direct choice parses inner endpoint ONCE per choice, not per packet.
+	directAddr := netip.MustParseAddrPort("198.51.100.42:51820")
+	beforeParse := inner.parseCount.Load()
+	if err := mux.SetPeerPath(peer, PathChoice{Kind: PathDirect, Direct: directAddr}); err != nil {
+		t.Fatalf("SetPeerPath(direct): %v", err)
+	}
+	if got := inner.parseCount.Load() - beforeParse; got != 1 {
+		t.Fatalf("SetPeerPath(direct) called inner.ParseEndpoint %d times, want 1", got)
+	}
+	for range 10 {
+		if err := mux.Send([][]byte{pkt}, ep); err != nil {
+			t.Fatalf("direct Send: %v", err)
+		}
+	}
+	if got := inner.parseCount.Load() - beforeParse; got != 1 {
+		t.Fatalf("Send re-parsed direct endpoint: total parse calls = %d, want 1", got)
+	}
+	if len(inner.sent) != 10 {
+		t.Fatalf("inner.sent len = %d, want 10", len(inner.sent))
+	}
+
+	// Direct send error never falls back to relay sender.
+	var relayCalls atomic.Int64
+	mux.SetRelaySender(func([RelayIDSize]byte, [KeySize]byte, []byte) error {
+		relayCalls.Add(1)
+		return nil
+	})
+	wantErr := errors.New("direct send failed")
+	inner.sendErr = wantErr
+	if err := mux.Send([][]byte{pkt}, ep); !errors.Is(err, wantErr) {
+		t.Fatalf("direct error = %v, want %v", err, wantErr)
+	}
+	if relayCalls.Load() != 0 {
+		t.Fatal("direct send failure fell back to RelaySender")
+	}
+	inner.sendErr = nil
+
+	// Switch to relay with NO sender -> ErrNoRelaySender, never falls back to inner.
+	mux.SetRelaySender(nil)
+	if err := mux.SetPeerPath(peer, PathChoice{Kind: PathRelay, RelayID: relayID}); err != nil {
+		t.Fatalf("SetPeerPath(relay): %v", err)
+	}
+	innerBefore := len(inner.sent)
+	if err := mux.Send([][]byte{pkt}, ep); !errors.Is(err, ErrNoRelaySender) {
+		t.Fatalf("relay Send without sender = %v, want ErrNoRelaySender", err)
+	}
+	if len(inner.sent) != innerBefore {
+		t.Fatal("relay send without sender fell back to inner.Send")
+	}
+
+	// Relay sender called once per buffer; relay error never falls back to inner.
+	var gotBufs [][]byte
+	mux.SetRelaySender(func(rid [RelayIDSize]byte, pk [KeySize]byte, p []byte) error {
+		if rid != relayID || pk != peer {
+			t.Errorf("RelaySender got (%x, %x), want (%x, %x)", rid, pk, relayID, peer)
+		}
+		gotBufs = append(gotBufs, bytes.Clone(p))
+		return nil
+	})
+	pkt2 := makeWGTestPacket(4, 96)
+	if err := mux.Send([][]byte{pkt, pkt2}, ep); err != nil {
+		t.Fatalf("relay Send batch: %v", err)
+	}
+	if len(gotBufs) != 2 || !bytes.Equal(gotBufs[0], pkt) || !bytes.Equal(gotBufs[1], pkt2) {
+		t.Fatalf("RelaySender received unexpected buffers: %d", len(gotBufs))
+	}
+	if len(inner.sent) != innerBefore {
+		t.Fatal("relay send leaked to inner.Send")
+	}
+
+	relayErr := errors.New("relay queue full")
+	attempts := 0
+	mux.SetRelaySender(func([RelayIDSize]byte, [KeySize]byte, []byte) error {
+		attempts++
+		if attempts == 1 {
+			return relayErr
+		}
+		return nil
+	})
+	if err := mux.Send([][]byte{pkt, pkt2}, ep); !errors.Is(err, relayErr) {
+		t.Fatalf("relay error = %v, want %v", err, relayErr)
+	}
+	if attempts != 2 {
+		t.Fatalf("one refused buffer stopped the batch after %d attempts, want 2", attempts)
+	}
+	if len(inner.sent) != innerBefore {
+		t.Fatal("relay error fell back to inner.Send")
+	}
+
+	// Direct *RelayEndpoint send (e.g. cookie reply) uses RelaySender and never falls back.
+	rep, err := NewRelayEndpoint(relayID, peer, ap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.SetRelaySender(nil)
+	if err := mux.Send([][]byte{pkt}, rep); !errors.Is(err, ErrNoRelaySender) {
+		t.Fatalf("RelayEndpoint Send without sender = %v, want ErrNoRelaySender", err)
+	}
+	if len(inner.sent) != innerBefore {
+		t.Fatal("RelayEndpoint send fell back to inner.Send")
+	}
+
+	// Unregistering a peer causes any stale *PathEndpoint pointer to fail closed.
+	mux.UnregisterPeerPath(peer)
+	if err := mux.Send([][]byte{pkt}, ep); !errors.Is(err, ErrNoPeerPath) {
+		t.Fatalf("stale PathEndpoint Send = %v, want ErrNoPeerPath", err)
+	}
+}
+
+func TestMuxBindRelayQueueBoundsDropNewestAndReopen(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	relayID := makeSyntheticRelayID(5)
+	peer := makeSyntheticPeerKey(6)
+	unregistered := makeSyntheticPeerKey(99)
+
+	if _, err := mux.RegisterPeerPath(peer); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enqueue while closed is dropped and counted.
+	mux.EnqueueRelayPacket(relayID, peer, makeWGTestPacket(4, 64))
+	if mux.DroppedRelayIn() != 1 {
+		t.Fatalf("closed EnqueueRelayPacket dropped = %d, want 1", mux.DroppedRelayIn())
+	}
+
+	fns1, _, err := mux.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fns1) != 2 {
+		t.Fatalf("Open returned %d ReceiveFuncs, want 2 (inner + relay)", len(fns1))
+	}
+	relayFn1 := fns1[1]
+
+	// Invalid sizes and unregistered peers are dropped and counted.
+	mux.EnqueueRelayPacket(relayID, peer, makeWGTestPacket(4, 31))
+	mux.EnqueueRelayPacket(relayID, peer, makeWGTestPacket(4, 1501))
+	mux.EnqueueRelayPacket([RelayIDSize]byte{}, peer, makeWGTestPacket(4, 64))
+	mux.EnqueueRelayPacket(relayID, unregistered, makeWGTestPacket(4, 64))
+	if mux.DroppedRelayIn() != 5 {
+		t.Fatalf("invalid/unregistered dropped = %d, want 5", mux.DroppedRelayIn())
+	}
+
+	// Fill all 256 slots; mutate caller buffer to prove copy semantics.
+	caller := makeWGTestPacket(4, 64)
+	for i := range 256 {
+		caller[63] = byte(i)
+		mux.EnqueueRelayPacket(relayID, peer, caller)
+	}
+	if mux.DroppedRelayIn() != 5 {
+		t.Fatalf("unexpected drop while filling 256 slots: %d", mux.DroppedRelayIn())
+	}
+	// 257th packet must drop newest without blocking.
+	caller[63] = 0xee
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mux.EnqueueRelayPacket(relayID, peer, caller)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("EnqueueRelayPacket blocked on full queue")
+	}
+	if mux.DroppedRelayIn() != 6 {
+		t.Fatalf("overflow drop count = %d, want 6", mux.DroppedRelayIn())
+	}
+
+	// Batch read drains all 256 in order with *RelayEndpoint and no mutation aliasing.
+	clear(caller)
+	bufs := make([][]byte, 16)
+	sizes := make([]int, 16)
+	eps := make([]conn.Endpoint, 16)
+	for i := range bufs {
+		bufs[i] = make([]byte, 2048)
+	}
+	seen := 0
+	for seen < 256 {
+		n, err := relayFn1(bufs, sizes, eps)
+		if err != nil {
+			t.Fatalf("relayFn1: %v", err)
+		}
+		if n == 0 {
+			t.Fatal("relayFn1 returned 0 without error")
+		}
+		for i := range n {
+			if sizes[i] != 64 {
+				t.Fatalf("sizes[%d] = %d, want 64", i, sizes[i])
+			}
+			if bufs[i][63] != byte(seen) {
+				t.Fatalf("packet %d marker = %d, want %d (drop-newest violated)", seen, bufs[i][63], seen)
+			}
+			rep, ok := eps[i].(*RelayEndpoint)
+			if !ok || rep.RelayID() != relayID || rep.PeerPubKey() != peer {
+				t.Fatalf("unexpected endpoint %T %v", eps[i], eps[i])
+			}
+			seen++
+		}
+	}
+
+	// Close during a blocked relay receive returns net.ErrClosed.
+	recvErr := make(chan error, 1)
+	go func() {
+		_, err := relayFn1(bufs, sizes, eps)
+		recvErr <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if err := mux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-recvErr:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("blocked relayFn1 returned %v, want net.ErrClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not unblock relayFn1")
+	}
+
+	// Packets queued before Close must NOT be delivered after the next Open.
+	fns2, _, err := mux.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := makeWGTestPacket(4, 64)
+	stale[63] = 0xaa
+	mux.EnqueueRelayPacket(relayID, peer, stale)
+	if err := mux.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fns3, _, err := mux.Open(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mux.Close() })
+	relayFn3 := fns3[1]
+
+	// Old ReceiveFunc stays closed after reopen.
+	if _, err := fns2[1](bufs, sizes, eps); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("old relayFn2 after reopen = %v, want net.ErrClosed", err)
+	}
+
+	// Fresh packet arrives; stale packet does not.
+	fresh := makeWGTestPacket(4, 64)
+	fresh[63] = 0xbb
+	mux.EnqueueRelayPacket(relayID, peer, fresh)
+	n, err := relayFn3(bufs, sizes, eps)
+	if err != nil || n != 1 || sizes[0] != 64 || bufs[0][63] != 0xbb {
+		t.Fatalf("after reopen got n=%d size=%d marker=%#x err=%v, want 1/64/0xbb/nil", n, sizes[0], bufs[0][63], err)
+	}
+}
+
+func TestMuxBindConcurrentSendSetPeerPathAndClose(t *testing.T) {
+	inner := newFakeBind(51820, 8)
+	mux := NewMuxBind(inner)
+	peer := makeSyntheticPeerKey(33)
+	relayID := makeSyntheticRelayID(44)
+	ap, err := mux.RegisterPeerPath(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep, err := mux.ParseEndpoint(ap.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	directAddr := netip.MustParseAddrPort("198.51.100.7:51820")
+	pkt := makeWGTestPacket(4, 48)
+
+	// Verify Send does not hold a lock while RelaySender blocks.
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	mux.SetRelaySender(func([RelayIDSize]byte, [KeySize]byte, []byte) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return nil
+	})
+	if _, _, err := mux.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := mux.SetPeerPath(peer, PathChoice{Kind: PathRelay, RelayID: relayID}); err != nil {
+		t.Fatal(err)
+	}
+	sendDone := make(chan error, 1)
+	go func() { sendDone <- mux.Send([][]byte{pkt}, ep) }()
+	<-entered
+	switchDone := make(chan error, 1)
+	go func() {
+		switchDone <- mux.SetPeerPath(peer, PathChoice{Kind: PathDirect, Direct: directAddr})
+	}()
+	select {
+	case err := <-switchDone:
+		if err != nil {
+			t.Fatalf("SetPeerPath during blocked relay Send: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("SetPeerPath blocked behind RelaySender")
+	}
+	if err := mux.Close(); err != nil {
+		close(release)
+		t.Fatalf("Close during blocked relay Send: %v", err)
+	}
+	close(release)
+	if err := <-sendDone; err != nil {
+		t.Fatalf("blocked relay Send returned %v", err)
+	}
+
+	// Stress concurrent Send, SetPeerPath, EnqueueRelayPacket, Open, and Close.
+	mux.SetRelaySender(func([RelayIDSize]byte, [KeySize]byte, []byte) error { return nil })
+	var stop atomic.Bool
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !stop.Load() {
+				_ = mux.Send([][]byte{pkt}, ep)
+				mux.EnqueueRelayPacket(relayID, peer, pkt)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		choices := []PathChoice{
+			{Kind: PathNone},
+			{Kind: PathDirect, Direct: directAddr},
+			{Kind: PathRelay, RelayID: relayID},
+		}
+		for i := 0; !stop.Load(); i++ {
+			_ = mux.SetPeerPath(peer, choices[i%len(choices)])
+			_, _ = mux.PeerPath(peer)
+		}
+	}()
+	for range 100 {
+		_, _, _ = mux.Open(0)
+		_ = mux.Close()
+	}
+	stop.Store(true)
+	wg.Wait()
+}
+
+func newTestWGDeviceWithSyntheticEndpoint(t *testing.T, bind conn.Bind, priv, peerPub wgtypes.Key, peerIP string, synEp netip.AddrPort) (*device.Device, *tuntest.ChannelTUN) {
+	t.Helper()
+	ch := tuntest.NewChannelTUN()
+	dev := device.NewDevice(ch.TUN(), bind, device.NewLogger(device.LogLevelSilent, ""))
+	dev.DisableSomeRoamingForBrokenMobileSemantics()
+	t.Cleanup(dev.Close)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "private_key=%s\n", hex.EncodeToString(priv[:]))
+	fmt.Fprintf(&b, "listen_port=0\n")
+	fmt.Fprintf(&b, "replace_peers=true\n")
+	fmt.Fprintf(&b, "public_key=%s\n", hex.EncodeToString(peerPub[:]))
+	fmt.Fprintf(&b, "allowed_ip=%s/32\n", peerIP)
+	fmt.Fprintf(&b, "endpoint=%s\n", synEp.String())
+	if err := dev.IpcSet(b.String()); err != nil {
+		t.Fatalf("IpcSet: %v", err)
+	}
+	if err := dev.Up(); err != nil {
+		t.Fatalf("dev.Up: %v", err)
+	}
+	return dev, ch
+}
+
+func readIpcPeerEndpoint(t *testing.T, dev *device.Device, peerPub wgtypes.Key) string {
+	t.Helper()
+	wantKey := hex.EncodeToString(peerPub[:])
+	got, err := dev.IpcGet()
+	if err != nil {
+		t.Fatalf("IpcGet: %v", err)
+	}
+	inPeer := false
+	for _, line := range strings.Split(got, "\n") {
+		if k, ok := strings.CutPrefix(line, "public_key="); ok {
+			inPeer = (k == wantKey)
+			continue
+		}
+		if inPeer {
+			if ep, ok := strings.CutPrefix(line, "endpoint="); ok {
+				return ep
+			}
+		}
+	}
+	t.Fatalf("endpoint not found in IpcGet for peer %s", wantKey)
+	return ""
+}
+
+func waitForPing(t *testing.T, ch *tuntest.ChannelTUN, want []byte, timeout time.Duration, label string) {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case got := <-ch.Inbound:
+			if bytes.Equal(got, want) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s", label)
+		}
+	}
+}
+
+// TestMuxBindRealDevicePairRelayDirectAndNoRoaming exercises P2-05 section 10.1
+// item 6 with two real wireguard-go devices over tuntest.ChannelTUN.
+func TestMuxBindRealDevicePairRelayDirectAndNoRoaming(t *testing.T) {
+	privA, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	privB, err := wgtypes.GeneratePrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubA := privA.PublicKey()
+	pubB := privB.PublicKey()
+	relayID := makeSyntheticRelayID(77)
+
+	muxA := NewMuxBind(conn.NewDefaultBind())
+	muxB := NewMuxBind(conn.NewDefaultBind())
+
+	synB, err := muxA.RegisterPeerPath([KeySize]byte(pubB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	synA, err := muxB.RegisterPeerPath([KeySize]byte(pubA))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wire fake relay senders that copy packets immediately without retaining buffers.
+	var relayAtoB, relayBtoA atomic.Int64
+	muxA.SetRelaySender(func(rid [RelayIDSize]byte, pk [KeySize]byte, pkt []byte) error {
+		relayAtoB.Add(1)
+		muxB.EnqueueRelayPacket(rid, [KeySize]byte(pubA), pkt)
+		return nil
+	})
+	muxB.SetRelaySender(func(rid [RelayIDSize]byte, pk [KeySize]byte, pkt []byte) error {
+		relayBtoA.Add(1)
+		muxA.EnqueueRelayPacket(rid, [KeySize]byte(pubB), pkt)
+		return nil
+	})
+
+	if err := muxA.SetPeerPath([KeySize]byte(pubB), PathChoice{Kind: PathRelay, RelayID: relayID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := muxB.SetPeerPath([KeySize]byte(pubA), PathChoice{Kind: PathRelay, RelayID: relayID}); err != nil {
+		t.Fatal(err)
+	}
+
+	devA, chA := newTestWGDeviceWithSyntheticEndpoint(t, muxA, privA, pubB, "100.64.0.2", synB)
+	devB, chB := newTestWGDeviceWithSyntheticEndpoint(t, muxB, privB, pubA, "100.64.0.1", synA)
+
+	portA := muxA.Port()
+	portB := muxB.Port()
+	if portA == 0 || portB == 0 {
+		t.Fatalf("unexpected zero port: A=%d B=%d", portA, portB)
+	}
+
+	// UAPI get returns the synthetic endpoint in wgctrl's parser format.
+	uapiEp := readIpcPeerEndpoint(t, devA, pubB)
+	if uapiEp != synB.String() {
+		t.Fatalf("IpcGet endpoint = %q, want %q", uapiEp, synB.String())
+	}
+	host, portStr, err := net.SplitHostPort(uapiEp)
+	if err != nil {
+		t.Fatalf("wgctrl SplitHostPort(%q): %v", uapiEp, err)
+	}
+	ip := net.ParseIP(host)
+	pNum, err := strconv.Atoi(portStr)
+	if ip == nil || err != nil || pNum != 1 {
+		t.Fatalf("wgctrl parse failed for %q: ip=%v port=%q err=%v", uapiEp, ip, portStr, err)
+	}
+	if _, err := net.ResolveUDPAddr("udp", uapiEp); err != nil {
+		t.Fatalf("ResolveUDPAddr(%q): %v", uapiEp, err)
+	}
+
+	// Phase 1: exchange encrypted packets over the fake relay only.
+	pingAB := tuntest.Ping(netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("100.64.0.1"))
+	pingBA := tuntest.Ping(netip.MustParseAddr("100.64.0.1"), netip.MustParseAddr("100.64.0.2"))
+	chA.Outbound <- pingAB
+	waitForPing(t, chB, pingAB, 5*time.Second, "ping A->B over relay")
+	chB.Outbound <- pingBA
+	waitForPing(t, chA, pingBA, 5*time.Second, "ping B->A over relay")
+	if relayAtoB.Load() == 0 || relayBtoA.Load() == 0 {
+		t.Fatalf("expected relay traffic in both directions: A->B=%d B->A=%d", relayAtoB.Load(), relayBtoA.Load())
+	}
+
+	// Phase 2: while A stays on relay, send packets arriving over direct UDP
+	// directly to A's UDP port (simulated via a temporarily direct B).
+	// A's chosen path and UAPI synthetic endpoint must NOT change!
+	directAddrA := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), portA)
+	directAddrB := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), portB)
+	if err := muxB.SetPeerPath([KeySize]byte(pubA), PathChoice{Kind: PathDirect, Direct: directAddrA}); err != nil {
+		t.Fatal(err)
+	}
+	// Send from B over direct UDP AND from A over relay at the same time.
+	relayABBefore := relayAtoB.Load()
+	chB.Outbound <- pingBA
+	waitForPing(t, chA, pingBA, 5*time.Second, "ping B->A over direct while A on relay")
+	chA.Outbound <- pingAB
+	waitForPing(t, chB, pingAB, 5*time.Second, "ping A->B staying on relay")
+	if relayAtoB.Load() <= relayABBefore {
+		t.Fatalf("A stopped using relay after receiving direct UDP packet")
+	}
+	if chAState, ok := muxA.PeerPath([KeySize]byte(pubB)); !ok || chAState.Kind != PathRelay {
+		t.Fatalf("muxA path choice changed on direct arrival: (%+v, %v)", chAState, ok)
+	}
+	if got := readIpcPeerEndpoint(t, devA, pubB); got != synB.String() {
+		t.Fatalf("devA UAPI endpoint roamed to %q, want %q", got, synB.String())
+	}
+
+	// Phase 3: switch A to direct while B sends back over relay.
+	// Traffic moves without removing/re-adding peers, and A stays on direct!
+	if err := muxA.SetPeerPath([KeySize]byte(pubB), PathChoice{Kind: PathDirect, Direct: directAddrB}); err != nil {
+		t.Fatal(err)
+	}
+	if err := muxB.SetPeerPath([KeySize]byte(pubA), PathChoice{Kind: PathRelay, RelayID: relayID}); err != nil {
+		t.Fatal(err)
+	}
+	relayABAfterSwitch := relayAtoB.Load()
+	relayBABefore := relayBtoA.Load()
+	chB.Outbound <- pingBA
+	waitForPing(t, chA, pingBA, 5*time.Second, "ping B->A over relay while A on direct")
+	chA.Outbound <- pingAB
+	waitForPing(t, chB, pingAB, 5*time.Second, "ping A->B over direct")
+	if relayAtoB.Load() != relayABAfterSwitch {
+		t.Fatalf("muxA used relay after switching to direct: before=%d after=%d", relayABAfterSwitch, relayAtoB.Load())
+	}
+	if relayBtoA.Load() <= relayBABefore {
+		t.Fatalf("muxB stopped using relay after receiving direct packet")
+	}
+	if got := readIpcPeerEndpoint(t, devA, pubB); got != synB.String() {
+		t.Fatalf("devA UAPI endpoint roamed after direct switch: %q", got)
+	}
+	if got := readIpcPeerEndpoint(t, devB, pubA); got != synA.String() {
+		t.Fatalf("devB UAPI endpoint roamed after relay arrival: %q", got)
+	}
+
+	// Phase 4: PathNone fails closed (no packets sent over either path).
+	if err := muxA.SetPeerPath([KeySize]byte(pubB), PathChoice{Kind: PathNone}); err != nil {
+		t.Fatal(err)
+	}
+	epB, err := muxA.ParseEndpoint(synB.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayBeforeNone := relayAtoB.Load()
+	if err := muxA.Send([][]byte{makeWGTestPacket(4, 64)}, epB); !errors.Is(err, ErrNoPeerPath) {
+		t.Fatalf("PathNone Send err = %v, want ErrNoPeerPath", err)
+	}
+	if relayAtoB.Load() != relayBeforeNone {
+		t.Fatal("PathNone leaked packet to relay")
 	}
 }

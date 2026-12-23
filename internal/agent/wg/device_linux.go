@@ -303,6 +303,12 @@ func (m *Manager) startUserspaceDeviceLocked() error {
 
 	muxBind := NewMuxBind(conn.NewDefaultBind())
 	wgDev := device.NewDevice(tunDev, muxBind, device.NewLogger(device.LogLevelSilent, ""))
+	// Disable endpoint roaming on peers created with a configured endpoint so
+	// inbound packets on either path cannot overwrite a pinned 1.0 endpoint
+	// (ADR-091) or a synthetic 100::/64 path endpoint, preventing packets from
+	// bypassing the path controller (ADR-170, P2-05 section 10.1 item 6).
+	// Peers without an endpoint keep learning it from authenticated packets.
+	wgDev.DisableSomeRoamingForBrokenMobileSemantics()
 	done := make(chan struct{})
 	m.tunDev = tunDev
 	m.wgDev = wgDev

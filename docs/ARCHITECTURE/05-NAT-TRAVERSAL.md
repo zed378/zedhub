@@ -58,7 +58,7 @@ No stage sends plaintext user packets to the controller or relay.
 ## Probing and path selection
 
 Agents probe candidate pairs concurrently using authenticated, encrypted disco ping/pong messages.
-The best working pair wins and may upgrade an active relayed flow to direct transport. ADR-170 and ADR-185 give the rules for the change to a direct path and back.
+The best working pair wins and may upgrade an active relayed flow to direct transport. ADR-170, ADR-185 and ADR-186 give the rules for the change to a direct path and back.
 Call-me-maybe style coordination belongs to the disco contract; it does not authorize accepting unauthenticated path changes.
 Disco uses Curve25519 key material distinct from the WireGuard node key (ADR-006).
 

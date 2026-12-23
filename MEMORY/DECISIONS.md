@@ -3325,3 +3325,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Closing idle relay pairs (slower fallback, more token requests). Using the unconfirmed administrator's endpoint while the relay is down (a stale address could be used). A probe every 5 s for every peer (constant extra traffic). Shorter waiting times (more risk of flapping).
 
 **Consequences**: Each relay holds a pair for every peer, also when unused. A peer whose path died while idle is noticed only when traffic starts, or by the 75 s limit. When the relay is down and no direct path is confirmed, the peer is not reachable. P2-11 measures the values.
+
+## ADR-186 — A relayed packet of a peer starts a check of its direct path
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-23 |
+| Status | Accepted (`initial value`); extends ADR-185 |
+| Task | P2-07, P2-11 (PG-13) |
+| Decision maker | Product owner |
+
+**Context**: ADR-185 checks an active direct path when an agent has sent for 5 s and received nothing. When the peer leaves a dead path first, it answers through the relay. This side then receives traffic, sees no stall, and could send into the dead path until the 75 s limit.
+
+**Decision**: While an agent uses a direct path to a peer, a packet of that peer that arrives through a relay also starts a check of the path, at most once per 5 s for each peer. A path without an answer in 2 s is left, as in ADR-185.
+
+**Alternatives considered**: Waiting for the 75 s limit (a long one-way outage). Moving to the relay at once without a check (a dishonest relay could move traffic to itself). A check on every relayed packet (no limit on probes).
+
+**Consequences**: The second agent leaves a dead path about 2 s after the first. A dishonest relay can cause one probe per 5 s and peer, and nothing else. In the lab, traffic returned to the relay after 9.2 to 10.6 s; P2-11 measures this against the 10 s of ADR-127.

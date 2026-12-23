@@ -202,6 +202,9 @@ message PeerView {
   NodeLifecycleState lifecycle_state = 5;
   int64 node_key_expires_unix_s = 6;
   bool may_initiate_echo = 7;
+  // Protocol 1.1 only. Empty when the peer has not registered a disco key;
+  // otherwise a 32-byte X25519 public key (ADR-172, ADR-174).
+  bytes disco_public_key = 8;
 }
 
 // InboundEchoGrant describes one explicit source grant for echo traffic.
@@ -235,6 +238,30 @@ message EnrollResponse {
   SelfNode self = 1;
 }
 
+// SetDiscoKeyRequest registers the disco key of a node that has none stored.
+// Protocol 1.1 only. A stored key is never overwritten (ADR-173).
+message SetDiscoKeyRequest {
+  bytes disco_public_key = 1;
+}
+
+// SetDiscoKeyResponse confirms that the key is stored.
+message SetDiscoKeyResponse {}
+
+// CallMeMaybeRequest asks the controller to wake one visible peer for probing.
+// Protocol 1.1 only. It carries no addresses (ADR-175).
+message CallMeMaybeRequest {
+  string target_node_id = 1;
+}
+
+// CallMeMaybeResponse is the same for a delivered and a dropped hint, so it
+// does not show whether the peer is online.
+message CallMeMaybeResponse {}
+
+// CallMeMaybeHint tells a node that a visible peer starts probing.
+message CallMeMaybeHint {
+  string source_node_id = 1;
+}
+
 // ADR-067: only hello, then challenge request, then proof or ENROLL may
 // precede authorization. Empty/unknown-only and out-of-order payloads close it.
 message AgentMessage {
@@ -245,6 +272,8 @@ message AgentMessage {
     EnrollRequest enroll = 4;
     SubscribeNetmapRequest netmap_request = 5;
     RelayTokenRequest relay_token_request = 6;
+    SetDiscoKeyRequest set_disco_key = 7;
+    CallMeMaybeRequest call_me_maybe_request = 8;
   }
 }
 
@@ -259,6 +288,9 @@ message ControllerMessage {
     NetmapEnvelope netmap = 5;
     Keepalive keepalive = 6;
     RelayTokenResponse relay_token_response = 7;
+    SetDiscoKeyResponse set_disco_key_response = 8;
+    CallMeMaybeResponse call_me_maybe_response = 9;
+    CallMeMaybeHint call_me_maybe_hint = 10;
   }
 }
 

@@ -78,6 +78,12 @@ func DefaultClients() []Client {
 	return []Client{NewPCP(0), NewNATPMP(0), NewUPnP(netip.AddrPort{})}
 }
 
+type currentMapping struct {
+	proto Protocol
+	ext   netip.AddrPort
+	until time.Time
+}
+
 // Service keeps at most one mapping for the WireGuard port. A failure only means
 // that there is no extra candidate (AB-10).
 type Service struct {
@@ -85,11 +91,24 @@ type Service struct {
 	running atomic.Bool
 	wake    chan struct{} // capacity 1
 	moved   atomic.Bool   // the host changed network since the last look
+	current atomic.Pointer[currentMapping]
 }
 
 // New constructs a Service without starting anything.
 func New(cfg Config) *Service {
 	return &Service{cfg: cfg, wake: make(chan struct{}, 1)}
+}
+
+// Current returns the active mapping of the router (ADR-187).
+func (s *Service) Current() (Protocol, netip.AddrPort, bool) {
+	if s == nil || !s.running.Load() {
+		return ProtocolNone, netip.AddrPort{}, false
+	}
+	cur := s.current.Load()
+	if cur == nil || !cur.ext.IsValid() || !time.Now().Before(cur.until) {
+		return ProtocolNone, netip.AddrPort{}, false
+	}
+	return cur.proto, cur.ext, true
 }
 
 // NotifyBindChanged asks for a check of the port and the gateway. It never blocks.
@@ -136,7 +155,10 @@ func (s *Service) Run(ctx context.Context) error {
 	defer s.running.Store(false)
 
 	st := &session{}
-	defer func() { s.remove(ctx, st) }()
+	defer func() {
+		s.remove(ctx, st)
+		s.current.Store(nil)
+	}()
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	var lastAttempt time.Time
@@ -157,6 +179,7 @@ func (s *Service) Run(ctx context.Context) error {
 		if st.client != nil && !now.Before(st.until) {
 			protocol := st.client.Protocol()
 			st.client, st.ext = nil, netip.AddrPort{}
+			s.current.Store(nil)
 			s.cfg.OnMapped(netip.AddrPort{}, time.Time{})
 			s.fail(st, protocol, ReasonLost)
 		}
@@ -244,6 +267,7 @@ func (s *Service) accept(ctx context.Context, st *session, c Client, m Mapping) 
 		s.unmap(ctx, c, r)
 		if st.client != nil {
 			st.client, st.ext = nil, netip.AddrPort{}
+			s.current.Store(nil)
 			s.cfg.OnMapped(netip.AddrPort{}, time.Time{})
 		}
 		s.fail(st, c.Protocol(), ReasonUnusable)
@@ -254,6 +278,7 @@ func (s *Service) accept(ctx context.Context, st *session, c Client, m Mapping) 
 	st.client, st.ext, st.until = c, m.External, now.Add(m.Lease)
 	st.next = now.Add(max(m.Lease/2, minRenewal))
 	st.backoff, st.failure = 0, ""
+	s.current.Store(&currentMapping{proto: c.Protocol(), ext: st.ext, until: st.until})
 	s.cfg.OnMapped(st.ext, st.until)
 	if isNew {
 		s.cfg.OnEvent(c.Protocol(), ReasonActive)
@@ -281,6 +306,7 @@ func (s *Service) remove(ctx context.Context, st *session) {
 		return
 	}
 	// Peers must stop learning the address before the router stops forwarding.
+	s.current.Store(nil)
 	s.cfg.OnMapped(netip.AddrPort{}, time.Time{})
 	s.unmap(ctx, st.client, st.request())
 	s.cfg.OnEvent(st.client.Protocol(), ReasonRemoved)

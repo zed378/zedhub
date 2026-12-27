@@ -129,6 +129,9 @@ type Snapshot struct {
 	// initial send, or required retransmission (Karn's rule, P2-06 U2).
 	// Derived from the monotonic clock readings returned by Clock.Now.
 	LastRTTs map[netip.AddrPort]time.Duration
+	// LastAnswers holds the mapped address observed by each server that answered
+	// in the last completed cycle, including answers to retransmissions.
+	LastAnswers map[netip.AddrPort]netip.AddrPort
 }
 
 // Option configures a Client.
@@ -267,6 +270,7 @@ func (c *Client) Snapshot() Snapshot {
 	defer c.mu.RUnlock()
 	snap := c.snapshot
 	snap.LastRTTs = maps.Clone(c.snapshot.LastRTTs)
+	snap.LastAnswers = maps.Clone(c.snapshot.LastAnswers)
 	return snap
 }
 
@@ -393,7 +397,7 @@ func (c *Client) startCycle(now time.Time) {
 		c.cycle = nil
 		c.failStreak = 0
 		c.nextCycleAt = now.Add(RefreshInterval)
-		c.storeSnapshot(MappingIndeterminate, MappingIndeterminate, CycleCounts{}, nil)
+		c.storeSnapshot(MappingIndeterminate, MappingIndeterminate, CycleCounts{}, nil, nil)
 		return
 	}
 
@@ -568,7 +572,11 @@ func (c *Client) finishCycle(now time.Time) {
 	if len(cs.rtts) > 0 {
 		rtts = cs.rtts
 	}
-	c.storeSnapshot(v4, v6, cs.counts, rtts)
+	var answers map[netip.AddrPort]netip.AddrPort
+	if len(cs.answers) > 0 {
+		answers = cs.answers
+	}
+	c.storeSnapshot(v4, v6, cs.counts, rtts, answers)
 	if c.onRound != nil {
 		// Pass a fresh non-nil copy outside c.mu so callers may read Snapshot
 		// or mutate the map without deadlocking or corrupting client state.
@@ -578,12 +586,18 @@ func (c *Client) finishCycle(now time.Time) {
 	}
 }
 
-func (c *Client) storeSnapshot(v4, v6 Mapping, counts CycleCounts, rtts map[netip.AddrPort]time.Duration) {
+func (c *Client) storeSnapshot(
+	v4, v6 Mapping,
+	counts CycleCounts,
+	rtts map[netip.AddrPort]time.Duration,
+	answers map[netip.AddrPort]netip.AddrPort,
+) {
 	c.mu.Lock()
 	c.snapshot.IPv4 = v4
 	c.snapshot.IPv6 = v6
 	c.snapshot.LastCycle = counts
 	c.snapshot.LastRTTs = rtts
+	c.snapshot.LastAnswers = answers
 	c.snapshot.Cycles++
 	c.mu.Unlock()
 }

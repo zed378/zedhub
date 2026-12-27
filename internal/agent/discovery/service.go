@@ -72,6 +72,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	adapter *BindAdapter
+	active  *activeRun
 }
 
 // New constructs a discovery Service.
@@ -191,29 +192,43 @@ func (s *Service) Run(ctx context.Context) error {
 		onMapEmpty: s.NotifyRelayMapChanged,
 	}
 
+	rs := newActiveRun()
+	trackedSource := &roundTrackingSource{
+		inner: s.cfg.RelayMaps,
+		rs:    rs,
+	}
+	onRound := func(rtts map[netip.AddrPort]time.Duration) {
+		rs.finishRound()
+		if s.cfg.OnRound != nil {
+			s.cfg.OnRound(rtts)
+		}
+	}
+
 	opts := []stunclient.Option{
 		stunclient.WithClock(s.clock),
 		stunclient.WithObserver(inventoryObserver{inv: s.inv}),
-	}
-	if s.cfg.OnRound != nil {
-		opts = append(opts, stunclient.WithOnRound(s.cfg.OnRound))
+		stunclient.WithOnRound(onRound),
 	}
 	if s.cfg.AllowLoopbackMappedForTest {
 		opts = append(opts, stunclient.WithAllowLoopbackMappedForTest())
 	}
-	client, err := stunclient.New(transport, source, opts...)
+	client, err := stunclient.New(transport, trackedSource, opts...)
 	if err != nil {
 		cancel()
 		return err
 	}
+	rs.client = client
 
 	s.mu.Lock()
 	s.adapter = adapter
+	s.active = rs
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		s.adapter = nil
+		s.active = nil
 		s.mu.Unlock()
+		rs.close()
 	}()
 
 	s.refreshLocal(adapter.Port())

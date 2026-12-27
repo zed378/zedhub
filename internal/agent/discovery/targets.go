@@ -57,13 +57,27 @@ type relayTargets struct {
 	v6 []netip.AddrPort
 }
 
+type relayTargetSet struct {
+	id      string
+	targets []netip.AddrPort
+}
+
+type roundMeta struct {
+	targets []netip.AddrPort
+	relays  []relayTargetSet // sorted by id; contains only relays with >= 1 target in targets
+}
+
 // RelayMapTargets converts a relay map into at most stunclient.MaxServers
 // unique, valid, deterministic numeric STUN targets without resolving hostnames
 // or mutating rm. Different relays are preferred before a second address of the
 // same relay and address family.
 func RelayMapTargets(rm *controlv1.RelayMap) []netip.AddrPort {
+	return relayMapTargetsWithMeta(rm).targets
+}
+
+func relayMapTargetsWithMeta(rm *controlv1.RelayMap) roundMeta {
 	if rm == nil || len(rm.GetRelays()) == 0 {
-		return nil
+		return roundMeta{}
 	}
 
 	byID := make(map[string]*relayTargets, len(rm.GetRelays()))
@@ -96,7 +110,7 @@ func RelayMapTargets(rm *controlv1.RelayMap) []netip.AddrPort {
 		}
 	}
 	if len(byID) == 0 {
-		return nil
+		return roundMeta{}
 	}
 
 	relays := make([]*relayTargets, 0, len(byID))
@@ -109,7 +123,7 @@ func RelayMapTargets(rm *controlv1.RelayMap) []netip.AddrPort {
 		relays = append(relays, rt)
 	}
 	if len(relays) == 0 {
-		return nil
+		return roundMeta{}
 	}
 	slices.SortFunc(relays, func(a, b *relayTargets) int {
 		return strings.Compare(a.id, b.id)
@@ -132,7 +146,7 @@ func RelayMapTargets(rm *controlv1.RelayMap) []netip.AddrPort {
 				out = append(out, ap)
 				progressed = true
 				if len(out) == stunclient.MaxServers {
-					return out
+					return buildRoundMeta(out, seen, relays)
 				}
 			}
 			if ap, ok := nextUnseen(rt.v6, &pos6[i], seen); ok {
@@ -140,7 +154,7 @@ func RelayMapTargets(rm *controlv1.RelayMap) []netip.AddrPort {
 				out = append(out, ap)
 				progressed = true
 				if len(out) == stunclient.MaxServers {
-					return out
+					return buildRoundMeta(out, seen, relays)
 				}
 			}
 		}
@@ -148,7 +162,30 @@ func RelayMapTargets(rm *controlv1.RelayMap) []netip.AddrPort {
 			break
 		}
 	}
-	return out
+	return buildRoundMeta(out, seen, relays)
+}
+
+// buildRoundMeta preserves every relay that contributed a selected target,
+// including relays sharing the same address and port (ADR-191).
+func buildRoundMeta(targets []netip.AddrPort, selected map[netip.AddrPort]struct{}, relays []*relayTargets) roundMeta {
+	meta := roundMeta{targets: targets}
+	for _, rt := range relays {
+		var matched []netip.AddrPort
+		for _, ap := range rt.v4 {
+			if _, ok := selected[ap]; ok {
+				matched = append(matched, ap)
+			}
+		}
+		for _, ap := range rt.v6 {
+			if _, ok := selected[ap]; ok {
+				matched = append(matched, ap)
+			}
+		}
+		if len(matched) > 0 {
+			meta.relays = append(meta.relays, relayTargetSet{id: rt.id, targets: matched})
+		}
+	}
+	return meta
 }
 
 func parseValidTargetAddr(raw string) (netip.Addr, bool) {

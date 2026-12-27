@@ -386,7 +386,7 @@ The application uses unsigned `policy_revision` semantics but refuses an increme
 
 **Migration 3 (ADR-087):** the `audit_events.network_id` foreign key shown above for migration 1 is removed by migration 3, which copies rows and recreates both indexes, so an audit event keeps the id of a deleted network. **Older schemas (ADR-080):** the daemon migrates every earlier version forward; the admin CLI refuses an older, dirty or newer schema.
 
-**Migration review (`PG-12`):** `sqlite_test.go` includes `TestSQLite_ImmediateWriteContentionSerializes` and `TestSQLite_SevenMigrationsDirtyOlderAndNewerRefused` (suite at `9d8a211`). ADR-080 sets forward migration and CLI refusal rules. The supported upgrade matrix still needs evidence. REST idempotency rows need a separate contract. Lookup tags are unique per network (`ADR-061`, `ADR-062`).
+**Migration review (`PG-12`):** `sqlite_test.go` includes `TestSQLite_ImmediateWriteContentionSerializes` and `TestSQLite_DirtyOlderAndNewerRefused` (suite at `9d8a211`). ADR-080 sets forward migration and CLI refusal rules. The supported upgrade matrix still needs evidence. REST idempotency rows need a separate contract. Lookup tags are unique per network (`ADR-061`, `ADR-062`).
 
 ### 16.3 SQLite WAL configuration and transaction isolation (`ADR-004`, `ADR-036`, `ADR-061`)
 

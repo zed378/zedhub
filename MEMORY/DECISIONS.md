@@ -3478,3 +3478,71 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Wait for the owner, or for a run through an HTTP proxy and on a real router.
 
 **Consequences**: The acceptance covers Linux agents and relays over TCP/TLS in the NAT lab. It is no release or production acceptance, and it says nothing about real networks or routers.
+
+## ADR-195 — Local accounts, TOTP and login limits
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-01 (adds to ADR-137 and ADR-128, SG-07, PG-01) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: ADR-137 sets the password cost, the session times and TOTP for administrators. It leaves open which roles count as administrators, how the first owner is made, how TOTP secrets are stored and how login limits work while the source address is not trusted behind the tunnel (ADR-147).
+
+**Decision**: (1) `owner` and `network-admin` need TOTP. (2) The first owner is made on the controller host by root with `zedhub-controller admin user create-owner`, only while no owner exists. No remote setup route exists. (3) TOTP secrets are encrypted with XChaCha20-Poly1305 and a separate 32-byte file `totp.key`, with the rules of the pepper file (ADR-076). (4) At most 2 password checks run at once. Up to 8 more wait at most 2 s, then the answer is 429. (5) 5 attempts per minute for each account and, when the source address is trusted, for each source. Delay grows after 3 failures, and 10 failures lock the account for 15 minutes. (6) There is no installation-wide login limit. (7) `admin user reset-totp` on the host removes a lost second factor. The next login must enroll again. (8) User names are lowercase ASCII, 3 to 64 bytes. (9) A restore keeps TOTP secrets and recovery codes, clears the login limits and ends all sessions (ADR-161). All numbers are `initial value`.
+
+**Alternatives considered**: TOTP for owners only or for every account. A remote setup token. Plain TOTP secrets in the database. An installation-wide limit of 60 logins per minute: one outsider could use it up and keep every administrator out with one request per second.
+
+**Consequences**: Losing `totp.key` forces everyone to enroll again. Someone who knows a user name can lock that account for 15 minutes at a time; root can unlock it on the host. Someone who sends many logins can still keep both password slots busy until source addresses are trusted in Phase 5.
+
+## ADR-196 — Browser sessions and CSRF
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-02 (adds to ADR-137, SG-07) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: ADR-137 sets 30 minutes idle and 12 hours absolute. The cookie, the CSRF proof, the storage and what ends a session were open.
+
+**Decision**: (1) The cookie is `__Host-zedhub_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, with 256 random bits. The database holds its SHA-256 only. (2) The CSRF token is HMAC-SHA-256 of a fixed label under the raw session token. The server computes it from the cookie, so it is not stored, and `GET /api/v1/me` can return it after a page reload. It is sent in `X-CSRF-Token`. (3) A state-changing request with a cookie also needs an `Origin` equal to the configured `--public-origin`. A missing `Origin` is refused. (4) A password or TOTP change, a lost role, and a disabled or deleted account end all sessions of the user in the same transaction. (5) A user has at most 10 sessions; a new login ends the oldest. (6) The step between password and TOTP lives in memory for at most 5 minutes and 5 tries, grants nothing, and is lost on a restart. (7) The last use is written at most once a minute. (8) Login, logout and revocation write audit events. Failed logins go to the operational log only. (9) The listener stays HTTP/2 only.
+
+**Alternatives considered**: A stored random CSRF token (lost on every page reload, or different for each tab). A separate CSRF key file. Trusting `CF-Connecting-IP` before Phase 5. A step time of 60 s, too short for a first TOTP enrollment.
+
+**Consequences**: The idle limit can be up to one minute longer than 30 minutes. A stolen session stays usable until it ends or is revoked. `cloudflared` must use HTTP/2 to the origin.
+
+## ADR-197 — ACL policy version 1
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-05 (adds to ADR-013 and ADR-131, PG-03) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: ADR-131 sets versioned JSON with allow rules only. Selector spelling, groups, tests, edit guards and changes of membership were open.
+
+**Decision**: (1) Sources and destinations are `node:`, `tag:`, `group:` and CIDR. `user:` is allowed as a source and means a group of one. `ip:` is allowed on both sides and means a host CIDR. (2) Groups are flat lists of users inside the policy. (3) TCP and UDP take single ports and ranges; echo is one explicit form for both address families. There is no general ICMP. (4) A policy that names something unknown is refused on submission. (5) When a named user, node or tag disappears later, its selector matches nothing and the rest of the policy stays in force. A test that then fails is reported as a warning in status and audit. It never cuts traffic and never delays a removal. (6) A name that is used again later does not match, because the policy stores IDs. (7) A test covers every matching pair in both families; a test without pairs is refused on submission. (8) The fixed limits of the specification apply. (9) Edits need `If-Match` with the network revision. Validation is a read. (10) Accepted policies are kept until the network is deleted. (11) A network moves from echo grants to a policy when an administrator publishes the shown preview.
+
+**Alternatives considered**: Suspending the whole policy of a network when a test breaks or a name disappears: removing one node would cut all other nodes. Binding rules to the nodes present at publication: new devices would not get the intended access.
+
+**Consequences**: A rule can silently stop matching after a removal, so status must show it. Because rules only allow, a selector without a match can only reduce access.
+
+## ADR-198 — How the admin roles are enforced
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-04 (adds to ADR-026 and ADR-196, PG-44, SG-07) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: ADR-026 accepted the permission table. It leaves open which answer hides an object, what "nobody can grant a role they do not hold" means for an owner, and what a new role does to open sessions.
+
+**Decision**: (1) An object that is missing, in another network or not visible to the caller gives 404. An action that the caller may not do on a visible object gives 403. (2) The grant rows of the table are the limit: an owner grants every role, a network-admin grants network-auditor and member in the own network. The same limit applies to a removal. (3) The first role of a user in a network is granted by an owner. (4) A new role ends all sessions of the user, like a lost one. (5) Only the user and an owner see whether a second factor is set and how many recovery codes are left. (6) Audit events name a person as `user:<UUID>`. (7) Permissions are read again inside the write transaction of a change.
+
+**Alternatives considered**: 404 for every refusal (a read-only user cannot see why an edit fails). Owners hold each network role themselves (redundant bindings). Letting a network-admin add any user ID (it shows who has an account).
+
+**Consequences**: Someone who gets a new role must log in again. A network-admin asks an owner to add a new person to a network.

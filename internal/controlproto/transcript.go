@@ -47,7 +47,7 @@ func BuildChallengeTranscript(p ChallengeTranscriptParams) ([]byte, error) {
 }
 
 // BuildChallengeTranscriptForVersion encodes the canonical ADR-054 transcript
-// enforcing canonical UUIDs and the selected minor version (0 or 1, ADR-167).
+// enforcing canonical UUIDs and the selected minor version (ADR-167, ADR-202).
 func BuildChallengeTranscriptForVersion(p ChallengeTranscriptParams, minor uint32) ([]byte, error) {
 	if err := validateMinor(minor); err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func ParseChallengeTranscript(raw []byte) (ChallengeTranscriptParams, error) {
 }
 
 // ParseChallengeTranscriptForVersion decodes and validates an ADR-054 transcript
-// under canonical UUID constraints and the selected minor version (0 or 1, ADR-167).
+// under canonical UUID constraints and the selected minor version (ADR-167, ADR-202).
 func ParseChallengeTranscriptForVersion(raw []byte, minor uint32) (ChallengeTranscriptParams, error) {
 	if err := validateMinor(minor); err != nil {
 		return ChallengeTranscriptParams{}, err

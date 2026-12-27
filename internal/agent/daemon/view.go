@@ -29,6 +29,11 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 	if s == nil {
 		return ErrBinding
 	}
+	// The packet filter cannot enforce these rules before P3-07, so the view is
+	// refused instead of installed without them (ADR-202).
+	if s.GetPolicyFilter() != nil {
+		return ErrBinding
+	}
 	if err := controlproto.ValidateStrictP1SnapshotForVersion(s, a.local.NetworkID, a.local.NodeID, c.ProtocolMinor); err != nil {
 		return ErrBinding
 	}

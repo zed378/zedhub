@@ -78,6 +78,12 @@ func (BoundedCodec) Unmarshal(data mem.BufferSlice, v any) error {
 			return ValidateNetmapEnvelopeForVersion(target, clampMinor(target.GetProtocolMinor()))
 		})
 	default:
+		// AB-04: direct decoding must enforce the same collection caps as nested frames.
+		if kind, ok := policyWireKind(target); ok {
+			if err := prescanMessageForVersion(buf, kind, true, MaxSupportedProtocolMinor); err != nil {
+				return err
+			}
+		}
 		msg, ok := v.(proto.Message)
 		if !ok {
 			return fmt.Errorf("%w: unsupported target type", ErrMalformedMessage)
@@ -92,8 +98,25 @@ func (BoundedCodec) Unmarshal(data mem.BufferSlice, v any) error {
 	}
 }
 
-// decodeFrame pre-scans raw with the widest supported field set, so allocation stays
-// bounded before the declared version is known, and clears target on any refusal.
+func policyWireKind(target any) (wireKind, bool) {
+	switch target.(type) {
+	case *controlv1.NetmapSnapshot:
+		return kindNetmapSnapshot, true
+	case *controlv1.NetmapDelta:
+		return kindNetmapDelta, true
+	case *controlv1.PolicyFilter:
+		return kindPolicyFilter, true
+	case *controlv1.PolicyRule:
+		return kindPolicyRule, true
+	case *controlv1.PortRange:
+		return kindPortRange, true
+	default:
+		return 0, false
+	}
+}
+
+// ADR-202: prescan checks filter presence against the wire minor before allocation.
+// Typed validation then uses the frame's declared minor, not the agent offer limit.
 func decodeFrame(raw []byte, target proto.Message, kind wireKind, validate func() error) error {
 	if err := prescanMessageForVersion(raw, kind, false, MaxSupportedProtocolMinor); err != nil {
 		return err

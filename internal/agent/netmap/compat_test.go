@@ -78,7 +78,7 @@ func TestReceiver_BuildSubscribeRequestVersionCompatibility(t *testing.T) {
 		t.Fatalf("subscribe request lost epoch/seq diagnostics: %+v", req2)
 	}
 
-	// ADR-167: protocol 1.1 is now within the supported minor range; 1.2 and 2.0 remain refused.
+	// ADR-167: changing minor must preserve the last seen revision.
 	req11, err := r.BuildSubscribeRequest(ctx, controlproto.ProtocolVersion{Major: 1, Minor: 1})
 	if err != nil {
 		t.Fatalf("BuildSubscribeRequest(1.1) failed: %v", err)
@@ -88,7 +88,7 @@ func TestReceiver_BuildSubscribeRequestVersionCompatibility(t *testing.T) {
 	}
 
 	for _, ver := range []controlproto.ProtocolVersion{
-		{Major: 1, Minor: 2},
+		{Major: 1, Minor: 3},
 		{Major: 2, Minor: 0},
 	} {
 		if _, err := r.BuildSubscribeRequest(ctx, ver); !errors.Is(err, controlproto.ErrUnsupportedVersion) {

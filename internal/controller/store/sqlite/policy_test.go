@@ -686,3 +686,133 @@ func TestPolicyNetworkDeletion(t *testing.T) {
 		t.Errorf("%d versions left, %v", left, err)
 	}
 }
+
+// replaceDocument stands in for the TCP and UDP rules that no publication
+// accepts before P3-07.
+func (p *policyNet) replaceDocument(rules string) {
+	p.t.Helper()
+	res, err := p.s.RawDBForTesting().Exec(`UPDATE policy_revisions SET document = ?`, string(policyText(rules, "")))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		p.t.Fatalf("%d documents replaced", n)
+	}
+}
+
+func portRule(from, to, protocol string, ports ...string) string {
+	return fmt.Sprintf(`{"sources":[%q],"destinations":[%q],"protocol":%q,"destinationPorts":[%s]}`, from, to, protocol, strings.Join(ports, ","))
+}
+
+func TestAB10_SnapshotCarriesPermissions(t *testing.T) {
+	p := newPolicyNet(t)
+	ctx := context.Background()
+	read := func(node store.ID) (bool, map[string][2]string) {
+		t.Helper()
+		in, err := p.s.ReadNetworkSnapshotForNodeAt(ctx, p.net, node, policyNow+30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peers := map[string][2]string{}
+		for _, peer := range in.Peers {
+			peers[peer.Node.Name] = [2]string{fmt.Sprint(peer.Inbound), fmt.Sprint(peer.Outbound)}
+		}
+		return in.PolicyActive, peers
+	}
+	want := func(what string, node store.ID, active bool, peers map[string][2]string) {
+		t.Helper()
+		if gotActive, got := read(node); gotActive != active || !reflect.DeepEqual(got, peers) {
+			t.Errorf("%s: %t %v, want %t %v", what, gotActive, got, active, peers)
+		}
+	}
+	p.allow(p.a, p.b)
+	want("grants decide", p.b, false, map[string][2]string{"a": {"[]", "[]"}})
+	p.mustPublish(policyText(nodeRule(p.a, p.b), ""))
+	echo := "[{false echo []} {true echo []}]"
+	want("ping, destination", p.b, true, map[string][2]string{"a": {echo, "[]"}})
+	want("ping, source", p.a, true, map[string][2]string{"b": {"[]", echo}})
+	want("ping, other node", p.c, true, map[string][2]string{})
+
+	a, b := "node:"+p.a.String(), "node:"+p.b.String()
+	p.replaceDocument(portRule(a, "ip:100.64.88.2", "tcp", "22", `{"from":80,"to":90}`))
+	ports := "[{false tcp [{22 22} {80 90}]}]"
+	want("tcp, destination", p.b, true, map[string][2]string{"a": {ports, "[]"}})
+	want("tcp, source", p.a, true, map[string][2]string{"b": {"[]", ports}})
+	want("tcp, other node", p.c, true, map[string][2]string{})
+	if !p.relay(p.a, p.b) || !p.relay(p.b, p.a) || p.relay(p.a, p.c) {
+		t.Error("a relay token must follow the TCP rule, in both directions, and nothing else")
+	}
+
+	// 65 separate ranges for one peer do not fit into a message: both ends lose
+	// the view instead of getting a part of it.
+	var odd []string
+	for i := range policy.MaxViewRanges {
+		odd = append(odd, fmt.Sprint(1+2*i))
+	}
+	p.replaceDocument(portRule(a, b, "tcp", odd...) + "," + portRule(a, b, "tcp", "1000") + "," + nodeRule(p.c, p.a))
+	want("too large, destination", p.b, true, map[string][2]string{})
+	want("too large, source", p.a, true, map[string][2]string{})
+	want("too large, a view that fits", p.c, true, map[string][2]string{"a": {"[]", echo}})
+	if p.relay(p.a, p.b) || p.relay(p.b, p.a) || p.relay(p.c, p.a) {
+		t.Error("a relay token for nodes that do not see each other")
+	}
+	st, err := p.s.ReadPolicy(ctx, p.net, policyNow+30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(st.Warnings, func(w store.PolicyIssue) bool {
+		return w.Code == string(policy.CodeLimitExceeded) && w.Pointer == "/allow"
+	}) {
+		t.Errorf("no warning about the size: %+v", st.Warnings)
+	}
+}
+
+// ADR-203: the protocol version of a node decides what its view contains, so
+// with a policy a change of it needs a new revision.
+func TestAB10_NodeNetmapFilter(t *testing.T) {
+	p := newPolicyNet(t)
+	ctx := context.Background()
+	state := func(node store.ID) (uint64, int64, bool) {
+		t.Helper()
+		in, err := p.s.ReadNetworkSnapshotForNodeAt(ctx, p.net, node, policyNow+30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in.PolicyRevision, in.HighWaterCommitPos, in.FilterSent
+	}
+	set := func(node store.ID, filter bool) {
+		t.Helper()
+		if err := p.s.SetNodeNetmapFilter(ctx, p.net, node, filter, policyNow+20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rev, pos, sent := state(p.a)
+	if sent {
+		t.Fatal("a new node starts with a filter")
+	}
+	set(p.a, true)
+	if r, h, s := state(p.a); r != rev || h != pos || !s {
+		t.Errorf("without a policy: revision %d to %d, event %d to %d, filter %t", rev, r, pos, h, s)
+	}
+	p.mustPublish(policyText(nodeRule(p.a, p.b), ""))
+	rev, pos, _ = state(p.a)
+	set(p.a, true)
+	if r, h, _ := state(p.a); r != rev || h != pos {
+		t.Error("the same version moved the revision")
+	}
+	set(p.a, false)
+	if r, h, s := state(p.a); r != rev+1 || h != pos+1 || s {
+		t.Errorf("another version: revision %d to %d, event %d to %d, filter %t", rev, r, pos, h, s)
+	}
+	if _, _, s := state(p.b); s {
+		t.Error("the filter of another node changed")
+	}
+	if err := p.move(p.c, store.NodeStateDisabled); err != nil {
+		t.Fatal(err)
+	}
+	rev, _, _ = state(p.a)
+	set(p.c, true)
+	if r, _, _ := state(p.a); r != rev {
+		t.Error("a disabled node moved the revision")
+	}
+}

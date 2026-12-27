@@ -130,6 +130,9 @@ message NetmapSnapshot {
   repeated InboundEchoGrant inbound_grants = 3;
   // Protocol 1.1 only (ADR-167); refused as unknown on a 1.0 stream.
   RelayMap relay_map = 4;
+  // Protocol 1.2 only (ADR-202). Absent while the echo grants of the network
+  // decide. Present, it alone decides about packets, also when it is empty.
+  PolicyFilter policy_filter = 5;
 }
 
 // NetmapDelta updates a view relative to the prior sequence.
@@ -141,6 +144,47 @@ message NetmapDelta {
   // Protocol 1.1 only (ADR-167). Absent means unchanged; present replaces the
   // whole map.
   RelayMap relay_map_update = 5;
+  // Protocol 1.2 only (ADR-202). Absent means unchanged; present replaces the
+  // whole filter.
+  PolicyFilter policy_filter_update = 6;
+}
+
+enum AddressFamily {
+  ADDRESS_FAMILY_UNSPECIFIED = 0;
+  ADDRESS_FAMILY_IPV4 = 1;
+  ADDRESS_FAMILY_IPV6 = 2;
+}
+
+enum RuleProtocol {
+  RULE_PROTOCOL_UNSPECIFIED = 0;
+  RULE_PROTOCOL_ECHO = 1;
+  RULE_PROTOCOL_TCP = 2;
+  RULE_PROTOCOL_UDP = 3;
+}
+
+// PortRange includes both ends. A single port has equal ends.
+message PortRange {
+  uint32 from_port = 1;
+  uint32 to_port = 2;
+}
+
+// PolicyRule permits new connections between the recipient and one peer of its
+// view in one address family. The addresses are the assigned ones of both nodes.
+message PolicyRule {
+  string peer_node_id = 1;
+  AddressFamily family = 2;
+  RuleProtocol protocol = 3;
+  // Ascending, neither overlapping nor adjacent. Empty exactly for echo.
+  repeated PortRange destination_ports = 4;
+}
+
+// PolicyFilter lists what the policy permits, at most one rule for each peer,
+// family and protocol, in this order. Replies need no rule (ADR-043, SG-13).
+message PolicyFilter {
+  // The peer may connect to the recipient.
+  repeated PolicyRule inbound_rules = 1;
+  // The recipient may connect to the peer.
+  repeated PolicyRule outbound_rules = 2;
 }
 
 // RelayMap lists the enabled relays of the installation, sorted by relay_id.

@@ -899,6 +899,9 @@ func materializeDeltaForVersion(
 		next.InboundGrants = grants
 	}
 
+	if f := delta.GetPolicyFilterUpdate(); f != nil {
+		next.PolicyFilter = proto.Clone(f).(*controlv1.PolicyFilter)
+	}
 	if rmu := delta.GetRelayMapUpdate(); rmu != nil {
 		next.RelayMap = proto.Clone(rmu).(*controlv1.RelayMap)
 	}

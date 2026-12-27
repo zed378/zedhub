@@ -1,0 +1,224 @@
+package policy
+
+import (
+	"cmp"
+	"errors"
+	"math/bits"
+	"slices"
+
+	"github.com/zed378/zedhub/internal/controller/store"
+)
+
+// Limits of one compiled node view (ADR-202). Both are initial values.
+const (
+	MaxViewRules  = 256
+	MaxViewRanges = 64
+)
+
+// ErrViewTooLarge refuses a node view that exceeds MaxViewRules in one
+// direction or MaxViewRanges after joining in one rule.
+var ErrViewTooLarge = errors.New("policy view is too large")
+
+// PeerRule permits one protocol between self and Peer in one address family.
+// Ports is sorted with overlapping and adjacent ranges joined, and nil for Echo.
+type PeerRule struct {
+	Peer     store.ID
+	Family   Family
+	Protocol Protocol
+	Ports    []PortRange
+}
+
+// View is the compiled policy for one node. Inbound lets Peer connect to self;
+// Outbound lets self connect to Peer.
+type View struct {
+	Peers    []store.ID
+	Inbound  []PeerRule
+	Outbound []PeerRule
+}
+
+// viewProtocols defines the output protocol order independently of Protocol's
+// underlying Go type.
+var viewProtocols = [3]Protocol{Echo, TCP, UDP}
+
+func protocolIndex(proto Protocol) int {
+	switch proto {
+	case Echo:
+		return 0
+	case TCP:
+		return 1
+	case UDP:
+		return 2
+	default:
+		return -1
+	}
+}
+
+type bucket struct {
+	present bool
+	ports   []PortRange
+}
+
+// View compiles the policy view for self from the resolved bitmask rules.
+// Unknown nodes receive an empty view without an error.
+func (p *Policy) View(self store.ID) (*View, error) {
+	selfIdx, ok := p.index[self]
+	if !ok {
+		return &View{}, nil
+	}
+	selfBit := uint64(1) << selfIdx
+	var peers uint64
+	in := make([][2][3]bucket, len(p.nodes))
+	out := make([][2][3]bucket, len(p.nodes))
+	for k := range p.rules {
+		r := &p.rules[k]
+		pi := protocolIndex(r.protocol)
+		// Match covers: a TCP or UDP rule without ports permits nothing.
+		if pi < 0 || (pi != 0 && len(r.ports) == 0) {
+			continue
+		}
+		for _, f := range [2]Family{IPv4, IPv6} {
+			if r.to[f]&selfBit != 0 {
+				if mask := r.from[f] &^ selfBit; mask != 0 {
+					peers |= mask
+					for mask != 0 {
+						peer := bits.TrailingZeros64(mask)
+						mask &= mask - 1
+						b := &in[peer][f][pi]
+						b.present = true
+						if pi != 0 {
+							b.ports = append(b.ports, r.ports...)
+						}
+					}
+				}
+			}
+			if r.from[f]&selfBit != 0 {
+				if mask := r.to[f] &^ selfBit; mask != 0 {
+					peers |= mask
+					for mask != 0 {
+						peer := bits.TrailingZeros64(mask)
+						mask &= mask - 1
+						b := &out[peer][f][pi]
+						b.present = true
+						if pi != 0 {
+							b.ports = append(b.ports, r.ports...)
+						}
+					}
+				}
+			}
+		}
+	}
+	view := &View{}
+	// p.nodes is sorted ascending by ID in apply, so set bits yield sorted peers.
+	for peers != 0 {
+		peerIdx := bits.TrailingZeros64(peers)
+		peers &= peers - 1
+		peer := p.nodes[peerIdx].ID
+		view.Peers = append(view.Peers, peer)
+		for _, f := range [2]Family{IPv4, IPv6} {
+			var err error
+			if view.Inbound, err = appendRules(view.Inbound, peer, f, in[peerIdx][f]); err != nil {
+				return nil, err
+			}
+			if view.Outbound, err = appendRules(view.Outbound, peer, f, out[peerIdx][f]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return view, nil
+}
+
+func appendRules(dst []PeerRule, peer store.ID, f Family, buckets [3]bucket) ([]PeerRule, error) {
+	for pi, proto := range viewProtocols {
+		b := &buckets[pi]
+		if !b.present {
+			continue
+		}
+		if len(dst) == MaxViewRules {
+			return nil, ErrViewTooLarge
+		}
+		var ports []PortRange
+		if proto != Echo {
+			ports = mergePorts(b.ports)
+			if len(ports) > MaxViewRanges {
+				return nil, ErrViewTooLarge
+			}
+		}
+		dst = append(dst, PeerRule{
+			Peer:     peer,
+			Family:   f,
+			Protocol: proto,
+			Ports:    ports,
+		})
+	}
+	return dst, nil
+}
+
+func mergePorts(ports []PortRange) []PortRange {
+	if len(ports) == 0 {
+		return nil
+	}
+	slices.SortFunc(ports, func(a, b PortRange) int {
+		if c := cmp.Compare(a.From, b.From); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.To, b.To)
+	})
+	out := make([]PortRange, 0, min(len(ports), MaxViewRanges))
+	cur := ports[0]
+	for _, r := range ports[1:] {
+		// Compare in uint32 so To == 65535 cannot wrap around to 0.
+		if uint32(r.From) <= uint32(cur.To)+1 {
+			if r.To > cur.To {
+				cur.To = r.To
+			}
+			continue
+		}
+		out = append(out, cur)
+		cur = r
+	}
+	return append(out, cur)
+}
+
+// EchoOnly reports whether the view fits protocol 1.0 and 1.1: only echo rules,
+// with both address families present together for each peer and direction
+// (ADR-202). An empty view is EchoOnly.
+func (v *View) EchoOnly() bool {
+	return echoOnlyRules(v.Inbound) && echoOnlyRules(v.Outbound)
+}
+
+func echoOnlyRules(rules []PeerRule) bool {
+	seen := make(map[store.ID]uint8, len(rules)/2)
+	for i := range rules {
+		r := &rules[i]
+		if r.Protocol != Echo {
+			return false
+		}
+		var bit uint8
+		switch r.Family {
+		case IPv4:
+			bit = 1
+		case IPv6:
+			bit = 2
+		default:
+			return false
+		}
+		seen[r.Peer] |= bit
+	}
+	for _, families := range seen {
+		if families != 3 {
+			return false
+		}
+	}
+	return true
+}
+
+// OversizedViews counts the nodes whose view does not fit into a message.
+func (p *Policy) OversizedViews() int {
+	n := 0
+	for i := range p.nodes {
+		if _, err := p.View(p.nodes[i].ID); err != nil {
+			n++
+		}
+	}
+	return n
+}

@@ -360,21 +360,21 @@ func TestAB10_ControlTransport_VersionHelloNegotiationAndMismatch(t *testing.T) 
 		t.Fatal("disjoint major version was accepted")
 	}
 
-	// Range excluding 1.0 and 1.1 (1.2..1.3) rejected under ADR-083 and ADR-167.
+	// A range above 1.2 (1.3..1.4) is rejected under ADR-083 and ADR-202.
 	stBadMinor, err := client.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = stBadMinor.Send(&controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_Hello{
-			Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 2, MaximumMinor: 3},
+			Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 3, MaximumMinor: 4},
 		},
 	})
 	if _, recvErr := stBadMinor.Recv(); status.Code(recvErr) == codes.OK {
 		t.Fatal("version range without a supported version was accepted")
 	}
 
-	// A range containing 1.0 and 1.1 selects the highest shared version (ADR-167).
+	// A range containing 1.0 to 1.2 selects the highest shared version (ADR-167).
 	stOK, err := client.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestAB10_ControlTransport_VersionHelloNegotiationAndMismatch(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.GetHello().GetSelectedMajor() != 1 || resp.GetHello().GetSelectedMinor() != 1 {
+	if resp.GetHello().GetSelectedMajor() != 1 || resp.GetHello().GetSelectedMinor() != 2 {
 		t.Fatalf("unexpected selected version: %+v", resp.GetHello())
 	}
 	_ = stOK.CloseSend()

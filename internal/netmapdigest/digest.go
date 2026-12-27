@@ -18,6 +18,8 @@ import (
 const (
 	// AuthorizationDigestDomain is the exact ADR-088 domain prefix for AuthorizationDigest.
 	AuthorizationDigestDomain = "zedhub.netmap.v1/authorization-digest/v1"
+	// AuthorizationDigestDomainV2 binds a present policy, including deny-all (ADR-202).
+	AuthorizationDigestDomainV2 = "zedhub.netmap.v1/authorization-digest/v2"
 	// EnvelopeDigestDomain is the exact ADR-088 domain prefix for EnvelopeDigest.
 	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
 	// EnvelopeDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
@@ -28,6 +30,8 @@ const (
 	// EnvelopeDigestDomainV4 is the ADR-180 domain prefix used when any PeerView
 	// carries a home_relay_id or candidates (P2-03, P2-06).
 	EnvelopeDigestDomainV4 = "zedhub.netmap.v1/envelope-digest/v4"
+	// EnvelopeDigestDomainV5 binds a snapshot filter or a complete delta replacement (ADR-202).
+	EnvelopeDigestDomainV5 = "zedhub.netmap.v1/envelope-digest/v5"
 )
 
 // Presence flags of the optional peer fields in the v4 encoding.
@@ -43,7 +47,7 @@ var (
 )
 
 func validateMinor(minor uint32) error {
-	if minor != controlproto.MinSupportedProtocolMinor && minor != controlproto.MaxSupportedProtocolMinor {
+	if minor < controlproto.MinSupportedProtocolMinor || minor > controlproto.MaxSupportedProtocolMinor {
 		return fmt.Errorf("%w: %w", ErrInvalidInput, controlproto.ErrUnsupportedVersion)
 	}
 	return nil
@@ -56,10 +60,8 @@ func AuthorizationDigest(snap *controlv1.NetmapSnapshot) ([32]byte, error) {
 	return AuthorizationDigestForVersion(snap, controlproto.SupportedProtocolMinor)
 }
 
-// AuthorizationDigestForVersion computes the canonical SHA-256 view digest for
-// protocol minor (0 or 1). The relay map is validated but never covered, so a
-// policy has the same digest on 1.0 and 1.1 streams and an agent that changes
-// version keeps its persisted digest comparison (ADR-171).
+// AuthorizationDigestForVersion excludes path information across versions (ADR-171).
+// A present filter alone selects v2 (ADR-202).
 func AuthorizationDigestForVersion(snap *controlv1.NetmapSnapshot, minor uint32) ([32]byte, error) {
 	preimage, err := authorizationPreimageForVersion(snap, minor)
 	if err != nil {
@@ -74,15 +76,8 @@ func EnvelopeDigest(env *controlv1.NetmapEnvelope) ([32]byte, error) {
 	return EnvelopeDigestForVersion(env, controlproto.SupportedProtocolMinor)
 }
 
-// EnvelopeDigestForVersion computes the canonical SHA-256 envelope digest for
-// protocol minor (0 or 1). Without any relay map or disco key the v1 domain and
-// bytes are unchanged; with only a relay map on minor 1 the v2 domain and bytes
-// are unchanged; when any peer carries a disco_public_key on minor 1 the v3
-// domain is used, appending u32be(len(disco_public_key)) || disco_public_key in
-// canonical node_id order followed by a 1-byte relay-map presence flag (0 or 1)
-// and the RelayMap when present (P2-02 section 9.4, ADR-167, ADR-174). When any
-// peer carries a home relay or candidates, the v4 domain replaces the disco key
-// list with one flags byte per peer and the fields it names (ADR-180).
+// EnvelopeDigestForVersion selects the domain by fields present, preserving the
+// previous encoding when a newer stream carries no new fields (ADR-167, ADR-202).
 func EnvelopeDigestForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([32]byte, error) {
 	preimage, err := envelopePreimageForVersion(env, minor)
 	if err != nil {
@@ -122,8 +117,22 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 		}
 	}
 
+	domain := AuthorizationDigestDomain
+	if f := snap.GetPolicyFilter(); f != nil {
+		if minor < 2 || len(snap.InboundGrants) != 0 {
+			return nil, fmt.Errorf("%w: unexpected policy filter", ErrInvalidInput)
+		}
+		ids := make(map[string]struct{}, len(snap.Peers))
+		for _, p := range snap.Peers {
+			ids[p.GetNodeId()] = struct{}{}
+		}
+		if err := controlproto.ValidatePolicyFilter(f, ids, snap.Self.NodeId); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+		}
+		domain = AuthorizationDigestDomainV2
+	}
 	out := make([]byte, 0, 512)
-	out = append(out, AuthorizationDigestDomain...)
+	out = append(out, domain...)
 
 	var err error
 	out, err = appendSelfNode(out, snap.GetSelf())
@@ -141,6 +150,9 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 	out, err = appendSortedGrants(out, snap.GetInboundGrants())
 	if err != nil {
 		return nil, err
+	}
+	if snap.PolicyFilter != nil {
+		return appendPolicyFilter(out, snap.PolicyFilter)
 	}
 	return out, nil
 }
@@ -169,6 +181,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 
 	var (
 		payloadRM   *controlv1.RelayMap
+		filter      *controlv1.PolicyFilter
 		sortedPeers []*controlv1.PeerView
 		used        byte
 		err         error
@@ -185,6 +198,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 			return nil, fmt.Errorf("%w: inbound grant count exceeds %d", ErrInvalidInput, controlproto.MaxInboundGrantsPerView)
 		}
 		payloadRM = p.Snapshot.GetRelayMap()
+		filter = p.Snapshot.GetPolicyFilter()
 		sortedPeers, used, err = sortAndValidatePeers(p.Snapshot.GetPeers(), minor)
 		if err != nil {
 			return nil, err
@@ -200,6 +214,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 			return nil, fmt.Errorf("%w: remove_peer_ids count exceeds %d", ErrInvalidInput, controlproto.MaxPeersPerView)
 		}
 		payloadRM = p.Delta.GetRelayMapUpdate()
+		filter = p.Delta.GetPolicyFilterUpdate()
 		sortedPeers, used, err = sortAndValidatePeers(p.Delta.GetUpsertPeers(), minor)
 		if err != nil {
 			return nil, err
@@ -212,6 +227,11 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	}
 	domain := EnvelopeDigestDomain
 	switch {
+	case filter != nil:
+		if err := controlproto.ValidateNetmapEnvelopeForVersion(env, minor); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+		}
+		domain = EnvelopeDigestDomainV5
 	case used&(peerFlagHomeRelay|peerFlagCandidates) != 0:
 		domain = EnvelopeDigestDomainV4
 	case used != 0:
@@ -255,8 +275,6 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		if err != nil {
 			return nil, err
 		}
-		return appendExtensions(out, domain, sortedPeers, payloadRM)
-
 	case *controlv1.NetmapEnvelope_Delta:
 		out = append(out, 2)
 		if su := p.Delta.GetSelfUpdate(); su != nil {
@@ -293,18 +311,24 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		} else {
 			out = append(out, 0)
 		}
-		return appendExtensions(out, domain, sortedPeers, payloadRM)
-
 	default:
 		return nil, fmt.Errorf("%w: missing netmap payload", ErrInvalidInput)
 	}
+	out, err = appendExtensions(out, domain, sortedPeers, payloadRM)
+	if err != nil {
+		return nil, err
+	}
+	if filter != nil {
+		return appendPolicyFilter(out, filter)
+	}
+	return out, nil
 }
 
 // appendExtensions appends the Phase 2 fields in the layout of domain.
 func appendExtensions(dst []byte, domain string, sorted []*controlv1.PeerView, rm *controlv1.RelayMap) ([]byte, error) {
 	var err error
 	switch domain {
-	case EnvelopeDigestDomainV4:
+	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5:
 		dst, err = appendPeerOptionalFields(dst, sorted)
 	case EnvelopeDigestDomainV3:
 		dst, err = appendPeerDiscoKeys(dst, sorted)
@@ -321,6 +345,34 @@ func appendExtensions(dst []byte, domain string, sorted []*controlv1.PeerView, r
 		return append(dst, 0), nil
 	}
 	return appendRelayMap(append(dst, 1), rm)
+}
+
+// ADR-202: validation fixes tuple order. Separate counts bind each rule to its direction.
+func appendPolicyFilter(dst []byte, filter *controlv1.PolicyFilter) ([]byte, error) {
+	var err error
+	for _, rules := range [][]*controlv1.PolicyRule{filter.InboundRules, filter.OutboundRules} {
+		dst, err = appendCount(dst, len(rules))
+		if err != nil {
+			return nil, err
+		}
+		for _, rule := range rules {
+			dst, err = appendStr(dst, rule.PeerNodeId)
+			if err != nil {
+				return nil, err
+			}
+			dst = binary.BigEndian.AppendUint32(dst, uint32(rule.Family))   // #nosec G115 -- ValidatePolicyFilter accepts 1..2
+			dst = binary.BigEndian.AppendUint32(dst, uint32(rule.Protocol)) // #nosec G115 -- ValidatePolicyFilter accepts 1..3
+			dst, err = appendCount(dst, len(rule.DestinationPorts))
+			if err != nil {
+				return nil, err
+			}
+			for _, port := range rule.DestinationPorts {
+				dst = binary.BigEndian.AppendUint32(dst, port.FromPort)
+				dst = binary.BigEndian.AppendUint32(dst, port.ToPort)
+			}
+		}
+	}
+	return dst, nil
 }
 
 func appendRelayMap(dst []byte, rm *controlv1.RelayMap) ([]byte, error) {

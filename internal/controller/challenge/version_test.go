@@ -64,17 +64,16 @@ func TestHandler_Protocol11EnrollAndAuthenticateAndMismatchRefused(t *testing.T)
 	v11 := controlproto.ProtocolVersion{Major: 1, Minor: 1}
 	v10 := controlproto.ProtocolVersion{Major: 1, Minor: 0}
 
-	// Unsupported minor (1.2) is refused.
 	if _, err := h.IssueChallenge(ctx, transport.IssueChallengeInput{
 		StreamID:        1,
-		SelectedVersion: controlproto.ProtocolVersion{Major: 1, Minor: 2},
+		SelectedVersion: controlproto.ProtocolVersion{Major: 1, Minor: 3},
 		Request: &controlv1.IssueMachineChallengeRequest{
 			MachinePublicKey: mPub[:],
 			Operation:        controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL,
 			NetworkId:        netID.String(),
 		},
 	}); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("IssueChallenge(1.2) err = %v, want FailedPrecondition", err)
+		t.Fatalf("IssueChallenge(1.3) err = %v, want FailedPrecondition", err)
 	}
 
 	// 1.1 ENROLL challenge binds minor 1.

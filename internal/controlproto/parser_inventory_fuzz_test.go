@@ -73,6 +73,14 @@ func FuzzParseChallengeTranscriptRaw(f *testing.F) {
 
 // AB-04, ADR-046: fragmented gRPC buffers must preserve decoder bounds and validation.
 func FuzzBoundedCodec(f *testing.F) {
+	filter := validPolicy()
+	f.Add(mustMarshal(f, filter))
+	f.Add(mustMarshal(f, filter.InboundRules[0]))
+	f.Add(mustMarshal(f, filter.InboundRules[0].DestinationPorts[0]))
+	for _, env := range []*controlv1.NetmapEnvelope{policySnapshot(), policyDelta()} {
+		f.Add(mustMarshal(f, env))
+		f.Add(mustMarshal(f, wrappedPolicy(env)))
+	}
 	// Synthetic public fields and a non-issued credential exercise the complete
 	// enrollment wire shape without storing a usable key (AB-04/AB-21).
 	enroll, err := proto.Marshal(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_Enroll{
@@ -110,7 +118,10 @@ func FuzzBoundedCodec(f *testing.F) {
 		var controller controlv1.ControllerMessage
 		var netmap controlv1.NetmapEnvelope
 		var reserved controlv1.ControlEnvelope
-		for _, target := range []proto.Message{&agent, &controller, &netmap, &reserved} {
+		for _, target := range []proto.Message{&agent, &controller, &netmap, &reserved,
+			&controlv1.PolicyFilter{}, &controlv1.PolicyRule{}, &controlv1.PortRange{},
+			&controlv1.NetmapSnapshot{}, &controlv1.NetmapDelta{},
+		} {
 			err := (BoundedCodec{}).Unmarshal(buffers, target)
 			if len(data) > MaxControlMessageBytes && !errors.Is(err, ErrMessageTooLarge) {
 				t.Fatal("codec size bound bypassed")
@@ -127,6 +138,54 @@ func FuzzBoundedCodec(f *testing.F) {
 			encoded.Free()
 			if err != nil || !proto.Equal(target, back) {
 				t.Fatal("codec message changed on round trip")
+			}
+		}
+	})
+}
+
+func FuzzDecodePolicyFilter(f *testing.F) {
+	filter := validPolicy()
+	f.Add([]byte{})
+	f.Add(mustMarshal(f, filter))
+	f.Add(mustMarshal(f, filter.InboundRules[0]))
+	f.Add(mustMarshal(f, filter.InboundRules[0].DestinationPorts[0]))
+	f.Add(mustMarshal(f, &controlv1.PolicyFilter{OutboundRules: make([]*controlv1.PolicyRule, 257)}))
+	f.Add([]byte{0x78, 1})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		for _, tc := range []struct {
+			kind wireKind
+			msg  proto.Message
+		}{
+			{kindPolicyFilter, &controlv1.PolicyFilter{}},
+			{kindPolicyRule, &controlv1.PolicyRule{}},
+			{kindPortRange, &controlv1.PortRange{}},
+		} {
+			if err := prescanMessageForVersion(data, tc.kind, true, 2); err != nil {
+				continue
+			}
+			if err := boundedUnmarshal.Unmarshal(data, tc.msg); err != nil {
+				continue
+			}
+			var candidate *controlv1.PolicyFilter
+			switch m := tc.msg.(type) {
+			case *controlv1.PolicyFilter:
+				candidate = m
+			case *controlv1.PolicyRule:
+				candidate = &controlv1.PolicyFilter{InboundRules: []*controlv1.PolicyRule{m}}
+			case *controlv1.PortRange:
+				candidate = &controlv1.PolicyFilter{OutboundRules: []*controlv1.PolicyRule{policyRule(policyV4, policyTCP, m)}}
+			}
+			if err := ValidatePolicyFilter(candidate, nil, testNodeUUID); err != nil {
+				continue
+			}
+			env := policyDelta()
+			env.GetDelta().PolicyFilterUpdate = candidate
+			if proto.Size(env) > MaxSerializedDeltaBytes {
+				continue
+			}
+			back, err := DecodeNetmapEnvelopeForVersion(mustMarshal(t, env), 2)
+			if err != nil || !proto.Equal(env, back) {
+				t.Fatal("accepted filter failed delta round trip")
 			}
 		}
 	})

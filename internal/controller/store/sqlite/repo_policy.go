@@ -168,6 +168,82 @@ func activePolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, nowUnix
 	return p, err
 }
 
+type peerPermissions struct{ in, out []store.PeerPermission }
+
+// peerPermissionsOf compiles the view of one node. A view that has grown too
+// large after the publication is empty (ADR-202); the policy status warns.
+func peerPermissionsOf(p *policy.Policy, self store.ID) (map[store.ID]peerPermissions, error) {
+	view, err := p.View(self)
+	if errors.Is(err, policy.ErrViewTooLarge) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, store.ErrStorage
+	}
+	out := make(map[store.ID]peerPermissions, len(view.Peers))
+	for _, r := range view.Inbound {
+		of := out[r.Peer]
+		of.in = append(of.in, peerPermission(r))
+		out[r.Peer] = of
+	}
+	for _, r := range view.Outbound {
+		of := out[r.Peer]
+		of.out = append(of.out, peerPermission(r))
+		out[r.Peer] = of
+	}
+	return out, nil
+}
+
+func peerPermission(r policy.PeerRule) store.PeerPermission {
+	p := store.PeerPermission{IPv6: r.Family == policy.IPv6, Protocol: string(r.Protocol)}
+	for _, x := range r.Ports {
+		p.Ports = append(p.Ports, store.PortSpan(x))
+	}
+	return p
+}
+
+// SetNodeNetmapFilter records whether the netmaps of a node can carry a policy
+// filter. With a policy in force the node then sees other content, so the policy
+// revision rises: agents refuse other content under the same one (ADR-203).
+func (s *Store) SetNodeNetmapFilter(ctx context.Context, networkID, nodeID store.ID, filter bool, nowUnix int64) error {
+	return s.withWriteTx(ctx, "set node netmap filter", func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE nodes SET netmap_filter = ? WHERE network_id = ? AND node_id = ? AND state = 'active' AND netmap_filter <> ?`,
+			filter, networkID[:], nodeID[:], filter)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		head, err := policyHeadTx(ctx, tx, networkID)
+		if err != nil || head == nil {
+			return err
+		}
+		revision, err := s.incrementPolicyRevision(ctx, tx, networkID, nowUnix)
+		if err != nil {
+			return err
+		}
+		_, err = s.insertOutboxEvent(ctx, tx, networkID, revision, &nodeID, store.NodeProtocolChangeKind, nowUnix)
+		return err
+	})
+}
+
+// seeEachOther tells whether both nodes are in the view of the other one. A view that
+// is too large is empty, so a relay token would lead nowhere.
+func seeEachOther(p *policy.Policy, a, b store.ID) (bool, error) {
+	for _, pair := range [2][2]store.ID{{a, b}, {b, a}} {
+		peers, err := peerPermissionsOf(p, pair[0])
+		if err != nil {
+			return false, err
+		}
+		if _, ok := peers[pair[1]]; !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // policyGrantID names the permission of a pair for agents that expect a grant
 // ID. It stays the same as long as the permission does.
 func policyGrantID(networkID, from, to store.ID) store.ID {
@@ -322,12 +398,18 @@ func checkPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, raw []by
 	if err := p.Enforceable(); err != nil {
 		return nil, reject(err, nil)
 	}
+	if p.OversizedViews() > 0 {
+		return nil, reject(&policy.Error{Code: policy.CodeLimitExceeded, Pointer: "/allow", Offset: -1}, nil)
+	}
 	return out, nil
 }
 
 // policyWarnings lists what the policy in force names in vain and which tests fail.
 func policyWarnings(p *policy.Policy, limit int) (list []store.PolicyIssue, count int) {
 	all := p.Warnings()
+	if p.OversizedViews() > 0 {
+		all = append(all, policy.Error{Code: policy.CodeLimitExceeded, Pointer: "/allow", Offset: -1})
+	}
 	for _, w := range all[:min(len(all), limit)] {
 		list = append(list, policyIssue(w))
 	}

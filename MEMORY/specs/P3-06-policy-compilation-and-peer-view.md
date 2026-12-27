@@ -1,6 +1,18 @@
 # P3-06 — Per-Node Policy Compilation and Peer View
 
-**Status:** Draft, nothing in this specification is implemented yet.
+**Status:** Implemented in round 85 (2026-12-27) with the differences below. ADR-202 closes `OD-P3-06-1` to `OD-P3-06-6` with the recommendations. Agents do not offer protocol 1.2 and no TCP or UDP rule can be published before P3-07.
+
+**Differences to the text below:**
+
+- `PolicyFilter` has no field `has_policy`. The presence of the message says it. Its fields are `1: inbound_rules` and `2: outbound_rules`.
+- There is no mode `empty`. A network either follows its echo grants or a published policy (ADR-201), and a policy without rules allows nothing.
+- There is no cache of compiled networks and no separate package `policycompile`. The compiler is `(*policy.Policy).View` in `internal/controller/policy`. The store applies it in the read transaction of each netmap, so no copy can become stale. One read of the largest tested policy takes about 3 ms, measured once on the laptop.
+- The relay check compiles the views of both nodes and needs no list of pairs. A token needs each node in the view of the other one.
+- The controller raises the policy revision when a node changes between 1.2 and an older version (ADR-203). This draft missed that agents refuse other content under a known revision.
+- A delta above 256 KiB closes the stream, and the agent reconnects for a snapshot. Only filters near all limits reach that size.
+- A view that grows beyond the limits after the publication, because nodes joined, is sent empty. The hub does not refuse it, because the agent would then keep its older and wider view.
+- No metrics were added.
+- Tests have other names than in section 21. The [coverage map](../records/P3-ab-coverage.md) lists them.
 
 Phase 2 exit is accepted (ADR-194). This document specifies card [P3-06](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md#p3-06--per-node-compilation-and-peer-visibility): how the controller compiles an accepted network ACL policy into a minimal reciprocal peer view and typed per-node inbound (and optional outbound) filter rules, delivers them safely over versioned netmap streams, and fails closed on older agents or above size bounds.
 

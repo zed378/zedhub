@@ -2,6 +2,7 @@ package controlproto
 
 import (
 	"fmt"
+	"math"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -44,14 +45,18 @@ const (
 	kindPublishCandidatesRequest
 	kindPublishedCandidate
 	kindPublishCandidatesResponse
+	kindPolicyFilter
+	kindPolicyRule
+	kindPortRange
 )
 
 type fieldRule struct {
-	wireType protowire.Type
-	maxBytes int
-	maxCount int
-	nested   wireKind
-	minMinor uint32
+	wireType  protowire.Type
+	maxBytes  int
+	maxCount  int
+	nested    wireKind
+	minMinor  uint32
+	maxVarint uint64
 }
 
 var messageRules = map[wireKind]map[protowire.Number]fieldRule{
@@ -65,31 +70,24 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		3: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindProveChallengeRequest},
 		4: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindEnrollRequest},
 		5: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindSubscribeNetmapRequest},
-		// ADR-167: Phase 2 token requests are accepted on protocol 1.1 only.
-		6: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindRelayTokenRequest, minMinor: 1},
-		// ADR-167, ADR-173: Phase 2 disco-key registration is accepted on protocol 1.1 only.
-		7: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetDiscoKeyRequest, minMinor: 1},
-		// ADR-167, ADR-175: Phase 2 call-me-maybe requests are accepted on protocol 1.1 only.
-		8: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeRequest, minMinor: 1},
-		// ADR-167, ADR-180: the home relay and candidates are published on protocol 1.1 only.
+		// ADR-167: Phase 2 messages require at least protocol 1.1.
+		6:  {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindRelayTokenRequest, minMinor: 1},
+		7:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetDiscoKeyRequest, minMinor: 1},
+		8:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeRequest, minMinor: 1},
 		9:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetHomeRelayRequest, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindPublishCandidatesRequest, minMinor: 1},
 	},
 	kindControllerMessage: {
-		1: {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
-		2: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindMachineChallenge},
-		3: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindProofResponse},
-		4: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindEnrollResponse},
-		5: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, maxCount: 1, nested: kindNetmapEnvelope},
-		6: {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindKeepalive},
-		// ADR-167: Phase 2 token responses are accepted on protocol 1.1 only.
-		7: {wireType: protowire.BytesType, maxBytes: 65536, maxCount: 1, nested: kindRelayTokenResponse, minMinor: 1},
-		// ADR-167, ADR-173: Phase 2 disco-key responses are accepted on protocol 1.1 only.
-		8: {wireType: protowire.BytesType, maxBytes: 2, maxCount: 1, nested: kindSetDiscoKeyResponse, minMinor: 1},
-		// ADR-167, ADR-175: Phase 2 call-me-maybe responses and hints are accepted on protocol 1.1 only.
+		1:  {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
+		2:  {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindMachineChallenge},
+		3:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindProofResponse},
+		4:  {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindEnrollResponse},
+		5:  {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, maxCount: 1, nested: kindNetmapEnvelope},
+		6:  {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindKeepalive},
+		7:  {wireType: protowire.BytesType, maxBytes: 65536, maxCount: 1, nested: kindRelayTokenResponse, minMinor: 1},
+		8:  {wireType: protowire.BytesType, maxBytes: 2, maxCount: 1, nested: kindSetDiscoKeyResponse, minMinor: 1},
 		9:  {wireType: protowire.BytesType, maxBytes: 0, maxCount: 1, nested: kindCallMeMaybeResponse, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeHint, minMinor: 1},
-		// ADR-167, ADR-180: answers to the messages above.
 		11: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindSetHomeRelayResponse, minMinor: 1},
 		12: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindPublishCandidatesResponse, minMinor: 1},
 	},
@@ -155,16 +153,30 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
 		2: {wireType: protowire.BytesType, maxBytes: 16384, maxCount: MaxPeersPerView, nested: kindPeerView},
 		3: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: MaxInboundGrantsPerView, nested: kindInboundEchoGrant},
-		// ADR-167: Phase 2 relay_map is accepted on protocol 1.1 only.
 		4: {wireType: protowire.BytesType, maxBytes: 32768, maxCount: 1, nested: kindRelayMap, minMinor: 1},
+		5: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, maxCount: 1, nested: kindPolicyFilter, minMinor: 2},
 	},
 	kindNetmapDelta: {
 		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
 		2: {wireType: protowire.BytesType, maxBytes: 16384, maxCount: MaxPeersPerView, nested: kindPeerView},
 		3: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: MaxPeersPerView},
 		4: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindInboundFilterUpdate},
-		// ADR-167: Phase 2 relay_map_update is accepted on protocol 1.1 only.
 		5: {wireType: protowire.BytesType, maxBytes: 32768, maxCount: 1, nested: kindRelayMap, minMinor: 1},
+		6: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindPolicyFilter, minMinor: 2},
+	},
+	kindPolicyFilter: {
+		1: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule},
+		2: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule},
+	},
+	kindPolicyRule: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxInt32},
+		3: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxInt32},
+		4: {wireType: protowire.BytesType, maxCount: MaxPortRangesPerRule, nested: kindPortRange},
+	},
+	kindPortRange: {
+		1: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxUint32},
+		2: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxUint32},
 	},
 	kindRelayMap: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -231,16 +243,14 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		6: {wireType: protowire.VarintType, maxCount: 1},
 	},
 	kindPeerView: {
-		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
-		2: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
-		3: {wireType: protowire.BytesType, maxBytes: MaxCIDRStringBytes, maxCount: MaxAddressesPerNode},
-		4: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxEndpointsPerPeer},
-		5: {wireType: protowire.VarintType, maxCount: 1},
-		6: {wireType: protowire.VarintType, maxCount: 1},
-		7: {wireType: protowire.VarintType, maxCount: 1},
-		// ADR-167, ADR-174: Phase 2 disco_public_key is accepted on protocol 1.1 only.
-		8: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1, minMinor: 1},
-		// ADR-167, ADR-180: Phase 2 home_relay_id and candidates are accepted on protocol 1.1 only.
+		1:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2:  {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
+		3:  {wireType: protowire.BytesType, maxBytes: MaxCIDRStringBytes, maxCount: MaxAddressesPerNode},
+		4:  {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxEndpointsPerPeer},
+		5:  {wireType: protowire.VarintType, maxCount: 1},
+		6:  {wireType: protowire.VarintType, maxCount: 1},
+		7:  {wireType: protowire.VarintType, maxCount: 1},
+		8:  {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1, minMinor: 1},
 		9:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxCandidatesPerPeer, minMinor: 1},
 	},
@@ -266,7 +276,9 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 }
 
 type prescanMeta struct {
-	sawDelta bool
+	sawDelta    bool
+	sawPolicy   bool
+	netmapMinor uint64
 }
 
 // prescanMessage walks raw protobuf wire bytes before proto.Unmarshal runs,
@@ -283,6 +295,9 @@ func prescanMessageForVersion(raw []byte, kind wireKind, allowEmpty bool, minor 
 	if len(raw) > MaxControlMessageBytes {
 		return ErrMessageTooLarge
 	}
+	if minor < 2 && (kind == kindPolicyFilter || kind == kindPolicyRule || kind == kindPortRange) {
+		return ErrMalformedMessage
+	}
 	if len(raw) == 0 {
 		if allowEmpty {
 			return nil
@@ -293,8 +308,12 @@ func prescanMessageForVersion(raw []byte, kind wireKind, allowEmpty bool, minor 
 	if err := prescanFields(raw, kind, minor, 0, &meta); err != nil {
 		return err
 	}
-	if meta.sawDelta && len(raw) > MaxSerializedDeltaBytes {
+	if (meta.sawDelta || kind == kindNetmapDelta) && len(raw) > MaxSerializedDeltaBytes {
 		return ErrDeltaTooLarge
+	}
+	// ADR-202: the codec scans with the widest field set. The minor can follow the payload.
+	if (kind == kindControllerMessage || kind == kindNetmapEnvelope) && meta.sawPolicy && meta.netmapMinor < 2 {
+		return fmt.Errorf("%w: policy filter requires protocol 1.2", ErrMalformedMessage)
 	}
 	return nil
 }
@@ -351,6 +370,18 @@ func prescanFields(raw []byte, kind wireKind, minor uint32, depth int, meta *pre
 		if kind == kindNetmapEnvelope && num == 11 {
 			meta.sawDelta = true
 		}
+		if kind == kindNetmapEnvelope && num == 2 {
+			value, size := protowire.ConsumeVarint(b)
+			if size < 0 || value > math.MaxUint32 {
+				return fmt.Errorf("%w: invalid protocol minor", ErrMalformedMessage)
+			}
+			meta.netmapMinor = value
+			b = b[size:]
+			continue
+		}
+		if rule.nested == kindPolicyFilter {
+			meta.sawPolicy = true
+		}
 
 		valLen, err := consumeFieldPayload(b, typ, rule, minor, depth, meta)
 		if err != nil {
@@ -364,8 +395,9 @@ func prescanFields(raw []byte, kind wireKind, minor uint32, depth int, meta *pre
 func consumeFieldPayload(b []byte, typ protowire.Type, rule fieldRule, minor uint32, depth int, meta *prescanMeta) (int, error) {
 	switch typ {
 	case protowire.VarintType:
-		_, vn := protowire.ConsumeVarint(b)
-		if vn < 0 {
+		value, vn := protowire.ConsumeVarint(b)
+		// AB-04: protobuf truncates oversized varints to the destination width.
+		if vn < 0 || (rule.maxVarint != 0 && value > rule.maxVarint) {
 			return 0, fmt.Errorf("%w: invalid varint", ErrMalformedMessage)
 		}
 		return vn, nil

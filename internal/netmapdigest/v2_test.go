@@ -353,7 +353,7 @@ func TestV2RejectsRelayMapOn10AndInvalidMinorsAndInputs(t *testing.T) {
 		t.Fatalf("1.0 EnvelopeDigest(delta) accepted relay_map_update: %v", err)
 	}
 
-	for _, badMinor := range []uint32{2, 99, math.MaxUint32} {
+	for _, badMinor := range []uint32{3, 99, math.MaxUint32} {
 		if _, err := AuthorizationDigestForVersion(buildGoldenSnapshot().GetSnapshot(), badMinor); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, controlproto.ErrUnsupportedVersion) {
 			t.Fatalf("bad minor %d auth err = %v", badMinor, err)
 		}
@@ -389,6 +389,13 @@ func TestV2RejectsRelayMapOn10AndInvalidMinorsAndInputs(t *testing.T) {
 }
 
 func FuzzNetmapDigestsV11(f *testing.F) {
+	for _, policy := range []*controlv1.NetmapEnvelope{goldenPolicyEnvelope(false, true), goldenPolicyEnvelope(true, false)} {
+		seed, err := proto.Marshal(policy)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(seed)
+	}
 	env := buildGoldenSnapshot()
 	env.ProtocolMinor = 1
 	env.GetSnapshot().RelayMap = buildGoldenRelayMap()
@@ -417,20 +424,22 @@ func FuzzNetmapDigestsV11(f *testing.F) {
 		if len(data) > controlproto.MaxControlMessageBytes {
 			return
 		}
-		decoded, err := controlproto.DecodeNetmapEnvelopeForVersion(data, 1)
-		if err != nil {
-			return
-		}
-		d1, err1 := EnvelopeDigestForVersion(decoded, 1)
-		d2, err2 := EnvelopeDigestForVersion(decoded, 1)
-		if (err1 == nil) != (err2 == nil) || d1 != d2 {
-			t.Fatalf("nondeterministic v1.1 EnvelopeDigest: err1=%v err2=%v", err1, err2)
-		}
-		if snap := decoded.GetSnapshot(); snap != nil {
-			a1, ea1 := AuthorizationDigestForVersion(snap, 1)
-			a2, ea2 := AuthorizationDigestForVersion(snap, 1)
-			if (ea1 == nil) != (ea2 == nil) || a1 != a2 {
-				t.Fatalf("nondeterministic v1.1 AuthorizationDigest: ea1=%v ea2=%v", ea1, ea2)
+		for _, minor := range []uint32{1, 2} {
+			decoded, err := controlproto.DecodeNetmapEnvelopeForVersion(data, minor)
+			if err != nil {
+				continue
+			}
+			d1, err1 := EnvelopeDigestForVersion(decoded, minor)
+			d2, err2 := EnvelopeDigestForVersion(decoded, minor)
+			if (err1 == nil) != (err2 == nil) || d1 != d2 {
+				t.Fatalf("nondeterministic EnvelopeDigest: err1=%v err2=%v", err1, err2)
+			}
+			if snap := decoded.GetSnapshot(); snap != nil {
+				a1, ea1 := AuthorizationDigestForVersion(snap, minor)
+				a2, ea2 := AuthorizationDigestForVersion(snap, minor)
+				if (ea1 == nil) != (ea2 == nil) || a1 != a2 {
+					t.Fatalf("nondeterministic AuthorizationDigest: ea1=%v ea2=%v", ea1, ea2)
+				}
 			}
 		}
 	})

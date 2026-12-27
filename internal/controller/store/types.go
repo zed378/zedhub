@@ -220,7 +220,19 @@ type PeerSnapshot struct {
 	Allocation      AddressAllocation
 	MayInitiateEcho bool
 	InboundGrantID  *ID
+	// What the policy allows from the peer and to it. Empty without a policy.
+	Inbound, Outbound []PeerPermission
 }
+
+// PeerPermission is one compiled policy rule for a peer (ADR-202).
+type PeerPermission struct {
+	IPv6     bool
+	Protocol string // echo, tcp or udp
+	Ports    []PortSpan
+}
+
+// PortSpan includes both ends.
+type PortSpan struct{ From, To uint16 }
 
 // NetmapSnapshotInput holds committed network state and the matching outbox high-water position (ADR-051).
 type NetmapSnapshotInput struct {
@@ -230,6 +242,11 @@ type NetmapSnapshotInput struct {
 	RelayMap           *RelayMapView
 	PolicyRevision     uint64
 	HighWaterCommitPos int64
+	// PolicyActive means that the permissions of the peers decide, not the echo grants.
+	PolicyActive bool
+	// FilterSent tells whether the last netmap of the recipient could carry a
+	// policy filter (ADR-203).
+	FilterSent bool
 }
 
 // PageRequest specifies cursor pagination bounds (00-API-STANDARDS.md).

@@ -53,4 +53,10 @@ func TestViewApplier_RelayMapValidatedForProtocolMinor(t *testing.T) {
 	if b.calls != 1 {
 		t.Fatalf("expected 1 barrier call, got %d", b.calls)
 	}
+
+	// ADR-202: rules that the packet filter cannot enforce yet stop the view.
+	snap.PolicyFilter = &controlv1.PolicyFilter{}
+	if err := a.ApplyView(context.Background(), agentnetmap.CandidateView{EffectiveView: snap, ProtocolMinor: 2, HistoryEpoch: 1, Seq: 3, PolicyRevision: 3}); err == nil || b.calls != 1 {
+		t.Fatalf("policy filter reached the barrier: %v, %d calls", err, b.calls)
+	}
 }

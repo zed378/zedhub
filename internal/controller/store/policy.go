@@ -15,6 +15,8 @@ var (
 const (
 	// PolicyUpdatedChangeKind is the netmap_outbox change_kind of a publication.
 	PolicyUpdatedChangeKind = "policy.updated"
+	// NodeProtocolChangeKind marks a node whose netmap changed with its protocol version.
+	NodeProtocolChangeKind = "node.protocol.changed"
 	// MaxPolicyWarnings bounds the warnings of one answer (initial value).
 	MaxPolicyWarnings = 100
 	// MaxAuditPolicyWarnings bounds the warnings in one audit event (initial value).

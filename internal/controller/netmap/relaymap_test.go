@@ -19,8 +19,13 @@ import (
 
 func setupRelayMapDB(t *testing.T, nowUnix int64) (*sqlite.Store, store.ID, store.ID, store.ID) {
 	t.Helper()
+	return setupRelayMapDBAt(t, filepath.Join(t.TempDir(), "hub.db"), nowUnix)
+}
+
+func setupRelayMapDBAt(t *testing.T, path string, nowUnix int64) (*sqlite.Store, store.ID, store.ID, store.ID) {
+	t.Helper()
 	ctx := context.Background()
-	s, err := sqlite.Open(ctx, sqlite.Config{Path: filepath.Join(t.TempDir(), "hub.db")})
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: path})
 	if err != nil {
 		t.Fatalf("sqlite.Open: %v", err)
 	}
@@ -313,47 +318,11 @@ func startSubDirect(t *testing.T, ctx context.Context, hub *Hub, netID, nodeID s
 	hub.subs[nodeID] = sub
 	hub.subsMu.Unlock()
 
-	snapIn, err := hub.repo.ReadNetworkSnapshotForNode(subCtx, netID, nodeID)
-	if err != nil {
-		sub.mu.Unlock()
-		t.Fatal(err)
-	}
-	nowUnix := hub.now().UTC().Unix()
-	snapMsg, err := compileSnapshotViewForVersion(snapIn, nowUnix, minor)
-	if err != nil {
-		sub.mu.Unlock()
-		t.Fatal(err)
-	}
-	issued, expires, err := computeSnapshotLease(nowUnix, snapIn.Recipient.ActiveKey.ExpiresAt)
-	if err != nil {
-		sub.mu.Unlock()
-		t.Fatal(err)
-	}
-	env := &controlv1.NetmapEnvelope{
-		ProtocolMajor:     1,
-		ProtocolMinor:     minor,
-		NetworkId:         netID.String(),
-		RecipientNodeId:   nodeID.String(),
-		HistoryEpoch:      epoch,
-		Seq:               1,
-		BaseSeq:           0,
-		PolicyRevision:    snapIn.PolicyRevision,
-		GeneratedUnixNs:   hub.now().UTC().UnixNano(),
-		LeaseIssuedUnixS:  issued,
-		LeaseExpiresUnixS: expires,
-		Payload:           &controlv1.NetmapEnvelope_Snapshot{Snapshot: snapMsg},
-	}
-	if err := controlproto.ValidateStrictP1NetmapEnvelopeForVersion(env, minor); err != nil {
-		sub.mu.Unlock()
-		t.Fatal(err)
-	}
-	out <- env
-	sub.seq = 1
-	sub.highWaterCommitPos = snapIn.HighWaterCommitPos
-	sub.policyRevision = snapIn.PolicyRevision
-	sub.lastView = snapMsg
-	sub.initialized = true
+	err = hub.initializeSubscriberLocked(subCtx, sub)
 	sub.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
 	return cancel
 }
 
@@ -396,7 +365,8 @@ func TestStreamNetmap_RejectsSubscriptionMinorMismatchAndUnsupported(t *testing.
 	}{
 		{"sess_10_req_11", 0, 1, codes.InvalidArgument},
 		{"sess_11_req_10", 1, 0, codes.InvalidArgument},
-		{"sess_12", 2, 2, codes.FailedPrecondition},
+		{"sess_12_req_11", 2, 1, codes.InvalidArgument},
+		{"sess_13", 3, 3, codes.FailedPrecondition},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &transport.AuthenticatedSession{

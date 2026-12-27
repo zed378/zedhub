@@ -249,11 +249,13 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 		}
 
 		var highWater int64
+		var filterSent bool
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT COALESCE(MAX(commit_pos), 0) FROM netmap_outbox WHERE network_id = ?`,
-			networkID[:],
-		).Scan(&highWater); err != nil {
+			`SELECT (SELECT COALESCE(MAX(commit_pos), 0) FROM netmap_outbox WHERE network_id = n.network_id), n.netmap_filter
+			 FROM nodes n WHERE n.network_id = ? AND n.node_id = ?`,
+			networkID[:], recipientNodeID[:],
+		).Scan(&highWater, &filterSent); err != nil {
 			return err
 		}
 
@@ -268,8 +270,12 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 		// connected by a directed echo_grants edge in either direction, and may_initiate_echo
 		// is true iff an edge (recipient -> peer) exists. With a policy the query returns
 		// all active peers, and the policy filters them below.
+		var allowed map[store.ID]peerPermissions
 		if active != nil {
 			limit = policy.MaxNodes + 1
+			if allowed, err = peerPermissionsOf(active, recipientNodeID); err != nil {
+				return err
+			}
 		}
 		rows, err := tx.QueryContext(
 			ctx,
@@ -370,9 +376,11 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 					gid := policyGrantID(networkID, p.Node.NodeID, recipientNodeID)
 					p.InboundGrantID = &gid
 				}
-				if !p.MayInitiateEcho && p.InboundGrantID == nil {
+				perms, ok := allowed[p.Node.NodeID]
+				if !ok {
 					continue
 				}
+				p.Inbound, p.Outbound = perms.in, perms.out
 			}
 			peers = append(peers, p)
 		}
@@ -392,6 +400,8 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			RelayMap:           relayMap,
 			PolicyRevision:     net.PolicyRevision,
 			HighWaterCommitPos: highWater,
+			PolicyActive:       active != nil,
+			FilterSent:         filterSent,
 		}
 		return nil
 	})

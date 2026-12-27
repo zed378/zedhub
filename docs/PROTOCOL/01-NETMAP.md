@@ -82,7 +82,7 @@ An allowed source cannot impersonate another node by supplying its tunnel addres
 
 ADR-029 settles SG-14 with a minimal reciprocal view. For an A-to-B permission, both endpoints learn the other's identity, node public key and tunnel addresses. The view also carries key expiry, lifecycle state, echo permission and any configured endpoint (ADR-051, ADR-055, ADR-091).
 B gains no reverse-initiation permission, and unrelated nodes remain invisible.
-P1 permits echo replies only for matching live requests (ADR-043, ADR-056). The P3 test matrix (SG-14) remains open.
+P1 permits echo replies only for matching live requests (ADR-043, ADR-056). Protocol 1.2 carries the complete policy of a node (below).
 See [network ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md).
 DNS, candidates, and routes must follow the same visibility boundary.
 See [DNS architecture](../ARCHITECTURE/08-DNS.md).
@@ -106,6 +106,24 @@ The following fields are defined in the [P1 protobuf schema](../../proto/zedhub/
 | `InboundFilterUpdate` | `1: bool replace_all`, `2: repeated InboundEchoGrant grants` | `replace_all` must be true in P1; a present update replaces the complete grant set, including replacement with an empty set. |
 
 Under ADR-051, a snapshot has `base_seq = 0` and `seq >= 1`. A delta has the installed history epoch, `base_seq` equal to the installed sequence, and `seq = base_seq + 1`. An exact duplicate `(history_epoch, seq)` with an identical canonical envelope digest is a no-op. A conflicting duplicate, stale sequence, gap, wrong base or epoch mismatch closes the stream and requests a fresh snapshot. Each subscription gets its own epoch: the durable startup counter in the high 32 bits and a subscription counter in the low 32 bits (ADR-114, round 31 refinement). The agent refuses snapshots from a lower `history_epoch` (`AB-10`). ADR-088 fixes the canonical binary SHA-256 `EnvelopeDigest` (all fields including endpoints) and `AuthorizationDigest` (identity, keys, addresses, grants, `may_initiate_echo`, and node-key expiry, excluding endpoints and lease timestamps), whose exact byte tables and golden vectors live in `MEMORY/specs/P1-08-netmap-delivery.md`. No private keys or credentials appear in these messages.
+
+### Policy filter (protocol 1.2)
+
+ADR-202 adds the compiled ACL policy to snapshots and deltas. The controller sends it on 1.2 only. Agents do not offer 1.2 before P3-07, so no agent receives it today.
+
+| Message | Fields (`number: type name`) | Semantics |
+|---|---|---|
+| `NetmapSnapshot` | `5: PolicyFilter policy_filter` | Absent while echo grants decide. Present, it alone decides about packets, also when it is empty; `inbound_grants` is then empty. |
+| `NetmapDelta` | `6: PolicyFilter policy_filter_update` | Absent means unchanged. Present replaces the whole filter. |
+| `PolicyFilter` | `1: repeated PolicyRule inbound_rules`, `2: repeated PolicyRule outbound_rules` | Inbound: the peer may connect to the recipient. Outbound: the recipient may connect to the peer. |
+| `PolicyRule` | `1: string peer_node_id`, `2: AddressFamily family`, `3: RuleProtocol protocol`, `4: repeated PortRange destination_ports` | At most one rule for each peer, family and protocol, sorted in this order. The peer is part of the view. |
+| `PortRange` | `1: uint32 from_port`, `2: uint32 to_port` | Both ends included. Ranges are ascending and neither overlap nor touch. A rule for echo has none, every other rule has at least one. |
+
+- A filter has at most 256 rules in each direction, and a rule at most 64 port ranges (`initial value`). A policy that needs more for some node is refused on submission. If a policy grows beyond this later because nodes join, the affected node gets an empty view and the policy status shows a warning.
+- An agent on 1.0 or 1.1 can only be told about ping in both address families. If its view contains any other permission, it gets an empty view at the new policy revision, never a part of its rules.
+- `AuthorizationDigest` uses the domain `authorization-digest/v2` and `EnvelopeDigest` the domain `envelope-digest/v5` exactly when a filter is present. All other digests stay as they are. The byte tables are in the [P3-06 specification](../../MEMORY/specs/P3-06-policy-compilation-and-peer-view.md).
+- When a node subscribes on 1.2 after an older version, or the other way, and a policy is in force, the controller first raises `policy_revision` (ADR-203). An agent therefore never sees two contents under one revision.
+- One change of the policy is one delta with the whole new filter and the peers it adds and removes.
 
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
@@ -249,6 +267,6 @@ These are required runtime tests to implement with the P1-06/07/08 handlers; no 
 
 ADR-030, ADR-051, ADR-055, ADR-057, ADR-058 and ADR-089 settle the typed wire contract, `may_initiate_echo`, policy revision/sequencer cutover, HMAC-protected installation record, atomic write and P1 restart behavior. ADR-114 and ADR-123 specify the durable controller counter and restore requirements. SG-01 revocation-convergence evidence remains open.
 ADR-029 and ADR-051 settle the SG-16 deny-barrier and wire-revision direction; ADR-057 requires the gate to stay closed after every restart until a fresh authenticated full snapshot arrives.
-ADR-029 settles the SG-14 minimal reciprocal view. ADR-043 and ADR-056 specify P1 echo replies. Live-state evidence (SG-13) and the P3 test matrix remain open.
+ADR-029 settles the SG-14 minimal reciprocal view. ADR-043 and ADR-056 specify P1 echo replies. ADR-202 defines how the compiled policy travels. Its enforcement and the reply rules for TCP and UDP (SG-13) follow with P3-07.
 ADR-045 settles SG-01 outage, expiry and clock direction. ADR-046 and ADR-060 set initial control and admission budgets. SG-03 measurements remain open. ADR-042 and ADR-055 specify the PG-14 enforcement hook, rule layout and failure behavior.
 These remaining items stay open in the [backlog](../../TASKS/BACKLOG.md).

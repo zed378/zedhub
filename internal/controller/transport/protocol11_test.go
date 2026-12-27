@@ -278,14 +278,15 @@ func TestTransport_NegotiationTable(t *testing.T) {
 		{"agent_10_only", 0, 0, false, 0},
 		{"agent_10_to_11", 0, 1, false, 1},
 		{"agent_11_only", 1, 1, false, 1},
-		{"agent_12_only", 2, 2, true, 0},
+		{"agent_12_only", 2, 2, false, 2},
+		{"agent_13_only", 3, 3, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			var opts []grpc.CallOption
 			if tc.wantErr {
-				// Bypass client-side BoundedCodec so the server actually receives the 1.2 offer.
+				// Bypass client-side bounds so the server receives the unsupported offer.
 				opts = append(opts, grpc.ForceCodecV2(rawTestCodec{}))
 			}
 			stream, err := client.Connect(ctx, opts...)

@@ -34,6 +34,8 @@ const (
 	DefaultKeyExpiryMargin = 5 * time.Minute
 
 	outboxPollBatchLimit = 200
+	// filterMinor is the first protocol 1.x that carries a policy filter (ADR-202).
+	filterMinor = 2
 	// ADR-103: retry bounds are initial values until measured.
 	outboxRetryMin = time.Second
 	outboxRetryMax = 30 * time.Second
@@ -373,6 +375,16 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	}
 	now := h.now().UTC()
 	nowUnix := now.Unix()
+	// ADR-203: the version decides what the view contains, so a change of it needs
+	// a new policy revision.
+	if filter := sub.protocolMinor >= filterMinor; filter != snapInput.FilterSent {
+		if err := h.repo.SetNodeNetmapFilter(ctx, sub.networkID, sub.nodeID, filter, nowUnix); err != nil {
+			return mapStoreNetmapError(err)
+		}
+		if snapInput, err = h.repo.ReadNetworkSnapshotForNode(ctx, sub.networkID, sub.nodeID); err != nil {
+			return mapStoreNetmapError(err)
+		}
+	}
 	if snapInput.Recipient.Node.State != store.NodeStateActive {
 		return status.Error(codes.PermissionDenied, "node membership is not active")
 	}
@@ -556,6 +568,10 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 
 // sendDeltaLocked sends the difference between the last sent view and nextSnap.
 func (h *Hub) sendDeltaLocked(sub *subscriberState, nextSnap *controlv1.NetmapSnapshot, rev uint64, now time.Time) error {
+	// The policy of a network never ends (ADR-201). A delta could not say that it did.
+	if sub.lastView.GetPolicyFilter() != nil && nextSnap.GetPolicyFilter() == nil {
+		return status.Error(codes.Aborted, "policy filter disappeared")
+	}
 	delta := compileDelta(sub.lastView, nextSnap)
 	if delta == nil {
 		// ADR-051: unchanged content still establishes the committed revision
@@ -677,6 +693,11 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 
 	peers := make([]*controlv1.PeerView, 0, len(in.Peers))
 	grants := make([]*controlv1.InboundEchoGrant, 0, len(in.Peers))
+	var filter *controlv1.PolicyFilter
+	if in.PolicyActive && minor >= filterMinor {
+		filter = &controlv1.PolicyFilter{}
+	}
+	echoOnly := true
 	for _, p := range in.Peers {
 		if p.Node.NetworkID != in.Recipient.Node.NetworkID {
 			return nil, status.Error(codes.Internal, "cross-network peer in snapshot input")
@@ -687,10 +708,11 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		if p.Node.State != store.NodeStateActive || p.ActiveKey.ExpiresAt <= nowUnix {
 			continue
 		}
-		// ADR-029: minimal reciprocal view includes only peers connected by an echo grant.
-		if !p.MayInitiateEcho && p.InboundGrantID == nil {
+		// ADR-029: minimal reciprocal view includes only peers with a permission.
+		if !p.MayInitiateEcho && p.InboundGrantID == nil && len(p.Inbound) == 0 && len(p.Outbound) == 0 {
 			continue
 		}
+		echoOnly = echoOnly && isEchoPair(p.Inbound) && isEchoPair(p.Outbound)
 		p4 := netip.AddrFrom4(p.Allocation.IPv4).String() + "/32"
 		p6 := netip.AddrFrom16(p.Allocation.IPv6).String() + "/128"
 		var endpoints []string
@@ -711,7 +733,10 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 			view.DiscoPublicKey = append([]byte(nil), p.ActiveKey.DiscoPubKey[:]...)
 		}
 		peers = append(peers, view)
-		if p.InboundGrantID != nil {
+		if filter != nil {
+			filter.InboundRules = appendRules(filter.InboundRules, view.NodeId, p.Inbound)
+			filter.OutboundRules = appendRules(filter.OutboundRules, view.NodeId, p.Outbound)
+		} else if p.InboundGrantID != nil {
 			grants = append(grants, &controlv1.InboundEchoGrant{
 				GrantId:      p.InboundGrantID.String(),
 				SourceNodeId: p.Node.NodeID.String(),
@@ -720,6 +745,10 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		}
 	}
 
+	if in.PolicyActive && filter == nil && !echoOnly {
+		// ADR-202: an agent that cannot be told all its rules gets none.
+		peers, grants = nil, nil
+	}
 	if len(peers) > controlproto.MaxPeersPerView {
 		return nil, status.Error(codes.FailedPrecondition, "peer count exceeds P1 maximum")
 	}
@@ -736,6 +765,12 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		}
 		return strings.Compare(a.GetGrantId(), b.GetGrantId())
 	})
+	// The rules of one peer are in order already.
+	for _, rules := range [][]*controlv1.PolicyRule{filter.GetInboundRules(), filter.GetOutboundRules()} {
+		slices.SortStableFunc(rules, func(a, b *controlv1.PolicyRule) int {
+			return strings.Compare(a.GetPeerNodeId(), b.GetPeerNodeId())
+		})
+	}
 
 	var relayMap *controlv1.RelayMap
 	// ADR-167: protocol 1.0 never carries relay_map so Phase 1 agents and digests stay unchanged.
@@ -752,7 +787,37 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		Peers:         peers,
 		InboundGrants: grants,
 		RelayMap:      relayMap,
+		PolicyFilter:  filter,
 	}, nil
+}
+
+// isEchoPair tells whether protocol 1.0 and 1.1 can express the permissions of
+// one direction: ping in both address families or nothing.
+func isEchoPair(perms []store.PeerPermission) bool {
+	return len(perms) == 0 || len(perms) == 2 && perms[0].Protocol == "echo" && perms[1].Protocol == "echo" && perms[0].IPv6 != perms[1].IPv6
+}
+
+func appendRules(rules []*controlv1.PolicyRule, peerID string, perms []store.PeerPermission) []*controlv1.PolicyRule {
+	for _, p := range perms {
+		r := &controlv1.PolicyRule{PeerNodeId: peerID, Family: controlv1.AddressFamily_ADDRESS_FAMILY_IPV4}
+		if p.IPv6 {
+			r.Family = controlv1.AddressFamily_ADDRESS_FAMILY_IPV6
+		}
+		// An unknown protocol stays unspecified, which the validation refuses.
+		switch p.Protocol {
+		case "echo":
+			r.Protocol = controlv1.RuleProtocol_RULE_PROTOCOL_ECHO
+		case "tcp":
+			r.Protocol = controlv1.RuleProtocol_RULE_PROTOCOL_TCP
+		case "udp":
+			r.Protocol = controlv1.RuleProtocol_RULE_PROTOCOL_UDP
+		}
+		for _, x := range p.Ports {
+			r.DestinationPorts = append(r.DestinationPorts, &controlv1.PortRange{FromPort: uint32(x.From), ToPort: uint32(x.To)})
+		}
+		rules = append(rules, r)
+	}
+	return rules
 }
 
 // checkRelayMapSuccessor refuses to send a relay map that is older than the last
@@ -899,6 +964,10 @@ func compileDelta(prev, next *controlv1.NetmapSnapshot) *controlv1.NetmapDelta {
 		changed = true
 	}
 
+	if !proto.Equal(prev.GetPolicyFilter(), next.GetPolicyFilter()) && next.GetPolicyFilter() != nil {
+		delta.PolicyFilterUpdate = proto.Clone(next.GetPolicyFilter()).(*controlv1.PolicyFilter)
+		changed = true
+	}
 	if !proto.Equal(prev.GetRelayMap(), next.GetRelayMap()) && next.GetRelayMap() != nil {
 		delta.RelayMapUpdate = proto.Clone(next.GetRelayMap()).(*controlv1.RelayMap)
 		changed = true

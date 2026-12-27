@@ -381,6 +381,8 @@ func FuzzDecodeAgentMessage(f *testing.F) {
 }
 
 func FuzzDecodeControllerMessage(f *testing.F) {
+	f.Add(mustMarshal(f, wrappedPolicy(policySnapshot())))
+	f.Add(mustMarshal(f, wrappedPolicy(policyDelta())))
 	helloRaw := mustMarshal(f, &controlv1.ControllerMessage{
 		Payload: &controlv1.ControllerMessage_Hello{
 			Hello: &controlv1.VersionHelloResponse{SelectedMajor: 1, SelectedMinor: 0},
@@ -409,12 +411,11 @@ func FuzzDecodeControllerMessage(f *testing.F) {
 	f.Add([]byte{0x12, 0x00})
 	f.Add(append([]byte{0x7a, 0x80, 0x80, 0x40}, make([]byte, 1<<20)...)) // Oversized unknown field.
 	f.Fuzz(func(t *testing.T, data []byte) {
-		msg, err := DecodeControllerMessage(data)
-		if err != nil {
-			return
-		}
-		if err := ValidateControllerMessage(msg); err != nil {
-			t.Fatalf("decoded ControllerMessage failed ValidateControllerMessage: %v", err)
+		for _, minor := range []uint32{0, 1, 2} {
+			msg, err := DecodeControllerMessageForVersion(data, minor)
+			if err == nil && ValidateControllerMessageForVersion(msg, minor) != nil {
+				t.Fatal("decoded controller message failed validation")
+			}
 		}
 	})
 }
@@ -496,6 +497,8 @@ func TestAB04KeepaliveRejectsMalformedWire(t *testing.T) {
 }
 
 func FuzzDecodeNetmapEnvelope(f *testing.F) {
+	f.Add(mustMarshal(f, policySnapshot()))
+	f.Add(mustMarshal(f, policyDelta()))
 	snapRaw := mustMarshal(f, &controlv1.NetmapEnvelope{
 		ProtocolMajor:   1,
 		ProtocolMinor:   0,
@@ -551,12 +554,11 @@ func FuzzDecodeNetmapEnvelope(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0x5a, 0x00})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		env, err := DecodeNetmapEnvelope(data)
-		if err != nil {
-			return
-		}
-		if err := ValidateNetmapEnvelope(env); err != nil {
-			t.Fatalf("decoded NetmapEnvelope failed ValidateNetmapEnvelope: %v", err)
+		for _, minor := range []uint32{0, 1, 2} {
+			env, err := DecodeNetmapEnvelopeForVersion(data, minor)
+			if err == nil && ValidateNetmapEnvelopeForVersion(env, minor) != nil {
+				t.Fatal("decoded envelope failed validation")
+			}
 		}
 	})
 }

@@ -45,6 +45,8 @@ type Repository interface {
 	// reports whether it changed anything. The same key again is a no-op; any
 	// other key, or a key of another node, returns ErrConflict (ADR-173).
 	SetNodeDiscoKey(ctx context.Context, params SetNodeDiscoKeyParams) (bool, error)
+	// SetNodeNetmapFilter records whether the netmaps of a node can carry a policy filter (ADR-203).
+	SetNodeNetmapFilter(ctx context.Context, networkID, nodeID ID, filter bool, nowUnix int64) error
 	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
 
 	// Echo grants (ADR-029, ADR-043, ADR-062)

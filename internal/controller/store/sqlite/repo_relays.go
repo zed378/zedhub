@@ -1090,8 +1090,12 @@ func (s *Store) LookupRelayTokenEligibility(ctx context.Context, networkID, sour
 		if err != nil {
 			return err
 		}
-		if active != nil && !active.AllowsEcho(sourceNodeID, destNodeID) && !active.AllowsEcho(destNodeID, sourceNodeID) {
-			return store.ErrNotFound
+		if active != nil {
+			if ok, err := seeEachOther(active, sourceNodeID, destNodeID); err != nil {
+				return err
+			} else if !ok {
+				return store.ErrNotFound
+			}
 		}
 		var srcIDB, srcPubB, dstIDB, dstPubB []byte
 		var el store.RelayTokenEligibility

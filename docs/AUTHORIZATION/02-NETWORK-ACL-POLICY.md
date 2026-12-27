@@ -1,6 +1,6 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201). The controller checks, stores and publishes policies since P3-05, with echo rules for both address families only. Compilation of TCP and UDP rules (P3-06) and their enforcement (P3-07) are not implemented. Baseline: 2026-12-02.
+**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202). The controller checks, stores and publishes policies since P3-05, with echo rules for both address families only. Since P3-06 it compiles all rules for each node and can send them on protocol 1.2. Agents do not enforce TCP and UDP rules yet (P3-07), so the controller refuses to publish them. Baseline: 2026-12-02.
 
 This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 and ADR-197 the policy is a versioned JSON document with explicit allow rules only, while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
@@ -106,7 +106,7 @@ The control protocol and netmap sequencing are specified in [Control Protocol](.
 
 An allow from one node to another must not silently become permission to initiate traffic in the reverse direction. However, WireGuard peer setup and authorized replies require a consistent treatment of reciprocal peer information.
 
-For an A-to-B permission, both endpoints learn the other's identity, node public key, tunnel addresses and configured UDP endpoint, if present (ADR-029, ADR-091). Each peer view carries the recipient's `may_initiate_echo` permission, which defaults to false (ADR-055). B gains no reverse-initiation permission and unrelated nodes stay invisible. The P3 test matrix remains open in SG-14. Do not distribute the full network peer list.
+For an A-to-B permission, both endpoints learn the other's identity, node public key, tunnel addresses and configured UDP endpoint, if present (ADR-029, ADR-091). Each peer view carries the recipient's `may_initiate_echo` permission, which defaults to false (ADR-055). B gains no reverse-initiation permission and unrelated nodes stay invisible. With a published policy the same holds for every protocol: two nodes see each other exactly when some rule allows something between them in at least one direction, and the view states the direction of every rule (ADR-202). Do not distribute the full network peer list.
 
 In P1, a directional ping grant permits only Echo Request initiation: ICMPv4 type 8 code 0 or ICMPv6 type 128 code 0 (ADR-043). An Echo Reply, ICMPv4 type 0 code 0 or ICMPv6 type 129 code 0, is allowed only when it reverses a live request recorded by the initiating agent and matches the network and policy revision, node identities, tunnel source and destination, address family, identifier and sequence. A reply grants no reverse-initiation permission. No ICMP error classes pass in P1, including path-MTU and unreachable diagnostics (ADR-043). Live requests are limited to 2,048 per address family and 4,096 per agent. Entries expire 5 seconds after insertion, with garbage collection every second (initial values, ADR-056). Requests that do not fit are dropped.
 

@@ -193,7 +193,6 @@ Direct setup time, relay overhead, and agent resource use are unmeasured and mus
 | Gap | Required resolution |
 |---|---|
 | SG-13 | ADR-043/055/056 settle P1 echo matching, live-set bounds/timeout and pre-defragmentation rejection. P1 requires capacity, expiry, insertion-failure and userspace fragment evidence (ADR-118). Later non-port protocols and IPv6 control traffic remain open. |
-| SG-14 | The P3 test matrix remains open; ADR-029 settles the P1/P2 grant direction and minimal reciprocal peer view. |
 | SG-16 | ADR-051/055/057 settle revision semantics, five-step barrier and fresh-snapshot-only restart. ADR-088/089 settle canonical digest direction and the single versioned protected floor/pending/committed record. P1-08 exact encoding integration (PG-09) and crash-ordering evidence (SG-16) remain required. |
 | PG-14 | ADR-055 fixes `inet zedhub_filter`, chains/hooks/sets, outbound permission and detach-on-failure. ADR-092 settles MTU and backend-default queues. Record the exact defaults, MTU/drop evidence, supported-kernel pre-defragmentation ordering and AB-10/AB-11/AB-12 evidence for the P1 userspace backend (ADR-118). |
 

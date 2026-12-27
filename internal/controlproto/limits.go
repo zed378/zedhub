@@ -36,9 +36,12 @@ const (
 	// keep comparing against SupportedProtocolMinor until wired for 1.1.
 	SupportedProtocolMajor uint32 = 1
 	SupportedProtocolMinor uint32 = 0
-	// Negotiable minor range for version-aware entry points (ADR-167).
+	// Negotiable minor range for version-aware entry points (ADR-167, ADR-202).
 	MinSupportedProtocolMinor uint32 = 0
-	MaxSupportedProtocolMinor uint32 = 1
+	MaxSupportedProtocolMinor uint32 = 2
+	// MaxOfferedProtocolMinor is what agents ask for. It stays below 1.2 until
+	// they enforce a policy filter (P3-07, ADR-202).
+	MaxOfferedProtocolMinor uint32 = 1
 
 	// Fixed cryptographic and identifier widths (ADR-040, ADR-054, ADR-062, ADR-072).
 	CanonicalUUIDLength     = 36
@@ -65,6 +68,10 @@ const (
 	// MaxCandidatesPerPeer includes the administrator's endpoint (ADR-127,
 	// ADR-169, ADR-180, initial value).
 	MaxCandidatesPerPeer = 8
+
+	// Bounds of one policy filter (ADR-202, initial values).
+	MaxPolicyRulesPerDirection = 256
+	MaxPortRangesPerRule       = 64
 
 	// Relay map and token message bounds (initial values, P2-04 sections 9.3, 9.4, 13.1, 13.7).
 	MaxEnabledRelays           = 16

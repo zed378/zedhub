@@ -3614,3 +3614,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Closing the stream of an old agent: it would keep its wider view until the lease ends. Inbound rules only: the sender could not tell its own new connections from replies (SG-13). A flag for "has a policy" next to the filter: two ways to say the same.
 
 **Consequences**: One TCP rule for a node cuts the ping of that node while its agent is old. A policy may become too large for a view when more nodes join; the affected node then gets an empty view and the policy status shows a warning.
+
+## ADR-203 — A changed protocol version of a node moves the policy revision
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-06 (adds to ADR-051, ADR-171 and ADR-202) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: An agent refuses a netmap with the `policy_revision` it knows and another authorization digest (ADR-051). It stores both, also across restarts. With a published policy a node gets other content on 1.2 than on 1.0 or 1.1 (ADR-202). An agent that is upgraded to 1.2, or downgraded, would refuse every netmap until somebody changes the network. ADR-171 removed the same trap for the relay map by leaving it out of the digest. The rules of a policy cannot be left out.
+
+**Decision**: The controller stores for each node whether its last netmap was on protocol 1.2 or later (`nodes.netmap_filter`, migration 13). When a node subscribes with the other kind, the controller stores that in one transaction. If a policy is in force, the same transaction raises the policy revision and writes an outbox event. The node then gets its snapshot at the new revision. A node counts as older than 1.2 until its first subscription.
+
+**Alternatives considered**: Storing the version in the protected record of the agent and skipping the comparison after a change: a new record format, and no check exactly at the change (rejected in ADR-171 too). A digest that does not depend on the version: impossible, because an old agent gets an empty view when it cannot be told all rules.
+
+**Consequences**: The rule of the agent stays as strict as before. A node that keeps changing its version causes one small write for each connection, and an administrator who edits the policy at that moment must reload it (`412`). The write has no audit event, because no administrator acts.

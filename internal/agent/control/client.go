@@ -229,7 +229,7 @@ func newClient(cfg ClientConfig, requireNetmap bool) (*Client, error) {
 			MinimumMajor: controlproto.SupportedProtocolMajor,
 			MaximumMajor: controlproto.SupportedProtocolMajor,
 			MinimumMinor: controlproto.MinSupportedProtocolMinor,
-			MaximumMinor: controlproto.MaxSupportedProtocolMinor,
+			MaximumMinor: controlproto.MaxOfferedProtocolMinor,
 		}
 	} else {
 		// Clone caller-provided OfferHello so later external mutations cannot alter

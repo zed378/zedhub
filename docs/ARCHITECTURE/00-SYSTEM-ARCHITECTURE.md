@@ -113,5 +113,5 @@ Zedhub is wire-incompatible with other VPN products; prior art does not authoriz
 Q-02 sets initial deployment targets. Q-03 selects one relay VPS (ADR-021). Q-09 requires Linux, Windows and macOS agents for 1.0 (ADR-033).
 Performance claims must use labelled targets from the [measurement method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
-Open gaps for the architecture documents (PG-07, PG-13, PG-14, SG-01, SG-06, SG-14) are listed in the [backlog](../../TASKS/BACKLOG.md).
+Open gaps for the architecture documents (PG-07, PG-13, PG-14, SG-01, SG-06) are listed in the [backlog](../../TASKS/BACKLOG.md).
 They identify unspecified contracts and do not approve new decisions.

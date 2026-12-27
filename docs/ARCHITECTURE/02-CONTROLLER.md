@@ -81,7 +81,7 @@ Roles are owner, network-admin, network-auditor, and member under the [RBAC cont
 Every state-changing admin action writes an audit event in the same transaction as the change.
 Audit failure must not produce an unaudited committed admin change.
 
-The controller compiles default-deny policy into peer visibility and inbound packet filters.
+The controller compiles default-deny policy into peer visibility and packet filters. It compiles the view of one node when it reads the netmap of that node, in the same read transaction, and keeps no compiled copy (ADR-202).
 It must not distribute unrelated network peers as a convenience for traversal or DNS.
 Agent AllowedIPs are restricted to peer addresses and approved routes.
 The planned console must use the same REST capabilities as other administrators, with no console-only authorization bypass.

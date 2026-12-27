@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -978,8 +977,9 @@ func TestServiceSecondRunRefused(t *testing.T) {
 	})
 }
 
+// synctest.Test does not return while a goroutine of the bubble still runs, so a
+// leak fails here without counting the goroutines of the whole process.
 func TestServiceCancelJoinsProbesNoGoroutineLeak(t *testing.T) {
-	before := runtime.NumGoroutine()
 	synctest.Test(t, func(t *testing.T) {
 		clk := newFakeClock()
 		reader := &fakeMapReader{
@@ -1014,9 +1014,6 @@ func TestServiceCancelJoinsProbesNoGoroutineLeak(t *testing.T) {
 			t.Fatalf("Run = %v, want context.Canceled", err)
 		}
 	})
-	if after := runtime.NumGoroutine(); after > before {
-		t.Fatalf("goroutines leaked: before=%d after=%d", before, after)
-	}
 }
 
 func TestServiceHomeDownTimerFailoverAndReset(t *testing.T) {

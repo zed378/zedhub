@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -870,8 +869,8 @@ func TestIndependenceSlowRelayDoesNotBlockCandidates(t *testing.T) {
 	})
 }
 
+// synctest.Test does not return while a goroutine of the bubble still runs.
 func TestErrorAndTimeoutRetryWithBackoffAndCancelJoinsCalls(t *testing.T) {
-	before := runtime.NumGoroutine()
 	synctest.Test(t, func(t *testing.T) {
 		clk := newFakeClock()
 		events := &eventLog{}
@@ -952,9 +951,6 @@ func TestErrorAndTimeoutRetryWithBackoffAndCancelJoinsCalls(t *testing.T) {
 			t.Fatalf("Run = %v, want context.Canceled", err)
 		}
 	})
-	if after := runtime.NumGoroutine(); after > before {
-		t.Fatalf("goroutines leaked: before=%d after=%d", before, after)
-	}
 }
 
 func TestContextCancelJoinsOpenCall(t *testing.T) {

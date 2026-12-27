@@ -112,6 +112,7 @@ func cloneView(v InstalledView) InstalledView {
 	v.Peers = slices.Clone(v.Peers)
 	for i := range v.Peers {
 		v.Peers[i].Addresses = slices.Clone(v.Peers[i].Addresses)
+		v.Peers[i].EchoAddresses = slices.Clone(v.Peers[i].EchoAddresses)
 	}
 	return v
 }
@@ -138,6 +139,14 @@ func validView(v InstalledView) bool {
 			return false
 		}
 		ids[p.NodeID], keys[p.NodePublicKey] = true, true
+		if len(p.EchoAddresses) > len(p.Addresses) {
+			return false
+		}
+		for j, addr := range p.EchoAddresses {
+			if !slices.Contains(p.Addresses, addr) || slices.Contains(p.EchoAddresses[:j], addr) {
+				return false
+			}
+		}
 		for _, addr := range p.Addresses {
 			if !validAddress(addr) || addresses[addr] || ownAddrs[addr] {
 				return false

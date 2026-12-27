@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
@@ -27,12 +29,25 @@ type nftManager struct {
 	refusalCloseErr       error
 	owned                 bool
 	unknown               bool
-	// closedVerified is set only by a successful VerifyStaticSets that found the
-	// gate empty and is cleared by every later mutation attempt. OpenGate may skip its
-	// own pre-open readback, which would repeat that check (ADR-140 option C
-	// shortens the closed window). The post-open readback still runs (ADR-055).
-	closedVerified bool
+	// proof is what the last operation of this manager read back. Every later
+	// operation takes it away first, so it never outlives a change attempt.
+	proof closedProof
+	// run executes nft and reports whether it started. Tests replace it.
+	run func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args []string) (bool, error)
 }
+
+// closedProof lets an operation skip a readback that would only repeat the one
+// before it, which shortens the time the gate is closed (ADR-140 option C).
+// The full check before opening and the one after it always run (ADR-055).
+type closedProof int
+
+const (
+	proofNone closedProof = iota
+	// proofGateClosed: CloseGate read the structure, then an empty gate.
+	proofGateClosed
+	// proofAllVerified: VerifyStaticSets also matched every static set.
+	proofAllVerified
+)
 
 var _ Manager = (*nftManager)(nil)
 
@@ -56,13 +71,15 @@ func newNFTManager(cfg Config) (*nftManager, error) {
 	if nftBin == "" {
 		nftBin = "nft"
 	}
-	return &nftManager{
+	m := &nftManager{
 		operation: make(chan struct{}, 1),
 		table:     table,
 		ifname:    cfg.InterfaceName,
 		timeout:   timeout,
 		nftBin:    nftBin,
-	}, nil
+	}
+	m.run = m.runProcess
+	return m, nil
 }
 
 // TableName returns the configured nftables table name.
@@ -98,7 +115,7 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 		return err
 	}
 	defer m.releaseOperation()
-	m.closedVerified = false
+	m.proof = proofNone
 
 	if m.unknown {
 		return ErrTransactionUnknownOutcome
@@ -106,7 +123,7 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 	if err := m.checkNFTVersionLocked(ctx); err != nil {
 		return err
 	}
-	_, exists, err := m.readbackLocked(ctx)
+	_, exists, err := m.readbackLocked(ctx, "gate_open")
 	if err != nil {
 		if exists {
 			return fmt.Errorf("%w: %w", ErrOwnershipCollision, err)
@@ -133,11 +150,11 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 		if err := m.applyLocked(ctx, liveScript); err != nil {
 			return err
 		}
-		snap, exists, rErr := m.readbackLocked(ctx)
+		snap, exists, rErr := m.readbackLocked(ctx, append(stateSetNames(), "gate_open")...)
 		if rErr != nil {
 			return rErr
 		}
-		if !exists || len(snap.GateOpen) != 0 || snap.Live4Count != 0 || snap.Live6Count != 0 {
+		if !exists || len(snap.GateOpen) != 0 || snap.Live4Count != 0 || snap.Live6Count != 0 || snap.FlowCount != 0 {
 			return fmt.Errorf("%w: failed to close existing owned table", ErrReadbackMismatch)
 		}
 		return nil
@@ -151,11 +168,11 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 		return err
 	}
 	m.owned = true
-	snap, created, rErr := m.readbackLocked(ctx)
+	snap, created, rErr := m.readbackLocked(ctx, append(stateSetNames(), staticSetNames()...)...)
 	if rErr != nil {
 		return rErr
 	}
-	if !created || len(snap.GateOpen) != 0 || snap.Live4Count != 0 || snap.Live6Count != 0 {
+	if !created || len(snap.GateOpen) != 0 || snap.Live4Count != 0 || snap.Live6Count != 0 || snap.FlowCount != 0 {
 		return fmt.Errorf("%w: newly created table not verified closed", ErrReadbackMismatch)
 	}
 	if err := VerifyStaticSets(snap, admission.FilterPolicy{}, ""); err != nil {
@@ -170,12 +187,16 @@ func (m *nftManager) CloseGate(ctx context.Context) error {
 		return err
 	}
 	defer m.releaseOperation()
-	m.closedVerified = false
+	m.proof = proofNone
 
 	if _, err := m.requireOwnedLocked(ctx, false); err != nil {
 		return err
 	}
-	return m.closeGateLocked(ctx)
+	if err := m.closeGateLocked(ctx); err != nil {
+		return err
+	}
+	m.proof = proofGateClosed
+	return nil
 }
 
 // CloseGateOnVersionRefusal permits only the ADR-106 gate flush. The caller must
@@ -187,7 +208,7 @@ func (m *nftManager) CloseGateOnVersionRefusal(ctx context.Context) error {
 		return err
 	}
 	defer m.releaseOperation()
-	m.closedVerified = false
+	m.proof = proofNone
 	if m.refusalCloseAttempted {
 		return m.refusalCloseErr
 	}
@@ -207,6 +228,10 @@ func (m *nftManager) CloseGateOnVersionRefusal(ctx context.Context) error {
 	return m.refusalCloseErr
 }
 
+// closeGateLocked reads back only gate_open. Its callers verified the structure
+// just before, the flush cannot change it, and nothing opens the gate again
+// without a full check. A second listing of the rules would only keep the gate
+// closed for longer (ADR-140, ADR-204).
 func (m *nftManager) closeGateLocked(ctx context.Context) error {
 	script, err := RenderFlushGate(m.table)
 	if err != nil {
@@ -215,23 +240,27 @@ func (m *nftManager) closeGateLocked(ctx context.Context) error {
 	if err := m.applyLocked(ctx, script); err != nil {
 		return err
 	}
-	snap, exists, rErr := m.readbackLocked(ctx)
-	if rErr != nil {
-		return rErr
+	raw, _, err := m.runNFT(ctx, nil, "-j", "list", "set", "inet", m.table, "gate_open")
+	if err != nil {
+		return err
 	}
-	if !exists || len(snap.GateOpen) != 0 {
+	gate, err := parseAndVerifySetJSON(raw, m.table, m.ifname, "gate_open")
+	if err != nil {
+		return err
+	}
+	if len(gate.Elem) != 0 {
 		return fmt.Errorf("%w: gate_open not empty after flush", ErrReadbackMismatch)
 	}
 	return nil
 }
 
-// FlushLiveSets clears both live4 and live6 dynamic sets.
+// FlushLiveSets clears the echo requests and the flows that this node opened.
 func (m *nftManager) FlushLiveSets(ctx context.Context) error {
 	if err := m.acquireOperation(ctx); err != nil {
 		return err
 	}
 	defer m.releaseOperation()
-	m.closedVerified = false
+	m.proof = proofNone
 
 	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
 		return err
@@ -250,10 +279,13 @@ func (m *nftManager) ReplaceSets(ctx context.Context, policy admission.FilterPol
 		return err
 	}
 	defer m.releaseOperation()
-	m.closedVerified = false
+	skipReadback := m.proof == proofGateClosed && m.owned && !m.unknown
+	m.proof = proofNone
 
-	if _, err := m.requireOwnedLocked(ctx, true); err != nil {
-		return err
+	if !skipReadback {
+		if _, err := m.requireOwnedLocked(ctx, true); err != nil {
+			return err
+		}
 	}
 	script, err := RenderReplaceSets(m.table, policy)
 	if err != nil {
@@ -271,8 +303,8 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 	defer m.releaseOperation()
 
 	// ADR-055 / AB-10: a failed verification supersedes any earlier success.
-	m.closedVerified = false
-	snap, exists, err := m.readbackLocked(ctx)
+	m.proof = proofNone
+	snap, exists, err := m.readbackLocked(ctx, staticSetNames()...)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +314,9 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 	if err := VerifyStaticSets(snap, policy, gateOpenIF); err != nil {
 		return nil, err
 	}
-	m.closedVerified = gateOpenIF == "" && m.owned && !m.unknown
+	if gateOpenIF == "" && m.owned && !m.unknown {
+		m.proof = proofAllVerified
+	}
 	return snap, nil
 }
 
@@ -294,8 +328,8 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 	}
 	defer m.releaseOperation()
 	// ADR-055 / AB-10: consume verification even when validation fails before a write.
-	skipReadback := m.closedVerified && m.owned && !m.unknown
-	m.closedVerified = false
+	skipReadback := m.proof == proofAllVerified && m.owned && !m.unknown
+	m.proof = proofNone
 
 	// Reject an invalid lifetime before any nft process runs (ADR-045, AB-10).
 	script, err := RenderOpenGate(m.table, m.ifname, ttl)
@@ -327,7 +361,7 @@ func (m *nftManager) OpenGate(ctx context.Context, ttl time.Duration) (err error
 	if err := m.applyLocked(ctx, script); err != nil {
 		return err
 	}
-	snap, exists, rErr := m.readbackLocked(ctx)
+	snap, exists, rErr := m.readbackLocked(ctx, "gate_open")
 	if rErr != nil {
 		return rErr
 	}
@@ -344,12 +378,12 @@ func (m *nftManager) DeleteTable(ctx context.Context) error {
 		return err
 	}
 	defer m.releaseOperation()
-	m.closedVerified = false
+	m.proof = proofNone
 
 	if m.unknown {
 		return ErrTransactionUnknownOutcome
 	}
-	snap, exists, err := m.readbackLocked(ctx)
+	snap, exists, err := m.readbackLocked(ctx, "gate_open")
 	if err != nil {
 		return err
 	}
@@ -371,7 +405,7 @@ func (m *nftManager) DeleteTable(ctx context.Context) error {
 		return err
 	}
 	m.owned = false
-	if _, exists, err := m.readbackLocked(ctx); err != nil {
+	if _, exists, err := m.readbackLocked(ctx, "gate_open"); err != nil {
 		return err
 	} else if exists {
 		return fmt.Errorf("%w: table remains after deletion", ErrReadbackMismatch)
@@ -387,7 +421,7 @@ func (m *nftManager) requireOwnedLocked(ctx context.Context, closed bool) (*Tabl
 	if !m.owned {
 		return nil, ErrOwnershipCollision
 	}
-	snap, exists, err := m.readbackLocked(ctx)
+	snap, exists, err := m.readbackLocked(ctx, "gate_open")
 	if err != nil {
 		return nil, err
 	}
@@ -401,8 +435,8 @@ func (m *nftManager) requireOwnedLocked(ctx context.Context, closed bool) (*Tabl
 }
 
 func (m *nftManager) applyLocked(ctx context.Context, script string) error {
-	// Any write voids the "verified closed" shortcut, even one that fails.
-	m.closedVerified = false
+	// Any write voids the proof, even one that fails.
+	m.proof = proofNone
 	if err := m.checkNFTVersionLocked(ctx); err != nil {
 		return err
 	}
@@ -432,23 +466,85 @@ func (m *nftManager) checkNFTVersionLocked(ctx context.Context) error {
 	return nil
 }
 
-func (m *nftManager) readbackLocked(ctx context.Context) (*TableSnapshot, bool, error) {
+// readbackLocked verifies the structure of the table and the elements of the
+// given sets; the snapshot holds nothing about other sets. The flow sets can
+// hold many elements that no policy decides about, and listing them would keep
+// the gate closed for longer (ADR-140, ADR-204).
+func (m *nftManager) readbackLocked(ctx context.Context, sets ...string) (*TableSnapshot, bool, error) {
 	if err := m.checkNFTVersionLocked(ctx); err != nil {
 		return nil, false, err
 	}
-	out, stderr, err := m.runNFT(ctx, nil, "-j", "list", "table", "inet", m.table)
-	if err != nil {
-		if errors.Is(err, ErrTransactionUnknownOutcome) {
-			return nil, false, err
+	if m.unknown {
+		return nil, false, ErrTransactionUnknownOutcome
+	}
+	// Reads do not change the table, so they may overlap: this manager changes
+	// nothing until all of them ended. They are not one snapshot against another
+	// root process, which could also change the table after any check (ADR-204).
+	listings := make([]nftResult, len(sets)+1)
+	parseErrs := make([]error, len(sets)+1)
+	parsedSets := make([]nftJSONSet, len(sets))
+	var snap *TableSnapshot
+	var failed atomic.Bool
+	slots := make(chan struct{}, maxParallelListings)
+	var wait sync.WaitGroup
+	for i := range listings {
+		args := []string{"-j", "-t", "list", "table", "inet", m.table}
+		if i > 0 {
+			args = []string{"-j", "list", "set", "inet", m.table, sets[i-1]}
 		}
-		if isTableNotFoundStderr(stderr) {
+		slots <- struct{}{}
+		if failed.Load() {
+			// The checks below run in order and end at the failure before this one.
+			break
+		}
+		wait.Go(func() {
+			defer func() { <-slots }()
+			listings[i] = m.execNFT(ctx, nil, args...)
+			if listings[i].err != nil {
+				failed.Store(true)
+				return
+			}
+			// Parsing here overlaps with the other processes: the gate is
+			// closed during most readbacks.
+			if i == 0 {
+				snap, parseErrs[i] = parseAndVerifyStructureJSON(listings[i].stdout, m.table, m.ifname)
+				return
+			}
+			parsedSets[i-1], parseErrs[i] = parseAndVerifySetJSON(listings[i].stdout, m.table, m.ifname, sets[i-1])
+		})
+	}
+	wait.Wait()
+	for _, l := range listings {
+		m.unknown = m.unknown || l.unknown
+	}
+	if m.unknown {
+		for _, l := range listings {
+			if l.unknown {
+				return nil, false, l.err
+			}
+		}
+	}
+	if err := listings[0].err; err != nil {
+		if isTableNotFoundStderr(listings[0].stderr) {
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
-	snap, pErr := ParseAndVerifyTableJSON(out, m.table, m.ifname)
-	if pErr != nil {
-		return nil, true, pErr
+	if err := parseErrs[0]; err != nil {
+		return nil, true, err
+	}
+	contents := make(map[string]nftJSONSet, len(sets))
+	for i, name := range sets {
+		if err := listings[i+1].err; err != nil {
+			return nil, true, err
+		}
+		if err := parseErrs[i+1]; err != nil {
+			return nil, true, err
+		}
+		contents[name] = parsedSets[i]
+	}
+	if err := snap.fill(contents); err != nil {
+		return nil, true, err
 	}
 	return snap, true, nil
 }
@@ -458,16 +554,54 @@ func isTableNotFoundStderr(stderr string) bool {
 		strings.Contains(stderr, "does not exist")
 }
 
+// maxParallelListings bounds the nft processes of one readback.
+const maxParallelListings = 8
+
+type nftResult struct {
+	stdout  []byte
+	stderr  string
+	unknown bool
+	err     error
+}
+
 func (m *nftManager) runNFT(parentCtx context.Context, stdin io.Reader, args ...string) ([]byte, string, error) {
 	if m.unknown {
 		return nil, "", ErrTransactionUnknownOutcome
 	}
+	r := m.execNFT(parentCtx, stdin, args...)
+	// ADR-055: caller must isolate the owned link before a new manager is used.
+	m.unknown = r.unknown
+	return r.stdout, r.stderr, r.err
+}
+
+// execNFT runs one nft process. It changes nothing in the manager, so several
+// reads may run at once.
+func (m *nftManager) execNFT(parentCtx context.Context, stdin io.Reader, args ...string) nftResult {
 	if err := parentCtx.Err(); err != nil {
-		return nil, "", fmt.Errorf("%w: %w", ErrTransactionFailed, err)
+		return nftResult{err: fmt.Errorf("%w: %w", ErrTransactionFailed, err)}
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, m.timeout)
 	defer cancel()
 
+	var stdoutBuf, stderrBuf limitedBuffer
+	stdoutBuf.limit = MaxNFTReadbackBytes
+	stderrBuf.limit = 8192
+
+	started, err := m.run(ctx, stdin, &stdoutBuf, &stderrBuf, args)
+	if started && (ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay)) {
+		return nftResult{unknown: true, err: fmt.Errorf("%w: %w", ErrTransactionUnknownOutcome, errors.Join(ctx.Err(), err))}
+	}
+	if stdoutBuf.overflow || stderrBuf.overflow {
+		return nftResult{err: fmt.Errorf("%w: nft output exceeded bounds", ErrReadbackMismatch)}
+	}
+	if err != nil {
+		// AB-21: process-start errors can contain the configured executable path.
+		return nftResult{stderr: stderrBuf.String(), err: ErrTransactionFailed}
+	}
+	return nftResult{stdout: stdoutBuf.Bytes(), stderr: stderrBuf.String()}
+}
+
+func (m *nftManager) runProcess(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args []string) (bool, error) {
 	// #nosec G204 -- binary defaults to "nft" and args are fixed flags + validated identifier.
 	cmd := exec.CommandContext(ctx, m.nftBin, args...)
 	// Force C locale so table-not-found stderr detection is independent of host locale.
@@ -475,26 +609,10 @@ func (m *nftManager) runNFT(parentCtx context.Context, stdin io.Reader, args ...
 	// ADR-055: inherited output pipes must not keep reaping blocked indefinitely.
 	cmd.WaitDelay = m.timeout
 	cmd.Stdin = stdin
-	var stdoutBuf, stderrBuf limitedBuffer
-	stdoutBuf.limit = MaxNFTReadbackBytes
-	stderrBuf.limit = 8192
-	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
-
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	err := cmd.Run()
-	if cmd.Process != nil && (ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay)) {
-		// ADR-055: caller must isolate the owned link before a new manager is used.
-		m.unknown = true
-		return nil, "", fmt.Errorf("%w: %w", ErrTransactionUnknownOutcome, errors.Join(ctx.Err(), err))
-	}
-	if stdoutBuf.overflow || stderrBuf.overflow {
-		return nil, "", fmt.Errorf("%w: nft output exceeded bounds", ErrReadbackMismatch)
-	}
-	if err != nil {
-		// AB-21: process-start errors can contain the configured executable path.
-		return nil, stderrBuf.String(), ErrTransactionFailed
-	}
-	return stdoutBuf.Bytes(), stderrBuf.String(), nil
+	return cmd.Process != nil, err
 }
 
 type limitedBuffer struct {

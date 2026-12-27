@@ -1,7 +1,7 @@
-// Package admission validates P1 peer-admission views, enforces hard rule 6
+// Package admission validates peer-admission views, enforces hard rule 6
 // narrow AllowedIPs (/32 and /128 only), and compiles minimal reciprocal
 // WireGuard and receiving-agent filter policies (P1-09, ADR-029, ADR-043,
-// ADR-055, ADR-090).
+// ADR-055, ADR-090, ADR-204).
 package admission
 
 import (
@@ -107,6 +107,43 @@ type View struct {
 	Self              SelfConfig
 	Peers             []PeerConfig
 	InboundGrants     []InboundGrant
+	// Policy is nil while echo grants decide. Otherwise it alone decides about
+	// packets, also when it is empty (ADR-202).
+	Policy *PolicyRules
+}
+
+// RuleProtocol is what a policy rule permits.
+type RuleProtocol uint8
+
+// Protocols of a policy rule (ADR-202).
+const (
+	RuleEcho RuleProtocol = iota + 1
+	RuleTCP
+	RuleUDP
+)
+
+// PortRange includes both ends.
+type PortRange struct{ From, To uint16 }
+
+// PolicyRule permits new connections between this node and one visible peer in
+// one address family. Ports are the destination ports, empty exactly for echo.
+type PolicyRule struct {
+	PeerNodeID string
+	IPv6       bool
+	Protocol   RuleProtocol
+	Ports      []PortRange
+}
+
+// PolicyRules holds what the peers may open here and what this node may open.
+type PolicyRules struct {
+	Inbound  []PolicyRule
+	Outbound []PolicyRule
+}
+
+// ServicePermission allows Src to open connections to the ports of Dst.
+type ServicePermission struct {
+	Src, Dst netip.Addr
+	Ports    PortRange
 }
 
 // AddressPair4 is an ordered (source, destination) IPv4 tuple in grant_in4 / grant_out4.
@@ -132,6 +169,10 @@ type FilterPolicy struct {
 	GrantIn6  []AddressPair6
 	GrantOut4 []AddressPair4
 	GrantOut6 []AddressPair6
+	// Permissions for new TCP and UDP connections (ADR-204), sorted by source,
+	// destination and first port.
+	TCPIn4, TCPIn6, TCPOut4, TCPOut6 []ServicePermission
+	UDPIn4, UDPIn6, UDPOut4, UDPOut6 []ServicePermission
 }
 
 // WireGuardPeer is the validated peer configuration applied via wgctrl (ADR-002, Hard rule 6).
@@ -201,7 +242,7 @@ func splitExactHostPrefixes(prefixes []netip.Prefix) (*netip.Addr, *netip.Addr, 
 
 // ValidateView validates the complete candidate view against local identity,
 // ADR-046/090 bounds, exact /32 and /128 AllowedIPs (AB-03), active lifecycle
-// states (AB-12), and explicit echo grant bindings (ADR-043, ADR-055).
+// states (AB-12), and grant or policy bindings (ADR-055, ADR-202).
 func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 	if err := validateViewHeader(view, local); err != nil {
 		return nil, err
@@ -220,14 +261,13 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 	if len(view.Peers) > controlproto.MaxPeersPerView {
 		return nil, fmt.Errorf("%w: peers exceed %d", ErrInvalidView, controlproto.MaxPeersPerView)
 	}
+	if view.Policy != nil && len(view.InboundGrants) != 0 {
+		return nil, ErrInvalidGrant
+	}
 	if len(view.InboundGrants) > controlproto.MaxInboundGrantsPerView {
 		return nil, fmt.Errorf("%w: inbound grants exceed %d", ErrInvalidView, controlproto.MaxInboundGrantsPerView)
 	}
 
-	type peerAddrs struct {
-		v4 *netip.Addr
-		v6 *netip.Addr
-	}
 	seenPeerIDs := make(map[string]peerAddrs, len(view.Peers))
 	seenKeys := make(map[[32]byte]struct{}, len(view.Peers)+1)
 	seenKeys[local.NodePublicKey] = struct{}{}
@@ -309,8 +349,8 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 			endpointCopy = &ep
 		}
 
-		// ADR-055: outbound grant_out* is populated strictly from explicit may_initiate_echo=true.
-		if peer.MayInitiateEcho {
+		// ADR-202: the legacy flag grants nothing when a policy is present.
+		if view.Policy == nil && peer.MayInitiateEcho {
 			if selfV4 != nil && p4 != nil {
 				policy.GrantOut4 = append(policy.GrantOut4, AddressPair4{Src: *selfV4, Dst: *p4})
 			}
@@ -326,6 +366,12 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 			Endpoint:    endpointCopy,
 			PathManaged: peer.PathManaged,
 		})
+	}
+
+	if view.Policy != nil {
+		if err := policy.compileRules(view, peerAddrs{selfV4, selfV6}, seenPeerIDs); err != nil {
+			return nil, err
+		}
 	}
 
 	seenGrantIDs := make(map[string]struct{}, len(view.InboundGrants))
@@ -458,6 +504,11 @@ func sortPolicyAndPeers(p *FilterPolicy, peers []WireGuardPeer) {
 	slices.SortFunc(p.GrantIn6, comparePair6)
 	slices.SortFunc(p.GrantOut4, comparePair4)
 	slices.SortFunc(p.GrantOut6, comparePair6)
+	for _, permissions := range [][]ServicePermission{p.TCPIn4, p.TCPIn6, p.TCPOut4, p.TCPOut6, p.UDPIn4, p.UDPIn6, p.UDPOut4, p.UDPOut6} {
+		slices.SortFunc(permissions, func(a, b ServicePermission) int {
+			return cmp.Or(a.Src.Compare(b.Src), a.Dst.Compare(b.Dst), cmp.Compare(a.Ports.From, b.Ports.From))
+		})
+	}
 	slices.SortFunc(peers, func(a, b WireGuardPeer) int {
 		return cmp.Compare(a.NodeID, b.NodeID)
 	})
@@ -479,6 +530,9 @@ func comparePair6(a, b AddressPair6) int {
 
 func cloneView(v View) View {
 	out := v
+	if v.Policy != nil {
+		out.Policy = &PolicyRules{Inbound: cloneRules(v.Policy.Inbound), Outbound: cloneRules(v.Policy.Outbound)}
+	}
 	out.Self.Addresses = slices.Clone(v.Self.Addresses)
 	out.Peers = make([]PeerConfig, len(v.Peers))
 	for i, p := range v.Peers {

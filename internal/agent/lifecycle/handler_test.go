@@ -23,6 +23,14 @@ type fakeRuntime struct {
 	cancel    context.CancelFunc
 }
 
+// echoIf returns the address as a permission to ping it.
+func echoIf(granted bool, addr string) []netip.Addr {
+	if !granted {
+		return nil
+	}
+	return []netip.Addr{netip.MustParseAddr(addr)}
+}
+
 func (f *fakeRuntime) Up(_ context.Context, url, network, key string) error {
 	f.upCalls++
 	f.url, f.network, f.key = url, network, key
@@ -138,7 +146,7 @@ func TestADR143_StatusPreservesAbandoningState(t *testing.T) {
 
 func TestAB12_PingRequiresOpenGateAndExplicitEchoGrant(t *testing.T) {
 	p := &fakePinger{results: []ping.Result{{Status: ping.StatusOK, RTT: 250 * time.Microsecond}, {Status: ping.StatusTimeout}}}
-	peer := Peer{NodeID: "peer", Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::9")}, Active: true, MayInitiateEcho: true}
+	peer := Peer{NodeID: "peer", Addresses: []netip.Addr{netip.MustParseAddr("2001:db8::9")}, EchoAddresses: []netip.Addr{netip.MustParseAddr("2001:db8::9")}, Active: true}
 	h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: true}}, Peers: fakePeers{peer: peer, found: true}, Pinger: p})
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +164,42 @@ func TestAB12_PingRequiresOpenGateAndExplicitEchoGrant(t *testing.T) {
 	}
 }
 
+func TestAB11PingChecksSelectedFamily(t *testing.T) {
+	v4, v6 := netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")
+	for _, tc := range []struct {
+		family          string
+		addresses, echo []netip.Addr
+		code            string
+	}{
+		{"ipv4", []netip.Addr{v4, v6}, []netip.Addr{v4}, ""},
+		{"ipv6", []netip.Addr{v4, v6}, []netip.Addr{v6}, ""},
+		{"ipv4", []netip.Addr{v4, v6}, []netip.Addr{v6}, "POLICY_DENIED"},
+		{"ipv6", []netip.Addr{v4, v6}, []netip.Addr{v4}, "POLICY_DENIED"},
+		{"ipv4", []netip.Addr{v6}, nil, "PEER_NOT_FOUND"},
+		{"ipv6", []netip.Addr{v4}, nil, "PEER_NOT_FOUND"},
+	} {
+		t.Run(tc.family+"/"+tc.code, func(t *testing.T) {
+			peer := Peer{Active: true, Addresses: tc.addresses, EchoAddresses: tc.echo}
+			p := &fakePinger{results: []ping.Result{{Status: ping.StatusOK}}}
+			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: true}}, Peers: fakePeers{peer: peer, found: true}, Pinger: p})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := h.Handle(t.Context(), request("ping", localapi.PingRequest{Target: "peer", Family: tc.family, Count: 1}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.code == "" {
+				if !resp.OK || p.calls != 1 || p.addr != tc.echo[0] {
+					t.Fatal("wrong probe target")
+				}
+			} else if resp.OK || resp.Error == nil || resp.Error.Code != tc.code || p.calls != 0 {
+				t.Fatal("wrong denial or unauthorized probe")
+			}
+		})
+	}
+}
+
 func TestAB12_PingDeniedWhenGateClosedOrNoInitiationGrant(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -164,7 +208,7 @@ func TestAB12_PingDeniedWhenGateClosedOrNoInitiationGrant(t *testing.T) {
 	}{{"closed", false, true}, {"no-grant", true, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &fakePinger{}
-			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: tc.gate}}, Peers: fakePeers{peer: Peer{NodeID: "peer", Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.9")}, Active: true, MayInitiateEcho: tc.grant}, found: true}, Pinger: p})
+			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: tc.gate}}, Peers: fakePeers{peer: Peer{NodeID: "peer", Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.9")}, Active: true, EchoAddresses: echoIf(tc.grant, "192.0.2.9")}, found: true}, Pinger: p})
 			if err != nil {
 				t.Fatal(err)
 			}

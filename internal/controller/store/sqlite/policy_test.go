@@ -442,8 +442,6 @@ func TestPolicyRejectNoChange(t *testing.T) {
 		{"itself", "emptyMatch", "/allow/0", policyText(nodeRule(p.a, p.a), "")},
 		{"foreign address", "invalidSelector", "/allow/0/destinations/0", policyText(echoRule("node:"+p.a.String(), "cidr:100.64.89.0/24"), "")},
 		{"failed test", "assertionFailed", "/tests/0/expect", policyText(nodeRule(p.a, p.b), echoTest(p.b, p.a, "allow"))},
-		{"tcp", "notEnforceable", "/allow/0/protocol", policyText(strings.Replace(strings.Replace(nodeRule(p.a, p.b), "echo", "tcp", 1), "[]", "[443]", 1), "")},
-		{"one family", "notEnforceable", "/allow/1", policyText(nodeRule(p.b, p.a)+","+echoRule("ip:100.64.88.1", "ip:100.64.88.2"), "")},
 	} {
 		_, err := p.publish(c.doc)
 		wantRejected(t, c.name, err, c.code, c.pointer)
@@ -687,11 +685,12 @@ func TestPolicyNetworkDeletion(t *testing.T) {
 	}
 }
 
-// replaceDocument stands in for the TCP and UDP rules that no publication
-// accepts before P3-07.
+// replaceDocument changes the policy in force to one that no publication
+// accepts. Nodes that join later can make a policy too large in the same way.
 func (p *policyNet) replaceDocument(rules string) {
 	p.t.Helper()
-	res, err := p.s.RawDBForTesting().Exec(`UPDATE policy_revisions SET document = ?`, string(policyText(rules, "")))
+	res, err := p.s.RawDBForTesting().Exec(`UPDATE policy_revisions SET document = ?
+		WHERE document_id = (SELECT policy_document_id FROM networks WHERE network_id = ?)`, string(policyText(rules, "")), p.net[:])
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -734,7 +733,7 @@ func TestAB10_SnapshotCarriesPermissions(t *testing.T) {
 	want("ping, other node", p.c, true, map[string][2]string{})
 
 	a, b := "node:"+p.a.String(), "node:"+p.b.String()
-	p.replaceDocument(portRule(a, "ip:100.64.88.2", "tcp", "22", `{"from":80,"to":90}`))
+	p.mustPublish(policyText(portRule(a, "ip:100.64.88.2", "tcp", "22", `{"from":80,"to":90}`), ""))
 	ports := "[{false tcp [{22 22} {80 90}]}]"
 	want("tcp, destination", p.b, true, map[string][2]string{"a": {ports, "[]"}})
 	want("tcp, source", p.a, true, map[string][2]string{"b": {"[]", ports}})

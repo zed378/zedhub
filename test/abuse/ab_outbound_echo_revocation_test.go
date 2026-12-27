@@ -116,7 +116,7 @@ func TestAB11_AB12_RevokeOutboundEchoKeepsInboundPeer(t *testing.T) {
 			t.Fatal(err)
 		}
 		peer, ok, err := auth.ResolvePeer(ctx, b.String())
-		if err != nil || !ok || peer.MayInitiateEcho != outbound {
+		if err != nil || !ok || (len(peer.EchoAddresses) != 0) != outbound {
 			t.Fatalf("peer visibility or initiation permission wrong with outbound=%v", outbound)
 		}
 	}

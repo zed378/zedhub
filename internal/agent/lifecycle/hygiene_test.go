@@ -20,7 +20,7 @@ func TestAB21_LocalDependencyFailuresDoNotEchoCanaries(t *testing.T) {
 			dependencyErr := errors.New(canary + " https://" + canary + ".invalid\nraw-peer-input")
 			runtime := &fakeRuntime{}
 			status := fakeStatus{value: Status{State: "up", GateOpen: true}}
-			peers := fakePeers{found: true, peer: Peer{Active: true, MayInitiateEcho: true, Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.9")}}}
+			peers := fakePeers{found: true, peer: Peer{Active: true, Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.9")}, EchoAddresses: []netip.Addr{netip.MustParseAddr("192.0.2.9")}}}
 			pinger := &fakePinger{}
 			req := request("ping", map[string]any{"target": "peer", "count": 1})
 			switch stage {

@@ -32,16 +32,13 @@ const (
 	KeepaliveInterval          = 30 * time.Second
 	KeepaliveAgentMaxPerMinute = 6
 
-	// P1 supported protocol version (ADR-083: 1.0 only). Existing callers
-	// keep comparing against SupportedProtocolMinor until wired for 1.1.
+	// SupportedProtocolMinor is the version of entry points without a version
+	// argument (ADR-083).
 	SupportedProtocolMajor uint32 = 1
 	SupportedProtocolMinor uint32 = 0
 	// Negotiable minor range for version-aware entry points (ADR-167, ADR-202).
 	MinSupportedProtocolMinor uint32 = 0
 	MaxSupportedProtocolMinor uint32 = 2
-	// MaxOfferedProtocolMinor is what agents ask for. It stays below 1.2 until
-	// they enforce a policy filter (P3-07, ADR-202).
-	MaxOfferedProtocolMinor uint32 = 1
 
 	// Fixed cryptographic and identifier widths (ADR-040, ADR-054, ADR-062, ADR-072).
 	CanonicalUUIDLength     = 36

@@ -488,7 +488,7 @@ run_s4_ping_denied() {
 
   # S4(c): Denied packets injected A -> B over WireGuard, dropped by B's receiving nftables filter.
   local kind
-  for kind in echo-rep echo-req-badcode icmp-err-unreach icmp-err-frag icmp-err-time icmp-err-param tcp-syn udp; do
+  for kind in echo-rep echo-req-badcode icmp-err-unreach icmp-err-frag icmp-err-time icmp-err-param; do
     s4_inject_expect_drop "$MEMBER_A_NS" zhlab-wga "$REACHABLE_B_NS" zhlab-wgb "$a_v4" "$b_v4" "$kind" echo_in_drops echo_in_accepts "S4(c) A->B IPv4 $kind"
   done
   for kind in frag-first frag-trailing; do
@@ -497,8 +497,16 @@ run_s4_ping_denied() {
   for kind in echo-rep echo-req-badcode icmp-err-unreach icmp-err-frag icmp-err-time icmp-err-param; do
     s4_inject_expect_drop "$MEMBER_A_NS" zhlab-wga "$REACHABLE_B_NS" zhlab-wgb "$a_v6" "$b_v6" "$kind" echo_in_drops echo_in_accepts "S4(c) A->B IPv6 $kind"
   done
-  for kind in frag-atomic frag-first frag-trailing ext-hop-frag ext-destopts tcp-syn udp; do
+  for kind in frag-atomic frag-first frag-trailing ext-hop-frag ext-destopts; do
     s4_inject_expect_drop "$MEMBER_A_NS" zhlab-wga "$REACHABLE_B_NS" zhlab-wgb "$a_v6" "$b_v6" "$kind" pre_frag_drops echo_in_accepts "S4(c) A->B IPv6 $kind"
+  done
+  # Without a rule for them, TCP and UDP end in their own chains (ADR-204).
+  local src dst
+  for src in "$a_v4" "$a_v6"; do
+    dst=$b_v4
+    [[ $src == "$a_v4" ]] || dst=$b_v6
+    s4_inject_expect_drop "$MEMBER_A_NS" zhlab-wga "$REACHABLE_B_NS" zhlab-wgb "$src" "$dst" tcp-syn tcp_in_drops tcp_in_accepts "S4(c) A->B tcp-syn"
+    s4_inject_expect_drop "$MEMBER_A_NS" zhlab-wga "$REACHABLE_B_NS" zhlab-wgb "$src" "$dst" udp udp_in_drops udp_in_accepts "S4(c) A->B udp"
   done
 
   # S4(c): Denied packets injected B -> A over WireGuard, dropped by A's receiving nftables filter.
@@ -639,7 +647,7 @@ run_s4_ping_denied() {
     lab_die "S4(d) spoofed inner packet leaked past WireGuard AllowedIPs onto zhlab-wgb"
   b_nft_after=$(s4_nft_status "$REACHABLE_B_NS" zhlab-wgb)
   local fld fld_before fld_after
-  for fld in pre_frag_drops in_filter_drops echo_in_drops echo_in_accepts; do
+  for fld in pre_frag_drops in_filter_drops echo_in_drops echo_in_accepts tcp_in_drops tcp_in_accepts udp_in_drops udp_in_accepts; do
     fld_before=$(s4_json_uint "$b_nft_before" "$fld") || return 1
     fld_after=$(s4_json_uint "$b_nft_after" "$fld") || return 1
     if [[ -z $fld_before || $fld_before != "$fld_after" ]]; then

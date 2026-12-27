@@ -10,6 +10,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/adapters"
 	"github.com/zed378/zedhub/internal/agent/admission"
 	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/daemon"
 	"github.com/zed378/zedhub/internal/agent/install"
 	"github.com/zed378/zedhub/internal/agent/lifecycle"
 	"github.com/zed378/zedhub/internal/agent/localapi"
@@ -73,8 +74,7 @@ func (a installedApplier) ApplyView(ctx context.Context, c agentnetmap.Candidate
 // additionally projects the same verified generation for local adapters.
 func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (admission.View, []agentnetmap.AuthorizedPeer, time.Time, error) {
 	s := c.EffectiveView
-	// Rules of a policy filter cannot be enforced before P3-07 (ADR-202).
-	if s == nil || s.GetPolicyFilter() != nil || controlproto.ValidateStrictP1SnapshotForVersion(s, local.NetworkID, local.NodeID, c.ProtocolMinor) != nil {
+	if s == nil || controlproto.ValidateStrictP1SnapshotForVersion(s, local.NetworkID, local.NodeID, c.ProtocolMinor) != nil {
 		return admission.View{}, nil, time.Time{}, ErrStartup
 	}
 	v := admission.View{NetworkID: local.NetworkID, RecipientNodeID: local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
@@ -94,6 +94,10 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 	v.Self = admission.SelfConfig{NodeID: self.GetNodeId(), NetworkID: self.GetNetworkId(), LifecycleState: nodeLifecycle(self.GetLifecycleState()), NodeKeyExpiresUnixS: self.GetNodeKeyExpiresUnixS()}
 	copy(v.Self.NodePublicKey[:], self.GetNodePublicKey())
 	var err error
+	v.Policy, err = daemon.PolicyFromFilter(s.GetPolicyFilter())
+	if err != nil {
+		return admission.View{}, nil, time.Time{}, ErrStartup
+	}
 	v.Self.Addresses, err = hostPrefixes(self.GetAddresses())
 	if err != nil {
 		return v, nil, time.Time{}, err
@@ -121,6 +125,7 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 		for _, prefix := range peer.AllowedIPs {
 			visible.Addresses = append(visible.Addresses, prefix.Addr())
 		}
+		visible.SetEchoAddresses(s.GetPolicyFilter())
 		peers = append(peers, visible)
 	}
 	for _, g := range s.GetInboundGrants() {

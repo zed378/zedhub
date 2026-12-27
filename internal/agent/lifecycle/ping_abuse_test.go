@@ -27,9 +27,10 @@ func TestAB12_AB20_PingInvalidPeerNeverProbes(t *testing.T) {
 		{"zoned-ipv6", true, true, "fd00::2%eth0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			peer := Peer{NodeID: "peer", Active: tc.active, MayInitiateEcho: true}
+			peer := Peer{NodeID: "peer", Active: tc.active}
 			if tc.addr != "" {
 				peer.Addresses = []netip.Addr{netip.MustParseAddr(tc.addr)}
+				peer.EchoAddresses = peer.Addresses
 			}
 			pinger := new(fakePinger)
 			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: true}}, Peers: fakePeers{peer: peer, found: tc.found}, Pinger: pinger})

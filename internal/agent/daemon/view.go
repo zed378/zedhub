@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"math"
 	"net/netip"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
@@ -29,11 +30,6 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 	if s == nil {
 		return ErrBinding
 	}
-	// The packet filter cannot enforce these rules before P3-07, so the view is
-	// refused instead of installed without them (ADR-202).
-	if s.GetPolicyFilter() != nil {
-		return ErrBinding
-	}
 	if err := controlproto.ValidateStrictP1SnapshotForVersion(s, a.local.NetworkID, a.local.NodeID, c.ProtocolMinor); err != nil {
 		return ErrBinding
 	}
@@ -56,6 +52,10 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 	v.Self = admission.SelfConfig{NodeID: self.GetNodeId(), NetworkID: self.GetNetworkId(), LifecycleState: admissionLifecycle(self.GetLifecycleState()), NodeKeyExpiresUnixS: self.GetNodeKeyExpiresUnixS()}
 	copy(v.Self.NodePublicKey[:], self.GetNodePublicKey())
 	var err error
+	v.Policy, err = PolicyFromFilter(s.GetPolicyFilter())
+	if err != nil {
+		return ErrBinding
+	}
 	v.Self.Addresses, err = prefixes(self.GetAddresses())
 	if err != nil {
 		return ErrBinding
@@ -84,6 +84,62 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 		v.InboundGrants = append(v.InboundGrants, admission.InboundGrant{GrantID: g.GetGrantId(), SourceNodeID: g.GetSourceNodeId(), SourceIPs: ips})
 	}
 	return a.installer.Apply(ctx, v, a.machine)
+}
+
+// PolicyFromFilter preserves the distinction between legacy grants and an
+// empty deny-all policy after snapshot validation (ADR-202).
+func PolicyFromFilter(filter *controlv1.PolicyFilter) (*admission.PolicyRules, error) {
+	if filter == nil {
+		return nil, nil
+	}
+	in, err := policyRules(filter.GetInboundRules())
+	if err != nil {
+		return nil, err
+	}
+	out, err := policyRules(filter.GetOutboundRules())
+	if err != nil {
+		return nil, err
+	}
+	return &admission.PolicyRules{Inbound: in, Outbound: out}, nil
+}
+
+func policyRules(rules []*controlv1.PolicyRule) ([]admission.PolicyRule, error) {
+	if len(rules) > controlproto.MaxPolicyRulesPerDirection {
+		return nil, ErrBinding
+	}
+	var result []admission.PolicyRule
+	for _, raw := range rules {
+		r := admission.PolicyRule{PeerNodeID: raw.GetPeerNodeId()}
+		switch raw.GetFamily() {
+		case controlv1.AddressFamily_ADDRESS_FAMILY_IPV4:
+		case controlv1.AddressFamily_ADDRESS_FAMILY_IPV6:
+			r.IPv6 = true
+		default:
+			return nil, ErrBinding
+		}
+		switch raw.GetProtocol() {
+		case controlv1.RuleProtocol_RULE_PROTOCOL_ECHO:
+			r.Protocol = admission.RuleEcho
+		case controlv1.RuleProtocol_RULE_PROTOCOL_TCP:
+			r.Protocol = admission.RuleTCP
+		case controlv1.RuleProtocol_RULE_PROTOCOL_UDP:
+			r.Protocol = admission.RuleUDP
+		default:
+			return nil, ErrBinding
+		}
+		if len(raw.GetDestinationPorts()) > controlproto.MaxPortRangesPerRule {
+			return nil, ErrBinding
+		}
+		for _, ports := range raw.GetDestinationPorts() {
+			from, to := ports.GetFromPort(), ports.GetToPort()
+			if ports == nil || from > math.MaxUint16 || to > math.MaxUint16 {
+				return nil, ErrBinding
+			}
+			r.Ports = append(r.Ports, admission.PortRange{From: uint16(from), To: uint16(to)})
+		}
+		result = append(result, r)
+	}
+	return result, nil
 }
 
 func admissionLifecycle(s controlv1.NodeLifecycleState) admission.NodeLifecycleState {

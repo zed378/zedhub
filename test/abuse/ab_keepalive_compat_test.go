@@ -22,7 +22,7 @@ import (
 // the additive subscription flag; it is a semantic stand-in, not an old binary.
 func TestAB10_KeepaliveCompatibilityMatrix(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
-		name, minor := "new_agent_new_controller", uint32(1)
+		name, minor := "new_agent_new_controller", controlproto.MaxSupportedProtocolMinor
 		if legacy {
 			name, minor = "new_agent_old_controller_semantics", 0
 		}

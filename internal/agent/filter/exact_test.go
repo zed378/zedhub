@@ -136,6 +136,9 @@ func TestAB10_AB11_ReadbackRequiresOutboundReplyHeader(t *testing.T) {
 
 func fixturePolicy() admission.FilterPolicy {
 	a := netip.MustParseAddr
+	sp := func(src, dst string, from, to uint16) admission.ServicePermission {
+		return admission.ServicePermission{Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(dst), Ports: admission.PortRange{From: from, To: to}}
+	}
 	return admission.FilterPolicy{
 		Self4: []netip.Addr{a("100.64.0.1")}, Self6: []netip.Addr{a("fd00:db8::1")},
 		Peer4: []netip.Addr{a("100.64.0.2"), a("100.64.0.3")}, Peer6: []netip.Addr{a("fd00:db8::2"), a("fd00:db8::3")},
@@ -143,6 +146,14 @@ func fixturePolicy() admission.FilterPolicy {
 		GrantIn6:  []admission.AddressPair6{{Src: a("fd00:db8::2"), Dst: a("fd00:db8::1")}},
 		GrantOut4: []admission.AddressPair4{{Src: a("100.64.0.1"), Dst: a("100.64.0.3")}},
 		GrantOut6: []admission.AddressPair6{{Src: a("fd00:db8::1"), Dst: a("fd00:db8::3")}},
+		TCPIn4:    []admission.ServicePermission{sp("100.64.0.2", "100.64.0.1", 443, 443), sp("100.64.0.2", "100.64.0.1", 8000, 8010)},
+		TCPIn6:    []admission.ServicePermission{sp("fd00:db8::2", "fd00:db8::1", 443, 443), sp("fd00:db8::2", "fd00:db8::1", 8000, 8010)},
+		TCPOut4:   []admission.ServicePermission{sp("100.64.0.1", "100.64.0.3", 22, 22)},
+		TCPOut6:   []admission.ServicePermission{sp("fd00:db8::1", "fd00:db8::3", 22, 22)},
+		UDPIn4:    []admission.ServicePermission{sp("100.64.0.2", "100.64.0.1", 53, 53)},
+		UDPIn6:    []admission.ServicePermission{sp("fd00:db8::2", "fd00:db8::1", 53, 53)},
+		UDPOut4:   []admission.ServicePermission{sp("100.64.0.1", "100.64.0.3", 5000, 5100)},
+		UDPOut6:   []admission.ServicePermission{sp("fd00:db8::1", "fd00:db8::3", 5000, 5100)},
 	}
 }
 
@@ -228,7 +239,7 @@ func TestReadbackRejectsObjectMutations(t *testing.T) {
 
 func TestReadbackRejectsMalformedElements(t *testing.T) {
 	raw := readFixture(t, "live")
-	for _, c := range [][2]string{{`"timeout": 30`, `"timeout": 0`}, {`"expires": 29`, `"expires": 31`}, {`"timeout": 30`, `"timeout": 86401`}, {`"expires": 4`, `"expires": 6`}, {`7, 1`, `65536, 1`}, {`7, 1`, `7, -1`}, {`"100.64.0.1", "100.64.0.3", 7, 1`, `"fd00::1", "100.64.0.3", 7, 1`}} {
+	for _, c := range [][2]string{{`"timeout": 30`, `"timeout": 0`}, {`"expires": 29`, `"expires": 31`}, {`"timeout": 30`, `"timeout": 86401`}, {`"expires": 4`, `"expires": 6`}, {`7, 9`, `65536, 1`}, {`7, 9`, `7, -1`}, {`"100.64.0.1", "100.64.0.3", 7, 9`, `"fd00::1", "100.64.0.3", 7, 9`}} {
 		b := bytes.Replace(raw, []byte(c[0]), []byte(c[1]), 1)
 		if bytes.Equal(raw, b) {
 			t.Fatalf("mutation not applied: %s", c[0])
@@ -254,7 +265,7 @@ func TestReadbackRejectsHardenedParserBranches(t *testing.T) {
 		{"metainfo-bad-schema", bytes.Replace(closed, []byte(`"json_schema_version": 1`), []byte(`"json_schema_version": 2`), 1)},
 		{"duplicate-key-in-elem", bytes.Replace(live, []byte(`"expires": 29`), []byte(`"expires": 29, "expires": 10`), 1)},
 		{"duplicate-canonical-v6-peer", bytes.Replace(live, []byte(`"fd00:db8::2", "fd00:db8::3"`), []byte(`"fd00:db8::2", "fd00:0db8::2"`), 1)},
-		{"zoned-v6-in-live", bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 1`), []byte(`"fe80::1%eth0", "fd00:db8::3", 7, 1`), 1)},
+		{"zoned-v6-in-live", bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 9`), []byte(`"fe80::1%eth0", "fd00:db8::3", 7, 9`), 1)},
 		{"unspecified-v4-in-peer", bytes.Replace(live, []byte(`"100.64.0.2", "100.64.0.3"`), []byte(`"0.0.0.0", "100.64.0.3"`), 1)},
 		{"multicast-v6-in-peer", bytes.Replace(live, []byte(`"fd00:db8::2", "fd00:db8::3"`), []byte(`"ff02::1", "fd00:db8::3"`), 1)},
 		{"echo-out-update-instead-of-add", bytes.Replace(closed, []byte(`"op": "add"`), []byte(`"op": "update"`), 1)},

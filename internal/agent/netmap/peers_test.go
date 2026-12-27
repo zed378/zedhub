@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
 
@@ -70,14 +72,46 @@ func TestAB12_AuthorizedPeersCopiedInstalledView(t *testing.T) {
 		len(peers[0].Addresses) != 2 || peers[0].Addresses[0] != netip.MustParseAddr("100.64.0.2") || peers[0].Addresses[1] != netip.MustParseAddr("fd12::2") {
 		t.Fatal("installed peer projection is incomplete")
 	}
+	if !slices.Equal(peers[0].EchoAddresses, peers[0].Addresses) {
+		t.Fatal("legacy grant did not cover both addresses")
+	}
+	peers[0].EchoAddresses[0] = netip.Addr{}
 	peers[0].Addresses[0] = netip.MustParseAddr("192.0.2.1")
 	peers[0].NodePublicKey[0] = 9
 	peers[0].NodeID = "changed"
 	peers[0].MayInitiateEcho = false
 	env.GetSnapshot().Peers[0].AllowedIps[0] = "192.0.2.2/32"
 	fresh := r.AuthorizedPeers()
-	if fresh[0].Addresses[0].String() != "100.64.0.2" || fresh[0].NodePublicKey[0] != 2 || fresh[0].NodeID != "33333333-3333-4333-8333-333333333333" || !fresh[0].MayInitiateEcho {
+	if !slices.Equal(fresh[0].EchoAddresses, fresh[0].Addresses) || fresh[0].Addresses[0].String() != "100.64.0.2" || fresh[0].NodePublicKey[0] != 2 || fresh[0].NodeID != "33333333-3333-4333-8333-333333333333" || !fresh[0].MayInitiateEcho {
 		t.Fatal("caller can mutate installed peer view")
+	}
+}
+
+func TestAB11AuthorizedPeersEchoFamily(t *testing.T) {
+	r, _, _ := peerViewReceiver(t)
+	if _, err := r.BuildSubscribeRequest(t.Context(), controlproto.ProtocolVersion{Major: 1, Minor: 2}); err != nil {
+		t.Fatal(err)
+	}
+	env := peerViewSnapshot()
+	env.ProtocolMinor = 2
+	p := env.GetSnapshot().Peers[0]
+	p.MayInitiateEcho = false
+	env.GetSnapshot().PolicyFilter = &controlv1.PolicyFilter{
+		InboundRules: []*controlv1.PolicyRule{{PeerNodeId: p.NodeId, Family: controlv1.AddressFamily_ADDRESS_FAMILY_IPV4, Protocol: controlv1.RuleProtocol_RULE_PROTOCOL_ECHO}},
+		OutboundRules: []*controlv1.PolicyRule{
+			{PeerNodeId: p.NodeId, Family: controlv1.AddressFamily_ADDRESS_FAMILY_IPV4, Protocol: controlv1.RuleProtocol_RULE_PROTOCOL_UDP, DestinationPorts: []*controlv1.PortRange{{FromPort: 53, ToPort: 53}}},
+			{PeerNodeId: p.NodeId, Family: controlv1.AddressFamily_ADDRESS_FAMILY_IPV6, Protocol: controlv1.RuleProtocol_RULE_PROTOCOL_ECHO},
+		},
+	}
+	if err := r.HandleNetmap(t.Context(), env); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		peers := r.AuthorizedPeers()
+		if len(peers) != 1 || !slices.Equal(peers[0].EchoAddresses, []netip.Addr{netip.MustParseAddr("fd12::2")}) {
+			t.Fatal("outbound echo did not stay confined to IPv6")
+		}
+		peers[0].EchoAddresses[0] = peers[0].Addresses[0]
 	}
 }
 
@@ -121,7 +155,7 @@ func TestAB12_AuthorizedPeersRevocationAndRejection(t *testing.T) {
 			}
 			got := r.AuthorizedPeers()
 			if kind == "echo-revoke" {
-				if len(got) != 1 || got[0].MayInitiateEcho {
+				if len(got) != 1 || got[0].MayInitiateEcho || len(got[0].EchoAddresses) != 0 {
 					t.Fatal("echo permission survived revocation or reciprocal peer disappeared")
 				}
 			} else if len(got) != 0 {
@@ -235,5 +269,36 @@ func TestAB12_AuthorizedPeersConcurrentApplyAndDetach(t *testing.T) {
 	readers.Wait()
 	if len(r.AuthorizedPeers()) != 0 {
 		t.Fatal("peers survived final detach")
+	}
+}
+
+// AB-11: a ping rule counts for its own peer, family and direction only.
+func TestAB11_EchoAddressesFollowTheirOwnRule(t *testing.T) {
+	const self, other = "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"
+	v4, v6 := netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd12::2")
+	rule := func(peer string, family controlv1.AddressFamily, protocol controlv1.RuleProtocol) *controlv1.PolicyRule {
+		return &controlv1.PolicyRule{PeerNodeId: peer, Family: family, Protocol: protocol}
+	}
+	const (
+		ip4, ip6  = controlv1.AddressFamily_ADDRESS_FAMILY_IPV4, controlv1.AddressFamily_ADDRESS_FAMILY_IPV6
+		echo, tcp = controlv1.RuleProtocol_RULE_PROTOCOL_ECHO, controlv1.RuleProtocol_RULE_PROTOCOL_TCP
+	)
+	for name, tc := range map[string]struct {
+		filter *controlv1.PolicyFilter
+		want   []netip.Addr
+	}{
+		"one family":      {&controlv1.PolicyFilter{OutboundRules: []*controlv1.PolicyRule{rule(self, ip6, echo)}}, []netip.Addr{v6}},
+		"another peer":    {&controlv1.PolicyFilter{OutboundRules: []*controlv1.PolicyRule{rule(other, ip4, echo)}}, nil},
+		"other protocol":  {&controlv1.PolicyFilter{OutboundRules: []*controlv1.PolicyRule{rule(self, ip4, tcp)}}, nil},
+		"other direction": {&controlv1.PolicyFilter{InboundRules: []*controlv1.PolicyRule{rule(self, ip4, echo)}}, nil},
+		"empty policy":    {&controlv1.PolicyFilter{}, nil},
+		"no policy":       {nil, []netip.Addr{v4, v6}},
+	} {
+		// The old value and the flag must not survive a policy.
+		p := AuthorizedPeer{NodeID: self, Addresses: []netip.Addr{v4, v6}, EchoAddresses: []netip.Addr{v4}, MayInitiateEcho: true}
+		p.SetEchoAddresses(tc.filter)
+		if !slices.Equal(p.EchoAddresses, tc.want) {
+			t.Errorf("%s: %v, want %v", name, p.EchoAddresses, tc.want)
+		}
 	}
 }

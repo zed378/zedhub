@@ -1,0 +1,1 @@
+{"nftables": [{"metainfo": {"version": "1.1.6", "release_name": "Commodore Bullmoose #7", "json_schema_version": 1}}, {"set": {"family": "inet", "name": "gate_open", "table": "zhlab-smoke", "type": "ifname", "handle": 15, "size": 1, "flags": ["timeout"], "elem": [{"elem": {"val": "zhlab-wg", "timeout": 30, "expires": 29}}]}}]}

@@ -1,6 +1,6 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202). The controller checks, stores and publishes policies since P3-05, with echo rules for both address families only. Since P3-06 it compiles all rules for each node and can send them on protocol 1.2. Agents do not enforce TCP and UDP rules yet (P3-07), so the controller refuses to publish them. Baseline: 2026-12-02.
+**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Baseline: 2026-12-02.
 
 This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 and ADR-197 the policy is a versioned JSON document with explicit allow rules only, while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
@@ -67,7 +67,7 @@ Selectors hold IDs, never names: `node:`, `tag:`, `group:`, `user:` (sources onl
 }
 ~~~
 
-Rules with `tcp` and `udp` ports are part of the language. The controller refuses them until the agents can enforce them (ADR-201, P3-07). The example introduces no default allow rule.
+Rules with `tcp` and `udp` ports are part of the language. Agents enforce them since P3-07 (ADR-204). An older agent gets an empty view when such a rule concerns it, so it also loses ping until it is updated (ADR-202). The example introduces no default allow rule.
 
 ## Compilation requirements
 
@@ -122,9 +122,9 @@ WireGuard source ownership and the packet filter provide distinct checks. A memb
 | Source outside the peer's allowed address set | Reject; AB-03 |
 | Unauthorized cross-network traffic | Deny |
 | Approved subnet or exit traffic | Apply route approval and ACL together |
-| Return packets and connection tracking | P1 Echo Reply only for a matching live recorded request (ADR-043, ADR-056). General return traffic remains open under SG-13. |
-| Fragments and non-port protocols | P1 permits echo only. Drop inner fragments before defragmentation (ADR-055, ADR-056). |
-| IPv6 control traffic | P1 Echo Request initiation and matched Echo Reply only; no ICMP error classes (ADR-043); other IPv6 control traffic remains OPEN, SG-13, with no blanket allow |
+| Return packets and connection tracking | Echo Reply only for a matching live recorded request (ADR-043, ADR-056). For TCP and UDP only the node that opens a connection keeps state; an answer needs its entry and the rule of the opening direction (ADR-204). |
+| Fragments and non-port protocols | Only echo, TCP and UDP pass. Drop inner fragments before defragmentation, IPv4 options and all IPv6 extension headers (ADR-055, ADR-056, ADR-204). |
+| IPv6 control traffic | Echo Request initiation and matched Echo Reply only. No ICMP error classes (ADR-043, ADR-204) |
 | Expired, disabled or removed peer | Honor lifecycle restrictions; offline timing is SG-01 |
 
 IPv4 and IPv6 both belong in policy tests. A node key, a relay connection or a controller session must not bypass packet authorization.

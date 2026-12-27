@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -32,6 +33,10 @@ type TableSnapshot struct {
 	GrantOut6   []admission.AddressPair6
 	Live4Count  int
 	Live6Count  int
+	// Services holds the TCP and UDP permissions by set name (ADR-204).
+	Services map[string][]admission.ServicePermission
+	// FlowCount counts the entries of all flow sets.
+	FlowCount   int
 	Diagnostics Diagnostics
 }
 
@@ -92,7 +97,7 @@ var expectedBaseChains = map[string]expectedBaseChain{
 	"out_filter": {hook: "output", prio: -10},
 }
 
-var expectedRegularChains = []string{"gate", "echo_in", "echo_out"}
+var expectedRegularChains = []string{"gate", "echo_in", "echo_out", "tcp_in", "tcp_track", "tcp_out", "udp_in", "udp_track", "udp_out"}
 
 var expectedSets = map[string]int{
 	"gate_open":  1,
@@ -106,7 +111,39 @@ var expectedSets = map[string]int{
 	"grant_out6": 49,
 	"live4":      LiveSetMaxEntriesPerFamily,
 	"live6":      LiveSetMaxEntriesPerFamily,
+	"tcp_in4":    MaxServicePermissions,
+	"tcp_in6":    MaxServicePermissions,
+	"tcp_out4":   MaxServicePermissions,
+	"tcp_out6":   MaxServicePermissions,
+	"udp_in4":    MaxServicePermissions,
+	"udp_in6":    MaxServicePermissions,
+	"udp_out4":   MaxServicePermissions,
+	"udp_out6":   MaxServicePermissions,
+	"tcp_flow4":  FlowSetMaxEntries,
+	"tcp_flow6":  FlowSetMaxEntries,
+	"tcp_fin4":   FlowSetMaxEntries,
+	"tcp_fin6":   FlowSetMaxEntries,
+	"udp_flow4":  FlowSetMaxEntries,
+	"udp_flow6":  FlowSetMaxEntries,
 }
+
+func isFlowSet(name string) bool { return slices.Contains(flowSetNames, name) }
+
+func isServiceSet(name string) bool {
+	return slices.ContainsFunc(serviceSets(admission.FilterPolicy{}), func(s serviceSet) bool { return s.name == name })
+}
+
+// staticSetNames are the sets that hold the policy and the gate.
+func staticSetNames() []string {
+	names := []string{"gate_open", "self4", "self6", "peer4", "peer6", "grant_in4", "grant_in6", "grant_out4", "grant_out6"}
+	for _, s := range serviceSets(admission.FilterPolicy{}) {
+		names = append(names, s.name)
+	}
+	return names
+}
+
+// stateSetNames are the sets that packets of this node fill.
+func stateSetNames() []string { return append([]string{"live4", "live6"}, flowSetNames...) }
 
 // ParseAndVerifyTableJSON parses bounded `nft -j list table inet <table>` output
 // and verifies the complete ADR-055/056 schema and ordered rule expressions
@@ -206,17 +243,61 @@ func ParseAndVerifyTableJSON(raw []byte, expectedTable, expectedInterface string
 		}
 	}
 
-	snap := &TableSnapshot{
-		TableName:   expectedTable,
-		Live4Count:  len(seenSets["live4"].Elem),
-		Live6Count:  len(seenSets["live6"].Elem),
-		Diagnostics: diag,
+	snap := &TableSnapshot{TableName: expectedTable, Diagnostics: diag}
+	if err := snap.fill(seenSets); err != nil {
+		return nil, err
+	}
+	return snap, nil
+}
+
+// parseAndVerifyStructureJSON verifies a listing made without set elements.
+// Elements in it are refused, because nobody would compare them.
+func parseAndVerifyStructureJSON(raw []byte, table, ifname string) (*TableSnapshot, error) {
+	snap, err := ParseAndVerifyTableJSON(raw, table, ifname)
+	if err != nil {
+		return nil, err
+	}
+	var root nftJSONRoot
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil, ErrReadbackMismatch
+	}
+	for _, entry := range root.NFTables {
+		if entry.Set != nil && len(entry.Set.Elem) != 0 {
+			return nil, fmt.Errorf("%w: elements in a structure listing", ErrReadbackMismatch)
+		}
+	}
+	return snap, nil
+}
+
+// parseAndVerifySetJSON verifies the listing of one set.
+func parseAndVerifySetJSON(raw []byte, table, ifname, name string) (nftJSONSet, error) {
+	if len(raw) == 0 || len(raw) > MaxNFTReadbackBytes {
+		return nftJSONSet{}, fmt.Errorf("%w: nft json size %d out of bounds", ErrReadbackMismatch, len(raw))
+	}
+	if err := verifyCanonicalSet(raw, table, ifname, name); err != nil {
+		return nftJSONSet{}, err
+	}
+	var root nftJSONRoot
+	if err := json.Unmarshal(raw, &root); err != nil || len(root.NFTables) != 2 || root.NFTables[1].Set == nil {
+		return nftJSONSet{}, ErrReadbackMismatch
+	}
+	return *root.NFTables[1].Set, nil
+}
+
+// fill takes over the elements of verified sets. An absent set counts as empty.
+func (snap *TableSnapshot) fill(seenSets map[string]nftJSONSet) error {
+	snap.Live4Count = len(seenSets["live4"].Elem)
+	snap.Live6Count = len(seenSets["live6"].Elem)
+	snap.FlowCount = 0
+	for _, name := range flowSetNames {
+		snap.FlowCount += len(seenSets[name].Elem)
 	}
 
 	var err error
 	if snap.GateOpen, err = parseStringSetElems(seenSets["gate_open"].Elem); err != nil {
-		return nil, err
+		return err
 	}
+	snap.GateTimeout = 0
 	if len(snap.GateOpen) == 1 {
 		var element struct {
 			Elem struct {
@@ -224,35 +305,49 @@ func ParseAndVerifyTableJSON(raw []byte, expectedTable, expectedInterface string
 			} `json:"elem"`
 		}
 		if err := json.Unmarshal(seenSets["gate_open"].Elem[0], &element); err != nil {
-			return nil, ErrReadbackMismatch
+			return ErrReadbackMismatch
 		}
 		snap.GateTimeout = time.Duration(element.Elem.Timeout) * time.Second
 	}
 	if snap.Self4, err = parseAddrSetElems(seenSets["self4"].Elem, true); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.Self6, err = parseAddrSetElems(seenSets["self6"].Elem, false); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.Peer4, err = parseAddrSetElems(seenSets["peer4"].Elem, true); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.Peer6, err = parseAddrSetElems(seenSets["peer6"].Elem, false); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.GrantIn4, err = parsePair4SetElems(seenSets["grant_in4"].Elem); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.GrantIn6, err = parsePair6SetElems(seenSets["grant_in6"].Elem); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.GrantOut4, err = parsePair4SetElems(seenSets["grant_out4"].Elem); err != nil {
-		return nil, err
+		return err
 	}
 	if snap.GrantOut6, err = parsePair6SetElems(seenSets["grant_out6"].Elem); err != nil {
-		return nil, err
+		return err
 	}
-	return snap, nil
+	snap.Services = make(map[string][]admission.ServicePermission)
+	for _, set := range serviceSets(admission.FilterPolicy{}) {
+		elems := make([]any, len(seenSets[set.name].Elem))
+		for i, raw := range seenSets[set.name].Elem {
+			d := json.NewDecoder(bytes.NewReader(raw))
+			d.UseNumber()
+			if err := d.Decode(&elems[i]); err != nil {
+				return ErrReadbackMismatch
+			}
+		}
+		if snap.Services[set.name], err = decodeServiceElements(set.name, elems); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // VerifyStaticSets checks that the kernel static sets equal expectedPolicy and
@@ -279,6 +374,13 @@ func VerifyStaticSets(snap *TableSnapshot, policy admission.FilterPolicy, gateOp
 		!equalPair4(snap.GrantOut4, policy.GrantOut4) ||
 		!equalPair6(snap.GrantOut6, policy.GrantOut6) {
 		return fmt.Errorf("%w: static filter sets diverge from policy", ErrReadbackMismatch)
+	}
+	for _, set := range serviceSets(policy) {
+		want := slices.Clone(set.entries)
+		slices.SortFunc(want, compareService)
+		if !slices.Equal(snap.Services[set.name], want) {
+			return fmt.Errorf("%w: static filter sets diverge from policy", ErrReadbackMismatch)
+		}
 	}
 	return nil
 }
@@ -355,7 +457,7 @@ func parseAddrSetElems(elems []json.RawMessage, wantV4 bool) ([]netip.Addr, erro
 		}
 		addr, err := netip.ParseAddr(s)
 		if err != nil || !validFilterAddr(addr, wantV4) {
-			return nil, fmt.Errorf("%w: invalid address %q", ErrReadbackMismatch, s)
+			return nil, fmt.Errorf("%w: invalid address", ErrReadbackMismatch)
 		}
 		out = append(out, addr)
 	}

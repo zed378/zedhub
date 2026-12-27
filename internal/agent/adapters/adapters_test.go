@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func installed() adapters.InstalledView {
 		Deadline:     time.Now().Add(time.Hour),
 		Installation: install.Status{Started: true, GateOpen: true, HasActiveSessionSnapshot: true, ActiveEpoch: 1, ActiveSeq: 2, ActivePolicyRevision: 3, OwnAddresses: []netip.Prefix{netip.MustParsePrefix("100.64.0.1/32")}, LeaseExpiresUnixS: 2000000000},
 		Netmap:       netmap.StatusSnapshot{HasInstalled: true, HistoryEpoch: 1, Seq: 2, PolicyRevision: 3, LeaseExpiresUnixS: 2000000000},
-		Peers:        []netmap.AuthorizedPeer{{NodeID: peerID, NodePublicKey: [32]byte{7}, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")}, MayInitiateEcho: true, LeaseExpiresUnixS: 2000000000}},
+		Peers:        []netmap.AuthorizedPeer{{NodeID: peerID, NodePublicKey: [32]byte{7}, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")}, EchoAddresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")}, MayInitiateEcho: true, LeaseExpiresUnixS: 2000000000}},
 	}
 }
 
@@ -119,7 +120,7 @@ func TestDirectorySelectorsAndExplicitPermission(t *testing.T) {
 	a, views, _, _, _ := fixture(t)
 	for _, selector := range []string{peerID, "100.64.0.2", "fd00::2"} {
 		p, ok, err := a.ResolvePeer(t.Context(), selector)
-		if err != nil || !ok || !p.Active || !p.MayInitiateEcho {
+		if err != nil || !ok || !p.Active || !slices.Equal(p.EchoAddresses, p.Addresses) {
 			t.Fatalf("selector %q: %+v, %v, %v", selector, p, ok, err)
 		}
 	}
@@ -130,16 +131,59 @@ func TestDirectorySelectorsAndExplicitPermission(t *testing.T) {
 		}
 	}
 	v := installed()
-	v.Peers[0].MayInitiateEcho = false
+	v.Peers[0].MayInitiateEcho, v.Peers[0].EchoAddresses = false, nil
 	if err := views.Publish(v); err != nil {
 		t.Fatal(err)
 	}
 	p, ok, err := a.ResolvePeer(t.Context(), peerID)
-	if err != nil || !ok || p.MayInitiateEcho {
+	if err != nil || !ok || len(p.EchoAddresses) != 0 {
 		t.Fatalf("reciprocal view: %+v, %v, %v", p, ok, err)
 	}
 	if _, err := a.ProbeContext(t.Context(), v.Peers[0].Addresses[0]); !errors.Is(err, ping.ErrProbeUnauthorized) {
 		t.Fatalf("reverse grant: %v", err)
+	}
+}
+
+func TestAB11EchoAddressesAreScopedAndCopied(t *testing.T) {
+	a, views, _, _, _ := fixture(t)
+	v := installed()
+	v4, v6 := v.Peers[0].Addresses[0], v.Peers[0].Addresses[1]
+	v.Peers[0].MayInitiateEcho, v.Peers[0].EchoAddresses = false, nil
+	v.Peers[0].EchoAddresses = []netip.Addr{v6}
+	if err := views.Publish(v); err != nil {
+		t.Fatal(err)
+	}
+	v.Peers[0].EchoAddresses[0] = v4
+	copyView, _ := views.Installed()
+	if !slices.Equal(copyView.Peers[0].EchoAddresses, []netip.Addr{v6}) {
+		t.Fatal("published authority aliases the caller")
+	}
+	copyView.Peers[0].EchoAddresses[0] = v4
+	for _, selector := range []string{peerID, v6.String(), v4.String()} {
+		peer, ok, err := a.ResolvePeer(t.Context(), selector)
+		if err != nil || !ok {
+			t.Fatal("visible peer not resolved")
+		}
+		if selector == v4.String() {
+			if len(peer.EchoAddresses) != 0 {
+				t.Fatal("explicit selector redirected permission")
+			}
+			continue
+		}
+		if !slices.Equal(peer.EchoAddresses, []netip.Addr{v6}) {
+			t.Fatal("lookup lost single-family permission")
+		}
+		peer.EchoAddresses[0] = v4
+	}
+	if _, err := a.ProbeContext(t.Context(), v4); !errors.Is(err, ping.ErrProbeUnauthorized) {
+		t.Fatal("unauthorized family reached probe")
+	}
+	if _, err := a.ProbeContext(t.Context(), v6); err != nil {
+		t.Fatal("authorized family denied")
+	}
+	v.Peers[0].EchoAddresses = []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	if !errors.Is(views.Publish(v), adapters.ErrInvalidView) {
+		t.Fatal("unassigned echo address accepted")
 	}
 }
 
@@ -380,7 +424,7 @@ func TestLifecycleAndPingAdapterWiring(t *testing.T) {
 	}
 
 	v := installed()
-	v.Peers[0].MayInitiateEcho = false
+	v.Peers[0].MayInitiateEcho, v.Peers[0].EchoAddresses = false, nil
 	if err := views.Publish(v); err != nil {
 		t.Fatal(err)
 	}

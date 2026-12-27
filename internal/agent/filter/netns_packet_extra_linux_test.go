@@ -625,9 +625,19 @@ func resetLiveSets(t *testing.T, ctx context.Context, m *NFTManager, ns string, 
 
 func mustReadSnapshot(t *testing.T, ctx context.Context, m *NFTManager, policy admission.FilterPolicy) *TableSnapshot {
 	t.Helper()
-	snap, err := m.VerifyStaticSets(ctx, policy, extraAgentIF)
-	if err != nil {
+	return mustReadGateSnapshot(t, ctx, m, policy, extraAgentIF)
+}
+
+// mustReadGateSnapshot takes the interface the gate must hold; "" is closed.
+func mustReadGateSnapshot(t *testing.T, ctx context.Context, m *NFTManager, policy admission.FilterPolicy, gateIF string) *TableSnapshot {
+	t.Helper()
+	if _, err := m.VerifyStaticSets(ctx, policy, gateIF); err != nil {
 		t.Fatal(err)
+	}
+	// Production never lists the sets that packets fill; the tests count the echo ones.
+	snap, exists, err := m.readbackLocked(ctx, "live4", "live6", "gate_open")
+	if err != nil || !exists {
+		t.Fatalf("read echo sets: exists=%v err=%v", exists, err)
 	}
 	return snap
 }

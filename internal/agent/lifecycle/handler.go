@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -99,11 +100,11 @@ type StatusPeer struct {
 }
 
 type Peer struct {
-	NodeID          string
-	Addresses       []netip.Addr
-	Active          bool
-	MayInitiateEcho bool
-	Path            string // the path that the next packet to the peer takes
+	NodeID        string
+	Addresses     []netip.Addr
+	EchoAddresses []netip.Addr // the addresses that this node may ping
+	Active        bool
+	Path          string // the path that the next packet to the peer takes
 }
 
 type pingRequest struct {
@@ -293,9 +294,6 @@ func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Respo
 	if !found || !peer.Active {
 		return failure("PEER_NOT_FOUND"), nil
 	}
-	if !peer.MayInitiateEcho {
-		return failure("POLICY_DENIED"), nil
-	}
 	var target netip.Addr
 	for _, candidate := range peer.Addresses {
 		if !validTarget(candidate) || candidate.Is4() != (family == ping.IPv4) {
@@ -306,6 +304,10 @@ func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Respo
 	}
 	if !target.IsValid() {
 		return failure("PEER_NOT_FOUND"), nil
+	}
+	// A policy can permit echo in one address family alone (ADR-202).
+	if !slices.Contains(peer.EchoAddresses, target) {
+		return failure("POLICY_DENIED"), nil
 	}
 	results, err := h.deps.Pinger.Probe(ctx, target, family, request.Count, timeout)
 	if err != nil || ctx.Err() != nil || len(results) != int(request.Count) {

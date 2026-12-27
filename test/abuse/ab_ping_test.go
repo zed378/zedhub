@@ -43,8 +43,9 @@ type pingBoundaryPeers struct{}
 
 func (pingBoundaryPeers) ResolvePeer(context.Context, string) (lifecycle.Peer, bool, error) {
 	return lifecycle.Peer{
-		NodeID: "node-b", Active: true, MayInitiateEcho: true,
-		Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")},
+		NodeID: "node-b", Active: true,
+		Addresses:     []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")},
+		EchoAddresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")},
 	}, true, nil
 }
 

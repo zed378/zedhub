@@ -75,7 +75,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | DONE 2026-12-27 (round 84); TCP and UDP rules are refused until P3-07 (ADR-201) / controller, protocol, db |
+| Status / surface | DONE 2026-12-27 (round 84); TCP and UDP rules since round 86 (ADR-201, ADR-204) / controller, protocol, db |
 | Depends on | P3-04 |
 | Specification required | Yes — versioned policy schema and update contract |
 | References | [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [management API](../docs/API/01-MANAGEMENT-API.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |
@@ -87,7 +87,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | DONE 2026-12-27 (round 85); agents ask for protocol 1.2 with P3-07 (ADR-202, ADR-203) / controller, protocol |
+| Status / surface | DONE 2026-12-27 (round 85); agents use protocol 1.2 since round 86 (ADR-202, ADR-203) / controller, protocol |
 | Depends on | P3-05 |
 | Specification required | Yes — policy compilation and netmap authorization |
 | References | [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [netmap](../docs/PROTOCOL/01-NETMAP.md), [controller](../docs/ARCHITECTURE/02-CONTROLLER.md) |
@@ -99,7 +99,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / agent, lab |
+| Status / surface | DONE 2026-12-27 (round 86, ADR-204) / agent, lab |
 | Depends on | P3-06 |
 | Specification required | Yes — packet authorization and policy update application |
 | References | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md) |

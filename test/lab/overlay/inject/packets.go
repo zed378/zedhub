@@ -34,6 +34,8 @@ const (
 	KindExtHopFrag     PacketKind = "ext-hop-frag"
 	KindExtDestOpts    PacketKind = "ext-destopts"
 	KindTCPSYN         PacketKind = "tcp-syn"
+	KindTCPSYNACK      PacketKind = "tcp-synack"
+	KindTCPACK         PacketKind = "tcp-ack"
 	KindUDP            PacketKind = "udp"
 )
 
@@ -57,7 +59,7 @@ func ParsePacketKind(raw string) (PacketKind, error) {
 	case KindEchoReq, KindEchoReqBadCode, KindEchoRep,
 		KindICMPErrUnreach, KindICMPErrFrag, KindICMPErrTime, KindICMPErrParam,
 		KindFragFirst, KindFragTrailing, KindFragAtomic,
-		KindExtHopFrag, KindExtDestOpts, KindTCPSYN, KindUDP:
+		KindExtHopFrag, KindExtDestOpts, KindTCPSYN, KindTCPSYNACK, KindTCPACK, KindUDP:
 		return k, nil
 	default:
 		return "", fmt.Errorf("unsupported packet kind %q", raw)
@@ -123,9 +125,9 @@ func buildIPv4Packet(spec PacketSpec) ([]byte, error) {
 		payload = buildICMPv4Echo(8, 0, spec.ID, spec.Seq)
 	case KindFragAtomic, KindExtHopFrag, KindExtDestOpts:
 		return nil, fmt.Errorf("packet kind %q is IPv6-only", spec.Kind)
-	case KindTCPSYN:
+	case KindTCPSYN, KindTCPSYNACK, KindTCPACK:
 		proto = 6
-		payload = buildTCPSYN(spec.Src, spec.Dst, spec.SrcPort, spec.DstPort)
+		payload = buildTCP(spec.Src, spec.Dst, spec.SrcPort, spec.DstPort, spec.Kind)
 	case KindUDP:
 		proto = 17
 		payload = buildUDPDatagram(spec.Src, spec.Dst, spec.SrcPort, spec.DstPort, []byte("zhlabudp"))
@@ -176,9 +178,9 @@ func buildIPv6Packet(spec PacketSpec) ([]byte, error) {
 		nextHdr = 60
 		echo := buildICMPv6Echo(spec.Src, spec.Dst, 128, 0, spec.ID, spec.Seq)
 		payload = append(extPadHeader(58), echo...)
-	case KindTCPSYN:
+	case KindTCPSYN, KindTCPSYNACK, KindTCPACK:
 		nextHdr = 6
-		payload = buildTCPSYN(spec.Src, spec.Dst, spec.SrcPort, spec.DstPort)
+		payload = buildTCP(spec.Src, spec.Dst, spec.SrcPort, spec.DstPort, spec.Kind)
 	case KindUDP:
 		nextHdr = 17
 		payload = buildUDPDatagram(spec.Src, spec.Dst, spec.SrcPort, spec.DstPort, []byte("zhlabudp"))
@@ -320,13 +322,20 @@ func extFragHeader(nextHdr byte, offsetUnits uint16, more bool) []byte {
 	return h
 }
 
-func buildTCPSYN(src, dst netip.Addr, sport, dport uint16) []byte {
+func buildTCP(src, dst netip.Addr, sport, dport uint16, kind PacketKind) []byte {
 	p := make([]byte, tcpHeaderLen)
 	binary.BigEndian.PutUint16(p[0:2], sport)
 	binary.BigEndian.PutUint16(p[2:4], dport)
 	binary.BigEndian.PutUint32(p[4:8], 0x01020304)
 	p[12] = 0x50 // 20-byte header
-	p[13] = 0x02 // SYN
+	switch kind {
+	case KindTCPSYNACK:
+		p[13] = 0x12
+	case KindTCPACK:
+		p[13] = 0x10
+	default:
+		p[13] = 0x02 // SYN
+	}
 	binary.BigEndian.PutUint16(p[14:16], 64240)
 	binary.BigEndian.PutUint16(p[16:18], upperLayerChecksum(src, dst, 6, p))
 	return p

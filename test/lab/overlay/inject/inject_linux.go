@@ -38,6 +38,10 @@ type nftStatusReport struct {
 	EchoInAccepts  uint64   `json:"echo_in_accepts"`
 	EchoOutDrops   uint64   `json:"echo_out_drops"`
 	EchoOutAccepts uint64   `json:"echo_out_accepts"`
+	TCPInDrops     uint64   `json:"tcp_in_drops"`
+	TCPInAccepts   uint64   `json:"tcp_in_accepts"`
+	UDPInDrops     uint64   `json:"udp_in_drops"`
+	UDPInAccepts   uint64   `json:"udp_in_accepts"`
 }
 
 func validateLabInterface(ifname string) error {
@@ -331,6 +335,10 @@ func readNFTStatus(ctx context.Context, ifname, tableName string, out io.Writer)
 		EchoInAccepts:  snap.Diagnostics.ChainAccepts["echo_in"],
 		EchoOutDrops:   snap.Diagnostics.ChainDrops["echo_out"],
 		EchoOutAccepts: snap.Diagnostics.ChainAccepts["echo_out"],
+		TCPInDrops:     snap.Diagnostics.ChainDrops["tcp_in"],
+		TCPInAccepts:   snap.Diagnostics.ChainAccepts["tcp_in"],
+		UDPInDrops:     snap.Diagnostics.ChainDrops["udp_in"],
+		UDPInAccepts:   snap.Diagnostics.ChainAccepts["udp_in"],
 	}
 	return json.NewEncoder(out).Encode(report)
 }

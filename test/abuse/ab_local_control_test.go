@@ -83,7 +83,11 @@ func (r *localControlRuntime) Status(context.Context) (lifecycle.Status, error) 
 func (r *localControlRuntime) ResolvePeer(_ context.Context, selector string) (lifecycle.Peer, bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return lifecycle.Peer{NodeID: "peer", Active: true, MayInitiateEcho: r.grant, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")}}, selector == "peer", r.peerErr
+	peer := lifecycle.Peer{NodeID: "peer", Active: true, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")}}
+	if r.grant {
+		peer.EchoAddresses = peer.Addresses
+	}
+	return peer, selector == "peer", r.peerErr
 }
 
 func (r *localControlRuntime) Probe(_ context.Context, addr netip.Addr, family ping.Family, count uint32, _ time.Duration) ([]ping.Result, error) {

@@ -1,0 +1,34 @@
+flush set inet zhlab-smoke self4
+flush set inet zhlab-smoke self6
+flush set inet zhlab-smoke peer4
+flush set inet zhlab-smoke peer6
+flush set inet zhlab-smoke grant_in4
+flush set inet zhlab-smoke grant_in6
+flush set inet zhlab-smoke grant_out4
+flush set inet zhlab-smoke grant_out6
+flush set inet zhlab-smoke live4
+flush set inet zhlab-smoke live6
+flush set inet zhlab-smoke tcp_in4
+flush set inet zhlab-smoke tcp_in6
+flush set inet zhlab-smoke tcp_out4
+flush set inet zhlab-smoke tcp_out6
+flush set inet zhlab-smoke udp_in4
+flush set inet zhlab-smoke udp_in6
+flush set inet zhlab-smoke udp_out4
+flush set inet zhlab-smoke udp_out6
+add element inet zhlab-smoke self4 { 100.64.0.1 }
+add element inet zhlab-smoke self6 { fd00:db8::1 }
+add element inet zhlab-smoke peer4 { 100.64.0.2, 100.64.0.3 }
+add element inet zhlab-smoke peer6 { fd00:db8::2, fd00:db8::3 }
+add element inet zhlab-smoke grant_in4 { 100.64.0.2 . 100.64.0.1 }
+add element inet zhlab-smoke grant_in6 { fd00:db8::2 . fd00:db8::1 }
+add element inet zhlab-smoke grant_out4 { 100.64.0.1 . 100.64.0.3 }
+add element inet zhlab-smoke grant_out6 { fd00:db8::1 . fd00:db8::3 }
+add element inet zhlab-smoke tcp_in4 { 100.64.0.2 . 100.64.0.1 . 443, 100.64.0.2 . 100.64.0.1 . 8000-8010 }
+add element inet zhlab-smoke tcp_in6 { fd00:db8::2 . fd00:db8::1 . 443, fd00:db8::2 . fd00:db8::1 . 8000-8010 }
+add element inet zhlab-smoke tcp_out4 { 100.64.0.1 . 100.64.0.3 . 22 }
+add element inet zhlab-smoke tcp_out6 { fd00:db8::1 . fd00:db8::3 . 22 }
+add element inet zhlab-smoke udp_in4 { 100.64.0.2 . 100.64.0.1 . 53 }
+add element inet zhlab-smoke udp_in6 { fd00:db8::2 . fd00:db8::1 . 53 }
+add element inet zhlab-smoke udp_out4 { 100.64.0.1 . 100.64.0.3 . 5000-5100 }
+add element inet zhlab-smoke udp_out6 { fd00:db8::1 . fd00:db8::3 . 5000-5100 }

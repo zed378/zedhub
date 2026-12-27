@@ -47,7 +47,7 @@ func TestPingReportsThePathInUse(t *testing.T) {
 		{"peer leaves the view", []string{"relay"}, "relay"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			peers := &peerSequence{peer: Peer{NodeID: "peer", Active: true, MayInitiateEcho: true, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2")}}, paths: tc.paths}
+			peers := &peerSequence{peer: Peer{NodeID: "peer", Active: true, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2")}, EchoAddresses: []netip.Addr{netip.MustParseAddr("100.64.0.2")}}, paths: tc.paths}
 			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: true}}, Peers: peers, Pinger: &fakePinger{results: []ping.Result{{Status: ping.StatusOK, RTT: time.Millisecond}}}})
 			if err != nil {
 				t.Fatal(err)

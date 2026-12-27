@@ -187,11 +187,17 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 	}
 	for _, p := range v.Peers {
 		if p.NodeID == selector || addrErr == nil && slices.Contains(p.Addresses, addr) {
-			addresses := slices.Clone(p.Addresses)
+			var addresses, echo []netip.Addr
 			if addrErr == nil {
 				// ADR-116: an explicit overlay address must not let the
 				// lifecycle family selection redirect the probe to another IP.
 				addresses = []netip.Addr{addr}
+				if slices.Contains(p.EchoAddresses, addr) {
+					echo = []netip.Addr{addr}
+				}
+			} else {
+				addresses = slices.Clone(p.Addresses)
+				echo = slices.Clone(p.EchoAddresses)
 			}
 			handshakes := wg.Handshakes{}
 			if a.cfg.Handshakes != nil {
@@ -203,7 +209,7 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 			if lifetime.Err() != nil {
 				return lifecycle.Peer{}, false, nil
 			}
-			return lifecycle.Peer{NodeID: p.NodeID, Addresses: addresses, Active: true, MayInitiateEcho: p.MayInitiateEcho, Path: a.pathOf(p.NodePublicKey, handshakes)}, true, nil
+			return lifecycle.Peer{NodeID: p.NodeID, Addresses: addresses, EchoAddresses: echo, Active: true, Path: a.pathOf(p.NodePublicKey, handshakes)}, true, nil
 		}
 	}
 	return lifecycle.Peer{}, false, nil
@@ -232,7 +238,7 @@ func (a *Adapter) ProbeContext(ctx context.Context, target netip.Addr) (context.
 		return nil, ping.ErrProbeUnauthorized
 	}
 	for _, p := range v.Peers {
-		if !p.MayInitiateEcho || !slices.Contains(p.Addresses, target) {
+		if !slices.Contains(p.EchoAddresses, target) {
 			continue
 		}
 		deadline, _ := lifetime.Deadline()

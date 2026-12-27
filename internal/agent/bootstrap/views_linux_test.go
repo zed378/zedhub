@@ -101,6 +101,15 @@ func TestAB13_BootstrapProjectionKeepsEarlierKeyCutoff(t *testing.T) {
 	if !deadline.Equal(c.MonotonicDeadline) || !v.MonotonicDeadline.Equal(deadline) {
 		t.Fatal("projection and admission did not preserve the receipt cutoff")
 	}
+	c.ProtocolMinor = 2
+	c.EffectiveView.PolicyFilter = &controlv1.PolicyFilter{OutboundRules: []*controlv1.PolicyRule{{
+		PeerNodeId: peer, Family: controlv1.AddressFamily_ADDRESS_FAMILY_IPV6, Protocol: controlv1.RuleProtocol_RULE_PROTOCOL_ECHO,
+	}}}
+	v, peers, deadline, err = materialize(c, admission.LocalIdentity{NetworkID: network, NodeID: node, NodePublicKey: [32]byte{1}})
+	if err != nil || v.Policy == nil || len(v.Policy.Outbound) != 1 || !v.Policy.Outbound[0].IPv6 || !deadline.Equal(c.MonotonicDeadline) ||
+		len(peers) != 1 || len(peers[0].EchoAddresses) != 1 || peers[0].EchoAddresses[0] != peers[0].Addresses[1] {
+		t.Fatal("materialized policy and local projection disagree or lost the lease cutoff")
+	}
 }
 
 // SC-P206-1: the peers named by the path manager, and only those, are installed

@@ -35,6 +35,10 @@ func filterFixtureBytes(t *testing.T, name string) []byte {
 	return b
 }
 
+func service(src, dst string, from, to uint16) admission.ServicePermission {
+	return admission.ServicePermission{Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(dst), Ports: admission.PortRange{From: from, To: to}}
+}
+
 func filterTestPolicy() admission.FilterPolicy {
 	a := netip.MustParseAddr
 	return admission.FilterPolicy{
@@ -46,6 +50,14 @@ func filterTestPolicy() admission.FilterPolicy {
 		GrantIn6:  []admission.AddressPair6{{Src: a("fd00:db8::2"), Dst: a("fd00:db8::1")}},
 		GrantOut4: []admission.AddressPair4{{Src: a("100.64.0.1"), Dst: a("100.64.0.3")}},
 		GrantOut6: []admission.AddressPair6{{Src: a("fd00:db8::1"), Dst: a("fd00:db8::3")}},
+		TCPIn4:    []admission.ServicePermission{service("100.64.0.2", "100.64.0.1", 443, 443), service("100.64.0.2", "100.64.0.1", 8000, 8010)},
+		TCPIn6:    []admission.ServicePermission{service("fd00:db8::2", "fd00:db8::1", 443, 443), service("fd00:db8::2", "fd00:db8::1", 8000, 8010)},
+		TCPOut4:   []admission.ServicePermission{service("100.64.0.1", "100.64.0.3", 22, 22)},
+		TCPOut6:   []admission.ServicePermission{service("fd00:db8::1", "fd00:db8::3", 22, 22)},
+		UDPIn4:    []admission.ServicePermission{service("100.64.0.2", "100.64.0.1", 53, 53)},
+		UDPIn6:    []admission.ServicePermission{service("fd00:db8::2", "fd00:db8::1", 53, 53)},
+		UDPOut4:   []admission.ServicePermission{service("100.64.0.1", "100.64.0.3", 5000, 5100)},
+		UDPOut6:   []admission.ServicePermission{service("fd00:db8::1", "fd00:db8::3", 5000, 5100)},
 	}
 }
 
@@ -209,7 +221,7 @@ func TestAB11_FilterPlanEchoDirectionAndNoConntrack(t *testing.T) {
 
 // AB-03 / AB-11: IPv4 and IPv6 share symmetric early fragment/extension-header
 // rejection at priority -450 and input/output filtering at -10, and ReplaceSets
-// flushes all static and live sets without opening gate_open.
+// flushes all static sets and echo requests without opening gate_open.
 func TestAB03_AB11_FilterPlanIPv4IPv6ParityAndFragments(t *testing.T) {
 	plan, err := filter.RenderCreateClosedTable("zhlab-ab", "zhlab-wg")
 	if err != nil {
@@ -228,8 +240,11 @@ func TestAB03_AB11_FilterPlanIPv4IPv6ParityAndFragments(t *testing.T) {
 	if strings.Count(plan, "meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop") != 4 {
 		t.Fatal("expected IPv4 fragment drop across pre_frag, out_frag, in_filter, and out_filter")
 	}
-	if strings.Count(plan, "meta nfproto ipv6 ip6 nexthdr != ipv6-icmp counter drop") != 4 {
-		t.Fatal("expected IPv6 non-ICMPv6 / extension-header drop across pre_frag, out_frag, in_filter, and out_filter")
+	if strings.Count(plan, "meta nfproto ipv4 ip hdrlength != 5 counter drop") != 4 {
+		t.Fatal("expected IPv4 option drop across pre_frag, out_frag, in_filter, and out_filter")
+	}
+	if strings.Count(plan, "meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop") != 4 {
+		t.Fatal("expected IPv6 extension-header drop across pre_frag, out_frag, in_filter, and out_filter")
 	}
 	if strings.Count(plan, "meta nfproto != { ipv4, ipv6 } counter drop") != 2 {
 		t.Fatal("expected non-IPv4/IPv6 protocol drop in pre_frag and out_frag")
@@ -239,7 +254,8 @@ func TestAB03_AB11_FilterPlanIPv4IPv6ParityAndFragments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, setName := range []string{"self4", "self6", "peer4", "peer6", "grant_in4", "grant_in6", "grant_out4", "grant_out6", "live4", "live6"} {
+	for _, setName := range []string{"self4", "self6", "peer4", "peer6", "grant_in4", "grant_in6", "grant_out4", "grant_out6", "live4", "live6",
+		"tcp_in4", "tcp_in6", "tcp_out4", "tcp_out6", "udp_in4", "udp_in6", "udp_out4", "udp_out6"} {
 		if !strings.Contains(replaceScript, "flush set inet zhlab-ab "+setName+"\n") {
 			t.Fatalf("ReplaceSets omitted flush of %s", setName)
 		}
@@ -289,9 +305,9 @@ func TestAB10_AB11_FilterReadbackFailClosedAllBranches(t *testing.T) {
 		bytes.Replace(live, []byte(`"timeout": 30, "expires": 29`), []byte(`"expires": 29`), 1),
 		bytes.Replace(live, []byte(`"expires": 4`), []byte(`"expires": 6`), 1),
 		bytes.Replace(live, []byte(`"expires": 4`), []byte(`"timeout": 6, "expires": 4`), 1),
-		bytes.Replace(live, []byte(`"100.64.0.1", "100.64.0.3", 7, 1`), []byte(`"0.0.0.0", "100.64.0.3", 7, 1`), 1),
-		bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 1`), []byte(`"fd00:db8::1", "ff02::1", 7, 1`), 1),
-		bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 1`), []byte(`"fd00:db8::1", "fd00:db8::3", 7`), 1),
+		bytes.Replace(live, []byte(`"100.64.0.1", "100.64.0.3", 7, 9`), []byte(`"0.0.0.0", "100.64.0.3", 7, 9`), 1),
+		bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 9`), []byte(`"fd00:db8::1", "ff02::1", 7, 9`), 1),
+		bytes.Replace(live, []byte(`"fd00:db8::1", "fd00:db8::3", 7, 9`), []byte(`"fd00:db8::1", "fd00:db8::3", 7`), 1),
 	} {
 		if _, err := filter.ParseAndVerifyTableJSON(raw, "zhlab-smoke", "zhlab-wg"); err == nil {
 			t.Fatalf("ParseAndVerifyTableJSON accepted invalid input: %.120s", raw)

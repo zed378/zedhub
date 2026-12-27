@@ -1,11 +1,13 @@
 // Package filter renders, executes, and reads back the agent-owned Linux
-// inet nftables packet filter (ADR-042, ADR-043, ADR-055, ADR-056).
+// inet nftables packet filter (ADR-042, ADR-043, ADR-055, ADR-056, ADR-204).
 package filter
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +33,24 @@ const (
 	// LiveSetGCIntervalSeconds is the live-set garbage-collection interval (ADR-056).
 	LiveSetGCIntervalSeconds = 1
 
+	// MaxServicePermissions bounds each TCP or UDP permission set: 49 peers with
+	// at most one rule for a family and protocol, 64 port ranges each (ADR-202).
+	MaxServicePermissions = 49 * 64
+
+	// FlowSetMaxEntries bounds each flow set (ADR-204, initial value).
+	FlowSetMaxEntries = 32768
+
+	// TCPFlowTimeoutSeconds keeps an established connection that is silent. It is
+	// the minimum of RFC 5382 REQ-5 (ADR-204).
+	TCPFlowTimeoutSeconds = 7440
+
+	// ShortFlowTimeoutSeconds covers UDP (RFC 4787 REQ-5), an unanswered SYN and
+	// a connection that was closed (ADR-204).
+	ShortFlowTimeoutSeconds = 120
+
+	// FlowSetGCIntervalSeconds is how often expired flows are removed (ADR-204).
+	FlowSetGCIntervalSeconds = 10
+
 	// MaxTableNameBytes bounds nftables table identifiers.
 	MaxTableNameBytes = 64
 
@@ -38,6 +58,8 @@ const (
 	MaxInterfaceNameBytes = 15
 
 	// MaxNFTReadbackBytes bounds nft -j readback output (AB-04).
+	// The table is listed without elements and each set alone, so a full set of
+	// 3,136 IPv6 permissions, about 0.5 MiB, is the largest output (ADR-204).
 	MaxNFTReadbackBytes = 1 << 20
 )
 
@@ -54,7 +76,7 @@ var (
 	ErrTransactionUnknownOutcome = errors.New("filter: nftables transaction outcome unknown")
 	// ErrReadbackMismatch reports kernel nftables state diverging from the verified plan.
 	ErrReadbackMismatch = errors.New("filter: nftables readback verification mismatch")
-	// ErrUnsupportedNFTVersion reports that only nftables 1.1.6 is supported in Phase 1 (ADR-100).
+	// ErrUnsupportedNFTVersion reports that only nftables 1.1.6 is supported (ADR-100).
 	ErrUnsupportedNFTVersion = errors.New("filter: unsupported nftables version; require 1.1.6")
 	// ErrNFTVersionProbeFailed reports a sanitized failure to read the nftables version.
 	ErrNFTVersionProbeFailed = errors.New("filter: nftables version probe failed")
@@ -109,6 +131,8 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
 
 	// P1-09 section 10 / AB-11: reading the final echo field requires all eight
 	// header bytes. The unsigned >= 0 predicate admits every valid sequence.
+	// The last field of the TCP and UDP header is read for the same reason, before
+	// a packet reaches a rule that looks only at its ports (ADR-204).
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s {\n", tableName)
 	b.WriteString(`  set gate_open {
@@ -162,7 +186,9 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     gc-interval 1s
     size 2048
   }
-  chain gate {
+`)
+	writeServiceSets(&b)
+	b.WriteString(`  chain gate {
     iifname @gate_open return
     oifname @gate_open return
     counter drop
@@ -184,12 +210,14 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     counter drop
   }
 `)
+	writeServiceChains(&b)
 	fmt.Fprintf(&b, `  chain pre_frag {
     type filter hook prerouting priority -450; policy accept;
     iifname != %q accept
     jump gate
     meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop
-    meta nfproto ipv6 ip6 nexthdr != ipv6-icmp counter drop
+    meta nfproto ipv4 ip hdrlength != 5 counter drop
+    meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop
     meta nfproto != { ipv4, ipv6 } counter drop
   }
   chain out_frag {
@@ -197,7 +225,8 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     oifname != %q accept
     jump gate
     meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop
-    meta nfproto ipv6 ip6 nexthdr != ipv6-icmp counter drop
+    meta nfproto ipv4 ip hdrlength != 5 counter drop
+    meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop
     meta nfproto != { ipv4, ipv6 } counter drop
   }
   chain in_filter {
@@ -205,8 +234,13 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     iifname != %q accept
     jump gate
     meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop
+    meta nfproto ipv4 ip hdrlength != 5 counter drop
+    meta nfproto ipv4 ip saddr @peer4 ip daddr @self4 ip protocol tcp tcp urgptr >= 0 jump tcp_in
+    meta nfproto ipv4 ip saddr @peer4 ip daddr @self4 ip protocol udp udp checksum >= 0 jump udp_in
     meta nfproto ipv4 ip saddr @peer4 ip daddr @self4 jump echo_in
-    meta nfproto ipv6 ip6 nexthdr != ipv6-icmp counter drop
+    meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop
+    meta nfproto ipv6 ip6 saddr @peer6 ip6 daddr @self6 ip6 nexthdr tcp tcp urgptr >= 0 jump tcp_in
+    meta nfproto ipv6 ip6 saddr @peer6 ip6 daddr @self6 ip6 nexthdr udp udp checksum >= 0 jump udp_in
     meta nfproto ipv6 ip6 saddr @peer6 ip6 daddr @self6 jump echo_in
     counter drop
   }
@@ -220,8 +254,13 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     oifname != %q accept
     jump gate
     meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop
+    meta nfproto ipv4 ip hdrlength != 5 counter drop
+    meta nfproto ipv4 ip saddr @self4 ip daddr @peer4 ip protocol tcp tcp urgptr >= 0 jump tcp_out
+    meta nfproto ipv4 ip saddr @self4 ip daddr @peer4 ip protocol udp udp checksum >= 0 jump udp_out
     meta nfproto ipv4 ip saddr @self4 ip daddr @peer4 jump echo_out
-    meta nfproto ipv6 ip6 nexthdr != ipv6-icmp counter drop
+    meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop
+    meta nfproto ipv6 ip6 saddr @self6 ip6 daddr @peer6 ip6 nexthdr tcp tcp urgptr >= 0 jump tcp_out
+    meta nfproto ipv6 ip6 saddr @self6 ip6 daddr @peer6 ip6 nexthdr udp udp checksum >= 0 jump udp_out
     meta nfproto ipv6 ip6 saddr @self6 ip6 daddr @peer6 jump echo_out
     counter drop
   }
@@ -229,6 +268,77 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
 `, ifname, ifname, ifname, ifname, ifname, ifname)
 
 	return b.String(), nil
+}
+
+// writeServiceSets writes the TCP and UDP permissions and the flows that this
+// node opened (ADR-204).
+func writeServiceSets(b *strings.Builder) {
+	for _, set := range serviceSets(admission.FilterPolicy{}) {
+		typ := "ipv4_addr"
+		if !set.v4 {
+			typ = "ipv6_addr"
+		}
+		fmt.Fprintf(b, "  set %s {\n    type %s . %s . inet_service\n    flags interval\n    size %d\n  }\n", set.name, typ, typ, MaxServicePermissions)
+	}
+	for _, name := range flowSetNames {
+		typ := "ipv4_addr"
+		if strings.HasSuffix(name, "6") {
+			typ = "ipv6_addr"
+		}
+		fmt.Fprintf(b, "  set %s {\n    type %s . inet_service . %s . inet_service\n    flags dynamic,timeout\n    timeout %ds\n    gc-interval %ds\n    size %d\n  }\n",
+			name, typ, typ, ShortFlowTimeoutSeconds, FlowSetGCIntervalSeconds, FlowSetMaxEntries)
+	}
+}
+
+// writeServiceChains writes the TCP and UDP rules (ADR-204). A reply needs the
+// permission in the direction of its connection on every packet, so a removed
+// rule also ends open connections. Its entries stay until they expire: if the
+// rule comes back first, a connection that this node had opened goes on. Only
+// the node that opened a connection keeps state: a peer cannot fill the sets of
+// this node.
+func writeServiceChains(b *strings.Builder) {
+	families := []struct{ ip, n string }{{"ip", "4"}, {"ip6", "6"}}
+	// SYN without ACK opens a connection, whatever other flags it carries.
+	const opening, notOpening = "tcp flags & (syn | ack) == syn", "tcp flags & (syn | ack) != syn"
+
+	b.WriteString("  chain tcp_in {\n    tcp doff < 5 counter drop\n")
+	for _, f := range families {
+		fmt.Fprintf(b, "    %[1]s saddr . %[1]s daddr . tcp dport @tcp_in%[2]s counter accept\n", f.ip, f.n)
+		fmt.Fprintf(b, "    %[3]s %[1]s daddr . %[1]s saddr . tcp sport @tcp_out%[2]s %[1]s daddr . tcp dport . %[1]s saddr . tcp sport @tcp_flow%[2]s counter accept\n", f.ip, f.n, notOpening)
+	}
+	b.WriteString("    counter drop\n  }\n  chain tcp_track {\n")
+	for _, f := range families {
+		flow := fmt.Sprintf("%[1]s saddr . tcp sport . %[1]s daddr . tcp dport", f.ip)
+		fmt.Fprintf(b, "    %s delete @tcp_fin%s { %s }\n", opening, f.n, flow)
+		fmt.Fprintf(b, "    %s update @tcp_flow%s { %s timeout %ds }\n", opening, f.n, flow, ShortFlowTimeoutSeconds)
+		fmt.Fprintf(b, "    tcp flags & (fin | rst) != 0 update @tcp_fin%s { %s }\n", f.n, flow)
+		fmt.Fprintf(b, "    %s %s @tcp_fin%s update @tcp_flow%s { %s timeout %ds }\n", notOpening, flow, f.n, f.n, flow, ShortFlowTimeoutSeconds)
+		fmt.Fprintf(b, "    %s %s != @tcp_fin%s update @tcp_flow%s { %s timeout %ds }\n", notOpening, flow, f.n, f.n, flow, TCPFlowTimeoutSeconds)
+		// A full set must refuse the connection, not open one without replies.
+		fmt.Fprintf(b, "    %s @tcp_flow%s counter accept\n", flow, f.n)
+	}
+	b.WriteString("    counter drop\n  }\n  chain tcp_out {\n    tcp doff < 5 counter drop\n")
+	for _, f := range families {
+		fmt.Fprintf(b, "    %[3]s %[1]s daddr . %[1]s saddr . tcp sport @tcp_in%[2]s counter accept\n", f.ip, f.n, notOpening)
+		fmt.Fprintf(b, "    %[1]s saddr . %[1]s daddr . tcp dport @tcp_out%[2]s jump tcp_track\n", f.ip, f.n)
+	}
+	b.WriteString("    counter drop\n  }\n  chain udp_in {\n    udp length < 8 counter drop\n")
+	for _, f := range families {
+		fmt.Fprintf(b, "    %[1]s saddr . %[1]s daddr . udp dport @udp_in%[2]s counter accept\n", f.ip, f.n)
+		fmt.Fprintf(b, "    %[1]s daddr . %[1]s saddr . udp sport @udp_out%[2]s %[1]s daddr . udp dport . %[1]s saddr . udp sport @udp_flow%[2]s counter accept\n", f.ip, f.n)
+	}
+	b.WriteString("    counter drop\n  }\n  chain udp_track {\n")
+	for _, f := range families {
+		flow := fmt.Sprintf("%[1]s saddr . udp sport . %[1]s daddr . udp dport", f.ip)
+		fmt.Fprintf(b, "    update @udp_flow%s { %s timeout %ds }\n", f.n, flow, ShortFlowTimeoutSeconds)
+		fmt.Fprintf(b, "    %s @udp_flow%s counter accept\n", flow, f.n)
+	}
+	b.WriteString("    counter drop\n  }\n  chain udp_out {\n    udp length < 8 counter drop\n")
+	for _, f := range families {
+		fmt.Fprintf(b, "    %[1]s daddr . %[1]s saddr . udp sport @udp_in%[2]s counter accept\n", f.ip, f.n)
+		fmt.Fprintf(b, "    %[1]s saddr . %[1]s daddr . udp dport @udp_out%[2]s jump udp_track\n", f.ip, f.n)
+	}
+	b.WriteString("    counter drop\n  }\n")
 }
 
 // RenderFlushGate generates the step-1 transaction flushing only gate_open.
@@ -239,16 +349,24 @@ func RenderFlushGate(tableName string) (string, error) {
 	return fmt.Sprintf("flush set inet %s gate_open\n", tableName), nil
 }
 
-// RenderFlushLiveSets generates a transaction flushing live4 and live6.
+// RenderFlushLiveSets generates a transaction flushing the echo requests and the
+// flows that this node opened.
 func RenderFlushLiveSets(tableName string) (string, error) {
 	if err := ValidateTableName(tableName); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("flush set inet %s live4\nflush set inet %s live6\n", tableName, tableName), nil
+	var b strings.Builder
+	for _, name := range append([]string{"live4", "live6"}, flowSetNames...) {
+		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, name)
+	}
+	return b.String(), nil
 }
 
 // RenderReplaceSets generates the step-2 atomic nft -f batch flushing static
 // sets and live sets, then repopulating static sets while leaving gate_open empty.
+// The TCP and UDP flows stay: their packets are checked against the new
+// permissions, and a flush would cut allowed connections whenever any node of
+// the network changes (ADR-204).
 func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string, error) {
 	if err := ValidateTableName(tableName); err != nil {
 		return "", err
@@ -267,6 +385,9 @@ func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string,
 		"live4", "live6",
 	} {
 		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, setName)
+	}
+	for _, set := range serviceSets(policy) {
+		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, set.name)
 	}
 
 	if err := writeAddrElements(&b, tableName, "self4", policy.Self4, true); err != nil {
@@ -292,6 +413,11 @@ func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string,
 	}
 	if err := writePair6Elements(&b, tableName, "grant_out6", policy.GrantOut6); err != nil {
 		return "", err
+	}
+	for _, set := range serviceSets(policy) {
+		if err := writeServiceElements(&b, tableName, set); err != nil {
+			return "", err
+		}
 	}
 
 	return b.String(), nil
@@ -400,6 +526,66 @@ func writePair6Elements(b *strings.Builder, tableName, setName string, pairs []a
 			b.WriteString(", ")
 		}
 		fmt.Fprintf(b, "%s . %s", p.Src.String(), p.Dst.String())
+	}
+	b.WriteString(" }\n")
+	return nil
+}
+
+// serviceSet binds one permission set of the table to its part of the policy.
+type serviceSet struct {
+	name    string
+	v4      bool
+	entries []admission.ServicePermission
+}
+
+func serviceSets(p admission.FilterPolicy) []serviceSet {
+	return []serviceSet{
+		{"tcp_in4", true, p.TCPIn4}, {"tcp_in6", false, p.TCPIn6},
+		{"tcp_out4", true, p.TCPOut4}, {"tcp_out6", false, p.TCPOut6},
+		{"udp_in4", true, p.UDPIn4}, {"udp_in6", false, p.UDPIn6},
+		{"udp_out4", true, p.UDPOut4}, {"udp_out6", false, p.UDPOut6},
+	}
+}
+
+// flowSetNames are the sets that packets of this node fill.
+var flowSetNames = []string{"tcp_flow4", "tcp_flow6", "tcp_fin4", "tcp_fin6", "udp_flow4", "udp_flow6"}
+
+func compareService(a, b admission.ServicePermission) int {
+	return cmp.Or(a.Src.Compare(b.Src), a.Dst.Compare(b.Dst), cmp.Compare(a.Ports.From, b.Ports.From))
+}
+
+// validServiceEntries refuses overlapping ranges, because the kernel would
+// report them as a failed transaction or merge them.
+func validServiceEntries(sorted []admission.ServicePermission, v4 bool) bool {
+	for i, e := range sorted {
+		if !validFilterAddr(e.Src, v4) || !validFilterAddr(e.Dst, v4) || e.Src == e.Dst || e.Ports.From == 0 || e.Ports.From > e.Ports.To {
+			return false
+		}
+		if i > 0 && sorted[i-1].Src == e.Src && sorted[i-1].Dst == e.Dst && sorted[i-1].Ports.To >= e.Ports.From {
+			return false
+		}
+	}
+	return len(sorted) <= MaxServicePermissions
+}
+
+func writeServiceElements(b *strings.Builder, tableName string, set serviceSet) error {
+	entries := slices.Clone(set.entries)
+	slices.SortFunc(entries, compareService)
+	if !validServiceEntries(entries, set.v4) {
+		return fmt.Errorf("%w: invalid permission in %s", ErrTransactionFailed, set.name)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	fmt.Fprintf(b, "add element inet %s %s { ", tableName, set.name)
+	for i, e := range entries {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(b, "%s . %s . %d", e.Src, e.Dst, e.Ports.From)
+		if e.Ports.To != e.Ports.From {
+			fmt.Fprintf(b, "-%d", e.Ports.To)
+		}
 	}
 	b.WriteString(" }\n")
 	return nil

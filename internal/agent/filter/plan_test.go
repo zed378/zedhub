@@ -44,7 +44,7 @@ func TestPlanSafety(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"priority -450", "ip frag-off & 0x3fff != 0 counter drop", "ip6 nexthdr != ipv6-icmp counter drop", "size 2048", "timeout 5s", "gc-interval 1s", "@grant_out4 add @live4", "@grant_out6 add @live6", "@live4 counter accept", "@live6 counter accept"} {
+	for _, want := range []string{"priority -450", "ip frag-off & 0x3fff != 0 counter drop", "ip hdrlength != 5 counter drop", "ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop", "size 2048", "timeout 5s", "gc-interval 1s", "@grant_out4 add @live4", "@grant_out6 add @live6", "@live4 counter accept", "@live6 counter accept"} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("missing %s", want)
 		}

@@ -498,29 +498,3 @@ func TestDocumentNamesUsers(t *testing.T) {
 		}
 	}
 }
-
-func TestPolicyEnforceable(t *testing.T) {
-	const v4, v6 = "cidr:100.64.1.0/24", "cidr:fd12:3456:789a::/48"
-	node := func(id string) string { return "node:" + id }
-	for name, tc := range map[string]struct{ rules, pointer string }{
-		"echo":            {rule(node(idA), node(idB), "echo", "[]"), ""},
-		"tcp":             {rule(node(idA), node(idB), "tcp", "[443]"), "/allow/0/protocol"},
-		"udp second":      {rule(node(idA), node(idB), "echo", "[]") + "," + rule(node(idA), node(idB), "udp", "[53]"), "/allow/1/protocol"},
-		"IPv4 only":       {rule(v4, v4, "echo", "[]"), "/allow/0"},
-		"IPv6 only":       {rule(v6, v6, "echo", "[]"), "/allow/0"},
-		"families joined": {rule(v4, v4, "echo", "[]") + "," + rule(v6, v6, "echo", "[]"), ""},
-	} {
-		p, err := Check(parse(t, doc(tc.rules, "")), facts(t))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		err = p.Enforceable()
-		if tc.pointer == "" {
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
-			}
-			continue
-		}
-		wantIssue(t, name, err, CodeNotEnforceable, tc.pointer)
-	}
-}

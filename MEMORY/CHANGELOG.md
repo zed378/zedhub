@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 86, TCP and UDP rules
+
+- Policies can allow TCP and UDP ports. Linux agents enforce them on every packet they receive, over relays and direct paths, for IPv4 and IPv6 (ADR-204). Agents now use protocol 1.2.
+- **Before publishing TCP or UDP rules, update all agents.** An older agent loses all its peers, also for ping, as long as such a rule concerns it.
+- Stop an older agent before the update as usual. If it was killed, its nftables table stays behind and the new agent does not start until the table is deleted or the host restarts.
+
+Evidence: [round 86 record](records/2026-12-27-P3-07-round86-packet-filter.md).
+
 ## 2026-12-27: Round 85, compiled policies
 
 - The controller compiles a published policy into the peers and the packet rules of each node, for ping, TCP and UDP. It can send them on the new protocol version 1.2 (ADR-202). No agent asks for 1.2 yet, so the behaviour of running networks does not change.

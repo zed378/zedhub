@@ -87,8 +87,38 @@ type AuthorizedPeer struct {
 	NodePublicKey     [controlproto.WireGuardPublicKeySize]byte
 	DiscoPublicKey    [controlproto.DiscoPublicKeySize]byte // Zero when the peer has none.
 	Addresses         []netip.Addr
+	EchoAddresses     []netip.Addr
 	MayInitiateEcho   bool
 	LeaseExpiresUnixS int64
+}
+
+// SetEchoAddresses projects a validated filter onto this peer's assigned
+// addresses. The legacy flag cannot express one family alone (ADR-202).
+func (p *AuthorizedPeer) SetEchoAddresses(filter *controlv1.PolicyFilter) {
+	p.EchoAddresses = nil
+	if filter == nil {
+		if p.MayInitiateEcho {
+			p.EchoAddresses = slices.Clone(p.Addresses)
+		}
+		return
+	}
+	var v4, v6 bool
+	for _, rule := range filter.GetOutboundRules() {
+		if rule.GetPeerNodeId() != p.NodeID || rule.GetProtocol() != controlv1.RuleProtocol_RULE_PROTOCOL_ECHO {
+			continue
+		}
+		switch rule.GetFamily() {
+		case controlv1.AddressFamily_ADDRESS_FAMILY_IPV4:
+			v4 = true
+		case controlv1.AddressFamily_ADDRESS_FAMILY_IPV6:
+			v6 = true
+		}
+	}
+	for _, addr := range p.Addresses {
+		if v4 && addr.Is4() || v6 && addr.Is6() {
+			p.EchoAddresses = append(p.EchoAddresses, addr)
+		}
+	}
 }
 
 // ReceiverConfig configures an agent netmap Receiver.
@@ -353,6 +383,7 @@ func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
 			}
 			peer.Addresses = append(peer.Addresses, prefix.Addr())
 		}
+		peer.SetEchoAddresses(r.installedView.GetPolicyFilter())
 		peers = append(peers, peer)
 	}
 	return peers

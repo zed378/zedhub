@@ -143,7 +143,7 @@ func (h *captureNetmapHandler) HandleNetmap(_ context.Context, env *controlv1.Ne
 	return nil
 }
 
-func TestClient_DefaultOfferHelloRange10To11(t *testing.T) {
+func TestClient_DefaultOfferHelloRange(t *testing.T) {
 	cli, err := NewClient(ClientConfig{
 		ControllerURL: "https://controller.test:443",
 		Authenticator: noopAuthenticator{},
@@ -153,7 +153,7 @@ func TestClient_DefaultOfferHelloRange10To11(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cli.cfg.OfferHello.GetMinimumMajor() != 1 || cli.cfg.OfferHello.GetMaximumMajor() != 1 ||
-		cli.cfg.OfferHello.GetMinimumMinor() != 0 || cli.cfg.OfferHello.GetMaximumMinor() != 1 {
+		cli.cfg.OfferHello.GetMinimumMinor() != 0 || cli.cfg.OfferHello.GetMaximumMinor() != 2 {
 		t.Fatalf("unexpected default OfferHello range: %+v", cli.cfg.OfferHello)
 	}
 }
@@ -287,8 +287,8 @@ func TestClient_Negotiates10And11AndEnroll11(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 1 {
-				t.Fatalf("offered minor range = %d..%d, want 0..1", gotHello.GetMinimumMinor(), gotHello.GetMaximumMinor())
+			if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 2 {
+				t.Fatalf("offered minor range = %d..%d, want 0..2", gotHello.GetMinimumMinor(), gotHello.GetMaximumMinor())
 			}
 			if gotSub.GetProtocolMinor() != serverMax {
 				t.Fatalf("subscribe minor = %d, want %d", gotSub.GetProtocolMinor(), serverMax)
@@ -386,8 +386,8 @@ func TestClient_Negotiates10And11AndEnroll11(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 1 {
-			t.Fatalf("enroll offered minor range = %d..%d, want 0..1", gotHello.GetMinimumMinor(), gotHello.GetMaximumMinor())
+		if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 2 {
+			t.Fatalf("enroll offered minor range = %d..%d, want 0..2", gotHello.GetMinimumMinor(), gotHello.GetMaximumMinor())
 		}
 	})
 }

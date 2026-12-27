@@ -74,7 +74,7 @@ AB-18 and AB-19 test unapproved routing and exit behavior in P4.
 
 ## Receiving packet policy
 
-The controller compiles the policy, and every agent enforces its inbound filter on every packet.
+The controller compiles the policy, and every agent enforces its inbound filter on every packet. The rules for TCP and UDP, their limits and the state of open connections are defined in ADR-204; the echo rules below stay as they are.
 Default deny applies when the compiled policy does not permit a flow.
 Transport authentication alone is insufficient authorization for application traffic.
 Policy must work identically over direct and relay paths.

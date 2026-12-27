@@ -289,7 +289,7 @@ func (h *Hub) StreamNetmap(
 	if session == nil || sender == nil {
 		return status.Error(codes.FailedPrecondition, "netmap session missing")
 	}
-	// ADR-048 / ADR-083 / ADR-167: netmap streaming must match the stream's negotiated hello version (1.0 or 1.1).
+	// ADR-048 / ADR-083 / ADR-167: netmap streaming must match the stream's negotiated hello version.
 	if session.SelectedVersion.Major != controlproto.SupportedProtocolMajor ||
 		session.SelectedVersion.Minor < controlproto.MinSupportedProtocolMinor ||
 		session.SelectedVersion.Minor > controlproto.MaxSupportedProtocolMinor {

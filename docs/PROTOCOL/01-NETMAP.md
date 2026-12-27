@@ -109,7 +109,7 @@ Under ADR-051, a snapshot has `base_seq = 0` and `seq >= 1`. A delta has the ins
 
 ### Policy filter (protocol 1.2)
 
-ADR-202 adds the compiled ACL policy to snapshots and deltas. The controller sends it on 1.2 only. Agents do not offer 1.2 before P3-07, so no agent receives it today.
+ADR-202 adds the compiled ACL policy to snapshots and deltas. The controller sends it on 1.2 only. Agents offer 1.2 since P3-07.
 
 | Message | Fields (`number: type name`) | Semantics |
 |---|---|---|
@@ -267,6 +267,6 @@ These are required runtime tests to implement with the P1-06/07/08 handlers; no 
 
 ADR-030, ADR-051, ADR-055, ADR-057, ADR-058 and ADR-089 settle the typed wire contract, `may_initiate_echo`, policy revision/sequencer cutover, HMAC-protected installation record, atomic write and P1 restart behavior. ADR-114 and ADR-123 specify the durable controller counter and restore requirements. SG-01 revocation-convergence evidence remains open.
 ADR-029 and ADR-051 settle the SG-16 deny-barrier and wire-revision direction; ADR-057 requires the gate to stay closed after every restart until a fresh authenticated full snapshot arrives.
-ADR-029 settles the SG-14 minimal reciprocal view. ADR-043 and ADR-056 specify P1 echo replies. ADR-202 defines how the compiled policy travels. Its enforcement and the reply rules for TCP and UDP (SG-13) follow with P3-07.
+ADR-029 settles the SG-14 minimal reciprocal view. ADR-043 and ADR-056 specify P1 echo replies. ADR-202 defines how the compiled policy travels. ADR-204 defines its enforcement and the reply rules for TCP and UDP (SG-13).
 ADR-045 settles SG-01 outage, expiry and clock direction. ADR-046 and ADR-060 set initial control and admission budgets. SG-03 measurements remain open. ADR-042 and ADR-055 specify the PG-14 enforcement hook, rule layout and failure behavior.
 These remaining items stay open in the [backlog](../../TASKS/BACKLOG.md).

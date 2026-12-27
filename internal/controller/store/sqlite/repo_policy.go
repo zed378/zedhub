@@ -395,9 +395,6 @@ func checkPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, raw []by
 		}
 		return nil, reject(err, out.tests)
 	}
-	if err := p.Enforceable(); err != nil {
-		return nil, reject(err, nil)
-	}
 	if p.OversizedViews() > 0 {
 		return nil, reject(&policy.Error{Code: policy.CodeLimitExceeded, Pointer: "/allow", Offset: -1}, nil)
 	}

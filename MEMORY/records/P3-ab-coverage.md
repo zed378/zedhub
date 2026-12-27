@@ -23,7 +23,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06.
 
 | Obligation | Tests |
 |---|---|
-| Default deny, direction, ports and families | `TestAB11_PolicyInitiationMatrix`, `TestPolicyAssertionUniversal`, `TestPolicyEnforceable` ([policy](../../internal/controller/policy/policy_test.go)) |
+| Default deny, direction, ports and families | `TestAB11_PolicyInitiationMatrix`, `TestPolicyAssertionUniversal` ([policy](../../internal/controller/policy/policy_test.go)) |
 | The view of each node allows exactly what the policy allows, in the right direction, family and port | `TestAB11_CompileViewDirections`, `TestCompileViewMatchesAllows`, `TestCompileViewPorts`, `TestCompileViewLimits` ([policy](../../internal/controller/policy/compile_test.go)) |
 | An agent never installs rules that it cannot enforce | `TestViewApplier_RelayMapValidatedForProtocolMinor` ([daemon](../../internal/agent/daemon/view_v11_test.go)) |
 | The switch from echo grants keeps exactly the same pairs and never goes back | `TestAB11_EchoImportExactEdges`, `TestPolicySingleAuthority` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
@@ -31,7 +31,10 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06.
 | Lost nodes and expired keys only take access away | `TestPolicyRemovalKeepsOtherTraffic`, `TestPolicyKeyExpiryAppliesAtOnce` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
 | Connected agents get the change | `TestPolicyOutboxCutover` ([netmap](../../internal/controller/netmap/policy_test.go)) |
 
-Enforcement on the receiving agent for TCP and UDP follows with P3-07.
+| The receiving agent enforces direction, family, protocol and port on every packet, whatever the sender does | `TestAB03_AB11_NFTServicePackets` ([filter](../../internal/agent/filter/netns_service_linux_test.go)), `test/lab/acl.sh` |
+| The other side can neither open a connection nor keep one open | `TestAB03_AB11_NFTServicePackets` ([filter](../../internal/agent/filter/netns_service_linux_test.go)) |
+| A policy change ends exactly the connections that lost their rule | `TestAB11_FlowsSurviveOnlyPolicyUpdates` ([filter](../../internal/agent/filter/service_test.go)), `test/lab/acl.sh` |
+| A changed rule, set or permission in the kernel is noticed | `TestAB10_AB11_ReadbackRefusesEachWeakenedServiceRule`, `TestAB11_ReadbackComparesEveryServiceSet`, `TestAB10_AB11_ManagerReadsServiceSetsButNeverFlows` ([filter](../../internal/agent/filter/service_test.go)) |
 
 ## AB-12: disclosure of peers outside the policy
 

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/zed378/zedhub/internal/agent/admission"
 )
 
 // maxNFTObjects bounds the objects read back from one nft listing.
@@ -36,7 +38,41 @@ func liveTuple(ip, icmp string, reverse bool) jsonObject {
 	return concat(payload(ip, src), payload(ip, dst), payload(icmp, "id"), payload(icmp, "sequence"))
 }
 
-// canonicalObjects models the ADR-055/056 plan as listed by nftables 1.1.6:
+func canonicalSet(table, name string, size int) jsonObject {
+	s := jsonObject{"family": "inet", "table": table, "name": name, "size": size}
+	switch {
+	case isServiceSet(name):
+		typ := addressType(name)
+		s["type"] = []string{typ, typ, "inet_service"}
+		s["flags"] = []string{"interval"}
+	case isFlowSet(name):
+		typ := addressType(name)
+		s["type"] = []string{typ, "inet_service", typ, "inet_service"}
+		s["flags"] = []string{"dynamic", "timeout"}
+		s["timeout"] = ShortFlowTimeoutSeconds
+		s["gc-interval"] = FlowSetGCIntervalSeconds
+	case name == "gate_open":
+		s["type"] = "ifname"
+		s["flags"] = []string{"timeout"}
+	case strings.HasPrefix(name, "live"):
+		ip, icmp := "ip", "icmp"
+		if name == "live6" {
+			ip, icmp = "ip6", "icmpv6"
+		}
+		s["type"] = jsonObject{"typeof": liveTuple(ip, icmp, false)}
+		s["flags"] = []string{"dynamic", "timeout"}
+		s["timeout"] = 5
+		s["gc-interval"] = 1
+	case strings.HasPrefix(name, "grant"):
+		typ := addressType(name)
+		s["type"] = []string{typ, typ}
+	default:
+		s["type"] = addressType(name)
+	}
+	return s
+}
+
+// canonicalObjects models the ADR-055/056/204 plan as listed by nftables 1.1.6:
 // implicit protocol dependencies replace redundant explicit nfproto predicates.
 // This is constructed independently of the untrusted readback and its fixtures.
 func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][]jsonObject) {
@@ -52,34 +88,7 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 		objects["chain/"+name] = jsonObject{"family": "inet", "table": table, "name": name}
 	}
 	for name, size := range expectedSets {
-		s := jsonObject{"family": "inet", "table": table, "name": name, "size": size}
-		switch {
-		case name == "gate_open":
-			s["type"] = "ifname"
-			s["flags"] = []string{"timeout"}
-		case strings.HasPrefix(name, "live"):
-			ip, icmp := "ip", "icmp"
-			if name == "live6" {
-				ip, icmp = "ip6", "icmpv6"
-			}
-			s["type"] = jsonObject{"typeof": liveTuple(ip, icmp, false)}
-			s["flags"] = []string{"dynamic", "timeout"}
-			s["timeout"] = 5
-			s["gc-interval"] = 1
-		case strings.HasPrefix(name, "grant"):
-			typ := "ipv4_addr"
-			if strings.HasSuffix(name, "6") {
-				typ = "ipv6_addr"
-			}
-			s["type"] = []string{typ, typ}
-		default:
-			typ := "ipv4_addr"
-			if strings.HasSuffix(name, "6") {
-				typ = "ipv6_addr"
-			}
-			s["type"] = typ
-		}
-		objects["set/"+name] = s
+		objects["set/"+name] = canonicalSet(table, name, size)
 	}
 	addRule("gate", match("==", meta("iifname"), "@gate_open"), jsonObject{"return": nil})
 	addRule("gate", match("==", meta("oifname"), "@gate_open"), jsonObject{"return": nil})
@@ -108,8 +117,10 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 	}
 	addRule("echo_in", counted("drop")...)
 	addRule("echo_out", counted("drop")...)
+	addServiceRules(addRule)
 	fragment := match("!=", jsonObject{"&": []any{payload("ip", "frag-off"), 16383}}, 0)
-	v6 := match("!=", payload("ip6", "nexthdr"), "ipv6-icmp")
+	options := match("!=", payload("ip", "hdrlength"), 5)
+	v6 := match("!=", payload("ip6", "nexthdr"), jsonObject{"set": []string{"tcp", "udp", "ipv6-icmp"}})
 	for _, chain := range []string{"pre_frag", "out_frag", "in_filter", "out_filter"} {
 		key := "iifname"
 		if strings.HasPrefix(chain, "out") {
@@ -118,14 +129,23 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 		addRule(chain, match("!=", meta(key), ifname), jsonObject{"accept": nil})
 		addRule(chain, jump("gate"))
 		addRule(chain, append([]any{fragment}, counted("drop")...)...)
+		addRule(chain, append([]any{options}, counted("drop")...)...)
 		if chain == "in_filter" || chain == "out_filter" {
-			src, dst, target := "peer", "self", "echo_in"
+			src, dst, direction := "peer", "self", "in"
 			if chain == "out_filter" {
-				src, dst, target = "self", "peer", "echo_out"
+				src, dst, direction = "self", "peer", "out"
 			}
-			addRule(chain, match("==", payload("ip", "saddr"), "@"+src+"4"), match("==", payload("ip", "daddr"), "@"+dst+"4"), jump(target))
+			dispatch := func(ip, protoField, n string) {
+				ends := []any{match("==", payload(ip, "saddr"), "@"+src+n), match("==", payload(ip, "daddr"), "@"+dst+n)}
+				for _, service := range []struct{ proto, last string }{{"tcp", "urgptr"}, {"udp", "checksum"}} {
+					addRule(chain, append(slices.Clone(ends), match("==", payload(ip, protoField), service.proto),
+						match(">=", payload(service.proto, service.last), 0), jump(service.proto+"_"+direction))...)
+				}
+				addRule(chain, append(slices.Clone(ends), jump("echo_"+direction))...)
+			}
+			dispatch("ip", "protocol", "4")
 			addRule(chain, append([]any{v6}, counted("drop")...)...)
-			addRule(chain, match("==", payload("ip6", "saddr"), "@"+src+"6"), match("==", payload("ip6", "daddr"), "@"+dst+"6"), jump(target))
+			dispatch("ip6", "nexthdr", "6")
 			addRule(chain, counted("drop")...)
 		} else {
 			addRule(chain, append([]any{v6}, counted("drop")...)...)
@@ -136,6 +156,76 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 		addRule("fwd_filter", append([]any{match("==", meta(key), ifname)}, counted("drop")...)...)
 	}
 	return objects, rules
+}
+
+// addServiceRules models the TCP and UDP rules of ADR-204.
+func addServiceRules(addRule func(string, ...any)) {
+	families := []struct{ ip, n string }{{"ip", "4"}, {"ip6", "6"}}
+	pair := func(ip, proto string, reply bool) jsonObject {
+		if reply {
+			return concat(payload(ip, "daddr"), payload(ip, "saddr"), payload(proto, "sport"))
+		}
+		return concat(payload(ip, "saddr"), payload(ip, "daddr"), payload(proto, "dport"))
+	}
+	flow := func(ip, proto string, reply bool) jsonObject {
+		if reply {
+			return concat(payload(ip, "daddr"), payload(proto, "dport"), payload(ip, "saddr"), payload(proto, "sport"))
+		}
+		return concat(payload(ip, "saddr"), payload(proto, "sport"), payload(ip, "daddr"), payload(proto, "dport"))
+	}
+	write := func(op, set string, elem jsonObject, timeout int) jsonObject {
+		if timeout != 0 {
+			elem = jsonObject{"elem": jsonObject{"val": elem, "timeout": timeout}}
+		}
+		return jsonObject{"set": jsonObject{"op": op, "elem": elem, "set": "@" + set}}
+	}
+	synAck := jsonObject{"&": []any{payload("tcp", "flags"), jsonObject{"|": []string{"syn", "ack"}}}}
+	opening, notOpening := match("==", synAck, "syn"), match("!=", synAck, "syn")
+	accept := func(chain string, expr ...any) { addRule(chain, append(expr, counted("accept")...)...) }
+
+	short := map[string]jsonObject{"tcp": match("<", payload("tcp", "doff"), 5), "udp": match("<", payload("udp", "length"), 8)}
+	for _, proto := range []string{"tcp", "udp"} {
+		// Only TCP tells a reply from the first packet of a connection.
+		var reply []any
+		if proto == "tcp" {
+			reply = []any{notOpening}
+		}
+		for _, chain := range []string{proto + "_in", proto + "_out"} {
+			addRule(chain, append([]any{short[proto]}, counted("drop")...)...)
+		}
+		for _, f := range families {
+			forward, back := flow(f.ip, proto, false), flow(f.ip, proto, true)
+			live := proto + "_flow" + f.n
+
+			accept(proto+"_in", match("==", pair(f.ip, proto, false), "@"+proto+"_in"+f.n))
+			accept(proto+"_in", append(slices.Clone(reply), match("==", pair(f.ip, proto, true), "@"+proto+"_out"+f.n), match("==", back, "@"+live))...)
+
+			accept(proto+"_out", append(slices.Clone(reply), match("==", pair(f.ip, proto, true), "@"+proto+"_in"+f.n))...)
+			addRule(proto+"_out", match("==", pair(f.ip, proto, false), "@"+proto+"_out"+f.n), jump(proto+"_track"))
+
+			if proto == "tcp" {
+				closed := "tcp_fin" + f.n
+				addRule("tcp_track", opening, write("delete", closed, forward, 0))
+				addRule("tcp_track", opening, write("update", live, forward, ShortFlowTimeoutSeconds))
+				addRule("tcp_track", match("in", payload("tcp", "flags"), []string{"fin", "rst"}), write("update", closed, forward, 0))
+				addRule("tcp_track", notOpening, match("==", forward, "@"+closed), write("update", live, forward, ShortFlowTimeoutSeconds))
+				addRule("tcp_track", notOpening, match("!=", forward, "@"+closed), write("update", live, forward, TCPFlowTimeoutSeconds))
+			} else {
+				addRule("udp_track", write("update", live, forward, ShortFlowTimeoutSeconds))
+			}
+			accept(proto+"_track", match("==", forward, "@"+live))
+		}
+		for _, chain := range []string{"_in", "_track", "_out"} {
+			addRule(proto+chain, counted("drop")...)
+		}
+	}
+}
+
+func addressType(set string) string {
+	if strings.HasSuffix(set, "6") {
+		return "ipv6_addr"
+	}
+	return "ipv4_addr"
 }
 
 func canonicalEqual(got, want any) bool {
@@ -206,26 +296,114 @@ func uintJSON(v any, max uint64) (uint64, bool) {
 	return u, err == nil && u <= max
 }
 
-func verifyCanonical(raw []byte, table, ifname string) error {
-	if ValidateTableName(table) != nil || ValidateInterfaceName(ifname) != nil {
-		return ErrReadbackMismatch
-	}
+// decodeListing returns the objects of one bounded nft listing.
+func decodeListing(raw []byte) ([]any, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	v, err := decodeUnique(d, 0)
 	if err != nil {
-		return ErrReadbackMismatch
+		return nil, ErrReadbackMismatch
 	}
 	if _, err = d.Token(); err != io.EOF {
-		return ErrReadbackMismatch
+		return nil, ErrReadbackMismatch
 	}
 	root, ok := v.(jsonObject)
 	if !ok || len(root) != 1 {
-		return ErrReadbackMismatch
+		return nil, ErrReadbackMismatch
 	}
 	entries, ok := root["nftables"].([]any)
 	if !ok || len(entries) > maxNFTObjects {
+		return nil, ErrReadbackMismatch
+	}
+	return entries, nil
+}
+
+// validMetainfo requires the exact nftables version and JSON schema v1
+// (ADR-100, Hard rule 16).
+func validMetainfo(obj jsonObject) bool {
+	ver, okV := obj["version"].(string)
+	rel, okR := obj["release_name"].(string)
+	return len(obj) == 3 && okV && ver == supportedNFTVersion && okR && rel != "" && canonicalEqual(obj["json_schema_version"], 1)
+}
+
+// verifySetObject checks a listed set, without its handle, against the plan.
+func verifySetObject(name string, obj, want jsonObject, ifname string) error {
+	if elems, exists := obj["elem"]; exists {
+		a, ok := elems.([]any)
+		if !ok || verifyElements(name, a, ifname) != nil {
+			return ErrReadbackMismatch
+		}
+		delete(obj, "elem")
+	}
+	if f, exists := obj["flags"]; exists {
+		a, ok := f.([]any)
+		if !ok {
+			return ErrReadbackMismatch
+		}
+		flags := []string{}
+		for _, v := range a {
+			s, ok := v.(string)
+			if !ok {
+				return ErrReadbackMismatch
+			}
+			flags = append(flags, s)
+		}
+		slices.Sort(flags)
+		obj["flags"] = flags
+	}
+	if !canonicalEqual(obj, want) {
+		return fmt.Errorf("%w: object set/%s", ErrReadbackMismatch, name)
+	}
+	return nil
+}
+
+// verifyCanonicalSet checks the listing of a single set.
+func verifyCanonicalSet(raw []byte, table, ifname, name string) error {
+	entries, err := decodeListing(raw)
+	if err != nil {
+		return err
+	}
+	size, known := expectedSets[name]
+	if !known || len(entries) != 2 {
 		return ErrReadbackMismatch
+	}
+	head, ok := entries[0].(jsonObject)
+	if !ok || len(head) != 1 {
+		return ErrReadbackMismatch
+	}
+	info, ok := head["metainfo"].(jsonObject)
+	if !ok || !validMetainfo(info) {
+		return ErrReadbackMismatch
+	}
+	body, ok := entries[1].(jsonObject)
+	if !ok || len(body) != 1 {
+		return ErrReadbackMismatch
+	}
+	obj, ok := body["set"].(jsonObject)
+	if !ok || !dropHandle(obj) {
+		return ErrReadbackMismatch
+	}
+	return verifySetObject(name, obj, canonicalSet(table, name, size), ifname)
+}
+
+// dropHandle removes the kernel handle, which is observational.
+func dropHandle(obj jsonObject) bool {
+	h, exists := obj["handle"]
+	if !exists {
+		return true
+	}
+	delete(obj, "handle")
+	_, ok := uintJSON(h, ^uint64(0))
+	return ok
+}
+
+func verifyCanonical(raw []byte, table, ifname string) error {
+	if ValidateTableName(table) != nil || ValidateInterfaceName(ifname) != nil {
+		return ErrReadbackMismatch
+	}
+	entries, err := decodeListing(raw)
+	if err != nil {
+		return err
 	}
 	objects, rules := canonicalObjects(table, ifname)
 	seen := map[string]bool{}
@@ -242,20 +420,14 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 				return ErrReadbackMismatch
 			}
 			if kind == "metainfo" {
-				ver, okV := obj["version"].(string)
-				rel, okR := obj["release_name"].(string)
-				// ADR-100 / Hard rule 16: require exact Phase 1 nftables version and JSON schema v1.
-				if hasMeta || len(obj) != 3 || !okV || ver != supportedNFTVersion || !okR || rel == "" || !canonicalEqual(obj["json_schema_version"], 1) {
+				if hasMeta || !validMetainfo(obj) {
 					return ErrReadbackMismatch
 				}
 				hasMeta = true
 				continue
 			}
-			if h, exists := obj["handle"]; exists {
-				if _, ok := uintJSON(h, ^uint64(0)); !ok {
-					return ErrReadbackMismatch
-				}
-				delete(obj, "handle")
+			if !dropHandle(obj) {
+				return ErrReadbackMismatch
 			}
 			switch kind {
 			case "table", "chain", "set":
@@ -270,29 +442,10 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 				}
 				seen[key] = true
 				if kind == "set" {
-					if elems, exists := obj["elem"]; exists {
-						a, ok := elems.([]any)
-						if !ok || verifyElements(name, a, ifname) != nil {
-							return ErrReadbackMismatch
-						}
-						delete(obj, "elem")
+					if err := verifySetObject(name, obj, want, ifname); err != nil {
+						return err
 					}
-					if f, exists := obj["flags"]; exists {
-						a, ok := f.([]any)
-						if !ok {
-							return ErrReadbackMismatch
-						}
-						flags := []string{}
-						for _, v := range a {
-							s, ok := v.(string)
-							if !ok {
-								return ErrReadbackMismatch
-							}
-							flags = append(flags, s)
-						}
-						slices.Sort(flags)
-						obj["flags"] = flags
-					}
+					continue
 				}
 				if !canonicalEqual(obj, want) {
 					return fmt.Errorf("%w: object %s", ErrReadbackMismatch, key)
@@ -348,11 +501,15 @@ func verifyElements(name string, elems []any, ifname string) error {
 	if len(elems) > expectedSets[name] {
 		return ErrReadbackMismatch
 	}
+	if isServiceSet(name) {
+		_, err := decodeServiceElements(name, elems)
+		return err
+	}
 	seen := map[string]bool{}
 	for _, elem := range elems {
 		val := elem
 		var key string
-		if name == "gate_open" || strings.HasPrefix(name, "live") {
+		if name == "gate_open" || strings.HasPrefix(name, "live") || isFlowSet(name) {
 			wrapper, ok := elem.(jsonObject)
 			if !ok || len(wrapper) != 1 {
 				return ErrReadbackMismatch
@@ -362,8 +519,13 @@ func verifyElements(name string, elems []any, ifname string) error {
 				return ErrReadbackMismatch
 			}
 			maxTimeout := uint64(86400)
-			if name != "gate_open" {
+			switch {
+			case strings.HasPrefix(name, "live"):
 				maxTimeout = 5
+			case strings.HasPrefix(name, "tcp_flow"):
+				maxTimeout = TCPFlowTimeoutSeconds
+			case name != "gate_open":
+				maxTimeout = ShortFlowTimeoutSeconds
 			}
 			timeout := maxTimeout
 			if t, exists := details["timeout"]; exists {
@@ -399,21 +561,19 @@ func verifyElements(name string, elems []any, ifname string) error {
 					return ErrReadbackMismatch
 				}
 				wantV4 := strings.HasSuffix(name, "4")
-				addrs := make([]netip.Addr, 2)
-				for _, i := range []int{0, 1} {
-					addr, ok := parseElementAddress(a[i], wantV4)
-					if !ok {
-						return ErrReadbackMismatch
-					}
-					addrs[i] = addr
+				addressAt, fieldAt := [2]int{0, 1}, [2]int{2, 3}
+				if isFlowSet(name) {
+					addressAt, fieldAt = [2]int{0, 2}, [2]int{1, 3}
 				}
-				fields := make([]uint64, 2)
-				for _, i := range []int{2, 3} {
-					u, ok := uintJSON(a[i], 65535)
-					if !ok {
+				var addrs [2]netip.Addr
+				var fields [2]uint64
+				for i := range 2 {
+					var okA, okF bool
+					addrs[i], okA = parseElementAddress(a[addressAt[i]], wantV4)
+					fields[i], okF = uintJSON(a[fieldAt[i]], 65535)
+					if !okA || !okF {
 						return ErrReadbackMismatch
 					}
-					fields[i-2] = u
 				}
 				key = fmt.Sprintf("%s|%s|%d|%d", addrs[0], addrs[1], fields[0], fields[1])
 			}
@@ -458,4 +618,41 @@ func parseElementAddress(v any, v4 bool) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return a, true
+}
+
+// decodeServiceElements reads the permissions of one TCP or UDP set. nft lists a
+// single port as a number and more ports as a range.
+func decodeServiceElements(name string, elems []any) ([]admission.ServicePermission, error) {
+	v4 := strings.HasSuffix(name, "4")
+	out := make([]admission.ServicePermission, 0, len(elems))
+	for _, elem := range elems {
+		c, ok := elem.(jsonObject)
+		if !ok || len(c) != 1 {
+			return nil, ErrReadbackMismatch
+		}
+		a, ok := c["concat"].([]any)
+		if !ok || len(a) != 3 {
+			return nil, ErrReadbackMismatch
+		}
+		src, okS := parseElementAddress(a[0], v4)
+		dst, okD := parseElementAddress(a[1], v4)
+		ends := []any{a[2], a[2]}
+		r, isRange := a[2].(jsonObject)
+		if isRange {
+			if ends, ok = r["range"].([]any); !ok || len(r) != 1 || len(ends) != 2 {
+				return nil, ErrReadbackMismatch
+			}
+		}
+		from, okF := uintJSON(ends[0], 65535)
+		to, okT := uintJSON(ends[1], 65535)
+		if !okS || !okD || !okF || !okT || isRange && from == to {
+			return nil, ErrReadbackMismatch
+		}
+		out = append(out, admission.ServicePermission{Src: src, Dst: dst, Ports: admission.PortRange{From: uint16(from), To: uint16(to)}}) // #nosec G115 -- uintJSON bounds both to 65535.
+	}
+	slices.SortFunc(out, compareService)
+	if !validServiceEntries(out, v4) {
+		return nil, ErrReadbackMismatch
+	}
+	return out, nil
 }

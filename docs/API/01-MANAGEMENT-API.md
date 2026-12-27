@@ -95,7 +95,7 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `DELETE /networks/{net}/preauth-keys/{key}` | Revoke a key | `preauthkey:revoke` | P1 (implemented) |
 | `GET /networks/{net}/policy` | Current policy, revision (`ETag`) and warnings; before the first publication the echo grants written as a policy | `policy:read` | P3 (implemented) |
 | `POST /networks/{net}/policy/validate` | Validate a candidate policy and run its assertions without publishing | `policy:read` | P3 (implemented) |
-| `PUT /networks/{net}/policy` | Publish a new policy (`If-Match` the current revision). Only echo rules for both address families until P3-07 (ADR-201) | `policy:write` | P3 (implemented) |
+| `PUT /networks/{net}/policy` | Publish a new policy (`If-Match` the current revision). The first policy must repeat the echo grants of the network (ADR-201) | `policy:write` | P3 (implemented) |
 | `GET /networks/{net}/policy/revisions` | Policy history with author and time, sorted by revision | `policy:read` | P3 (implemented) |
 | `GET /networks/{net}/routes` | Advertised subnet and exit routes with approval state | `route:read` | P4 |
 | `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | Approve or withdraw approval of an advertised route | `route:approve` | P4 |

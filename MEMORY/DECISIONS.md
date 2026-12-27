@@ -3631,3 +3631,39 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Storing the version in the protected record of the agent and skipping the comparison after a change: a new record format, and no check exactly at the change (rejected in ADR-171 too). A digest that does not depend on the version: impossible, because an old agent gets an empty view when it cannot be told all rules.
 
 **Consequences**: The rule of the agent stays as strict as before. A node that keeps changing its version causes one small write for each connection, and an administrator who edits the policy at that moment must reload it (`412`). The write has no audit event, because no administrator acts.
+
+## ADR-204 — TCP and UDP rules in the Linux packet filter
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-07 (extends ADR-042, ADR-043, ADR-055, ADR-056 and ADR-202; closes OD-P3-07-1 to OD-P3-07-7 and the open part of SG-13) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: The controller can compile rules for TCP and UDP ports (ADR-202), but agents enforce ping only. The receiving agent must decide on every packet, whatever the sender runs. It also has to let the answers of an allowed connection back in without giving the other side a way to open one.
+
+**Decision**:
+
+1. All rules stay in the agent-owned nftables table. There is no second filter in Go.
+2. IPv4 packets with options, all fragments, and IPv6 packets with any extension header are dropped in both directions. A TCP header shorter than 20 bytes and a UDP header shorter than 8 bytes are dropped too.
+3. The filter does not use the connection tracking of the kernel. Only the node that opens a connection keeps state, in its own sets. A packet of the other side never adds or refreshes an entry, so a peer cannot fill the sets or keep a connection open.
+4. An answer is accepted when three things hold: the rule for the opening direction is still in force, the entry exists, and for TCP the packet is not a `SYN` without `ACK`. A removed rule therefore stops its connections with the next packet. Connections under rules that stay survive a policy update. Starting and stopping the agent clears all entries.
+5. The node that accepts a connection lets its answers out without state: from an allowed port, to a node that may use that port, and for TCP never a `SYN` without `ACK`.
+6. Initial values: 32,768 entries for each protocol and address family, 7,440 s for a silent TCP connection (RFC 5382), and 120 s for UDP (RFC 4787), for a `SYN` without further packets and for a closed connection. Expired entries are removed every 10 s. A full set refuses new connections and keeps the existing ones.
+7. All ICMP errors stay dropped. Both ends of a tunnel have the same MTU and agents forward nothing yet. Subnet routers and exit nodes must look at this again.
+8. Each protocol, direction and family has one set of address pairs with port ranges, for at most 3,136 permissions (49 peers with 64 ranges).
+9. The agent verifies the structure of the table and each permission set separately. It does not read the entries of the connection sets, because listing full sets takes more than a second while the gate is closed. Right after emptying the gate it reads back only the gate set, because it read the structure just before. A replacement of the permissions right after a close does not repeat that read. The full check before the gate opens and the check after it always run.
+10. Agents offer protocol 1.2 from now on, and the controller publishes TCP and UDP rules.
+
+**Alternatives considered**: Kernel connection tracking with `ct state established`: less to write, but the state is shared with every other firewall on the host, others can change or exhaust it, and a removed rule would leave its connections open unless the agent also deletes them there. State on the accepting node: symmetric, but a peer could fill the sets. Clearing all entries at each new revision, as the draft specification proposed: every policy change in the network would cut every connection, although the rule check on each packet already stops the removed ones. A separate filter in Go: two filters to keep equal (against ADR-042 and ADR-055).
+
+**Consequences**:
+
+- A node that accepts connections and is taken over can send packets from its allowed ports without having been asked. The receiving node drops them because it has no entry.
+- When the set that remembers closed connections is full, a closed connection keeps its long timeout. A late packet of the opening node after 120 s can give a closed connection the long timeout again. Both only keep an entry on the node's own side.
+- Entries of a removed rule stay until they expire. If the rule comes back first, a connection that this node had opened itself goes on.
+- The listings of one check are separate reads, not one snapshot. Another process with root rights could change the table between them, as it could right after any check.
+- The first `ACK` or data packet of the opening node creates its entry again after the entries were cleared, so a running TCP connection survives a restart of the agent. The other side still needs its own rule for that packet.
+- An agent before this change cannot enforce such rules. It gets an empty view when a rule for TCP or UDP concerns it (ADR-202), so it also loses ping until it is updated.
+- The table has a new layout. If an older agent was killed and left its table behind, the new agent refuses to take it over and does not start. Deleting the table or restarting the host removes it.

@@ -180,6 +180,9 @@ func TestAB12_AB13_AB21_PingSelectorSocket(t *testing.T) {
 				Netmap:       netmap.StatusSnapshot{HasInstalled: true, HistoryEpoch: 1, Seq: 1, PolicyRevision: 1, LeaseExpiresUnixS: lease},
 				Peers:        []netmap.AuthorizedPeer{{NodeID: socketSelectorPeer, NodePublicKey: [32]byte{7}, Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2"), netip.MustParseAddr("fd00::2")}, MayInitiateEcho: mode != "reciprocal-only", LeaseExpiresUnixS: lease}},
 			}
+			if mode != "reciprocal-only" {
+				view.Peers[0].EchoAddresses = view.Peers[0].Addresses
+			}
 			if err := views.Publish(view); err != nil {
 				t.Fatal(err)
 			}

@@ -154,9 +154,9 @@ type ClientConfig struct {
 	DialTimeout       time.Duration // Defaults to 10s
 	Authenticator     Authenticator
 	NetmapHandler     NetmapHandler
-	// Disco enables disco key registration and hints on protocol 1.1 streams.
+	// Disco enables disco key registration and hints from protocol 1.1 on.
 	Disco *DiscoConfig
-	// Paths enables home relay and candidate publishing on protocol 1.1 streams.
+	// Paths enables home relay and candidate publishing from protocol 1.1 on.
 	Paths         *PathsConfig
 	StateObserver func(ClientStatus)
 	// AttemptObserver receives the already sanitized error that ended a connect
@@ -229,7 +229,7 @@ func newClient(cfg ClientConfig, requireNetmap bool) (*Client, error) {
 			MinimumMajor: controlproto.SupportedProtocolMajor,
 			MaximumMajor: controlproto.SupportedProtocolMajor,
 			MinimumMinor: controlproto.MinSupportedProtocolMinor,
-			MaximumMinor: controlproto.MaxOfferedProtocolMinor,
+			MaximumMinor: controlproto.MaxSupportedProtocolMinor,
 		}
 	} else {
 		// Clone caller-provided OfferHello so later external mutations cannot alter

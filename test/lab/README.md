@@ -322,6 +322,26 @@ their tunnel interfaces. It checks (ADR-185):
 
 A run takes about three minutes, mostly the waiting times of ADR-185.
 
+## TCP and UDP rules (P3-07)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/acl.sh --output /tmp/zhlab-acl-evidence
+```
+
+`test/lab/acl.sh` uses the NATs of `test/lab/upgrade.sh` and publishes a policy that
+lets A reach some TCP and UDP ports of B, and nothing else. `ZHLAB_BIN_DIR` must
+also hold `labinject`, built from `test/lab/overlay/inject`. Do not run it beside
+another agent lab. For IPv4 and IPv6, first over a relay and then over the direct
+path, it checks (ADR-204):
+
+1. 1 MB over an allowed TCP port and an answer from an allowed UDP port arrive.
+2. Denied ports and the direction from B to A stay closed, although programs listen there.
+3. The receiver drops packets that skip the filter of the sender (AB-11).
+4. Packets from A with the address of C never reach the filter of B (AB-03).
+5. A policy change ends the connection that lost its rule. The others stay open.
+
+A run takes about two minutes.
+
 ## Router port mappings (P2-08)
 
 ```bash

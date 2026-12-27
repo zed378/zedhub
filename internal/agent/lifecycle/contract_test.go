@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/agent/localapi"
@@ -86,7 +87,8 @@ func TestAB20_PingErrorsUseCLIContract(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probe := &fakePinger{}
-			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: tc.gate}}, Peers: fakePeers{found: tc.found, peer: Peer{Active: true, MayInitiateEcho: tc.grant}}, Pinger: probe})
+			peer := Peer{Active: true, EchoAddresses: echoIf(tc.grant, "100.64.0.2"), Addresses: []netip.Addr{netip.MustParseAddr("100.64.0.2")}}
+			h, err := New(Dependencies{Status: fakeStatus{value: Status{GateOpen: tc.gate}}, Peers: fakePeers{found: tc.found, peer: peer}, Pinger: probe})
 			if err != nil {
 				t.Fatal(err)
 			}

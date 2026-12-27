@@ -38,53 +38,44 @@ func TestAB10_HostBarrierSubprocessFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture = []byte(strings.ReplaceAll(string(fixture), "zhlab-smoke", "zedhub_filter"))
-	write("empty", fixture, 0600)
-	var root struct {
-		NFTables []map[string]json.RawMessage `json:"nftables"`
-	}
-	if err := json.Unmarshal(fixture, &root); err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range root.NFTables {
-		if raw, ok := entry["set"]; ok {
-			var set map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &set); err != nil {
-				t.Fatal(err)
-			}
-			if string(set["name"]) == `"self4"` {
-				set["elem"] = json.RawMessage(`["100.64.0.1"]`)
-			}
-			entry["set"], err = json.Marshal(set)
+	// The agent lists the structure of the table and each set alone (ADR-204), so
+	// every state is one file for the structure and one for each set.
+	writeState := func(state string, elements map[string]string) {
+		t.Helper()
+		var root struct {
+			NFTables []map[string]json.RawMessage `json:"nftables"`
+		}
+		if err := json.Unmarshal(fixture, &root); err != nil {
+			t.Fatal(err)
+		}
+		marshal := func(v any) []byte {
+			b, err := json.Marshal(v)
 			if err != nil {
 				t.Fatal(err)
 			}
+			return b
 		}
-	}
-	closed, err := json.Marshal(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write("closed", closed, 0600)
-	for _, entry := range root.NFTables {
-		if raw, ok := entry["set"]; ok {
+		write(state+".table", marshal(root), 0600)
+		for _, entry := range root.NFTables {
+			raw, ok := entry["set"]
+			if !ok {
+				continue
+			}
 			var set map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &set); err != nil {
+			var name string
+			if err := errors.Join(json.Unmarshal(raw, &set), json.Unmarshal(set["name"], &name)); err != nil {
 				t.Fatal(err)
 			}
-			if string(set["name"]) == `"gate_open"` {
-				set["elem"] = json.RawMessage(`[{"elem":{"val":"zhlab-wg","timeout":30,"expires":29}}]`)
+			if elem, ok := elements[name]; ok {
+				set["elem"] = json.RawMessage(elem)
 			}
-			entry["set"], err = json.Marshal(set)
-			if err != nil {
-				t.Fatal(err)
-			}
+			write(state+"."+name, marshal(map[string]any{"nftables": []any{root.NFTables[0], map[string]any{"set": set}}}), 0600)
 		}
 	}
-	opened, err := json.Marshal(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write("open", opened, 0600)
+	self := `["100.64.0.1"]`
+	writeState("empty", nil)
+	writeState("closed", map[string]string{"self4": self})
+	writeState("open", map[string]string{"self4": self, "gate_open": `[{"elem":{"val":"zhlab-wg","timeout":30,"expires":29}}]`})
 	// Positional arguments are fixed nft flags. Paths come from the executable's
 	// directory, so no environment changes or shell interpolation are required.
 	write("nft", []byte(`#!/bin/sh
@@ -93,18 +84,25 @@ cd "$(dirname "$0")"
 printf '%s\n' "$*" >> calls
 case "$1" in
 --version) echo 'nftables v1.1.6 (test)'; exit 0;;
--j) if [ -f current ]; then cat current; else echo 'No such file or directory' >&2; exit 1; fi; exit 0;;
+-j)
+  if [ ! -f current ]; then echo 'No such file or directory' >&2; exit 1; fi
+  case "$*" in
+  '-j -t list table inet zedhub_filter') cat "$(cat current).table";;
+  '-j list set inet zedhub_filter '*) cat "$(cat current).$6";;
+  *) exit 2;;
+  esac
+  exit 0;;
 esac
 body=$(cat)
 printf '%s\n' "$body" >> calls
 case "$body" in
 *'flush set inet zedhub_filter self4'*)
   if [ -f fail ]; then rm fail; echo 'injected barrier ReplaceSets failure' >&2; exit 1; fi
-  cp closed current;;
-*'add element inet zedhub_filter gate_open'*) cp open current;;
+  echo closed > current;;
+*'add element inet zedhub_filter gate_open'*) echo open > current;;
 *'flush set inet zedhub_filter gate_open'*)
-  if [ -f installed ]; then cp closed current; else cp empty current; fi;;
-*'table inet zedhub_filter'*) cp empty current;;
+  if [ -f installed ]; then echo closed > current; else echo empty > current; fi;;
+*'table inet zedhub_filter'*) echo empty > current;;
 esac
 case "$body" in *'flush set inet zedhub_filter self4'*) touch installed;; esac
 `), 0700)

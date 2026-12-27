@@ -38,3 +38,12 @@ All four JSON fixtures and `live.txt` equal the fresh output, apart from
 handles and remaining lifetimes. Both amendments above are therefore confirmed
 as real readback. `TestAB03_AB11_NFTPacketMatrix` and
 `TestAB03_AB10_AB11_AB12_NFTPackets` passed as root in the same session.
+
+## Round 86 capture (ADR-204)
+
+On 2026-12-27 the lab VM (nftables 1.1.6) produced all fixtures again from the
+plan with TCP and UDP rules, inside an owned `zhlab-` namespace. `structure.json`
+is `nft -j -t list table`, and each `set-*.json` is `nft -j list set`, the two
+kinds of listing that the agent reads. The independent model in `canonical.go`
+matched these captures without a change. The earlier sections describe the
+captures that these files replaced.

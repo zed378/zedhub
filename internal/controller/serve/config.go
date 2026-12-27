@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controlproto"
 )
 
@@ -23,7 +24,7 @@ var ErrConfiguration = errors.New("invalid serve configuration")
 func ValidateArgs(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var db, listen, identity, pepper, cert, key, ca, cidrs, source, relayKeyDir string
+	var db, listen, identity, pepper, cert, key, ca, cidrs, source, relayKeyDir, totpKey, publicOrigin string
 	var origin, mandatory, overwrite bool
 	fs.StringVar(&db, "db", "/var/lib/zedhub/controller/controller.db", "")
 	fs.StringVar(&listen, "listen", "127.0.0.1:8443", "")
@@ -38,6 +39,8 @@ func ValidateArgs(args []string) error {
 	fs.BoolVar(&mandatory, "mandatory-tunnel", false, "")
 	fs.BoolVar(&overwrite, "cloudflare-overwrites-ip", false, "")
 	fs.StringVar(&relayKeyDir, "relay-key-dir", "", "")
+	fs.StringVar(&totpKey, "totp-key-file", "", "")
+	fs.StringVar(&publicOrigin, "public-origin", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return flag.ErrHelp
@@ -54,6 +57,15 @@ func ValidateArgs(args []string) error {
 	}
 	if err := ValidateControllerIdentity(identity); err != nil {
 		return err
+	}
+	// One without the other is a mistake that would silently leave the API off.
+	if (totpKey == "") != (publicOrigin == "") {
+		return ErrConfiguration
+	}
+	if publicOrigin != "" {
+		if _, err := httpapi.ParseOrigin(publicOrigin); err != nil {
+			return ErrConfiguration
+		}
 	}
 	if source != "none" && source != "direct-tcp" {
 		return ErrConfiguration

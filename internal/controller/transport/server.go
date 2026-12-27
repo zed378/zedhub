@@ -352,10 +352,11 @@ func (s *Server) routeHTTP2(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.RESTHandler == nil {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"title":"forbidden","status":403}`))
+			_, _ = w.Write([]byte(`{"type":"urn:zedhub:problem:remote-management-disabled","title":"Remote management is disabled","status":403,"detail":"This controller has no configuration for remote management."}`))
 			return
 		}
-		s.cfg.RESTHandler.ServeHTTP(w, r)
+		src := resolveHTTPSource(r, s.cfg.SourceAttribution, s.cfg.OriginMTLS, s.cfg.MandatoryTunnelPath, s.cfg.CloudflareOverwritesIP)
+		s.cfg.RESTHandler.ServeHTTP(w, r.WithContext(withSourceInfo(r.Context(), src)))
 
 	default:
 		if isGRPC {

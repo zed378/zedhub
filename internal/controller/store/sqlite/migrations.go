@@ -36,12 +36,18 @@ var requiredApplicationTables = []string{
 // laterApplicationTables are required only once the migration that creates
 // them is applied, so a schema opened at an older version still validates.
 var laterApplicationTables = map[string]int64{
-	"history_epoch":             6, // ADR-114
-	"node_address_reservations": 7, // ADR-142
-	"relays":                    8, // P2-04
-	"relay_map_state":           8, // P2-04
-	"relay_signing_keys":        8, // P2-04
-	"relay_revocations":         8, // P2-04
+	"history_epoch":             6,  // ADR-114
+	"node_address_reservations": 7,  // ADR-142
+	"relays":                    8,  // P2-04
+	"relay_map_state":           8,  // P2-04
+	"relay_signing_keys":        8,  // P2-04
+	"relay_revocations":         8,  // P2-04
+	"users":                     9,  // P3-01
+	"totp_credentials":          9,  // P3-01
+	"totp_recovery_codes":       9,  // P3-01
+	"role_bindings":             9,  // P3-01
+	"login_throttle":            9,  // P3-01
+	"sessions":                  10, // P3-02
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process gate plus

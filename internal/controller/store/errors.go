@@ -29,5 +29,9 @@ var (
 	ErrPoolExhausted         = errors.New("network IP address pool exhausted")
 	ErrBusy                  = errors.New("storage busy timeout exceeded")
 	ErrReadOnly              = errors.New("storage is read-only")
-	ErrStorage               = errors.New("storage failure")
+	// ErrLastOwner refuses a change that would leave no active owner (ADR-026).
+	ErrLastOwner = errors.New("the last active owner cannot be removed")
+	// ErrFactorRejected means that a second factor was already used or replaced (AB-25).
+	ErrFactorRejected = errors.New("second factor already used or replaced")
+	ErrStorage        = errors.New("storage failure")
 )

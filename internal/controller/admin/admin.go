@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/zed378/zedhub/internal/cli"
+	"github.com/zed378/zedhub/internal/controller/auth/password"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/relayissue"
@@ -55,11 +57,13 @@ const (
 // Options configures admin execution; production entrypoints pass empty Options
 // so the platform-native root-only HostGuard is always enforced.
 type Options struct {
-	HostGuard       HostGuard
-	OpenRelayKeyDir func(keyDir, dbDir string) (RelayKeyDir, error)
-	Now             func() time.Time
-	LocalPrefixes   func() ([]netip.Prefix, error)
-	NewID           func() (store.ID, error)
+	HostGuard        HostGuard
+	OpenRelayKeyDir  func(keyDir, dbDir string) (RelayKeyDir, error)
+	ReadPasswordFile func(path string) ([]byte, error)
+	Stdin            io.Reader
+	Now              func() time.Time
+	LocalPrefixes    func() ([]netip.Prefix, error)
+	NewID            func() (store.ID, error)
 }
 
 func (o Options) resolve() Options {
@@ -70,6 +74,12 @@ func (o Options) resolve() Options {
 		o.OpenRelayKeyDir = func(keyDir, dbDir string) (RelayKeyDir, error) {
 			return relaykey.Open(keyDir, dbDir)
 		}
+	}
+	if o.ReadPasswordFile == nil {
+		o.ReadPasswordFile = readPasswordFile
+	}
+	if o.Stdin == nil {
+		o.Stdin = os.Stdin
 	}
 	if o.Now == nil {
 		o.Now = func() time.Time { return time.Now().UTC() }
@@ -139,7 +149,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -163,14 +173,17 @@ func handleExitError(err error, stderr io.Writer) int {
 func safeExitMessage(err error) string {
 	for _, known := range []error{
 		errRelayKeyCommitFailed,
+		errNotBootstrapped, errOwnerExists, errPasswordInput, errPasswordTooLarge, errPasswordFile,
 		ErrUnsupportedPlatform, ErrPermissionDenied, ErrUnsafeDBStorage,
 		pepper.ErrUnsupportedPlatform, pepper.ErrInvalidFile, pepper.ErrInvalidConfig,
 		relaykey.ErrUnsupportedPlatform, relaykey.ErrInvalidConfig, relaykey.ErrInvalidDir,
 		relaykey.ErrInvalidFile, relaykey.ErrInvalidName, relaykey.ErrInvalidKey,
 		relaykey.ErrKeyIDMismatch, relaykey.ErrKeyExists, relaykey.ErrNotFound,
 		relaykey.ErrMarshalDenied, relaykey.ErrIO,
+		password.ErrBusy, password.ErrPolicy,
 		store.ErrBusy, store.ErrSchemaUninitialized, store.ErrSchemaTooOld,
 		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
+		store.ErrLastOwner,
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
 		store.ErrPoolExhausted, store.ErrNotFound, cli.ErrInvalidFlag,
 		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
@@ -196,9 +209,11 @@ func exitCodeForError(err error) int {
 		errors.Is(err, relaykey.ErrUnsupportedPlatform),
 		errors.Is(err, relaykey.ErrInvalidConfig),
 		errors.Is(err, relaykey.ErrInvalidDir),
-		errors.Is(err, relaykey.ErrInvalidFile):
+		errors.Is(err, relaykey.ErrInvalidFile),
+		errors.Is(err, errPasswordFile):
 		return ExitDenied
-	case errors.Is(err, store.ErrBusy):
+	case errors.Is(err, store.ErrBusy),
+		errors.Is(err, password.ErrBusy):
 		return ExitBusy
 	case errors.Is(err, store.ErrSchemaUninitialized),
 		errors.Is(err, store.ErrSchemaTooOld),
@@ -206,6 +221,9 @@ func exitCodeForError(err error) int {
 		errors.Is(err, store.ErrSchemaTooNew):
 		return ExitSchema
 	case errors.Is(err, store.ErrAlreadyBootstrapped),
+		errors.Is(err, errNotBootstrapped),
+		errors.Is(err, errOwnerExists),
+		errors.Is(err, store.ErrLastOwner),
 		errors.Is(err, store.ErrConflict),
 		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
@@ -216,6 +234,9 @@ func exitCodeForError(err error) int {
 		errors.Is(err, relaykey.ErrNotFound):
 		return ExitNotFound
 	case errors.Is(err, cli.ErrInvalidFlag),
+		errors.Is(err, errPasswordInput),
+		errors.Is(err, errPasswordTooLarge),
+		errors.Is(err, password.ErrPolicy),
 		errors.Is(err, store.ErrInvalidInput),
 		errors.Is(err, store.ErrApprovalUnsupported),
 		errors.Is(err, preauthkey.ErrInvalid),
@@ -254,13 +275,15 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return runAdminRelayKey(ctx, args[1:], stdout, stderr, opts)
 	case "relay-revoke":
 		return runAdminRelayRevoke(ctx, args[1:], stdout, opts)
+	case "user":
+		return runAdminUser(ctx, args[1:], stdout, opts)
 	default:
 		return fmt.Errorf("%w: unknown admin subcommand", cli.ErrInvalidFlag)
 	}
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -294,6 +317,16 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  relay-key retire      Retire or mark compromised a relay signing key")
 	_, _ = fmt.Fprintln(w, "  relay-revoke add      Revoke existing relay tokens for a node (node stays active; new tokens allowed)")
 	_, _ = fmt.Fprintln(w, "  relay-revoke list     List unexpired relay token revocations")
+	_, _ = fmt.Fprintln(w, "  user create-owner     Create the first owner account after admin bootstrap")
+	_, _ = fmt.Fprintln(w, "  user create           Create a local account")
+	_, _ = fmt.Fprintln(w, "  user list             List non-deleted local accounts")
+	_, _ = fmt.Fprintln(w, "  user reset-password   Replace an account password and revoke all sessions")
+	_, _ = fmt.Fprintln(w, "  user reset-totp       Remove TOTP and recovery codes and revoke all sessions")
+	_, _ = fmt.Fprintln(w, "  user unlock           Clear login throttle and lockout state")
+	_, _ = fmt.Fprintln(w, "  user disable          Disable an account and revoke all sessions")
+	_, _ = fmt.Fprintln(w, "  user enable           Enable a disabled account")
+	_, _ = fmt.Fprintln(w, "  user delete           Permanently tombstone an account and revoke all sessions")
+	_, _ = fmt.Fprintln(w, "  user revoke-sessions  End all active sessions for an account")
 }
 
 func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
@@ -777,7 +810,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return err
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID, relayKeyDir string
+	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID, relayKeyDir, totpKeyPath, publicOrigin string
 	var originClientCA, allowedCIDRsCSV, sourceAttrStr string
 	var originMTLS, mandatoryTunnel, cloudflareOverwritesIP bool
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
@@ -793,6 +826,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	fs.BoolVar(&cloudflareOverwritesIP, "cloudflare-overwrites-ip", false, "Acknowledge Cloudflare Tunnel overwrites source TCP IP (ADR-084)")
 	fs.StringVar(&sourceAttrStr, "source-attribution", "none", "Pre-auth IP attribution mode: none|direct-tcp (ADR-060)")
 	fs.StringVar(&relayKeyDir, "relay-key-dir", "", "Relay signing key directory; when empty, no relay tokens are issued")
+	fs.StringVar(&totpKeyPath, "totp-key-file", "", "Path to 32-byte root-only key that encrypts TOTP secrets; needs --public-origin")
+	fs.StringVar(&publicOrigin, "public-origin", "", "Origin of the management API, https://host[:port]; when empty, remote management is off")
 	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
 		return err
 	}
@@ -857,6 +892,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	if err != nil {
 		return err
 	}
+	var accounts *serve.AccountsConfig
+	if totpKeyPath != "" {
+		// The key has the same file rules as the pepper (ADR-195).
+		totpKey, err := opts.HostGuard.LoadPepper(totpKeyPath, filepath.Dir(dbPath))
+		if err != nil {
+			return fmt.Errorf("%w: totp key file missing, wrong size, or unsafe permissions", store.ErrInvalidInput)
+		}
+		accounts = &serve.AccountsConfig{TOTPKey: totpKey, PublicOrigin: publicOrigin}
+	}
 	var relayKeys relayissue.KeyLoader
 	if relayKeyDir != "" {
 		relayKeys, err = opts.OpenRelayKeyDir(relayKeyDir, filepath.Dir(dbPath))
@@ -902,6 +946,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		CloudflareOverwritesIP: cloudflareOverwritesIP,
 		SourceAttribution:      srcAttr,
 		RelayKeys:              relayKeys,
+		Accounts:               accounts,
 		Now:                    opts.Now,
 		Stdout:                 stdout,
 		Stderr:                 stderr,

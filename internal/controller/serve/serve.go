@@ -47,6 +47,8 @@ type Config struct {
 	MonoNow                func() time.Time
 	AllocateIPs            store.IPAllocator
 	RESTHandler            http.Handler
+	// Accounts turns on the management API. When nil, every /api/v1 request is refused.
+	Accounts *AccountsConfig
 	// RelayKeys enables relay token issuance. When nil, every token request gets
 	// empty results and no relay admits anyone (P2-04 section 14.1).
 	RelayKeys relayissue.KeyLoader
@@ -98,6 +100,14 @@ func Run(ctx context.Context, cfg Config) error {
 	restHandler := cfg.RESTHandler
 	if restHandler == nil {
 		restHandler = httpapi.NewHandler()
+	}
+	if cfg.Accounts != nil {
+		api, err := newManagementAPI(cfg, events, now)
+		if err != nil {
+			events.Start(err)
+			return err
+		}
+		restHandler = api
 	}
 	listenAddr := cfg.ListenAddr
 	if listenAddr == "" {

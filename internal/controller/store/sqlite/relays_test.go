@@ -113,12 +113,12 @@ func TestSQLite_Migration8_RelaysAndRevocations(t *testing.T) {
 
 	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
 	if err != nil {
-		t.Fatalf("sqlite.Open upgrade v7->v8: %v", err)
+		t.Fatalf("sqlite.Open upgrade v7->v10: %v", err)
 	}
 	defer func() { _ = s.Close() }()
 
-	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 8 {
-		t.Fatalf("SchemaVersion = %d (err=%v), want 8", ver, err)
+	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 10 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 10", ver, err)
 	}
 
 	// Verify pre-existing v7 data survived untouched.
@@ -132,7 +132,7 @@ func TestSQLite_Migration8_RelaysAndRevocations(t *testing.T) {
 	}
 	epoch, err := s.NextHistoryEpoch(ctx)
 	if err != nil || epoch != 8 {
-		t.Fatalf("NextHistoryEpoch after v7->v8 = %d (err=%v), want 8", epoch, err)
+		t.Fatalf("NextHistoryEpoch after v7->v10 = %d (err=%v), want 10", epoch, err)
 	}
 
 	db := s.RawDBForTesting()

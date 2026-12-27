@@ -1,6 +1,5 @@
-// Package httpapi provides the Phase 1 controller HTTP boundary (P1-03, ADR-035):
-// liveness-only GET /healthz and fail-closed RFC 9457 Problem Details denial for all
-// /api/v1/* management routes until Phase 3 authentication and RBAC authorization exist.
+// Package httpapi serves the management API under /api/v1 (API). Without the
+// account configuration, NewHandler refuses every management request (ADR-035).
 package httpapi
 
 import (
@@ -49,9 +48,9 @@ func NewHandler() http.Handler {
 		if r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			writeProblem(w, ProblemDetails{
 				Type:   "urn:zedhub:problem:remote-management-disabled",
-				Title:  "Remote management is disabled in Phase 1",
+				Title:  "Remote management is disabled",
 				Status: http.StatusForbidden,
-				Detail: "Remote /api/v1 management access is disabled until Phase 3 authentication and RBAC authorization are enabled.",
+				Detail: "This controller has no configuration for remote management.",
 			})
 			return
 		}

@@ -26,6 +26,10 @@ func TestAB10_ServeConfiguration(t *testing.T) {
 		{"missingIdentity", []string{"--tls-cert=cert", "--tls-key=key", "--pepper-file=pepper"}, false},
 		{"identityNormalization", append(append([]string{}, base...), "--controller-id= controller.example "), false},
 		{"tunnelWithoutMTLS", append(append([]string{}, base...), "--mandatory-tunnel"), false},
+		{"accounts", append(append([]string{}, base...), "--totp-key-file=k", "--public-origin=https://vpn.example.test"), true},
+		{"totpKeyWithoutOrigin", append(append([]string{}, base...), "--totp-key-file=k"), false},
+		{"originWithoutTOTPKey", append(append([]string{}, base...), "--public-origin=https://vpn.example.test"), false},
+		{"plainHTTPOrigin", append(append([]string{}, base...), "--totp-key-file=k", "--public-origin=http://vpn.example.test"), false},
 		{"unexpectedArgument", append(append([]string{}, base...), "unexpected"), false},
 	}
 	for _, tt := range tests {

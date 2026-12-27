@@ -3427,3 +3427,37 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Hiding the own address (makes NAT problems hard to diagnose). Showing the last periodic result (can be out of date). Showing the relay ID or the address of the peer (the address reveals where the peer is).
 
 **Consequences**: Someone who shares the output of `netcheck` shares the public address of the node. A result describes one round to the own relays and proves nothing about other destinations.
+
+## ADR-192 — A direct path that works survives a peer without published addresses
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P2-11 (changes the P2-07 specification; follows ADR-165 and ADR-190) |
+| Decision maker | Product owner |
+
+**Context**: ADR-165 says that direct paths do not depend on the controller, and ADR-190 that nodes which did not move are not affected by its outage. The controller keeps published addresses in memory only (ADR-180). After its restart the first netmap lists peers without addresses until each of them has published again. The P2-07 specification treats a path that is no longer listed as lost: the agent moves to the relay and waits 30 s before the next trial. In the roaming lab a working direct path was left for 35 s after every restart of the controller. With the relay down, the peer would be unreachable for that time.
+
+**Decision**: When a confirmed path of an authorized peer is no longer published, the agent checks it at once. With an answer in 2 s the path stays, as an address learned under the limits of ADR-188: at most 2 for each peer, fastest first, and never published. Without an answer it is left, as before. A peer that leaves the netmap loses all its paths at once, as before.
+
+**Alternatives considered**: Leaving it as it is (each controller restart moves all direct traffic to the relay). Skipping only the 30 s wait (traffic still moves twice). Storing published addresses in the database (address history of the nodes on disk, against ADR-180).
+
+**Consequences**: An address that a peer or the administrator withdrew stays in use while the peer answers there. The answer is authenticated, and only an authorized peer can give it.
+
+## ADR-193 — Phase 2 performance targets (adds to ADR-126, amends ADR-127)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P2-11 (PG-05) |
+| Decision maker | Product owner |
+
+**Context**: ADR-126 left the relay and path-change targets for the P2 lab. The lab has now measured them on one Linux VM. A lost direct path took 10.3 s to 10.5 s to reach the relay, slightly above the 10 s initial value of ADR-127.
+
+**Decision**: These are `target` values, measured in the NAT lab. First secure traffic of a new peer: at most 1 s at p95. Extra round-trip time through a relay, compared with the direct path of the same lab: at most 5 ms at p95. Bytes on the uplink of a member: at most 1.25 for each payload byte with 1200-byte packets. Move from the relay to a usable direct path: at most 10 s at p95. Return to the relay after the direct path is lost: at most 12 s. The last one replaces 10 s in ADR-127 for this case.
+
+**Alternatives considered**: Tighter relay targets (250 ms, 2 ms, 1.20), 8 s for the move to a direct path, faster loss detection to keep 10 s (more probes on one-way traffic), and no targets before Phase 5.
+
+**Consequences**: The behavior of the agent does not change. The targets say nothing about real networks. Relay processor and memory use are recorded without a target.

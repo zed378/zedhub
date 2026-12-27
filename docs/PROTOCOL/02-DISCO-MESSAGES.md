@@ -1,6 +1,6 @@
 # 02 — Disco Messages
 
-**Status:** Specified for Phase 2 (ADR-127, ADR-135, ADR-172 to ADR-175); in development, not released.
+**Status:** Specified for Phase 2 (ADR-127, ADR-135, ADR-172 to ADR-175); implemented on Linux and verified in the NAT lab only (rounds 76 to 80), not released.
 
 This document defines the semantics and security requirements for encrypted, authenticated path-discovery messages between permitted Zedhub peers. Disco establishes which endpoint pair works; WireGuard encrypts user traffic. ADR-007 fixes the traversal approach, ADR-172 to ADR-175 fix the envelope, the cryptographic construction and the hint transport. The byte layout and golden vectors are in section 12 of the [P2-02 specification](../../MEMORY/specs/P2-02-disco-keys-and-probes.md).
 
@@ -15,7 +15,7 @@ See [NAT traversal](../ARCHITECTURE/05-NAT-TRAVERSAL.md) and [netmap](01-NETMAP.
 
 Member nodes need no public IP or manually forwarded port.
 The controller and at least one relay still need reachability from every node.
-Hosting and certificate details remain Q-01 in [the backlog](../../TASKS/BACKLOG.md).
+Hosting follows ADR-021 (Q-01: controller behind Cloudflare Tunnel, relay with STUN on its own VPS); the domain name is not chosen yet.
 
 ## Key roles
 
@@ -83,7 +83,7 @@ Endpoint policy must prevent reflection and scanning services.
 Associate candidates with the correct authorized peer.
 An IP address alone is not authenticated identity.
 Filtering every private address would prevent legitimate LAN candidates.
-Address classes, provenance checks, and third-party address defenses need a concrete design under PG-10.
+Allowed address classes and third-party probe limits are defined by ADR-180 and ADR-182 (PG-10 is decided).
 Controller validation does not replace the receiving agent's checks.
 
 ## Replay and path hijack resistance
@@ -99,11 +99,11 @@ Authenticated messages from compromised members still require resource and polic
 ## Scheduling and selection
 
 Probe candidate pairs concurrently as specified in ADR-007.
-Under ADR-127 (`initial value`, proved in the P2 NAT lab before ratification), agents publish at most `8` candidates, run at most `4` concurrent probes with `250 ms` to `4 s` backoff and `25 s` keepalive, switch from a relay to a direct path once it stays confirmed for `5 s` (ADR-170), switch between direct paths when the RTT is better by `20%` for `5 s`, and detect roaming within `10 s`.
+Under ADR-127 (`initial value`, proved in the P2 NAT lab before ratification), agents publish at most `8` candidates, run at most `4` concurrent probes with `250 ms` to `4 s` backoff and `25 s` keepalive, switch from a relay to a direct path once it stays confirmed for `5 s` (ADR-170), switch between direct paths when the RTT is better by `20%` and `5 ms` for `5 s` (ADR-185), and detect roaming within `10 s`.
 Path failure returns traffic to an authenticated relay without plaintext fallback.
 Changing paths never changes WireGuard's encryption boundary.
 
-Endpoint-dependent mapping at both ends uses relay fallback.
+Symmetric NAT with symmetric NAT, port-restricted NAT, or CGNAT (port-restricted inside) uses relay fallback (ADR-184).
 There is no birthday-paradox port spraying in the baseline.
 Attempt UPnP-IGD, NAT-PMP, and PCP when offered by the local router.
 ADR-187 decides their order, consent, leases and cleanup.
@@ -113,8 +113,7 @@ ADR-187 decides their order, consent, leases and cleanup.
 An IP or interface change triggers candidate refresh and renewed validation.
 Old candidates cannot remain permanent authority for an identity.
 Working encrypted traffic may continue while a replacement path is established.
-Measure recovery against an agreed target, not an invented timeout.
-Targets and conditions depend on Q-02 and [performance methodology](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
+ADR-189 sets the roaming recovery targets (`15 s` over any path, `45 s` directly, both `target`); measurement follows Q-02 and [performance methodology](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
 ## Rate and parser limits
 
@@ -127,7 +126,7 @@ Targets and conditions depend on Q-02 and [performance methodology](../PERFORMAN
 | Unauthenticated work per source and globally | Bound CPU before identity is established | SG-03 |
 | Retries, hint frequency, response size | Prevent reflection and retry loops | PG-10, SG-03 |
 
-Select numeric budgets before shipping the parser.
+Initial numeric budgets are set by ADR-127, ADR-135, ADR-182, and ADR-183 (SG-03).
 No measured rate or capacity is supplied by this baseline.
 Fuzz parsers and test limit boundaries when the protocol is introduced.
 Diagnostics may report aggregate outcomes, never private keys or sensitive payloads.

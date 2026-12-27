@@ -8,8 +8,8 @@ This document specifies Zedhub's L3 user-traffic path and endpoint security inva
 
 User packets are encrypted at the sending endpoint and decrypted at the receiving endpoint.
 The controller coordinates public keys and policy but is not a data hop.
-The planned P2 relay will forward WireGuard ciphertext without decrypting it.
-Relay TLS will protect the relay transport in addition to WireGuard's endpoint encryption. Terminating TLS at the relay does not reveal user plaintext.
+The P2 relay forwards WireGuard ciphertext without decrypting it (implemented on Linux, verified in the NAT lab only).
+Relay TLS protects the relay transport in addition to WireGuard's endpoint encryption. Terminating TLS at the relay does not reveal user plaintext.
 
 ```text
  Application A
@@ -20,7 +20,7 @@ Relay TLS will protect the relay transport in addition to WireGuard's endpoint e
      |
      +------ direct peer UDP ---------------------+
      |                                            |
-      +------ planned P2 relay -> ciphertext ------+
+     +------ relay -> ciphertext -----------------+
                                                   |
                                         WireGuard authenticates
                                         and decrypts at Node B
@@ -32,7 +32,7 @@ Relay TLS will protect the relay transport in addition to WireGuard's endpoint e
 ```
 
 The receiving filter runs after decryption in an agent-owned `inet` nftables table, on the managed tunnel interface's input and forward paths (ADR-042).
-P1 uses wireguard-go TUN only (ADR-118). Planned relay traffic must pass the same filter as direct traffic.
+P1 uses wireguard-go TUN only (ADR-118). Relay traffic must pass the same filter as direct traffic.
 The nftables replacement transaction is atomic; the drop gate isolates the separate WireGuard and route changes until the ADR-055 deny-barrier installation verifies.
 The agent manages only its own table and never modifies other nftables tables.
 Every accepted packet must pass peer source binding and receiving policy before delivery.
@@ -47,7 +47,7 @@ No error or performance mode permits plaintext or unauthenticated fallback (AB-1
 | Node identity | Curve25519 WireGuard node public key supplied through authorized coordination | ADR-006 |
 | P1 implementation | wireguard-go userspace only. Kernel WireGuard and automatic detection require a later decision. | ADR-118 |
 | Addresses | Stable per node per network with an admin-selected IPv4 prefix (/16 through /26 in P1) and IPv6 ULA /48 per network | ADR-009, ADR-031, ADR-077 |
-| Relay addressing (planned for P2) | Relay forwards encrypted packets by destination node key | ADR-008 |
+| Relay addressing | Relay forwards encrypted packets by destination node key (TCP/TLS; NAT lab only) | ADR-008, ADR-168 |
 | Routing extensions | Subnet and default routes only after admin approval, subject to ACL | ADR-015 |
 
 Peer-pair tunnels describe cryptographic relationships; the baseline does not decide interface counts or Go object layout.
@@ -60,7 +60,7 @@ ADR-094 selects wireguard-go for the userspace backend, wgctrl for peer configur
 
 P1 content is limited to one IPv4 and one IPv6 address per node, at most one numeric UDP endpoint per peer, no routes, at most 49 unique inbound grants and 49 peer upserts or removals per view, and rejection of unknown or repeated fields (`initial values`, ADR-090). P1-08 owns exact text-field byte caps under PG-09/SG-03.
 
-In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
+In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery is implemented in Phase 2 on Linux (NAT lab only); the administrator endpoint stays as an extra candidate (ADR-169).
 
 The agent derives peer configuration from its authorized netmap.
 AllowedIPs for a peer are exactly that peer's assigned addresses plus admin-approved routes.
@@ -163,9 +163,9 @@ ADR-092 sets tunnel MTU 1280 and supported underlay MTU at least 1360 bytes (`in
 
 ## Transport choice and continuity
 
-P2 plans relay fallback from the first packet while candidate probing looks for a direct route.
+Agents use relay fallback from the first packet while candidate probing looks for a direct route (Linux, NAT lab only).
 Path upgrades and failures must preserve the WireGuard encryption boundary and receiving policy.
-Agents will select a home relay using measured latency and receive available relays from the controller's relay map.
+Agents select a home relay using measured latency and receive available relays from the controller's relay map.
 ADR-127 sets initial P2 probe and path-selection parameters for PG-13 in [NAT traversal](05-NAT-TRAVERSAL.md).
 
 Established tunnels continue on the last netmap when the controller restarts.
@@ -176,7 +176,7 @@ Optional network lock (direction approved in ADR-138, detailed design specified 
 ## Limits and performance evidence
 
 Message parsers must have size limits and fuzzing evidence.
-P1 fragment rejection is specified by ADR-055/056 above. ADR-092 settles P1 MTU and backend-default queues above. PG-14 still requires the exact pinned-backend defaults and runtime evidence; P2 relay framing ceilings and transport backpressure remain open.
+P1 fragment rejection is specified by ADR-055/056 above. ADR-092 settles P1 MTU and backend-default queues above. PG-14 still requires the exact pinned-backend defaults and runtime evidence; ADR-178 and ADR-179 set the Phase 2 TCP/TLS relay framing and queue limits (`initial value`), while UDP forwarding is deferred (ADR-168, PG-50).
 This document does not select arbitrary packet sizes or buffer counts.
 Direct setup time, relay overhead, and agent resource use are unmeasured and must be expressed as targets in the [performance method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 

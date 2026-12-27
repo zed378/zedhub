@@ -48,7 +48,7 @@ Relay TCP 443 and STUN UDP 3478 are `initial value` (ADR-039); the relay on UDP 
 
 Relay is the fallback path from the first packet in Phase 2. Agents also exchange candidates through the controller and probe for a direct path.
 
-When NAT traversal succeeds, agents select the best working candidate pair and upgrade from relay to direct. Hard NAT with endpoint-dependent mapping on both sides uses relay; the baseline does not use birthday-paradox port spraying.
+When NAT traversal succeeds, agents select the best working candidate pair and upgrade from relay to direct. Symmetric NAT with symmetric NAT, port-restricted NAT, or CGNAT (port-restricted inside) uses the relay (ADR-184); the baseline does not use birthday-paradox port spraying.
 
 Path timing, hysteresis, and recovery thresholds belong to the [NAT traversal specification](05-NAT-TRAVERSAL.md). This document supplies no unmeasured latency or throughput guarantee.
 
@@ -68,9 +68,9 @@ A compromised controller is fully trusted for membership until the proposed Phas
 
 ## Limits and failure behavior
 
-All network parsers require size limits and fuzzing. Relay framing, keepalives, queue bounds, and rate limits must be specified in Phase 2 before implementation; this architecture does not assign those numeric defaults. Under ADR-136 (SG-04), Phase 2 relay tokens live `5 minutes` (`initial value`), name the relay audience and the node pair, are used once per session, are revoked via ADR-045 lease and key cutoff plus a small revocation list, end active sessions at lease or key expiry, and behave identically on TCP and UDP (`AB-08`). One relay connection per node carries one token per peer pair (ADR-164). A new session needs a reachable controller (ADR-165). The relay fetches verification keys and the block list from the controller and refuses new admissions when that state is more than `5 minutes` old (`initial value`, ADR-166).
+All network parsers require size limits and fuzzing. ADR-178 and ADR-179 set the Phase 2 TCP/TLS relay framing, keepalive, queue, and rate limits (`initial value`). Under ADR-136 (SG-04), Phase 2 relay tokens live `5 minutes` (`initial value`), name the relay audience and the node pair, are used once per session, are revoked via ADR-045 lease and key cutoff plus a small revocation list, and end active sessions at lease or key expiry; any later UDP relay must enforce the same rules as TCP (`AB-08`, ADR-168, PG-50). One relay connection per node carries one token per peer pair (ADR-164). A new session needs a reachable controller (ADR-165). The relay fetches verification keys and the block list from the controller and refuses new admissions when that state is more than `5 minutes` old (`initial value`, ADR-166).
 
-TLS on TCP 443 (`initial value`) is the relay transport specified by ADR-039. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; explicit proxy behavior remains PG-11.
+TLS on TCP 443 (`initial value`) is the relay transport specified by ADR-039. Port selection alone does not establish support for every HTTP proxy or TLS inspection appliance; relay connections use explicit HTTP `CONNECT` from `proxyFile` with no direct fallback (ADR-050, ADR-081, ADR-093, ADR-177).
 
 When a relay is unavailable, an already working direct path can continue. Agents must not send plaintext to preserve connectivity. Relay reconnection and alternate-relay behavior are specified with the [failure modes](10-RELIABILITY-AND-FAILURE-MODES.md).
 
@@ -87,7 +87,7 @@ The [NAT lab](../TESTING/01-NAT-LAB.md) must exercise relay fallback, direct-pat
 
 ## Plan gap
 
-Open gap PG-11 in the [backlog](../../TASKS/BACKLOG.md): define explicit HTTP proxy support, keepalive and queue limits, and failover semantics in Phase 2. ADR-039 sets initial relay/STUN UDP ports and requires separate addresses for single-host TCP 443 listeners, and ADR-136 sets the Phase 2 relay token contract; the remaining PG-11 protocol mechanisms are specified in Phase 2 and unimplemented in Phase 1.
+PG-11 is partly decided in the [backlog](../../TASKS/BACKLOG.md): ADR-050, ADR-081, ADR-093, and ADR-176 to ADR-179 define TCP/TLS relay framing, destination binding, cross-relay paths, keepalive, queue limits, and HTTP `CONNECT` proxy use; ADR-183 sets home-relay failover timing (`initial value`). UDP transport is deferred (ADR-168, PG-50). ADR-039 sets initial relay/STUN UDP ports and requires separate addresses for single-host TCP 443 listeners, and ADR-136 sets the Phase 2 relay token contract.
 
 ## Related decisions
 

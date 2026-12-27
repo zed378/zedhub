@@ -1,6 +1,6 @@
 # 03 — Relay Protocol
 
-**Status:** Specified for Phase 2 over TCP/TLS (ADR-136, ADR-164 to ADR-168, ADR-176 to ADR-179); in development, not released.
+**Status:** Specified for Phase 2 over TCP/TLS (ADR-136, ADR-164 to ADR-168, ADR-176 to ADR-179); implemented on Linux and verified in the NAT lab only (rounds 76 to 80), not released.
 
 This document specifies authenticated access to zedhub-relay, ciphertext forwarding addressed by destination node key, and requirements for framing, keepalives, and resource limits. ADR-008 fixes the relay role and transports. The [P2-04](../../MEMORY/specs/P2-04-relay-tokens-and-map.md) and [P2-05](../../MEMORY/specs/P2-05-relay-forwarding-tcp-tls.md) specifications define the token claims, the wire format and proxy use. The UDP transport is PG-50.
 
@@ -10,7 +10,7 @@ The relay runs on Linux beside the controller or on separate reachable hosts.
 Agents open outbound connections to it.
 At least one relay and the controller must be reachable by every member node.
 Member nodes need no public IP address.
-Hosting and certificates remain Q-01; regions and bandwidth costs remain Q-03 in [the backlog](../../TASKS/BACKLOG.md).
+Hosting follows ADR-021 (Q-01) and relay certificates follow ADR-177; the domain name is not chosen yet. Regions and bandwidth follow Q-03 in [the backlog](../../TASKS/BACKLOG.md).
 
 The relay forwards WireGuard packets already encrypted end to end.
 TLS protects the agent-to-relay hop; WireGuard protects user traffic.
@@ -154,7 +154,7 @@ Retention is Q-10; routine telemetry must minimize peer metadata and exclude pac
 | Secure-path failure and forbidden plaintext downgrade | P2 | AB-10 |
 | Secret-free errors, logs, traces, metrics | P2; baseline checks begin P1 | AB-21 |
 
-Test intended HTTP-only egress and both transports in [the NAT lab](../TESTING/01-NAT-LAB.md).
+Test intended HTTP-only egress and the TCP/TLS transport in [the NAT lab](../TESTING/01-NAT-LAB.md); UDP forwarding is deferred (ADR-168, PG-50).
 Use [the abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) for scenario scope.
 
 ## Gap handoff
@@ -162,4 +162,4 @@ Use [the abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) for scen
 PG-11 is specified for TCP/TLS by ADR-176 to ADR-179 and the P2-05 specification.
 SG-01 covers expiry, revocation, and outages.
 SG-03 covers limits and timing.
-SG-04 direction is decided by ADR-136 (`5 minutes` `initial value` lifetime, relay audience and node-pair binding, single-use per session, revocation via ADR-045 lease/key cutoff plus small revocation list, TCP/UDP parity); the P2-04 specification has the exact token fields.
+SG-04 direction is decided by ADR-136 (`5 minutes` `initial value` lifetime, relay audience and node-pair binding, single-use per session, revocation via ADR-045 lease/key cutoff plus small revocation list, TCP/UDP parity), ADR-164 to ADR-166, and ADR-176; the P2-04 specification has the exact token fields.

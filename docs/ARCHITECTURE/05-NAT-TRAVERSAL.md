@@ -1,6 +1,6 @@
 # 05 — NAT Traversal
 
-**Status:** Phase 2 design. The agent implements candidate exchange, probing, path selection, router port mapping and roaming (P2-03, P2-07 to P2-09), verified only in the NAT lab. Present-tense behavior below is required behavior, not connectivity evidence.
+**Status:** Phase 2 design. The agent implements STUN discovery, disco probes, candidate exchange, relay fallback, path selection, router port mapping, roaming, and netcheck on Linux (P2-01 to P2-03, P2-06 to P2-10), verified only in the NAT lab. Present-tense behavior below is required behavior, not connectivity evidence.
 
 This document specifies how Zedhub agents discover and select encrypted peer paths at the 2026-12-02 baseline. ADR-007 selects STUN, controller-mediated candidate exchange, UDP hole punching, and available router port mapping; the exact messages belong in the [disco protocol](../PROTOCOL/02-DISCO-MESSAGES.md) and [netmap](../PROTOCOL/01-NETMAP.md).
 
@@ -9,17 +9,17 @@ This document specifies how Zedhub agents discover and select encrypted peer pat
 Member agents initiate outbound connections and probes.
 They do not require public IP addresses or manually configured port forwards.
 The controller and at least one relay must nevertheless be reachable by every node.
-A VPS with a public address is the reference infrastructure; Q-01 leaves the actual deployment open.
+A VPS with a public address is the reference relay host (ADR-021, Q-01); the controller runs behind a Cloudflare Tunnel. The domain name is not chosen yet.
 Relay region and bandwidth availability are Q-03.
 
 Some NAT combinations cannot produce a direct path using the baseline traversal method.
 Those peers use the self-hosted relay without changing endpoint WireGuard encryption.
-Endpoint-dependent mapping on both sides is the stated hard-NAT fallback case.
+Symmetric NAT with symmetric NAT, port-restricted NAT, or CGNAT (port-restricted inside) is the relay fallback case (ADR-184).
 No birthday-paradox port spraying is in scope.
 
 ## Candidate catalog
 
-The discovery flow below is P2. In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery remains P2.
+The discovery flow below is P2. In P1 the host administrator sets a numeric UDP endpoint per node through `zedhub-controller admin`, matched by an explicit agent UDP bind setting. Endpoint changes commit atomically with audit, revision and outbox, are disclosed only under existing grants, are never inferred from control connection addresses and grant no authorization (ADR-091). Dynamic discovery is implemented in Phase 2 on Linux (NAT lab only); the administrator endpoint stays as an extra candidate (ADR-169).
 
 | Candidate class | Source | Meaning and limit |
 |---|---|---|
@@ -71,7 +71,7 @@ Disco uses Curve25519 key material distinct from the WireGuard node key (ADR-006
 | Host moves to another network/IP | Refresh endpoint observations and candidate publication; recover the peer path |
 | No secure path works | Fail closed and report connectivity failure |
 
-Probe replay handling, response correlation, rate limits, and candidate validation follow ADR-127 and ADR-135 in the Phase 2 disco and traversal specifications (all numeric constants below are `initial value`, not implemented in P1). Under ADR-135, disco messages are sealed with Curve25519 boxes between disco keys with a random nonce, bound to the node pair and a transaction ID repeated in replies, and reject replays within a `30 s` window (`initial value`). Candidate hints travel through the controller, and probes travel over UDP.
+Probe replay handling, response correlation, rate limits, and candidate validation follow ADR-127 and ADR-135 in the Phase 2 disco and traversal specifications (all numeric constants below are `initial value`, not implemented in P1). Under ADR-135 and ADR-172, disco messages are sealed with XChaCha20-Poly1305 using directional keys derived from X25519 and HKDF-SHA256, with a random 24-byte nonce, bound to the node pair and a transaction ID repeated in replies, and reject replays within a `30 s` window (`initial value`). Candidate hints travel through the controller on the 1.1 stream (ADR-175), and probes travel over UDP.
 
 Under ADR-127 (PG-13), the Phase 2 NAT traversal `initial value` constants (to be proved in the NAT lab before ratification) are:
 - Published candidates: at most `8` per node (`initial value`).
@@ -125,10 +125,10 @@ While the controller is down, a moved node gets no new relay token and peers do 
 
 ## Relay and restricted egress
 
-`zedhub-relay` forwards WireGuard ciphertext over TLS on TCP 443 and over UDP.
+`zedhub-relay` forwards WireGuard ciphertext over TLS on TCP 443 only; UDP forwarding is deferred (ADR-168, PG-50). STUN over UDP stays.
 Agents choose a home relay using measured latency.
 TCP 443 is intended for restrictive egress environments, but a port number alone does not guarantee passage through every HTTP proxy or TLS inspection policy.
-PG-13 must resolve the exact HTTP-only egress/proxy compatibility contract without claiming untested reachability.
+HTTP `CONNECT` proxy use is defined by ADR-050, ADR-081, ADR-093, and ADR-177; untested proxy and TLS-inspection deployments are not guaranteed.
 Relay token admission and forwarding limits are specified in the [relay architecture](06-RELAY.md) and [protocol](../PROTOCOL/03-RELAY-PROTOCOL.md).
 
 ## Security and test catalog
@@ -149,6 +149,6 @@ Roaming recovery: traffic works again over any path within `15 s`, and directly 
 
 ## Unresolved contract
 
-PG-13 (direction decided in ADR-127 for Phase 2): ADR-127 sets the `initial value` candidate, probe concurrency, backoff, keepalive, direct-switch hysteresis, and roaming-detection bounds above, to be proved in the P2 NAT lab before ratification. ADR-187 defines the port-mapping lifecycle. The remaining P2 HTTP-only egress/proxy compatibility details (alongside ADR-050's CONNECT contract) are specified in Phase 2 (`P2`).
+PG-13 is decided (ADR-127, ADR-180, ADR-182, ADR-183, ADR-185 to ADR-190); its numbers remain `initial value` or `target` until measured in P2-11. ADR-187 defines the port-mapping lifecycle, and ADR-050, ADR-081, ADR-093, and ADR-177 define HTTP `CONNECT` proxy use.
 All selected operational numbers are labelled `target` or `initial value` until measured, and none are implemented in Phase 1.
 The gap is tracked in the [backlog](../../TASKS/BACKLOG.md); this list does not approve an unspecified probing algorithm.

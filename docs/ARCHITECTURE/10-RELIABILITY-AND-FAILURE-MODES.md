@@ -6,9 +6,9 @@ This document specifies the separation of coordination availability from establi
 
 ## Availability boundary
 
-P1 uses direct UDP between reachable endpoints configured by the administrator (ADR-091). Phase 2 plans relay fallback. ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. ADR-147 defers origin mTLS verification and SG-17 to Phase 5.
+P1 uses direct UDP between reachable endpoints configured by the administrator (ADR-091). Phase 2 relay fallback over TCP/TLS is implemented on Linux and verified in the NAT lab only (rounds 76 and 77; ADR-168). ADR-021 accepts the controller behind Cloudflare Tunnel (HTTPS and gRPC on 443) and the relay with STUN on its own public VPS with its own TLS certificate. ADR-147 defers origin mTLS verification and SG-17 to Phase 5.
 
-The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Planned Phase 2 relays will carry WireGuard ciphertext when direct paths do not work.
+The controller coordinates membership, policy, keys, and netmaps. It does not carry plaintext or encrypted user traffic between peers. Phase 2 relays carry WireGuard ciphertext over TCP/TLS when direct paths do not work (Linux, NAT lab only; UDP forwarding is deferred under ADR-168).
 
 Established tunnels keep working on the last netmap when the controller is down only within the offline lease and key-expiry bounds of ADR-045. This availability property does not authorize expired keys or bypass already known policy restrictions. Under ADR-057, a daemon restart always closes the packet gate, clears live request state, and waits for a fresh authenticated full snapshot; a running daemon may retain established tunnels during an outage within the lease bounds. The persisted record supplies a revision floor and diagnostics only and never reopens traffic in P1 (ADR-058).
 
@@ -20,7 +20,7 @@ Established tunnels keep working on the last netmap when the controller is down 
              control session / updates
                        X
 node A <====== existing WireGuard path ======> node B
-           direct or planned Phase 2 relay
+           direct or Phase 2 relay
 
 Loss of the control path is distinct from loss of the data path.
 ```
@@ -33,8 +33,8 @@ Loss of the control path is distinct from loss of the data path.
 | Agent process restarts | Close gate, clear live request state, and require a fresh authenticated full snapshot before reopening; controller outage keeps the gate closed | Revocation-convergence evidence: SG-01 |
 | Controller host or database unavailable | Existing tunnels use the last netmap within the ADR-045 lease and key-expiry bounds; enrollment and fresh coordination cannot be assumed available | Revocation-convergence evidence: SG-01 |
 | Agent loses controller connectivity | Reconnect with full jitter and backoff from `1 s` to a maximum of `60 s` (`initial values`, ADR-046). Keep data-path state separate. | Retry budget: SG-01 |
-| Home relay fails | A working direct path can continue | Alternate-relay selection and recovery bound: PG-11 and SG-01 |
-| Direct path fails | Relay is the Phase 2 fallback path | Detection and switch timing: SG-01 |
+| Home relay fails | A working direct path can continue; the agent picks a new home relay when the old one is lost for `15 s` (`initial value`, ADR-183) | Lab measurement: P2-11; SG-01 |
+| Direct path fails | Relay is the Phase 2 fallback path (Linux, NAT lab only); the agent checks a path after `5 s` sent without a reply (or on a relayed packet, at most once per `5 s`) and returns to the relay after `2 s` without an answer (`initial value`, ADR-185, ADR-186) | Lab measurement: P2-11; SG-01 |
 | All usable paths fail | Connection fails closed | Diagnostic mapping and retry behavior: SG-01 |
 | Node changes networks or public endpoint | The agent drops the old addresses, closes affected connections and recovers a usable authorized path within 15 s (`target`, ADR-189, [roaming](05-NAT-TRAVERSAL.md#roaming)). During a controller outage its traffic may stop until the controller is back (ADR-190) | None |
 | Controller stream stays open but silent | Closed after 90 s without a message, once the stream has carried a keepalive (`initial value`, ADR-189) | None |
@@ -58,7 +58,7 @@ Writes use a random exclusive no-follow temporary file in the same protected dir
 
 ## Relay loss and path changes
 
-In the Phase 2 plan, agents select a home relay by measured latency. They probe exchanged candidates for direct connectivity and select the best working pair. Relay-to-direct upgrade and network-change recovery are Phase 2 obligations.
+In Phase 2, agents on Linux select a home relay by measured latency, probe exchanged candidates for direct connectivity, upgrade from relay to direct, and recover after a network change (verified in the NAT lab only, rounds 76 to 79).
 
 | Path condition | Boundary |
 |---|---|
@@ -66,7 +66,7 @@ In the Phase 2 plan, agents select a home relay by measured latency. They probe 
 | Relay works; direct probing fails | Continue secure relay use rather than plaintext fallback |
 | Symmetric lab NAT with symmetric, port-restricted or CGNAT | Use relay under the Phase 2 exit criterion (ADR-184) |
 | Controller unavailable; endpoint changes | Recovery cannot assume fresh candidate exchange |
-| Relay token expires during controller outage | Do not assume relay access remains authorized; expiry behavior requires PG-11 |
+| Relay token expires during controller outage | An open session continues until its lease or key cutoff; a new or repeated session fails closed until the controller answers again (ADR-165). Direct paths are not affected. |
 
 Transport reconnection must not weaken authentication. A reachable TCP port does not prove a relay or controller is an authenticated Zedhub service.
 
@@ -108,4 +108,4 @@ Use the [NAT lab](../TESTING/01-NAT-LAB.md) for controlled NAT and path failures
 
 ## Plan gap
 
-ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock behavior. ADR-057 settles that P1 never reopens traffic from disk after restart; ADR-058 settles the HMAC-protected record and atomic write. SG-01 revocation-convergence evidence remains open in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff and path-switch thresholds are not settled by ADR-045; ADR-189 settles the roaming targets. Until resolved, remaining specification gaps cannot be advertised as guarantees.
+ADR-045 settles the SG-01 offline lease, conservative node-key expiry, monotonic measurement and unsafe-clock behavior. ADR-057 settles that P1 never reopens traffic from disk after restart; ADR-058 settles the HMAC-protected record and atomic write. SG-01 revocation-convergence evidence remains open in the [backlog](../../TASKS/BACKLOG.md). Atomic netmap application details, backoff and path-switch thresholds are not settled by ADR-045; ADR-185 and ADR-186 set the initial path-switch thresholds, and ADR-189 settles the roaming targets. Until resolved, remaining specification gaps cannot be advertised as guarantees.

@@ -6,7 +6,7 @@ This document defines the resource scope of the controller's management REST API
 
 ## Contract boundary
 
-The planned management API uses **/api/v1**, JSON and RFC 9457 Problem Details errors. The controller returns `403` for all requests under **/api/v1** (ADR-035) until the operator configures accounts with `--totp-key-file` and `--public-origin` (ADR-195, ADR-196). Then only the routes under `/auth` and `/me` marked "Implemented" below are served; every other route answers `404` until P3-04. This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
+The planned management API uses **/api/v1**, JSON and RFC 9457 Problem Details errors. The controller returns `403` for all requests under **/api/v1** (ADR-035) until the operator configures accounts with `--totp-key-file` and `--public-origin` (ADR-195, ADR-196). Then the routes marked "implemented" below are served; every other route answers `404`. This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
 
 Every console capability has an equivalent REST operation. Controller-side authorization is checked on every request. Network-scoped operations verify that the caller is authorized for the target network; object identifiers alone do not grant access.
 
@@ -62,9 +62,9 @@ Validation, authentication, authorization, conflict, and unavailable-service fai
 
 ## Route catalog
 
-All paths are under `/api/v1`. `{net}` is a network ID. The permission column names the check in the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md); it is evaluated against the resource's real network, never against a caller-supplied one. "Phase" gives the planned phase for the capability. It does not guarantee remote route availability.
+All paths are under `/api/v1`. `{net}` is a network ID. The permission column names the check in the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md); it is evaluated against the resource's real network, never against a caller-supplied one. A resource that is missing, in another network or not visible to the caller gives `404`; a forbidden action on a visible one gives `403` (ADR-198). "Phase" gives the planned phase for the capability. It does not guarantee remote route availability.
 
-The controller denies remote management of networks, nodes, users and relays until P3-04 authorization exists ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). In Phase 1 the host CLI `zedhub-controller admin` provides `bootstrap`, `network`, `preauth-key`, `node` and `grant` (ADR-070, ADR-075).
+Remote management exists since P3-04 and only with configured accounts. Without them it is denied as before ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). In Phase 1 the host CLI `zedhub-controller admin` provides `bootstrap`, `network`, `preauth-key`, `node` and `grant` (ADR-070, ADR-075).
 
 | Method and path | Purpose | Permission | Phase |
 |---|---|---|---|
@@ -78,34 +78,34 @@ The controller denies remote management of networks, nodes, users and relays unt
 | `POST /me/password` | Change the own password; ends every session of the user | authenticated, current password and TOTP when enrolled | P3 (implemented) |
 | `POST /me/totp`, `POST /me/totp/confirm` | Start and confirm a new TOTP enrollment | authenticated, current password and TOTP when enrolled | P3 (implemented) |
 | `POST /me/recovery-codes` | Replace the own recovery codes; the new codes are returned once | authenticated, current password and TOTP | P3 (implemented) |
-| `GET /networks` | List networks visible to the caller | `network:read` | P1 |
-| `POST /networks` | Create a network | `network:create` | P1 |
-| `GET /networks/{net}` | Read a network | `network:read` | P1 |
-| `PATCH /networks/{net}` | Update name, prefixes, approval requirement, key-expiry setting (`If-Match`) | `network:update` | P1 |
-| `DELETE /networks/{net}` | Delete an empty network | `network:delete` | P1 |
-| `GET /networks/{net}/nodes` | List nodes; filter by state, tag, user | `node:read` | P1 |
-| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, last seen, advertised routes | `node:read` | P1 |
-| `PATCH /networks/{net}/nodes/{node}` | Rename; change tags | `node:update` (tags: `node:tag`) | P1 (tags P3) |
+| `GET /networks` | List networks visible to the caller | `network:read` | P1 (implemented) |
+| `POST /networks` | Create a network | `network:create` | P1 (implemented) |
+| `GET /networks/{net}` | Read a network | `network:read` | P1 (implemented) |
+| `PATCH /networks/{net}` | Update name, IPv4 prefix and node-key lifetime (`If-Match`); the approval requirement follows with P3-08 | `network:update` | P1 (implemented) |
+| `DELETE /networks/{net}` | Delete an empty network (`If-Match`) | `network:delete` | P1 (implemented) |
+| `GET /networks/{net}/nodes` | List nodes; filters by state, tag and user follow (ADR-199) | `node:read` | P1 (implemented) |
+| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented) |
+| `PATCH /networks/{net}/nodes/{node}` | Rename; change tags | `node:update` (tags: `node:tag`) | P1 (rename implemented, tags P3) |
 | `POST /networks/{net}/nodes/{node}/approve` | Approve a `pending` node | `node:approve` | P3 |
-| `POST /networks/{net}/nodes/{node}/disable`, `.../enable` | Disable or re-enable a node | `node:update` | P1 |
+| `POST /networks/{net}/nodes/{node}/disable`, `.../enable` | Disable or re-enable a node | `node:update` | P1 (implemented) |
 | `POST /networks/{net}/nodes/{node}/expire` | Force re-authentication by expiring the node key now | `node:update` | P3 |
-| `DELETE /networks/{net}/nodes/{node}` | Remove a node | `node:delete` | P1 |
-| `GET /networks/{net}/preauth-keys` | List pre-auth key metadata (never the secret) | `preauthkey:read` | P1 |
-| `POST /networks/{net}/preauth-keys` | Create a key; the secret is returned once | `preauthkey:create` | P1 |
-| `DELETE /networks/{net}/preauth-keys/{key}` | Revoke a key | `preauthkey:revoke` | P1 |
+| `DELETE /networks/{net}/nodes/{node}` | Remove a node | `node:delete` | P1 (implemented) |
+| `GET /networks/{net}/preauth-keys` | List pre-auth key metadata (never the secret) | `preauthkey:read` | P1 (implemented) |
+| `POST /networks/{net}/preauth-keys` | Create a key; the secret is returned once | `preauthkey:create` | P1 (implemented) |
+| `DELETE /networks/{net}/preauth-keys/{key}` | Revoke a key | `preauthkey:revoke` | P1 (implemented) |
 | `GET /networks/{net}/policy` | Current policy document and revision (`ETag`) | `policy:read` | P3 |
 | `POST /networks/{net}/policy/validate` | Validate a candidate policy and run its assertions without publishing | `policy:read` | P3 |
 | `PUT /networks/{net}/policy` | Publish a new policy (`If-Match` the current revision) | `policy:write` | P3 |
 | `GET /networks/{net}/policy/revisions` | Policy history with author and time | `policy:read` | P3 |
 | `GET /networks/{net}/routes` | Advertised subnet and exit routes with approval state | `route:read` | P4 |
 | `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | Approve or withdraw approval of an advertised route | `route:approve` | P4 |
-| `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 |
-| `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 |
-| `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 |
+| `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 (implemented) |
+| `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user (`If-Match`). The own password changes only under `/me/password`. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 (implemented) |
+| `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 (implemented) |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{token}` | List metadata, create (secret returned once), revoke | `token:manage` (own tokens: authenticated) | P4 |
 | `GET /audit-events` | Query audit events; filter by network, actor, action, time range | `audit:read` | P3 |
-| `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries | `relay:read`, `relay:manage` | P2 |
-| `GET /health` | Component health detail | `system:read` | P1 |
+| `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries | `relay:read`, `relay:manage` | P2 (implemented) |
+| `GET /health` | Component health detail | `system:read` | P1 (implemented) |
 
 Outside `/api/v1`, `GET /healthz` returns `200` with `{"status":"ok"}`, or `503` when the controller is not ready, and needs no authentication, so load balancers and container health checks can use it. It discloses nothing beyond liveness.
 

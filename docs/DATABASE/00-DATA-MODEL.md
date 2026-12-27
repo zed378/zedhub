@@ -150,7 +150,7 @@ The accepted R10/U54 option A contract has eight original application tables,
 extended by `echo_grants` under ADR-062 and `installation` under ADR-071,
 excluding Goose metadata. [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062-adr-071) describes the initial schema.
 Migrations 6 and 7 bring the total to twelve application tables, migration 8 to
-sixteen, and migrations 9 and 10 to twenty-two.
+sixteen, migrations 9 and 10 to twenty-two, and migration 11 to twenty-three.
 All except `history_epoch` use SQLite `STRICT`. Random UUID identifiers are 16-byte BLOBs checked
 for length. The retry table instead has its specified composite key, and the
 outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
@@ -180,6 +180,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `role_bindings` (migration 9) | `binding_id` primary key; user FK; role; network FK with delete restriction, NULL exactly for `owner`; creation time and creator | Unique `(user_id,role)` for global and `(network_id,user_id,role)` for network roles; `(user_id)`; `(created_at,binding_id)` |
 | `login_throttle` (migration 9) | `user_id` primary key and FK; failure count, next allowed time, lock end | None |
 | `sessions` (migration 10) | `session_id` primary key; user FK; unique SHA-256 of the token, never the token; assurance level; idle and absolute expiry; revocation time and reason | Partial `(user_id,created_at,session_id) WHERE revoked_at IS NULL`; `(idle_expires_at)` |
+| `management_replays` (migration 11, ADR-199) | Primary key `(user_id,route_digest,key_digest)`; user FK with cascade; digest of the body; ID of the created or changed object; expiry after 24 hours. Never a response, a key or a body | `(expires_at)` |
 
 `policy_revision` has unsigned application semantics but SQLite INTEGER is
 signed: reject an increment at `2^63-1` before any mutation. Outbox positions

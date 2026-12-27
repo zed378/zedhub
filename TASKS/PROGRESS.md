@@ -38,6 +38,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
+> State on 2026-12-27 after round 83: The management API serves networks, nodes, pre-auth keys, users, roles, relays and health with role checks (ADR-198, ADR-199). It is off until the operator configures accounts ([round 83 record](../MEMORY/records/2026-12-27-P3-04-round83-management-api.md)). The next task is P3-05.
+
 > State on 2026-12-27, Phase 2 closed: the exit was accepted by delegation of the owner (ADR-194). Remaining items are in PG-53. The active phase is **P3, policy, identity and DNS**.
 
 > State on 2026-12-27 after round 81: All 25 ordered NAT pairs of the lab connect as expected, and the measured values meet the targets of ADR-126, ADR-189 and ADR-193. These are results of one lab VM, not of real networks ([round 81 record](../MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md)).
@@ -128,7 +130,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-01 | Local accounts and TOTP | L | P2-12 | SG-07 | DONE |
 | P3-02 | Sessions and CSRF protection | M | P3-01 | SG-07 | DONE |
 | P3-03 | Optional OIDC integration (not required for P3 exit, Q-05) | — | P3-01, P3-02 | SG-12 | TODO |
-| P3-04 | Administrative RBAC at every API boundary | — | P3-01, P3-02 | — | TODO |
+| P3-04 | Administrative RBAC at every API boundary | L | P3-01, P3-02 | — | DONE |
 | P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | TODO |
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | TODO |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | TODO |

@@ -1,6 +1,6 @@
 # 00 — Identity and Sessions
 
-**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). OIDC, roles on management routes, API tokens and interactive enrollment are not. Baseline: 2026-12-02.
+**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). Management routes check roles since P3-04 (ADR-198). OIDC, API tokens and interactive enrollment are not implemented. Baseline: 2026-12-02.
 
 This document specifies how people and nodes authenticate to Zedhub, how browser sessions relate to administrative authority, and which identity decisions remain open. Parts that are not implemented are named as planned. Administrative permissions belong to [Admin RBAC](01-ADMIN-RBAC.md); packet access belongs to [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 

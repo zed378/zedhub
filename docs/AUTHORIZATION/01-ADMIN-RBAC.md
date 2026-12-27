@@ -1,6 +1,6 @@
 # 01 — Admin RBAC
 
-**Status:** Specified — grants accepted by the product owner on 2026-12-02 (ADR-026).
+**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health. Policy, tags, approval, audit queries, routes and tokens follow with their tasks. No node has an owner yet, so a member sees no nodes until interactive enrollment (P3-08).
 
 This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the accepted permission contract (ADR-026). Phase 3 introduces RBAC. Phase 1 controller administration uses host privileges (ADR-075). It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -68,7 +68,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
 
 ### Rules that go with the table
 
-- **No escalation through grants.** A network-admin cannot grant network-admin or owner. Nobody can grant a role they do not hold at that scope.
+- **No escalation through grants.** A network-admin cannot grant network-admin or owner. The rows of the table are the limit: an owner can grant every role, a network-admin only network-auditor and member in the own network. The first role of a user in a network comes from an owner (ADR-198).
 - **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too (SG-15).
 - **Last owner.** The last owner binding cannot be removed or disabled. Owner transfer adds the new owner before removing the old one.
 - **Bootstrap (ADR-071, ADR-075).** `zedhub-controller admin bootstrap` records
@@ -82,7 +82,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
   Remote management requests are denied.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
-These rules closed PG-02. Under ADR-137 and ADR-195, `owner` and `network-admin` require TOTP with no bypass, and recovery uses one-time codes stored by the administrator. A lost role ends all sessions of that user (ADR-196). ADR-198 states how the table is enforced; that work is P3-04 and not implemented.
+These rules closed PG-02. Under ADR-137 and ADR-195, `owner` and `network-admin` require TOTP with no bypass, and recovery uses one-time codes stored by the administrator. A lost or a new role ends all sessions of that user (ADR-196, ADR-198). ADR-198 states how the table is enforced.
 
 ## Authorization at the point of use
 
@@ -152,6 +152,6 @@ Audit must support investigation without recording passwords, TOTP secrets, full
 | Unapproved subnet and exit advertisements | AB-18, AB-19 |
 | Secret-free errors, audit and metrics | AB-21 |
 
-The P3-04 feature specification must turn every permission-table cell into positive and negative tests, including cross-network cases. Verify state and audit atomicity together.
+Tests check every permission-table cell and every route, including cross-network cases, see the [coverage map](../../MEMORY/records/P3-ab-coverage.md).
 
 Phase 3 introduces RBAC and its AB-15 evidence; Phase 4 adds API-token and console parity evidence. No security test may be deferred solely because its feature has a later user interface. Track all open references in the [backlog](../../TASKS/BACKLOG.md).

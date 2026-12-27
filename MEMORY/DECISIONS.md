@@ -3546,3 +3546,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: 404 for every refusal (a read-only user cannot see why an edit fails). Owners hold each network role themselves (redundant bindings). Letting a network-admin add any user ID (it shows who has an account).
 
 **Consequences**: Someone who gets a new role must log in again. A network-admin asks an owner to add a new person to a network.
+
+## ADR-199 — Contract details of the management routes
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-04 (adds to ADR-026, ADR-128, ADR-196 and ADR-198, PG-25) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: The P3-04 specification proposes an edit counter for every editable row, stored responses for `Idempotency-Key` and new problem names. Round 82 already serves other problem names. Some smaller points were open.
+
+**Decision**: (1) An `ETag` is a digest of the content of the object. No edit counter is stored. The tag of a network leaves out the policy revision, so a change of a node does not make an open edit of the network settings stale. (2) An `Idempotency-Key` record holds digests of the route, the key and the body and the ID of the object, never a response or the key. A repeat is checked against the current rights of the caller and answers with the current state of the object. A key secret is never sent again. (3) `POST /users` and the routes under `/auth` and `/me` refuse the header: a fast digest of a body with a password would be a cheap way to test passwords. (4) Users change their own password only under `/me/password`, which asks for the current one. (5) List cursors are signed with a key that is new in every process. (6) A malformed ID in a path gives `404`, like an unknown one. (7) An account without a role gets `403` on lists. (8) The problem names of round 82 stay. (9) A signed-in user has 120 reads and 30 writes per minute over all sessions. At most 32 such requests run at once, and a request has 10 s including its wait for the database. Logout is exempt. All numbers are `initial value`. (10) Lists of users and role bindings can be filtered by network. Filters by node state, tag, user and role follow with P3-08 or the console, when something needs them.
+
+**Alternatives considered**: An edit counter: it needs three more columns and an increment in every write, also those of the host commands. Stored responses: they would keep old content that the caller may no longer see. A slow salted digest for `POST /users`: two password computations for each request.
+
+**Consequences**: If an object is changed and then changed back, an old tag fits again; nothing is lost, because the content is the same. A restart of the controller ends open listings with `400`, and the client starts again. A repeated `POST /users` after a lost answer gives `409`, and the client then looks up the name.

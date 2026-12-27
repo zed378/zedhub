@@ -63,7 +63,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, db |
+| Status / surface | DONE 2026-12-27 (round 83) for the existing resources; later tasks add their routes with the same check / controller, db |
 | Depends on | P3-01, P3-02 |
 | Specification required | Yes — authorization and role data model |
 | References | [Admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [management API](../docs/API/01-MANAGEMENT-API.md), [API standards](../docs/API/00-API-STANDARDS.md) |

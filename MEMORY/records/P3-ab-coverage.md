@@ -1,6 +1,12 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27. It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04. It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
+
+## AB-04: exhaustion of the management API
+
+| Obligation | Tests |
+|---|---|
+| Requests of one user and in total are bounded | `TestAB04_RBACLoadAllowance` and `TestAB04_RBACLoadCapacity` ([httpapi](../../internal/controller/httpapi/load_test.go)), `TestAB04_RBACLoadLimitOnRoutes` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
 
 ## AB-14: stolen session and CSRF
 
@@ -12,11 +18,22 @@ Started for P3-01 and P3-02 on 2026-12-27. It maps the test obligations of the [
 
 Residual risk: a stolen session stays usable until it expires or is revoked (ADR-196).
 
+## AB-15: access to another network
+
+| Obligation | Tests |
+|---|---|
+| Every cell of the permission table | `TestAB15_RBACPermissionCells`, `TestAB15_RBACRolesDoNotMixAcrossNetworks`, `TestAB15_RBACGrantCeiling` ([store](../../internal/controller/store/authz_test.go)) |
+| Every route for every role; a new route without an expected answer fails | `TestAB15_RBACRouteMatrix` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
+| Hidden and missing objects look the same, wrong parents are refused | `TestAB15_RBACHiddenAndMissingLookEqual` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
+| Lists and cursors show no foreign rows | `TestAB15_RBACFilteredPages` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
+| Nobody grants more than allowed | `TestAB15_RBACGrantCeilingAndDirectory` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
+| Lost rights win over a waiting change and over a repeated request | `TestAB15_RBACRevokedWhileQueued`, `TestAB15_RBACReplayRecords`, `TestAB15_RBACNestedNodeIDs` ([store](../../internal/controller/store/sqlite/authz_test.go)) |
+
 ## AB-21: secrets in output
 
 | Obligation | Tests |
 |---|---|
-| No secret in events, audit, errors or formatted values | `TestAB21_NoSecretInEventsAuditOrErrors` ([httpapi](../../internal/controller/httpapi/api_test.go)), `TestAB21_AdminUser_NoSecretsInOutputOrAudit` ([admin](../../internal/controller/admin/admin_user_test.go)), `TestAB21_Redaction` ([password](../../internal/controller/auth/password/password_test.go)), `TestAB21_SealerRedaction` and `TestAB21_SecretRedaction` ([totp](../../internal/controller/auth/totp/totp_test.go)), `TestAB21_LimiterRedaction` ([loginlimit](../../internal/controller/auth/loginlimit/loginlimit_test.go)) |
+| No secret in events, audit, errors or formatted values | `TestAB21_NoSecretInEventsAuditOrErrors` ([httpapi](../../internal/controller/httpapi/api_test.go)), `TestAB21_RBACNoSecrets` ([httpapi](../../internal/controller/httpapi/manage_test.go)), `TestAB21_AdminUser_NoSecretsInOutputOrAudit` ([admin](../../internal/controller/admin/admin_user_test.go)), `TestAB21_Redaction` ([password](../../internal/controller/auth/password/password_test.go)), `TestAB21_SealerRedaction` and `TestAB21_SecretRedaction` ([totp](../../internal/controller/auth/totp/totp_test.go)), `TestAB21_LimiterRedaction` ([loginlimit](../../internal/controller/auth/loginlimit/loginlimit_test.go)) |
 
 ## AB-25: password and TOTP guessing
 

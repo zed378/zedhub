@@ -1,6 +1,6 @@
 # P3-04 — Administrative RBAC at every API boundary
 
-**Status:** Ready for implementation (ADR-198), nothing in this specification is implemented yet.
+**Status:** Implemented in round 83 for the routes marked **Now** in section 17 (ADR-198, ADR-199). Where this text and ADR-199 differ, ADR-199 is valid: content-based tags instead of an edit generation, replay records without stored responses, no `Idempotency-Key` on `POST /users`, the problem names of round 82, `404` for a malformed ID in a path, and fewer list filters. The test names in section 21 are the plan; the [coverage map](../records/P3-ab-coverage.md) lists the tests that exist.
 
 An administrator of network A can disable a node in A. Putting a node from B under A's URL must neither disable it nor reveal that it exists. This specification defines how the controller makes that decision, what the caller can see and what must commit together.
 

@@ -4,10 +4,18 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 83, management API with roles
+
+- The controller serves REST routes for networks, nodes, pre-auth keys, users, role bindings, relays and health (ADR-198, ADR-199). Every request checks the role again in the transaction that reads or changes the data.
+- Before this change only the host commands could manage these objects. The routes are off until the operator sets `--totp-key-file` and `--public-origin`.
+- Migration 11 adds the records for `Idempotency-Key`. An older controller refuses the new database.
+
+Evidence: [round 83 record](records/2026-12-27-P3-04-round83-management-api.md).
+
 ## 2026-12-27: Round 82, accounts and sessions
 
 - The controller has local accounts with Argon2id passwords, TOTP, recovery codes and login limits (ADR-195). Root creates the first owner with `zedhub-controller admin user create-owner`.
-- Browser sessions with CSRF protection exist (ADR-196). They are off until the operator sets `--totp-key-file` and `--public-origin`. No management route uses them yet.
+- Browser sessions with CSRF protection exist (ADR-196). They are off until the operator sets `--totp-key-file` and `--public-origin`. No management route used them in that round.
 
 Evidence: [round 82 record](records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md).
 

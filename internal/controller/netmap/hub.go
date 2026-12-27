@@ -231,15 +231,11 @@ func (h *Hub) pollOutboxLocked(ctx context.Context) error {
 		if len(events) == 0 {
 			return nil
 		}
-		for _, ev := range events {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			h.dispatchEvent(ctx, ev)
-			if ev.CommitPos > h.lastPolledPos {
-				h.lastPolledPos = ev.CommitPos
-			}
+		h.dispatchEvents(ctx, events)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
+		h.lastPolledPos = max(h.lastPolledPos, events[len(events)-1].CommitPos)
 		if len(events) < outboxPollBatchLimit {
 			return nil
 		}
@@ -433,10 +429,8 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 		if len(catchup) == 0 {
 			break
 		}
-		for _, ev := range catchup {
-			if err := h.applyEventToSubscriberLocked(ctx, sub, ev); err != nil {
-				return err
-			}
+		if err := h.applyEventsToSubscriberLocked(ctx, sub, catchup); err != nil {
+			return err
 		}
 		if len(catchup) < outboxPollBatchLimit {
 			break
@@ -445,28 +439,57 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	return nil
 }
 
-func (h *Hub) dispatchEvent(ctx context.Context, ev store.OutboxEvent) {
+// dispatchEvents applies one poll batch, in commit order, to its subscribers.
+func (h *Hub) dispatchEvents(ctx context.Context, events []store.OutboxEvent) {
+	byNetwork := make(map[store.ID][]store.OutboxEvent)
+	for _, ev := range events {
+		byNetwork[ev.NetworkID] = append(byNetwork[ev.NetworkID], ev)
+	}
 	h.subsMu.Lock()
 	targets := make([]*subscriberState, 0, len(h.subs))
 	for _, sub := range h.subs {
-		if sub.networkID == ev.NetworkID {
+		if len(byNetwork[sub.networkID]) > 0 {
 			targets = append(targets, sub)
 		}
 	}
 	h.subsMu.Unlock()
 
 	for _, sub := range targets {
+		if ctx.Err() != nil {
+			return
+		}
 		sub.mu.Lock()
-		if !sub.initialized || ev.CommitPos <= sub.highWaterCommitPos {
+		if !sub.initialized {
 			sub.mu.Unlock()
 			continue
 		}
-		if err := h.applyEventToSubscriberLocked(ctx, sub, ev); err != nil {
+		if err := h.applyEventsToSubscriberLocked(ctx, sub, byNetwork[sub.networkID]); err != nil {
 			sub.initialized = false
 			sub.cancel()
 		}
 		sub.mu.Unlock()
 	}
+}
+
+// applyEventsToSubscriberLocked combines a batch into one read and at most one
+// delta (ADR-154). One read for each commit made a revocation wait 10 s behind
+// 245 new grants. ADR-051/067: a revocation of the subscriber itself is never
+// combined, because the state read may show the node active again.
+func (h *Hub) applyEventsToSubscriberLocked(ctx context.Context, sub *subscriberState, events []store.OutboxEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	for _, ev := range events {
+		if ev.CommitPos > sub.highWaterCommitPos && revokesNode(ev, sub.nodeID) {
+			return h.applyEventToSubscriberLocked(ctx, sub, ev)
+		}
+	}
+	return h.applyEventToSubscriberLocked(ctx, sub, events[len(events)-1])
+}
+
+func revokesNode(ev store.OutboxEvent, nodeID store.ID) bool {
+	return ev.ScopeNodeID != nil && *ev.ScopeNodeID == nodeID &&
+		(ev.ChangeKind == "node.state.disabled" || ev.ChangeKind == "node.state.removed" || ev.ChangeKind == "node.state.expired")
 }
 
 func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberState, ev store.OutboxEvent) error {
@@ -484,8 +507,7 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 
 	// If the event explicitly disabled, expired, or removed the subscriber itself,
 	// terminate the active stream immediately without disclosing peers (ADR-032, ADR-048).
-	if ev.ScopeNodeID != nil && *ev.ScopeNodeID == sub.nodeID &&
-		(ev.ChangeKind == "node.state.disabled" || ev.ChangeKind == "node.state.removed" || ev.ChangeKind == "node.state.expired") {
+	if revokesNode(ev, sub.nodeID) {
 		sub.highWaterCommitPos = ev.CommitPos
 		h.revokeSubscriber(sub)
 		return status.Error(codes.PermissionDenied, "node membership revoked")

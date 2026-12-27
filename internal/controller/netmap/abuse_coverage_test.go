@@ -88,12 +88,12 @@ func TestAB15_ForeignOutboxRevocationCannotCancelSubscriber(t *testing.T) {
 	h := &Hub{subs: map[store.ID]*subscriberState{node: sub}}
 	// AB-15: matching a node ID cannot bypass the event's network scope.
 	ev := store.OutboxEvent{CommitPos: 2, NetworkID: foreign, ScopeNodeID: &node, ChangeKind: "node.state.disabled"}
-	h.dispatchEvent(t.Context(), ev)
+	h.dispatchEvents(t.Context(), []store.OutboxEvent{ev})
 	if ctx.Err() != nil || sub.highWaterCommitPos != 1 {
 		t.Fatal("foreign network event affected subscriber")
 	}
 	ev.NetworkID = network
-	h.dispatchEvent(t.Context(), ev)
+	h.dispatchEvents(t.Context(), []store.OutboxEvent{ev})
 	if ctx.Err() != context.Canceled || sub.highWaterCommitPos != 2 {
 		t.Fatal("same-network revocation control did not cancel subscriber")
 	}

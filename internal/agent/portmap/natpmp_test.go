@@ -124,3 +124,14 @@ func FuzzParseNATPMPMap(f *testing.F) {
 		}
 	})
 }
+
+func TestAB04_NATPMPAnswerSizeLimit(t *testing.T) {
+	q := testRequest()
+	raw := append(natpmpAnswer(natpmpRequest(q, time.Hour), 3600), 0)
+	if port, _, err := natpmpParseMap(raw[:natpmpMapLen], q.Port, false); err != nil || port != 47000 {
+		t.Fatalf("exact size: port %d, err = %v", port, err)
+	}
+	if _, _, err := natpmpParseMap(raw, q.Port, false); !errors.Is(err, errNATPMPIgnored) {
+		t.Fatalf("one byte more: err = %v", err)
+	}
+}

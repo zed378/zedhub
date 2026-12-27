@@ -252,3 +252,16 @@ func FuzzSTUNParseResponse(f *testing.F) {
 		}
 	})
 }
+
+func TestAB04_ParseResponseSizeLimit(t *testing.T) {
+	mapped := attr(0x0020, 0, 1, 0x96, 0x8a, 0x29, 0x1a, 0xa0, 0x46) // 8.8.4.4:47000
+	pad := MaxMessageBytes - len(message(0x0101, mapped, attr(0x8022)))
+	atLimit := message(0x0101, mapped, attr(0x8022, make([]byte, pad)...))
+	if got, err := ParseResponse(atLimit); len(atLimit) != MaxMessageBytes || err != nil || got.Mapped.String() != "8.8.4.4:47000" {
+		t.Fatalf("%d bytes: %+v, %v", len(atLimit), got, err)
+	}
+	over := message(0x0101, mapped, attr(0x8022, make([]byte, pad+4)...))
+	if got, err := ParseResponse(over); !errors.Is(err, ErrInvalid) || got != (Response{}) {
+		t.Fatalf("%d bytes: %+v, %v", len(over), got, err)
+	}
+}

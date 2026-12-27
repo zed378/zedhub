@@ -990,3 +990,47 @@ func TestAB03_PathSwitch_ExactAllowedIPs(t *testing.T) {
 		})
 	}
 }
+
+// A relay that changes ciphertext can only lose packets (AB-09). Data packets of
+// a session are delivered in order, so the untouched packet at the end proves
+// that none of the changed ones came through.
+func TestAB09_WG_ChangedRelayPacketIsDropped(t *testing.T) {
+	p := newRoamingPair(t)
+	const transportData = 4
+	var change atomic.Int64 // byte to change in each data packet, -1 for none
+	change.Store(-1)
+	p.muxA.SetRelaySender(func(rid [RelayIDSize]byte, _ [KeySize]byte, pkt []byte) error {
+		out := bytes.Clone(pkt)
+		if i := int(change.Load()); i >= 0 && out[0] == transportData {
+			out[i%len(out)] ^= 1
+		}
+		p.muxB.EnqueueRelayPacket(rid, [KeySize]byte(p.pubA), out)
+		p.relayAtoB.Add(1)
+		signal(p.wakeRelAB)
+		return nil
+	})
+	relayed := PathChoice{Kind: PathRelay, RelayID: p.relayID}
+	p.start(t, relayed, relayed)
+	p.chA.Outbound <- p.pingAB
+	waitForPing(t, p.chB, p.pingAB, testWaitCap, "first ping")
+
+	// Type, receiver, first ciphertext byte, and a byte of the tag.
+	for _, i := range []int64{0, 4, 16, int64(len(p.pingAB)) + 20} {
+		change.Store(i)
+		before := p.relayAtoB.Load()
+		p.chA.Outbound <- p.pingAB
+		waitRelaySent(t, &p.relayAtoB, p.wakeRelAB, before)
+	}
+	change.Store(-1)
+	last := bytes.Clone(p.pingAB)
+	last[len(last)-1] ^= 1
+	p.chA.Outbound <- last
+	select {
+	case got := <-p.chB.Inbound:
+		if !bytes.Equal(got, last) {
+			t.Fatal("a packet that the relay changed was delivered")
+		}
+	case <-time.After(testWaitCap):
+		t.Fatal("the untouched packet did not arrive")
+	}
+}

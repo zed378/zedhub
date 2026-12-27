@@ -23,7 +23,9 @@ func TestAB04_LimitControlMessageTopLevelBounds(t *testing.T) {
 		fn   func([]byte) error
 	}{
 		{"AgentMessage", func(b []byte) error { _, err := DecodeAgentMessage(b); return err }},
+		{"AgentMessage 1.1", func(b []byte) error { _, err := DecodeAgentMessageForVersion(b, 1); return err }},
 		{"ControllerMessage", func(b []byte) error { _, err := DecodeControllerMessage(b); return err }},
+		{"ControllerMessage 1.1", func(b []byte) error { _, err := DecodeControllerMessageForVersion(b, 1); return err }},
 		{"SubscribeNetmapRequest", func(b []byte) error { _, err := DecodeSubscribeNetmapRequest(b); return err }},
 	}
 	for _, tc := range decoders {

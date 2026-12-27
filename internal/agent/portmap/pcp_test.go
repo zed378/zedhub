@@ -144,3 +144,15 @@ func FuzzParsePCPAnswer(f *testing.F) {
 		}
 	})
 }
+
+func TestAB04_PCPAnswerSizeLimit(t *testing.T) {
+	q := testRequest()
+	grant := pcpGrant(pcpRequest(q, time.Hour), 0, 3600, "8.8.4.4", 47000)
+	raw := append(grant, make([]byte, pcpMaxLen+4-len(grant))...)
+	if m, err := pcpParseAnswer(raw[:pcpMaxLen], q, false); err != nil || m.External.String() != "8.8.4.4:47000" {
+		t.Fatalf("at the limit: err = %v", err)
+	}
+	if m, err := pcpParseAnswer(raw, q, false); !errors.Is(err, errPCPIgnored) || m != (Mapping{}) {
+		t.Fatalf("over the limit: err = %v", err)
+	}
+}

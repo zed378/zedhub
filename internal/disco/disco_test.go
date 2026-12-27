@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -969,4 +970,27 @@ func TestDisco_ConcurrentUse(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestAB04_EnvelopeExactSize(t *testing.T) {
+	_, pairA, pairB, _, _ := syntheticPair(t)
+	defer pairA.Clear()
+	defer pairB.Clear()
+	wire, err := pairA.SealWithNonce(Plaintext{
+		Type:            MessagePing,
+		TxID:            TransactionID{1},
+		SenderBootEpoch: 42,
+		ProbeSeq:        1,
+	}, [NonceBytes]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeEnvelope(wire[:]); err != nil {
+		t.Fatalf("%d bytes: %v", WireBytes, err)
+	}
+	for _, raw := range [][]byte{wire[:WireBytes-1], append(bytes.Clone(wire[:]), 0)} {
+		if got, err := DecodeEnvelope(raw); !errors.Is(err, ErrMalformed) || got != (Envelope{}) {
+			t.Errorf("%d bytes: err = %v, want ErrMalformed", len(raw), err)
+		}
+	}
 }

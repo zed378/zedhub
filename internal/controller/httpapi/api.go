@@ -84,6 +84,8 @@ type API struct {
 	mux    *http.ServeMux
 	events *eventBudget
 	load   *loadLimit
+	// policyChecks holds one place for each policy that is being checked.
+	policyChecks chan struct{}
 	// cursorKey signs list cursors. It is new in every process.
 	cursorKey [32]byte
 }
@@ -123,7 +125,8 @@ func New(cfg Config) (*API, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	a := &API{cfg: cfg, origin: origin, mux: http.NewServeMux(), events: newEventBudget(cfg.Observer, cfg.Now), load: newLoadLimit(cfg.Now)}
+	a := &API{cfg: cfg, origin: origin, mux: http.NewServeMux(), events: newEventBudget(cfg.Observer, cfg.Now), load: newLoadLimit(cfg.Now),
+		policyChecks: make(chan struct{}, maxPolicyChecks)}
 	if _, err := rand.Read(a.cursorKey[:]); err != nil {
 		return nil, fmt.Errorf("create the cursor key: %w", err)
 	}
@@ -292,11 +295,18 @@ func clearCookie(w http.ResponseWriter, name string) {
 	http.SetCookie(w, &http.Cookie{Name: name, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 }
 
-// decode reads one JSON object with known fields only.
-func decode(req *request, limit int64, into any) error {
+func checkMediaType(req *request) error {
 	mt, params, err := mime.ParseMediaType(req.r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
 		return errMediaType
+	}
+	return nil
+}
+
+// decode reads one JSON object with known fields only.
+func decode(req *request, limit int64, into any) error {
+	if err := checkMediaType(req); err != nil {
+		return err
 	}
 	raw, err := readBody(req, limit)
 	if err != nil {

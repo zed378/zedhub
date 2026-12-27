@@ -34,6 +34,11 @@ func mapSQLiteError(op string, err error) error {
 		return fmt.Errorf("%s: %w", op, replayed)
 	}
 
+	var rejected *store.PolicyRejectedError
+	if errors.As(err, &rejected) {
+		return fmt.Errorf("%s: %w", op, rejected)
+	}
+
 	// AB-21: preserve the category, not a dependency's potentially sensitive
 	// wrapper text, even when that wrapper contains a known store sentinel.
 	for _, sentinel := range []error{
@@ -66,6 +71,9 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrReplayMismatch,
 		store.ErrReplayCapacity,
 		store.ErrPoolExhausted,
+		store.ErrPolicyActive,
+		store.ErrLegacyNotConvertible,
+		store.ErrLegacyPreview,
 		store.ErrBusy,
 		store.ErrReadOnly,
 		store.ErrStorage,

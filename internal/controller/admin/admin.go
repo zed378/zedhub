@@ -185,7 +185,7 @@ func safeExitMessage(err error) string {
 		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
 		store.ErrLastOwner,
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
-		store.ErrPoolExhausted, store.ErrNotFound, cli.ErrInvalidFlag,
+		store.ErrPoolExhausted, store.ErrPolicyActive, store.ErrNotFound, cli.ErrInvalidFlag,
 		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
 		ipam.ErrInvalidIPv4Prefix, ipam.ErrInvalidIPv6Prefix, errULACollectionLimit,
 	} {
@@ -228,6 +228,7 @@ func exitCodeForError(err error) int {
 		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
 		errors.Is(err, store.ErrPoolExhausted),
+		errors.Is(err, store.ErrPolicyActive),
 		errors.Is(err, relaykey.ErrKeyExists):
 		return ExitConflict
 	case errors.Is(err, store.ErrNotFound),

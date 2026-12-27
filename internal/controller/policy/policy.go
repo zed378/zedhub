@@ -5,6 +5,7 @@ package policy
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -93,6 +94,16 @@ const (
 	KindCIDR  Kind = "cidr"
 )
 
+// NamesUsers tells whether the document needs to know the users of the network.
+func (d *Document) NamesUsers() bool {
+	user := func(s Selector) bool { return s.Kind == KindUser }
+	return len(d.Groups) > 0 ||
+		slices.ContainsFunc(d.Allow, func(r Rule) bool {
+			return slices.ContainsFunc(r.Sources, user) || slices.ContainsFunc(r.Destinations, user)
+		}) ||
+		slices.ContainsFunc(d.Tests, func(t Test) bool { return user(t.Source) || user(t.Destination) })
+}
+
 // Selector names a side of a rule or test. Only the field of its kind is set.
 type Selector struct {
 	Kind   Kind
@@ -158,7 +169,8 @@ func Parse(data []byte) (*Document, error) {
 	names := map[string]bool{}
 	for i, g := range doc.Groups {
 		if names[g.Name] {
-			return nil, issue(CodeInvalidSelector, join("/groups", i)+"/name", f[1].items[i].offset)
+			name, _ := f[1].items[i].fields("name", "users")
+			return nil, issue(CodeInvalidSelector, name[0].pointer, name[0].offset)
 		}
 		names[g.Name] = true
 	}
@@ -390,6 +402,9 @@ func readTest(t *tree) (Test, error) {
 		return Test{}, err
 	}
 	if out.Protocol == Echo {
+		if f[3].kind != 's' && f[3].kind != 'n' {
+			return Test{}, issue(CodeWrongType, f[3].pointer, f[3].offset)
+		}
 		if f[3].kind != 's' || f[3].text != "none" {
 			return Test{}, issue(CodeInvalidPort, f[3].pointer, f[3].offset)
 		}

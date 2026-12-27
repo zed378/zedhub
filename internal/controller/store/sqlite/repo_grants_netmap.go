@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/zed378/zedhub/internal/controller/policy"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controlproto"
 )
@@ -22,6 +23,9 @@ func (s *Store) CreateEchoGrant(ctx context.Context, params store.CreateEchoGran
 
 	var out store.EchoGrant
 	err := s.withWriteTx(ctx, "create echo grant", func(tx *sql.Tx) error {
+		if err := requireEchoGrantsTx(ctx, tx, params.NetworkID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO echo_grants (grant_id, network_id, source_node_id, dest_node_id, created_at, created_by)
@@ -81,6 +85,9 @@ func (s *Store) DeleteEchoGrant(ctx context.Context, params store.DeleteEchoGran
 	}
 
 	return s.withWriteTx(ctx, "delete echo grant", func(tx *sql.Tx) error {
+		if err := requireEchoGrantsTx(ctx, tx, params.NetworkID); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(
 			ctx,
 			`DELETE FROM echo_grants WHERE network_id = ? AND source_node_id = ? AND dest_node_id = ?`,
@@ -132,6 +139,9 @@ func (s *Store) ListEchoGrants(ctx context.Context, networkID store.ID, req stor
 	var items []store.EchoGrant
 	var nextCursor string
 	err := s.withReadTx(ctx, "list echo grants", func(tx *sql.Tx) error {
+		if err := requireEchoGrantsTx(ctx, tx, networkID); err != nil {
+			return err
+		}
 		var rows *sql.Rows
 		var err error
 		if hasCursor {
@@ -247,9 +257,20 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			return err
 		}
 
+		// A published policy replaces the echo grants completely (ADR-197). The two
+		// are never combined.
+		active, err := activePolicyTx(ctx, tx, net, nowUnix)
+		if err != nil {
+			return err
+		}
+
 		// Minimal reciprocal view (ADR-029, ADR-062): recipient learns active peers
 		// connected by a directed echo_grants edge in either direction, and may_initiate_echo
-		// is true iff an edge (recipient -> peer) exists.
+		// is true iff an edge (recipient -> peer) exists. With a policy the query returns
+		// all active peers, and the policy filters them below.
+		if active != nil {
+			limit = policy.MaxNodes + 1
+		}
 		rows, err := tx.QueryContext(
 			ctx,
 			`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
@@ -261,15 +282,15 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
 			 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
 			 LEFT JOIN echo_grants out_g
-			   ON out_g.network_id = n.network_id AND out_g.source_node_id = ? AND out_g.dest_node_id = n.node_id
+			   ON out_g.network_id = n.network_id AND out_g.source_node_id = ? AND out_g.dest_node_id = n.node_id AND NOT ?
 			 LEFT JOIN echo_grants in_g
-			   ON in_g.network_id = n.network_id AND in_g.source_node_id = n.node_id AND in_g.dest_node_id = ?
+			   ON in_g.network_id = n.network_id AND in_g.source_node_id = n.node_id AND in_g.dest_node_id = ? AND NOT ?
 			 WHERE n.network_id = ? AND n.node_id <> ? AND n.state = 'active'
 			   AND (? IS NULL OR k.expires_at > ?)
-			   AND (out_g.grant_id IS NOT NULL OR in_g.grant_id IS NOT NULL)
+			   AND (? OR out_g.grant_id IS NOT NULL OR in_g.grant_id IS NOT NULL)
 			 ORDER BY n.created_at ASC, n.node_id ASC
 			 LIMIT ?`,
-			recipientNodeID[:], recipientNodeID[:], networkID[:], recipientNodeID[:], nowUnix, nowUnix, limit,
+			recipientNodeID[:], active != nil, recipientNodeID[:], active != nil, networkID[:], recipientNodeID[:], nowUnix, nowUnix, active != nil, limit,
 		)
 		if err != nil {
 			return err
@@ -342,6 +363,16 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 					return err
 				}
 				p.InboundGrantID = &gid
+			}
+			if active != nil {
+				p.MayInitiateEcho = active.AllowsEcho(recipientNodeID, p.Node.NodeID)
+				if active.AllowsEcho(p.Node.NodeID, recipientNodeID) {
+					gid := policyGrantID(networkID, p.Node.NodeID, recipientNodeID)
+					p.InboundGrantID = &gid
+				}
+				if !p.MayInitiateEcho && p.InboundGrantID == nil {
+					continue
+				}
 			}
 			peers = append(peers, p)
 		}

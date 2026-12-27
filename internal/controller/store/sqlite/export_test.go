@@ -15,6 +15,8 @@ const (
 	FaultRevisionBump FaultStep = "revision_bump"
 	FaultAuditInsert  FaultStep = "audit_insert"
 	FaultOutboxInsert FaultStep = "outbox_insert"
+	FaultPolicyInsert FaultStep = "policy_insert"
+	FaultPolicyHead   FaultStep = "policy_head"
 	FaultCommit       FaultStep = "commit"
 )
 

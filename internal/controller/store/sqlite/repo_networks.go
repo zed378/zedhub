@@ -143,6 +143,15 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 			return fmt.Errorf("%w: network has node history and cannot be deleted", store.ErrForeignKey)
 		}
 
+		// The policy history lives as long as the network (ADR-197).
+		for _, query := range []string{
+			`UPDATE networks SET policy_document_id = NULL WHERE network_id = ?`,
+			`DELETE FROM policy_revisions WHERE network_id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, query, params.NetworkID[:]); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM networks WHERE network_id = ?`, params.NetworkID[:])
 		if err != nil {
 			return err

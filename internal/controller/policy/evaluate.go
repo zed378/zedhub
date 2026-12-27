@@ -317,6 +317,12 @@ func (p *Policy) Allows(from, to store.ID, f Family, proto Protocol, port uint16
 	return ok && ok2 && (f == IPv4 || f == IPv6) && p.reach(i, f, proto, port)&(1<<j) != 0
 }
 
+// AllowsEcho decides about a ping in both address families, because a peer view
+// has one permission for both. One family alone gives nothing.
+func (p *Policy) AllowsEcho(from, to store.ID) bool {
+	return p.Allows(from, to, IPv4, Echo, 0) && p.Allows(from, to, IPv6, Echo, 0)
+}
+
 // Tests returns the result of every test in the order of the document.
 func (p *Policy) Tests() []Result { return slices.Clone(p.tests) }
 

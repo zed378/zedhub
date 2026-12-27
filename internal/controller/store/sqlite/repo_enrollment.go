@@ -209,6 +209,9 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 			return err
 		}
 
+		if err := checkPolicyCapacityTx(ctx, tx, params.NetworkID); err != nil {
+			return err
+		}
 		audit := params.Audit
 		if audit.TargetID == nil {
 			audit.TargetID = &nodeID
@@ -748,9 +751,14 @@ func (s *Store) TransitionNodeState(ctx context.Context, params store.Transition
 		if err != nil {
 			return err
 		}
+		if params.ToState == store.NodeStateActive {
+			if err := checkPolicyCapacityTx(ctx, tx, params.NetworkID); err != nil {
+				return err
+			}
+		}
 		netID := params.NetworkID
 		nodeID := params.NodeID
-		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+		if err := s.insertAuditEvent(ctx, tx, &netID, addPolicyWarnings(ctx, tx, netID, params.Audit, params.NowUnix)); err != nil {
 			return err
 		}
 		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.state."+string(params.ToState), params.NowUnix); err != nil {

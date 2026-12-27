@@ -23,6 +23,7 @@ type tree struct {
 	text    string // the string, or the number as written
 	pointer string
 	offset  int
+	end     int // the closing brace or bracket
 	members []member
 	items   []*tree
 }
@@ -40,7 +41,14 @@ type treeReader struct {
 
 func readTree(data []byte) (*tree, error) {
 	if !utf8.Valid(data) {
-		return nil, issue(CodeInvalidJSON, "", 0)
+		at := 0
+		for {
+			r, n := utf8.DecodeRune(data[at:])
+			if r == utf8.RuneError && n <= 1 {
+				return nil, issue(CodeInvalidJSON, "", at)
+			}
+			at += n
+		}
 	}
 	var whole json.RawMessage
 	if err := json.Unmarshal(data, &whole); err != nil {
@@ -127,8 +135,9 @@ func (r *treeReader) value(pointer string, known bool, depth int) (*tree, error)
 		}
 		t.members = append(t.members, m)
 	}
+	t.end = r.next()
 	if _, err := r.dec.Token(); err != nil {
-		return nil, issue(CodeInvalidJSON, pointer, r.next())
+		return nil, issue(CodeInvalidJSON, pointer, t.end)
 	}
 	return t, nil
 }
@@ -159,7 +168,7 @@ func (t *tree) fields(names ...string) ([]*tree, error) {
 	}
 	for i, v := range out {
 		if v == nil {
-			return nil, issue(CodeMissingField, t.pointer+"/"+names[i], t.offset)
+			return nil, issue(CodeMissingField, t.pointer+"/"+names[i], t.end)
 		}
 	}
 	return out, nil
@@ -173,7 +182,7 @@ func (t *tree) list(low, high int) ([]*tree, error) {
 	case len(t.items) > high:
 		return nil, issue(CodeLimitExceeded, t.items[high].pointer, t.items[high].offset)
 	case len(t.items) < low:
-		return nil, issue(CodeMissingField, join(t.pointer, 0), t.offset)
+		return nil, issue(CodeMissingField, join(t.pointer, 0), t.end)
 	}
 	return t.items, nil
 }

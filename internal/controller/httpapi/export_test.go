@@ -19,3 +19,21 @@ func (a *API) Routes() []string {
 func (a *API) NoLoadLimit() {
 	a.load.now = func() time.Time { a.load.users = map[store.ID]*allowance{}; return time.Time{} }
 }
+
+// HoldPolicyChecks takes all places for policy checks until the returned call.
+func (a *API) HoldPolicyChecks() (release func()) {
+	for range cap(a.policyChecks) {
+		a.policyChecks <- struct{}{}
+	}
+	return func() {
+		for range cap(a.policyChecks) {
+			<-a.policyChecks
+		}
+	}
+}
+
+// StatusOf returns the status that an error of the store leads to.
+func StatusOf(err error) int {
+	p, _ := classify(err)
+	return p.Status
+}

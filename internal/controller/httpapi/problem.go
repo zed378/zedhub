@@ -51,6 +51,8 @@ var (
 	errBadReplayKey = problem(http.StatusBadRequest, "invalid-idempotency-key", "Invalid Idempotency-Key", "Send one key of 1 to 128 printable ASCII characters.")
 	errNoReplay     = problem(http.StatusBadRequest, "idempotency-key-unsupported", "Idempotency-Key not supported", "This route does not accept an Idempotency-Key.")
 	errReplayOther  = problem(http.StatusUnprocessableEntity, "idempotency-mismatch", "Idempotency-Key already used", "The key belongs to a different request.")
+	errGrantsLeft   = problem(http.StatusConflict, "legacy-not-convertible", "Echo grants not convertible", "Revoke the echo grants of nodes that are not active, then try again.")
+	errNotPreview   = problem(http.StatusConflict, "legacy-preview-required", "Conversion comes first", "The first policy must equal the one that GET shows.")
 	secretDelivered = problem(http.StatusCreated, "secret-already-delivered", "Secret already delivered", "The secret was already delivered. Revoke and replace it if lost.")
 	busyRetryWindow = 2 * time.Second
 	replayFullWait  = time.Hour
@@ -61,7 +63,14 @@ var (
 func classify(err error) (*ProblemDetails, time.Duration) {
 	var p *ProblemDetails
 	var limited *auth.LimitedError
+	var rejected *store.PolicyRejectedError
 	switch {
+	case errors.As(err, &rejected):
+		return policyProblem(rejected.Issue, &rejected.Revision, rejected.Tests), 0
+	case errors.Is(err, store.ErrLegacyNotConvertible):
+		return errGrantsLeft, 0
+	case errors.Is(err, store.ErrLegacyPreview):
+		return errNotPreview, 0
 	case errors.Is(err, errOverloaded):
 		return errOverloaded, overloadWait
 	case errors.As(err, &p):
@@ -82,6 +91,8 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errPassword, 0
 	case errors.Is(err, store.ErrBusy), errors.Is(err, context.DeadlineExceeded):
 		return errUnavailable, busyRetryWindow
+	case errors.Is(err, store.ErrRevisionExhausted), errors.Is(err, store.ErrOutboxExhausted):
+		return errUnavailable, 0
 	case errors.Is(err, store.ErrUnauthenticated):
 		return errSession, 0
 	case errors.Is(err, store.ErrForbidden):
@@ -99,7 +110,8 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 	case errors.Is(err, store.ErrReplayCapacity):
 		return errLimited, replayFullWait
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrForeignKey), errors.Is(err, store.ErrInvalidTransition),
-		errors.Is(err, store.ErrApprovalUnsupported), errors.Is(err, ipam.ErrNetworkLimit):
+		errors.Is(err, store.ErrApprovalUnsupported), errors.Is(err, ipam.ErrNetworkLimit),
+		errors.Is(err, store.ErrPoolExhausted), errors.Is(err, store.ErrPolicyActive):
 		return errConflict, 0
 	default:
 		return errInternal, 0

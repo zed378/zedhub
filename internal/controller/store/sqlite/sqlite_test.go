@@ -289,7 +289,10 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			"00011_management_replays.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nSELECT 1;\n"),
 			},
-			"00012_bad.sql": &fstest.MapFile{
+			"00012_policy_revisions.sql": &fstest.MapFile{
+				Data: []byte("-- +goose Up\nSELECT 1;\n"),
+			},
+			"00013_bad.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nCREATE TABLE should_rollback (id INTEGER PRIMARY KEY);\nTHIS IS INVALID SQL;\n"),
 			},
 		}
@@ -311,11 +314,11 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			t.Fatalf("should_rollback table exists after failed migration")
 		}
 		var badCount int
-		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 12").Scan(&badCount); err != nil {
-			t.Fatalf("check version 12 rollback: %v", err)
+		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 13").Scan(&badCount); err != nil {
+			t.Fatalf("check version 13 rollback: %v", err)
 		}
 		if badCount != 0 {
-			t.Fatalf("goose_db_version retained version 12 row after failed migration: count=%d", badCount)
+			t.Fatalf("goose_db_version retained version 13 row after failed migration: count=%d", badCount)
 		}
 	})
 
@@ -956,8 +959,8 @@ func TestSQLite_UpgradeFromV1PreservesData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if schemaVer != 11 {
-		t.Fatalf("SchemaVersion = %d, want 11", schemaVer)
+	if schemaVer != 12 {
+		t.Fatalf("SchemaVersion = %d, want 12", schemaVer)
 	}
 	// ADR-142: upgrading a populated database backfills durable reservations.
 	var reservations int
@@ -1089,8 +1092,8 @@ func TestSQLite_UpgradeFromV2PreservesData(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	ver, err := s.SchemaVersion(ctx)
-	if err != nil || ver != 11 {
-		t.Fatalf("SchemaVersion = %d (err=%v), want 11", ver, err)
+	if err != nil || ver != 12 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 12", ver, err)
 	}
 
 	inst, err := s.GetInstallation(ctx)
@@ -1145,8 +1148,8 @@ func TestSQLite_DirtyOlderAndNewerRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SchemaVersion: %v", err)
 		}
-		if ver != 11 {
-			t.Fatalf("SchemaVersion = %d, want 11", ver)
+		if ver != 12 {
+			t.Fatalf("SchemaVersion = %d, want 12", ver)
 		}
 	})
 
@@ -1573,8 +1576,8 @@ func TestSQLite_UpgradeFromV3AndSetNodeEndpoint(t *testing.T) {
 		t.Fatalf("sqlite.Open upgrade v3->v11: %v", err)
 	}
 	defer func() { _ = s.Close() }()
-	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 11 {
-		t.Fatalf("SchemaVersion = %d (err=%v), want 11", ver, err)
+	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 12 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 12", ver, err)
 	}
 }
 

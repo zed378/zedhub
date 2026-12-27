@@ -52,6 +52,14 @@ type Repository interface {
 	DeleteEchoGrant(ctx context.Context, params DeleteEchoGrantParams) error
 	ListEchoGrants(ctx context.Context, networkID ID, req PageRequest) (*Page[EchoGrant], error)
 
+	// Policies (P3-05, ADR-197, ADR-201). A submitted policy that is refused gives
+	// a *PolicyRejectedError.
+	ReadPolicy(ctx context.Context, networkID ID, nowUnix int64) (*PolicyStatus, error)
+	// CheckPolicy answers what PublishPolicy would decide now and changes nothing.
+	CheckPolicy(ctx context.Context, networkID ID, document []byte, nowUnix int64) (*PolicyCheck, error)
+	PublishPolicy(ctx context.Context, params PublishPolicyParams) (*PolicyStatus, error)
+	ListPolicyVersions(ctx context.Context, networkID ID, req PageRequest) (*Page[PolicyVersion], error)
+
 	// Relays, signing-key metadata, revocations, and token eligibility (P2-04, ADR-136, ADR-164, ADR-166, ADR-168)
 	AddRelay(ctx context.Context, params CreateRelayParams) (*Relay, error)
 	GetRelay(ctx context.Context, relayID ID) (*Relay, error)

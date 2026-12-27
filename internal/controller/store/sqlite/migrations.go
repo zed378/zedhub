@@ -49,6 +49,7 @@ var laterApplicationTables = map[string]int64{
 	"login_throttle":            9,  // P3-01
 	"sessions":                  10, // P3-02
 	"management_replays":        11, // P3-04
+	"policy_revisions":          12, // P3-05
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process gate plus

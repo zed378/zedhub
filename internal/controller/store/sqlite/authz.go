@@ -115,6 +115,9 @@ func (g *guard) checkTag(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		current = n.Tag()
+		if a.Policy {
+			current = store.PolicyTag(n.NetworkID, n.PolicyRevision)
+		}
 	default:
 		return store.ErrPrecondition
 	}

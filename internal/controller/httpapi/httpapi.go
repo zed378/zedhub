@@ -16,6 +16,11 @@ type ProblemDetails struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Detail string `json:"detail"`
+
+	// Only for a refused policy.
+	CheckedRevision string            `json:"checkedRevision,omitempty"`
+	Errors          []policyIssueView `json:"errors,omitempty"`
+	Tests           []policyTestView  `json:"tests,omitempty"`
 }
 
 // NewHandler returns an http.Handler implementing P1-03's remote HTTP surface:

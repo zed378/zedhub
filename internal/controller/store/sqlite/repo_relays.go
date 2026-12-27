@@ -1081,6 +1081,18 @@ func (s *Store) LookupRelayTokenEligibility(ctx context.Context, networkID, sour
 
 	var out *store.RelayTokenEligibility
 	err := s.withReadTx(ctx, "lookup relay token eligibility", func(tx *sql.Tx) error {
+		// The relay serves the same pairs that see each other in the netmap.
+		net, err := getNetworkTx(ctx, tx, networkID)
+		if err != nil {
+			return err
+		}
+		active, err := activePolicyTx(ctx, tx, net, &minExpiry)
+		if err != nil {
+			return err
+		}
+		if active != nil && !active.AllowsEcho(sourceNodeID, destNodeID) && !active.AllowsEcho(destNodeID, sourceNodeID) {
+			return store.ErrNotFound
+		}
 		var srcIDB, srcPubB, dstIDB, dstPubB []byte
 		var el store.RelayTokenEligibility
 		if err := tx.QueryRowContext(
@@ -1101,19 +1113,18 @@ func (s *Store) LookupRelayTokenEligibility(ctx context.Context, networkID, sour
 			   AND dn.state = 'active'
 			   AND sk.expires_at > ?
 			   AND dk.expires_at > ?
-			   AND EXISTS (
+			   AND (? OR EXISTS (
 			     SELECT 1 FROM echo_grants g
 			     WHERE g.network_id = sn.network_id
 			       AND (
 			         (g.source_node_id = sn.node_id AND g.dest_node_id = dn.node_id)
 			         OR (g.source_node_id = dn.node_id AND g.dest_node_id = sn.node_id)
 			       )
-			   )`,
-			destNodeID[:], networkID[:], sourceNodeID[:], minExpiry, minExpiry,
+			   ))`,
+			destNodeID[:], networkID[:], sourceNodeID[:], minExpiry, minExpiry, active != nil,
 		).Scan(&srcIDB, &srcPubB, &el.SourceKeyExpires, &dstIDB, &dstPubB, &el.DestKeyExpires); err != nil {
 			return err
 		}
-		var err error
 		if el.SourceNodeID, err = bytesToID(srcIDB); err != nil {
 			return err
 		}

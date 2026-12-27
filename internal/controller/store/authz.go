@@ -176,6 +176,8 @@ type Access struct {
 	// BindingID names a role binding to remove.
 	BindingID *ID
 	RelayID   *ID
+	// Policy makes IfMatch the tag of the policy of NetworkID.
+	Policy bool
 	// IfMatch is the tag of the object that a change expects. It belongs to the
 	// binding, relay, account or network above, the first one that is set.
 	IfMatch *Tag

@@ -163,6 +163,21 @@ func TestAB01_AB21_AdminGrantSurfaceAndAuditRollback(t *testing.T) {
 	if counts["grant.create"] != 1 || counts["grant.revoke"] != 1 {
 		t.Fatal("grant audit count differs from committed mutations")
 	}
+
+	// After a policy is published, the host commands may not add or remove access.
+	grant(admin.ExitOK, "create")
+	id, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.PublishPolicy(ctx, store.PublishPolicyParams{
+		NetworkID: network.NetworkID, DocumentID: id, UserID: store.ID{1}, Actor: "user:test", NowUnix: opts.Now().Unix(),
+		Document: []byte(`{"version":1,"groups":[],"allow":[{"sources":["node:` + nodes[0] + `"],"destinations":["node:` + nodes[1] + `"],"protocol":"echo","destinationPorts":[]}],"tests":[]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grant(admin.ExitConflict, "create")
+	grant(admin.ExitConflict, "revoke")
 }
 
 // AB-01/AB-21: credential issuance must not disclose an unusable secret after

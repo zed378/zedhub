@@ -456,3 +456,71 @@ func FuzzPolicyDocument(f *testing.F) {
 		}
 	})
 }
+
+func TestPolicyErrorOffsets(t *testing.T) {
+	missing := `{"version":1,"groups":[],"allow":[]}`
+	group := `{"name":"a","users":["` + alice + `"]}`
+	twice := `{"version":1,"groups":[` + group + `,` + group + `],"allow":[],"tests":[]}`
+	for name, c := range map[string]struct {
+		in     string
+		code   Code
+		offset int
+	}{
+		"missing field":  {missing, CodeMissingField, len(missing) - 1},
+		"repeated group": {twice, CodeInvalidSelector, strings.LastIndex(twice, `"a"`)},
+		"invalid UTF-8":  {"{\"\u00e9\xff\"}", CodeInvalidJSON, 4},
+		"echo port type": {strings.ReplaceAll(doc("", `{"source":"node:`+idA+`","destination":"node:`+idB+`","protocol":"echo","destinationPort":null,"expect":"deny"}`), " ", ""), CodeWrongType, -1},
+	} {
+		_, err := Parse([]byte(c.in))
+		var e *Error
+		if !errors.As(err, &e) || e.Code != c.code || (c.offset >= 0 && e.Offset != c.offset) {
+			t.Errorf("%s: %+v, want %s at %d", name, err, c.code, c.offset)
+		}
+	}
+}
+
+func TestDocumentNamesUsers(t *testing.T) {
+	user, node := Selector{Kind: KindUser}, Selector{Kind: KindNode}
+	for i, tc := range []struct {
+		doc  Document
+		want bool
+	}{
+		{Document{}, false},
+		{Document{Allow: []Rule{{Sources: []Selector{node}, Destinations: []Selector{node}}}, Tests: []Test{{Source: node, Destination: node}}}, false},
+		{Document{Groups: []Group{{Name: "g"}}}, true},
+		{Document{Allow: []Rule{{Sources: []Selector{node, user}}}}, true},
+		{Document{Allow: []Rule{{Destinations: []Selector{user}}}}, true},
+		{Document{Tests: []Test{{Source: user}}}, true},
+		{Document{Tests: []Test{{Destination: user}}}, true},
+	} {
+		if got := tc.doc.NamesUsers(); got != tc.want {
+			t.Errorf("document %d: %t", i, got)
+		}
+	}
+}
+
+func TestPolicyEnforceable(t *testing.T) {
+	const v4, v6 = "cidr:100.64.1.0/24", "cidr:fd12:3456:789a::/48"
+	node := func(id string) string { return "node:" + id }
+	for name, tc := range map[string]struct{ rules, pointer string }{
+		"echo":            {rule(node(idA), node(idB), "echo", "[]"), ""},
+		"tcp":             {rule(node(idA), node(idB), "tcp", "[443]"), "/allow/0/protocol"},
+		"udp second":      {rule(node(idA), node(idB), "echo", "[]") + "," + rule(node(idA), node(idB), "udp", "[53]"), "/allow/1/protocol"},
+		"IPv4 only":       {rule(v4, v4, "echo", "[]"), "/allow/0"},
+		"IPv6 only":       {rule(v6, v6, "echo", "[]"), "/allow/0"},
+		"families joined": {rule(v4, v4, "echo", "[]") + "," + rule(v6, v6, "echo", "[]"), ""},
+	} {
+		p, err := Check(parse(t, doc(tc.rules, "")), facts(t))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		err = p.Enforceable()
+		if tc.pointer == "" {
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+			continue
+		}
+		wantIssue(t, name, err, CodeNotEnforceable, tc.pointer)
+	}
+}

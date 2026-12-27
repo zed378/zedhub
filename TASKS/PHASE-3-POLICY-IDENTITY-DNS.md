@@ -75,7 +75,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | WIP / controller, protocol, db |
+| Status / surface | DONE 2026-12-27 (round 84); TCP and UDP rules are refused until P3-07 (ADR-201) / controller, protocol, db |
 | Depends on | P3-04 |
 | Specification required | Yes — versioned policy schema and update contract |
 | References | [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [management API](../docs/API/01-MANAGEMENT-API.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |

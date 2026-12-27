@@ -1,6 +1,6 @@
 # 01 — Admin RBAC
 
-**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health. Policy, tags, approval, audit queries, routes and tokens follow with their tasks. No node has an owner yet, so a member sees no nodes until interactive enrollment (P3-08).
+**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, and since P3-05 for policy. Tags, approval, audit queries, routes and tokens follow with their tasks. No node has an owner yet, so a member sees no nodes until interactive enrollment (P3-08).
 
 This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the accepted permission contract (ADR-026). Phase 3 introduces RBAC. Phase 1 controller administration uses host privileges (ADR-075). It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 

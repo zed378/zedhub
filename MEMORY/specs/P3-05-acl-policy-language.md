@@ -1,6 +1,6 @@
 # P3-05 — ACL policy language, validation and assertions
 
-**Status:** In progress (ADR-197). The parser, the evaluation of rules and tests, and the preview of echo grants exist in `internal/controller/policy`. Nothing calls them yet: storage, the switch from echo grants and the routes follow.
+**Status:** Implemented in round 84 with the differences of ADR-201, which wins where this text says something else: no `policy_heads` table and no empty state (sections 05 and 16), no separate check outside the write transaction (16.2), no rate limit of its own (06.3), and only echo rules for both address families until P3-07.
 
 An administrator can check a proposed network policy, see which assertion failed and publish the whole document against a known revision. A failed edit leaves the last accepted policy in force. The first conversion of a network with echo grants must preserve exactly the directed grants the administrator reviewed.
 

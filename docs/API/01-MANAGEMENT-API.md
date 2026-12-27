@@ -93,10 +93,10 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /networks/{net}/preauth-keys` | List pre-auth key metadata (never the secret) | `preauthkey:read` | P1 (implemented) |
 | `POST /networks/{net}/preauth-keys` | Create a key; the secret is returned once | `preauthkey:create` | P1 (implemented) |
 | `DELETE /networks/{net}/preauth-keys/{key}` | Revoke a key | `preauthkey:revoke` | P1 (implemented) |
-| `GET /networks/{net}/policy` | Current policy document and revision (`ETag`) | `policy:read` | P3 |
-| `POST /networks/{net}/policy/validate` | Validate a candidate policy and run its assertions without publishing | `policy:read` | P3 |
-| `PUT /networks/{net}/policy` | Publish a new policy (`If-Match` the current revision) | `policy:write` | P3 |
-| `GET /networks/{net}/policy/revisions` | Policy history with author and time | `policy:read` | P3 |
+| `GET /networks/{net}/policy` | Current policy, revision (`ETag`) and warnings; before the first publication the echo grants written as a policy | `policy:read` | P3 (implemented) |
+| `POST /networks/{net}/policy/validate` | Validate a candidate policy and run its assertions without publishing | `policy:read` | P3 (implemented) |
+| `PUT /networks/{net}/policy` | Publish a new policy (`If-Match` the current revision). Only echo rules for both address families until P3-07 (ADR-201) | `policy:write` | P3 (implemented) |
+| `GET /networks/{net}/policy/revisions` | Policy history with author and time, sorted by revision | `policy:read` | P3 (implemented) |
 | `GET /networks/{net}/routes` | Advertised subnet and exit routes with approval state | `route:read` | P4 |
 | `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | Approve or withdraw approval of an advertised route | `route:approve` | P4 |
 | `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 (implemented) |

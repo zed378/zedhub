@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 84, ACL policies
+
+- Administrators can check and publish a JSON policy for a network over the management API (ADR-197, ADR-201). It replaces the echo grants of that network. For now it can allow only ping; TCP and UDP rules follow with P3-06 and P3-07.
+- Migration 12 adds the policy history. An older controller refuses the new database.
+- The overlay lab counts lost pings after a controller restart for each agent (ADR-200).
+
+Evidence: [round 84 record](records/2026-12-27-P3-05-round84-acl-policy.md).
+
 ## 2026-12-27: Round 83, management API with roles
 
 - The controller serves REST routes for networks, nodes, pre-auth keys, users, role bindings, relays and health (ADR-198, ADR-199). Every request checks the role again in the transaction that reads or changes the data.

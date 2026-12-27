@@ -3580,3 +3580,37 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Option (b) of PG-54, an open gate for an identical plan: it needs a proof that touches hard rules 3 to 6. Two probes without a look at the agent: this would hide an agent that closes its gate twice.
 
 **Consequences**: The gate and the agent do not change. S6 takes at least 3 s longer. A probe lost on the way for another reason also counts for B, because S6 cannot see the difference.
+
+## ADR-201 — How a published policy is stored and switched on
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-05 (adds to ADR-029, ADR-196, ADR-197 and ADR-199, PG-03) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: The P3-05 specification leaves room in some places, and in others it did not fit the code. Agents can still enforce only one permission for each pair: ping in both address families.
+
+**Decision**: (1) The network row names the policy in force. There is no separate table and no "empty" state. A network stays with its echo grants until the first publication, also a new one, because the host commands cannot publish a policy. (2) After that the policy alone decides, and the grant commands are refused. A network with a history but without a current policy is damaged and serves nobody; it never returns to the grants. (3) The first policy of a network with grants must equal the shown preview, with the rules in the same order. A network without grants may start with any valid policy. (4) TCP rules, UDP rules and echo rules for one address family are refused with `notEnforceable` until the agents can enforce them (P3-06, P3-07). (5) A network with a policy has at most 50 active nodes. The 51st is refused, because a larger network could not be compiled. (6) The check runs inside the write transaction. (7) The `ETag` is a digest of the network and its revision, so any change of the network, also of a node, makes an open edit stale. (8) The work limit applies to a submitted policy, not to one in force, so that more nodes never switch off a policy. (9) At most two policies are checked at once in the controller. The rate limit is that of all changes (ADR-199); there is no separate one for policies. (10) The parser refuses the character U+FFFD, because Go puts it in place of broken text, and checks the syntax of the whole document before anything else. (11) The history is sorted by revision. (12) A network can be deleted only after the event of its last publication has left the outbox.
+
+**Alternatives considered**: An "empty" state for new networks: root on the controller host could no longer allow a ping before accounts are set up. Accepting TCP rules and ignoring them: the administrator would believe that they work. Checking outside the write transaction and comparing afterwards: more code, while the largest policy of our test took about 10 ms.
+
+**Consequences**: A policy cannot allow application traffic yet. An editor may get `412` after an unrelated change of a node and must read again.
+
+## ADR-202 — Protocol 1.2 carries the compiled policy
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-06 (adds to ADR-029, ADR-051, ADR-088, ADR-167, ADR-171 and ADR-201, SG-14, SG-16). Closes `OD-P3-06-1` to `OD-P3-06-6`. |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: On protocol 1.0 and 1.1 an agent knows one permission for a pair of nodes: ping in both address families. TCP, UDP and single families need rules on the wire. The P3-06 specification left six points open.
+
+**Decision**: (1) Protocol 1.2 adds `PolicyFilter` with inbound and outbound rules for each peer, address family and protocol. A present filter alone decides about packets, also when it is empty. It is absent while echo grants decide. (2) An agent on 1.0 or 1.1 whose view needs more than ping in both families gets an empty view at the new revision. It is never given a part of its rules. (3) `AuthorizationDigest` uses a new domain v2, and the envelope digest a new domain v5, exactly when a filter is present. All other digests stay as they are. (4) Grant IDs for old agents are derived from the network and the two nodes (already built with ADR-201). (5) A view has at most 256 rules in each direction and 64 port ranges in each rule (`initial value`). A policy that needs more is refused on submission. (6) One change is one delta with the whole new filter. (7) Agents keep asking for at most 1.1, and the controller keeps refusing TCP and UDP rules, until the agents enforce the filter (P3-07).
+
+**Alternatives considered**: Closing the stream of an old agent: it would keep its wider view until the lease ends. Inbound rules only: the sender could not tell its own new connections from replies (SG-13). A flag for "has a policy" next to the filter: two ways to say the same.
+
+**Consequences**: One TCP rule for a node cuts the ping of that node while its agent is old. A policy may become too large for a view when more nodes join; the affected node then gets an empty view and the policy status shows a warning.

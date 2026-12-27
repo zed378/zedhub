@@ -1,8 +1,8 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified: ADR-029 direction, ADR-043 P1 echo semantics, and ADR-131 P3 grammar direction accepted; detailed Phase 3 schema specified in P3. Baseline: 2026-12-02.
+**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201). The controller checks, stores and publishes policies since P3-05, with echo rules for both address families only. Compilation of TCP and UDP rules (P3-06) and their enforcement (P3-07) are not implemented. Baseline: 2026-12-02.
 
-This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 (PG-03), the Phase 3 ACL grammar is a versioned JSON document with explicit allow rules only; detailed Phase 3 field definitions and test suites are specified in Phase 3 (`P3`), while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
+This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 and ADR-197 the policy is a versioned JSON document with explicit allow rules only, while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
 ## Accepted policy model
 
@@ -24,7 +24,7 @@ Policy cannot make an unapproved route effective. It cannot grant management API
 
 ## Schema requirements
 
-The following table states the ADR-131 grammar contract and semantic requirements for Phase 3 (`P3`); exact field names and JSON Schema details are finalized in Phase 3 (`PG-03`). Implementation must not treat the illustrative JSON below as a finalized schema or implemented P1 feature.
+The following table states the grammar contract and semantic requirements (ADR-131, ADR-197).
 
 | Semantic element | Required meaning | Phase 3 contract (ADR-131) |
 |---|---|---|
@@ -37,50 +37,37 @@ The following table states the ADR-131 grammar contract and semantic requirement
 | Test assertions | Describe expected allow/deny results | Checked at compile time (ADR-131) |
 | Bounds | Bound parsing and compilation work | At most `1,000` rules and `64 KiB` per policy (`initial value`, ADR-131); invalid input rejected as a whole; parser fuzzed (Hard rule 9) |
 
-Omitted permissions remain denied, and there are no deny rules (ADR-131). Exact wildcard syntax, group nesting, and field-level encodings are specified in Phase 3 (`PG-03`). Unrecognized or invalid input is rejected as a whole and must not acquire allow semantics.
+Omitted permissions remain denied, and there are no deny rules (ADR-131). There are no wildcards and no nested groups (ADR-197). Unrecognized or invalid input is rejected as a whole and must not acquire allow semantics.
 
-### Illustrative JSON
+### Example
 
-This is synthetic notation for review under PG-03. The keys, version marker and selector strings are illustrative, not accepted schema fields or production defaults. The example expresses one intended allow and two expected denials.
+Selectors hold IDs, never names: `node:`, `tag:`, `group:`, `user:` (sources only), `ip:` and `cidr:` (ADR-197). The [P3-05 specification](../../MEMORY/specs/P3-05-acl-policy-language.md) states every field. This synthetic policy lets one node ping another and checks that the other direction stays closed.
 
 ~~~json
 {
-  "version": "OPEN: PG-03",
+  "version": 1,
+  "groups": [],
   "allow": [
     {
-      "sources": ["tag:web-example"],
-      "destinations": ["tag:api-example"],
-      "protocol": "tcp",
-      "destinationPorts": [443]
+      "sources": ["node:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+      "destinations": ["node:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"],
+      "protocol": "echo",
+      "destinationPorts": []
     }
   ],
   "tests": [
     {
-      "source": "tag:web-example",
-      "destination": "tag:api-example",
-      "protocol": "tcp",
-      "destinationPort": 443,
-      "expect": "allow"
-    },
-    {
-      "source": "tag:web-example",
-      "destination": "tag:api-example",
-      "protocol": "tcp",
-      "destinationPort": 22,
-      "expect": "deny"
-    },
-    {
-      "source": "tag:unknown-example",
-      "destination": "tag:api-example",
-      "protocol": "tcp",
-      "destinationPort": 443,
+      "source": "node:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "destination": "node:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "protocol": "echo",
+      "destinationPort": "none",
       "expect": "deny"
     }
   ]
 }
 ~~~
 
-Port numbers here identify example services; they are not measured performance values. The example introduces no default allow rule and makes no decision about return packets, covered by SG-13.
+Rules with `tcp` and `udp` ports are part of the language. The controller refuses them until the agents can enforce them (ADR-201, P3-07). The example introduces no default allow rule.
 
 ## Compilation requirements
 
@@ -170,6 +157,6 @@ The approved grammar must include allow and deny assertions and tests for invali
 
 Phase 3 owns the complete policy parser, validator, assertions, compiler, visibility minimization and packet filter, writing compile and assertion tests first alongside parser fuzzing (ADR-131, Hard rule 9). Default deny and narrow AllowedIPs are earlier hard rules, not permissions to leave Phase 1 or Phase 2 unrestricted.
 
-ADR-029 settles the PG-04 direction: until the P3 compiler exists, P1 and P2 permit only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. ADR-043 settles the P1 classes: Echo Request initiation, matched Echo Reply, and no ICMP error classes. ADR-055 and ADR-056 define the P1 nftables hooks, fragment checks and live-request limits.
+ADR-029 settles the PG-04 direction: until a policy is published, a network permits only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. ADR-043 settles the P1 classes: Echo Request initiation, matched Echo Reply, and no ICMP error classes. ADR-055 and ADR-056 define the P1 nftables hooks, fragment checks and live-request limits.
 
 PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). No unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.

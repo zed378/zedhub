@@ -1,6 +1,6 @@
 # 00 — Data Model
 
-**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 10 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196). PG-12 and SG-05 verification remains outstanding.
+**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 12 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196), 11 replay records (ADR-199) and 12 policies (ADR-201). PG-12 and SG-05 verification remains outstanding.
 
 This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery. ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. ADR-071 adds `installation`. Migration 6 adds the durable `history_epoch` counter incremented at every `serve` start (ADR-114). Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0. PostgreSQL and HA are not built for 1.0.
 
@@ -150,7 +150,7 @@ The accepted R10/U54 option A contract has eight original application tables,
 extended by `echo_grants` under ADR-062 and `installation` under ADR-071,
 excluding Goose metadata. [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062-adr-071) describes the initial schema.
 Migrations 6 and 7 bring the total to twelve application tables, migration 8 to
-sixteen, migrations 9 and 10 to twenty-two, and migration 11 to twenty-three.
+sixteen, migrations 9 and 10 to twenty-two, migration 11 to twenty-three, and migration 12 to twenty-four.
 All except `history_epoch` use SQLite `STRICT`. Random UUID identifiers are 16-byte BLOBs checked
 for length. The retry table instead has its specified composite key, and the
 outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
@@ -181,6 +181,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `login_throttle` (migration 9) | `user_id` primary key and FK; failure count, next allowed time, lock end | None |
 | `sessions` (migration 10) | `session_id` primary key; user FK; unique SHA-256 of the token, never the token; assurance level; idle and absolute expiry; revocation time and reason | Partial `(user_id,created_at,session_id) WHERE revoked_at IS NULL`; `(idle_expires_at)` |
 | `management_replays` (migration 11, ADR-199) | Primary key `(user_id,route_digest,key_digest)`; user FK with cascade; digest of the body; ID of the created or changed object; expiry after 24 hours. Never a response, a key or a body | `(expires_at)` |
+| `policy_revisions` (migration 12, ADR-201) | `document_id` primary key; network FK with delete restriction; `revision` of the network at publication; schema version; JSON document of at most 64 KiB; author without a foreign key; creation time; origin `publish` or `echoImport`. Rows never change. `networks.policy_document_id` names the policy in force; NULL means that the echo grants decide | Unique `(network_id,revision)` |
 
 `policy_revision` has unsigned application semantics but SQLite INTEGER is
 signed: reject an increment at `2^63-1` before any mutation. Outbox positions

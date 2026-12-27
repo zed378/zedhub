@@ -182,3 +182,31 @@ func TestProber_NetworkChangeChecksPaths(t *testing.T) {
 		})
 	}
 }
+
+// A controller that restarted knows no candidates until each node has published
+// again, so its first netmap must not end a path that still answers.
+func TestProber_UnpublishedPathIsCheckedNotDropped(t *testing.T) {
+	for name, answers := range map[string]bool{"path works": true, "path is gone": false} {
+		t.Run(name, func(t *testing.T) {
+			p, clk, fd, stop := startProber(t)
+			defer stop()
+			conf, confirm := confirmOnePath(t, p, clk, fd)
+			_ = fd.takePings()
+
+			prev := clk.resetCount()
+			p.SetPeers([]PeerInput{{NodeID: testPeerA, HasDiscoKey: true}}, nil)
+			clk.waitResetAfter(t, prev)
+			if paths := p.ConfirmedPaths(testPeerA); len(paths) != 1 || paths[0].Remote != conf.Remote {
+				t.Fatalf("%d paths after the update, want the working one", len(paths))
+			}
+			if pings := fd.takePings(); len(pings) != 1 || pings[0].dst != conf.Remote {
+				t.Fatalf("%d probes after the update, want one to the path", len(pings))
+			}
+			if answers {
+				confirm()
+			}
+			advanceAndSettle(t, clk, ProbeTimeout)
+			waitFor(t, "result of the check", func() bool { return (len(p.ConfirmedPaths(testPeerA)) == 1) == answers })
+		})
+	}
+}

@@ -638,11 +638,10 @@ func (p *Prober) revalidateAllPeers(elapsed time.Duration) bool {
 
 func (p *Prober) applyPeerUpdate(update peerUpdate, elapsed time.Duration) bool {
 	// Ensure host addresses are loaded (cached 30 s) before validating inputs.
-	p.maybeRefreshHostAddrs(elapsed)
+	changed := p.maybeRefreshHostAddrs(elapsed)
 	p.overlayPrefixes = update.overlayPrefixes
 
 	desired := sanitizePeerInputs(update.peers)
-	changed := false
 
 	// Remove peers no longer present.
 	kept := make([]*peerEntry, 0, len(desired))
@@ -752,6 +751,9 @@ func (p *Prober) syncPeerCandidates(ps *peerEntry, raw rawPeerInput, elapsed tim
 	validated, refused := validatePeerCandidates(raw.adminEndpoint, raw.candidates, p.overlayPrefixes, p.hostAddrs)
 	if refused > 0 {
 		p.candidatesRefused.Add(uint64(refused))
+	}
+	if fromUpdate {
+		p.keepUnpublished(ps, validated, elapsed)
 	}
 	validated = p.appendLearned(ps, validated)
 
@@ -1031,18 +1033,54 @@ func (p *Prober) expireLearned(elapsed time.Duration) {
 	}
 }
 
+// keepUnpublished turns confirmed paths that the peer no longer publishes into
+// learned ones and checks them at once. A controller that restarted lists no
+// candidates until the peer has published again, which says nothing about a path
+// that works. One that does not answer ends after ProbeTimeout.
+func (p *Prober) keepUnpublished(ps *peerEntry, published []validatedCandidate, elapsed time.Duration) {
+	p.dropPublishedLearned(ps, published)
+	var keep []*candEntry
+	for _, c := range ps.candidates {
+		if c.state == candConfirmed && c.source != SourceLearned && !isPublished(published, c.addr) && p.usableAddr(c.addr) {
+			keep = append(keep, c)
+		}
+	}
+	slices.SortStableFunc(keep, func(a, b *candEntry) int { return cmp.Compare(a.rtt, b.rtt) })
+	for _, c := range keep {
+		if len(ps.learned) >= MaxLearnedPerPeer {
+			i := slices.IndexFunc(ps.learned, func(l learnedAddr) bool { return !ps.isConfirmed(l.addr) })
+			if i < 0 {
+				return
+			}
+			ps.learned = slices.Delete(ps.learned, i, i+1)
+		}
+		ps.learned = append(ps.learned, learnedAddr{c.addr, elapsed})
+		c.checking = true
+		if !c.inFlight {
+			c.nextProbeAt = min(c.nextProbeAt, elapsed)
+		}
+	}
+}
+
 // appendLearned adds the learned addresses to the published candidates and
 // forgets those that are published now or no longer allowed.
 func (p *Prober) appendLearned(ps *peerEntry, published []validatedCandidate) []validatedCandidate {
+	p.dropPublishedLearned(ps, published)
 	out := published
-	ps.learned = slices.DeleteFunc(ps.learned, func(l learnedAddr) bool {
-		if !p.usableAddr(l.addr) || slices.ContainsFunc(published, func(c validatedCandidate) bool { return c.addr == l.addr }) {
-			return true
-		}
+	for _, l := range ps.learned {
 		out = append(out, validatedCandidate{addr: l.addr, source: SourceLearned})
-		return false
-	})
+	}
 	return out
+}
+
+func (p *Prober) dropPublishedLearned(ps *peerEntry, published []validatedCandidate) {
+	ps.learned = slices.DeleteFunc(ps.learned, func(l learnedAddr) bool {
+		return !p.usableAddr(l.addr) || isPublished(published, l.addr)
+	})
+}
+
+func isPublished(published []validatedCandidate, addr netip.AddrPort) bool {
+	return slices.ContainsFunc(published, func(c validatedCandidate) bool { return c.addr == addr })
 }
 
 func (p *Prober) usableAddr(ap netip.AddrPort) bool {
@@ -1184,12 +1222,21 @@ func (p *Prober) scheduleProbes(ctx context.Context, elapsed time.Duration) {
 	}
 }
 
+// findEligibleCandidate prefers paths under check: they carry traffic now, and new
+// addresses must not delay the moment when a dead one is left.
 func (p *Prober) findEligibleCandidate(ps *peerEntry, elapsed time.Duration) int {
+	if i := p.nextEligible(ps, elapsed, true); i >= 0 {
+		return i
+	}
+	return p.nextEligible(ps, elapsed, false)
+}
+
+func (p *Prober) nextEligible(ps *peerEntry, elapsed time.Duration, checking bool) int {
 	n := len(ps.candidates)
 	for offset := range n {
 		idx := (ps.candRRIndex + offset) % n
 		c := ps.candidates[idx]
-		if c.inFlight || elapsed < c.nextProbeAt {
+		if c.checking != checking || c.inFlight || elapsed < c.nextProbeAt {
 			continue
 		}
 		allowed, _, tableFull := p.destLimiter.check(c.addr.Addr(), elapsed)

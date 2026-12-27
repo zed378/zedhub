@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified. Baseline dated 2026-12-02. Records through round 84 on 2026-12-27. Phase 1 exit was accepted on 2026-12-22 (ADR-163), Phase 2 exit on 2026-12-27 (ADR-194).
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 85 on 2026-12-27. Phase 1 exit was accepted on 2026-12-22 (ADR-163), Phase 2 exit on 2026-12-27 (ADR-194).
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-27 | P3-06 | [Round 85 compiled policies](records/2026-12-27-P3-06-round85-compiled-policy.md) | The controller compiles the policy for each node and can send it on protocol 1.2. Agents ask for 1.2 with P3-07 (ADR-202, ADR-203). |
 | 2026-12-27 | P3-05 | [Round 84 ACL policies](records/2026-12-27-P3-05-round84-acl-policy.md) | Policies are checked, stored and published, and replace the echo grants. Only ping can be allowed until P3-07 (ADR-201). |
 | 2026-12-27 | P3-04 | [Round 83 management API](records/2026-12-27-P3-04-round83-management-api.md) | REST routes for networks, nodes, keys, users, roles and relays with role checks in the transaction (ADR-198, ADR-199). |
 | 2026-12-27 | P3-01, P3-02 | [Round 82 accounts and sessions](records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md) | Local accounts, TOTP and browser sessions in the controller (ADR-195, ADR-196). No management route used them in that round. |

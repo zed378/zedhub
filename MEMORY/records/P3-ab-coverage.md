@@ -1,6 +1,6 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04 and P3-05. It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06. It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
 
 ## AB-04: exhaustion of the management API
 
@@ -8,18 +8,39 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04 and P3-05. It map
 |---|---|
 | Requests of one user and in total are bounded | `TestAB04_RBACLoadAllowance` and `TestAB04_RBACLoadCapacity` ([httpapi](../../internal/controller/httpapi/load_test.go)), `TestAB04_RBACLoadLimitOnRoutes` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
 | Policies are bounded in size, depth, count and work, and few are checked at once | `TestAB04_PolicyParserBounds`, `FuzzPolicyDocument` ([policy](../../internal/controller/policy/policy_test.go)), `TestPolicyBodyLimits` and `TestAB04_PolicyCheckAdmission` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
+| Policy rules in a netmap are counted before they are decoded | `TestAB04_PolicyFilterWireBounds` ([controlproto](../../internal/controlproto/policy_test.go)), `FuzzDecodePolicyFilter` ([controlproto](../../internal/controlproto/parser_inventory_fuzz_test.go)) |
+
+## AB-10: replayed, altered or downgraded control messages
+
+| Obligation | Tests |
+|---|---|
+| An agent gets all its rules or none on every protocol version | `TestAB10_PolicyFilterByVersion` ([netmap](../../internal/controller/netmap/policy_test.go)), `TestPolicyCodecADR202` ([controlproto](../../internal/controlproto/policy_test.go)) |
+| A changed version of a node never gives two contents under one revision | `TestAB10_ProtocolChangeMovesRevision` ([netmap](../../internal/controller/netmap/policy_test.go)), `TestAB10_NodeNetmapFilter` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
+| Every part of a filter is bound by the digests | `TestPolicyGoldenVectorsADR202`, `TestPolicyDigestDirectionBoundary` ([netmapdigest](../../internal/netmapdigest/v5_test.go)) |
+| A delta cannot make filter and peers disagree | `TestAB10_ReceiverPolicyFilter` ([agent netmap](../../internal/agent/netmap/policy_filter_test.go)) |
 
 ## AB-11: more network access than the policy allows
 
 | Obligation | Tests |
 |---|---|
 | Default deny, direction, ports and families | `TestAB11_PolicyInitiationMatrix`, `TestPolicyAssertionUniversal`, `TestPolicyEnforceable` ([policy](../../internal/controller/policy/policy_test.go)) |
+| The view of each node allows exactly what the policy allows, in the right direction, family and port | `TestAB11_CompileViewDirections`, `TestCompileViewMatchesAllows`, `TestCompileViewPorts`, `TestCompileViewLimits` ([policy](../../internal/controller/policy/compile_test.go)) |
+| An agent never installs rules that it cannot enforce | `TestViewApplier_RelayMapValidatedForProtocolMinor` ([daemon](../../internal/agent/daemon/view_v11_test.go)) |
 | The switch from echo grants keeps exactly the same pairs and never goes back | `TestAB11_EchoImportExactEdges`, `TestPolicySingleAuthority` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
 | A refused policy changes nothing | `TestPolicyRejectNoChange`, `TestPolicyImportRollback` ([store](../../internal/controller/store/sqlite/policy_test.go)), `TestPolicyDryRunNoWrites` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
 | Lost nodes and expired keys only take access away | `TestPolicyRemovalKeepsOtherTraffic`, `TestPolicyKeyExpiryAppliesAtOnce` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
 | Connected agents get the change | `TestPolicyOutboxCutover` ([netmap](../../internal/controller/netmap/policy_test.go)) |
 
 Enforcement on the receiving agent for TCP and UDP follows with P3-07.
+
+## AB-12: disclosure of peers outside the policy
+
+| Obligation | Tests |
+|---|---|
+| A node learns only peers with a rule for it | `TestAB12_CompileViewHidesUnrelated` ([policy](../../internal/controller/policy/compile_test.go)), `TestAB10_SnapshotCarriesPermissions` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
+| The same from the stored policy to the messages | `TestAB12_StoredPolicyReachesAgents`, `TestPolicyFilterDelta` ([netmap](../../internal/controller/netmap/policy_test.go)) |
+| A relay token needs both nodes in the view of each other | `TestAB12_RelayNeedsBothViews` ([store](../../internal/controller/store/sqlite/see_each_other_test.go)) |
+| A message with a peer without a rule is refused | `TestPolicySnapshotADR029` ([controlproto](../../internal/controlproto/policy_test.go)) |
 
 ## AB-14: stolen session and CSRF
 

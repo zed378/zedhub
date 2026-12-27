@@ -87,7 +87,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, protocol |
+| Status / surface | DONE 2026-12-27 (round 85); agents ask for protocol 1.2 with P3-07 (ADR-202, ADR-203) / controller, protocol |
 | Depends on | P3-05 |
 | Specification required | Yes — policy compilation and netmap authorization |
 | References | [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [netmap](../docs/PROTOCOL/01-NETMAP.md), [controller](../docs/ARCHITECTURE/02-CONTROLLER.md) |

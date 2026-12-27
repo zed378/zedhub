@@ -38,7 +38,9 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
-> State on 2026-12-27 after round 84: Administrators can check and publish a policy for a network over the management API (ADR-197, ADR-201). It replaces the echo grants and can allow only ping for now ([round 84 record](../MEMORY/records/2026-12-27-P3-05-round84-acl-policy.md)). The next task is P3-06.
+> State on 2026-12-27 after round 85: The controller compiles policies with ping, TCP and UDP rules for each node and can send them on protocol 1.2 (ADR-202, ADR-203). Agents neither ask for 1.2 nor enforce such rules, so only ping can be published ([round 85 record](../MEMORY/records/2026-12-27-P3-06-round85-compiled-policy.md)). The next task is P3-07.
+
+> State on 2026-12-27 after round 84: Administrators can check and publish a policy for a network over the management API (ADR-197, ADR-201). It replaces the echo grants and can allow only ping for now ([round 84 record](../MEMORY/records/2026-12-27-P3-05-round84-acl-policy.md)).
 
 > State on 2026-12-27 after round 83: The management API serves networks, nodes, pre-auth keys, users, roles, relays and health with role checks (ADR-198, ADR-199). It is off until the operator configures accounts ([round 83 record](../MEMORY/records/2026-12-27-P3-04-round83-management-api.md)).
 
@@ -61,10 +63,10 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
-| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 6 | 0 | 0 | 4 | — | P3-10 |
+| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 5 | 0 | 0 | 5 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **24** | **0** | **1** | **41** | **2** | |
+| **Total** | | **68** | **23** | **0** | **1** | **42** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -134,7 +136,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-03 | Optional OIDC integration (not required for P3 exit, Q-05) | — | P3-01, P3-02 | SG-12 | TODO |
 | P3-04 | Administrative RBAC at every API boundary | L | P3-01, P3-02 | — | DONE |
 | P3-05 | ACL policy parsing, validation, and assertions | L | P3-04 | — | DONE |
-| P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | TODO |
+| P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | DONE |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | TODO |
 | P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01, SG-15 | TODO |
 | P3-09 | Internal DNS and split DNS | — | P3-06, P3-07, P3-08 | PG-17 | TODO |

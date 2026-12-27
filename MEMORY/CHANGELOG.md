@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 85, compiled policies
+
+- The controller compiles a published policy into the peers and the packet rules of each node, for ping, TCP and UDP. It can send them on the new protocol version 1.2 (ADR-202). No agent asks for 1.2 yet, so the behaviour of running networks does not change.
+- Migration 13 adds a column to `nodes` (ADR-203). An older controller refuses the new database.
+
+Evidence: [round 85 record](records/2026-12-27-P3-06-round85-compiled-policy.md).
+
 ## 2026-12-27: Round 84, ACL policies
 
 - Administrators can check and publish a JSON policy for a network over the management API (ADR-197, ADR-201). It replaces the echo grants of that network. For now it can allow only ping; TCP and UDP rules follow with P3-06 and P3-07.

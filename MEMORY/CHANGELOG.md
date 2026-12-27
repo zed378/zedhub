@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Phase 2 closed
+
+- The Phase 2 exit was accepted by delegation of the owner (ADR-194). Phase 3 starts. Rest work is in PG-53.
+
+Evidence: [exit checklist](records/P2-exit-checklist.md).
+
 ## 2026-12-27: Round 81, NAT matrix and measurements
 
 - A working direct path survives a restart of the controller (ADR-192). Before, traffic moved to the relay for 35 s or more.

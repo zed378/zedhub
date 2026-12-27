@@ -1,6 +1,6 @@
 # Phase 2 exit checklist
 
-Working document. Phase 2 exit not accepted. Prepared on 2026-12-27 for P2-12.
+**Closed: the Phase 2 exit was accepted on 2026-12-27 by delegation of the owner (ADR-194); open rest work is in PG-53. The table shows the review state at that decision.**
 
 Sources: [Phase 2 cards](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md), [AC-09 to AC-12](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [roadmap](../../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md), [global DoD](../../TASKS/00-TASK-CONVENTIONS.md), [round 70](2026-12-22-P2-01-P2-04-round70-stun-and-relay-token-parts.md) to [round 80](2026-12-27-P2-10-round80-netcheck.md), [abuse map](P2-ab-coverage.md), [decisions](../DECISIONS.md), [backlog](../../TASKS/BACKLOG.md), and [lab list](../../test/lab/README.md).
 
@@ -47,7 +47,7 @@ States: `evidence recorded` (a round record names a passing run), `partial` (som
 | P2-11 | Controller capacity and fan-out run | [round 81](2026-12-27-P2-11-round81-matrix-and-measurements.md) | `evidence recorded` |
 | P2-11 | Late direct path after controller outage (ADR-192) | ADR-192 accepted; [round 81](2026-12-27-P2-11-round81-matrix-and-measurements.md) | `evidence recorded` |
 | P2-11 | AB-06 to AB-10 and P1 regressions on final commit; parser limit/fuzz list | [round 81](2026-12-27-P2-11-round81-matrix-and-measurements.md); [abuse map](P2-ab-coverage.md) | `evidence recorded` |
-| P2-12 | Exit review of commit, matrix, timings, regressions and owner acceptance | No exit record or ADR accepting Phase 2 exit exists | `missing` |
+| P2-12 | Exit review of commit, matrix, timings, regressions and owner acceptance | ADR-194 | `evidence recorded` |
 | Roadmap | P2 gate: all lab pairs connect, direct except ADR-184, roaming target, P2 abuse tests | [round 81](2026-12-27-P2-11-round81-matrix-and-measurements.md) | `evidence recorded` |
 | Global DoD | Local checks (DoD 11, ADR-025), contracts/docs (DoD 3), diagnostics (DoD 10), labelled numbers (DoD 12), record sync (DoD 13 to 14) | [round 81](2026-12-27-P2-11-round81-matrix-and-measurements.md): `make check` with `buf breaking`; targets in ADR-193 | `evidence recorded` |
 | Global DoD | Atomic audit (DoD 4), secret handling, private keys on node, AllowedIPs (DoD 5 to 7) | [round 81](2026-12-27-P2-11-round81-matrix-and-measurements.md): full test suite and gitleaks on the final commit | `evidence recorded` |

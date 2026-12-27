@@ -3461,3 +3461,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Tighter relay targets (250 ms, 2 ms, 1.20), 8 s for the move to a direct path, faster loss detection to keep 10 s (more probes on one-way traffic), and no targets before Phase 5.
 
 **Consequences**: The behavior of the agent does not change. The targets say nothing about real networks. Relay processor and memory use are recorded without a target.
+
+## ADR-194 — Phase 2 exit accepted; Phase 3 starts
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P2-12 (ADR-184, ADR-189, ADR-193) |
+| Decision maker | Coordinator, by delegation. On 2026-12-27 the product owner asked to continue without them and to answer open questions with the recommended option. The owner did not review this decision before it was recorded and can reopen it. |
+
+**Context**: The Phase 2 gate asks that every lab NAT pair connects, that roaming meets its target and that the Phase 2 abuse tests pass. All three passed on `be7d487` (round 81), with every lab and the full gate on the same commit.
+
+**Decision**: The Phase 2 exit is accepted and all Phase 2 cards close as DONE. Work that is left goes to PG-53 and is no Phase 2 exit condition any more. Phase 3 is the active phase.
+
+**Alternatives considered**: Wait for the owner, or for a run through an HTTP proxy and on a real router.
+
+**Consequences**: The acceptance covers Linux agents and relays over TCP/TLS in the NAT lab. It is no release or production acceptance, and it says nothing about real networks or routers.

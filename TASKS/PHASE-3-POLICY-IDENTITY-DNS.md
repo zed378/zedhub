@@ -1,6 +1,6 @@
 # 03 — Phase 3: Policy, Identity, and DNS
 
-**Status:** Specified — baseline 2026-12-02; implementation has not started.
+**Status:** Active phase since 2026-12-27 (Phase 2 exit accepted, ADR-194); card states are in [PROGRESS](PROGRESS.md).
 
 This phase specifies work for administrator identity, receiving-agent authorization, node lifecycle enforcement, and internal DNS. The cards describe future work and required evidence; they do not report implemented capabilities. Task handling follows the [task conventions](00-TASK-CONVENTIONS.md), and phase order follows the [roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md).
 

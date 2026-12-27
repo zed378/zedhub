@@ -1,12 +1,12 @@
 # Zedhub
 
-A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where reachable and planned NAT traversal and self-hosted relay fallback in Phase 2.
+A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where NAT traversal succeeds and self-hosted relays where it does not.
 
-> **Status: Phase 1, Core overlay, is complete; Phase 2, NAT traversal and relay, has started.** The owner accepted the Phase 1 exit (ADR-163). No Phase 2 feature is implemented yet. Controller, Linux agent and CLI code exists. The overlay lab passed S1 through S6 and S8 on `9d8a211`. S7 has in-process coverage only (ADR-115). The Cloudflare Tunnel stream run passed on `be62601` (ADR-156). This is not production deployment acceptance. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
+> **Status: Phase 2, NAT traversal and relay, is complete in the lab; Phase 3, policy, identity and DNS, has started.** The Phase 2 exit was accepted by delegation of the owner (ADR-194). Linux agents connect through NAT, use a relay over TCP/TLS when no direct path works, and recover after a network change. This was tested in a NAT lab on one Linux VM, not on real networks. It is no production release. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
 
 ## Intended capabilities
 
-This list describes the target system. Phase 1 implements a limited Linux direct overlay with ping-only grants; NAT traversal and relay are Phase 2, DNS is Phase 3, and the console and routing features are Phase 4. These later capabilities are not available in Phase 1.
+This list describes the target system. Implemented so far, for Linux only: an overlay with ping-only grants, NAT traversal and relays. DNS and access policy are Phase 3, and the console and routing features are Phase 4; they are not available yet.
 
 - Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
 - Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.
@@ -43,7 +43,7 @@ In the target system, member devices need no public IP. The controller and at le
 
 ## Planned full-system enrollment
 
-The sequence below describes the target system, including future console, interactive login and relay features. In Phase 1, a separately running Linux daemon handles enrollment through the local CLI; the console, interactive login and relay path are not implemented.
+The sequence below describes the target system, including future console, interactive login and relay features. Today a separately running Linux daemon handles enrollment through the local CLI; the console and interactive login are not implemented.
 
 1. An administrator creates a pre-auth key in the console or API, or the user signs in interactively through the controller's login page.
 2. `zedhub up` asks the running agent to enroll; the agent generates its keys locally and connects outbound to the controller over TLS on port 443.
@@ -55,14 +55,14 @@ Established tunnels are required to continue with the last netmap only within th
 
 ## Target components
 
-Roles and platforms below describe the intended system, not shipped platform support. Phase 1 wires only the Linux userspace WireGuard backend (ADR-118). Relay, console, local DNS, NAT traversal, and `netcheck` remain later-phase work.
+Roles and platforms below describe the intended system, not shipped platform support. Only the Linux userspace WireGuard backend is wired (ADR-118). The console and local DNS remain later-phase work.
 
 | Component | Binary | Runs on | Role |
 |---|---|---|---|
 | Controller | `zedhub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
 | Relay | `zedhub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
 | Agent | `zedhubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
-| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id\|overlay-address>` (`<peer>` name planned for Phase 3 DNS), `netcheck` (planned for Phase 2) through a local socket restricted to administrators and an explicitly configured operator group |
+| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id\|overlay-address>` (`<peer>` name planned for Phase 3 DNS), `netcheck` through a local socket restricted to administrators and an explicitly configured operator group |
 | Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap, network, pre-auth key, node and grant administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
@@ -83,7 +83,7 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | Path | Contents | State |
 |---|---|---|
 | [`docs/`](docs/README.md) | The specification: plan, architecture, protocol, API, database, security, authorization, observability, console, DevOps, engineering, testing, performance | Specified |
-| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 2 active; see progress board |
+| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 3 active; see progress board |
 | [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
 | `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, console placeholder, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`console/` and `pkg/` are placeholders); capability acceptance remains phase-gated |

@@ -36,6 +36,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-23 after round 76: Agents publish a home relay and candidates, and send traffic through relays. This passed in the NAT labs, not in a production deployment. Direct paths are confirmed but not used until P2-07 ([round 76 record](../MEMORY/records/2026-12-23-P2-03-P2-06-round76-agent-paths.md)).
 
+> State on 2026-12-27, Phase 2 closed: the exit was accepted by delegation of the owner (ADR-194). Remaining items are in PG-53. The active phase is **P3, policy, identity and DNS**.
+
 > State on 2026-12-27 after round 81: All 25 ordered NAT pairs of the lab connect as expected, and the measured values meet the targets of ADR-126, ADR-189 and ADR-193. These are results of one lab VM, not of real networks ([round 81 record](../MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md)).
 
 > State on 2026-12-27 after round 80: `zedhub netcheck` measures reachability on request, and `status` and `ping` show whether a peer uses a direct path or a relay (ADR-191). This passed in the NAT lab, not in a production deployment ([round 80 record](../MEMORY/records/2026-12-27-P2-10-round80-netcheck.md)).
@@ -52,11 +54,11 @@ A compact status board for every task card. **Start here** to see what is in sco
 |---|---|---|---|---|---|---|---|---|
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
-| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 1 | 11 | 0 | 0 | — | P2-12 |
-| P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
+| P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
+| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **29** | **11** | **1** | **25** | **2** | |
+| **Total** | | **68** | **28** | **0** | **1** | **37** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -100,20 +102,22 @@ Closed by ADR-163. The "Waiting on" column shows what each card listed before th
 
 ## P2 — NAT traversal and relay
 
+Closed by ADR-194. Open rest work is in PG-53.
+
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P2-01 | STUN discovery and candidate inventory | M | P1-14 | — | WIP |
-| P2-02 | Disco keys and authenticated probe messages | L | P2-01 | — | WIP |
-| P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | SG-03 (capacity and fuzz evidence, P2-11) | WIP |
-| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | — | WIP |
-| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | — (UDP relay deferred, PG-50) | WIP |
-| P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | WIP |
-| P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | — | REVIEW |
-| P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | — | REVIEW |
-| P2-09 | Roaming and secure failure recovery | L | P2-07, P2-08 | — | REVIEW |
-| P2-10 | Netcheck and safe path diagnostics | M | P2-01, P2-06, P2-07, P2-09 | — | REVIEW |
-| P2-11 | NAT matrix, relay security, and performance evidence | L | P2-01 to P2-10 | — | REVIEW |
-| P2-12 | NAT traversal and relay exit review | S | P2-11 | — | TODO |
+| P2-01 | STUN discovery and candidate inventory | M | P1-14 | — | DONE |
+| P2-02 | Disco keys and authenticated probe messages | L | P2-01 | — | DONE |
+| P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | SG-03 (capacity and fuzz evidence, P2-11) | DONE |
+| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | — | DONE |
+| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | — (UDP relay deferred, PG-50) | DONE |
+| P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | DONE |
+| P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | — | DONE |
+| P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | — | DONE |
+| P2-09 | Roaming and secure failure recovery | L | P2-07, P2-08 | — | DONE |
+| P2-10 | Netcheck and safe path diagnostics | M | P2-01, P2-06, P2-07, P2-09 | — | DONE |
+| P2-11 | NAT matrix, relay security, and performance evidence | L | P2-01 to P2-10 | — | DONE |
+| P2-12 | NAT traversal and relay exit review | S | P2-11 | — | DONE |
 
 ## P3 — Policy, identity, DNS
 

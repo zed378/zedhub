@@ -143,12 +143,12 @@ func (r *StreamRegistry) acquireStream() (func(), error) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
+			// Under the lock, or a late update leaves an old value in the gauge.
 			r.mu.Lock()
+			defer r.mu.Unlock()
 			r.active--
-			active := r.active
-			r.mu.Unlock()
 			if r.admission != nil {
-				r.admission.updateStreamGauge(active)
+				r.admission.updateStreamGauge(r.active)
 			}
 		})
 	}, nil

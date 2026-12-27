@@ -25,6 +25,21 @@ func TestAB05_Netmap_ReconnectStormRegistry(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	unbind := r.bindNode("healthy", 1, cancel)
+	// Fill the registry once by hand: the storm alone may never reach the limit.
+	var held []func()
+	for range 4 {
+		release, err := r.acquireStream()
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, release)
+	}
+	if _, err := r.acquireStream(); !errors.Is(err, ErrAdmissionExhausted) {
+		t.Fatalf("fifth of four streams: %v", err)
+	}
+	for _, release := range held {
+		release()
+	}
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
 		wg.Go(func() {

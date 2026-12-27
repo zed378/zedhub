@@ -716,7 +716,7 @@ run_s1_enroll() {
   # P1-15/ADR-113: reuse member-c before its ordinary S1 overlay exists.
   run_p115_omitted_controller_url
 
-  # AB-21 / P1-12: raw secret flag, unsafe key file mode, and P2 netcheck must fail closed with exit 2.
+  # AB-21 / P1-12: raw secret flag, and unsafe key file mode must fail closed with exit 2.
   set +e
   bad_out=$(lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up \
     --socket "$SOCK_A" --network "$NETWORK_ID" --preauth-key SYNTHETIC_SECRET_RAW_FLAG 2>&1)
@@ -742,10 +742,10 @@ run_s1_enroll() {
 
   set +e
   lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" netcheck --socket "$SOCK_A" \
-    > "$OUTPUT_DIR/cli-netcheck-p1.log" 2>&1
+    > "$OUTPUT_DIR/cli-netcheck-absent-daemon.log" 2>&1
   rc=$?
   set -e
-  [[ $rc -eq 2 ]] || lab_die "expected exit 2 from zedhub netcheck in P1, got $rc"
+  [[ $rc -eq 4 ]] || lab_die "expected exit 4 from zedhub netcheck without zedhubd, got $rc"
 
   # Verify CLI fails closed without leaking the pre-auth key while zedhubd is absent (AB-21).
   set +e

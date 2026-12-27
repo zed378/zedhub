@@ -117,6 +117,12 @@ ADR-189 sets what happens when the host changes network (numbers are `initial va
 
 While the controller is down, a moved node gets no new relay token and peers do not receive its new addresses. Its traffic may stop until the controller is back, unless a direct path still works or is learned from a ping (ADR-188, ADR-190).
 
+## Diagnostics
+
+`zedhub netcheck` starts one new STUN round to the relays of the installed view and reports what it saw (ADR-191): the public address and the mapping behavior for each address family, the answer and time of each relay, the home relay, and the router port mapping. It is an observation of the mapping only. It does not show which inbound packets the NAT lets through, and it proves nothing about other destinations.
+
+`zedhub status` and `zedhub ping` name the kind of path to a peer: `direct`, `relay` or `none`, and `ping` also `mixed` when the path changed during the run. They show neither the address of the peer nor the relay.
+
 ## Relay and restricted egress
 
 `zedhub-relay` forwards WireGuard ciphertext over TLS on TCP 443 and over UDP.

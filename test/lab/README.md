@@ -356,3 +356,14 @@ directly within 45 s. It checks (ADR-189):
 4. The address of A is removed and returns at once.
 5. C is never reached directly, and no plaintext leaves A or B.
 6. No address or interface in the network events, and no lost kernel notification (AB-21).
+
+## Netcheck and path reports (P2-10)
+
+`test/lab/netcheck.sh` checks what `zedhub netcheck`, `ping` and `status` report (ADR-191). Node A is behind a full-cone NAT and node B behind a symmetric one, with the setup of the relay lab.
+
+| Step | Check |
+|---|---|
+| 2, 3 | Mapping, public address, answers and latency of both relays, home relay |
+| 4, 5 | `ping` and `status` report `direct`, then `relay` after direct UDP is dropped |
+| 6 | With all UDP to the relays dropped, `netcheck` ends within 10 s, reports `unreachable`, and the home relay stays connected over TCP |
+| 7 | No address or ID in the agent logs, no underlay address of a peer in the reports, no plaintext in the captures |

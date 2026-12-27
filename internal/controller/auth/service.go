@@ -192,11 +192,11 @@ func (s *Service) newSession(userID store.ID, passwordHash, method string, repla
 		return Token{}, store.NewSession{}, err
 	}
 	in := store.NewSession{
-		SessionID: id, TokenHash: t.hash(), PasswordHash: passwordHash,
+		SessionID: id, TokenHash: t.Hash(), PasswordHash: passwordHash,
 		Audit: s.audit(userID, store.AuditActionSessionCreate, `{"method":"`+method+`"}`),
 	}
 	if !replace.IsZero() {
-		h := replace.hash()
+		h := replace.Hash()
 		in.ReplaceTokenHash = &h
 	}
 	return t, in, nil
@@ -483,6 +483,11 @@ func (s *Service) RotateRecoveryCodes(ctx context.Context, userID store.ID, pass
 	return codes, nil
 }
 
+// HashPassword checks and hashes the password that an administrator sets for a user.
+func (s *Service) HashPassword(ctx context.Context, password []byte) (string, error) {
+	return s.passwords.Hash(ctx, password)
+}
+
 // ChangePassword replaces the password of a user and ends all sessions.
 func (s *Service) ChangePassword(ctx context.Context, userID store.ID, current, next []byte, code Code) error {
 	rec, f, err := s.reauthenticate(ctx, userID, current, code)
@@ -509,7 +514,7 @@ func (s *Service) Authenticate(ctx context.Context, t Token) (*store.Session, *s
 		return nil, nil, ErrNoSession
 	}
 	now := s.now().Unix()
-	sess, p, err := s.repo.AuthenticateSession(ctx, t.hash(), now)
+	sess, p, err := s.repo.AuthenticateSession(ctx, t.Hash(), now)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil, ErrNoSession
 	}

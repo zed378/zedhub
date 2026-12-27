@@ -248,73 +248,51 @@ func (s *Store) GetNetworkByName(ctx context.Context, name string) (*store.Netwo
 
 func (s *Store) ListNetworks(ctx context.Context, req store.PageRequest) (*store.Page[store.Network], error) {
 	limit := req.NormalizeLimit()
-	var hasCursor bool
-	var curTime int64
-	var curID store.ID
-	if req.Cursor != "" {
-		var err error
-		curTime, curID, err = decodeTimeIDCursor(req.Cursor)
-		if err != nil {
-			return nil, err
-		}
-		hasCursor = true
+	query, args, err := pageQuery(`SELECT network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at
+		FROM networks WHERE TRUE`, "created_at", "network_id", req, func(q string, a []any) (string, []any) {
+		return s.guard.visible(q, a, `= networks.network_id`, true)
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	var items []store.Network
-	var nextCursor string
-	err := s.withReadTx(ctx, "list networks", func(tx *sql.Tx) error {
-		var rows *sql.Rows
-		var err error
-		if hasCursor {
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at
-				 FROM networks
-				 WHERE (created_at > ?) OR (created_at = ? AND network_id > ?)
-				 ORDER BY created_at ASC, network_id ASC
-				 LIMIT ?`,
-				curTime, curTime, curID[:], limit+1,
-			)
-		} else {
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at
-				 FROM networks
-				 ORDER BY created_at ASC, network_id ASC
-				 LIMIT ?`,
-				limit+1,
-			)
-		}
+	page := &store.Page[store.Network]{}
+	err = s.withReadTx(ctx, "list networks", func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-
 		for rows.Next() {
 			n, err := scanNetwork(rows)
 			if err != nil {
 				return err
 			}
-			items = append(items, *n)
+			page.Items = append(page.Items, *n)
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(items) > limit {
-			last := items[limit-1]
-			nextCursor = encodeTimeIDCursor(last.CreatedAt, last.NetworkID)
-			items = items[:limit]
+		if len(page.Items) > limit {
+			last := page.Items[limit-1]
+			page.NextCursor = encodeTimeIDCursor(last.CreatedAt, last.NetworkID)
+			page.Items = page.Items[:limit]
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &store.Page[store.Network]{Items: items, NextCursor: nextCursor}, nil
+	return page, nil
 }
 
 type rowScanner interface {
 	Scan(dest ...any) error
+}
+
+func getNetworkTx(ctx context.Context, tx *sql.Tx, networkID store.ID) (*store.Network, error) {
+	return scanNetwork(tx.QueryRowContext(ctx,
+		`SELECT network_id, name, ipv4_prefix, ipv6_ula_prefix, require_approval, node_key_lifetime_s, policy_revision, created_at, updated_at
+		 FROM networks WHERE network_id = ?`, networkID[:]))
 }
 
 func scanNetwork(r rowScanner) (*store.Network, error) {

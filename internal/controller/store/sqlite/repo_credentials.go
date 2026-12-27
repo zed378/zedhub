@@ -69,7 +69,7 @@ func (s *Store) RevokePreAuthCredential(ctx context.Context, params store.Revoke
 	err := s.withWriteTx(ctx, "revoke preauth credential", func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(
 			ctx,
-			`UPDATE preauth_credentials SET revoked_at = COALESCE(revoked_at, ?) WHERE network_id = ? AND credential_id = ?`,
+			`UPDATE preauth_credentials SET revoked_at = ? WHERE network_id = ? AND credential_id = ? AND revoked_at IS NULL`,
 			params.RevokedAt, params.NetworkID[:], params.CredentialID[:],
 		)
 		if err != nil {
@@ -79,13 +79,13 @@ func (s *Store) RevokePreAuthCredential(ctx context.Context, params store.Revoke
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return store.ErrNotFound
-		}
-
-		netID := params.NetworkID
-		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
-			return err
+		// A key that was revoked before stays as it is, without a second event.
+		// The read below reports an unknown key.
+		if n != 0 {
+			netID := params.NetworkID
+			if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+				return err
+			}
 		}
 
 		cred, err := scanPreAuthCredential(tx.QueryRowContext(

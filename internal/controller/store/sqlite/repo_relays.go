@@ -124,94 +124,45 @@ func (s *Store) GetActiveRelay(ctx context.Context, relayID store.ID) (*store.Re
 
 func (s *Store) ListRelays(ctx context.Context, req store.ListRelaysRequest) (*store.Page[store.Relay], error) {
 	limit := req.NormalizeLimit()
-	var hasCursor bool
-	var curTime int64
-	var curID store.ID
-	if req.Cursor != "" {
-		var err error
-		curTime, curID, err = decodeTimeIDCursor(req.Cursor)
-		if err != nil {
-			return nil, err
+	query, args, err := pageQuery(`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
+		        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
+		 FROM relays WHERE TRUE`, "created_at", "relay_id", req.PageRequest, func(q string, a []any) (string, []any) {
+		if !req.IncludeRemoved {
+			q += ` AND removed_at IS NULL`
 		}
-		hasCursor = true
+		return s.guard.ownerOr(q, a, `enabled = 1`)
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	var items []store.Relay
-	var nextCursor string
-	err := s.withReadTx(ctx, "list relays", func(tx *sql.Tx) error {
-		var rows *sql.Rows
-		var err error
-		switch {
-		case req.IncludeRemoved && hasCursor:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
-				        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
-				 FROM relays
-				 WHERE (created_at > ?) OR (created_at = ? AND relay_id > ?)
-				 ORDER BY created_at ASC, relay_id ASC
-				 LIMIT ?`,
-				curTime, curTime, curID[:], limit+1,
-			)
-		case req.IncludeRemoved:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
-				        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
-				 FROM relays
-				 ORDER BY created_at ASC, relay_id ASC
-				 LIMIT ?`,
-				limit+1,
-			)
-		case hasCursor:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
-				        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
-				 FROM relays
-				 WHERE removed_at IS NULL AND ((created_at > ?) OR (created_at = ? AND relay_id > ?))
-				 ORDER BY created_at ASC, relay_id ASC
-				 LIMIT ?`,
-				curTime, curTime, curID[:], limit+1,
-			)
-		default:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT relay_id, name, hostname, tls_server_name, tcp_port, udp_relay_port, udp_stun_port,
-				        ipv4_addr, ipv6_addr, identity_pubkey, enabled, created_at, updated_at, removed_at
-				 FROM relays
-				 WHERE removed_at IS NULL
-				 ORDER BY created_at ASC, relay_id ASC
-				 LIMIT ?`,
-				limit+1,
-			)
-		}
+	page := &store.Page[store.Relay]{}
+	err = s.withReadTx(ctx, "list relays", func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
-
 		for rows.Next() {
 			r, err := scanRelay(rows)
 			if err != nil {
 				return err
 			}
-			items = append(items, *r)
+			page.Items = append(page.Items, *r)
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(items) > limit {
-			last := items[limit-1]
-			nextCursor = encodeTimeIDCursor(last.CreatedAt, last.RelayID)
-			items = items[:limit]
+		if len(page.Items) > limit {
+			last := page.Items[limit-1]
+			page.NextCursor = encodeTimeIDCursor(last.CreatedAt, last.RelayID)
+			page.Items = page.Items[:limit]
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &store.Page[store.Relay]{Items: items, NextCursor: nextCursor}, nil
+	return page, nil
 }
 
 // ListEnabledRelays reads the enabled relay list (sorted by relay_id) together with

@@ -461,52 +461,23 @@ func (s *Store) ListNodes(ctx context.Context, networkID store.ID, req store.Pag
 		return nil, fmt.Errorf("%w: network_id is required", store.ErrInvalidInput)
 	}
 	limit := req.NormalizeLimit()
-	var hasCursor bool
-	var curTime int64
-	var curID store.ID
-	if req.Cursor != "" {
-		var err error
-		curTime, curID, err = decodeTimeIDCursor(req.Cursor)
-		if err != nil {
-			return nil, err
-		}
-		hasCursor = true
+	query, args, err := pageQuery(`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
+		       k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
+		       a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
+		FROM nodes n
+		JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
+		JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
+		WHERE n.network_id = ?`, "n.created_at", "n.node_id", req, func(q string, _ []any) (string, []any) {
+		return s.guard.visible(q, []any{networkID[:]}, `= n.network_id`, false)
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	var items []store.NodeRecord
 	var nextCursor string
-	err := s.withReadTx(ctx, "list nodes", func(tx *sql.Tx) error {
-		var rows *sql.Rows
-		var err error
-		if hasCursor {
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
-				        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
-				        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
-				 FROM nodes n
-				 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
-				 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
-				 WHERE n.network_id = ? AND ((n.created_at > ?) OR (n.created_at = ? AND n.node_id > ?))
-				 ORDER BY n.created_at ASC, n.node_id ASC
-				 LIMIT ?`,
-				networkID[:], curTime, curTime, curID[:], limit+1,
-			)
-		} else {
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
-				        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
-				        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
-				 FROM nodes n
-				 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
-				 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
-				 WHERE n.network_id = ?
-				 ORDER BY n.created_at ASC, n.node_id ASC
-				 LIMIT ?`,
-				networkID[:], limit+1,
-			)
-		}
+	err = s.withReadTx(ctx, "list nodes", func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return err
 		}

@@ -32,7 +32,10 @@ func (p maintainedPublisher) pass(ctx context.Context) error {
 	if _, err := p.repo.PruneExpiredRelayRevocations(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}
-	_, err := p.repo.PruneSessions(ctx, now, store.MaxMaintenanceBatchRows)
+	if _, err := p.repo.PruneSessions(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
+		return err
+	}
+	_, err := p.repo.PruneReplays(ctx, now, store.MaxMaintenanceBatchRows)
 	return err
 }
 

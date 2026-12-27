@@ -282,41 +282,45 @@ func (s *Store) CreateSession(ctx context.Context, params store.CreateSessionPar
 func (s *Store) AuthenticateSession(ctx context.Context, tokenHash [32]byte, nowUnix int64) (*store.Session, *store.Principal, error) {
 	var sess *store.Session
 	var principal *store.Principal
-	err := s.withReadTx(ctx, "authenticate session", func(tx *sql.Tx) error {
-		var v store.Session
-		var id, userID []byte
-		if err := tx.QueryRowContext(ctx,
-			`SELECT session_id, user_id, auth_level, created_at, last_seen_at, idle_expires_at, abs_expires_at
-			 FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND idle_expires_at > ? AND abs_expires_at > ?`,
-			tokenHash[:], nowUnix, nowUnix).
-			Scan(&id, &userID, &v.AuthLevel, &v.CreatedAt, &v.LastSeenAt, &v.IdleExpiresAt, &v.AbsExpiresAt); err != nil {
-			return err
-		}
-		var err error
-		if v.SessionID, err = bytesToID(id); err != nil {
-			return err
-		}
-		if v.UserID, err = bytesToID(userID); err != nil {
-			return err
-		}
-		u, err := getUserTx(ctx, tx, v.UserID)
-		if err != nil {
-			return err
-		}
-		p, err := loadPrincipalTx(ctx, tx, u)
-		if err != nil {
-			return err
-		}
-		if u.State != store.UserStateActive || (p.TOTPRequired() && v.AuthLevel != store.AuthLevelTOTP) {
-			return store.ErrNotFound
-		}
-		sess, principal = &v, p
-		return nil
+	err := s.withReadTx(ctx, "authenticate session", func(tx *sql.Tx) (err error) {
+		sess, principal, err = authenticateSessionTx(ctx, tx, tokenHash, nowUnix)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return sess, principal, nil
+}
+
+func authenticateSessionTx(ctx context.Context, tx *sql.Tx, tokenHash [32]byte, nowUnix int64) (*store.Session, *store.Principal, error) {
+	var v store.Session
+	var id, userID []byte
+	if err := tx.QueryRowContext(ctx,
+		`SELECT session_id, user_id, auth_level, created_at, last_seen_at, idle_expires_at, abs_expires_at
+		 FROM sessions WHERE token_hash = ? AND revoked_at IS NULL AND idle_expires_at > ? AND abs_expires_at > ?`,
+		tokenHash[:], nowUnix, nowUnix).
+		Scan(&id, &userID, &v.AuthLevel, &v.CreatedAt, &v.LastSeenAt, &v.IdleExpiresAt, &v.AbsExpiresAt); err != nil {
+		return nil, nil, err
+	}
+	var err error
+	if v.SessionID, err = bytesToID(id); err != nil {
+		return nil, nil, err
+	}
+	if v.UserID, err = bytesToID(userID); err != nil {
+		return nil, nil, err
+	}
+	u, err := getUserTx(ctx, tx, v.UserID)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := loadPrincipalTx(ctx, tx, u)
+	if err != nil {
+		return nil, nil, err
+	}
+	if u.State != store.UserStateActive || (p.TOTPRequired() && v.AuthLevel != store.AuthLevelTOTP) {
+		return nil, nil, store.ErrNotFound
+	}
+	return &v, p, nil
 }
 
 // TouchSession extends the idle time of a live session, at most once a minute.

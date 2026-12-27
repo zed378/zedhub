@@ -36,9 +36,9 @@ const (
 	// DefaultListenAddr is the private HTTPS origin listener address behind Cloudflare Tunnel (ADR-039, initial value).
 	DefaultListenAddr = "127.0.0.1:8443"
 	// DefaultNodeKeyLifetime is the default node-key expiry (180 days, initial value, ADR-006).
-	DefaultNodeKeyLifetime = 180 * 24 * time.Hour
+	DefaultNodeKeyLifetime = time.Duration(store.DefaultNodeKeyLifetimeSeconds) * time.Second
 
-	maxNetworkNameLen = 64
+	maxNetworkNameLen = store.MaxNameLen
 	commandName       = "zedhub-controller"
 )
 
@@ -999,32 +999,14 @@ func openExistingAdminStore(ctx context.Context, dbPath string, guard HostGuard)
 	return sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
 }
 
+// Shared with the management API.
+const maxULACollectionNetworks = ipam.MaxNetworks
+
+var errULACollectionLimit = ipam.ErrNetworkLimit
+
 func collectAllULAPrefixes(ctx context.Context, repo store.Repository) ([]string, error) {
-	var out []string
-	var cursor string
-	for {
-		page, err := repo.ListNetworks(ctx, store.PageRequest{Limit: store.MaxPageLimit, Cursor: cursor})
-		if err != nil {
-			return nil, err
-		}
-		for _, n := range page.Items {
-			if len(out) == maxULACollectionNetworks {
-				return nil, errULACollectionLimit
-			}
-			out = append(out, n.IPv6ULAPrefix)
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
-	}
-	return out, nil
+	return ipam.UsedULAPrefixes(ctx, repo)
 }
-
-// ADR-141 initial value; change only by a later ADR after measurement.
-const maxULACollectionNetworks = 4096
-
-var errULACollectionLimit = errors.New("network limit exceeded")
 
 func resolveNetwork(ctx context.Context, repo store.Repository, target string) (*store.Network, error) {
 	if target == "" {
@@ -1042,47 +1024,9 @@ func resolveNetwork(ctx context.Context, repo store.Repository, target string) (
 	return repo.GetNetworkByName(ctx, target)
 }
 
-func validateNetworkName(name string) error {
-	if name == "" || len(name) > maxNetworkNameLen || name != strings.TrimSpace(name) {
-		return fmt.Errorf("%w: invalid network name", store.ErrInvalidInput)
-	}
-	if looksLikeNonCanonicalUUID(name) {
-		return fmt.Errorf("%w: network name cannot use UUID format", store.ErrInvalidInput)
-	}
-	if _, err := store.ParseID(name); err == nil {
-		return fmt.Errorf("%w: network name cannot use UUID format", store.ErrInvalidInput)
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if i == 0 && !isAlphaNum {
-			return fmt.Errorf("%w: invalid network name", store.ErrInvalidInput)
-		}
-		if !isAlphaNum && c != '-' && c != '_' && c != '.' {
-			return fmt.Errorf("%w: invalid network name", store.ErrInvalidInput)
-		}
-	}
-	return nil
-}
+func validateNetworkName(name string) error { return store.ValidateName(name) }
 
-func looksLikeNonCanonicalUUID(s string) bool {
-	if len(s) != store.CanonicalIDLength {
-		return false
-	}
-	if s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			continue
-		}
-		c := s[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-	return true
-}
+func looksLikeNonCanonicalUUID(s string) bool { return store.LooksLikeUUID(s) }
 
 func extractLeadingTarget(args []string) (string, []string) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {

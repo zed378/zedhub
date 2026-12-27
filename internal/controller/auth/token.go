@@ -58,7 +58,7 @@ func (t Token) Encode() string {
 	return base64.RawURLEncoding.EncodeToString((*t.value)[:])
 }
 
-func (t Token) hash() [sha256.Size]byte { return sha256.Sum256((*t.value)[:]) }
+func (t Token) Hash() [sha256.Size]byte { return sha256.Sum256((*t.value)[:]) }
 
 // CSRF derives the token that a page must send with a change. A page can read
 // it only from a response of the same origin, and it does not reveal t (ADR-196).

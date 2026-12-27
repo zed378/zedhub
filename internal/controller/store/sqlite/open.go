@@ -39,6 +39,12 @@ type Config struct {
 
 // Store implements store.Repository backed by SQLite in WAL mode (ADR-004, ADR-061, ADR-066).
 type Store struct {
+	*shared
+	guard *guard
+}
+
+// shared is the state that every view of one open database uses.
+type shared struct {
 	db        *sql.DB
 	writeGate chan struct{}
 
@@ -161,7 +167,7 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS, mig
 		return nil, checkErr
 	}
 
-	return &Store{db: db, writeGate: make(chan struct{}, 1)}, nil
+	return &Store{shared: &shared{db: db, writeGate: make(chan struct{}, 1)}}, nil
 }
 
 // configureAndVerifyConnection enforces and verifies all four ADR-061 settings on every
@@ -334,7 +340,14 @@ func (s *Store) withWriteTx(ctx context.Context, op string, fn func(tx *sql.Tx) 
 		}
 	}()
 
+	userID, err := s.guard.beforeWrite(ctx, tx)
+	if err != nil {
+		return mapTxError(ctx, op, err)
+	}
 	if err := fn(tx); err != nil {
+		return mapTxError(ctx, op, err)
+	}
+	if err := s.guard.afterWrite(ctx, tx, userID); err != nil {
 		return mapTxError(ctx, op, err)
 	}
 	if err := s.checkFault("commit"); err != nil {
@@ -367,6 +380,9 @@ func (s *Store) withReadTx(ctx context.Context, op string, fn func(tx *sql.Tx) e
 		_ = tx.Rollback()
 	}()
 
+	if _, err := s.guard.check(ctx, tx); err != nil {
+		return mapTxError(ctx, op, err)
+	}
 	if err := fn(tx); err != nil {
 		return mapTxError(ctx, op, err)
 	}

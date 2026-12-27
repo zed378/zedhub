@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Repository is the backend-agnostic persistence boundary for zedhub-controller (P1-01, ADR-004).
 // All SQL lives exclusively in the storage adapter package behind this interface.
@@ -90,6 +93,12 @@ type Repository interface {
 
 	// Audit and diagnostics
 	ListAuditEvents(ctx context.Context, networkID *ID, req PageRequest) (*Page[AuditEvent], error)
+	// Authorized returns a view of the same storage for one API request. Each
+	// transaction of the view first checks access against the current session
+	// and roles, and does nothing when the check fails (ADR-198).
+	Authorized(access Access, now func() time.Time) Repository
+	// PruneReplays deletes expired idempotency records.
+	PruneReplays(ctx context.Context, nowUnix int64, limit int) (int64, error)
 	SchemaVersion(ctx context.Context) (int64, error)
 	Ping(ctx context.Context) error
 	Close() error

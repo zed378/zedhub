@@ -18,6 +18,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/controller/auth"
 	"github.com/zed378/zedhub/internal/controller/auth/loginlimit"
+	"github.com/zed378/zedhub/internal/controller/auth/password"
 	"github.com/zed378/zedhub/internal/controller/auth/totp"
 	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controller/pepper"
@@ -35,15 +36,19 @@ const (
 type plainHasher struct {
 	mu      sync.Mutex
 	unknown int
+	hashed  int
 }
 
-func (*plainHasher) Hash(_ context.Context, pw []byte) (string, error) {
-	return "synthetic:" + fmt.Sprintf("%x", pw), nil
+func (h *plainHasher) Hash(_ context.Context, pw []byte) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.hashed++
+	return "synthetic:" + fmt.Sprintf("%x", pw), password.CheckPolicy(pw)
 }
 
 func (h *plainHasher) Verify(ctx context.Context, pw []byte, phc string) (bool, error) {
-	got, err := h.Hash(ctx, pw)
-	return got == phc, err
+	got, _ := h.Hash(ctx, pw)
+	return got == phc, nil
 }
 
 func (h *plainHasher) VerifyUnknown(context.Context, []byte) error {
@@ -73,6 +78,8 @@ type fixture struct {
 	events *recorder
 	source netip.Addr
 	seen   bytes.Buffer // every response, for the secret scan
+	// limited keeps the load limits on.
+	limited bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -104,13 +111,17 @@ func (f *fixture) start() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.api, err = httpapi.New(httpapi.Config{
-		Auth: service, PublicOrigin: origin, Observer: f.events, Now: clock,
+	api, err := httpapi.New(httpapi.Config{
+		Auth: service, Repo: f.db, Pepper: pepper.FromBytes([pepper.Size]byte{7}), PublicOrigin: origin, Observer: f.events, Now: clock,
 		SourceIP: func(context.Context) (netip.Addr, bool) { return f.source, f.source.IsValid() },
 	})
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	if !f.limited {
+		api.NoLoadLimit()
+	}
+	f.api = api
 }
 
 func (f *fixture) addUser(name string, grants ...store.RoleGrant) store.ID {
@@ -135,6 +146,7 @@ type browser struct {
 	cookies map[string]string
 	csrf    string
 	header  http.Header
+	ctx     context.Context
 }
 
 func (f *fixture) browser() *browser {
@@ -152,6 +164,9 @@ func (r reply) str(key string) string { s, _ := r.body[key].(string); return s }
 func (b *browser) do(method, path, body string) reply {
 	b.f.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if b.ctx != nil {
+		req = req.WithContext(b.ctx)
+	}
 	if method != http.MethodGet {
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", "application/json")
@@ -196,6 +211,23 @@ func (b *browser) do(method, path, body string) reply {
 	if t := out.str("csrfToken"); t != "" {
 		b.csrf = t
 	}
+	return out
+}
+
+// plain sends a request without the shared bookkeeping of do.
+func (b *browser) plain(method, path, body string) reply {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header = b.header.Clone()
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", b.csrf)
+	for k, v := range b.cookies {
+		req.AddCookie(&http.Cookie{Name: k, Value: v})
+	}
+	rec := httptest.NewRecorder()
+	b.f.api.ServeHTTP(rec, req)
+	out := reply{status: rec.Code, header: rec.Header()}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out.body)
 	return out
 }
 

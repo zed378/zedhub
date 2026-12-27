@@ -46,7 +46,7 @@ func (c *challenges) begin(userID store.ID, passwordHash string, enroll bool) (T
 	if len(c.open) >= maxOpenChallenges {
 		c.makeRoomLocked(now)
 	}
-	c.open[t.hash()] = &challenge{userID: userID, passwordHash: passwordHash, enroll: enroll, expires: now.Add(challengeTTL)}
+	c.open[t.Hash()] = &challenge{userID: userID, passwordHash: passwordHash, enroll: enroll, expires: now.Add(challengeTTL)}
 	return t, nil
 }
 
@@ -74,7 +74,7 @@ func (c *challenges) try(t Token, enroll bool) (challenge, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	k := t.hash()
+	k := t.Hash()
 	v, ok := c.open[k]
 	if !ok || v.enroll != enroll {
 		return challenge{}, false
@@ -90,5 +90,5 @@ func (c *challenges) try(t Token, enroll bool) (challenge, bool) {
 func (c *challenges) end(t Token) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.open, t.hash())
+	delete(c.open, t.Hash())
 }

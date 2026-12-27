@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
 	"net/netip"
@@ -15,7 +17,9 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/auth"
+	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/strictjson"
 )
 
 const (
@@ -27,11 +31,15 @@ const (
 	loginName   = "__Host-zedhub_login"
 	csrfHeader  = "X-CSRF-Token"
 
+	replayHeader = "Idempotency-Key"
+
 	// Initial values.
 	maxAuthBody     = 4 << 10
 	readTimeout     = 10 * time.Second
 	writeTimeout    = 20 * time.Second
 	loginStepMaxAge = 5 * time.Minute
+
+	logoutPath = "/auth/logout"
 )
 
 // Access says who may call a route. The zero value is not usable, so a route
@@ -45,6 +53,9 @@ const (
 	// AccessSession needs a live session, and a CSRF token for a change. It
 	// gives access only to the own account of the caller.
 	AccessSession
+	// AccessRole also needs the permission of the route. The store checks it in
+	// the transaction of the request (ADR-198).
+	AccessRole
 )
 
 // Observer receives fixed event and outcome names, never request data (AB-21).
@@ -55,6 +66,9 @@ type Observer interface {
 // Config holds the parts of the management API.
 type Config struct {
 	Auth *auth.Service
+	Repo store.Repository
+	// Pepper makes the verifiers of new pre-auth keys (ADR-061).
+	Pepper pepper.Secret
 	// PublicOrigin is the exact origin of the console, https://host[:port].
 	PublicOrigin string
 	// SourceIP returns the client address only when the transport trusts it (ADR-084).
@@ -69,6 +83,9 @@ type API struct {
 	origin string
 	mux    *http.ServeMux
 	events *eventBudget
+	load   *loadLimit
+	// cursorKey signs list cursors. It is new in every process.
+	cursorKey [32]byte
 }
 
 type route struct {
@@ -76,20 +93,27 @@ type route struct {
 	path    string
 	access  Access
 	handler func(*request) error
+	perm    store.Permission
+	// list routes take query parameters, retry routes an Idempotency-Key.
+	list, retry bool
 }
 
-// request carries one call. Session and principal are set for AccessSession.
+// request carries one call. Session and principal are not set for AccessLogin.
 type request struct {
+	route     route
 	w         http.ResponseWriter
 	r         *http.Request
 	token     auth.Token
 	session   *store.Session
 	principal *store.Principal
+	bodySum   [sha256.Size]byte
 }
 
 // New builds the API and refuses an incomplete configuration.
 func New(cfg Config) (*API, error) {
-	if cfg.Auth == nil || cfg.SourceIP == nil {
+	pep, ok := cfg.Pepper.Bytes()
+	clear(pep[:])
+	if cfg.Auth == nil || cfg.Repo == nil || !ok || cfg.SourceIP == nil {
 		return nil, errors.New("management API configuration is incomplete")
 	}
 	origin, err := ParseOrigin(cfg.PublicOrigin)
@@ -99,7 +123,10 @@ func New(cfg Config) (*API, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	a := &API{cfg: cfg, origin: origin, mux: http.NewServeMux(), events: newEventBudget(cfg.Observer, cfg.Now)}
+	a := &API{cfg: cfg, origin: origin, mux: http.NewServeMux(), events: newEventBudget(cfg.Observer, cfg.Now), load: newLoadLimit(cfg.Now)}
+	if _, err := rand.Read(a.cursorKey[:]); err != nil {
+		return nil, fmt.Errorf("create the cursor key: %w", err)
+	}
 	for _, rt := range a.routes() {
 		if err := a.register(rt); err != nil {
 			return nil, err
@@ -121,7 +148,8 @@ func ParseOrigin(raw string) (string, error) {
 }
 
 func (a *API) register(rt route) error {
-	if (rt.access != AccessLogin && rt.access != AccessSession) || rt.handler == nil {
+	known := rt.access == AccessLogin || rt.access == AccessSession || rt.access == AccessRole
+	if !known || rt.handler == nil || (rt.access == AccessRole) != rt.perm.IsValid() {
 		return fmt.Errorf("route %s %s has no access rule", rt.method, rt.path)
 	}
 	a.mux.HandleFunc(rt.method+" "+basePath+rt.path, func(w http.ResponseWriter, r *http.Request) {
@@ -133,16 +161,30 @@ func (a *API) register(rt route) error {
 }
 
 func (a *API) serve(rt route, w http.ResponseWriter, r *http.Request) error {
-	req := &request{w: w, r: r}
+	req := &request{route: rt, w: w, r: r}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if err := a.checkOrigin(r); err != nil {
 			return err
 		}
 	}
-	if rt.access == AccessSession {
+	if rt.access != AccessLogin {
 		if err := a.authenticate(req); err != nil {
 			return err
 		}
+		// A user who spent the allowance must still be able to end the session.
+		if rt.path != logoutPath {
+			leave, err := a.load.enter(req.principal.User.UserID, r.Method)
+			if err != nil {
+				return err
+			}
+			defer leave()
+		}
+	}
+	if len(r.Header.Values(replayHeader)) != 0 && !rt.retry {
+		return errNoReplay
+	}
+	if r.URL.RawQuery != "" && !rt.list {
+		return errBadQuery
 	}
 	return rt.handler(req)
 }
@@ -161,13 +203,18 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetReadDeadline(time.Now().Add(readTimeout))
 	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 
+	ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
+
 	// ServeMux redirects an unclean path. An API must not.
 	if path.Clean(r.URL.Path) != r.URL.Path {
 		writeProblem(w, *errNotFound)
 		return
 	}
-	if handler, pattern := a.mux.Handler(r); pattern != "" {
-		handler.ServeHTTP(w, r)
+	if _, pattern := a.mux.Handler(r); pattern != "" {
+		// Only the mux itself fills in the path values.
+		a.mux.ServeHTTP(w, r)
 		return
 	}
 	if allowed := a.allowedMethods(r); allowed != "" {
@@ -251,20 +298,21 @@ func decode(req *request, limit int64, into any) error {
 	if err != nil || mt != "application/json" || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
 		return errMediaType
 	}
-	d := json.NewDecoder(http.MaxBytesReader(req.w, req.r.Body, limit))
+	raw, err := readBody(req, limit)
+	if err != nil {
+		return err
+	}
+	// The body can hold a password.
+	defer clear(raw)
+	if strictjson.Check(raw) != nil {
+		return errBadRequest
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	err = d.Decode(into)
-	if err == nil {
-		_, err = d.Token()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
+	if d.Decode(into) != nil {
+		return errBadRequest
 	}
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		return errTooLarge
-	}
-	return errBadRequest
+	return nil
 }
 
 func (a *API) source(r *http.Request) netip.Addr {

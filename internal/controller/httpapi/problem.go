@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/controller/auth"
 	"github.com/zed378/zedhub/internal/controller/auth/password"
+	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/store"
 )
 
@@ -36,8 +38,22 @@ var (
 	errPassword     = problem(http.StatusUnprocessableEntity, "password-policy", "Password not accepted", "Use 12 to 128 bytes without control characters.")
 	errLimited      = problem(http.StatusTooManyRequests, "rate-limited", "Too many requests", "Wait before you try again.")
 	errUnavailable  = problem(http.StatusServiceUnavailable, "unavailable", "Temporarily unavailable", "Try again later.")
+	errOverloaded   = problem(http.StatusServiceUnavailable, "overloaded", "Too much work", "The controller is busy. Try again shortly.")
 	errInternal     = problem(http.StatusInternalServerError, "internal", "Internal error", "The request could not be completed.")
+	errForbidden    = problem(http.StatusForbidden, "forbidden", "Not allowed", "Your roles do not allow this action.")
+	errOwnPassword  = problem(http.StatusForbidden, "own-password", "Not allowed here", "Change your own password under /me/password.")
+	errBadQuery     = problem(http.StatusBadRequest, "invalid-query", "Invalid query", "The query parameters are not valid.")
+	errConflict     = problem(http.StatusConflict, "conflict", "Conflict", "The current state does not allow this change.")
+	errLastOwner    = problem(http.StatusConflict, "last-owner", "Last owner", "Add another active owner first.")
+	errNeedMatch    = problem(http.StatusPreconditionRequired, "precondition-required", "If-Match required", "Read the object and send its ETag as If-Match.")
+	errBadMatch     = problem(http.StatusBadRequest, "invalid-if-match", "Invalid If-Match", "Send exactly one strong tag in If-Match.")
+	errStale        = problem(http.StatusPreconditionFailed, "precondition-failed", "Object changed", "Read the object again before you change it.")
+	errBadReplayKey = problem(http.StatusBadRequest, "invalid-idempotency-key", "Invalid Idempotency-Key", "Send one key of 1 to 128 printable ASCII characters.")
+	errNoReplay     = problem(http.StatusBadRequest, "idempotency-key-unsupported", "Idempotency-Key not supported", "This route does not accept an Idempotency-Key.")
+	errReplayOther  = problem(http.StatusUnprocessableEntity, "idempotency-mismatch", "Idempotency-Key already used", "The key belongs to a different request.")
+	secretDelivered = problem(http.StatusCreated, "secret-already-delivered", "Secret already delivered", "The secret was already delivered. Revoke and replace it if lost.")
 	busyRetryWindow = 2 * time.Second
+	replayFullWait  = time.Hour
 )
 
 // classify maps an error to a fixed problem. The text of the error itself never
@@ -46,6 +62,8 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 	var p *ProblemDetails
 	var limited *auth.LimitedError
 	switch {
+	case errors.Is(err, errOverloaded):
+		return errOverloaded, overloadWait
 	case errors.As(err, &p):
 		return p, 0
 	case errors.As(err, &limited):
@@ -62,8 +80,27 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errTOTPEnabled, 0
 	case errors.Is(err, password.ErrPolicy):
 		return errPassword, 0
-	case errors.Is(err, store.ErrBusy):
+	case errors.Is(err, store.ErrBusy), errors.Is(err, context.DeadlineExceeded):
 		return errUnavailable, busyRetryWindow
+	case errors.Is(err, store.ErrUnauthenticated):
+		return errSession, 0
+	case errors.Is(err, store.ErrForbidden):
+		return errForbidden, 0
+	case errors.Is(err, store.ErrNotFound):
+		return errNotFound, 0
+	case errors.Is(err, store.ErrInvalidInput), errors.Is(err, store.ErrConstraint):
+		return errBadRequest, 0
+	case errors.Is(err, store.ErrLastOwner):
+		return errLastOwner, 0
+	case errors.Is(err, store.ErrPrecondition):
+		return errStale, 0
+	case errors.Is(err, store.ErrReplayMismatch):
+		return errReplayOther, 0
+	case errors.Is(err, store.ErrReplayCapacity):
+		return errLimited, replayFullWait
+	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrForeignKey), errors.Is(err, store.ErrInvalidTransition),
+		errors.Is(err, store.ErrApprovalUnsupported), errors.Is(err, ipam.ErrNetworkLimit):
+		return errConflict, 0
 	default:
 		return errInternal, 0
 	}

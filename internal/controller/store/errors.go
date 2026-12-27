@@ -33,5 +33,15 @@ var (
 	ErrLastOwner = errors.New("the last active owner cannot be removed")
 	// ErrFactorRejected means that a second factor was already used or replaced (AB-25).
 	ErrFactorRejected = errors.New("second factor already used or replaced")
+	// ErrUnauthenticated means that the session of a request is not live any more.
+	ErrUnauthenticated = errors.New("not authenticated")
+	// ErrForbidden refuses an action on an object that the caller may see (ADR-198).
+	ErrForbidden = errors.New("not allowed")
+	// ErrPrecondition means that the object changed since the caller read it.
+	ErrPrecondition = errors.New("the object has changed")
+	// ErrReplayMismatch means that an idempotency key came back with another request.
+	ErrReplayMismatch = errors.New("idempotency key was used for another request")
+	// ErrReplayCapacity limits the stored keys of one user (AB-05).
+	ErrReplayCapacity = errors.New("too many idempotency keys")
 	ErrStorage        = errors.New("storage failure")
 )

@@ -254,6 +254,7 @@ func (s *Store) GetPrincipalByUsername(ctx context.Context, username string) (*s
 func (s *Store) ListUsers(ctx context.Context, networkID *store.ID, req store.PageRequest) (*store.Page[store.Principal], error) {
 	limit := req.NormalizeLimit()
 	query, args, err := pageQuery(`SELECT `+userColumns+` FROM users WHERE state <> 'deleted'`, "created_at", "user_id", req, func(q string, a []any) (string, []any) {
+		q, a = s.guard.visible(q, a, `IN (SELECT v.network_id FROM role_bindings v WHERE v.user_id = users.user_id)`, false)
 		if networkID == nil {
 			return q, a
 		}
@@ -671,6 +672,7 @@ func (s *Store) GetRoleBinding(ctx context.Context, bindingID store.ID) (*store.
 func (s *Store) ListRoleBindings(ctx context.Context, networkID *store.ID, req store.PageRequest) (*store.Page[store.RoleBinding], error) {
 	limit := req.NormalizeLimit()
 	query, args, err := pageQuery(`SELECT `+bindingColumns+` FROM role_bindings WHERE TRUE`, "created_at", "binding_id", req, func(q string, a []any) (string, []any) {
+		q, a = s.guard.visible(q, a, `= role_bindings.network_id`, false)
 		if networkID == nil {
 			return q, a
 		}

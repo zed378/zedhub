@@ -8,18 +8,72 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 )
 
+// routes is the full list of what the API serves. A route of a later card is
+// not listed, so it answers like any unknown path.
 func (a *API) routes() []route {
+	login := func(path string, h func(*request) error) route {
+		return route{method: http.MethodPost, path: path, access: AccessLogin, handler: h}
+	}
+	own := func(method, path string, h func(*request) error) route {
+		return route{method: method, path: path, access: AccessSession, handler: h}
+	}
+	role := func(method, path string, perm store.Permission, h func(*request) error) route {
+		return route{method: method, path: path, access: AccessRole, perm: perm, handler: h}
+	}
+	list := func(path string, perm store.Permission, h func(*request) error) route {
+		return route{method: http.MethodGet, path: path, access: AccessRole, perm: perm, handler: h, list: true}
+	}
+	retry := func(path string, perm store.Permission, h func(*request) error) route {
+		return route{method: http.MethodPost, path: path, access: AccessRole, perm: perm, handler: h, retry: true}
+	}
+	const network, node = "/networks/{net}", "/networks/{net}/nodes/{node}"
 	return []route{
-		{http.MethodPost, "/auth/login", AccessLogin, a.login},
-		{http.MethodPost, "/auth/totp", AccessLogin, a.loginCode},
-		{http.MethodPost, "/auth/enroll", AccessLogin, a.loginEnroll},
-		{http.MethodPost, "/auth/enroll/confirm", AccessLogin, a.loginEnrollConfirm},
-		{http.MethodPost, "/auth/logout", AccessSession, a.logout},
-		{http.MethodGet, "/me", AccessSession, a.me},
-		{http.MethodPost, "/me/password", AccessSession, a.changePassword},
-		{http.MethodPost, "/me/totp", AccessSession, a.enroll},
-		{http.MethodPost, "/me/totp/confirm", AccessSession, a.enrollConfirm},
-		{http.MethodPost, "/me/recovery-codes", AccessSession, a.rotateRecoveryCodes},
+		login("/auth/login", a.login),
+		login("/auth/totp", a.loginCode),
+		login("/auth/enroll", a.loginEnroll),
+		login("/auth/enroll/confirm", a.loginEnrollConfirm),
+		own(http.MethodPost, logoutPath, a.logout),
+		own(http.MethodGet, "/me", a.me),
+		own(http.MethodPost, "/me/password", a.changePassword),
+		own(http.MethodPost, "/me/totp", a.enroll),
+		own(http.MethodPost, "/me/totp/confirm", a.enrollConfirm),
+		own(http.MethodPost, "/me/recovery-codes", a.rotateRecoveryCodes),
+
+		list("/networks", store.PermNetworkRead, a.listNetworks),
+		retry("/networks", store.PermNetworkCreate, a.createNetwork),
+		role(http.MethodGet, network, store.PermNetworkRead, a.getNetwork),
+		role(http.MethodPatch, network, store.PermNetworkUpdate, a.updateNetwork),
+		role(http.MethodDelete, network, store.PermNetworkDelete, a.deleteNetwork),
+
+		list(network+"/nodes", store.PermNodeRead, a.listNodes),
+		role(http.MethodGet, node, store.PermNodeRead, a.getNode),
+		role(http.MethodPatch, node, store.PermNodeRename, a.renameNode),
+		role(http.MethodDelete, node, store.PermNodeDelete, a.removeNode),
+		retry(node+"/disable", store.PermNodeDisable, a.disableNode),
+		retry(node+"/enable", store.PermNodeEnable, a.enableNode),
+
+		list(network+"/preauth-keys", store.PermPreAuthRead, a.listPreAuthKeys),
+		retry(network+"/preauth-keys", store.PermPreAuthCreate, a.createPreAuthKey),
+		role(http.MethodDelete, network+"/preauth-keys/{key}", store.PermPreAuthRevoke, a.revokePreAuthKey),
+
+		list("/users", store.PermUserRead, a.listUsers),
+		// A stored digest of this body would be a cheap test for the password,
+		// so this route takes no Idempotency-Key (ADR-199).
+		role(http.MethodPost, "/users", store.PermUserManage, a.createUser),
+		role(http.MethodGet, "/users/{user}", store.PermUserRead, a.getUser),
+		role(http.MethodPatch, "/users/{user}", store.PermUserManage, a.updateUser),
+		role(http.MethodDelete, "/users/{user}", store.PermUserManage, a.deleteUser),
+
+		list("/role-bindings", store.PermRoleRead, a.listRoleBindings),
+		retry("/role-bindings", store.PermRoleGrant, a.createRoleBinding),
+		role(http.MethodDelete, "/role-bindings/{binding}", store.PermRoleGrant, a.deleteRoleBinding),
+
+		list("/relays", store.PermRelayRead, a.listRelays),
+		retry("/relays", store.PermRelayManage, a.createRelay),
+		role(http.MethodPatch, "/relays/{relay}", store.PermRelayManage, a.updateRelay),
+		role(http.MethodDelete, "/relays/{relay}", store.PermRelayManage, a.deleteRelay),
+
+		role(http.MethodGet, "/health", store.PermSystemRead, a.health),
 	}
 }
 

@@ -17,7 +17,7 @@ import (
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
-const maxP1PreAuthExpiry = 24 * time.Hour
+const maxP1PreAuthExpiry = time.Duration(store.MaxPreAuthLifetimeSeconds) * time.Second
 
 func runAdminPreAuthKey(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	if len(args) == 0 || isHelpArg(args[0]) {

@@ -179,8 +179,8 @@ for `cgnat`), verifies that dropping UDP to ports `7001`/`7002` in the
 `nft` drop counters while both relays stay running, and checks relay logs for
 lifecycle events without client, mapped, or service addresses (AB-21).
 `test/lab/cmd/stunprobe` unit tests run against loopback `stunserver`
-instances; Linux execution of `test/lab/stun.sh` is still required as P2-01
-lab evidence.
+instances; `test/lab/stun.sh` passed on the lab VM in rounds 70
+(`202612220932173819968`) and 76.
 
 ## Disco probes (P2-02)
 
@@ -195,9 +195,10 @@ responder with forged packets. The script checks the confirmation, the public
 address that the responder observed, zero reply bytes for forged packets, and
 no confirmation over a blocked path.
 
-It does not start `zedhubd` or a controller, because the agent only answers
-probes until P2-03. Key distribution, restart with a captured probe, and traffic
-of a running tunnel (P2-02 section 21.3, items 1, 4 and 5) are not covered here.
+It does not start `zedhubd` or a controller. Key distribution, restart with a
+captured probe, and traffic of a running tunnel (P2-02 section 21.3, items 1,
+4 and 5) are not covered here; `test/lab/candidates.sh` runs the real
+controller and agents.
 
 ## Relay-first agents (P2-06 U7)
 
@@ -215,20 +216,22 @@ generates a throw-away ECDSA P-256 lab CA and non-CA server leaf certificates
 with `openssl` (without touching host networking, DNS, or `/etc/hosts`), and
 checks:
 
-1. Direct-UDP-blocked kernel `ping` from A to B over a relay (measuring time
+1. Start the controller, register and start both relays, enroll A, B, and C,
+   and grant A->B.
+2. Direct-UDP-blocked kernel `ping` from A to B over a relay (measuring time
    to the first reply).
-2. Home-relay selection with `80 ms` `tc netem` delay on `relay1` before agents
+3. Home-relay selection with `80 ms` `tc netem` delay on `relay1` before agents
    start, comparing per-relay interface byte deltas and `ss` established TCP
    counts. Because `zedhub-relay` does not expose metrics or connection/pair
    counts (`forward.Server.Stats()` is internal only), the metrics sub-check is
    marked `SKIP`.
-3. Failover to `relay1` within `60 s` after stopping `relay2`, recording the
+4. Failover to `relay1` within `60 s` after stopping `relay2`, recording the
    measured recovery time.
-4. Stopping both relays: ping fails and uplink captures on A and B contain no
+5. Stopping both relays: ping fails and uplink captures on A and B contain no
    packet between A and B and no WireGuard packet to any other address.
-5. Relay captures are non-empty and contain no canary payload bytes from the
+6. Relay captures are non-empty and contain no canary payload bytes from the
    ping traffic.
-6. After restarting both relays so A->B works again, ungranted member C has an
+7. After restarting both relays so A->B works again, ungranted member C has an
    empty peer list and receives no answer from A or B. Because `zedhub-relay`
    exposes no pair-list/pair-count interface and logs no node or pair
    identifiers (AB-09, AB-21), the relay pair-absence sub-check is marked
@@ -367,3 +370,31 @@ directly within 45 s. It checks (ADR-189):
 | 4, 5 | `ping` and `status` report `direct`, then `relay` after direct UDP is dropped |
 | 6 | With all UDP to the relays dropped, `netcheck` ends within 10 s, reports `unreachable`, and the home relay stays connected over TCP |
 | 7 | No address or ID in the agent logs, no underlay address of a peer in the reports, no plaintext in the captures |
+
+## NAT matrix and measurements (P2-11)
+
+Each script needs a new `--output` directory and accepts `ZHLAB_BIN_DIR`. Run them one at a time.
+
+`test/lab/matrix.sh` connects ten agents, two behind each of the five NAT profiles, and checks all 25 ordered pairs. The packet counters of the routers and the captures decide which path was used, not the reports of the agents.
+
+- 20 pairs must reach a direct path. The other five, symmetric with symmetric, port-restricted or CGNAT in either order, must stay on the relay (ADR-184).
+- Every pair must answer first. The result reports p50 and p95 of the time to the direct path beside the 10 s target of ADR-126.
+
+`test/lab/perf.sh` measures one pair of nodes. Every observation is in `samples.tsv`.
+
+| Step | Measurement |
+|---|---|
+| 2 | Delivery when only TCP to the relay works |
+| 3 | First answer after a grant is created, 10 samples |
+| 4 | Round trip over the relay and directly, 64 and 1200 bytes, with 10 ms added at each member |
+| 5 | Relay bytes, CPU time and memory |
+| 6, 7 | Move from relay to direct and back, 5 samples each |
+
+It uses `ping`, because the packet filter of the agent passes only ICMP echo before P3.
+
+`test/lab/capacity.sh` runs one controller with 5 networks of 50 synthetic nodes (`test/lab/cmd/ctlload`), without WireGuard. It measures the fan-out of 20 changes, a restart with all nodes, and the memory of the controller. Two conditions differ from a real deployment:
+
+- All nodes share one address, so the controller runs with `--source-attribution none`. The limits per source are off, the others stay.
+- The change is an update of the relay map, which reaches every node.
+
+A missed target is reported and does not fail these scripts. A missing measurement does.

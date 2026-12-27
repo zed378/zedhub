@@ -1,6 +1,6 @@
 # P2-10 — Netcheck and Safe Path Diagnostics
 
-**Status:** Accepted for implementation (ADR-191). Not implemented yet.
+**Status:** Implemented in round 80 (ADR-191), see the [record](../records/2026-12-27-P2-10-round80-netcheck.md). Verified in the NAT lab only.
 
 This specification defines what `zedhub netcheck`, `status` and `ping` report about connectivity and paths. Card: [`P2-10`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-10--netcheck-and-safe-path-diagnostics).
 

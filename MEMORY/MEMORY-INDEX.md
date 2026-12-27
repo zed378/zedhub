@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified. Baseline dated 2026-12-02. Records through round 75 on 2026-12-23. Phase 1 exit was accepted on 2026-12-22 (ADR-163).
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 80 on 2026-12-27. Phase 1 exit was accepted on 2026-12-22 (ADR-163).
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-27 | P2-10 | [Round 80 netcheck](records/2026-12-27-P2-10-round80-netcheck.md) | `netcheck` measures reachability on request, `status` and `ping` show the kind of path, verified in the NAT lab. |
 | 2026-12-23 | P2-09 | [Round 79 roaming](records/2026-12-23-P2-09-round79-roaming.md) | Agents on Linux recover peer traffic after a network change, verified in the NAT lab. |
 | 2026-12-23 | P2-08 | [Round 78 router port mappings](records/2026-12-23-P2-08-round78-router-port-mappings.md) | Agents map their port on the router and learn addresses from authenticated pings, verified in the NAT lab. |
 | 2026-12-23 | P2-07 | [Round 77 direct paths](records/2026-12-23-P2-07-round77-direct-paths.md) | Peer traffic moves from the relay to a confirmed direct path and back, verified in the NAT lab. |

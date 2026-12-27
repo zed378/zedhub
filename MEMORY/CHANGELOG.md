@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 80, netcheck and path diagnostics
+
+- `zedhub netcheck` measures UDP reachability and relay latency on request, and reports the home relay and the router port mapping (ADR-191). Verified in the NAT lab only.
+- `zedhub status` and `zedhub ping` say whether a peer uses a direct path or a relay.
+
+Evidence: [round 80 record](records/2026-12-27-P2-10-round80-netcheck.md).
+
 ## 2026-12-23: Round 79, recovery after a network change
 
 - Agents on Linux notice a changed address or default route, close the connections of the old network, and look for new paths (ADR-189). Verified in the NAT lab only.

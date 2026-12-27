@@ -36,6 +36,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-23 after round 76: Agents publish a home relay and candidates, and send traffic through relays. This passed in the NAT labs, not in a production deployment. Direct paths are confirmed but not used until P2-07 ([round 76 record](../MEMORY/records/2026-12-23-P2-03-P2-06-round76-agent-paths.md)).
 
+> State on 2026-12-27 after round 80: `zedhub netcheck` measures reachability on request, and `status` and `ping` show whether a peer uses a direct path or a relay (ADR-191). This passed in the NAT lab, not in a production deployment ([round 80 record](../MEMORY/records/2026-12-27-P2-10-round80-netcheck.md)).
+
 > State on 2026-12-23 after round 79: Agents on Linux recover peer traffic after a change of address or router (ADR-189). A new control stream of a node replaces its old one (ADR-190). This passed in the NAT lab, not in a production deployment. A node that moves while the controller is down may stay unreachable until the controller is back ([round 79 record](../MEMORY/records/2026-12-23-P2-09-round79-roaming.md)).
 
 > State on 2026-12-23 after round 78: Agents map their WireGuard port on the router with PCP, NAT-PMP or UPnP-IGD (ADR-187). This passed against a lab router, not a real one. Agents also probe the source address of an authenticated ping (ADR-188) ([round 78 record](../MEMORY/records/2026-12-23-P2-08-round78-router-port-mappings.md)).
@@ -48,11 +50,11 @@ A compact status board for every task card. **Start here** to see what is in sco
 |---|---|---|---|---|---|---|---|---|
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
-| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 3 | 9 | 0 | 0 | — | P2-12 |
+| **P2 NAT traversal and relay (active)** | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 2 | 10 | 0 | 0 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **31** | **9** | **1** | **25** | **2** | |
+| **Total** | | **68** | **30** | **10** | **1** | **25** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -107,7 +109,7 @@ Closed by ADR-163. The "Waiting on" column shows what each card listed before th
 | P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | PG-13 | REVIEW |
 | P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | PG-10 | REVIEW |
 | P2-09 | Roaming and secure failure recovery | L | P2-07, P2-08 | PG-13 | REVIEW |
-| P2-10 | Netcheck and safe path diagnostics | M | P2-01, P2-06, P2-07, P2-09 | — | TODO |
+| P2-10 | Netcheck and safe path diagnostics | M | P2-01, P2-06, P2-07, P2-09 | — | REVIEW |
 | P2-11 | NAT matrix, relay security, and performance evidence | L | P2-01 to P2-10 | PG-05, PG-24 | TODO |
 | P2-12 | NAT traversal and relay exit review | S | P2-11 | — | TODO |
 

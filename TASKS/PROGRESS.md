@@ -59,10 +59,10 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
-| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 8 | 0 | 0 | 2 | — | P3-10 |
+| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 6 | 1 | 0 | 3 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **28** | **0** | **1** | **37** | **2** | |
+| **Total** | | **68** | **24** | **1** | **1** | **40** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -131,7 +131,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-02 | Sessions and CSRF protection | M | P3-01 | SG-07 | DONE |
 | P3-03 | Optional OIDC integration (not required for P3 exit, Q-05) | — | P3-01, P3-02 | SG-12 | TODO |
 | P3-04 | Administrative RBAC at every API boundary | L | P3-01, P3-02 | — | DONE |
-| P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | IN PROGRESS |
+| P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | WIP |
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | TODO |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | TODO |
 | P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01, SG-15 | TODO |

@@ -75,7 +75,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, protocol, db |
+| Status / surface | WIP / controller, protocol, db |
 | Depends on | P3-04 |
 | Specification required | Yes — versioned policy schema and update contract |
 | References | [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [management API](../docs/API/01-MANAGEMENT-API.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |

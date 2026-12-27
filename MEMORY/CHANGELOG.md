@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 81, NAT matrix and measurements
+
+- A working direct path survives a restart of the controller (ADR-192). Before, traffic moved to the relay for 35 s or more.
+- The controller delivers a change after many other changes without delay. After 245 new grants it took 10 s.
+- The lab checks all 25 ordered NAT pairs, and measures relay cost, path changes and a controller with 250 nodes against the targets of ADR-126 and ADR-193.
+
+Evidence: [round 81 record](records/2026-12-27-P2-11-round81-matrix-and-measurements.md).
+
 ## 2026-12-27: Round 80, netcheck and path diagnostics
 
 - `zedhub netcheck` measures UDP reachability and relay latency on request, and reports the home relay and the router port mapping (ADR-191). Verified in the NAT lab only.

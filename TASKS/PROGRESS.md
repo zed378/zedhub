@@ -131,7 +131,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-02 | Sessions and CSRF protection | M | P3-01 | SG-07 | DONE |
 | P3-03 | Optional OIDC integration (not required for P3 exit, Q-05) | — | P3-01, P3-02 | SG-12 | TODO |
 | P3-04 | Administrative RBAC at every API boundary | L | P3-01, P3-02 | — | DONE |
-| P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | TODO |
+| P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | IN PROGRESS |
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | TODO |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | TODO |
 | P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01, SG-15 | TODO |

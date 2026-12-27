@@ -1,6 +1,6 @@
 # P2-07 — Path Selection and Relay-to-Direct Upgrade
 
-**Status:** Specified, ready for implementation (ADR-185). Nothing in this specification is implemented yet.
+**Status:** Implemented on Linux and verified in the NAT lab only (rounds 77 and 81; ADR-185, ADR-186, ADR-192).
 
 This specification defines the target contract for Phase 2 card [`P2-07`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-07--path-selection-and-relay-to-direct-upgrade): selecting the best working authenticated path per path-managed peer, upgrading established relay traffic to a stable direct path, switching between two direct paths with hysteresis, detecting direct-path loss, falling back to the relay without downgrade, and keeping WireGuard roaming disabled for path-managed peers. It connects the card to [NAT traversal](../../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [agent architecture](../../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [performance method](../../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md), [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [`P2-03`](P2-03-candidate-exchange-and-hole-punching.md), [`P2-06`](P2-06-home-relay-and-relay-first.md), and accepted decisions `ADR-006`, `ADR-007`, `ADR-029`, `ADR-045`, `ADR-055`, `ADR-091`, `ADR-124` to `ADR-127`, `ADR-164` to `ADR-183`. No new Go module dependency is required. Nothing in this document describes a working `P2-07` capability (Hard rule 19).
 

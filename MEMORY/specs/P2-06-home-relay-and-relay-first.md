@@ -1,6 +1,6 @@
 # P2-06 — Home Relay Selection and Relay-First Delivery
 
-**Status:** Specified — ready for implementation. The product owner chose option (a) for every decision below on 2026-12-23 (ADR-180, ADR-181 and ADR-183). Nothing in this specification is implemented yet.
+**Status:** Implemented on Linux and verified in the NAT lab only (rounds 75 and 76; ADR-180, ADR-181, ADR-183).
 
 This specification defines the target contract for card [`P2-06`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md): how an agent measures the relays of its map and chooses a home relay, how authorized peers learn that choice, and how WireGuard packets use the relay from the first packet. It joins the parts of [P2-04](P2-04-relay-tokens-and-map.md) (tokens and relay map) and [P2-05](P2-05-relay-forwarding-tcp-tls.md) (relay, relay client, path endpoints) in the running agent. [P2-03](P2-03-candidate-exchange-and-hole-punching.md) finds direct paths, and P2-07 switches to them.
 

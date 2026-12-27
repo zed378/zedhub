@@ -1,6 +1,6 @@
 # P2-05 — Relay Forwarding over TCP/TLS
 
-**Status:** Ready for implementation. The product owner accepted the recommended option of every decision below on 2026-12-23 (ADR-176 to ADR-179). Nothing in this specification is implemented yet.
+**Status:** Implemented on Linux and verified in the NAT lab only (rounds 74 and 76; ADR-176 to ADR-179).
 
 This draft defines the target contract for Phase 2 card [`P2-05`](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-05--relay-forwarding-over-tcptls): TCP/TLS 1.3 ciphertext forwarding in `zedhub-relay`, TLS-session-bound node authentication, per-pair admission inside one connection per relay, bounded fair queues, resource limits, HTTP `CONNECT` proxy reuse, shared WireGuard bind integration (`MuxBind`), sanitized observability, fuzz targets, and a lab scenario. It builds directly on [`P2-04`](P2-04-relay-tokens-and-map.md), [`docs/PROTOCOL/03-RELAY-PROTOCOL.md`](../../docs/PROTOCOL/03-RELAY-PROTOCOL.md), [`docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md`](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [`docs/ARCHITECTURE/05-NAT-TRAVERSAL.md`](../../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [`docs/ARCHITECTURE/06-RELAY.md`](../../docs/ARCHITECTURE/06-RELAY.md), [`docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md`](../../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), and [`docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md`](../../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md).
 

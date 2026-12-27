@@ -100,17 +100,17 @@ Closed by ADR-163. The "Waiting on" column shows what each card listed before th
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P2-01 | STUN discovery and candidate inventory | M | P1-14 | PG-07, PG-13 | WIP |
-| P2-02 | Disco keys and authenticated probe messages | L | P2-01 | PG-10, SG-11 | WIP |
-| P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | PG-13, SG-03 | WIP |
-| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | SG-04 | WIP |
-| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | PG-11 | WIP |
+| P2-01 | STUN discovery and candidate inventory | M | P1-14 | — | WIP |
+| P2-02 | Disco keys and authenticated probe messages | L | P2-01 | — | WIP |
+| P2-03 | Authorized candidate exchange and concurrent hole punching | L | P2-01, P2-02 | SG-03 (capacity and fuzz evidence, P2-11) | WIP |
+| P2-04 | Controller-signed relay tokens and relay map | M | P1-14 | — | WIP |
+| P2-05 | Relay forwarding over TCP/TLS | L | P2-04 | — (UDP relay deferred, PG-50) | WIP |
 | P2-06 | Home relay selection and relay-first delivery | M | P2-04, P2-05 | — | WIP |
-| P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | PG-13 | REVIEW |
-| P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | PG-10 | REVIEW |
-| P2-09 | Roaming and secure failure recovery | L | P2-07, P2-08 | PG-13 | REVIEW |
+| P2-07 | Path selection and relay-to-direct upgrade | L | P2-03, P2-06 | — | REVIEW |
+| P2-08 | Router-assisted port mappings | M | P2-03, P2-07 | — | REVIEW |
+| P2-09 | Roaming and secure failure recovery | L | P2-07, P2-08 | — | REVIEW |
 | P2-10 | Netcheck and safe path diagnostics | M | P2-01, P2-06, P2-07, P2-09 | — | REVIEW |
-| P2-11 | NAT matrix, relay security, and performance evidence | L | P2-01 to P2-10 | PG-05, PG-24 | TODO |
+| P2-11 | NAT matrix, relay security, and performance evidence | L | P2-01 to P2-10 | PG-05 | TODO |
 | P2-12 | NAT traversal and relay exit review | S | P2-11 | — | TODO |
 
 ## P3 — Policy, identity, DNS

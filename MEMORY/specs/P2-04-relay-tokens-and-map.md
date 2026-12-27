@@ -1,6 +1,6 @@
 # P2-04 — Controller-Signed Relay Tokens and Relay Map
 
-**Status:** Ready for implementation. Nothing is implemented yet. The owner decided the open points in ADR-164 to ADR-168; section 22 lists the settled choices.
+**Status:** Implemented on Linux and verified in the NAT lab only (rounds 70 to 72 and 76; ADR-164 to ADR-168).
 
 This specification defines the target contract for Phase 2 card `P2-04`: controller-signed relay admission tokens, the relay-token signing key, the operator-configured relay map, and backward-compatible distribution to agents. It connects [card P2-04](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-04--controller-signed-relay-tokens-and-relay-map) to the [relay protocol](../../docs/PROTOCOL/03-RELAY-PROTOCOL.md), [relay architecture](../../docs/ARCHITECTURE/06-RELAY.md), [netmap contract](../../docs/PROTOCOL/01-NETMAP.md), [key management](../../docs/SECURITY/03-KEY-MANAGEMENT.md), [data model](../../docs/DATABASE/00-DATA-MODEL.md), and accepted decisions including ADR-136. Nothing in this specification is implemented: `internal/relay` is empty and `cmd/zedhub-relay` is a P0-01 scaffold.
 

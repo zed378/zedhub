@@ -1,6 +1,6 @@
 # P2-01 — STUN discovery and candidate inventory
 
-**Status:** Ready for implementation. Nothing is implemented yet. The design choices are settled in section 22.
+**Status:** Implemented on Linux and verified in the NAT lab only (rounds 70, 73 and 76; ADR-164).
 
 This specification defines the target contract for Phase 2 STUN binding discovery and the agent-local candidate inventory (`P2-01`). It connects [card P2-01](../../TASKS/PHASE-2-NAT-TRAVERSAL-AND-RELAY.md#p2-01--stun-discovery-and-candidate-inventory) to [NAT traversal](../../docs/ARCHITECTURE/05-NAT-TRAVERSAL.md), [Relay](../../docs/ARCHITECTURE/06-RELAY.md), [Agent](../../docs/ARCHITECTURE/03-AGENT.md), [Disco messages](../../docs/PROTOCOL/02-DISCO-MESSAGES.md), [NAT lab](../../docs/TESTING/01-NAT-LAB.md), [Key management](../../docs/SECURITY/03-KEY-MANAGEMENT.md), and the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md). No Phase 2 capability is implemented yet.
 

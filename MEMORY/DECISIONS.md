@@ -2549,7 +2549,7 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 | Field | Value |
 |---|---|
 | Date | 2026-12-07 |
-| Status | Accepted |
+| Status | Accepted; the budget is replaced by ADR-200 |
 | Task | P1-13 (S6) |
 | Decision maker | Product owner (option A of the S6 gate-window analysis) |
 
@@ -3563,3 +3563,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: An edit counter: it needs three more columns and an increment in every write, also those of the host commands. Stored responses: they would keep old content that the caller may no longer see. A slow salted digest for `POST /users`: two password computations for each request.
 
 **Consequences**: If an object is changed and then changed back, an old tag fits again; nothing is lost, because the content is the same. A restart of the controller ends open listings with `400`, and the client starts again. A repeated `POST /users` after a lost answer gives `409`, and the client then looks up the name.
+
+## ADR-200 — S6 loss budget: one probe at each agent for one restart
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P1-13 (S6), PG-54 (replaces the budget of ADR-140) |
+| Decision maker | Product owner (option (a) of PG-54) |
+
+**Context**: ADR-140 allows one lost probe while the agents reconnect after a controller restart. It assumes that both agents install the new snapshot together. They do it apart, and each install closes the gate of that agent for a moment (ADR-055). A changed address of a peer arrives later as its own update (ADR-180), 0.55 to 1.57 s after the first install in the runs of 2026-12-27. S6 failed in 6 of 42 comparison runs, on old and new code alike. In the 79 complete ping logs on the lab VM no agent lost more than one probe.
+
+**Decision**: In the `reconnecting` phase S6 accepts at most one lost probe at each agent. A probe that agent A did not transmit counts for A. A transmitted probe without an answer counts for B. Any other failed probe fails the scenario. The phase ends when neither agent has installed an update for 3 s, with a limit of 30 s. The phases `pre_restart`, `controller_down` and `post_restart` keep zero loss. All three numbers are `initial value`s.
+
+**Alternatives considered**: Option (b) of PG-54, an open gate for an identical plan: it needs a proof that touches hard rules 3 to 6. Two probes without a look at the agent: this would hide an agent that closes its gate twice.
+
+**Consequences**: The gate and the agent do not change. S6 takes at least 3 s longer. A probe lost on the way for another reason also counts for B, because S6 cannot see the difference.

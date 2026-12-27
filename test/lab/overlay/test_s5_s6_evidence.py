@@ -89,6 +89,29 @@ for ((i=0; i<100; i++)); do [[ ! -s $LOG ]] || break; kill -0 $worker_pid 2>/dev
                 's6_stop_ping_worker worker_pid stop\n')
         self.expect(False, self.run_case('s6.sh', body))
 
+    def test_s6_reconnect_loss_counts_each_agent(self):
+        ok, at_a, at_b, odd = ('0 1 1', '1 0 0', '1 1 0', '1 1 1')
+        for name, probes, passes in (
+                ('none', [ok, ok], True), ('one at A', [at_a, ok], True), ('one at B', [ok, at_b], True),
+                ('one at each', [at_a, at_b, ok], True), ('two at A', [at_a, ok, at_a], False),
+                ('two at B', [at_b, ok, at_b], False), ('unexplained', [odd, ok], False)):
+            lines = ['seq=0 phase=pre_restart rc=1 transmitted=0 received=0 rtt_avg_ms=0']
+            for probe in probes:
+                rc, tx, rx = probe.split()
+                lines.append(f'seq=1 phase=reconnecting rc={rc} transmitted={tx} received={rx} rtt_avg_ms=0')
+            with self.subTest(name=name):
+                self.expect(passes, self.run_case('s6.sh', 's6_assert_reconnect_loss log sum\ngrep -q lost_a= sum\n',
+                                                  [('log', '\n'.join(lines) + '\n')]))
+
+    def test_s6_settle_waits_for_the_last_apply(self):
+        apply = 'event=apply outcome=success'
+        body = ('n=0\nsleep() { n=$((n + 1)); if ((n %s)); then echo "' + apply + '" >> b; fi; }\n'
+                's6_wait_for_applies_to_settle x a b\n(( n %s ))\n')
+        files = [('a', apply + '\n'), ('b', '')]
+        self.expect(True, self.run_case('s6.sh', body % ('== 10', '>= 24'), files))
+        self.expect(False, self.run_case('s6.sh', body % ('% 5 == 0', '> 0'), files))
+        self.expect(False, self.run_case('s6.sh', 's6_wait_for_applies_to_settle x missing\n'))
+
     def test_s6_log_slice_rejects_scan_errors(self):
         log = 'state=backoff\nstate=authenticating\nstate=connected\nevent=apply outcome=success\n'
         call = 's6_assert_log_slice log 0 a\n'

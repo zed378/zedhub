@@ -184,6 +184,47 @@ s6_wait_for_log_needle_after() {
   lab_die "$label: timed out waiting for '$needle' after line $start_line in $log_path"
 }
 
+# An address of a peer can arrive as a delta after the snapshot, and each install
+# closes the gate for a moment (ADR-055, ADR-180). Zero loss is only fair once no
+# agent installs anymore: 3 s without a new apply, at most 30 s (initial values).
+s6_wait_for_applies_to_settle() {
+  local label=$1 attempt count last="" quiet=0
+  shift
+  for ((attempt=0; attempt<150; attempt++)); do
+    count=$(awk '/event=apply outcome=success/ {n++} END {print n+0}' "$@") || return 1
+    if [[ "$count" == "$last" ]]; then
+      quiet=$((quiet + 1))
+      (( quiet < 15 )) || return 0
+    else
+      quiet=0
+      last=$count
+    fi
+    sleep 0.2
+  done
+  lab_die "$label: agents still install updates after 30 s"
+}
+
+# Prints "a b other" for a phase. A closed gate at A refuses the send, so nothing is
+# transmitted; a sent probe without an answer met the closed gate at B.
+s6_count_lost_by_agent() {
+  awk -v p="phase=$2" '
+    $2 != p || ($3 == "rc=0" && $4 == "transmitted=1" && $5 == "received=1") {next}
+    $4 == "transmitted=0" && $5 == "received=0" {a++; next}
+    $4 == "transmitted=1" && $5 == "received=0" {b++; next}
+    {other++}
+    END {print a+0, b+0, other+0}' "$1"
+}
+
+# ADR-200 (initial value): one restart may cost one probe at each agent, never two at one.
+s6_assert_reconnect_loss() {
+  local lost_a lost_b lost_other line
+  line=$(s6_count_lost_by_agent "$1" reconnecting) || return 1
+  IFS=' ' read -r lost_a lost_b lost_other <<<"$line"
+  echo "reconnecting_lost_a=$lost_a reconnecting_lost_b=$lost_b reconnecting_lost_other=$lost_other" >> "$2"
+  (( lost_a <= 1 && lost_b <= 1 && lost_other == 0 )) || \
+    lab_die "S6 reconnecting ping lost $lost_a at A, $lost_b at B, $lost_other unexplained (ADR-200 budget: at most 1 at each agent)"
+}
+
 s6_assert_log_slice() {
   local log_path=$1 start_line=$2 label=$3
   local slice
@@ -220,7 +261,7 @@ run_s6_controller_restart() {
   local ping_phase="$OUTPUT_DIR/s6-ping-phase.txt"
   local ping_stop="$OUTPUT_DIR/s6-ping.stop"
   local s6_ping_pid=""
-  local pre_total pre_ok down_total down_ok reconn_total reconn_ok reconn_lost reconn_max_run post_total post_ok
+  local pre_total pre_ok down_total down_ok reconn_total reconn_ok reconn_lost post_total post_ok
 
   # Precondition check: A <-> B must be active and connected before stopping controller.
   s6_wait_for_status_needles "$MEMBER_A_NS" "$SOCK_A" "$OUTPUT_DIR/s6-pre-status-a.json" 75 \
@@ -329,6 +370,7 @@ run_s6_controller_restart() {
     "S6 B post-apply reconnect" '"state":"connected"' '"controllerConnected":true' '"gateOpen":true' "\"nodeID\":\"$NODE_A_ID\""
 
   s6_wait_for_phase_probes "$ping_log" "reconnecting" 1 75 "S6 reconnecting ping"
+  s6_wait_for_applies_to_settle "S6 post-restart updates" "$OUTPUT_DIR/zedhubd-a.log" "$OUTPUT_DIR/zedhubd-b.log"
   s6_set_ping_phase "$ping_phase" "post_restart"
   s6_wait_for_phase_probes "$ping_log" "post_restart" 4 75 "S6 post_restart ping"
   s6_stop_ping_worker s6_ping_pid "$ping_stop"
@@ -355,12 +397,7 @@ run_s6_controller_restart() {
     lab_die "S6 pre_restart ping loss observed ($pre_ok/$pre_total)"
   (( down_total >= 3 && down_ok == down_total )) || \
     lab_die "S6 controller_down ping loss observed during offline lease ($down_ok/$down_total, AC-07)"
-  # ADR-140 (initial value): the reconnecting phase may lose at most one probe,
-  # never two in a row, because the ADR-055 gate closes briefly during apply.
-  reconn_max_run=$(awk '$2=="phase=reconnecting" { if ($3=="rc=0" && $4=="transmitted=1" && $5=="received=1") run=0; else { run++; if (run>max) max=run } } END {print max+0}' "$ping_log")
-  echo "reconnecting_max_consecutive_lost=$reconn_max_run" >> "$OUTPUT_DIR/s6-ping-summary.txt"
-  (( reconn_lost <= 1 && reconn_max_run <= 1 )) || \
-    lab_die "S6 reconnecting ping lost $reconn_lost probes, $reconn_max_run in a row (ADR-140 budget: at most 1, never consecutive)"
+  s6_assert_reconnect_loss "$ping_log" "$OUTPUT_DIR/s6-ping-summary.txt"
   (( post_total >= 4 && post_ok == post_total )) || \
     lab_die "S6 post_restart ping loss observed ($post_ok/$post_total)"
 

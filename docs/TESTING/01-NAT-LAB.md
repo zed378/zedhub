@@ -217,8 +217,8 @@ results; it cannot claim an S7 lab pass.
 For S6, ADR-114's durable `history_epoch` counter (`(base << 32) + n`) is
 implemented in `store/sqlite`, `serve.NewNetmapHub`, `internal/controller/admin`,
 and `internal/controller/netmap` and passes unit and `test/abuse` tests
-(`TestAB10_*`). Under ADR-140, `s6.sh` allows one lost probe during reconnect
-only (initial value). A backup that
+(`TestAB10_*`). Under ADR-200, `s6.sh` allows one lost probe at each agent
+during reconnect only (initial value). A backup that
 lowers the base may be refused by agents until the counter exceeds their
 installed history; a single startup does not necessarily repair this.
 
@@ -268,7 +268,7 @@ and SG-17 are deferred to Phase 5.
 - **`S3` allowed direct ping (`run.sh`):** IPv4 (`--count 4`), IPv6 (`--count 4`), and JSON (`--count 2`) `zedhub ping` from A to B via direct WireGuard (`AC-06`).
 - **`S4` (`s4.sh` and `inject/`, sourced by `run.sh`):** `S4(a)` (reverse `B -> A` ping denied, `exit 6`), `S4(b)` (`A -> C` and `C -> A/B` denied, `exit 6`), `S4(c)` (unsolicited/wrong-id/wrong-seq/wrong-family/stale-revision Echo Replies, ICMP errors, IP fragments, TCP/UDP dropped by receiving `nftables` filter), and `S4(d)` (spoofed tunnel source IPs dropped by WireGuard `AllowedIPs`) passed on the lab VM after round 33. The R39 coordinator reports all of S4, including `S4(e1)` (refused `nftables` `1.0.9` close-only gate command, `ADR-106`) and `S4(e2)`/`S4(e3)`, passing; this supersedes the earlier S4(e1) failure.
 - **`S5` revocation (`s5.sh`, sourced by `run.sh`):** grant revocation (`A -> B`, plus partial `A -> B` with `B -> A` active and late `B -> A` Echo Reply drop), `admin node disable`/`enable`/`remove` stream cut and reconnect refusal (`AB-02`/`AB-13`), terminal tombstone checks, and `ADR-031` IP non-reuse with Node E.
-- **`S6` controller restart (`s6.sh`, sourced by `run.sh`):** continuous ping across controller restart (`ADR-045` `offline-lease`) and `history_epoch` `(base << 32) + n` transition checks (`ADR-114`). The run on `615a4b8` lost one probe during reconnect, within the ADR-140 budget.
+- **`S6` controller restart (`s6.sh`, sourced by `run.sh`):** continuous ping across controller restart (`ADR-045` `offline-lease`) and `history_epoch` `(base << 32) + n` transition checks (`ADR-114`). The run on `615a4b8` lost one probe during reconnect, within the ADR-140 budget of that time (now ADR-200).
 - **`S8` teardown (`s8.sh`, sourced by `run.sh`):** `zedhub down` preserves `zedhubd` and its local socket (`ADR-109`) while removing WireGuard interfaces and `inet zedhub_filter`. S8 checks the NAT A table, clean `SIGTERM` shutdown and output for secrets (`AB-21`). ADR-145 allows one `ShutdownTimeout` for control join and another for teardown containment (`10 s` each, `20 s` total, initial values).
 
 ### Coverage limits and out-of-scope items

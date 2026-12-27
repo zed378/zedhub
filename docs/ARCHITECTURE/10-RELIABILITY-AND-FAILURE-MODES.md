@@ -96,7 +96,7 @@ The ADR-045 offline lease and clock margin are `initial value`, not measured out
 
 | Scenario | Required evidence | Phase or abuse case |
 |---|---|---|
-| Controller restart during traffic | S6 allows at most one lost probe during reconnect (`initial value`), with zero loss before restart, during the outage and after reconnect (ADR-140) | P1 exit criterion |
+| Controller restart during traffic | S6 allows at most one lost probe at each agent during reconnect (`initial value`), with zero loss before restart, during the outage and after reconnect (ADR-200) | P1 exit criterion |
 | Agent restart during controller outage | Gate is closed and live request state is empty; no packet passes until a fresh authenticated full snapshot is installed | P1; ADR-057, AB-13 |
 | Many reconnecting agents | Bounded controller resource use under subscription/reconnect pressure | P1; AB-05 |
 | Relay/direct path loss | No downgrade or plaintext fallback | P2; AB-10 |

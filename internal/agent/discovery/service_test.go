@@ -626,7 +626,20 @@ func TestStopDuringOpenTransactionAndNoGoroutineLeak(t *testing.T) {
 			t.Fatalf("sent after cancel: %d > %d", got, sentBefore)
 		}
 	})
-	if after := runtime.NumGoroutine(); after > before {
+	requireNoNewGoroutines(t, before)
+}
+
+// requireNoNewGoroutines waits, because a goroutine that has returned is still
+// counted for a moment.
+func requireNoNewGoroutines(t *testing.T, before int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	after := runtime.NumGoroutine()
+	for after > before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		after = runtime.NumGoroutine()
+	}
+	if after > before {
 		t.Fatalf("goroutines leaked: before=%d after=%d", before, after)
 	}
 }

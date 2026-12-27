@@ -3410,3 +3410,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Refusing the new stream and looking for dead ones more often (recovery then depends on that interval). Keeping the refusal (15 s of ADR-189 cannot be met). A spare relay token for each pair (helps only in the first 5 minutes and costs steady requests). Using a token twice (weakens ADR-136 and AB-08).
 
 **Consequences**: Whoever holds a stolen machine key can end the stream of the real node, within the authentication limits of ADR-060. The counter `StreamReplaced` shows replacements. The abuse test of the refusal now checks that only a proven stream replaces another.
+
+## ADR-191 — What the local diagnostic commands show
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P2-10 (FR-21, extends ADR-099) |
+| Decision maker | Product owner |
+
+**Context**: The documents ask for `zedhub netcheck` but do not say what it measures or shows. `zedhub ping` always prints "via direct WireGuard", which is wrong since traffic can use a relay (round 76).
+
+**Decision**: (1) `netcheck` starts one new STUN round to the relays of the installed view and waits for its end. It sends nothing to other targets. (2) It shows the public address of this node and the mapped address, because only root and the operator group can call it. They are never logged. (3) `status` and `ping` name the kind of path to a peer: `direct`, `relay` or `none`, and `ping` also `mixed` when the path changed. They show neither the address of the peer nor the relay.
+
+**Alternatives considered**: Hiding the own address (makes NAT problems hard to diagnose). Showing the last periodic result (can be out of date). Showing the relay ID or the address of the peer (the address reveals where the peer is).
+
+**Consequences**: Someone who shares the output of `netcheck` shares the public address of the node. A result describes one round to the own relays and proves nothing about other destinations.

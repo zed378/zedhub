@@ -70,7 +70,11 @@ table ip zhlab-${RUN_ID}-roam {
 EOF
 }
 
-roam_epoch_ms() { date +%s%3N; }
+# date of uutils coreutils drops leading zeros of %3N, so .079 s became .792 s.
+roam_epoch_ms() {
+  local us=${EPOCHREALTIME//[!0-9]/}
+  printf '%s\n' "${us%???}"
+}
 
 # roam_move INTERFACE ADDRESS GATEWAY replaces the only uplink of A. T0 is the
 # time before the change and T1 after it.

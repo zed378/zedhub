@@ -407,7 +407,20 @@ func TestPaths_IndependentInFlightSlotsAndOtherSessions(t *testing.T) {
 				}
 			}
 		}()
+		var answers sync.WaitGroup
+		stop := make(chan struct{})
+		answer := func(release <-chan struct{}, msg *controlv1.ControllerMessage) {
+			answers.Go(func() {
+				select {
+				case <-release:
+					sendCh <- msg
+				case <-stop:
+				}
+			})
+		}
 		defer func() {
+			close(stop)
+			answers.Wait() // An answer must not meet a closed channel.
 			close(sendCh)
 			wg.Wait()
 		}()
@@ -420,37 +433,25 @@ func TestPaths_IndependentInFlightSlotsAndOtherSessions(t *testing.T) {
 			switch {
 			case msg.GetSetDiscoKey() != nil:
 				discoSeen <- struct{}{}
-				go func() {
-					<-releaseOthers
-					sendCh <- keyAnswer(true)
-				}()
+				answer(releaseOthers, keyAnswer(true))
 			case msg.GetRelayTokenRequest() != nil:
 				tokenSeen <- struct{}{}
 				req := msg.GetRelayTokenRequest()
-				go func() {
-					<-releaseOthers
-					sendCh <- &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_RelayTokenResponse{
-						RelayTokenResponse: &controlv1.RelayTokenResponse{
-							RequestId: req.GetRequestId(),
-							RelayId:   req.GetRelayId(),
-							Results: []*controlv1.RelayTokenResult{
-								{DestNodeId: req.GetDestNodeIds()[0]},
-							},
+				answer(releaseOthers, &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_RelayTokenResponse{
+					RelayTokenResponse: &controlv1.RelayTokenResponse{
+						RequestId: req.GetRequestId(),
+						RelayId:   req.GetRelayId(),
+						Results: []*controlv1.RelayTokenResult{
+							{DestNodeId: req.GetDestNodeIds()[0]},
 						},
-					}}
-				}()
+					},
+				}})
 			case msg.GetSetHomeRelay() != nil:
 				homeSeen <- struct{}{}
-				go func() {
-					<-releaseHome
-					sendCh <- homeRelayAnswer(true)
-				}()
+				answer(releaseHome, homeRelayAnswer(true))
 			case msg.GetPublishCandidates() != nil:
 				candSeen <- struct{}{}
-				go func() {
-					<-releaseCand
-					sendCh <- candidatesAnswer(1)
-				}()
+				answer(releaseCand, candidatesAnswer(1))
 			}
 		}
 	})

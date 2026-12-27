@@ -45,6 +45,22 @@ s6_wait_for_committed_epoch() {
   lab_die "$label: timed out waiting for committed history_epoch (last: pending=$pending has_committed=$has_committed epoch=$epoch)"
 }
 
+# After its snapshot (seq 1) a node gets a delta when a peer publishes addresses, so
+# seq has to equal the applies since the last authentication (ADR-030, ADR-180).
+s6_wait_for_seq_from_one() {
+  local state_file=$1 log_path=$2 label=$3 attempt line pending has_committed rev epoch seq applies
+  for ((attempt=0; attempt<75; attempt++)); do
+    line=$(s6_read_install_state_meta "$state_file") || return 1
+    IFS=' ' read -r pending has_committed rev epoch seq <<<"$line"
+    applies=$(awk '/state=authenticating/ {n=0} /event=apply outcome=success/ {n++} END {print n+0}' "$log_path")
+    if [[ "$pending" == "00" && "$has_committed" == "01" ]] && (( applies > 0 && 16#$seq == applies )); then
+      return 0
+    fi
+    sleep 0.2
+  done
+  lab_die "$label: seq $seq does not match $applies applies since the reconnect"
+}
+
 s6_wait_for_status_needles() {
   local ns=$1 sock_path=$2 out_file=$3 max_attempts=$4 label=$5
   shift 5
@@ -291,8 +307,9 @@ run_s6_controller_restart() {
      "$epoch_a_after" != "$epoch_b_after" && "$epoch_a_after" != "$epoch_c_after" && "$epoch_b_after" != "$epoch_c_after" &&
      "${epoch_a_after:8:8}" != "00000000" && "${epoch_b_after:8:8}" != "00000000" && "${epoch_c_after:8:8}" != "00000000" ]] || \
     lab_die "S6 post-restart epochs do not have one base and distinct nonzero subscription counters"
-  [[ "$seq_a_after" == "0000000000000001" && "$seq_b_after" == "0000000000000001" && "$seq_c_after" == "0000000000000001" ]] || \
-    lab_die "S6 fresh snapshot after controller restart did not reset seq to 1 (A=$seq_a_after B=$seq_b_after C=$seq_c_after)"
+  s6_wait_for_seq_from_one "$state_a" "$OUTPUT_DIR/zedhubd-a.log" "S6 A post-restart seq"
+  s6_wait_for_seq_from_one "$state_b" "$OUTPUT_DIR/zedhubd-b.log" "S6 B post-restart seq"
+  s6_wait_for_seq_from_one "$state_c" "$OUTPUT_DIR/zedhubd-c.log" "S6 C post-restart seq"
   # A node that was not party to an earlier grant change may hold an older revision
   # until the fresh snapshot; require no regression and one common revision after
   # the restart (ADR-030, ADR-067).

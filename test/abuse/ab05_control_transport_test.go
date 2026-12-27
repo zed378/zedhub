@@ -79,7 +79,7 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 		_ = st.CloseSend()
 	}
 
-	// Part 2: Duplicate stream for same node_id (> 1) rejected, and slow queue overflow closes slow stream only.
+	// Part 2: A duplicate stream for the same node_id replaces the old one (ADR-190), and slow queue overflow closes slow stream only.
 	var slowOverflowed atomic.Bool
 	chal2 := newMockChallengeHandler(abCtrlNodeUUID)
 	_, ln2 := startABServer(t, transport.ServerConfig{
@@ -154,7 +154,7 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 
 	chalDup := newMockChallengeHandler(abCtrlNodeUUID)
 	ready := make(chan struct{})
-	_, lnDup := startABServer(t, transport.ServerConfig{
+	srvDup, lnDup := startABServer(t, transport.ServerConfig{
 		Certificates:     []tls.Certificate{pki.serverCert},
 		ChallengeHandler: chalDup,
 		NetmapStreamer: &mockNetmapStreamer{
@@ -189,11 +189,14 @@ func TestAB05_ControlTransport_StreamAndQueueLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	authenticateRawStream(t, sB, auth)
-	_, err = sB.Recv()
-	if status.Code(err) != codes.ResourceExhausted {
-		t.Fatalf("duplicate node stream err = %v, want ResourceExhausted", err)
+	// The new stream ends the old one, so a node still has one stream (ADR-190).
+	if _, err := sA.Recv(); err == nil || ctx.Err() != nil {
+		t.Fatalf("replaced stream err = %v, want its end before the test deadline", err)
 	}
-	_ = sA.CloseSend()
+	if got := srvDup.Admission().Snapshot().StreamReplaced; got != 1 {
+		t.Fatalf("%d streams replaced, want 1", got)
+	}
+	_ = sB.CloseSend()
 }
 
 func TestAB05_ControlTransport_HandshakeAndUnaryDeadlines(t *testing.T) {

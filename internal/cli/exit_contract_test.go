@@ -77,7 +77,7 @@ func TestCLILocalInputExitContract(t *testing.T) {
 		{"unknown-flag", []string{"status", "--SYNTHETIC_SECRET_flag"}, false, 2, "zedhub command: flag provided but not defined; use --help\n"},
 		{"invalid-timeout", []string{"status", "--timeout=0"}, false, 2, "zedhub status: invalid command flag or argument\n"},
 		{"raw-key", []string{"up", "--preauth-" + "key=" + "SYNTHETIC_SECRET_key"}, false, 2, "zedhub command: use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden\n"},
-		{"netcheck", []string{"netcheck"}, false, 2, "zedhub netcheck: netcheck is not available in Phase 1 (scheduled for Phase 2)\n"},
+		{"netcheck-extra-arg", []string{"netcheck", "extra"}, false, 2, "zedhub netcheck: invalid command flag or argument\n"},
 		{"abandon-needs-key", []string{"up", "--abandon-pending"}, false, 2, "zedhub up: --abandon-pending requires --preauth-key-file or --preauth-key-stdin\n"},
 		{"invalid-secret", []string{"up", "--preauth-key-stdin"}, false, 2, "zedhub up: use a protected regular pre-auth key file or --preauth-key-stdin (maximum 4096 input bytes)\n"},
 		{"cancelled-secret", []string{"up", "--preauth-key-stdin"}, true, 7, "zedhub up: operation timed out or was cancelled\n"},
@@ -119,6 +119,8 @@ func TestCLIResultExitContract(t *testing.T) {
 		{"invalid-status", "status", `{"state":"SYNTHETIC_SECRET_state"}`, 1, "invalid daemon status response"},
 		{"invalid-ping", "ping", `{"received":0}`, 1, "invalid daemon ping response"},
 		{"invalid-up", "up", `{"state":"SYNTHETIC_SECRET_state"}`, 1, "invalid daemon response"},
+		{"netcheck-ok", "netcheck", validNetcheckJSON(), 0, ""},
+		{"invalid-netcheck", "netcheck", `{"udp":"SYNTHETIC_SECRET_udp"}`, 1, "invalid daemon netcheck response"},
 		{"unconfirmed-up", "up", `{"state":"connecting"}`, 1, "daemon did not confirm overlay activation"},
 		{"unconfirmed-down", "down", `{"state":"connected"}`, 1, "daemon did not confirm overlay down"},
 	} {

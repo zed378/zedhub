@@ -324,6 +324,13 @@ func (m *Manager) AnnouncedHome() (string, bool) {
 	return m.announced, m.announced != ""
 }
 
+// HomeConnected reports whether the connection to the selected home relay works.
+func (m *Manager) HomeConnected() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.homeState.State == relayselect.HomeStateUp
+}
+
 // planLocked maps path-managed peers to their home relay. An empty or unknown
 // relay keeps the last value while that relay is in the map (SC-P206-2).
 func (m *Manager) planLocked(view *controlv1.NetmapSnapshot, minor uint32) map[string]string {

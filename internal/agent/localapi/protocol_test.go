@@ -57,8 +57,12 @@ func TestFrameBoundsAndStrictJSON(t *testing.T) {
 			t.Fatalf("duplicate JSON field accepted: %s: %v", input, err)
 		}
 	}
-	if _, err := DecodeRequest([]byte(`{"version":1,"method":"netcheck"}`)); !errors.Is(err, ErrUnsupported) {
+	if _, err := DecodeRequest([]byte(`{"version":1,"method":"netcheck"}`)); err != nil {
 		t.Fatalf("netcheck error = %v", err)
+	}
+	// AB-07: a caller cannot name a target.
+	if _, err := DecodeRequest([]byte(`{"version":1,"method":"netcheck","payload":{"target":"198.18.0.1:3478"}}`)); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("netcheck with a target: %v", err)
 	}
 }
 

@@ -75,7 +75,7 @@ func (r *localControlRuntime) Status(context.Context) (lifecycle.Status, error) 
 		s.ControllerConnected, s.GateOpen = true, true
 		s.Addresses = []string{"100.64.0.1/32", "fd00::1/128"}
 		s.LeaseExpires = 1796385600 // Synthetic ADR-099 metadata, not a clock input.
-		s.Peers = []lifecycle.StatusPeer{{NodeID: "peer", Addresses: []string{"100.64.0.2", "fd00::2"}, LastHandshake: 0}}
+		s.Peers = []lifecycle.StatusPeer{{NodeID: "peer", Addresses: []string{"100.64.0.2", "fd00::2"}, LastHandshake: 0, Path: localapi.PathRelay}}
 	}
 	return s, r.statusErr
 }

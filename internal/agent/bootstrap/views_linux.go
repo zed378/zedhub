@@ -9,11 +9,14 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/adapters"
 	"github.com/zed378/zedhub/internal/agent/admission"
+	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/install"
 	"github.com/zed378/zedhub/internal/agent/lifecycle"
+	"github.com/zed378/zedhub/internal/agent/localapi"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/agent/ping"
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
+	"github.com/zed378/zedhub/internal/agent/wg"
 	"github.com/zed378/zedhub/internal/controlproto"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
@@ -162,12 +165,39 @@ type localViews struct {
 	dataplane hostDataplane
 }
 
+// peerPaths reads the path that the WireGuard bind uses, not what probes found
+// (P2-10 section 08).
+type peerPaths struct{ dataplane any }
+
+func (p peerPaths) PeerPath(key [32]byte) (string, bool) {
+	source, ok := p.dataplane.(muxBindSource)
+	if !ok {
+		return "", false
+	}
+	bind := source.MuxBind()
+	if bind == nil {
+		return "", false
+	}
+	choice, managed := bind.PeerPath(key)
+	if !managed {
+		return "", false
+	}
+	switch choice.Kind {
+	case wg.PathDirect:
+		return localapi.PathDirect, true
+	case wg.PathRelay:
+		return localapi.PathRelay, true
+	default:
+		return localapi.PathNone, true
+	}
+}
+
 func (v *localViews) adapter() (*adapters.Adapter, error) {
 	s := v.slot.get()
 	if s == nil {
 		return nil, adapters.ErrUnavailable
 	}
-	return adapters.New(adapters.Config{NodeID: s.record.NodeID, NetworkID: s.record.NetworkID, Runtime: v.managed, Control: s.control, Installed: s.views, Handshakes: v.dataplane})
+	return adapters.New(adapters.Config{NodeID: s.record.NodeID, NetworkID: s.record.NetworkID, Runtime: v.managed, Control: s.control, Installed: s.views, Handshakes: v.dataplane, Paths: peerPaths{v.dataplane}})
 }
 func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 	a, err := v.adapter()
@@ -178,6 +208,23 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 		return lifecycle.Status{State: "down", Addresses: []string{}, Peers: []lifecycle.StatusPeer{}}, nil
 	}
 	return a.Status(ctx)
+}
+func (v *localViews) Netcheck(ctx context.Context) (localapi.NetcheckResult, error) {
+	status, err := v.Status(ctx)
+	if err != nil {
+		return localapi.NetcheckResult{}, err
+	}
+	s := v.slot.get()
+	if s == nil || !status.GateOpen {
+		return localapi.NetcheckResult{}, agentruntime.ErrNotConnected
+	}
+	return netcheck(ctx, netcheckSources{
+		discovery: s.discovery,
+		mapping:   s.ports.current,
+		home:      s.paths.selector.Current,
+		homeUp:    s.paths.manager.HomeConnected,
+		connected: func() bool { return s.control.Status().State == control.StateConnected },
+	})
 }
 func (v *localViews) ResolvePeer(ctx context.Context, selector string) (lifecycle.Peer, bool, error) {
 	a, err := v.adapter()

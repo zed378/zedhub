@@ -295,6 +295,7 @@ func TestAB20_LocalSocket_OperatorGroupAdmitted(t *testing.T) {
 		{name: "down", method: "down", payload: `{}`},
 		{name: "status", method: "status", payload: `{}`},
 		{name: "ping", method: "ping", payload: `{"target":"peer-test"}`},
+		{name: "netcheck", method: "netcheck", payload: `{}`},
 	}
 	rejected := []struct {
 		name     string
@@ -308,7 +309,7 @@ func TestAB20_LocalSocket_OperatorGroupAdmitted(t *testing.T) {
 		{name: "wrong_case_UP", method: "UP", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
 		{name: "wrong_case_DOWN", method: "DOWN", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
 		{name: "wrong_case_PING", method: "PING", payload: `{"target":"peer-test"}`, wantCode: "INVALID_ARGUMENT"},
-		{name: "netcheck_unimplemented", method: "netcheck", payload: `{}`, wantCode: "UNIMPLEMENTED"},
+		{name: "wrong_case_NETCHECK", method: "NETCHECK", payload: `{}`, wantCode: "INVALID_ARGUMENT"},
 	}
 
 	for _, tc := range allowed {

@@ -26,6 +26,12 @@ type HandshakeSource interface {
 	PeerHandshakes(context.Context) (wg.Handshakes, error)
 }
 
+// PathSource names the path that the next packet to a peer takes, or false when
+// the data plane does not manage the paths of this peer.
+type PathSource interface {
+	PeerPath(nodeKey [32]byte) (string, bool)
+}
+
 type Config struct {
 	NodeID     string
 	NetworkID  string
@@ -33,6 +39,7 @@ type Config struct {
 	Control    ControlSource
 	Installed  InstalledSource
 	Handshakes HandshakeSource
+	Paths      PathSource
 }
 
 // Adapter implements the local read and authorization seams. Handshake and
@@ -151,6 +158,7 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 		if stamp := handshakes[p.NodePublicKey]; !stamp.IsZero() && stamp.Unix() > 0 {
 			peer.LastHandshake = stamp.Unix()
 		}
+		peer.Path = a.pathOf(p.NodePublicKey, handshakes)
 		s.Peers = append(s.Peers, peer)
 	}
 	return s, nil
@@ -179,19 +187,40 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 	}
 	for _, p := range v.Peers {
 		if p.NodeID == selector || addrErr == nil && slices.Contains(p.Addresses, addr) {
-			if lifetime.Err() != nil {
-				return lifecycle.Peer{}, false, nil
-			}
 			addresses := slices.Clone(p.Addresses)
 			if addrErr == nil {
 				// ADR-116: an explicit overlay address must not let the
 				// lifecycle family selection redirect the probe to another IP.
 				addresses = []netip.Addr{addr}
 			}
-			return lifecycle.Peer{NodeID: p.NodeID, Addresses: addresses, Active: true, MayInitiateEcho: p.MayInitiateEcho}, true, nil
+			handshakes := wg.Handshakes{}
+			if a.cfg.Handshakes != nil {
+				// Without a reading only the reported path is less exact.
+				if h, err := a.cfg.Handshakes.PeerHandshakes(ctx); err == nil {
+					handshakes = h
+				}
+			}
+			if lifetime.Err() != nil {
+				return lifecycle.Peer{}, false, nil
+			}
+			return lifecycle.Peer{NodeID: p.NodeID, Addresses: addresses, Active: true, MayInitiateEcho: p.MayInitiateEcho, Path: a.pathOf(p.NodePublicKey, handshakes)}, true, nil
 		}
 	}
 	return lifecycle.Peer{}, false, nil
+}
+
+// pathOf reports the path of a peer (ADR-191). A peer without managed paths uses
+// its configured endpoint, which a handshake proves to work.
+func (a *Adapter) pathOf(key [32]byte, handshakes wg.Handshakes) string {
+	if a.cfg.Paths != nil {
+		if kind, managed := a.cfg.Paths.PeerPath(key); managed {
+			return kind
+		}
+	}
+	if stamp := handshakes[key]; !stamp.IsZero() && stamp.Unix() > 0 {
+		return localapi.PathDirect
+	}
+	return localapi.PathNone
 }
 
 func (a *Adapter) ProbeContext(ctx context.Context, target netip.Addr) (context.Context, error) {

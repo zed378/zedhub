@@ -26,7 +26,7 @@ func TestAB21_CLIContractStableSocketOutput(t *testing.T) {
 		"nodeID": "node-local", "networkID": "network-local",
 		"addresses": []any{"100.64.0.1/32", "fd00::1/128"},
 		"gateOpen":  true, "leaseExpires": float64(1796385600),
-		"peers": []any{map[string]any{"nodeID": "peer", "addresses": []any{"100.64.0.2", "fd00::2"}, "lastHandshake": float64(0)}},
+		"peers": []any{map[string]any{"nodeID": "peer", "addresses": []any{"100.64.0.2", "fd00::2"}, "lastHandshake": float64(0), "path": "relay"}},
 	}
 	first := localControlCLI(t, socket, 0, "status", "--json")
 	second := localControlCLI(t, socket, 0, "--json", "status")
@@ -35,7 +35,7 @@ func TestAB21_CLIContractStableSocketOutput(t *testing.T) {
 		t.Fatal("status JSON schema or deterministic encoding changed")
 	}
 	text := localControlCLI(t, socket, 0, "status")
-	for _, field := range []string{"State: connected", "Controller: connected", "Packet gate: open", "Peers (1 visible):", "last handshake: 0"} {
+	for _, field := range []string{"State: connected", "Controller: connected", "Packet gate: open", "Peers (1 visible):", "last handshake: 0, path: relay"} {
 		if !strings.Contains(text, field) {
 			t.Fatal("text status omitted operational state")
 		}

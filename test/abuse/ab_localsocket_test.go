@@ -66,7 +66,7 @@ func TestAB04_LocalSocket_OversizedMalformedAndFuzzedRequests(t *testing.T) {
 		{name: "wrong_method_empty", input: []byte(`{"version":1,"method":""}`), wantErr: localapi.ErrInvalidRequest},
 		{name: "wrong_method_case_status", input: []byte(`{"version":1,"method":"Status"}`), wantErr: localapi.ErrInvalidRequest},
 		{name: "wrong_method_case_up", input: []byte(`{"version":1,"method":"UP"}`), wantErr: localapi.ErrInvalidRequest},
-		{name: "wrong_method_netcheck", input: []byte(`{"version":1,"method":"netcheck"}`), wantErr: localapi.ErrUnsupported},
+		{name: "netcheck_with_target", input: []byte(`{"version":1,"method":"netcheck","payload":{"target":"198.18.0.1:3478"}}`), wantErr: localapi.ErrInvalidRequest},
 	}
 	for _, tc := range decodeCases {
 		t.Run("decode/"+tc.name, func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestAB21_LocalSocket_SecretsRedactedInResponsesErrorsAndLogs(t *testing.T) 
 }
 
 func TestAB21_LocalSocket_ADR099PayloadsExposeOnlyOperationalFields(t *testing.T) {
-	status, err := json.Marshal(localapi.StatusResult{State: "running", Peers: []localapi.PeerStatus{{NodeID: "peer-test"}}})
+	status, err := json.Marshal(localapi.StatusResult{State: "running", Peers: []localapi.PeerStatus{{NodeID: "peer-test", Path: localapi.PathRelay}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,11 +229,11 @@ func TestAB21_LocalSocket_ADR099PayloadsExposeOnlyOperationalFields(t *testing.T
 	if err := json.Unmarshal(statusFields["peers"], &peers); err != nil || len(peers) != 1 {
 		t.Fatalf("peer status payload = %s (%v)", statusFields["peers"], err)
 	}
-	if len(peers[0]) != 3 {
+	if _, ok := peers[0]["path"]; !ok || len(peers[0]) != 4 {
 		t.Fatalf("peer status exposes unexpected fields: %s", statusFields["peers"])
 	}
 
-	ping, err := json.Marshal(localapi.PingResult{Transmitted: 1})
+	ping, err := json.Marshal(localapi.PingResult{Transmitted: 1, Path: localapi.PathRelay})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestAB21_LocalSocket_ADR099PayloadsExposeOnlyOperationalFields(t *testing.T
 	if err := json.Unmarshal(ping, &pingFields); err != nil {
 		t.Fatal(err)
 	}
-	if len(pingFields) != 5 {
+	if _, ok := pingFields["path"]; !ok || len(pingFields) != 6 {
 		t.Fatalf("ping payload has unexpected fields: %s", ping)
 	}
 }

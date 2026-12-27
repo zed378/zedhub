@@ -221,7 +221,7 @@ func TestLocalProtocolCompatibilityAndVersioning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// P1-11: planned P2 netcheck method must return UNIMPLEMENTED on direct Handler calls too.
+	// A handler without a checker must fail closed, not panic.
 	resp, err := h.Handle(context.Background(), localapi.Request{
 		Version: localapi.ProtocolVersion,
 		Method:  "netcheck",
@@ -230,8 +230,8 @@ func TestLocalProtocolCompatibilityAndVersioning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.OK || resp.Version != localapi.ProtocolVersion || resp.Error == nil || resp.Error.Code != "UNIMPLEMENTED" {
-		t.Fatalf("netcheck response = %+v, want UNIMPLEMENTED at v%d", resp, localapi.ProtocolVersion)
+	if resp.OK || resp.Version != localapi.ProtocolVersion || resp.Error == nil || resp.Error.Code != "INTERNAL" {
+		t.Fatalf("netcheck response = %+v, want INTERNAL at v%d", resp, localapi.ProtocolVersion)
 	}
 
 	for _, req := range []localapi.Request{

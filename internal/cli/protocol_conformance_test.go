@@ -59,6 +59,19 @@ func TestAB04_CLI_LocalProtocolRequestConformance(t *testing.T) {
 		t.Fatal("client and server framing limits differ")
 	}
 	key := "zhpa_" + strings.Repeat("A", 43)
+	// Encoded from the agent's own type, so a renamed field fails here (ADR-191).
+	const relayID = "11111111-2222-4333-8444-555555555555"
+	check, err := json.Marshal(localapi.NetcheckResult{
+		ControllerConnected: true, UDP: localapi.UDPReachable,
+		IPv4:      localapi.NetcheckFamily{Mapping: "endpoint-independent", Address: "198.51.100.7:51820"},
+		IPv6:      localapi.NetcheckFamily{Mapping: "indeterminate"},
+		HomeRelay: relayID, HomeRelayState: localapi.RelayConnected,
+		Relays:      []localapi.NetcheckRelay{{RelayID: relayID, Home: true, Answered: true, LatencyMS: 12.5}},
+		PortMapping: localapi.NetcheckPortMapping{Active: true, Protocol: "nat_pmp", Address: "198.51.100.7:40000"},
+	})
+	if err != nil {
+		t.Fatal("could not encode the netcheck result")
+	}
 	for _, tc := range []struct {
 		name, method, stdin, reply string
 		args                       []string
@@ -71,6 +84,7 @@ func TestAB04_CLI_LocalProtocolRequestConformance(t *testing.T) {
 		{"up-controller-key", "up", key + "\n", `{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`, []string{"up", "--controller", "https://example.invalid/", "--preauth-key-stdin"}, localapi.UpRequest{ControllerURL: "https://example.invalid", PreauthKey: key}},
 		{"down", "down", "", `{"state":"down"}`, []string{"down"}, localapi.DownRequest{}},
 		{"status", "status", "", `{"state":"down","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`, []string{"status"}, localapi.StatusRequest{}},
+		{"netcheck", "netcheck", "", string(check), []string{"netcheck"}, struct{}{}},
 		{"ping-defaults", "ping", "", `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`, []string{"ping", "node-B"}, struct {
 			Target    string `json:"target"`
 			Count     int    `json:"count"`
@@ -145,7 +159,7 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 		{"INTERNAL", 1, "daemon rejected the operation; inspect daemon status"},
 		{"SYNTHETIC_SECRET_FUTURE_CODE", 1, "daemon rejected the operation; inspect daemon status"},
 	} {
-		for _, method := range []string{"up", "down", "status", "ping"} {
+		for _, method := range []string{"up", "down", "status", "ping", "netcheck"} {
 			for _, machine := range []bool{false, true} {
 				t.Run(tc.code+"/"+method+map[bool]string{false: "/human", true: "/json"}[machine], func(t *testing.T) {
 					response := localapi.Response{Error: &localapi.RPCError{Code: tc.code, Message: "SYNTHETIC_SECRET_remote_diagnostic"}}

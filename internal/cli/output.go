@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"net/netip"
 	"regexp"
 	"strings"
 	"unicode"
 
 	"github.com/zed378/zedhub/internal/cli/localclient"
+	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
 )
 
@@ -49,16 +54,23 @@ type operationWire struct {
 	Peers               []*peerWire `json:"peers,omitempty"`
 }
 
+const (
+	maxNetcheckRelays    = 16
+	maxNetcheckLatencyMS = 60000
+)
+
 type peerResult struct {
 	NodeID        string   `json:"nodeID"`
 	Addresses     []string `json:"addresses"`
 	LastHandshake int64    `json:"lastHandshake"`
+	Path          string   `json:"path,omitempty"`
 }
 
 type peerWire struct {
-	NodeID        string    `json:"nodeID"`
-	Addresses     []*string `json:"addresses"`
-	LastHandshake int64     `json:"lastHandshake"`
+	NodeID        string          `json:"nodeID"`
+	Addresses     []*string       `json:"addresses"`
+	LastHandshake int64           `json:"lastHandshake"`
+	Path          json.RawMessage `json:"path,omitempty"`
 }
 
 type statusResult struct {
@@ -91,14 +103,79 @@ type pingResult struct {
 	RTTMinMs    float64 `json:"rttMinMs"`
 	RTTAvgMs    float64 `json:"rttAvgMs"`
 	RTTMaxMs    float64 `json:"rttMaxMs"`
+	Path        string  `json:"path,omitempty"`
 }
 
 type pingWire struct {
-	Transmitted *uint32  `json:"transmitted"`
-	Received    *uint32  `json:"received"`
-	RTTMinMs    *float64 `json:"rttMinMs"`
-	RTTAvgMs    *float64 `json:"rttAvgMs"`
-	RTTMaxMs    *float64 `json:"rttMaxMs"`
+	Transmitted *uint32         `json:"transmitted"`
+	Received    *uint32         `json:"received"`
+	RTTMinMs    *float64        `json:"rttMinMs"`
+	RTTAvgMs    *float64        `json:"rttAvgMs"`
+	RTTMaxMs    *float64        `json:"rttMaxMs"`
+	Path        json.RawMessage `json:"path,omitempty"`
+}
+
+// netcheckResult mirrors localapi.NetcheckResult without importing the agent package.
+// AB-21: it holds this node's public addresses, so Format and LogValue redact it.
+type netcheckResult struct {
+	ControllerConnected bool                `json:"controllerConnected"`
+	UDP                 string              `json:"udp"`
+	IPv4                netcheckFamily      `json:"ipv4"`
+	IPv6                netcheckFamily      `json:"ipv6"`
+	HomeRelay           string              `json:"homeRelay"`
+	HomeRelayState      string              `json:"homeRelayState"`
+	Relays              []netcheckRelay     `json:"relays"`
+	PortMapping         netcheckPortMapping `json:"portMapping"`
+}
+
+func (netcheckResult) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (netcheckResult) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
+
+type netcheckFamily struct {
+	Mapping string `json:"mapping"`
+	Address string `json:"address"`
+}
+
+type netcheckRelay struct {
+	RelayID   string  `json:"relayID"`
+	Home      bool    `json:"home"`
+	Answered  bool    `json:"answered"`
+	LatencyMS float64 `json:"latencyMs"`
+}
+
+type netcheckPortMapping struct {
+	Active   bool   `json:"active"`
+	Protocol string `json:"protocol"`
+	Address  string `json:"address"`
+}
+
+type netcheckWire struct {
+	ControllerConnected *bool                    `json:"controllerConnected"`
+	UDP                 *string                  `json:"udp"`
+	IPv4                *netcheckFamilyWire      `json:"ipv4"`
+	IPv6                *netcheckFamilyWire      `json:"ipv6"`
+	HomeRelay           *string                  `json:"homeRelay"`
+	HomeRelayState      *string                  `json:"homeRelayState"`
+	Relays              *[]*netcheckRelayWire    `json:"relays"`
+	PortMapping         *netcheckPortMappingWire `json:"portMapping"`
+}
+
+type netcheckFamilyWire struct {
+	Mapping *string `json:"mapping"`
+	Address *string `json:"address"`
+}
+
+type netcheckRelayWire struct {
+	RelayID   *string  `json:"relayID"`
+	Home      *bool    `json:"home"`
+	Answered  *bool    `json:"answered"`
+	LatencyMS *float64 `json:"latencyMs"`
+}
+
+type netcheckPortMappingWire struct {
+	Active   *bool   `json:"active"`
+	Protocol *string `json:"protocol"`
+	Address  *string `json:"address"`
 }
 
 func (r Runner) render(c command, b json.RawMessage) int {
@@ -107,7 +184,11 @@ func (r Runner) render(c command, b json.RawMessage) int {
 		if localclient.Decode(b, &wire) != nil || wire.Transmitted == nil || wire.Received == nil || wire.RTTMinMs == nil || wire.RTTAvgMs == nil || wire.RTTMaxMs == nil {
 			return r.failure(c.method, 1, "invalid daemon ping response")
 		}
-		p := pingResult{Transmitted: *wire.Transmitted, Received: *wire.Received, RTTMinMs: *wire.RTTMinMs, RTTAvgMs: *wire.RTTAvgMs, RTTMaxMs: *wire.RTTMaxMs}
+		path, ok := decodeOptionalPath(wire.Path, true)
+		if !ok {
+			return r.failure(c.method, 1, "invalid daemon ping response")
+		}
+		p := pingResult{Transmitted: *wire.Transmitted, Received: *wire.Received, RTTMinMs: *wire.RTTMinMs, RTTAvgMs: *wire.RTTAvgMs, RTTMaxMs: *wire.RTTMaxMs, Path: path}
 		if p.Transmitted < 1 || int64(p.Transmitted) > int64(c.count) || p.Received > p.Transmitted || p.RTTMinMs < 0 || p.RTTAvgMs < p.RTTMinMs || p.RTTMaxMs < p.RTTAvgMs || (p.Received == 0 && (p.RTTMinMs != 0 || p.RTTAvgMs != 0 || p.RTTMaxMs != 0)) {
 			return r.failure(c.method, 1, "invalid daemon ping response")
 		}
@@ -119,11 +200,25 @@ func (r Runner) render(c command, b json.RawMessage) int {
 			return r.jsonOutput(p, code)
 		}
 		var text strings.Builder
-		fmt.Fprintf(&text, "PING %s via direct WireGuard:\n%d probes transmitted, %d replies matched\nRTT min/avg/max = %.3f/%.3f/%.3f ms\n", safeText(c.target), p.Transmitted, p.Received, p.RTTMinMs, p.RTTAvgMs, p.RTTMaxMs)
+		fmt.Fprintf(&text, "%s\n%d probes transmitted, %d replies matched\nRTT min/avg/max = %.3f/%.3f/%.3f ms\n", pingHeader(safeText(c.target), p.Path), p.Transmitted, p.Received, p.RTTMinMs, p.RTTAvgMs, p.RTTMaxMs)
 		if r.output(diag.Redact(text.String())) != 0 {
 			return 1
 		}
 		return code
+	}
+
+	if c.method == "netcheck" {
+		n, ok := decodeNetcheck(b)
+		if !ok {
+			return r.failure(c.method, 1, "invalid daemon netcheck response")
+		}
+		if c.json {
+			return r.jsonOutput(n, 0)
+		}
+		if r.output(netcheckText(n)) != 0 {
+			return 1
+		}
+		return 0
 	}
 
 	if c.method == "status" {
@@ -208,9 +303,247 @@ func decodePeers(in []*peerWire) ([]peerResult, bool) {
 		if !ok {
 			return nil, false
 		}
-		out[i] = peerResult{NodeID: p.NodeID, Addresses: addresses, LastHandshake: p.LastHandshake}
+		path, ok := decodeOptionalPath(p.Path, false)
+		if !ok {
+			return nil, false
+		}
+		out[i] = peerResult{NodeID: p.NodeID, Addresses: addresses, LastHandshake: p.LastHandshake, Path: path}
 	}
 	return out, true
+}
+
+// decodeOptionalPath uses RawMessage so an explicit JSON null is rejected while
+// an omitted field remains valid for older daemons (ADR-191, spec 09).
+func decodeOptionalPath(raw json.RawMessage, allowMixed bool) (string, bool) {
+	if len(raw) == 0 {
+		return "", true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(trimmed, &s) != nil {
+		return "", false
+	}
+	switch s {
+	case "direct", "relay", "none":
+		return s, true
+	case "mixed":
+		return s, allowMixed
+	default:
+		return "", false
+	}
+}
+
+func pingHeader(target, path string) string {
+	switch path {
+	case "direct":
+		return fmt.Sprintf("PING %s via direct WireGuard:", target)
+	case "relay":
+		return fmt.Sprintf("PING %s via relayed WireGuard:", target)
+	case "mixed":
+		return fmt.Sprintf("PING %s via changing paths:", target)
+	case "none":
+		return fmt.Sprintf("PING %s without a path:", target)
+	default:
+		return fmt.Sprintf("PING %s:", target)
+	}
+}
+
+func decodeNetcheck(b json.RawMessage) (netcheckResult, bool) {
+	var wire netcheckWire
+	if localclient.Decode(b, &wire) != nil ||
+		wire.ControllerConnected == nil ||
+		wire.UDP == nil ||
+		wire.IPv4 == nil || wire.IPv4.Mapping == nil || wire.IPv4.Address == nil ||
+		wire.IPv6 == nil || wire.IPv6.Mapping == nil || wire.IPv6.Address == nil ||
+		wire.HomeRelay == nil || wire.HomeRelayState == nil ||
+		wire.Relays == nil ||
+		wire.PortMapping == nil || wire.PortMapping.Active == nil || wire.PortMapping.Protocol == nil || wire.PortMapping.Address == nil {
+		return netcheckResult{}, false
+	}
+	if !validNetcheckUDP(*wire.UDP) || !validNetcheckHomeRelayState(*wire.HomeRelayState) {
+		return netcheckResult{}, false
+	}
+	if (*wire.HomeRelayState == "none") != (*wire.HomeRelay == "") {
+		return netcheckResult{}, false
+	}
+	if *wire.HomeRelay != "" && controlproto.ValidateCanonicalUUID(*wire.HomeRelay) != nil {
+		return netcheckResult{}, false
+	}
+	if !validNetcheckMapping(*wire.IPv4.Mapping) || !validNetcheckMapping(*wire.IPv6.Mapping) {
+		return netcheckResult{}, false
+	}
+	if *wire.IPv4.Address != "" && !validNetcheckAddrPort(*wire.IPv4.Address, 4) {
+		return netcheckResult{}, false
+	}
+	if *wire.IPv6.Address != "" && !validNetcheckAddrPort(*wire.IPv6.Address, 6) {
+		return netcheckResult{}, false
+	}
+	if !validNetcheckPortMapProtocol(*wire.PortMapping.Protocol) {
+		return netcheckResult{}, false
+	}
+	if (*wire.PortMapping.Protocol == "none") != (!*wire.PortMapping.Active) {
+		return netcheckResult{}, false
+	}
+	if *wire.PortMapping.Address != "" && !validNetcheckAddrPort(*wire.PortMapping.Address, 0) {
+		return netcheckResult{}, false
+	}
+	if len(*wire.Relays) > maxNetcheckRelays {
+		return netcheckResult{}, false
+	}
+	relays := make([]netcheckRelay, len(*wire.Relays))
+	seen := make(map[string]struct{}, len(*wire.Relays))
+	homes := 0
+	for i, rw := range *wire.Relays {
+		if rw == nil || rw.RelayID == nil || rw.Home == nil || rw.Answered == nil || rw.LatencyMS == nil {
+			return netcheckResult{}, false
+		}
+		if controlproto.ValidateCanonicalUUID(*rw.RelayID) != nil {
+			return netcheckResult{}, false
+		}
+		if _, dup := seen[*rw.RelayID]; dup {
+			return netcheckResult{}, false
+		}
+		seen[*rw.RelayID] = struct{}{}
+		if *rw.Home {
+			homes++
+			if homes > 1 {
+				return netcheckResult{}, false
+			}
+		}
+		lat := *rw.LatencyMS
+		if math.IsNaN(lat) || math.IsInf(lat, 0) || lat < 0 || math.Signbit(lat) || lat > maxNetcheckLatencyMS {
+			return netcheckResult{}, false
+		}
+		if !*rw.Answered && lat != 0 {
+			return netcheckResult{}, false
+		}
+		relays[i] = netcheckRelay{
+			RelayID:   *rw.RelayID,
+			Home:      *rw.Home,
+			Answered:  *rw.Answered,
+			LatencyMS: lat,
+		}
+	}
+	return netcheckResult{
+		ControllerConnected: *wire.ControllerConnected,
+		UDP:                 *wire.UDP,
+		IPv4:                netcheckFamily{Mapping: *wire.IPv4.Mapping, Address: *wire.IPv4.Address},
+		IPv6:                netcheckFamily{Mapping: *wire.IPv6.Mapping, Address: *wire.IPv6.Address},
+		HomeRelay:           *wire.HomeRelay,
+		HomeRelayState:      *wire.HomeRelayState,
+		Relays:              relays,
+		PortMapping: netcheckPortMapping{
+			Active:   *wire.PortMapping.Active,
+			Protocol: *wire.PortMapping.Protocol,
+			Address:  *wire.PortMapping.Address,
+		},
+	}, true
+}
+
+func validNetcheckUDP(s string) bool {
+	switch s {
+	case "reachable", "unreachable", "unknown":
+		return true
+	default:
+		return false
+	}
+}
+
+func validNetcheckHomeRelayState(s string) bool {
+	switch s {
+	case "connected", "disconnected", "none":
+		return true
+	default:
+		return false
+	}
+}
+
+func validNetcheckMapping(s string) bool {
+	switch s {
+	case "indeterminate", "endpoint-independent", "port-dependent", "address-dependent":
+		return true
+	default:
+		return false
+	}
+}
+
+func validNetcheckPortMapProtocol(s string) bool {
+	switch s {
+	case "pcp", "nat_pmp", "upnp", "none":
+		return true
+	default:
+		return false
+	}
+}
+
+func validNetcheckAddrPort(s string, wantFamily int) bool {
+	ap, err := netip.ParseAddrPort(s)
+	if err != nil || !ap.IsValid() || ap.Port() == 0 || ap.String() != s {
+		return false
+	}
+	addr := ap.Addr()
+	if addr.Zone() != "" || addr.Is4In6() || addr.IsUnspecified() || addr.IsMulticast() {
+		return false
+	}
+	switch wantFamily {
+	case 4:
+		return addr.Is4()
+	case 6:
+		return addr.Is6()
+	default:
+		return addr.Is4() || addr.Is6()
+	}
+}
+
+func netcheckText(n netcheckResult) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "UDP: %s\n", safeText(n.UDP))
+	writeNetcheckFamily(&text, "IPv4", n.IPv4)
+	writeNetcheckFamily(&text, "IPv6", n.IPv6)
+	if n.HomeRelay == "" {
+		text.WriteString("Home relay: none\n")
+	} else {
+		fmt.Fprintf(&text, "Home relay: %s (%s)\n", safeText(n.HomeRelay), safeText(n.HomeRelayState))
+	}
+	fmt.Fprintf(&text, "Relays (%d):\n", len(n.Relays))
+	for _, rel := range n.Relays {
+		suffix := ""
+		if rel.Home {
+			suffix = " (home)"
+		}
+		if !rel.Answered {
+			fmt.Fprintf(&text, "  %s: no answer over UDP%s\n", safeText(rel.RelayID), suffix)
+		} else if rel.LatencyMS == 0 {
+			fmt.Fprintf(&text, "  %s: answered, time not measured%s\n", safeText(rel.RelayID), suffix)
+		} else {
+			fmt.Fprintf(&text, "  %s: %.1f ms%s\n", safeText(rel.RelayID), rel.LatencyMS, suffix)
+		}
+	}
+	if !n.PortMapping.Active {
+		text.WriteString("Port mapping: none\n")
+	} else if n.PortMapping.Address == "" {
+		fmt.Fprintf(&text, "Port mapping: %s\n", safeText(n.PortMapping.Protocol))
+	} else {
+		fmt.Fprintf(&text, "Port mapping: %s, %s\n", safeText(n.PortMapping.Protocol), safeText(n.PortMapping.Address))
+	}
+	controller := "disconnected"
+	if n.ControllerConnected {
+		controller = "connected"
+	}
+	fmt.Fprintf(&text, "Controller: %s\n", controller)
+	text.WriteString("These are observations of one check. They do not show which inbound packets the NAT lets through.\n")
+	return diag.Redact(text.String())
+}
+
+func writeNetcheckFamily(text *strings.Builder, label string, f netcheckFamily) {
+	addr := "no address"
+	if f.Address != "" {
+		addr = safeText(f.Address)
+	}
+	fmt.Fprintf(text, "%s: %s (mapping: %s)\n", label, addr, safeText(f.Mapping))
 }
 
 func decodeOperation(b json.RawMessage) (operationResult, bool) {
@@ -299,7 +632,11 @@ func statusText(s statusResult) string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "State: %s\nController: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\nPacket gate: %s\nLease expires (Unix seconds): %d\nPeers (%d visible):\n", s.State, controller, s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "), gate, s.LeaseExpires, len(s.Peers))
 	for _, peer := range s.Peers {
-		fmt.Fprintf(&text, "  %s: %s (last handshake: %d)\n", peer.NodeID, strings.Join(peer.Addresses, ", "), peer.LastHandshake)
+		if peer.Path != "" {
+			fmt.Fprintf(&text, "  %s: %s (last handshake: %d, path: %s)\n", peer.NodeID, strings.Join(peer.Addresses, ", "), peer.LastHandshake, peer.Path)
+		} else {
+			fmt.Fprintf(&text, "  %s: %s (last handshake: %d)\n", peer.NodeID, strings.Join(peer.Addresses, ", "), peer.LastHandshake)
+		}
 	}
 	return diag.Redact(text.String())
 }

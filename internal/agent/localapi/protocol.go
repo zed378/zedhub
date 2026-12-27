@@ -30,7 +30,6 @@ var (
 	ErrFrameTooLarge  = errors.New("local request or response exceeds size limit")
 	ErrInvalidFrame   = errors.New("invalid local request frame")
 	ErrInvalidRequest = errors.New("invalid local request")
-	ErrUnsupported    = errors.New("unsupported local operation")
 )
 
 // Request is the versioned local RPC envelope. Payload is method-specific JSON.
@@ -89,7 +88,17 @@ type PeerStatus struct {
 	NodeID        string   `json:"nodeID"`
 	Addresses     []string `json:"addresses"`
 	LastHandshake int64    `json:"lastHandshake"`
+	Path          string   `json:"path,omitempty"`
 }
+
+// Path kinds of PeerStatus and PingResult (ADR-191). They never name the relay
+// or the address of the peer.
+const (
+	PathDirect = "direct"
+	PathRelay  = "relay"
+	PathNone   = "none"
+	PathMixed  = "mixed" // only in PingResult: the path changed during the run
+)
 
 type PingRequest struct {
 	Target    string `json:"target"`
@@ -105,9 +114,59 @@ type PingResult struct {
 	RTTMinMS    float64 `json:"rttMinMs"`
 	RTTAvgMS    float64 `json:"rttAvgMs"`
 	RTTMaxMS    float64 `json:"rttMaxMs"`
+	Path        string  `json:"path,omitempty"`
 }
 
-var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true}
+// NetcheckResult describes one STUN round to the relays of the installed view
+// (ADR-191). It holds addresses of this node, so it must never be logged (AB-21).
+type NetcheckResult struct {
+	ControllerConnected bool                `json:"controllerConnected"`
+	UDP                 string              `json:"udp"` // reachable, unreachable or unknown (no STUN server)
+	IPv4                NetcheckFamily      `json:"ipv4"`
+	IPv6                NetcheckFamily      `json:"ipv6"`
+	HomeRelay           string              `json:"homeRelay"`      // relay ID, empty without a home relay
+	HomeRelayState      string              `json:"homeRelayState"` // connected, disconnected or none
+	Relays              []NetcheckRelay     `json:"relays"`
+	PortMapping         NetcheckPortMapping `json:"portMapping"`
+}
+
+// Values of NetcheckResult.UDP and NetcheckResult.HomeRelayState.
+const (
+	UDPReachable      = "reachable"
+	UDPUnreachable    = "unreachable"
+	UDPUnknown        = "unknown"
+	RelayConnected    = "connected"
+	RelayDisconnected = "disconnected"
+	RelayNone         = "none"
+)
+
+// NetcheckFamily is what the round observed for one address family. Mapping is
+// indeterminate, endpoint-independent, port-dependent or address-dependent.
+type NetcheckFamily struct {
+	Mapping string `json:"mapping"`
+	Address string `json:"address"` // public address and port, or empty
+}
+
+// NetcheckRelay is the answer of one relay. LatencyMS is 0 when the round gave no
+// usable time, also when the relay answered a retransmission.
+type NetcheckRelay struct {
+	RelayID   string  `json:"relayID"`
+	Home      bool    `json:"home"`
+	Answered  bool    `json:"answered"`
+	LatencyMS float64 `json:"latencyMs"`
+}
+
+// NetcheckPortMapping is the mapping on the local router (ADR-187).
+type NetcheckPortMapping struct {
+	Active   bool   `json:"active"`
+	Protocol string `json:"protocol"` // pcp, nat_pmp, upnp or none
+	Address  string `json:"address"`
+}
+
+func (NetcheckResult) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (NetcheckResult) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
+
+var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true}
 
 func ReadFrame(r io.Reader, max uint32) ([]byte, error) {
 	if max == 0 {
@@ -203,9 +262,6 @@ func ValidateRequest(req Request) error {
 		return fmt.Errorf("%w: protocol version", ErrInvalidRequest)
 	}
 	if !allowedMethods[req.Method] {
-		if req.Method == "netcheck" {
-			return ErrUnsupported
-		}
 		return fmt.Errorf("%w: method", ErrInvalidRequest)
 	}
 	if len(req.Payload) == 0 {
@@ -223,7 +279,7 @@ func ValidateRequest(req Request) error {
 		if p.NetworkID != "" && controlproto.ValidateCanonicalUUID(p.NetworkID) != nil {
 			return ErrInvalidRequest
 		}
-	case "down", "status":
+	case "down", "status", "netcheck":
 		var p struct{}
 		if err := decodePayload(req.Payload, &p); err != nil {
 			return err

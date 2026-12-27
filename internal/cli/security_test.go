@@ -96,6 +96,9 @@ func cliResultSeeds() []struct {
 		{[]byte(`{"transmitted":2,"received":3,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`), true},
 		{[]byte(`{"transmitted":1,"received":0,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`), true},
 		{[]byte(`{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1,"extra":true}`), true},
+		{[]byte(`{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1,"path":"relay"}`), true},
+		{[]byte(`{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1,"path":null}`), true},
+		{[]byte(`{"state":"connected","controllerConnected":true,"nodeID":"n","networkID":"n","addresses":[],"gateOpen":true,"leaseExpires":0,"peers":[{"nodeID":"p","addresses":[],"lastHandshake":0,"path":"mixed"}]}`), false},
 	}
 }
 
@@ -106,6 +109,14 @@ func confirmedStatusResult(b []byte) bool {
 	}
 	if wire.State == nil || wire.ControllerConnected == nil || wire.NodeID == nil || wire.NetworkID == nil || wire.Addresses == nil || wire.GateOpen == nil || wire.LeaseExpires == nil || wire.Peers == nil || !validState(*wire.State) {
 		return false
+	}
+	for _, peer := range *wire.Peers {
+		if peer == nil {
+			return false
+		}
+		if _, ok := decodeOptionalPath(peer.Path, false); !ok {
+			return false
+		}
 	}
 	return !containsNullListElement(b)
 }
@@ -118,7 +129,11 @@ func confirmedPingResult(b []byte, count int) bool {
 	if wire.Transmitted == nil || wire.Received == nil || wire.RTTMinMs == nil || wire.RTTAvgMs == nil || wire.RTTMaxMs == nil {
 		return false
 	}
-	p := pingResult{Transmitted: *wire.Transmitted, Received: *wire.Received, RTTMinMs: *wire.RTTMinMs, RTTAvgMs: *wire.RTTAvgMs, RTTMaxMs: *wire.RTTMaxMs}
+	path, ok := decodeOptionalPath(wire.Path, true)
+	if !ok {
+		return false
+	}
+	p := pingResult{Transmitted: *wire.Transmitted, Received: *wire.Received, RTTMinMs: *wire.RTTMinMs, RTTAvgMs: *wire.RTTAvgMs, RTTMaxMs: *wire.RTTMaxMs, Path: path}
 	return p.Transmitted >= 1 && int64(p.Transmitted) <= int64(count) && p.Received <= p.Transmitted && p.RTTMinMs >= 0 && p.RTTAvgMs >= p.RTTMinMs && p.RTTMaxMs >= p.RTTAvgMs && (p.Received != 0 || (p.RTTMinMs == 0 && p.RTTAvgMs == 0 && p.RTTMaxMs == 0))
 }
 

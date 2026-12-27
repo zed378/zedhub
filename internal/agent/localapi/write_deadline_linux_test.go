@@ -21,7 +21,7 @@ func TestAB04_ServerRejectWriteDeadline(t *testing.T) {
 		body string
 	}{
 		{"invalid_request", `{"version":1,"method":"status","unexpected":true}`},
-		{"unsupported_operation", `{"version":1,"method":"netcheck"}`},
+		{"unknown_method", `{"version":1,"method":"export-keys"}`},
 	} {
 		t.Run(request.name, func(t *testing.T) {
 			fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)

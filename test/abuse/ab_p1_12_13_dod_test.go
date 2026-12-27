@@ -63,16 +63,17 @@ func TestAB21_P112DoD_EnrollmentBufferWipedOnEveryOutcome(t *testing.T) {
 }
 
 // AB-21/P1-12: the renderer must preserve actual partial/no-reply counts,
-// refuse impossible summaries, and describe only the P1 direct path.
+// refuse impossible summaries, and name only the path that the agent reported (ADR-191).
 func TestAB21_P112DoD_PingReportsObservedCountsOnly(t *testing.T) {
 	for _, tc := range []struct {
-		name, response, counts string
-		exit                   int
+		name, response, counts, header string
+		exit                           int
 	}{
-		{"partial", `{"transmitted":4,"received":1,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3}`, "4 probes transmitted, 1 replies matched", 0},
-		{"none", `{"transmitted":4,"received":0,"rttMinMs":0,"rttAvgMs":0,"rttMaxMs":0}`, "4 probes transmitted, 0 replies matched", 6},
-		{"impossible", `{"transmitted":4,"received":5,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3}`, "", 1},
-		{"unknown-field", `{"transmitted":4,"received":1,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3,"detail":"SYNTHETIC_CREDENTIAL"}`, "", 1},
+		{"partial", `{"transmitted":4,"received":1,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3}`, "4 probes transmitted, 1 replies matched", "PING 100.64.0.2:\n", 0},
+		{"relayed", `{"transmitted":4,"received":1,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3,"path":"relay"}`, "4 probes transmitted, 1 replies matched", "PING 100.64.0.2 via relayed WireGuard:\n", 0},
+		{"none", `{"transmitted":4,"received":0,"rttMinMs":0,"rttAvgMs":0,"rttMaxMs":0}`, "4 probes transmitted, 0 replies matched", "PING 100.64.0.2:\n", 6},
+		{"impossible", `{"transmitted":4,"received":5,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3}`, "", "", 1},
+		{"unknown-field", `{"transmitted":4,"received":1,"rttMinMs":1,"rttAvgMs":2,"rttMaxMs":3,"detail":"SYNTHETIC_CREDENTIAL"}`, "", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, machine := range []bool{false, true} {
@@ -95,15 +96,14 @@ func TestAB21_P112DoD_PingReportsObservedCountsOnly(t *testing.T) {
 				} else if machine {
 					var got, want map[string]any
 					if json.Unmarshal(stdout.Bytes(), &got) != nil || json.Unmarshal([]byte(tc.response), &want) != nil ||
-						len(got) != 5 || got["transmitted"] != want["transmitted"] || got["received"] != want["received"] {
+						len(got) != len(want) || got["path"] != want["path"] || got["transmitted"] != want["transmitted"] || got["received"] != want["received"] {
 						t.Fatal("JSON ping changed observed counts")
 					}
-				} else if !strings.Contains(stdout.String(), tc.counts) || !strings.Contains(stdout.String(), "via direct WireGuard") {
-					t.Fatal("text ping changed counts or lost the direct-path boundary")
+				} else if !strings.HasPrefix(stdout.String(), tc.header) || !strings.Contains(stdout.String(), tc.counts) {
+					t.Fatal("text ping changed counts or the reported path")
 				}
-				if strings.Contains(strings.ToLower(stdout.String()), "relay") ||
-					diag.ScanForSecretPatterns(context.Background(), &stdout) != nil || diag.ScanForSecretPatterns(context.Background(), &stderr) != nil {
-					t.Fatal("ping claimed a relay path or disclosed diagnostic input")
+				if diag.ScanForSecretPatterns(context.Background(), &stdout) != nil || diag.ScanForSecretPatterns(context.Background(), &stderr) != nil {
+					t.Fatal("ping disclosed diagnostic input")
 				}
 			}
 		})

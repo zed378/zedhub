@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/localapi"
@@ -53,16 +54,26 @@ type Pinger interface {
 	Probe(context.Context, netip.Addr, ping.Family, uint32, time.Duration) ([]ping.Result, error)
 }
 
-type Dependencies struct {
-	Runtime Runtime
-	Status  StatusProvider
-	Peers   PeerDirectory
-	Pinger  Pinger
+// Netchecker runs one bounded check of the own connectivity. It takes no target:
+// a caller cannot make the agent probe an address of its choice (AB-07, ADR-191).
+type Netchecker interface {
+	Netcheck(context.Context) (localapi.NetcheckResult, error)
 }
 
-// Handler dispatches the four P1 local operations with no raw dependency error
-// or credential returned to the socket client (AB-20, AB-21, ADR-099).
-type Handler struct{ deps Dependencies }
+type Dependencies struct {
+	Runtime    Runtime
+	Status     StatusProvider
+	Peers      PeerDirectory
+	Pinger     Pinger
+	Netchecker Netchecker
+}
+
+// Handler dispatches the local operations with no raw dependency error or
+// credential returned to the socket client (AB-20, AB-21, ADR-099).
+type Handler struct {
+	deps     Dependencies
+	checking atomic.Bool
+}
 
 func New(deps Dependencies) (*Handler, error) {
 	return &Handler{deps: deps}, nil
@@ -84,6 +95,7 @@ type StatusPeer struct {
 	NodeID        string   `json:"nodeID"`
 	Addresses     []string `json:"addresses"`
 	LastHandshake int64    `json:"lastHandshake"`
+	Path          string   `json:"path,omitempty"` // localapi.PathDirect, PathRelay or PathNone
 }
 
 type Peer struct {
@@ -91,6 +103,7 @@ type Peer struct {
 	Addresses       []netip.Addr
 	Active          bool
 	MayInitiateEcho bool
+	Path            string // the path that the next packet to the peer takes
 }
 
 type pingRequest struct {
@@ -117,6 +130,7 @@ type pingResult struct {
 	RTTMinMS    float64 `json:"rttMinMs"`
 	RTTAvgMS    float64 `json:"rttAvgMs"`
 	RTTMaxMS    float64 `json:"rttMaxMs"`
+	Path        string  `json:"path,omitempty"`
 }
 
 func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Response, error) {
@@ -134,9 +148,6 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 	// AB-04/AB-20: direct calls retain the socket codec's envelope, duplicate-field
 	// and malformed Unicode checks before any lifecycle dependency is consulted.
 	if err := localapi.ValidateRequest(req); err != nil {
-		if errors.Is(err, localapi.ErrUnsupported) {
-			return failure("UNIMPLEMENTED"), nil
-		}
 		return failure("INVALID_ARGUMENT"), nil
 	}
 	switch req.Method {
@@ -174,6 +185,11 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		return success(status)
 	case "ping":
 		return h.ping(ctx, req.Payload)
+	case "netcheck":
+		if err := decodePayload(req.Payload, &struct{}{}); err != nil {
+			return failure("INVALID_ARGUMENT"), nil
+		}
+		return h.netcheck(ctx)
 	default:
 		return failure("INVALID_ARGUMENT"), nil
 	}
@@ -295,7 +311,49 @@ func (h *Handler) ping(ctx context.Context, raw json.RawMessage) (localapi.Respo
 	if err != nil || ctx.Err() != nil || len(results) != int(request.Count) {
 		return operationFailure(ctx, err), nil
 	}
-	return success(summarize(results))
+	after, _, err := h.deps.Peers.ResolvePeer(ctx, request.Target)
+	if err != nil || ctx.Err() != nil {
+		return operationFailure(ctx, err), nil
+	}
+	result := summarize(results)
+	result.Path = pingPath(peer.Path, after.Path)
+	return success(result)
+}
+
+// pingPath combines the paths before and after the probes. A path that appeared or
+// went away during the run is the only one that can have carried an answer.
+func pingPath(before, after string) string {
+	known := func(path string) bool { return path != "" && path != localapi.PathNone }
+	switch {
+	case !known(before) && !known(after):
+		return localapi.PathNone
+	case !known(before) || before == after:
+		return after
+	case !known(after):
+		return before
+	default:
+		return localapi.PathMixed
+	}
+}
+
+// netcheck runs one check at a time, so that callers cannot multiply the probes
+// (AB-07).
+func (h *Handler) netcheck(ctx context.Context) (localapi.Response, error) {
+	if h.deps.Netchecker == nil {
+		return failure("INTERNAL"), nil
+	}
+	if !h.checking.CompareAndSwap(false, true) {
+		return failure("BUSY"), nil
+	}
+	defer h.checking.Store(false)
+	result, err := h.deps.Netchecker.Netcheck(ctx)
+	if err != nil || ctx.Err() != nil {
+		return operationFailure(ctx, err), nil
+	}
+	if result.Relays == nil {
+		result.Relays = []localapi.NetcheckRelay{}
+	}
+	return success(result)
 }
 
 func summarize(results []ping.Result) pingResult {

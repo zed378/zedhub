@@ -57,6 +57,13 @@ func (p *portMapping) networkChanged() {
 	}
 }
 
+func (p *portMapping) current() (portmap.Protocol, netip.AddrPort, bool) {
+	if p.service == nil {
+		return portmap.ProtocolNone, netip.AddrPort{}, false
+	}
+	return p.service.Current()
+}
+
 // Run keeps the mapping until ctx ends and deletes it before the device closes.
 func (p *portMapping) Run(ctx context.Context) error {
 	if p.service == nil {

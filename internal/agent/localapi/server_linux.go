@@ -332,9 +332,6 @@ func (s *Server) handle(parent context.Context, conn *net.UnixConn) {
 	defer clear(req.Payload)
 	if err != nil {
 		resp := ErrorResponse("INVALID_ARGUMENT", "invalid request")
-		if errors.Is(err, ErrUnsupported) {
-			resp = ErrorResponse("UNIMPLEMENTED", "operation is not implemented")
-		}
 		if b, e := EncodeResponse(resp); e == nil {
 			_ = conn.SetWriteDeadline(time.Now().Add(s.cfg.ReadDeadline))
 			_ = WriteFrame(conn, b, MaxResponseBytes)

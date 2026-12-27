@@ -37,7 +37,7 @@ func TestAgentCommandsAndFlags(t *testing.T) {
 		{[]string{"ping", "B", "--probe-timeout", "99ms"}, 2, ""},
 		{[]string{"ping", "B", "--ipv4", "--ipv6"}, 2, ""},
 		{[]string{"status", "--count", "1"}, 2, ""}, {[]string{"down", "extra"}, 2, ""},
-		{[]string{"status", "--timeout", "61s"}, 2, ""}, {[]string{"netcheck"}, 2, ""},
+		{[]string{"status", "--timeout", "61s"}, 2, ""}, {[]string{"netcheck"}, 0, "netcheck"},
 		{[]string{"up", "--controller", "http://example.invalid"}, 2, ""},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
@@ -54,6 +54,9 @@ func TestAgentCommandsAndFlags(t *testing.T) {
 				}
 				if m == "status" {
 					return json.RawMessage(`{"state":"connected","controllerConnected":true,"nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"],"gateOpen":true,"leaseExpires":1796428800,"peers":[]}`), nil
+				}
+				if m == "netcheck" {
+					return json.RawMessage(validNetcheckJSON()), nil
 				}
 				return json.RawMessage(`{"state":"connected","nodeID":"node-A","networkID":"net-A","addresses":["100.64.0.2/32"]}`), nil
 			})}
@@ -243,6 +246,7 @@ func TestDefaultCommandTimeouts(t *testing.T) {
 		{[]string{"down"}, 25 * time.Second},
 		{[]string{"down", "--timeout", "3s"}, 3 * time.Second},
 		{[]string{"status"}, 10 * time.Second},
+		{[]string{"netcheck"}, 10 * time.Second},
 		{[]string{"ping", "100.64.0.3"}, 60 * time.Second},
 	} {
 		c, err := parseCommand(tc.args)

@@ -121,8 +121,8 @@ func runSocketSelectorCLI(t *testing.T, path string, cases []socketSelectorCase)
 				t.Fatalf("exit=%d want=%d stderr=%s", code, tc.Code, &errout)
 			}
 			if tc.Code == 0 {
-				if !strings.Contains(out.String(), "via direct WireGuard") || errout.Len() != 0 {
-					t.Fatal("missing direct-path success or unexpected stderr")
+				if !strings.Contains(out.String(), "1 probes transmitted, 1 replies matched") || errout.Len() != 0 {
+					t.Fatal("missing reply or unexpected stderr")
 				}
 			} else if out.Len() != 0 || errout.Len() == 0 || errout.Len() > 512 || strings.Contains(errout.String(), tc.Selector) || strings.Contains(errout.String(), "SYNTHETIC_SECRET") {
 				t.Fatal("refusal is not bounded and sanitized")

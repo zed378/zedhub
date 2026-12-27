@@ -825,8 +825,14 @@ func TestRelayForward_DuplicateReplacesOnlyAfterAuth(t *testing.T) {
 
 func TestRelayForward_SlowPeerNoCrossPairBlock(t *testing.T) {
 	lim := defaultLimits()
-	lim.writeDeadline = 200 * time.Millisecond
+	// B must stay connected and stalled for the whole test, and the rate limit
+	// of A must not drop packets for C.
+	lim.writeDeadline = 30 * time.Second
 	lim.pairQueueMaxPackets = 4
+	lim.nodeIngressBytesPerSec, lim.nodeIngressBytesBurst = 1<<30, 1<<30
+	lim.nodeIngressFPS, lim.nodeIngressFPSBurst = 1<<20, 1<<20
+	lim.globalIngressBytesPerSec, lim.globalIngressBytesBurst = 1<<30, 1<<30
+	lim.globalIngressFPS, lim.globalIngressFPSBurst = 1<<20, 1<<20
 	env := newTestEnv(t, lim, true)
 
 	connA := env.mustAuth(env.nodeA, env.nodeB)
@@ -843,13 +849,26 @@ func TestRelayForward_SlowPeerNoCrossPairBlock(t *testing.T) {
 		t.Fatalf("admit A->C failed: err=%v type=%v", err, ack.Type)
 	}
 
-	// Never read from connB. Spam A->B well past pairQueueMaxPackets, interleaved with A->C.
-	// Use 1500 B frames to also stay non-blocking regardless of socket buffer.
+	// Never read from connB.
 	bigPkt := bytes.Repeat([]byte{0x55}, 1500)
 	sendB, _ := relayproto.EncodeDataSend(relayproto.DataSendFrame{DestNodePubKey: env.nodeB.wgPub, Ciphertext: bigPkt})
 	sendC, _ := relayproto.EncodeDataSend(relayproto.DataSendFrame{DestNodePubKey: env.nodeC.wgPub, Ciphertext: bytes.Repeat([]byte{0x66}, 64)})
 
+	// Socket buffers can hold several megabytes. B counts as stalled only when
+	// the relay keeps dropping its packets.
+	for i := 0; env.srv.Stats().DroppedPairQueueFull < 100; i++ {
+		if i == 40_000 {
+			t.Fatal("slow receiver B never stalled")
+		}
+		if err := relayproto.WriteFrameAs(connA, relayproto.DirectionAgentToRelay, sendB); err != nil {
+			t.Fatalf("fill B: %v", err)
+		}
+	}
+
 	var recvC atomic.Int64
+	// C's own queue also holds four packets. More in flight would drop when the
+	// host is busy, which says nothing about B.
+	inFlightC := make(chan struct{}, lim.pairQueueMaxPackets)
 	doneC := make(chan struct{})
 	go func() {
 		defer close(doneC)
@@ -860,6 +879,7 @@ func TestRelayForward_SlowPeerNoCrossPairBlock(t *testing.T) {
 				return
 			}
 			recvC.Add(1)
+			<-inFlightC
 		}
 	}()
 
@@ -868,6 +888,11 @@ func TestRelayForward_SlowPeerNoCrossPairBlock(t *testing.T) {
 			t.Fatalf("sendB %d failed (sender blocked by slow B?): %v", i, err)
 		}
 		if i%20 == 0 {
+			select {
+			case inFlightC <- struct{}{}:
+			case <-doneC:
+				t.Fatalf("healthy receiver C stopped after %d packets while B was stalled", recvC.Load())
+			}
 			if err := relayproto.WriteFrameAs(connA, relayproto.DirectionAgentToRelay, sendC); err != nil {
 				t.Fatalf("sendC %d failed: %v", i, err)
 			}
@@ -877,9 +902,6 @@ func TestRelayForward_SlowPeerNoCrossPairBlock(t *testing.T) {
 	<-doneC
 	if recvC.Load() != 10 {
 		t.Fatalf("healthy receiver C got %d/10 packets while B was stalled", recvC.Load())
-	}
-	if env.srv.Stats().DroppedPairQueueFull == 0 {
-		t.Fatal("expected DroppedPairQueueFull > 0 for slow receiver B")
 	}
 	_ = connB.Close()
 }

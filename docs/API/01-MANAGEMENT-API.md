@@ -6,7 +6,7 @@ This document defines the resource scope of the controller's management REST API
 
 ## Contract boundary
 
-The planned management API uses **/api/v1**, JSON and RFC 9457 Problem Details errors. In Phase 1 the controller returns `403` for all requests under **/api/v1** (ADR-035). This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
+The planned management API uses **/api/v1**, JSON and RFC 9457 Problem Details errors. The controller returns `403` for all requests under **/api/v1** (ADR-035) until the operator configures accounts with `--totp-key-file` and `--public-origin` (ADR-195, ADR-196). Then only the routes under `/auth` and `/me` marked "Implemented" below are served; every other route answers `404` until P3-04. This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
 
 Every console capability has an equivalent REST operation. Controller-side authorization is checked on every request. Network-scoped operations verify that the caller is authorized for the target network; object identifiers alone do not grant access.
 
@@ -28,7 +28,7 @@ The route catalog below fixes paths, methods, and the permission each route chec
 | Relays | Inspect relay inventory and administer the relay configuration exposed by the controller | Relay data does not include user traffic plaintext |
 | Health | Report controller and dependency health for operations and deployment checks | Health output excludes secrets and user traffic |
 
-Phase 3 plans local accounts, browser sessions and optional OIDC (Q-05, ADR-138). Scoped API tokens are planned for Phase 4. See [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) for the authentication and permission rules.
+Local accounts and browser sessions exist in the controller (ADR-195, ADR-196). Optional OIDC stays planned for Phase 3 (Q-05, ADR-138). Scoped API tokens are planned for Phase 4. See [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) for the authentication and permission rules.
 
 ## Enrollment and node lifecycle
 
@@ -64,15 +64,20 @@ Validation, authentication, authorization, conflict, and unavailable-service fai
 
 All paths are under `/api/v1`. `{net}` is a network ID. The permission column names the check in the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md); it is evaluated against the resource's real network, never against a caller-supplied one. "Phase" gives the planned phase for the capability. It does not guarantee remote route availability.
 
-The controller denies remote management until P3 authorization exists ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). In Phase 1 the host CLI `zedhub-controller admin` provides `bootstrap`, `network`, `preauth-key`, `node` and `grant` (ADR-070, ADR-075).
+The controller denies remote management of networks, nodes, users and relays until P3-04 authorization exists ([ADR-035](../../MEMORY/DECISIONS.md#adr-035--p1-bootstrap-and-interim-administration-restricted-to-the-host-os-administrator)). In Phase 1 the host CLI `zedhub-controller admin` provides `bootstrap`, `network`, `preauth-key`, `node` and `grant` (ADR-070, ADR-075).
 
 | Method and path | Purpose | Permission | Phase |
 |---|---|---|---|
-| `POST /auth/login` | Local password login; returns a session cookie, or a TOTP challenge when TOTP is enrolled | none (rate limited) | P3 |
-| `POST /auth/totp` | Complete a TOTP challenge | challenge in progress | P3 |
-| `POST /auth/logout` | End the current session | authenticated | P3 |
+| `POST /auth/login` | Local password login; returns a session cookie, or starts a TOTP or enrollment step | none (rate limited) | P3 (implemented) |
+| `POST /auth/totp` | Complete a login with a TOTP code or a recovery code | login step in progress | P3 (implemented) |
+| `POST /auth/enroll` | Start the TOTP enrollment that a login requires; returns the secret once | enrollment step in progress | P3 (implemented) |
+| `POST /auth/enroll/confirm` | Confirm that enrollment with a code; returns the session cookie and the recovery codes once | enrollment step in progress | P3 (implemented) |
+| `POST /auth/logout` | End the current session | authenticated | P3 (implemented) |
 | `GET /auth/oidc/start`, `GET /auth/oidc/callback` | OIDC login, if enabled (Q-05) | none | P3 |
-| `GET /me` | Current user, roles, and TOTP state | authenticated | P3 |
+| `GET /me` | Current user, roles, TOTP state and CSRF token | authenticated | P3 (implemented) |
+| `POST /me/password` | Change the own password; ends every session of the user | authenticated, current password and TOTP when enrolled | P3 (implemented) |
+| `POST /me/totp`, `POST /me/totp/confirm` | Start and confirm a new TOTP enrollment | authenticated, current password and TOTP when enrolled | P3 (implemented) |
+| `POST /me/recovery-codes` | Replace the own recovery codes; the new codes are returned once | authenticated, current password and TOTP | P3 (implemented) |
 | `GET /networks` | List networks visible to the caller | `network:read` | P1 |
 | `POST /networks` | Create a network | `network:create` | P1 |
 | `GET /networks/{net}` | Read a network | `network:read` | P1 |
@@ -95,20 +100,20 @@ The controller denies remote management until P3 authorization exists ([ADR-035]
 | `GET /networks/{net}/routes` | Advertised subnet and exit routes with approval state | `route:read` | P4 |
 | `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | Approve or withdraw approval of an advertised route | `route:approve` | P4 |
 | `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 |
-| `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (disable, reset TOTP), delete a user | `user:read`, `user:manage` | P3 |
+| `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 |
 | `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{token}` | List metadata, create (secret returned once), revoke | `token:manage` (own tokens: authenticated) | P4 |
 | `GET /audit-events` | Query audit events; filter by network, actor, action, time range | `audit:read` | P3 |
 | `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries | `relay:read`, `relay:manage` | P2 |
 | `GET /health` | Component health detail | `system:read` | P1 |
 
-Outside `/api/v1`, `GET /healthz` returns `200 ok` with no other content and needs no authentication, so load balancers and container health checks can use it. It discloses nothing beyond liveness.
+Outside `/api/v1`, `GET /healthz` returns `200` with `{"status":"ok"}`, or `503` when the controller is not ready, and needs no authentication, so load balancers and container health checks can use it. It discloses nothing beyond liveness.
 
 Nodes do not use this API. Enrollment, key rotation, and netmap delivery go through the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 
 ## Open contract details
 
-Under ADR-128 (PG-25, `initial value`), login is rate-limited at `5` requests per minute per source address and account (Phase 3), API tokens at `600` requests per minute (Phase 4), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement; remaining per-route-group limits are refined in Phases 3 and 4 (`AB-14`, `AB-16`, `AB-25`). API-token scope syntax is SG-15. These do not change the routes or security rules above.
+Under ADR-128 (PG-25, `initial value`), login is rate-limited at `5` requests per minute per account, and per source address where that address is trusted (ADR-195), API tokens at `600` requests per minute (Phase 4), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement; remaining per-route-group limits are refined in Phases 3 and 4 (`AB-14`, `AB-16`, `AB-25`). API-token scope syntax is SG-15. These do not change the routes or security rules above.
 
 ## References
 

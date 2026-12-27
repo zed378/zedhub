@@ -72,8 +72,8 @@ Members are kept out of policy, routes, and other people's nodes because those r
 - **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too (SG-15).
 - **Last owner.** The last owner binding cannot be removed or disabled. Owner transfer adds the new owner before removing the old one.
 - **Bootstrap (ADR-071, ADR-075).** `zedhub-controller admin bootstrap` records
-  the one-time bootstrap in the `installation` table. The Phase 3 account flow
-  creates the first owner.
+  the one-time bootstrap in the `installation` table. Root then creates the first owner with
+  `zedhub-controller admin user create-owner`, only while no owner exists (ADR-195).
 - **Interim administration and break-glass (ADR-035).** Until P3
   authorization exists, `zedhub-controller admin` commands on the controller
   host require effective UID 0 and access the database directly (ADR-070, ADR-075).
@@ -82,7 +82,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
   Remote management requests are denied.
 - **Members enroll through interactive login.** They do not create pre-auth keys; administrators do.
 
-These rules closed PG-02. Under ADR-137 (`SG-07`), administrators require TOTP with no bypass, recovery uses one-time codes stored by the administrator, and logout and token revocation take effect at once in Phase 3/4. Visibility of sensitive account fields and detailed P3 session schemas stay specified in Phase 3 (`SG-07`).
+These rules closed PG-02. Under ADR-137 and ADR-195, `owner` and `network-admin` require TOTP with no bypass, and recovery uses one-time codes stored by the administrator. A lost role ends all sessions of that user (ADR-196). ADR-198 states how the table is enforced; that work is P3-04 and not implemented.
 
 ## Authorization at the point of use
 
@@ -124,7 +124,7 @@ Route advertisements remain ineffective until admin approval under ADR-015. Narr
 
 ## Sessions, API tokens and local commands
 
-Cookie sessions are planned for Phase 3 and API tokens for Phase 4. Exact token scope syntax, issuance limits, expiry and revocation details remain SG-15.
+Cookie sessions exist (ADR-196); API tokens are planned for Phase 4. Exact token scope syntax, issuance limits, expiry and revocation details remain SG-15.
 
 A token must not become an alternative route around approved permission checks. Its scope is limited by the creator's permissions at issuance and on every request (ADR-026).
 

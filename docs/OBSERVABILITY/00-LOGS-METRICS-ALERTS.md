@@ -72,6 +72,7 @@ configuration paths are included (AB-21).
 | `listen` | Listener bind result, without an address or path (wired in `serve`). |
 | `shutdown` | Controller server/publisher teardown outcome at the end of `serve.Run` (wired in `serve`). |
 | `maintenance` | A failed removed-node pruning pass, or the first success after a failure (ADR-153, wired in `serve`). Ordinary passes and passes interrupted by shutdown are not logged. |
+| `api_login`, `api_auth_*`, `api_me_*` | A login, or a refused request to that REST route (ADR-195, ADR-196, wired in `serve`). `reason` is a fixed word such as `authenticated` or the problem type. At most `120` lines per minute (`initial value`), then one `api_events` line with `suppressed`. No user name, address or credential. A missing session is not logged. |
 | `auth_rejected`, `challenge_rejected` | Wired through `ObserveChallenge` in `serve` (reports the available error class and preserves the handler result). Enforcing-layer `Rejection` accepts exact reasons `rate`, `capacity`, `identity`, `proof` (unknown phases/reasons map to `unknown`), implemented on the sink and planned for production enforcing-layer wiring. |
 | `stream_open` | Planned production wiring (sink implemented): an actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
 | `stream_close` | Planned production wiring (sink implemented): one admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |

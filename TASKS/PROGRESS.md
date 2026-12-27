@@ -36,6 +36,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-23 after round 76: Agents publish a home relay and candidates, and send traffic through relays. This passed in the NAT labs, not in a production deployment. Direct paths are confirmed but not used until P2-07 ([round 76 record](../MEMORY/records/2026-12-23-P2-03-P2-06-round76-agent-paths.md)).
 
+> State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
+
 > State on 2026-12-27, Phase 2 closed: the exit was accepted by delegation of the owner (ADR-194). Remaining items are in PG-53. The active phase is **P3, policy, identity and DNS**.
 
 > State on 2026-12-27 after round 81: All 25 ordered NAT pairs of the lab connect as expected, and the measured values meet the targets of ADR-126, ADR-189 and ADR-193. These are results of one lab VM, not of real networks ([round 81 record](../MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md)).
@@ -55,7 +57,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
-| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 10 | 0 | 0 | 0 | — | P3-10 |
+| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 8 | 0 | 0 | 2 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
 | **Total** | | **68** | **28** | **0** | **1** | **37** | **2** | |
@@ -123,8 +125,8 @@ Closed by ADR-194. Open rest work is in PG-53.
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P3-01 | Local accounts and TOTP | — | P2-12 | SG-07 | TODO |
-| P3-02 | Sessions and CSRF protection | — | P3-01 | SG-07 | TODO |
+| P3-01 | Local accounts and TOTP | L | P2-12 | SG-07 | DONE |
+| P3-02 | Sessions and CSRF protection | M | P3-01 | SG-07 | DONE |
 | P3-03 | Optional OIDC integration (not required for P3 exit, Q-05) | — | P3-01, P3-02 | SG-12 | TODO |
 | P3-04 | Administrative RBAC at every API boundary | — | P3-01, P3-02 | — | TODO |
 | P3-05 | ACL policy parsing, validation, and assertions | — | P3-04 | PG-03 | TODO |

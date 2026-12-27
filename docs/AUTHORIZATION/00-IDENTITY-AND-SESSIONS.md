@@ -1,8 +1,8 @@
 # 00 — Identity and Sessions
 
-**Status:** Specified: ADR-137 and ADR-138 directions accepted for Phase 3/4/5; P1 uses machine-key auth and pre-auth keys only. Baseline: 2026-12-02.
+**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). OIDC, roles on management routes, API tokens and interactive enrollment are not. Baseline: 2026-12-02.
 
-This document specifies how people and nodes authenticate to Zedhub, how browser sessions relate to administrative authority, and which identity decisions remain open. It describes target behavior, not an available authentication service. Administrative permissions belong to [Admin RBAC](01-ADMIN-RBAC.md); packet access belongs to [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
+This document specifies how people and nodes authenticate to Zedhub, how browser sessions relate to administrative authority, and which identity decisions remain open. Parts that are not implemented are named as planned. Administrative permissions belong to [Admin RBAC](01-ADMIN-RBAC.md); packet access belongs to [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
 ## Identity boundaries
 
@@ -24,17 +24,18 @@ Private machine, node and disco keys stay on the node that generated them. The c
 
 Local accounts with TOTP in P3 are the accepted initial identity path (Q-05, ADR-012); OIDC remains optional for later enablement. Passwords use Argon2id; plaintext passwords must not be persisted, returned in errors, or logged. Account records and password hashes belong to the [data model](../DATABASE/00-DATA-MODEL.md).
 
-TOTP is required for all administrators (ADR-137). A partially completed password/TOTP login must not acquire administrative authority. Whether a role is global, and how that role is assigned, must follow the approved PG-02 permission model.
+TOTP is required for `owner` and `network-admin` (ADR-137, ADR-195). Any other user may enroll it. A partially completed password/TOTP login must not acquire administrative authority. Role scope follows the [permission table](01-ADMIN-RBAC.md) (ADR-026).
 
-| Unspecified behavior | Required decision |
+| Behavior | Contract |
 |---|---|
-| Argon2id cost parameters | `64 MiB` memory, `3` passes, `1` lane (`initial value`, ADR-137; P3) |
-| Password enrollment, reset and account recovery | Recovery with one-time codes stored by the administrator (`ADR-137`); detailed UX/API flows specified in P3 |
-| TOTP requirement and protection | TOTP is required for administrators with no bypass (`ADR-137`); secret protection and rotation specified in P3 |
-| Login throttling, lockout and challenge limits | Growing delay and lockout (`ADR-137`); login rate limit `5` per minute per source address and account (`initial value`, ADR-128); tests cover `AB-14`, `AB-25` in P3 |
-| Bootstrap and break-glass authentication | PG-01 (P1 host-admin CLI per ADR-035, ADR-075) |
+| Argon2id cost parameters | `64 MiB` memory, `3` passes, `1` lane (`initial value`, ADR-137). At most `2` checks run at once; up to `8` more wait at most `2 s`, then the answer is `429` (ADR-195) |
+| Password rules | `12` to `128` bytes of UTF-8, no composition rules |
+| Recovery | `10` one-time recovery codes, shown once and stored as hashes. Without the factor and the codes, root removes the factor on the controller host and the next login must enroll again |
+| TOTP secret | Encrypted with XChaCha20-Poly1305 under the separate file `totp.key`; the account ID is bound to the ciphertext. A used time step is refused |
+| Login limits | `5` attempts per minute per account, and per source address where that address is trusted. The delay grows after `3` failures; `10` failures lock the account for `15 min`. Someone who knows a user name can cause that lock; root can lift it (AB-25) |
+| First owner and break-glass | Root on the controller host (PG-01, ADR-075, ADR-195). There is no remote setup route |
 
-All numeric values above are `initial value` and belong to Phase 3 (`P3`, unimplemented in P1). This specification supplies no implicit password, recovery bypass, or default account.
+All numeric values above are `initial value`. This specification supplies no implicit password, recovery bypass, or default account.
 
 ## Browser sessions
 
@@ -61,12 +62,13 @@ Session cookies, passwords and TOTP secrets must never appear in logs, metrics, 
 | Session contract item | Baseline requirement or unresolved detail |
 |---|---|
 | Origin | Same-origin console and API |
-| CSRF | Required for state-changing cookie-authenticated operations |
-| Cookie attributes and session storage | Exact cookie/store schema specified in P3 (`SG-07`, `ADR-137`) |
-| Idle and absolute lifetime | `30 minutes` idle and `12 hours` absolute (`initial value`, ADR-137; P3) |
-| Logout, revocation and concurrent sessions | Logout and API-token revocation take effect at once (`ADR-137`, P3/P4); concurrent-session limits specified in P3 |
-| Session changes after password, TOTP or role changes | Re-validation / revocation rules specified in P3 (`SG-07`, `AB-14`, `AB-16`, `AB-21`, `AB-25`) |
-| Authentication and CSRF errors | Follow [API Standards](../API/00-API-STANDARDS.md); disclosure details remain SG-07 |
+| CSRF | State-changing requests need an `Origin` equal to `--public-origin` and `X-CSRF-Token`, an HMAC of a fixed label under the session token. A missing `Origin` is refused (ADR-196) |
+| Cookie and storage | `__Host-zedhub_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, 256 random bits. The database holds its SHA-256 only (ADR-196) |
+| Idle and absolute lifetime | `30 minutes` idle and `12 hours` absolute (`initial value`, ADR-137). The last use is written at most once a minute |
+| Logout, revocation and concurrent sessions | Take effect at once. A user has at most `10` sessions (`initial value`); a new login ends the oldest |
+| Password, TOTP or role change, disabled or deleted account | Ends all sessions of the user in the same transaction (ADR-196) |
+| Step between password and second factor | In memory only, at most `5 min` and `5` tries (`initial value`); grants nothing and is lost on a restart |
+| Authentication and CSRF errors | Follow [API Standards](../API/00-API-STANDARDS.md). An unknown user, a wrong password, a disabled and a locked account get the same answer |
 | Audit and operational retention | Q-10 accepts audit events for one year and operational logs for 30 days, both initial values |
 
 ## Optional OIDC

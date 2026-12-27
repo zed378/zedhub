@@ -1,6 +1,6 @@
 # 00 — Data Model
 
-**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1–7 are implemented. PG-12 and SG-05 verification remains outstanding.
+**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 10 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196). PG-12 and SG-05 verification remains outstanding.
 
 This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery. ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. ADR-071 adds `installation`. Migration 6 adds the durable `history_epoch` counter incremented at every `serve` start (ADR-114). Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0. PostgreSQL and HA are not built for 1.0.
 
@@ -149,7 +149,8 @@ ADR-076, ADR-159, SG-05).
 The accepted R10/U54 option A contract has eight original application tables,
 extended by `echo_grants` under ADR-062 and `installation` under ADR-071,
 excluding Goose metadata. [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062-adr-071) describes the initial schema.
-Migrations 6 and 7 bring the total to twelve application tables.
+Migrations 6 and 7 bring the total to twelve application tables, migration 8 to
+sixteen, and migrations 9 and 10 to twenty-two.
 All except `history_epoch` use SQLite `STRICT`. Random UUID identifiers are 16-byte BLOBs checked
 for length. The retry table instead has its specified composite key, and the
 outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
@@ -173,6 +174,12 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `relay_map_state` (migration 8) | `singleton_key` primary key fixed at `1`; nonnegative map `revision` and `feed_revision`; nullable installation-wide revocation cutoff | None |
 | `relay_signing_keys` (migration 8) | 8-byte `key_id` primary key, unique 32-byte `public_key`, creation, activation, verify-until, retirement and compromise times; a compromised key must be retired. Never private bytes | Unique constraints provide indexes |
 | `relay_revocations` (migration 8) | `revocation_id` primary key; network and node ID without foreign keys, so a block survives node pruning (ADR-142); cutoff, expiry, reason CHECK | `(expires_at,revocation_id)`, `(node_id,revoked_before_unix_s)` |
+| `users` (migration 9) | `user_id` primary key; unique lowercase `username` of 3 to 64 bytes; display name; Argon2id hash; state `active`, `disabled` or `deleted`. A deleted account keeps its row without a hash, so its name is not reused | Partial `(created_at,user_id) WHERE state <> 'deleted'` |
+| `totp_credentials` (migration 9) | `user_id` primary key and FK; state `pending` or `enabled`; encrypted secret with a 24-byte nonce and key version; last used time step | None |
+| `totp_recovery_codes` (migration 9) | `code_id` primary key; user FK; 32-byte salt and verifier; use time. Never the code | Partial `(user_id,code_id) WHERE used_at IS NULL` |
+| `role_bindings` (migration 9) | `binding_id` primary key; user FK; role; network FK with delete restriction, NULL exactly for `owner`; creation time and creator | Unique `(user_id,role)` for global and `(network_id,user_id,role)` for network roles; `(user_id)`; `(created_at,binding_id)` |
+| `login_throttle` (migration 9) | `user_id` primary key and FK; failure count, next allowed time, lock end | None |
+| `sessions` (migration 10) | `session_id` primary key; user FK; unique SHA-256 of the token, never the token; assurance level; idle and absolute expiry; revocation time and reason | Partial `(user_id,created_at,session_id) WHERE revoked_at IS NULL`; `(idle_expires_at)` |
 
 `policy_revision` has unsigned application semantics but SQLite INTEGER is
 signed: reject an increment at `2^63-1` before any mutation. Outbox positions

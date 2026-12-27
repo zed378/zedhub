@@ -6,13 +6,13 @@ This document defines the shared conventions for Zedhub's management REST API. I
 
 ## Scope and transport
 
-The planned management API uses **/api/v1** on **zedhub-controller**. In Phase 1 the controller returns `403` for every request under this path (ADR-035). Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
+The management API uses **/api/v1** on **zedhub-controller**. The controller returns `403` for every request under this path until accounts are configured (ADR-035, ADR-195). Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
 
 The REST API is separate from the agent control protocol. Agents use gRPC over TLS 1.3 on port 443 for node authentication and netmap streaming; REST conventions do not redefine that protocol. See [the control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 
 ## Authentication and authorization
 
-Phase 3 plans local accounts and optional OIDC. Administrators require TOTP (ADR-137, ADR-138). A browser session uses a same-origin cookie protected against CSRF. Scoped API tokens are planned for Phase 4. Session and token details are specified in [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md).
+Local accounts exist; optional OIDC is planned (ADR-138). `owner` and `network-admin` require TOTP (ADR-137, ADR-195). A browser session uses a same-origin cookie. A state-changing request with that cookie needs an `Origin` header equal to the configured public origin and the token from `GET /me` in `X-CSRF-Token`; otherwise the answer is `403` (ADR-196). Scoped API tokens are planned for Phase 4. Session and token details are specified in [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md).
 
 The controller authenticates and authorizes every API request, including requests made by the console. Authorization is scoped to the relevant global or network role and resource. The console must not treat hidden controls, client-side checks, or cached permissions as enforcement.
 
@@ -32,13 +32,13 @@ Collections use cursor pagination: `GET ...?limit=50&cursor=<opaque>`. The respo
 
 ### Idempotency
 
-`POST` requests that create a resource or start an action accept an `Idempotency-Key` header (1 to 128 printable ASCII characters). The controller stores the key with the caller, the route, and a hash of the request body for 24 hours (initial value). A repeat with the same key and body returns the original response; a repeat with the same key and a different body returns `422`. A response that returned a one-time secret (pre-auth key, API token) is replayed **without** the secret, with a problem detail saying the secret was already delivered. `PUT`, `PATCH`, and `DELETE` are idempotent by definition and do not take the header.
+`POST` requests that create a resource or start an action accept an `Idempotency-Key` header (1 to 128 printable ASCII characters). The controller stores the key with the caller, the route, and a hash of the request body for 24 hours (initial value). A repeat with the same key and body returns the original response; a repeat with the same key and a different body returns `422`. A response that returned a one-time secret (pre-auth key, API token) is replayed **without** the secret, with a problem detail saying the secret was already delivered. `PUT`, `PATCH`, and `DELETE` are idempotent by definition and do not take the header. The routes under `/auth` and `/me` do not take it either: a login, a code or a recovery-code set is never replayed. The header is planned with P3-04.
 
 ### Concurrency and caching
 
 Resources that administrators edit concurrently (networks, policy, relays, role bindings) return an `ETag`. Updates to them require `If-Match`; a stale value returns `412` and the client must re-read before retrying. Authenticated responses carry `Cache-Control: no-store`, so no shared or browser cache keeps authorization-sensitive data.
 
-Under ADR-128 (PG-25, `initial value`), rate limits are configurable at `5` requests per minute per source address and account for login (Phase 3, `AB-14`, `AB-25`) and `600` requests per minute for API tokens (Phase 4, `AB-16`), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement. Detailed per-route-group limits are refined in Phases 3 and 4, and none of these limits are claimed implemented in Phase 1.
+Under ADR-128 (PG-25, `initial value`), rate limits are configurable at `5` requests per minute per source address and account for login (Phase 3, `AB-14`, `AB-25`) and `600` requests per minute for API tokens (Phase 4, `AB-16`), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement. Detailed per-route-group limits are refined in Phases 3 and 4, The login limit is implemented with P3-01: per account, and per source address where that address is trusted (ADR-195).
 
 ## Client behavior
 

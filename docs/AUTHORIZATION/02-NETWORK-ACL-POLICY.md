@@ -101,7 +101,7 @@ Network policy + membership/public keys + identity/tag bindings
                versioned netmap distribution
 ~~~
 
-The exact assertion evaluation order remains PG-03. ADR-029 selects deny-barrier installation (SG-16); ADR-030 selects transactional-outbox publication with the state change and its audit event (PG-09). The pipeline does not authorize a partially validated policy.
+ADR-197 settles the grammar and the assertions. ADR-029 selects deny-barrier installation (SG-16); ADR-030 selects transactional-outbox publication with the state change and its audit event (PG-09). The pipeline does not authorize a partially validated policy.
 
 1. Resolve the policy's network and approved version before evaluating selectors.
 2. Validate syntax and semantics within approved bounds; malformed policy cannot widen access.
@@ -111,7 +111,7 @@ The exact assertion evaluation order remains PG-03. ADR-029 selects deny-barrier
 6. Check the approved test assertions and reject a policy that fails its required assertions.
 7. Distribute mutually consistent peer and filter state through the netmap contract.
 
-Exact treatment of unresolved identities, empty selector sets and identities that later change is PG-03. Tag assignment authority is PG-02; a node must not gain ACL authority merely by claiming a tag in an advertisement.
+ADR-197 settles unresolved identities, empty selector sets and identities that later change. Tag assignment authority follows the [permission table](01-ADMIN-RBAC.md); a node must not gain ACL authority merely by claiming a tag in an advertisement.
 
 The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). ADR-029 sets the installation and rollback rules. ADR-051 defines `policy_revision` on the wire and ADR-057 defines P1 restart recovery.
 
@@ -144,7 +144,7 @@ IPv4 and IPv6 both belong in policy tests. A node key, a relay connection or a c
 
 ## Policy changes and failure behavior
 
-All administrative policy mutations require controller-side authorization and an audit event in the same database transaction. Authorization to validate or inspect policy is also part of the PG-02 route matrix.
+All administrative policy mutations require controller-side authorization and an audit event in the same database transaction. Authorization to validate or inspect policy follows the [permission table](01-ADMIN-RBAC.md).
 
 Invalid or unsupported policy must not create a wider effective policy. A disconnected node continues using its last netmap only within the ADR-045 offline lease and key-expiry bounds specified in [Reliability and Failure Modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md). One versioned, HMAC-protected record holds the revision floor and pending and committed state (ADR-058, ADR-089). Revocation-convergence evidence remains open under SG-01.
 
@@ -172,4 +172,4 @@ Phase 3 owns the complete policy parser, validator, assertions, compiler, visibi
 
 ADR-029 settles the PG-04 direction: until the P3 compiler exists, P1 and P2 permit only ICMP/ICMPv6 echo traffic through audited admin grants between two named nodes, with each initiation direction explicit. Membership or tags never create a grant; application traffic waits for P3. ADR-043 settles the P1 classes: Echo Request initiation, matched Echo Reply, and no ICMP error classes. ADR-055 and ADR-056 define the P1 nftables hooks, fragment checks and live-request limits.
 
-PG-02, PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). No unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.
+PG-03, PG-04 and SG-13 through SG-16 are recorded in the [backlog](../../TASKS/BACKLOG.md). No unapproved JSON grammar, permission mapping or security timeout is silently made part of the baseline.

@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-27: Round 82, accounts and sessions
+
+- The controller has local accounts with Argon2id passwords, TOTP, recovery codes and login limits (ADR-195). Root creates the first owner with `zedhub-controller admin user create-owner`.
+- Browser sessions with CSRF protection exist (ADR-196). They are off until the operator sets `--totp-key-file` and `--public-origin`. No management route uses them yet.
+
+Evidence: [round 82 record](records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md).
+
 ## 2026-12-27: Phase 2 closed
 
 - The Phase 2 exit was accepted by delegation of the owner (ADR-194). Phase 3 starts. Rest work is in PG-53.

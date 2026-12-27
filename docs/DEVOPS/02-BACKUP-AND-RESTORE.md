@@ -53,7 +53,9 @@ identity makes every backup made for it useless; a second recipient guards
 against that. The live database is stored on an operator-managed
 full-volume-encrypted filesystem. The pre-auth pepper is a root-owned `0600`
 file outside the database directory. Database backups exclude it. Losing it
-invalidates outstanding pre-auth keys (ADR-076). Supported volume mechanisms,
+invalidates outstanding pre-auth keys (ADR-076). The TOTP key file `totp.key` has the same
+placement, owner and mode rules and must differ from the pepper. Database backups exclude
+it; keep a separate copy. Without it every user must enroll TOTP again (ADR-195). Supported volume mechanisms,
 key custody procedures, pepper backup, rotation and loss response, tested
 restore evidence, and database-key loss and recovery behavior remain open under
 SG-05. Under ADR-122 (PG-21), the 1.0 recovery objectives are a `24 h` RPO

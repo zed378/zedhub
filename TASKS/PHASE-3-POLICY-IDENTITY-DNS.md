@@ -27,7 +27,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, db |
+| Status / surface | DONE 2026-12-27 (round 82) / controller, db |
 | Depends on | Phase 2 exit gate |
 | Specification required | Yes — identity, credential handling, and account data model |
 | References | [Identity and sessions](../docs/AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [data model](../docs/DATABASE/00-DATA-MODEL.md) |
@@ -39,7 +39,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, protocol |
+| Status / surface | DONE 2026-12-27 (round 82) / controller, protocol |
 | Depends on | P3-01 |
 | Specification required | Yes — session lifecycle and browser authentication |
 | References | [Identity and sessions](../docs/AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md), [API standards](../docs/API/00-API-STANDARDS.md), [console](../docs/FRONTEND/00-CONSOLE.md) |

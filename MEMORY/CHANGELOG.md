@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-23: Round 79, recovery after a network change
+
+- Agents on Linux notice a changed address or default route, close the connections of the old network, and look for new paths (ADR-189). Verified in the NAT lab only.
+- A new control stream of a node replaces its old one, after a valid machine-key proof (ADR-190). Before, the controller refused the new stream of a moved node for more than 100 s.
+- A control or relay connection that stays silent for 90 s is closed.
+
+Evidence: [round 79 record](records/2026-12-23-P2-09-round79-roaming.md).
+
 ## 2026-12-23: Round 78, router port mappings
 
 - Agents ask the router to forward their WireGuard port with PCP, NAT-PMP or UPnP-IGD (ADR-187). `"portMapping": false` turns it off. Verified against a lab router only.

@@ -44,6 +44,11 @@ fi
 for component in "${components[@]}"; do
     [[ -d cmd/$component ]] || { echo "build-all: missing cmd/$component (P0-01)." >&2; exit 1; }
 done
+# ADR-215: a release must not ship the placeholder page instead of the console.
+if [[ ${ZEDHUB_RELEASE-} == 1 ]]; then
+    GOOS= GOARCH= ZEDHUB_REQUIRE_CONSOLE=1 go test -count=1 -run '^TestEmbeddedBuild$' ./internal/controller/console ||
+        { echo 'build-all: the console is not built; run make console first.' >&2; exit 1; }
+fi
 output_dir=${BUILD_DIR:-dist}
 mkdir -p "$output_dir"
 manifest="$output_dir/build-manifest.txt"

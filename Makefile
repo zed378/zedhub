@@ -5,7 +5,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-.PHONY: setup check test test-lab test-abuse build-all
+.PHONY: setup check test test-lab test-abuse build-all console console-check
 setup:
 	bash scripts/setup.sh
 
@@ -28,6 +28,14 @@ test-lab:
 
 test-abuse:
 	bash scripts/test-abuse.sh
+
+# P4-02: needs Node and npm as pinned in console/package.json. Go builds without
+# this step embed a placeholder page (ADR-215).
+console:
+	bash scripts/console.sh build
+
+console-check:
+	bash scripts/console.sh check
 
 build-all:
 	bash scripts/build-all.sh

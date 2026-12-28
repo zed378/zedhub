@@ -52,6 +52,7 @@ type stubChallengeHandler struct {
 	lastProof    VerifyProofInput
 	lastEnroll   VerifyEnrollInput
 	rejectEnroll bool
+	pending      *controlv1.EnrollPending
 }
 
 func (h *stubChallengeHandler) IssueChallenge(_ context.Context, in IssueChallengeInput) (*controlv1.MachineChallenge, error) {
@@ -83,8 +84,11 @@ func (h *stubChallengeHandler) VerifyAndConsumeProof(_ context.Context, in Verif
 func (h *stubChallengeHandler) VerifyAndEnroll(_ context.Context, in VerifyEnrollInput, _ ProofAdmissionGate) (*EnrollAuthResult, error) {
 	h.mu.Lock()
 	h.lastEnroll = in
-	rej := h.rejectEnroll
+	rej, pending := h.rejectEnroll, h.pending
 	h.mu.Unlock()
+	if pending != nil {
+		return &EnrollAuthResult{Pending: pending}, nil
+	}
 	if rej {
 		return nil, status.Error(codes.PermissionDenied, "rejected")
 	}
@@ -279,7 +283,8 @@ func TestTransport_NegotiationTable(t *testing.T) {
 		{"agent_10_to_11", 0, 1, false, 1},
 		{"agent_11_only", 1, 1, false, 1},
 		{"agent_12_only", 2, 2, false, 2},
-		{"agent_13_only", 3, 3, true, 0},
+		{"agent_13_only", 3, 3, false, 3},
+		{"agent_14_only", 4, 4, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

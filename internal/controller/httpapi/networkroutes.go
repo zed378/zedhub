@@ -60,6 +60,7 @@ func (a *API) createNetwork(req *request) error {
 	in := struct {
 		Name             string `json:"name"`
 		IPv4Prefix       string `json:"ipv4Prefix"`
+		RequireApproval  bool   `json:"requireApproval"`
 		NodeKeyLifetimeS *int64 `json:"nodeKeyLifetimeS"`
 	}{}
 	if err := decode(req, maxManagementBody, &in); err != nil {
@@ -97,9 +98,10 @@ func (a *API) createNetwork(req *request) error {
 		return err
 	}
 	n, err := repo.CreateNetwork(ctx, store.CreateNetworkParams{
-		NetworkID: id, Name: in.Name, IPv4Prefix: prefix.Canonical, IPv6ULAPrefix: ula, NodeKeyLifetimeS: lifetime, NowUnix: a.now(),
+		NetworkID: id, Name: in.Name, IPv4Prefix: prefix.Canonical, IPv6ULAPrefix: ula,
+		RequireApproval: in.RequireApproval, NodeKeyLifetimeS: lifetime, NowUnix: a.now(),
 		Audit: a.audit(req, store.AuditActionNetworkCreate, "network", id, map[string]any{
-			"ipv4Prefix": prefix.Canonical, "ipv6UlaPrefix": ula, "nodeKeyLifetimeS": lifetime,
+			"ipv4Prefix": prefix.Canonical, "ipv6UlaPrefix": ula, "requireApproval": in.RequireApproval, "nodeKeyLifetimeS": lifetime,
 		}),
 	})
 	if earlier, ok := replayOf(err); ok {
@@ -140,17 +142,19 @@ func (a *API) updateNetwork(req *request) error {
 	var in struct {
 		Name             opt[string] `json:"name"`
 		IPv4Prefix       opt[string] `json:"ipv4Prefix"`
+		RequireApproval  opt[bool]   `json:"requireApproval"`
 		NodeKeyLifetimeS opt[int64]  `json:"nodeKeyLifetimeS"`
 	}
 	if err := decode(req, maxManagementBody, &in); err != nil {
 		return err
 	}
-	if !in.Name.Set && !in.IPv4Prefix.Set && !in.NodeKeyLifetimeS.Set {
+	if !in.Name.Set && !in.IPv4Prefix.Set && !in.RequireApproval.Set && !in.NodeKeyLifetimeS.Set {
 		return errBadRequest
 	}
 	next := *n
 	in.Name.apply(&next.Name, &err)
 	in.IPv4Prefix.apply(&next.IPv4Prefix, &err)
+	in.RequireApproval.apply(&next.RequireApproval, &err)
 	in.NodeKeyLifetimeS.apply(&next.NodeKeyLifetimeS, &err)
 	if err != nil {
 		return err
@@ -169,11 +173,16 @@ func (a *API) updateNetwork(req *request) error {
 	if next == *n {
 		return writeNetwork(req, http.StatusOK, n)
 	}
+	var reqApproval *bool
+	if in.RequireApproval.Set {
+		reqApproval = &next.RequireApproval
+	}
 	updated, err := a.view(req, store.Access{NetworkID: &n.NetworkID, IfMatch: tag}).UpdateNetwork(req.r.Context(), store.UpdateNetworkParams{
-		NetworkID: n.NetworkID, Name: next.Name, IPv4Prefix: next.IPv4Prefix, RequireApproval: next.RequireApproval,
+		NetworkID: n.NetworkID, Name: next.Name, IPv4Prefix: next.IPv4Prefix, RequireApproval: reqApproval,
 		NodeKeyLifetimeS: next.NodeKeyLifetimeS, NowUnix: a.now(),
 		Audit: a.audit(req, store.AuditActionNetworkUpdate, "network", n.NetworkID, map[string]any{"changed": changed(map[string]bool{
-			"name": next.Name != n.Name, "ipv4Prefix": next.IPv4Prefix != n.IPv4Prefix, "nodeKeyLifetimeS": next.NodeKeyLifetimeS != n.NodeKeyLifetimeS,
+			"name": next.Name != n.Name, "ipv4Prefix": next.IPv4Prefix != n.IPv4Prefix,
+			"requireApproval": next.RequireApproval != n.RequireApproval, "nodeKeyLifetimeS": next.NodeKeyLifetimeS != n.NodeKeyLifetimeS,
 		})}),
 	})
 	if err != nil {
@@ -253,6 +262,9 @@ func (a *API) listNodes(req *request) error {
 	q, err := a.query(req, false, "state", "tag", "user")
 	if err != nil {
 		return err
+	}
+	if q.filters["state"] == "pending" {
+		return a.listPendingNodes(req, id, q)
 	}
 	filter, err := nodeFilter(q)
 	if err != nil {

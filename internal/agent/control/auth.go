@@ -20,6 +20,10 @@ import (
 
 const defaultClientOpIDBytes = 16
 
+// ErrControllerTooOld reports a negotiated protocol version below 1.3 when a
+// login without a pre-auth key is requested (ADR-205, ADR-206).
+var ErrControllerTooOld = errors.New("enroll authenticator: controller protocol version is too old for login")
+
 // MachineAuthenticatorConfig configures P1-07 AUTHENTICATE challenge signing for
 // an already-enrolled node.
 type MachineAuthenticatorConfig struct {
@@ -127,6 +131,8 @@ func (MachineAuthenticator) LogValue() slog.Value { return slog.StringValue(diag
 type EnrollAuthenticatorConfig struct {
 	Identity        *keys.Identity
 	PreAuthKey      preauthkey.Key
+	Login           bool
+	NewCode         bool
 	ControllerID    string
 	NetworkID       string
 	ClientOpID      []byte
@@ -147,6 +153,8 @@ func (EnrollAuthenticatorConfig) LogValue() slog.Value         { return slog.Str
 type EnrollAuthenticator struct {
 	identity        *keys.Identity
 	credential      preauthkey.Key
+	login           bool
+	newCode         bool
 	controllerID    string
 	networkID       string
 	clientOpID      []byte
@@ -165,7 +173,13 @@ func NewEnrollAuthenticator(cfg EnrollAuthenticatorConfig) (*EnrollAuthenticator
 	if cfg.Identity == nil {
 		return nil, errors.New("enroll authenticator: identity required")
 	}
-	if cfg.PreAuthKey.WireValue() == "" {
+	if cfg.NewCode && !cfg.Login {
+		return nil, errors.New("enroll authenticator: new_code requires login")
+	}
+	if cfg.Login && cfg.PreAuthKey.WireValue() != "" {
+		return nil, errors.New("enroll authenticator: login forbids pre-auth key")
+	}
+	if !cfg.Login && cfg.PreAuthKey.WireValue() == "" {
 		return nil, errors.New("enroll authenticator: pre-auth key required")
 	}
 	if err := controlproto.ValidateOpaqueID(cfg.ControllerID, 1, controlproto.MaxControllerIDBytes); err != nil {
@@ -191,6 +205,8 @@ func NewEnrollAuthenticator(cfg EnrollAuthenticatorConfig) (*EnrollAuthenticator
 	return &EnrollAuthenticator{
 		identity:        cfg.Identity,
 		credential:      cfg.PreAuthKey,
+		login:           cfg.Login,
+		newCode:         cfg.NewCode,
 		controllerID:    cfg.ControllerID,
 		networkID:       cfg.NetworkID,
 		clientOpID:      opID,
@@ -231,19 +247,28 @@ func (a *EnrollAuthenticator) SignChallenge(_ context.Context, selectedVer contr
 	if a.includeDiscoKey {
 		discoBytes = append([]byte(nil), pub.Disco[:]...)
 	}
-	wireKey := a.credential.WireValue()
-	if wireKey == "" {
-		return nil, errors.New("enroll authenticator: pre-auth key missing")
+	var keyBytes []byte
+	if a.login {
+		if selectedVer.Minor < 3 {
+			return nil, ErrControllerTooOld
+		}
+	} else {
+		wireKey := a.credential.WireValue()
+		if wireKey == "" {
+			return nil, errors.New("enroll authenticator: pre-auth key missing")
+		}
+		keyBytes = []byte(wireKey)
 	}
 
 	return &controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_Enroll{
 			Enroll: &controlv1.EnrollRequest{
 				Proof:          proof,
-				PreauthKey:     []byte(wireKey),
+				PreauthKey:     keyBytes,
 				NodePublicKey:  append([]byte(nil), pub.Node[:]...),
 				DiscoPublicKey: discoBytes,
 				ClientOpId:     append([]byte(nil), a.clientOpID...),
+				NewCode:        a.newCode,
 			},
 		},
 	}, nil

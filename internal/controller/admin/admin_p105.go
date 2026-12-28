@@ -329,6 +329,12 @@ func runAdminNode(ctx context.Context, args []string, stdout io.Writer, opts Opt
 	switch args[0] {
 	case "list":
 		return runNodeList(ctx, args[1:], stdout, opts)
+	case "pending":
+		return runNodePending(ctx, args[1:], stdout, opts)
+	case "approve":
+		return runNodeApprove(ctx, args[1:], stdout, opts)
+	case "reject":
+		return runNodeReject(ctx, args[1:], stdout, opts)
 	case "get", "inspect":
 		return runNodeGet(ctx, args[1:], stdout, opts)
 	case "rename":

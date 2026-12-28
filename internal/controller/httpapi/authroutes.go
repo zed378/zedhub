@@ -38,6 +38,8 @@ func (a *API) routes() []route {
 		own(http.MethodPost, "/me/totp", a.enroll),
 		own(http.MethodPost, "/me/totp/confirm", a.enrollConfirm),
 		own(http.MethodPost, "/me/recovery-codes", a.rotateRecoveryCodes),
+		own(http.MethodPost, "/enrollments/lookup", a.lookupJoinRequest),
+		own(http.MethodPost, "/enrollments/confirm", a.confirmJoinRequest),
 
 		list("/networks", store.PermNetworkRead, a.listNetworks),
 		retry("/networks", store.PermNetworkCreate, a.createNetwork),
@@ -57,6 +59,8 @@ func (a *API) routes() []route {
 		retry(node+"/disable", store.PermNodeDisable, a.disableNode),
 		retry(node+"/enable", store.PermNodeEnable, a.enableNode),
 		retry(node+"/expire", store.PermNodeExpire, a.expireNode),
+		retry(node+"/approve", store.PermNodeApprove, a.approveJoinRequest),
+		retry(node+"/reject", store.PermNodeApprove, a.rejectJoinRequest),
 
 		// Tags matter only to those who read the policy. A member's own nodes have none.
 		role(http.MethodGet, network+"/tags", store.PermPolicyRead, a.listTags),

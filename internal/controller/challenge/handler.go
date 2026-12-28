@@ -1,6 +1,7 @@
 package challenge
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/joincode"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -29,6 +31,9 @@ type HandlerConfig struct {
 	WallNow      func() time.Time
 	AllocateIPs  store.IPAllocator
 	AttemptTTL   time.Duration
+	// LoginOrigin is where a user signs in and enters the code of a device.
+	// Without it the controller refuses logins without a pre-auth key.
+	LoginOrigin string
 }
 
 // HandlerMetrics exposes secret-free verification and enrollment outcome counters (DET-01).
@@ -38,6 +43,7 @@ type HandlerMetrics struct {
 	EnrollSucceeded   uint64
 	EnrollReplayed    uint64
 	EnrollRejected    uint64
+	EnrollPending     uint64
 	RejectedContext   uint64
 	RejectedSignature uint64
 }
@@ -50,12 +56,14 @@ type Handler struct {
 	pepper      pepper.Secret
 	wallNow     func() time.Time
 	allocateIPs store.IPAllocator
+	loginOrigin string
 
 	authOK     atomic.Uint64
 	authState  atomic.Uint64
 	enrollOK   atomic.Uint64
 	enrollRep  atomic.Uint64
 	enrollRej  atomic.Uint64
+	enrollWait atomic.Uint64
 	rejContext atomic.Uint64
 	rejSig     atomic.Uint64
 }
@@ -96,6 +104,7 @@ func NewHandler(cfg HandlerConfig) (*Handler, error) {
 		pepper:      cfg.Pepper,
 		wallNow:     wallNow,
 		allocateIPs: alloc,
+		loginOrigin: cfg.LoginOrigin,
 	}, nil
 }
 
@@ -112,6 +121,7 @@ func (h *Handler) Metrics() HandlerMetrics {
 		EnrollSucceeded:   h.enrollOK.Load(),
 		EnrollReplayed:    h.enrollRep.Load(),
 		EnrollRejected:    h.enrollRej.Load(),
+		EnrollPending:     h.enrollWait.Load(),
 		RejectedContext:   h.rejContext.Load(),
 		RejectedSignature: h.rejSig.Load(),
 	}
@@ -261,24 +271,20 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		discoPtr = &disco
 	}
 
-	tokenCopy := append([]byte(nil), in.Enroll.GetPreauthKey()...)
-	defer clear(tokenCopy)
-
-	clientOpCopy := append([]byte(nil), in.Enroll.GetClientOpId()...)
 	nowUnix := h.wallNow().UTC().Unix()
-
-	res, err := h.repo.EnrollNode(ctx, store.EnrollNodeParams{
+	request := store.EnrollNodeParams{
 		NetworkID:      netID,
-		ClientOpID:     clientOpCopy,
+		ClientOpID:     bytes.Clone(in.Enroll.GetClientOpId()),
 		MachinePubKey:  claimed.MachinePubKey,
 		NodePubKey:     wgPub,
 		DiscoPubKey:    discoPtr,
 		NodeName:       defaultNodeName(claimed.MachinePubKey),
-		PresentedToken: tokenCopy,
+		PresentedToken: bytes.Clone(in.Enroll.GetPreauthKey()),
 		Pepper:         pepBytes,
 		AllocateIPs:    h.allocateIPs,
 		NowUnix:        nowUnix,
 		RetryRetention: store.DefaultRetryRetentionSeconds,
+		AllowPending:   in.SelectedVersion.Minor >= 3,
 		Audit: store.AuditInput{
 			Actor:        "agent:machine-key",
 			Action:       "node.enroll",
@@ -287,7 +293,17 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 			MetadataJSON: "{}",
 			OccurredAt:   nowUnix,
 		},
-	})
+	}
+	defer clear(request.PresentedToken)
+	defer clear(request.Pepper[:])
+
+	var res *store.EnrollResult
+	var userCode string
+	if len(request.PresentedToken) == 0 {
+		res, userCode, err = h.login(ctx, request, in.Enroll.GetNewCode())
+	} else {
+		res, err = h.repo.EnrollNode(ctx, request)
+	}
 	if err != nil {
 		h.enrollRej.Add(1)
 		return nil, mapStoreErrorToStatus(err, "enrollment rejected")
@@ -306,6 +322,10 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 	if res == nil {
 		h.enrollRej.Add(1)
 		return nil, status.Error(codes.Internal, "enrollment rejected")
+	}
+	if res.Pending != nil {
+		h.enrollWait.Add(1)
+		return &transport.EnrollAuthResult{Pending: h.pendingAnswer(res.Pending, userCode, nowUnix)}, nil
 	}
 	if res.Node.Node.NetworkID != netID || res.Node.Node.MachinePubKey != claimed.MachinePubKey || res.Node.ActiveKey.NodePubKey != wgPub {
 		h.enrollRej.Add(1)
@@ -343,6 +363,62 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		},
 		Self: self,
 	}, nil
+}
+
+// login opens or reads the request of a device without a pre-auth key. The code
+// leaves the controller once, in the answer to the request that asked for it.
+func (h *Handler) login(ctx context.Context, in store.EnrollNodeParams, newCode bool) (*store.EnrollResult, string, error) {
+	if h.loginOrigin == "" {
+		return nil, "", store.ErrApprovalUnsupported
+	}
+	requestID, err := store.NewID()
+	if err != nil {
+		return nil, "", err
+	}
+	audit := in.Audit
+	audit.Action, audit.TargetType = store.AuditActionJoinCreate, "join_request"
+	params := store.CreateJoinRequestParams{
+		RequestID: requestID, NetworkID: in.NetworkID, MachinePubKey: in.MachinePubKey, NodePubKey: in.NodePubKey,
+		DiscoPubKey: in.DiscoPubKey, ClientOpID: in.ClientOpID, SuggestedName: in.NodeName, NowUnix: in.NowUnix, Audit: audit,
+	}
+	code := ""
+	if newCode {
+		if code, err = joincode.New(); err != nil {
+			return nil, "", err
+		}
+		mac := joincode.MAC(in.Pepper, code)
+		params.CodeHMAC = &mac
+	}
+	res, err := h.repo.CreateJoinRequest(ctx, params)
+	switch {
+	case errors.Is(err, store.ErrNotFound) && !newCode:
+		// Closed requests are deleted after a day. The device then starts again.
+		expired := store.JoinOutcomeExpired
+		return &store.EnrollResult{Pending: &store.JoinRequest{State: store.JoinStateClosed, Outcome: &expired}}, "", nil
+	case err != nil:
+		return nil, "", err
+	case res.Node != nil:
+		return &store.EnrollResult{Node: *res.Node, Replayed: true}, "", nil
+	}
+	return &store.EnrollResult{Pending: res.Request}, code, nil
+}
+
+func (h *Handler) pendingAnswer(jr *store.JoinRequest, userCode string, nowUnix int64) *controlv1.EnrollPending {
+	switch {
+	case jr.State == store.JoinStateClosed && (jr.Outcome == nil || *jr.Outcome != store.JoinOutcomeExpired):
+		return &controlv1.EnrollPending{State: controlv1.EnrollPendingState_ENROLL_PENDING_STATE_REJECTED}
+	case jr.State == store.JoinStateClosed || jr.ExpiresAt <= nowUnix:
+		return &controlv1.EnrollPending{State: controlv1.EnrollPendingState_ENROLL_PENDING_STATE_EXPIRED}
+	case jr.State == store.JoinStateAwaitingApproval:
+		return &controlv1.EnrollPending{
+			State: controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_APPROVAL, ExpiresAtUnixS: jr.ExpiresAt,
+		}
+	default:
+		return &controlv1.EnrollPending{
+			State: controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_LOGIN, UserCode: userCode,
+			LoginOrigin: h.loginOrigin, ExpiresAtUnixS: jr.ExpiresAt,
+		}
+	}
 }
 
 func (h *Handler) claimAndVerifyProof(
@@ -463,7 +539,9 @@ func mapStoreErrorToStatus(err error, fallback string) error {
 		errors.Is(err, store.ErrPoolExhausted),
 		errors.Is(err, store.ErrNotFound):
 		return status.Error(codes.FailedPrecondition, fallback)
-	case errors.Is(err, store.ErrConflict):
+	case errors.Is(err, store.ErrJoinRequestLimit):
+		return status.Error(codes.ResourceExhausted, "too many open requests")
+	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrMachineKeyUsed):
 		return status.Error(codes.AlreadyExists, "enrollment identity conflict")
 	case errors.Is(err, store.ErrInvalidInput):
 		return status.Error(codes.InvalidArgument, "invalid enrollment parameters")

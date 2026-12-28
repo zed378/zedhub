@@ -431,6 +431,9 @@ func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, userID store.ID, n
 			return err
 		}
 	}
+	if err := s.voidUserJoinRequestsTx(ctx, tx, userID, nowUnix, audit); err != nil {
+		return err
+	}
 	if err := s.releaseNodesTx(ctx, tx, userID, nowUnix, audit); err != nil {
 		return err
 	}

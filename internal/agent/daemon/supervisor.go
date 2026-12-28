@@ -258,6 +258,29 @@ func (s *Supervisor) Up(ctx context.Context, controllerURL, networkID, preAuthKe
 	return s.cfg.Runtime.Up(opCtx, controllerURL, networkID, preAuthKey)
 }
 
+type loginUnsupportedError struct{}
+
+func (loginUnsupportedError) Error() string          { return agentruntime.ErrPrepareUp.Error() }
+func (loginUnsupportedError) Unwrap() error          { return agentruntime.ErrPrepareUp }
+func (loginUnsupportedError) LocalErrorCode() string { return "UNIMPLEMENTED" }
+
+// UpLogin forwards one interactive login step using the same process
+// cancellation and shutdown drain as Up, preserving *agentruntime.PendingError.
+func (s *Supervisor) UpLogin(ctx context.Context, controllerURL, networkID string, newCode bool) error {
+	opCtx, finish, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	login, ok := s.cfg.Runtime.(interface {
+		UpLogin(context.Context, string, string, bool) error
+	})
+	if !ok {
+		return loginUnsupportedError{}
+	}
+	return login.UpLogin(opCtx, controllerURL, networkID, newCode)
+}
+
 // AbandonPending preserves Managed's optional enrollment operation while using
 // the same process cancellation and shutdown drain as Up (ADR-117, AB-21).
 func (s *Supervisor) AbandonPending(ctx context.Context) error {

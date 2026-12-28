@@ -24,6 +24,11 @@ type Runtime interface {
 	Down(context.Context) error
 }
 
+// LoginRuntime is optional so existing pre-auth-only runtimes keep working.
+type LoginRuntime interface {
+	UpLogin(ctx context.Context, controllerURL, networkID string, newCode bool) error
+}
+
 // PendingAbandoner is optional so existing runtimes retain ordinary Up behavior.
 // Implementations serialize abandonment against enrollment and refuse enrolled
 // nodes with an INVALID_ARGUMENT LocalError (ADR-117, AB-01).
@@ -115,10 +120,11 @@ type pingRequest struct {
 }
 
 type upResult struct {
-	State     string   `json:"state"`
-	NodeID    string   `json:"nodeID,omitempty"`
-	NetworkID string   `json:"networkID,omitempty"`
-	Addresses []string `json:"addresses,omitempty"`
+	State     string              `json:"state"`
+	NodeID    string              `json:"nodeID,omitempty"`
+	NetworkID string              `json:"networkID,omitempty"`
+	Addresses []string            `json:"addresses,omitempty"`
+	Pending   *localapi.UpPending `json:"pending,omitempty"`
 }
 
 type downResult struct {
@@ -208,6 +214,12 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 	if h.deps.Runtime == nil {
 		return failure("INTERNAL"), nil
 	}
+	if request.NewCode && !request.Login {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if request.Login && (request.PreauthKey != "" || request.AbandonPending) {
+		return failure("INVALID_ARGUMENT"), nil
+	}
 	if request.AbandonPending {
 		abandoner, ok := h.deps.Runtime.(PendingAbandoner)
 		if !ok || request.PreauthKey == "" {
@@ -217,7 +229,21 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 			return operationFailure(ctx, err), nil
 		}
 	}
-	if err := h.deps.Runtime.Up(ctx, request.ControllerURL, request.NetworkID, request.PreauthKey); err != nil || ctx.Err() != nil {
+	var err error
+	if request.Login {
+		loginRT, ok := h.deps.Runtime.(LoginRuntime)
+		if !ok {
+			return failure("UNIMPLEMENTED"), nil
+		}
+		err = loginRT.UpLogin(ctx, request.ControllerURL, request.NetworkID, request.NewCode)
+	} else {
+		err = h.deps.Runtime.Up(ctx, request.ControllerURL, request.NetworkID, request.PreauthKey)
+	}
+	var pending *agentruntime.PendingError
+	if err != nil && errors.As(err, &pending) && ctx.Err() == nil {
+		return pendingResponse(pending), nil
+	}
+	if err != nil || ctx.Err() != nil {
 		return operationFailure(ctx, err), nil
 	}
 	// ADR-099/P1-12: report the observed runtime state, not an invented "up"
@@ -407,6 +433,31 @@ func decodePayload(raw json.RawMessage, dst any) error {
 		return localapi.ErrInvalidRequest
 	}
 	return nil
+}
+
+func pendingResponse(p *agentruntime.PendingError) localapi.Response {
+	if p == nil {
+		return failure("INTERNAL")
+	}
+	switch p.Reason {
+	case "login", "approval", "rejected", "expired":
+	default:
+		return failure("INTERNAL")
+	}
+	resp, err := success(upResult{
+		State: "pending",
+		Pending: &localapi.UpPending{
+			Reason:             p.Reason,
+			UserCode:           p.UserCode,
+			LoginOrigin:        p.LoginOrigin,
+			MachineFingerprint: p.MachineFingerprint,
+			ExpiresAtUnix:      p.ExpiresAtUnix,
+		},
+	})
+	if err != nil {
+		return failure("INTERNAL")
+	}
+	return resp
 }
 
 func success(value any) (localapi.Response, error) {

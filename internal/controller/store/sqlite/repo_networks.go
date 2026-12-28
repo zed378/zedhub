@@ -56,9 +56,6 @@ func (s *Store) UpdateNetwork(ctx context.Context, params store.UpdateNetworkPar
 	if params.NetworkID.IsZero() || params.Name == "" || params.IPv4Prefix == "" || params.NodeKeyLifetimeS <= 0 {
 		return nil, fmt.Errorf("%w: invalid network update parameters", store.ErrInvalidInput)
 	}
-	if params.RequireApproval {
-		return nil, store.ErrApprovalUnsupported
-	}
 	if err := params.Audit.Validate(); err != nil {
 		return nil, err
 	}
@@ -73,9 +70,6 @@ func (s *Store) UpdateNetwork(ctx context.Context, params store.UpdateNetworkPar
 		))
 		if err != nil {
 			return err
-		}
-		if existing.RequireApproval {
-			return store.ErrApprovalUnsupported
 		}
 		if params.ExpectedUpdatedAt != nil && existing.UpdatedAt != *params.ExpectedUpdatedAt {
 			return store.ErrConflict
@@ -95,22 +89,36 @@ func (s *Store) UpdateNetwork(ctx context.Context, params store.UpdateNetworkPar
 			}
 		}
 
+		requireApproval := existing.RequireApproval
+		if params.RequireApproval != nil {
+			requireApproval = *params.RequireApproval
+		}
 		if _, err := tx.ExecContext(
 			ctx,
 			`UPDATE networks SET name = ?, ipv4_prefix = ?, require_approval = ?, node_key_lifetime_s = ?, updated_at = ? WHERE network_id = ?`,
-			params.Name, params.IPv4Prefix, boolToInt(params.RequireApproval), params.NodeKeyLifetimeS, params.NowUnix, params.NetworkID[:],
+			params.Name, params.IPv4Prefix, boolToInt(requireApproval), params.NodeKeyLifetimeS, params.NowUnix, params.NetworkID[:],
 		); err != nil {
 			return err
 		}
 
+		audit := params.Audit
+		if requireApproval != existing.RequireApproval {
+			audit, err = withMetadata(audit, map[string]any{
+				"requireApprovalBefore": existing.RequireApproval,
+				"requireApprovalAfter":  requireApproval,
+			})
+			if err != nil {
+				return err
+			}
+		}
 		netID := params.NetworkID
-		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+		if err := s.insertAuditEvent(ctx, tx, &netID, audit); err != nil {
 			return err
 		}
 
 		existing.Name = params.Name
 		existing.IPv4Prefix = params.IPv4Prefix
-		existing.RequireApproval = params.RequireApproval
+		existing.RequireApproval = requireApproval
 		existing.NodeKeyLifetimeS = params.NodeKeyLifetimeS
 		existing.UpdatedAt = params.NowUnix
 		out = existing
@@ -141,6 +149,10 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 		}
 		if hasHistory != 0 {
 			return fmt.Errorf("%w: network has node history and cannot be deleted", store.ErrForeignKey)
+		}
+
+		if err := s.deleteNetworkJoinRequestsTx(ctx, tx, params.NetworkID, params.Audit); err != nil {
+			return err
 		}
 
 		// The policy history lives as long as the network (ADR-197).

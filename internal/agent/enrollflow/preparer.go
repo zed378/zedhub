@@ -15,9 +15,11 @@ import (
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/identity"
 	"github.com/zed378/zedhub/internal/agent/keys"
+	"github.com/zed378/zedhub/internal/agent/localapi"
 	"github.com/zed378/zedhub/internal/agent/state"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
+	"github.com/zed378/zedhub/internal/joincode"
 	"github.com/zed378/zedhub/internal/preauthkey"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
@@ -179,10 +181,23 @@ func New(cfg Config) (*Preparer, error) {
 // ADR-108 protected record, saves identity.json, and removes the pending file.
 // The borrowed preAuthKey buffer is always cleared before returning (AB-21).
 func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID string, preAuthKey []byte) error {
+	return p.prepareUp(ctx, controllerURL, networkID, preAuthKey, false, false)
+}
+
+// PrepareLogin performs one protocol 1.3 login-enrollment exchange without a
+// pre-auth key (ADR-205, ADR-206).
+func (p *Preparer) PrepareLogin(ctx context.Context, controllerURL, networkID string, newCode bool) error {
+	return p.prepareUp(ctx, controllerURL, networkID, nil, true, newCode)
+}
+
+func (p *Preparer) prepareUp(ctx context.Context, controllerURL, networkID string, preAuthKey []byte, login, newCode bool) error {
 	defer clear(preAuthKey)
 
 	if p == nil || ctx == nil {
 		return codedError{sentinel: ErrInvalidConfig, code: "INTERNAL"}
+	}
+	if newCode && !login || login && len(preAuthKey) > 0 {
+		return codedError{sentinel: ErrInvalidCredential, code: "INVALID_ARGUMENT"}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -240,19 +255,23 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 	if networkID == "" {
 		return codedError{sentinel: ErrNetworkRequired, code: "INVALID_ARGUMENT"}
 	}
-	if len(preAuthKey) == 0 {
-		return codedError{sentinel: ErrInvalidCredential, code: "NOT_ENROLLED"}
+	var key preauthkey.Key
+	if !login {
+		if len(preAuthKey) == 0 {
+			return codedError{sentinel: ErrInvalidCredential, code: "NOT_ENROLLED"}
+		}
+		if len(preAuthKey) > controlproto.MaxPreAuthKeyWireBytes {
+			return codedError{sentinel: ErrInvalidCredential, code: "INVALID_ARGUMENT"}
+		}
+		var err error
+		key, err = preauthkey.Parse(string(preAuthKey))
+		if err != nil {
+			return codedError{sentinel: ErrInvalidCredential, code: "INVALID_ARGUMENT"}
+		}
+		defer func() {
+			key = preauthkey.Key{}
+		}()
 	}
-	if len(preAuthKey) > controlproto.MaxPreAuthKeyWireBytes {
-		return codedError{sentinel: ErrInvalidCredential, code: "INVALID_ARGUMENT"}
-	}
-	key, err := preauthkey.Parse(string(preAuthKey))
-	if err != nil {
-		return codedError{sentinel: ErrInvalidCredential, code: "INVALID_ARGUMENT"}
-	}
-	defer func() {
-		key = preauthkey.Key{}
-	}()
 
 	pending, err := p.loadOrCreatePending(ctx, networkID, controllerURL)
 	if err != nil {
@@ -278,6 +297,8 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 		Proxy:         p.proxy,
 		Identity:      p.identity,
 		PreAuthKey:    key,
+		Login:         login,
+		NewCode:       newCode,
 		ControllerID:  p.controllerID,
 		NetworkID:     networkID,
 		ClientOpID:    append([]byte(nil), pending.ClientOpID...),
@@ -285,6 +306,20 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		var pendingResp *control.PendingError
+		if errors.As(err, &pendingResp) {
+			return p.handleEnrollPending(ctx, pendingResp)
+		}
+		if errors.Is(err, control.ErrControllerTooOld) {
+			return codedError{sentinel: control.ErrControllerTooOld, code: "UNIMPLEMENTED"}
+		}
+		if errors.Is(err, control.ErrEnrollBusy) {
+			return codedError{sentinel: control.ErrEnrollBusy, code: "BUSY"}
+		}
+		if control.AttemptCategory(err) == "dial_failed" {
+			// A waiting CLI asks again after a network failure.
+			return codedError{sentinel: ErrEnrollment, code: "CONTROLLER_UNREACHABLE"}
 		}
 		// AB-21: never wrap raw enrollment errors that may contain credential bytes.
 		return codedError{sentinel: ErrEnrollment, code: "ENROLLMENT_FAILED"}
@@ -335,6 +370,48 @@ func (p *Preparer) PrepareUp(ctx context.Context, controllerURL, networkID strin
 		return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
 	}
 	return nil
+}
+
+func (p *Preparer) handleEnrollPending(ctx context.Context, pendingResp *control.PendingError) error {
+	if pendingResp == nil {
+		return codedError{sentinel: ErrEnrollment, code: "ENROLLMENT_FAILED"}
+	}
+	reason := ""
+	switch pendingResp.State {
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_LOGIN:
+		reason = "login"
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_APPROVAL:
+		reason = "approval"
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_REJECTED:
+		reason = "rejected"
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_EXPIRED:
+		reason = "expired"
+	default:
+		return codedError{sentinel: ErrEnrollment, code: "ENROLLMENT_FAILED"}
+	}
+	if pendingResp.UserCode != "" && (reason != "login" || !joincode.IsCanonical(pendingResp.UserCode)) {
+		return codedError{sentinel: ErrEnrollment, code: "ENROLLMENT_FAILED"}
+	}
+	if reason == "rejected" {
+		// Remove the pending binding so the next up starts a new operation.
+		store, ok := p.identityStore.(interface{ AbandonPending(context.Context) error })
+		if !ok {
+			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+		if err := store.AbandonPending(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+	}
+	return &localapi.PendingError{
+		Reason:             reason,
+		UserCode:           pendingResp.UserCode,
+		LoginOrigin:        pendingResp.LoginOrigin,
+		MachineFingerprint: joincode.Fingerprint(p.identity.PublicKeys().Machine),
+		ExpiresAtUnix:      pendingResp.ExpiresAtUnix,
+	}
 }
 
 func (p *Preparer) finishEnrolled(ctx context.Context, rec *identity.Record, networkID string) error {

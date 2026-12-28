@@ -366,7 +366,8 @@ func TestStreamNetmap_RejectsSubscriptionMinorMismatchAndUnsupported(t *testing.
 		{"sess_10_req_11", 0, 1, codes.InvalidArgument},
 		{"sess_11_req_10", 1, 0, codes.InvalidArgument},
 		{"sess_12_req_11", 2, 1, codes.InvalidArgument},
-		{"sess_13", 3, 3, codes.FailedPrecondition},
+		{"sess_13_req_12", 3, 2, codes.InvalidArgument},
+		{"sess_14", 4, 4, codes.FailedPrecondition},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &transport.AuthenticatedSession{

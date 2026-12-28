@@ -104,6 +104,15 @@ func FuzzBoundedCodec(f *testing.F) {
 		f.Fatal("synthetic enrollment seed failed validation")
 	}
 	f.Add(enroll)
+	for _, state := range []controlv1.EnrollPendingState{
+		controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_LOGIN,
+		controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_APPROVAL,
+		controlv1.EnrollPendingState_ENROLL_PENDING_STATE_REJECTED,
+	} {
+		f.Add(mustMarshal(f, &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_EnrollPending{
+			EnrollPending: &controlv1.EnrollPending{State: state},
+		}}))
+	}
 	f.Add([]byte{})
 	f.Add([]byte{0x0a, 0x04, 0x08, 0x01, 0x10, 0x01})
 	f.Add([]byte{0x22, 0x00}) // Enrollment request without its mandatory proof.

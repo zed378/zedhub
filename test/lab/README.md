@@ -342,6 +342,25 @@ path, it checks (ADR-204):
 
 A run takes about two minutes.
 
+## Approval and expiry (P3-08)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/join.sh --output /tmp/zhlab-join-evidence
+```
+
+`test/lab/join.sh` reuses `test/lab/run.sh` (`ZHLAB_TOPOLOGY_ONLY=1`) and
+`test/lab/lib/relay.sh` with one controller, one relay, and two agents (A and B)
+behind symmetric NATs with `"portMapping": false`. It creates a network with
+`--require-approval`, starts `zedhub up` on A and B with pre-auth keys, and
+checks (ADR-205, ADR-206):
+
+1. Agent A waits for approval with no overlay address while `admin node pending` shows one request; approving it lets A exit 0 and receive its address.
+2. Agent B waits for approval with no overlay address while `admin node pending` shows one request; rejecting it makes B exit 5 with no overlay address and no `enrollment-pending.json`.
+3. After B joins with a new approved key and A->B ping works, `admin node expire` on A stops A's traffic to B.
+4. No pre-auth key or private key header appears in the saved evidence (AB-21).
+
+Do not run it beside another agent lab.
+
 ## Router port mappings (P2-08)
 
 ```bash

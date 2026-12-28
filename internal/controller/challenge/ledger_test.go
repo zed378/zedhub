@@ -342,3 +342,29 @@ func TestLedger_CapacityCapsAndNoLiveEviction(t *testing.T) {
 		t.Fatalf("metrics after capacity recovery = %+v, want %+v", got, want)
 	}
 }
+
+// ADR-207: a device that asks again while it waits must keep one attempt free,
+// or the controller refuses its first AUTHENTICATE after the approval.
+func TestLedger_WaitingDeviceKeepsAnAttemptFree(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l, err := NewLedger(LedgerConfig{ControllerID: "controller.test", Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := IssueInput{
+		MachinePubKey:   [controlproto.Ed25519PublicKeySize]byte{1},
+		Operation:       controlv1.MachineChallengeOperation_MACHINE_CHALLENGE_OPERATION_ENROLL,
+		NetworkID:       "11111111-1111-4111-8111-111111111111",
+		SelectedVersion: controlproto.ProtocolVersion{Major: 1, Minor: controlproto.MaxSupportedProtocolMinor},
+	}
+	for i := range 20 {
+		in.StreamID++
+		if _, err := l.Issue(in); err != nil {
+			t.Fatalf("poll %d: %v", i, err)
+		}
+		if used := l.perMachine[in.MachinePubKey]; used >= MaxPerMachine {
+			t.Fatalf("poll %d left no attempt free: %d of %d", i, used, MaxPerMachine)
+		}
+		now = now.Add(controlproto.EnrollPollInterval)
+	}
+}

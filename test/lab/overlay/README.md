@@ -59,8 +59,9 @@ python -m unittest discover -s test/lab/overlay -p test_abandon_pending.py -v
 **Status:** Partial P1-13 overlay harness — preflight, `zhlab-` topology, NAT
 setup, controller TLS 1.3 startup (`zedhub-controller serve`), `/healthz` and
 denied `/api/v1/*` surface probes, TLS 1.2 rejection probe, host-admin
-bootstrap, network creation, pre-auth key issuance, P1 boundary checks (repeat
-bootstrap, `--require-approval`, `--tags`, raw `--preauth-key`, world-readable
+bootstrap, network creation (including `--require-approval`, which now exits 0
+and prints `require_approval=true`), pre-auth key issuance, P1 boundary checks
+(repeat bootstrap, `--tags`, raw `--preauth-key`, world-readable
 key file, `netcheck`), `zedhubd --config --socket` process contract checks
 (exit 2 on unknown flag, exit 1 on missing config or locked `stateDir` per
 ADR-111, exit 0 on `SIGTERM`), S1 enrollment + ADR-107/109 `down`/re-`up`, S2

@@ -5,6 +5,8 @@ import (
 	"math"
 
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/zed378/zedhub/internal/joincode"
 )
 
 type wireKind uint8
@@ -48,6 +50,7 @@ const (
 	kindPolicyFilter
 	kindPolicyRule
 	kindPortRange
+	kindEnrollPending
 )
 
 type fieldRule struct {
@@ -90,6 +93,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		10: {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeHint, minMinor: 1},
 		11: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindSetHomeRelayResponse, minMinor: 1},
 		12: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindPublishCandidatesResponse, minMinor: 1},
+		13: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindEnrollPending, minMinor: 3},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -269,6 +273,13 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		3: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
 		4: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1},
 		5: {wireType: protowire.BytesType, maxBytes: MaxClientOpIDBytes, maxCount: 1},
+		6: {wireType: protowire.VarintType, maxCount: 1, minMinor: 3},
+	},
+	kindEnrollPending: {
+		1: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxInt32},
+		2: {wireType: protowire.BytesType, maxBytes: joincode.Length, maxCount: 1},
+		3: {wireType: protowire.BytesType, maxBytes: MaxLoginOriginBytes, maxCount: 1},
+		4: {wireType: protowire.VarintType, maxCount: 1},
 	},
 	kindEnrollResponse: {
 		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},

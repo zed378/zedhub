@@ -76,7 +76,10 @@ type AuthenticatedSession struct {
 }
 
 // EnrollAuthResult holds the committed public identity returned on ENROLL (ADR-032, ADR-067).
+// Pending is set instead of both if the device has to wait or was refused
+// (ADR-206). It gives no session.
 type EnrollAuthResult struct {
+	Pending *controlv1.EnrollPending
 	Session *AuthenticatedSession
 	Self    *controlv1.SelfNode
 }
@@ -695,6 +698,10 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		return authFailure(err)
 	}
 	cancelAuth()
+	if session == nil {
+		// The device waits for a user. It holds no stream meanwhile and asks again.
+		return nil
+	}
 
 	// Step 4: Require P1-08 NetmapStreamer and bind 1 active stream per node (ADR-046, ADR-190).
 	if s.netmapStreamer == nil {
@@ -1105,6 +1112,11 @@ func (s *controlService) authenticateStream(
 		if err != nil {
 			return nil, nil, err
 		}
+		if res != nil && res.Pending != nil && res.Session == nil && res.Self == nil && selectedVer.Minor >= 3 {
+			return nil, &controlv1.ControllerMessage{
+				Payload: &controlv1.ControllerMessage_EnrollPending{EnrollPending: res.Pending},
+			}, nil
+		}
 		if res == nil || res.Session == nil || res.Self == nil || res.Session.StreamID != streamID {
 			return nil, nil, status.Error(codes.PermissionDenied, "invalid enroll session binding")
 		}
@@ -1243,6 +1255,7 @@ func (s *controlService) reportStreamJoinTimeout() {
 var publicCapacityMessages = map[string]bool{
 	"challenge capacity reached":          true,
 	"proof verification budget exhausted": true,
+	"too many open requests":              true,
 }
 
 // publicStreamError preserves failure classes without exposing dependency errors,

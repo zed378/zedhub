@@ -15,6 +15,7 @@ import (
 	"github.com/zed378/zedhub/internal/cli/localclient"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
+	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
 
 var preauthText = regexp.MustCompile(`zhpa_[A-Za-z0-9_-]{43}`)
@@ -31,11 +32,33 @@ func safeText(s string) string {
 	}, s)
 }
 
+type pendingResult struct {
+	Reason             string `json:"reason"`
+	UserCode           string `json:"user_code,omitempty"`
+	LoginOrigin        string `json:"login_origin,omitempty"`
+	MachineFingerprint string `json:"machine_fingerprint"`
+	ExpiresAtUnix      int64  `json:"expires_at_unix,omitempty"`
+}
+
+func (pendingResult) String() string             { return diag.Redacted }
+func (pendingResult) GoString() string           { return diag.Redacted }
+func (pendingResult) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (pendingResult) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
+
+type pendingWire struct {
+	Reason             *string `json:"reason"`
+	UserCode           *string `json:"user_code,omitempty"`
+	LoginOrigin        *string `json:"login_origin,omitempty"`
+	MachineFingerprint *string `json:"machine_fingerprint"`
+	ExpiresAtUnix      *int64  `json:"expires_at_unix,omitempty"`
+}
+
 type operationResult struct {
-	State     string   `json:"state"`
-	NodeID    string   `json:"nodeID,omitempty"`
-	NetworkID string   `json:"networkID,omitempty"`
-	Addresses []string `json:"addresses,omitempty"`
+	State     string         `json:"state"`
+	NodeID    string         `json:"nodeID,omitempty"`
+	NetworkID string         `json:"networkID,omitempty"`
+	Addresses []string       `json:"addresses,omitempty"`
+	Pending   *pendingResult `json:"pending,omitempty"`
 	// Lifecycle replies may carry the complete ADR-099 status projection.
 	ControllerConnected *bool        `json:"controllerConnected,omitempty"`
 	GateOpen            *bool        `json:"gateOpen,omitempty"`
@@ -44,14 +67,15 @@ type operationResult struct {
 }
 
 type operationWire struct {
-	State               string      `json:"state"`
-	NodeID              string      `json:"nodeID,omitempty"`
-	NetworkID           string      `json:"networkID,omitempty"`
-	Addresses           []*string   `json:"addresses,omitempty"`
-	ControllerConnected *bool       `json:"controllerConnected,omitempty"`
-	GateOpen            *bool       `json:"gateOpen,omitempty"`
-	LeaseExpires        *int64      `json:"leaseExpires,omitempty"`
-	Peers               []*peerWire `json:"peers,omitempty"`
+	State               string          `json:"state"`
+	NodeID              string          `json:"nodeID,omitempty"`
+	NetworkID           string          `json:"networkID,omitempty"`
+	Addresses           []*string       `json:"addresses,omitempty"`
+	Pending             json.RawMessage `json:"pending,omitempty"`
+	ControllerConnected *bool           `json:"controllerConnected,omitempty"`
+	GateOpen            *bool           `json:"gateOpen,omitempty"`
+	LeaseExpires        *int64          `json:"leaseExpires,omitempty"`
+	Peers               []*peerWire     `json:"peers,omitempty"`
 }
 
 const (
@@ -244,6 +268,10 @@ func (r Runner) render(c command, b json.RawMessage) int {
 	if !ok || !validState(s.State) {
 		return r.failure(c.method, 1, "invalid daemon response")
 	}
+	return r.renderOperation(c, s)
+}
+
+func (r Runner) renderOperation(c command, s operationResult) int {
 	code := 0
 	if s.State == "disabled" || s.State == "expired" || s.State == "removed" {
 		code = 5
@@ -546,6 +574,76 @@ func writeNetcheckFamily(text *strings.Builder, label string, f netcheckFamily) 
 	fmt.Fprintf(text, "%s: %s (mapping: %s)\n", label, addr, safeText(f.Mapping))
 }
 
+func decodePending(raw json.RawMessage) (*pendingResult, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, false
+	}
+	var w pendingWire
+	if localclient.Decode(trimmed, &w) != nil || w.Reason == nil || w.MachineFingerprint == nil {
+		return nil, false
+	}
+	var state controlv1.EnrollPendingState
+	switch *w.Reason {
+	case "login":
+		state = controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_LOGIN
+	case "approval":
+		state = controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_APPROVAL
+	case "rejected":
+		state = controlv1.EnrollPendingState_ENROLL_PENDING_STATE_REJECTED
+	case "expired":
+		state = controlv1.EnrollPendingState_ENROLL_PENDING_STATE_EXPIRED
+	default:
+		return nil, false
+	}
+	msg := &controlv1.EnrollPending{State: state}
+	if w.UserCode != nil {
+		msg.UserCode = *w.UserCode
+	}
+	if w.LoginOrigin != nil {
+		msg.LoginOrigin = *w.LoginOrigin
+	}
+	if w.ExpiresAtUnix != nil {
+		msg.ExpiresAtUnixS = *w.ExpiresAtUnix
+	}
+	// Reuse controlproto's canonical code and https origin checks (AB-21).
+	if controlproto.ValidateEnrollPending(msg) != nil {
+		return nil, false
+	}
+	if !validFingerprint(*w.MachineFingerprint) {
+		return nil, false
+	}
+	return &pendingResult{
+		Reason:             *w.Reason,
+		UserCode:           msg.UserCode,
+		LoginOrigin:        msg.LoginOrigin,
+		MachineFingerprint: *w.MachineFingerprint,
+		ExpiresAtUnix:      msg.ExpiresAtUnixS,
+	}, true
+}
+
+func validFingerprint(s string) bool {
+	if len(s) != 39 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if i%5 == 4 {
+			if c != '-' {
+				return false
+			}
+			continue
+		}
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeOperation(b json.RawMessage) (operationResult, bool) {
 	var wire operationWire
 	if localclient.Decode(b, &wire) != nil {
@@ -559,11 +657,21 @@ func decodeOperation(b json.RawMessage) (operationResult, bool) {
 	if !ok {
 		return operationResult{}, false
 	}
+	var pending *pendingResult
+	if wire.State == "pending" {
+		pending, ok = decodePending(wire.Pending)
+		if !ok {
+			return operationResult{}, false
+		}
+	} else if len(wire.Pending) != 0 {
+		return operationResult{}, false
+	}
 	return operationResult{
 		State:               wire.State,
 		NodeID:              wire.NodeID,
 		NetworkID:           wire.NetworkID,
 		Addresses:           addresses,
+		Pending:             pending,
 		ControllerConnected: wire.ControllerConnected,
 		GateOpen:            wire.GateOpen,
 		LeaseExpires:        wire.LeaseExpires,

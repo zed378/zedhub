@@ -38,7 +38,7 @@ const (
 	SupportedProtocolMinor uint32 = 0
 	// Negotiable minor range for version-aware entry points (ADR-167, ADR-202).
 	MinSupportedProtocolMinor uint32 = 0
-	MaxSupportedProtocolMinor uint32 = 2
+	MaxSupportedProtocolMinor uint32 = 3
 
 	// Fixed cryptographic and identifier widths (ADR-040, ADR-054, ADR-062, ADR-072).
 	CanonicalUUIDLength     = 36
@@ -65,6 +65,13 @@ const (
 	// MaxCandidatesPerPeer includes the administrator's endpoint (ADR-127,
 	// ADR-169, ADR-180, initial value).
 	MaxCandidatesPerPeer = 8
+
+	// A device that waits for a login or an approval asks again after this time
+	// (ADR-207, initial value). A shorter wait would use up the attempts that
+	// ADR-040 allows one machine key in a minute.
+	EnrollPollInterval = 20 * time.Second
+	// MaxLoginOriginBytes bounds https://host:port.
+	MaxLoginOriginBytes = 8 + MaxRelayHostnameBytes + 6
 
 	// Bounds of one policy filter (ADR-202, initial values).
 	MaxPolicyRulesPerDirection = 256

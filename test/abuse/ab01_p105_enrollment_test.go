@@ -17,7 +17,6 @@ import (
 
 	agentctl "github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/keys"
-	"github.com/zed378/zedhub/internal/controller/admin"
 	"github.com/zed378/zedhub/internal/controller/challenge"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
@@ -386,21 +385,10 @@ func TestAB01_P105_Enrollment_DisabledRemovedOrConflictMachineKeyRejected(t *tes
 	}
 }
 
-func TestAB01_P105_Enrollment_RequireApprovalRejectedAtGateAndCLI(t *testing.T) {
+func TestAB01_P105_Enrollment_ApprovalNetworkRefusesOldAgents(t *testing.T) {
 	ctx := context.Background()
-	dbPath := openAdminTestDB(t)
-	opts := adminTestOpts(0)
-	var out, errBuf bytes.Buffer
-	code := admin.RunWithOptions(ctx, []string{
-		"admin", "network", "create", "--db", dbPath, "--name", "app-net", "--ipv4-prefix", "10.91.0.0/16", "--require-approval",
-	}, &out, &errBuf, "dev", opts)
-	if code != admin.ExitUsage {
-		t.Fatalf("require-approval CLI exit = %d, want %d", code, admin.ExitUsage)
-	}
-
-	// Gate check (AB-01, ADR-032): a require_approval network persisted directly
-	// in the synthetic DB must refuse enrollment through the live RPC path with
-	// FailedPrecondition, consuming no credential and creating no node.
+	// Agents below protocol 1.3 cannot be told to wait (ADR-205), so the refusal
+	// must consume no credential and create no node.
 	h := newP105Harness(t)
 	nowUnix := h.clock.Now().Unix()
 	approvalNetID, err := store.NewID()

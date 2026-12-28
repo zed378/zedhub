@@ -658,7 +658,7 @@ run_s1_enroll() {
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin bootstrap \
     --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" > "$OUTPUT_DIR/admin-bootstrap.log"
 
-  # AB-01: repeat bootstrap and unsupported P1 flags must fail closed.
+  # AB-01: repeat bootstrap must fail closed.
   set +e
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin bootstrap \
     --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" > "$OUTPUT_DIR/admin-bootstrap-repeat.log" 2>&1
@@ -666,14 +666,13 @@ run_s1_enroll() {
   set -e
   [[ $rc -eq 4 ]] || lab_die "repeat admin bootstrap expected exit 4, got $rc"
 
-  set +e
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network create \
     --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" \
     --name bad-approval --ipv4-prefix 100.64.30.0/24 --require-approval \
-    > "$OUTPUT_DIR/admin-approval-rejected.log" 2>&1
-  rc=$?
-  set -e
-  [[ $rc -eq 2 ]] || lab_die "require-approval in P1 expected exit 2, got $rc"
+    > "$OUTPUT_DIR/admin-approval-created.log" 2>&1 \
+    || lab_die "network create with --require-approval failed"
+  grep -Fq 'require_approval=true' "$OUTPUT_DIR/admin-approval-created.log" \
+    || lab_die "network create with --require-approval did not print require_approval=true"
 
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin network create \
     --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" \

@@ -44,6 +44,8 @@ type UpPayload struct {
 	NetworkID      string
 	PreauthKey     []byte
 	AbandonPending bool
+	Login          bool
+	NewCode        bool
 }
 
 // AB-21: redact diagnostics at the type boundary; MarshalJSON is transport only.
@@ -57,6 +59,18 @@ func (p *UpPayload) MarshalJSON() ([]byte, error) {
 	b := []byte{'{'}
 	if p.AbandonPending {
 		b = append(b, `"abandon_pending":true`...)
+	}
+	if p.Login {
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		b = append(b, `"login":true`...)
+	}
+	if p.NewCode {
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		b = append(b, `"new_code":true`...)
 	}
 	if p.ControllerURL != "" {
 		u, err := json.Marshal(p.ControllerURL)

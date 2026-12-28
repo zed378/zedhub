@@ -36,6 +36,17 @@ type Repository interface {
 
 	// Enrollment and nodes (ADR-031, ADR-032, ADR-061)
 	EnrollNode(ctx context.Context, params EnrollNodeParams) (*EnrollResult, error)
+
+	// Join requests and approval (P3-08, ADR-205, ADR-206)
+	CreateJoinRequest(ctx context.Context, params CreateJoinRequestParams) (*JoinRequestResult, error)
+	FindJoinRequestByCode(ctx context.Context, codeHMAC [32]byte, userID ID, nowUnix int64) (*JoinRequest, error)
+	ConfirmJoinRequest(ctx context.Context, params ConfirmJoinRequestParams) (*JoinRequestResult, error)
+	ApproveJoinRequest(ctx context.Context, params ApproveJoinRequestParams) (*JoinRequestResult, error)
+	RejectJoinRequest(ctx context.Context, params RejectJoinRequestParams) (*JoinRequest, error)
+	GetJoinRequest(ctx context.Context, networkID, requestID ID) (*JoinRequest, error)
+	ListJoinRequests(ctx context.Context, networkID ID, req PageRequest) (*Page[JoinRequest], error)
+	MaintainJoinRequests(ctx context.Context, nowUnix int64, limit int) (int64, error)
+
 	GetNode(ctx context.Context, networkID, nodeID ID) (*NodeRecord, error)
 	GetNodeByMachinePubKey(ctx context.Context, machinePubKey [32]byte) (*NodeRecord, error)
 	ListNodes(ctx context.Context, networkID ID, req PageRequest) (*Page[NodeRecord], error)

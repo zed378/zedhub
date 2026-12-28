@@ -29,6 +29,9 @@ func (p maintainedPublisher) pass(ctx context.Context) error {
 	if _, err := p.repo.ExpireNodes(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}
+	if _, err := p.repo.MaintainJoinRequests(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
+		return err
+	}
 	if _, err := p.repo.PruneRemovedNodes(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}

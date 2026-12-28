@@ -140,6 +140,15 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 
+	loginOrigin := ""
+	if cfg.Accounts != nil {
+		origin, err := httpapi.ParseOrigin(cfg.Accounts.PublicOrigin)
+		if err != nil {
+			events.Start(err)
+			return err
+		}
+		loginOrigin = origin
+	}
 	challengeHandler, err := challenge.NewHandler(challenge.HandlerConfig{
 		ControllerID: cfg.ControllerID,
 		Repo:         cfg.Repo,
@@ -147,6 +156,7 @@ func Run(ctx context.Context, cfg Config) error {
 		MonoNow:      monoNow,
 		WallNow:      now,
 		AllocateIPs:  alloc,
+		LoginOrigin:  loginOrigin,
 	})
 	if err != nil {
 		wrapped := fmt.Errorf("%w: build controller challenge handler", store.ErrInvalidInput)

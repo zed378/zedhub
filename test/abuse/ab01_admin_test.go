@@ -76,21 +76,17 @@ func TestAB01_AdminBootstrapCLI_OneTimeConcurrent(t *testing.T) {
 	}
 }
 
-func TestAB01_Network_UnsupportedApprovalFailsClosed(t *testing.T) {
+// P3-08: approval is a stored network setting; a mistyped value must not change it.
+func TestAB01_Network_ApprovalSettingIsStored(t *testing.T) {
 	ctx := context.Background()
 	dbPath := openAdminTestDB(t)
 	opts := adminTestOpts(0)
-
-	var stdout, stderr bytes.Buffer
-	code := admin.RunWithOptions(ctx, []string{
-		"admin", "network", "create",
-		"--db", dbPath,
-		"--name", "approval-net",
-		"--ipv4-prefix", "100.64.50.0/24",
-		"--require-approval",
-	}, &stdout, &stderr, "dev", opts)
-	if code == admin.ExitOK {
-		t.Fatal("network create with --require-approval unexpectedly succeeded")
+	run := func(args ...string) int {
+		var out, errOut bytes.Buffer
+		return admin.RunWithOptions(ctx, append([]string{"admin", "network"}, args...), &out, &errOut, "dev", opts)
+	}
+	if code := run("create", "--db", dbPath, "--name", "approval-net", "--ipv4-prefix", "100.64.50.0/24", "--require-approval"); code != admin.ExitOK {
+		t.Fatalf("create exit = %d", code)
 	}
 
 	s, err := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
@@ -98,45 +94,25 @@ func TestAB01_Network_UnsupportedApprovalFailsClosed(t *testing.T) {
 		t.Fatalf("OpenExisting: %v", err)
 	}
 	defer func() { _ = s.Close() }()
-	nets, err := s.ListNetworks(ctx, store.PageRequest{Limit: 10})
-	if err != nil {
-		t.Fatalf("ListNetworks: %v", err)
+	want := func(step string, required bool) {
+		t.Helper()
+		n, err := s.GetNetworkByName(ctx, "approval-net")
+		if err != nil {
+			t.Fatalf("%s: GetNetworkByName: %v", step, err)
+		}
+		if n.RequireApproval != required {
+			t.Fatalf("%s: RequireApproval = %v, want %v", step, n.RequireApproval, required)
+		}
 	}
-	if len(nets.Items) != 0 {
-		t.Fatalf("expected 0 networks persisted after rejected approval create, got %d", len(nets.Items))
+	want("create", true)
+	if code := run("update", "approval-net", "--db", dbPath, "--require-approval=maybe"); code == admin.ExitOK {
+		t.Fatal("update accepted an invalid approval value")
 	}
-
-	// Create valid network, then verify --require-approval on update also fails closed.
-	stdout.Reset()
-	stderr.Reset()
-	code = admin.RunWithOptions(ctx, []string{
-		"admin", "network", "create",
-		"--db", dbPath,
-		"--name", "normal-net",
-		"--ipv4-prefix", "100.64.51.0/24",
-	}, &stdout, &stderr, "dev", opts)
-	if code != admin.ExitOK {
-		t.Fatalf("valid network create exit = %d, stderr=%q", code, stderr.String())
+	want("invalid update", true)
+	if code := run("update", "approval-net", "--db", dbPath, "--require-approval=false"); code != admin.ExitOK {
+		t.Fatalf("update exit = %d", code)
 	}
-
-	stdout.Reset()
-	stderr.Reset()
-	code = admin.RunWithOptions(ctx, []string{
-		"admin", "network", "update", "normal-net",
-		"--db", dbPath,
-		"--require-approval",
-	}, &stdout, &stderr, "dev", opts)
-	if code == admin.ExitOK {
-		t.Fatal("network update with --require-approval unexpectedly succeeded")
-	}
-
-	n, err := s.GetNetworkByName(ctx, "normal-net")
-	if err != nil {
-		t.Fatalf("GetNetworkByName: %v", err)
-	}
-	if n.RequireApproval {
-		t.Fatal("RequireApproval became true after rejected update")
-	}
+	want("update", false)
 }
 
 func TestAB01_AdminMutation_AuditFailureRollsBack(t *testing.T) {

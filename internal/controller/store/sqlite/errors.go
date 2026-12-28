@@ -78,6 +78,8 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrTagInUse,
 		store.ErrTagLimit,
 		store.ErrNodeTagged,
+		store.ErrMachineKeyUsed,
+		store.ErrJoinRequestLimit,
 		store.ErrBusy,
 		store.ErrReadOnly,
 		store.ErrStorage,

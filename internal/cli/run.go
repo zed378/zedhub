@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,7 +27,14 @@ type Runner struct {
 	Stdout, Stderr io.Writer
 	Version        string
 	Caller         Caller
+	Now            func() time.Time
+	Wait           func(context.Context, time.Duration) error
 }
+
+const (
+	enrollPollInterval = controlproto.EnrollPollInterval
+	firstCallBusyLimit = 40 * time.Second
+)
 
 type command struct {
 	method, socket, controller, keyFile, target string
@@ -35,7 +43,7 @@ type command struct {
 	timeout, probeTimeout                       time.Duration
 	json, keyStdin, ipv4, ipv6                  bool
 	count                                       int
-	abandonPending                              bool
+	abandonPending, login                       bool
 }
 
 type pingPayload struct {
@@ -45,7 +53,7 @@ type pingPayload struct {
 	Family    string `json:"family"`
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code confirmed through the management API of the controller (the console page does not exist yet)\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -61,7 +69,7 @@ func parseCommand(args []string) (command, error) {
 			return c, errors.New("use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden")
 		}
 		switch name {
-		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending":
+		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending", "login":
 			if !has {
 				value = "true"
 			}
@@ -106,6 +114,7 @@ func parseCommand(args []string) (command, error) {
 		fs.StringVar(&c.keyFile, "preauth-key-file", "", "")
 		fs.BoolVar(&c.keyStdin, "preauth-key-stdin", false, "")
 		fs.BoolVar(&c.abandonPending, "abandon-pending", false, "")
+		fs.BoolVar(&c.login, "login", false, "")
 	}
 	if c.method == "ping" {
 		fs.IntVar(&c.count, "count", 4, "")
@@ -132,6 +141,9 @@ func parseCommand(args []string) (command, error) {
 	}
 	if c.socket == "" || len(c.socket) > 4096 || c.keyFile != "" && c.keyStdin {
 		return c, ErrInvalidFlag
+	}
+	if c.login && (c.keyFile != "" || c.keyStdin || c.abandonPending) {
+		return c, errors.New("--login cannot be combined with --preauth-key-file, --preauth-key-stdin, or --abandon-pending")
 	}
 	if c.abandonPending && c.keyFile == "" && !c.keyStdin {
 		return c, errors.New("--abandon-pending requires --preauth-key-file or --preauth-key-stdin")
@@ -217,25 +229,12 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	if err != nil {
 		return r.failure(c.method, 2, err.Error())
 	}
+	if c.method == "up" {
+		return r.runUp(ctx, c)
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	var payload any = struct{}{}
-	if c.method == "up" {
-		p := &UpPayload{ControllerURL: c.controller, NetworkID: c.network, AbandonPending: c.abandonPending}
-		defer p.Wipe()
-		if c.keyFile != "" {
-			p.PreauthKey, err = readSecretFile(c.keyFile)
-		} else if c.keyStdin {
-			p.PreauthKey, err = readStdin(ctx, r.Stdin)
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return r.failure(c.method, 7, "operation timed out or was cancelled")
-			}
-			return r.failure(c.method, 2, errSecretInput.Error())
-		}
-		payload = p
-	}
 	if c.method == "ping" {
 		payload = pingPayload{Target: c.target, Count: c.count, TimeoutMS: int64(c.probeTimeout / time.Millisecond), Family: c.family}
 	}
@@ -249,6 +248,233 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 		return r.failure(c.method, code, message)
 	}
 	return r.render(c, result)
+}
+
+func (r Runner) runUp(ctx context.Context, c command) int {
+	var key []byte
+	var err error
+	if c.keyFile != "" {
+		key, err = readSecretFile(c.keyFile)
+	} else if c.keyStdin {
+		readCtx, cancel := context.WithTimeout(ctx, c.timeout)
+		key, err = readStdin(readCtx, r.Stdin)
+		timedOut := readCtx.Err() != nil
+		cancel()
+		if err != nil && timedOut {
+			clear(key)
+			return r.failure(c.method, 7, "operation timed out or was cancelled")
+		}
+	}
+	defer clear(key)
+	if err != nil {
+		if ctx.Err() != nil {
+			return r.failure(c.method, 7, "operation timed out or was cancelled")
+		}
+		return r.failure(c.method, 2, errSecretInput.Error())
+	}
+
+	caller := r.Caller
+	if caller == nil {
+		caller = localclient.Client{}
+	}
+	now := r.Now
+	if now == nil {
+		now = time.Now
+	}
+	wait := r.Wait
+	if wait == nil {
+		wait = waitTimer
+	}
+
+	firstCall := true
+	newCode := c.login
+	abandon := c.abandonPending
+	var busyDeadline time.Time
+	lastReason := ""
+	lastFingerprint := ""
+	var expiresAt int64
+	retrying := false
+
+	for {
+		p := &UpPayload{
+			ControllerURL:  c.controller,
+			NetworkID:      c.network,
+			AbandonPending: abandon,
+			Login:          c.login,
+			NewCode:        newCode,
+		}
+		if len(key) > 0 {
+			// localclient.Call wipes p.PreauthKey after writing, so clone per call.
+			p.PreauthKey = bytes.Clone(key)
+		}
+		callCtx, cancel := context.WithTimeout(ctx, c.timeout)
+		result, callErr := caller.Call(callCtx, c.socket, c.method, p)
+		cancel()
+		p.Wipe()
+
+		if callErr != nil {
+			if ctx.Err() != nil {
+				return r.upInterrupted(c.method, retrying)
+			}
+			// Without a login a busy daemon ends the command at once (ADR-110).
+			if isBusyError(callErr) && (c.login || !firstCall) {
+				var d time.Duration
+				if firstCall {
+					if busyDeadline.IsZero() {
+						busyDeadline = now().Add(firstCallBusyLimit)
+					}
+					remaining := busyDeadline.Sub(now())
+					if remaining <= 0 {
+						code, message := classify(callErr)
+						return r.failure(c.method, code, message)
+					}
+					d = min(enrollPollInterval, remaining)
+				} else {
+					if expiresAt > 0 && now().Unix() >= expiresAt {
+						return r.upExpired(c, lastFingerprint)
+					}
+					d = enrollPollInterval
+				}
+				retrying = true
+				if wait(ctx, d) != nil {
+					return r.upInterrupted(c.method, true)
+				}
+				continue
+			}
+			if !firstCall && isTransientConnectionError(callErr) {
+				if expiresAt > 0 && now().Unix() >= expiresAt {
+					return r.upExpired(c, lastFingerprint)
+				}
+				if wait(ctx, enrollPollInterval) != nil {
+					return r.upInterrupted(c.method, true)
+				}
+				continue
+			}
+			code, message := classify(callErr)
+			return r.failure(c.method, code, message)
+		}
+
+		s, ok := decodeOperation(result)
+		if !ok {
+			return r.failure(c.method, 1, "invalid daemon response")
+		}
+		if s.State != "pending" {
+			if !validState(s.State) {
+				return r.failure(c.method, 1, "invalid daemon response")
+			}
+			return r.renderOperation(c, s)
+		}
+
+		firstCall = false
+		newCode = false
+		abandon = false
+		busyDeadline = time.Time{}
+		retrying = true
+
+		pending := s.Pending
+		lastFingerprint = pending.MachineFingerprint
+		if pending.ExpiresAtUnix > 0 {
+			expiresAt = pending.ExpiresAtUnix
+		}
+		if pending.Reason != lastReason {
+			if c.json {
+				exitCode := 0
+				if pending.Reason == "rejected" || pending.Reason == "expired" {
+					exitCode = 5
+				}
+				if outCode := r.jsonOutput(s, exitCode); outCode != 0 {
+					return outCode
+				}
+			} else {
+				if outCode := r.printPending(c.method, pending); outCode != 0 {
+					return outCode
+				}
+			}
+			lastReason = pending.Reason
+		}
+		if pending.Reason == "rejected" || pending.Reason == "expired" {
+			return 5
+		}
+		if wait(ctx, enrollPollInterval) != nil {
+			return r.upInterrupted(c.method, true)
+		}
+	}
+}
+
+func (r Runner) printPending(method string, p *pendingResult) int {
+	switch p.Reason {
+	case "login":
+		if p.UserCode == "" {
+			return 0
+		}
+		expires := time.Unix(p.ExpiresAtUnix, 0).UTC().Format(time.RFC3339)
+		var text strings.Builder
+		fmt.Fprintf(&text, "Sign in at %s and enter this code: %s\n", safeText(p.LoginOrigin), safeText(p.UserCode))
+		fmt.Fprintf(&text, "Compare the fingerprint before you confirm: %s\n", safeText(p.MachineFingerprint))
+		fmt.Fprintf(&text, "The code is valid until %s.\n", safeText(expires))
+		return r.output(text.String())
+	case "approval":
+		return r.output("Waiting for approval by an administrator.\n")
+	case "rejected":
+		return r.failure(method, 5, "enrollment request was rejected")
+	case "expired":
+		return r.failure(method, 5, "enrollment request expired")
+	default:
+		return r.failure(method, 1, "invalid daemon response")
+	}
+}
+
+func (r Runner) upExpired(c command, lastFingerprint string) int {
+	if c.json {
+		return r.jsonOutput(operationResult{
+			State: "pending",
+			Pending: &pendingResult{
+				Reason:             "expired",
+				MachineFingerprint: lastFingerprint,
+			},
+		}, 5)
+	}
+	return r.failure(c.method, 5, "enrollment request expired")
+}
+
+func (r Runner) upInterrupted(method string, waiting bool) int {
+	if waiting {
+		return r.failure(method, 7, "interrupted; run the same command to continue waiting")
+	}
+	return r.failure(method, 7, "operation timed out or was cancelled")
+}
+
+func waitTimer(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func isBusyError(err error) bool {
+	var remote *localclient.RemoteError
+	return errors.As(err, &remote) && remote.Code == "BUSY"
+}
+
+func isTransientConnectionError(err error) bool {
+	var remote *localclient.RemoteError
+	if errors.As(err, &remote) {
+		switch remote.Code {
+		case "CONTROLLER_UNREACHABLE", "TIMEOUT", "NOT_CONNECTED":
+			return true
+		default:
+			return false
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) || errors.Is(err, io.EOF) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (r Runner) output(s string) int {

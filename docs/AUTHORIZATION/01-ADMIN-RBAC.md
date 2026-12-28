@@ -1,6 +1,6 @@
 # 01 — Admin RBAC
 
-**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, since P3-05 for policy, and since round 87 (P3-08, ADR-205) for tags, node owners, node tagging, and forced expiry. Approval, audit queries, routes and tokens follow with their tasks. Only the host command `zedhub-controller admin node set-owner` assigns an owner until interactive enrollment (round 88).
+**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, since P3-05 for policy, since round 87 (P3-08, ADR-205) for tags, node owners, node tagging, and forced expiry, and since round 88 (`RESULTS PENDING`) for join-request lookup/confirm, approval, and rejection. Audit queries, routes and tokens follow with their tasks.
 
 This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the accepted permission contract (ADR-026). Phase 3 introduces RBAC. Phase 1 controller administration uses host privileges (ADR-075). It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -45,7 +45,7 @@ See [Identity and Sessions](00-IDENTITY-AND-SESSIONS.md) for authentication and 
 | `node:read` | list and read nodes | Yes | Yes | Yes | Own |
 | `node:update` | rename, disable, enable, expire | Yes | Yes | No | Own (rename, disable) |
 | `node:tag` | change tags | Yes | Yes | No | No |
-| `node:approve` | approve pending node | Yes | Yes | No | No |
+| `node:approve` | approve or reject pending join request | Yes | Yes | No | No |
 | `node:delete` | remove node | Yes | Yes | No | Own |
 | `preauthkey:read` | list key metadata | Yes | Yes | Yes | No |
 | `preauthkey:create` | create key | Yes | Yes | No | No |
@@ -82,7 +82,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
   Remote management requests are denied.
 - **Own nodes, owners and tags (ADR-205).** A `member` sees and may rename, disable, or delete only nodes where `owner_user_id` equals the caller's user ID in that network. A `member` is denied `enable`, `expire`, `approve`, and `tag` (`403` on own nodes; `404` on other nodes). A node has an owner or tags, never both: setting any tag clears `owner_user_id`, so the former owner loses access (`404` on direct lookup and absent from lists). Clearing the last tag does not restore the owner.
 - **Tag catalog and node expiry routes (round 87).** `GET /networks/{net}/tags` and `GET /networks/{net}/tags/{tag}` check `policy:read` (`owner`, `network-admin`, `network-auditor`; `member` gets `403`). Creating, renaming, and deleting tags check `node:tag` (`owner` and `network-admin` only). `POST /networks/{net}/nodes/{node}/expire` checks `node:update` for `owner` and `network-admin` only (`node:update/expire` in code; `member` gets `403`). Creating a pre-auth key with `tagIds` checks both `preauthkey:create` and `node:tag`.
-- **Members enroll through interactive login.** They do not create pre-auth keys; administrators do. Interactive login is not implemented yet (round 88).
+- **Members enroll through interactive login.** They do not create pre-auth keys; administrators do. Interactive login is implemented in round 88 (`RESULTS PENDING`; REST routes only until `P4-02`). A code works only for accounts with a role in the request's network (and for `reauth`, only the node owner or an admin). Confirmation by `owner` or `network-admin` activates directly; confirmation by `member` waits for approval when `require_approval = true`. A global `owner` who confirms owns the node (`ADR-206` point 9). `POST /networks/{net}/nodes/{node}/reject` uses `node:approve`; `DELETE /networks/{net}/nodes/{node}` removes existing nodes only.
 
 These rules closed PG-02. Under ADR-137 and ADR-195, `owner` and `network-admin` require TOTP with no bypass, and recovery uses one-time codes stored by the administrator. A lost or a new role ends all sessions of that user (ADR-196, ADR-198). ADR-198 states how the table is enforced.
 

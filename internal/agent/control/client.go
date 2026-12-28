@@ -118,6 +118,9 @@ func AttemptCategory(err error) string {
 	case codes.Unavailable:
 		return "dial_failed"
 	}
+	if errors.Is(err, ErrControllerTooOld) {
+		return "version_refused"
+	}
 	if errors.Is(err, ErrProxyConnectFailed) {
 		return "dial_failed"
 	}
@@ -743,6 +746,21 @@ func (c *Client) runHandshakeSteps(
 		zeroRelayTokenResponse(authResp.GetRelayTokenResponse())
 		return controlproto.ProtocolVersion{}, sanitizeTransportError("validate auth result", err)
 	}
+	if pending := authResp.GetEnrollPending(); pending != nil {
+		if _, isEnroll := c.cfg.Authenticator.(*EnrollAuthenticator); !isEnroll {
+			return controlproto.ProtocolVersion{}, errors.New("unexpected authentication response")
+		}
+		// ADR-046/067: a buffered response must not complete a canceled handshake.
+		if err := ctx.Err(); err != nil {
+			return controlproto.ProtocolVersion{}, err
+		}
+		return controlproto.ProtocolVersion{}, &PendingError{
+			State:         pending.GetState(),
+			UserCode:      pending.GetUserCode(),
+			LoginOrigin:   pending.GetLoginOrigin(),
+			ExpiresAtUnix: pending.GetExpiresAtUnixS(),
+		}
+	}
 	if authResp.GetProofResult() == nil && authResp.GetEnrollResult() == nil {
 		return controlproto.ProtocolVersion{}, errors.New("unexpected authentication response")
 	}
@@ -803,6 +821,9 @@ func sanitizeTransportError(op string, err error) error {
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%s: %w", op, context.DeadlineExceeded)
+	}
+	if errors.Is(err, ErrControllerTooOld) {
+		return fmt.Errorf("%s: %w", op, ErrControllerTooOld)
 	}
 	if errors.Is(err, ErrProxyConnectFailed) {
 		return fmt.Errorf("%s: %w", op, ErrProxyConnectFailed)

@@ -68,7 +68,7 @@ func newCaptureReceiver(t *testing.T) (*Receiver, *captureCandidateApplier, *ato
 
 func TestReceiver_BuildSubscribeRequestSupportedVersions(t *testing.T) {
 	r, _, _ := newCaptureReceiver(t)
-	for _, minor := range []uint32{0, 1, 2} {
+	for _, minor := range []uint32{0, 1, 2, 3} {
 		req, err := r.BuildSubscribeRequest(context.Background(), controlproto.ProtocolVersion{Major: 1, Minor: minor})
 		if err != nil {
 			t.Fatalf("minor %d rejected: %v", minor, err)
@@ -77,7 +77,7 @@ func TestReceiver_BuildSubscribeRequestSupportedVersions(t *testing.T) {
 			t.Fatalf("got version %d.%d, want 1.%d", req.GetProtocolMajor(), req.GetProtocolMinor(), minor)
 		}
 	}
-	for _, bad := range []controlproto.ProtocolVersion{{Major: 1, Minor: 3}, {Major: 2, Minor: 0}} {
+	for _, bad := range []controlproto.ProtocolVersion{{Major: 1, Minor: 4}, {Major: 2, Minor: 0}} {
 		if _, err := r.BuildSubscribeRequest(context.Background(), bad); !errors.Is(err, controlproto.ErrUnsupportedVersion) {
 			t.Fatalf("version %+v = %v, want ErrUnsupportedVersion", bad, err)
 		}

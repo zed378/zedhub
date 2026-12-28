@@ -1,6 +1,6 @@
 # 00 — Data Model
 
-**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 14 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196), 11 replay records (ADR-199), 12 policies (ADR-201), 13 the netmap kind of a node (ADR-203) and 14 node owners and tags (ADR-205). PG-12 and SG-05 verification remains outstanding.
+**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 15 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196), 11 replay records (ADR-199), 12 policies (ADR-201), 13 the netmap kind of a node (ADR-203), 14 node owners and tags (ADR-205), and 15 join requests (ADR-205, ADR-206; `RESULTS PENDING`). PG-12 and SG-05 verification remains outstanding.
 
 This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery. ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. ADR-071 adds `installation`. Migration 6 adds the durable `history_epoch` counter incremented at every `serve` start (ADR-114). Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0. PostgreSQL and HA are not built for 1.0.
 
@@ -82,9 +82,11 @@ See [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md).
 At P1 enrollment the controller assigns `node-` followed by the first 6 machine-public-key bytes in hex; an administrator may rename the node. No agent-supplied name or protocol field is accepted (ADR-095). Node names are unique within a network, including retained tombstones, enforced by the migration-5 unique index on `(network_id,name)` (ADR-096). Pruned tombstone detail no longer reserves names or machine keys (ADR-142). A colliding generated base receives `-2`, `-3`, and subsequent decimal suffixes in the enrollment transaction; candidate checks are bounded by the existing node-row count plus one. A rename to an in-use name is rejected. Migration 5 does not rewrite legacy rows; duplicate names make startup migration fail closed.
 
 Logical node states are pending, active, expired, disabled, and removed.
-The accepted P1 `nodes.state` CHECK admits only active, disabled, expired and
-removed; enrollment inserts active and approval-required enrollment fails
-closed until the later approval workflow (ADR-061).
+The accepted `nodes.state` CHECK admits only active, disabled, expired and
+removed; devices waiting for a login or approval live in `join_requests`
+(migration 15, ADR-205, ADR-206) and have no `nodes` row or addresses until
+activated. Older agents (`1.0` to `1.2`) are still refused when
+`require_approval = true`.
 Transitions follow [node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
 P1 removal retains terminal node detail for 90 days (`initial value`, ADR-142).
 Maintenance prunes older machine-key references, names, and other non-address
@@ -151,7 +153,8 @@ extended by `echo_grants` under ADR-062 and `installation` under ADR-071,
 excluding Goose metadata. [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062-adr-071) describes the initial schema.
 Migrations 6 and 7 bring the total to twelve application tables, migration 8 to
 sixteen, migrations 9 and 10 to twenty-two, migration 11 to twenty-three,
-migration 12 to twenty-four, and migration 14 to twenty-seven.
+migration 12 to twenty-four, migration 14 to twenty-seven, and migration 15 to
+twenty-eight.
 All except `history_epoch` use SQLite `STRICT`. Random UUID identifiers are 16-byte BLOBs checked
 for length. The retry table instead has its specified composite key, and the
 outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
@@ -186,6 +189,11 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `tags` (migration 14, ADR-205) | 16-byte `tag_id` primary key; 16-byte `network_id` FK to `networks` with `ON DELETE RESTRICT`; `name` TEXT (1 to 32 bytes in SQL; code validates `[a-z][a-z0-9-]*`, max 128 tags per network, `initial value`); `created_at`, `updated_at`; unique `(network_id,name)` and `(network_id,tag_id)` | Unique constraints provide indexes |
 | `node_tags` (migration 14, ADR-205) | Primary key `(network_id,node_id,tag_id)`; composite FKs to `nodes(network_id,node_id)` and `tags(network_id,tag_id)` with `ON DELETE RESTRICT`. Code caps tags per node at 16 (`initial value`). Rows are deleted when a node transitions to `removed` | `node_tags_tag(network_id,tag_id,node_id)` |
 | `preauth_credential_tags` (migration 14, ADR-205) | Primary key `(network_id,credential_id,tag_id)`; composite FKs to `preauth_credentials(network_id,credential_id)` and `tags(network_id,tag_id)` with `ON DELETE RESTRICT`. Code caps tags per key at 16 (`initial value`). Deleting an unused tag also deletes its rows from unusable keys | `preauth_credential_tags_tag(network_id,tag_id)` |
+| `join_requests` (migration 15, ADR-205, ADR-206) | 16-byte `request_id` primary key (future `node_id` for `enroll`); network FK with `ON DELETE RESTRICT`; `purpose` (`enroll`, `reauth`), nullable `node_id`, 32-byte `machine_pubkey` and `node_pubkey`, nullable `disco_pubkey`, `client_op_id` (1–128 bytes), `suggested_name` (<= 64 bytes), `state` (`awaiting_user`, `awaiting_approval`, `closed`), nullable `outcome` (`approved`, `rejected`, `expired`, `voided`), nullable 32-byte `code_hmac` (never plaintext code), nullable `credential_id` and `confirmed_by_user_id` (mutually exclusive), timestamps. CHECKs enforce `(purpose='reauth')=(node_id IS NOT NULL)`, `(state='closed')=(outcome IS NOT NULL)`, `(state='closed')=(closed_at IS NOT NULL)`, `(state='awaiting_user')=(code_hmac IS NOT NULL)`, and `expires_at > created_at`. Open rows capped at `16/net` and `256` global `awaiting_user`, `50/net` `awaiting_approval` (`initial values`). Closed rows pruned after `24 h` (`initial value`) | Partial unique `join_requests_open_machine`, `join_requests_open_node_pubkey`, `join_requests_code_hmac`; `join_requests_network_state`, `join_requests_state_expires`, `join_requests_client_op`, partial `join_requests_confirmed_by`, partial `join_requests_closed_at` |
+
+Migration 15 also adds two cross-table triggers guarding `machine_pubkey` for `enroll` requests:
+- `join_requests_no_existing_machine` (`BEFORE INSERT ON join_requests`): aborts if an open `enroll` row uses a `machine_pubkey` already in `nodes`.
+- `nodes_no_open_enroll_machine` (`BEFORE INSERT ON nodes`): aborts if a new node uses a `machine_pubkey` held by an open `enroll` row.
 
 Migration 14 also adds two SQLite triggers that enforce owner-or-tags mutual exclusion even if repository code fails (ADR-205):
 - `node_tags_no_owner` (`BEFORE INSERT ON node_tags`): aborts if the target node has `owner_user_id IS NOT NULL`.
@@ -198,7 +206,7 @@ signed: reject an increment at `2^63-1` before any mutation. Outbox positions
 are strictly increasing across committed events, not necessarily consecutive;
 `AUTOINCREMENT` prevents reuse after pruning. Fail closed before exhaustion;
 never wrap (ADR-061). Composite network-scoped relationships reject
-cross-network links. Maintenance prunes old node and allocation rows but keeps address reservations indefinitely (ADR-142). It also runs `ExpireNodes` (ADR-205, ADR-206), moving `active` nodes (never `disabled`) whose active key has at most `300 s` left (`initial value`) to `expired`.
+cross-network links. Maintenance prunes old node and allocation rows but keeps address reservations indefinitely (ADR-142). It also runs `ExpireNodes` (ADR-205, ADR-206), moving `active` nodes (never `disabled`) whose active key has at most `300 s` left (`initial value`) to `expired`, and `MaintainJoinRequests` (round 88), closing overdue open requests (`outcome = 'expired'`, clearing `code_hmac`) and deleting closed rows older than `24 h` (`initial value`).
 
 **PG-12 remains open:** Verify immediate-write support, Goose locking/transaction
 and dirty-state behavior with the ADR-066 pinned `modernc.org/sqlite` driver,

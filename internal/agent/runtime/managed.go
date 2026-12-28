@@ -12,19 +12,32 @@ import (
 
 var ErrPrepareUp = errors.New("agent runtime: enrollment preparation failed")
 
+// PendingError is the answer of a controller that did not make a node yet.
+type PendingError = localapi.PendingError
+
 type preparationError struct{ code string }
 
 func (e preparationError) Error() string          { return ErrPrepareUp.Error() }
 func (e preparationError) Unwrap() error          { return ErrPrepareUp }
 func (e preparationError) LocalErrorCode() string { return e.code }
 
-// AB-21/P1-11/P1-12: retain only fixed preparation codes, never dependency
-// diagnostics or their unwrap chain, which may contain enrollment credentials.
+// AB-21/P1-11/P1-12: retain only fixed preparation codes and pending results,
+// never dependency diagnostics or their unwrap chain, which may contain secrets.
 func sanitizePreparationError(err error) error {
+	var pending *PendingError
+	if errors.As(err, &pending) {
+		return &PendingError{
+			Reason:             pending.Reason,
+			UserCode:           pending.UserCode,
+			LoginOrigin:        pending.LoginOrigin,
+			MachineFingerprint: pending.MachineFingerprint,
+			ExpiresAtUnix:      pending.ExpiresAtUnix,
+		}
+	}
 	var coded interface{ LocalErrorCode() string }
 	if errors.As(err, &coded) {
 		switch code := coded.LocalErrorCode(); code {
-		case "NOT_ENROLLED", "ENROLLMENT_FAILED", "CONTROLLER_UNREACHABLE", "TIMEOUT", "INVALID_ARGUMENT", "INTERNAL":
+		case "NOT_ENROLLED", "ENROLLMENT_FAILED", "CONTROLLER_UNREACHABLE", "TIMEOUT", "INVALID_ARGUMENT", "UNIMPLEMENTED", "BUSY", "INTERNAL":
 			return preparationError{code: code}
 		}
 	}
@@ -42,6 +55,11 @@ var ErrNotConnected = errors.New("agent runtime: not connected")
 // configuration/identity; the implementation validates any requested override.
 type UpPreparer interface {
 	PrepareUp(context.Context, string, string, []byte) error
+}
+
+// LoginPreparer is optional so existing pre-auth-only preparers keep working.
+type LoginPreparer interface {
+	PrepareLogin(ctx context.Context, controllerURL, networkID string, newCode bool) error
 }
 
 // RuntimeStatus reports supervision facts, not packet authorization. Compose
@@ -90,14 +108,35 @@ func NewManaged(parent context.Context, runtime *Runtime, prepare UpPreparer) (*
 // queueing enrollment secrets (AB-05, AB-21). ADR-110 success requires an open
 // gate; a request deadline does not stop a prepared connection attempt.
 func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey string) error {
+	return m.up(ctx, controllerURL, networkID, preauthKey, false, false)
+}
+
+// UpLogin runs one interactive login step without a pre-auth key (ADR-205,
+// ADR-206). While pending, the runtime state stays as before the call.
+func (m *Managed) UpLogin(ctx context.Context, controllerURL, networkID string, newCode bool) error {
+	return m.up(ctx, controllerURL, networkID, "", true, newCode)
+}
+
+func (m *Managed) up(ctx context.Context, controllerURL, networkID, preauthKey string, login, newCode bool) error {
 	if m == nil || ctx == nil || len(controllerURL) > localapi.MaxControllerURLBytes || len(networkID) > 36 || len(preauthKey) > localapi.MaxPreauthKeyBytes {
 		return ErrInvalidConfig
+	}
+	if newCode && !login || login && preauthKey != "" {
+		return preparationError{code: "INVALID_ARGUMENT"}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := m.parent.Err(); err != nil {
 		return err
+	}
+	var loginPrep LoginPreparer
+	if login {
+		var ok bool
+		loginPrep, ok = m.prepare.(LoginPreparer)
+		if !ok {
+			return preparationError{code: "UNIMPLEMENTED"}
+		}
 	}
 	m.mu.Lock()
 	if old := m.current; old != nil {
@@ -112,9 +151,14 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			// ADR-107/113: explicit network and controller bindings must still be
 			// checked while active. Enrolled preparation is side-effect free.
 			if networkID != "" || controllerURL != "" {
-				key := []byte(preauthKey)
-				err := m.prepare.PrepareUp(ctx, controllerURL, networkID, key)
-				clear(key)
+				var err error
+				if login {
+					err = loginPrep.PrepareLogin(ctx, controllerURL, networkID, newCode)
+				} else {
+					key := []byte(preauthKey)
+					err = m.prepare.PrepareUp(ctx, controllerURL, networkID, key)
+					clear(key)
+				}
 				if err != nil {
 					return sanitizePreparationError(err)
 				}
@@ -122,6 +166,7 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			return m.waitConnected(ctx, old)
 		}
 	}
+	prev := m.current
 	runCtx, cancel := context.WithCancelCause(m.parent)
 	op := &managedRun{cancel: cancel, done: make(chan struct{}), started: make(chan struct{}), gateChecks: make(chan chan bool), starting: true}
 	m.current = op
@@ -131,9 +176,14 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 	// the process worker starts. No closure or persistent field captures it.
 	stopRequestCancel := context.AfterFunc(ctx, func() { cancel(control.ErrCauseRequestCanceled) })
 	defer stopRequestCancel()
-	key := []byte(preauthKey)
-	err := m.prepare.PrepareUp(runCtx, controllerURL, networkID, key)
-	clear(key)
+	var err error
+	if login {
+		err = loginPrep.PrepareLogin(runCtx, controllerURL, networkID, newCode)
+	} else {
+		key := []byte(preauthKey)
+		err = m.prepare.PrepareUp(runCtx, controllerURL, networkID, key)
+		clear(key)
+	}
 	// ADR-110: only preparation borrows the request lifetime. Once prepared,
 	// the process owns reconnecting even if the readiness wait times out.
 	stopRequestCancel()
@@ -143,6 +193,18 @@ func (m *Managed) Up(ctx context.Context, controllerURL, networkID, preauthKey s
 			result = context.Canceled
 		}
 		cancel(control.ErrCauseApplyFailed)
+		var pending *PendingError
+		if errors.As(result, &pending) {
+			// Restore previous runtime state and avoid retaining UserCode in op.err.
+			m.mu.Lock()
+			op.starting, op.stopping = false, false
+			close(op.done)
+			if m.current == op {
+				m.current = prev
+			}
+			m.mu.Unlock()
+			return result
+		}
 		m.finish(op, result)
 		return result
 	}

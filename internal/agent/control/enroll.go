@@ -14,8 +14,47 @@ import (
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/preauthkey"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
+
+// ErrEnrollBusy reports a ResourceExhausted enrollment answer without server text.
+var ErrEnrollBusy = errors.New("agent control: enrollment busy")
+
+// PendingError reports an enroll_pending response from a protocol 1.3
+// controller. Diagnostics never expose the login code (AB-21).
+type PendingError struct {
+	State         controlv1.EnrollPendingState
+	UserCode      string
+	LoginOrigin   string
+	ExpiresAtUnix int64
+}
+
+func (e *PendingError) stateText() string {
+	if e == nil {
+		return "unknown"
+	}
+	switch e.State {
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_LOGIN:
+		return "awaiting_login"
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_AWAITING_APPROVAL:
+		return "awaiting_approval"
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_REJECTED:
+		return "rejected"
+	case controlv1.EnrollPendingState_ENROLL_PENDING_STATE_EXPIRED:
+		return "expired"
+	default:
+		return "unknown"
+	}
+}
+
+func (e *PendingError) Error() string                { return "enrollment pending: " + e.stateText() }
+func (e *PendingError) String() string               { return e.Error() }
+func (e *PendingError) GoString() string             { return diag.Redacted }
+func (e *PendingError) Format(s fmt.State, _ rune)   { _, _ = io.WriteString(s, e.Error()) }
+func (e *PendingError) MarshalText() ([]byte, error) { return []byte(e.Error()), nil }
+func (e *PendingError) LogValue() slog.Value         { return slog.StringValue(e.Error()) }
 
 // EnrollmentConfig supplies the complete ADR-032 redemption tuple. The caller
 // preserves the keys, credential, network and explicit ClientOpID for ambiguous
@@ -26,6 +65,8 @@ type EnrollmentConfig struct {
 	Proxy         *ProxyConfig
 	Identity      *keys.Identity
 	PreAuthKey    preauthkey.Key
+	Login         bool
+	NewCode       bool
 	ControllerID  string
 	NetworkID     string
 	ClientOpID    []byte
@@ -68,6 +109,7 @@ func Enroll(ctx context.Context, cfg EnrollmentConfig) (*controlv1.SelfNode, err
 	credential := cfg.PreAuthKey
 	auth, err := NewEnrollAuthenticator(EnrollAuthenticatorConfig{
 		Identity: cfg.Identity, PreAuthKey: credential,
+		Login: cfg.Login, NewCode: cfg.NewCode,
 		ControllerID: cfg.ControllerID, NetworkID: cfg.NetworkID,
 		ClientOpID: cfg.ClientOpID, IncludeDiscoKey: true,
 	})
@@ -115,8 +157,18 @@ func Enroll(ctx context.Context, cfg EnrollmentConfig) (*controlv1.SelfNode, err
 }
 
 func enrollmentError(ctx context.Context, err error) error {
+	var pending *PendingError
+	if errors.As(err, &pending) && ctx.Err() == nil {
+		return pending
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if errors.Is(err, ErrControllerTooOld) {
+		return ErrControllerTooOld
+	}
+	if errors.Is(err, ErrEnrollBusy) || status.Code(err) == codes.ResourceExhausted {
+		return fmt.Errorf("%w: %w", ErrEnrollBusy, status.Error(codes.ResourceExhausted, "control transport error"))
 	}
 	return sanitizeTransportError("agent enrollment", err)
 }

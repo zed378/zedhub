@@ -32,7 +32,7 @@ Local accounts and browser sessions exist in the controller (ADR-195, ADR-196). 
 
 ## Enrollment and node lifecycle
 
-Agents enroll through the control protocol using pre-auth keys in Phase 1 (ADR-032). Since round 87 (P3-08, ADR-205, ADR-206), nodes support owners, tags, 5-minute key expiry, and forced expiry. Interactive login, manual approval, and re-authentication (login again) are not implemented yet (rounds 88 and 89); until then, an expired node must be removed and enrolled anew. When approval is added, a joining node will appear as **pending** until an authorized administrator approves it. Node lifecycle states are **pending**, **active**, **expired**, **disabled**, and **removed**; transition rules belong to [enrollment and node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
+Agents enroll through the control protocol using pre-auth keys in Phase 1 (ADR-032). Since round 87 (P3-08, ADR-205, ADR-206), nodes support owners, tags, 5-minute key expiry, and forced expiry. Round 88 (`RESULTS PENDING`) adds join requests, manual approval (`requireApproval`), and interactive login with a short code on protocol `1.3`. Waiting devices live in `join_requests` (not `nodes`), have no addresses, and appear under `GET /networks/{net}/nodes?state=pending`. Today a user confirms a code only through the REST routes below; the console page is planned for `P4-02`. Online key rotation without a new login, `zedhub up --reauth`, and removal of a single expired peer are planned for round 89. Node lifecycle states are **pending**, **active**, **expired**, **disabled**, and **removed**; transition rules belong to [enrollment and node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
 
 The API must not accept or return node private keys. The agent creates and retains machine, node, and disco private keys. The controller stores public keys only. See [key management](../SECURITY/03-KEY-MANAGEMENT.md).
 
@@ -78,18 +78,21 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `POST /me/password` | Change the own password; ends every session of the user | authenticated, current password and TOTP when enrolled | P3 (implemented) |
 | `POST /me/totp`, `POST /me/totp/confirm` | Start and confirm a new TOTP enrollment | authenticated, current password and TOTP when enrolled | P3 (implemented) |
 | `POST /me/recovery-codes` | Replace the own recovery codes; the new codes are returned once | authenticated, current password and TOTP | P3 (implemented) |
+| `POST /enrollments/lookup` | Look up a login code (`{"userCode"}`); returns `requestId`, `networkId`, `networkName`, `purpose`, `suggestedName`, `machineFingerprint`, `createdAt`, `expiresAt`. Equal `404` for malformed, unknown, expired, or unpermitted codes. No `Idempotency-Key`; rate-limited `5/min` per account | authenticated | P3 (implemented, R88; `RESULTS PENDING`) |
+| `POST /enrollments/confirm` | Confirm a login code (`{"userCode","machineFingerprint"}`, not `requestId`). Returns `active` node or `awaitingApproval` request. Equal `404` on refused codes; `409` (`fingerprint-mismatch`) on wrong fingerprint. No `Idempotency-Key`; shares `5/min` per-account limit with lookup | authenticated | P3 (implemented, R88; `RESULTS PENDING`) |
 | `GET /networks` | List networks visible to the caller | `network:read` | P1 (implemented) |
-| `POST /networks` | Create a network | `network:create` | P1 (implemented) |
+| `POST /networks` | Create a network (supports `requireApproval`) | `network:create` | P1 (implemented); P3 (`requireApproval`, R88) |
 | `GET /networks/{net}` | Read a network | `network:read` | P1 (implemented) |
-| `PATCH /networks/{net}` | Update name, IPv4 prefix and node-key lifetime (`If-Match`); the approval requirement follows with P3-08 | `network:update` | P1 (implemented) |
+| `PATCH /networks/{net}` | Update name, IPv4 prefix, `requireApproval`, and node-key lifetime (`If-Match`) | `network:update` | P1 (implemented); P3 (`requireApproval`, R88) |
 | `DELETE /networks/{net}` | Delete an empty network (`If-Match`) | `network:delete` | P1 (implemented) |
-| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`; `pending` returns `400`), `tag` (UUID), and `user` (UUID), bound to the cursor. Items include `ownerUserId` and `tagIds` | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds` implemented) |
+| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`, or `pending`), `tag` (UUID), and `user` (UUID), bound to the cursor. `state=pending` lists `awaiting_approval` join requests (`requestId`, no `nodeId`, separate cursor; `tag`/`user` return `400`). Node items include `ownerUserId` and `tagIds` | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds`, R87; `state=pending`, R88) |
 | `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, `ownerUserId` (`string` or `null`), `tagIds`, last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented); P3 (`ownerUserId`, `tagIds` implemented) |
 | `PATCH /networks/{net}/nodes/{node}` | Rename, or replace `tagIds` (exactly one field per request, neither `null`; no `If-Match` or `Idempotency-Key`; setting any tag clears `ownerUserId`) | `node:update` (rename), `node:tag` (tags) | P1 (rename implemented); P3 (tags implemented) |
-| `POST /networks/{net}/nodes/{node}/approve` | Approve a `pending` node | `node:approve` | P3 |
+| `POST /networks/{net}/nodes/{node}/approve` | Approve an `awaiting_approval` join request (`{node}` is `requestId`; optional `{"tagIds":[...]}`; `Idempotency-Key`) | `node:approve` (+ `node:tag` if `tagIds` non-empty) | P3 (implemented, R88; `RESULTS PENDING`) |
+| `POST /networks/{net}/nodes/{node}/reject` | Reject an open join request (`{node}` is `requestId`; empty body; `Idempotency-Key`) | `node:approve` | P3 (implemented, R88; `RESULTS PENDING`) |
 | `POST /networks/{net}/nodes/{node}/disable`, `.../enable` | Disable or re-enable a node (`Idempotency-Key`) | `node:update` | P1 (implemented) |
 | `POST /networks/{net}/nodes/{node}/expire` | Force expiry of an `active` or `disabled` node now and clamp `keyExpiresAt` (`Idempotency-Key`; empty body) | `node:update` (`owner`, `network-admin` only; `node:update/expire` in code) | P3 (implemented) |
-| `DELETE /networks/{net}/nodes/{node}` | Remove a node | `node:delete` | P1 (implemented) |
+| `DELETE /networks/{net}/nodes/{node}` | Remove an existing node (unchanged; does not reject join requests) | `node:delete` | P1 (implemented) |
 | `GET /networks/{net}/tags` | List all tags of the network by name (not paged; at most 128) | `policy:read` | P3 (implemented) |
 | `POST /networks/{net}/tags` | Create a tag (`Idempotency-Key`; returns `ETag`) | `node:tag` | P3 (implemented) |
 | `GET /networks/{net}/tags/{tag}` | Read a tag (returns `ETag`) | `policy:read` | P3 (implemented) |
@@ -116,15 +119,16 @@ Outside `/api/v1`, `GET /healthz` returns `200` with `{"status":"ok"}`, or `503`
 
 Nodes do not use this API. Enrollment, key rotation, and netmap delivery go through the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 
-### Tag and expiry problem types
+### Tag, expiry and join-request problem types
 
 | Type | Status | Title | When returned |
 |---|---|---|---|
 | `urn:zedhub:problem:unknown-tag` | `422` | Unknown tag | A tag ID does not belong to the network |
 | `urn:zedhub:problem:tag-in-use` | `409` | Tag in use | Deleting a tag carried by a node or a usable pre-auth key |
 | `urn:zedhub:problem:tag-limit` | `409` | Too many tags | Creating a tag past the per-network limit (128, `initial value`) |
+| `urn:zedhub:problem:fingerprint-mismatch` | `409` | Fingerprint mismatch | `POST /enrollments/confirm` receives a `machineFingerprint` that does not match the code's request |
 
-Setting an owner on a tagged node (`store.ErrNodeTagged`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
+Setting an owner on a tagged node (`store.ErrNodeTagged`), hitting a join-request capacity or replacement limit (`store.ErrJoinRequestLimit`), or reusing a blocked machine key (`store.ErrMachineKeyUsed`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
 
 ## Open contract details
 

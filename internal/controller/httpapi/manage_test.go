@@ -131,6 +131,8 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		route, body string
 		want        [6]int // in the order of callers
 	}{
+		{"POST /enrollments/lookup", `{"userCode":"2345-6789"}`, [6]int{404, 404, 404, 404, 404, 404}},
+		{"POST /enrollments/confirm", `{"userCode":"2345-6789","machineFingerprint":"0000-0000-0000-0000-0000-0000-0000-0000"}`, [6]int{404, 404, 404, 404, 404, 404}},
 		{"GET /networks", "", [6]int{403, 200, 200, 200, 200, 200}},
 		{"POST /networks", `{"name":"net-a","ipv4Prefix":"100.66.0.0/16"}`, [6]int{403, 403, 403, 403, 403, 409}},
 		{"GET /networks/{net}", "", [6]int{404, 404, 200, 200, 200, 200}},
@@ -143,6 +145,8 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		{"PATCH /networks/{net}/nodes/{node}", `{"tagIds":["` + tag + `","x"]}`, [6]int{404, 404, 404, 403, 400, 400}},
 		{"POST /networks/{net}/nodes/{node}/disable", "", [6]int{404, 404, 404, 403, 200, 409}},
 		{"POST /networks/{net}/nodes/{node}/expire", "", [6]int{404, 404, 404, 403, 200, 409}},
+		{"POST /networks/{net}/nodes/{node}/approve", "", [6]int{404, 404, 403, 403, 404, 404}},
+		{"POST /networks/{net}/nodes/{node}/reject", "", [6]int{404, 404, 403, 403, 404, 404}},
 		{"DELETE /networks/{net}/nodes/{node}", "", [6]int{404, 404, 404, 403, 204, 409}},
 		{"GET /networks/{net}/tags", "", [6]int{404, 404, 403, 200, 200, 200}},
 		{"POST /networks/{net}/tags", `{"name":"web"}`, [6]int{404, 404, 403, 403, 409, 409}},
@@ -177,6 +181,13 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 	}
 	if n := len(callers[3].b.want(200, "GET", v1+"/networks/"+netA+"/nodes", "").body["items"].([]any)); n != 1 {
 		t.Fatalf("an auditor sees %d nodes, want 1", n)
+	}
+	for i, c := range callers {
+		want := 200
+		if i < 2 {
+			want = 404
+		}
+		c.b.want(want, "GET", v1+"/networks/"+netA+"/nodes?state=pending", "")
 	}
 	covered := []string{}
 	for _, tc := range matrix {
@@ -351,7 +362,7 @@ func TestRBACStrongTags(t *testing.T) {
 	}
 	owner.copy("If-Match", tag, "If-Match", tag).want(400, "PATCH", path, `{"name":"x"}`)
 	b := owner.copy("If-Match", tag)
-	for _, body := range []string{`{}`, `{"name":null}`, `{"name":"a","name":"b"}`, `{"requireApproval":true}`, `{"name":"x","networkId":"y"}`,
+	for _, body := range []string{`{}`, `{"name":null}`, `{"name":"a","name":"b"}`, `{"requireApproval":null}`, `{"name":"x","networkId":"y"}`,
 		`{"nodeKeyLifetimeS":0}`, `{"nodeKeyLifetimeS":9223372036854775807}`, `{"ipv4Prefix":"100.64.0.1/16"}`, `{"name":"` + netA + `"}`, `[]`, `{} {}`} {
 		b.want(400, "PATCH", path, body)
 	}

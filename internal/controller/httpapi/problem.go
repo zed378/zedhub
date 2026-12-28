@@ -25,40 +25,41 @@ func problem(status int, kind, title, detail string) *ProblemDetails {
 func (p *ProblemDetails) Error() string { return p.Title }
 
 var (
-	errNotFound     = problem(http.StatusNotFound, "not-found", "Not found", "The requested resource was not found.")
-	errBadRequest   = problem(http.StatusBadRequest, "invalid-request", "Invalid request", "The request body is not valid.")
-	errTooLarge     = problem(http.StatusRequestEntityTooLarge, "request-too-large", "Request too large", "The request body is too large.")
-	errMediaType    = problem(http.StatusUnsupportedMediaType, "unsupported-media-type", "Unsupported media type", "Send the request body as application/json.")
-	errOrigin       = problem(http.StatusForbidden, "origin-rejected", "Origin rejected", "The request did not come from the configured origin.")
-	errCSRF         = problem(http.StatusForbidden, "csrf-rejected", "CSRF token rejected", "The X-CSRF-Token header is missing or wrong.")
-	errCredentials  = problem(http.StatusUnauthorized, "invalid-credentials", "Authentication failed", "The supplied credentials are invalid.")
-	errLoginStep    = problem(http.StatusUnauthorized, "login-expired", "Login expired", "Start the login again.")
-	errSession      = problem(http.StatusUnauthorized, "session-required", "Session required", "Log in to continue.")
-	errTOTPEnabled  = problem(http.StatusConflict, "totp-already-enabled", "Second factor already enabled", "This account already has a second factor.")
-	errPassword     = problem(http.StatusUnprocessableEntity, "password-policy", "Password not accepted", "Use 12 to 128 bytes without control characters.")
-	errLimited      = problem(http.StatusTooManyRequests, "rate-limited", "Too many requests", "Wait before you try again.")
-	errUnavailable  = problem(http.StatusServiceUnavailable, "unavailable", "Temporarily unavailable", "Try again later.")
-	errOverloaded   = problem(http.StatusServiceUnavailable, "overloaded", "Too much work", "The controller is busy. Try again shortly.")
-	errInternal     = problem(http.StatusInternalServerError, "internal", "Internal error", "The request could not be completed.")
-	errForbidden    = problem(http.StatusForbidden, "forbidden", "Not allowed", "Your roles do not allow this action.")
-	errOwnPassword  = problem(http.StatusForbidden, "own-password", "Not allowed here", "Change your own password under /me/password.")
-	errBadQuery     = problem(http.StatusBadRequest, "invalid-query", "Invalid query", "The query parameters are not valid.")
-	errConflict     = problem(http.StatusConflict, "conflict", "Conflict", "The current state does not allow this change.")
-	errLastOwner    = problem(http.StatusConflict, "last-owner", "Last owner", "Add another active owner first.")
-	errNeedMatch    = problem(http.StatusPreconditionRequired, "precondition-required", "If-Match required", "Read the object and send its ETag as If-Match.")
-	errBadMatch     = problem(http.StatusBadRequest, "invalid-if-match", "Invalid If-Match", "Send exactly one strong tag in If-Match.")
-	errStale        = problem(http.StatusPreconditionFailed, "precondition-failed", "Object changed", "Read the object again before you change it.")
-	errBadReplayKey = problem(http.StatusBadRequest, "invalid-idempotency-key", "Invalid Idempotency-Key", "Send one key of 1 to 128 printable ASCII characters.")
-	errNoReplay     = problem(http.StatusBadRequest, "idempotency-key-unsupported", "Idempotency-Key not supported", "This route does not accept an Idempotency-Key.")
-	errReplayOther  = problem(http.StatusUnprocessableEntity, "idempotency-mismatch", "Idempotency-Key already used", "The key belongs to a different request.")
-	errGrantsLeft   = problem(http.StatusConflict, "legacy-not-convertible", "Echo grants not convertible", "Revoke the echo grants of nodes that are not active, then try again.")
-	errNotPreview   = problem(http.StatusConflict, "legacy-preview-required", "Conversion comes first", "The first policy must equal the one that GET shows.")
-	errUnknownTag   = problem(http.StatusUnprocessableEntity, "unknown-tag", "Unknown tag", "The network has no such tag.")
-	errTagInUse     = problem(http.StatusConflict, "tag-in-use", "Tag in use", "Remove the tag from all nodes and revoke the pre-auth keys that carry it first.")
-	errTagLimit     = problem(http.StatusConflict, "tag-limit", "Too many tags", "Delete a tag of this network first.")
-	secretDelivered = problem(http.StatusCreated, "secret-already-delivered", "Secret already delivered", "The secret was already delivered. Revoke and replace it if lost.")
-	busyRetryWindow = 2 * time.Second
-	replayFullWait  = time.Hour
+	errNotFound            = problem(http.StatusNotFound, "not-found", "Not found", "The requested resource was not found.")
+	errBadRequest          = problem(http.StatusBadRequest, "invalid-request", "Invalid request", "The request body is not valid.")
+	errTooLarge            = problem(http.StatusRequestEntityTooLarge, "request-too-large", "Request too large", "The request body is too large.")
+	errMediaType           = problem(http.StatusUnsupportedMediaType, "unsupported-media-type", "Unsupported media type", "Send the request body as application/json.")
+	errOrigin              = problem(http.StatusForbidden, "origin-rejected", "Origin rejected", "The request did not come from the configured origin.")
+	errCSRF                = problem(http.StatusForbidden, "csrf-rejected", "CSRF token rejected", "The X-CSRF-Token header is missing or wrong.")
+	errCredentials         = problem(http.StatusUnauthorized, "invalid-credentials", "Authentication failed", "The supplied credentials are invalid.")
+	errLoginStep           = problem(http.StatusUnauthorized, "login-expired", "Login expired", "Start the login again.")
+	errSession             = problem(http.StatusUnauthorized, "session-required", "Session required", "Log in to continue.")
+	errTOTPEnabled         = problem(http.StatusConflict, "totp-already-enabled", "Second factor already enabled", "This account already has a second factor.")
+	errPassword            = problem(http.StatusUnprocessableEntity, "password-policy", "Password not accepted", "Use 12 to 128 bytes without control characters.")
+	errLimited             = problem(http.StatusTooManyRequests, "rate-limited", "Too many requests", "Wait before you try again.")
+	errUnavailable         = problem(http.StatusServiceUnavailable, "unavailable", "Temporarily unavailable", "Try again later.")
+	errOverloaded          = problem(http.StatusServiceUnavailable, "overloaded", "Too much work", "The controller is busy. Try again shortly.")
+	errInternal            = problem(http.StatusInternalServerError, "internal", "Internal error", "The request could not be completed.")
+	errForbidden           = problem(http.StatusForbidden, "forbidden", "Not allowed", "Your roles do not allow this action.")
+	errOwnPassword         = problem(http.StatusForbidden, "own-password", "Not allowed here", "Change your own password under /me/password.")
+	errBadQuery            = problem(http.StatusBadRequest, "invalid-query", "Invalid query", "The query parameters are not valid.")
+	errConflict            = problem(http.StatusConflict, "conflict", "Conflict", "The current state does not allow this change.")
+	errLastOwner           = problem(http.StatusConflict, "last-owner", "Last owner", "Add another active owner first.")
+	errNeedMatch           = problem(http.StatusPreconditionRequired, "precondition-required", "If-Match required", "Read the object and send its ETag as If-Match.")
+	errBadMatch            = problem(http.StatusBadRequest, "invalid-if-match", "Invalid If-Match", "Send exactly one strong tag in If-Match.")
+	errStale               = problem(http.StatusPreconditionFailed, "precondition-failed", "Object changed", "Read the object again before you change it.")
+	errBadReplayKey        = problem(http.StatusBadRequest, "invalid-idempotency-key", "Invalid Idempotency-Key", "Send one key of 1 to 128 printable ASCII characters.")
+	errNoReplay            = problem(http.StatusBadRequest, "idempotency-key-unsupported", "Idempotency-Key not supported", "This route does not accept an Idempotency-Key.")
+	errReplayOther         = problem(http.StatusUnprocessableEntity, "idempotency-mismatch", "Idempotency-Key already used", "The key belongs to a different request.")
+	errGrantsLeft          = problem(http.StatusConflict, "legacy-not-convertible", "Echo grants not convertible", "Revoke the echo grants of nodes that are not active, then try again.")
+	errNotPreview          = problem(http.StatusConflict, "legacy-preview-required", "Conversion comes first", "The first policy must equal the one that GET shows.")
+	errUnknownTag          = problem(http.StatusUnprocessableEntity, "unknown-tag", "Unknown tag", "The network has no such tag.")
+	errTagInUse            = problem(http.StatusConflict, "tag-in-use", "Tag in use", "Remove the tag from all nodes and revoke the pre-auth keys that carry it first.")
+	errTagLimit            = problem(http.StatusConflict, "tag-limit", "Too many tags", "Delete a tag of this network first.")
+	errFingerprintMismatch = problem(http.StatusConflict, "fingerprint-mismatch", "Fingerprint mismatch", "The machine fingerprint does not match the login request.")
+	secretDelivered        = problem(http.StatusCreated, "secret-already-delivered", "Secret already delivered", "The secret was already delivered. Revoke and replace it if lost.")
+	busyRetryWindow        = 2 * time.Second
+	replayFullWait         = time.Hour
 )
 
 // classify maps an error to a fixed problem. The text of the error itself never
@@ -121,7 +122,8 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrForeignKey), errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrApprovalUnsupported), errors.Is(err, ipam.ErrNetworkLimit),
 		errors.Is(err, store.ErrPoolExhausted), errors.Is(err, store.ErrPolicyActive),
-		errors.Is(err, store.ErrNodeTagged):
+		errors.Is(err, store.ErrNodeTagged), errors.Is(err, store.ErrJoinRequestLimit),
+		errors.Is(err, store.ErrMachineKeyUsed):
 		return errConflict, 0
 	default:
 		return errInternal, 0

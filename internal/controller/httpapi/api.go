@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/auth"
+	"github.com/zed378/zedhub/internal/controller/auth/loginlimit"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/strictjson"
@@ -79,11 +80,12 @@ type Config struct {
 
 // API serves /api/v1.
 type API struct {
-	cfg    Config
-	origin string
-	mux    *http.ServeMux
-	events *eventBudget
-	load   *loadLimit
+	cfg       Config
+	origin    string
+	mux       *http.ServeMux
+	events    *eventBudget
+	load      *loadLimit
+	joinLimit *loginlimit.Limiter
 	// policyChecks holds one place for each policy that is being checked.
 	policyChecks chan struct{}
 	// cursorKey signs list cursors. It is new in every process.
@@ -125,8 +127,12 @@ func New(cfg Config) (*API, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	joinLimit, err := loginlimit.New(cfg.Now)
+	if err != nil {
+		return nil, fmt.Errorf("create the join code limiter: %w", err)
+	}
 	a := &API{cfg: cfg, origin: origin, mux: http.NewServeMux(), events: newEventBudget(cfg.Observer, cfg.Now), load: newLoadLimit(cfg.Now),
-		policyChecks: make(chan struct{}, maxPolicyChecks)}
+		joinLimit: joinLimit, policyChecks: make(chan struct{}, maxPolicyChecks)}
 	if _, err := rand.Read(a.cursorKey[:]); err != nil {
 		return nil, fmt.Errorf("create the cursor key: %w", err)
 	}

@@ -61,7 +61,24 @@ type UpRequest struct {
 	NetworkID      string `json:"network,omitempty"`
 	PreauthKey     string `json:"preauth_key,omitempty"`
 	AbandonPending bool   `json:"abandon_pending,omitempty"`
+	Login          bool   `json:"login,omitempty"`
+	NewCode        bool   `json:"new_code,omitempty"`
 }
+
+// UpPending describes an enroll_pending result returned by up.
+// AB-21: diagnostic formatting never exposes UserCode.
+type UpPending struct {
+	Reason             string `json:"reason"`
+	UserCode           string `json:"user_code,omitempty"`
+	LoginOrigin        string `json:"login_origin,omitempty"`
+	MachineFingerprint string `json:"machine_fingerprint"`
+	ExpiresAtUnix      int64  `json:"expires_at_unix,omitempty"`
+}
+
+func (UpPending) String() string             { return diag.Redacted }
+func (UpPending) GoString() string           { return diag.Redacted }
+func (UpPending) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
+func (UpPending) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
 // AB-21: decoded credentials and controller routes never belong in diagnostics.
 func (UpRequest) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
@@ -277,6 +294,12 @@ func ValidateRequest(req Request) error {
 			return ErrFrameTooLarge
 		}
 		if p.NetworkID != "" && controlproto.ValidateCanonicalUUID(p.NetworkID) != nil {
+			return ErrInvalidRequest
+		}
+		if p.NewCode && !p.Login {
+			return ErrInvalidRequest
+		}
+		if p.Login && (p.PreauthKey != "" || p.AbandonPending) {
 			return ErrInvalidRequest
 		}
 	case "down", "status", "netcheck":

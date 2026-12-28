@@ -302,7 +302,7 @@ type UpdateNetworkParams struct {
 	NetworkID         ID
 	Name              string
 	IPv4Prefix        string
-	RequireApproval   bool
+	RequireApproval   *bool // nil keeps the stored value.
 	NodeKeyLifetimeS  int64
 	ExpectedUpdatedAt *int64
 	NowUnix           int64
@@ -359,6 +359,10 @@ type EnrollNodeParams struct {
 	NowUnix        int64
 	RetryRetention int64
 	Audit          AuditInput
+	// AllowPending says that the agent understands a join request instead of a
+	// node (protocol 1.3). Without it a network that needs approval refuses, and
+	// a pre-auth key never renews a node (ADR-205).
+	AllowPending bool
 }
 
 // EnrollResult returns the non-secret committed enrollment outcome (ADR-032).
@@ -367,6 +371,8 @@ type EnrollResult struct {
 	PolicyRevision uint64
 	CommitPos      int64
 	Replayed       bool
+	// Pending is set instead of Node when the network requires approval (ADR-205).
+	Pending *JoinRequest
 }
 
 // TransitionNodeStateParams defines inputs for an atomic P1 node lifecycle state transition (ADR-032).

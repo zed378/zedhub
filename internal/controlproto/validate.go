@@ -438,6 +438,14 @@ func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor
 			return fmt.Errorf("%w: nil publish_candidates_response payload", ErrMalformedMessage)
 		}
 		return ValidatePublishCandidatesResponse(p.PublishCandidatesResponse)
+	case *controlv1.ControllerMessage_EnrollPending:
+		if minor < 3 {
+			return fmt.Errorf("%w: enroll_pending needs protocol 1.3", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil enroll_pending payload", ErrMalformedMessage)
+		}
+		return ValidateEnrollPending(p.EnrollPending)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -574,8 +582,15 @@ func ValidateEnrollRequestForVersion(req *controlv1.EnrollRequest, minor uint32)
 		return fmt.Errorf("%w: preauth_key exceeds 128 bytes", ErrInvalidField)
 	}
 	// ADR-072: strict canonical zhpa_ + base64url check before verifier work.
-	if _, err := preauthkey.Parse(string(req.PreauthKey)); err != nil {
-		return fmt.Errorf("%w: malformed preauth_key", ErrInvalidField)
+	// ADR-205: from 1.3 on a request without a key asks for a login.
+	login := minor >= 3 && len(req.PreauthKey) == 0
+	if req.NewCode && !login {
+		return fmt.Errorf("%w: new_code needs protocol 1.3 and no preauth_key", ErrInvalidField)
+	}
+	if !login {
+		if _, err := preauthkey.Parse(string(req.PreauthKey)); err != nil {
+			return fmt.Errorf("%w: malformed preauth_key", ErrInvalidField)
+		}
 	}
 	if len(req.NodePublicKey) != WireGuardPublicKeySize {
 		return fmt.Errorf("%w: invalid node_public_key length", ErrInvalidField)

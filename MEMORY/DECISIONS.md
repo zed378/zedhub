@@ -3732,3 +3732,24 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 
 - A disabled node whose key ended can only be removed or expired by an administrator, not enabled.
 - An administrator cannot renew a tagged node with an untagged key.
+
+## ADR-207 — A waiting device asks again every 20 seconds
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-08 (completes ADR-206) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: The first run of `test/lab/join.sh` showed that a device could be approved and then not connect. A waiting device asked again every 5 seconds. ADR-040 keeps each attempt for 60 seconds and allows four for each machine key, so the controller refused the fifth request with `ResourceExhausted`, and also the first `AUTHENTICATE` after the approval.
+
+**Decision**: A device that waits for a login or an approval asks again every 20 seconds (initial value). That uses three of the four attempts and leaves one for `AUTHENTICATE`. The limits of ADR-040 do not change.
+
+**Alternatives considered**: Allow more attempts for each machine key: this also raises the load on the limits for each source and for the whole controller, and weakens a bound against abuse. Forget a used attempt at once: ADR-040 keeps it to refuse replays. Hold the stream open while the device waits: waiting devices would then occupy streams (AB-05).
+
+**Consequences**:
+
+- After an approval a device connects within about 20 seconds, not 5.
+- A device that is started again several times within a minute can still meet the limit. It then waits and tries again.
+- A test ties the two values together, so a later change of one of them fails without the other.

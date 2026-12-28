@@ -78,7 +78,7 @@ func TestTagRoutes(t *testing.T) {
 			t.Errorf("%s lists %d nodes, want %d", query, got, want)
 		}
 	}
-	for _, query := range []string{"state=pending", "state=", "tag=x", "user=x", "tag=" + web + "&tag=" + web, "owner=x"} {
+	for _, query := range []string{"state=unknown", "state=", "tag=x", "user=x", "tag=" + web + "&tag=" + web, "owner=x"} {
 		owner.want(400, "GET", at+"/nodes?"+query, "")
 	}
 	next := owner.want(200, "GET", at+"/nodes?state=active&limit=1", "").str("nextCursor")

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -14,9 +15,6 @@ import (
 func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (*store.EnrollResult, error) {
 	if params.NetworkID.IsZero() || len(params.ClientOpID) == 0 || len(params.ClientOpID) > store.MaxClientOpIDLen || params.NodeName == "" || len(params.PresentedToken) == 0 {
 		return nil, fmt.Errorf("%w: invalid enrollment parameters", store.ErrInvalidInput)
-	}
-	if params.AllocateIPs == nil && (params.StaticIPv4 == nil || params.StaticIPv6 == nil) {
-		return nil, fmt.Errorf("%w: IP allocator or static addresses are required", store.ErrInvalidInput)
 	}
 	if params.DiscoPubKey != nil && *params.DiscoPubKey == ([32]byte{}) {
 		return nil, fmt.Errorf("%w: invalid disco key", store.ErrInvalidInput)
@@ -40,10 +38,6 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 		if err != nil {
 			return err
 		}
-		if net.RequireApproval {
-			return store.ErrApprovalUnsupported
-		}
-
 		// Check ADR-032 identity-bound retry binding within retention window.
 		retryHit, err := s.tryEnrollmentRetry(ctx, tx, params, retention)
 		if err != nil {
@@ -54,84 +48,38 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 			result = retryHit
 			return nil
 		}
-
-		// Fresh credential verification via network-scoped HMAC lookup tag + constant-time salted SHA-256 verifier (ADR-061, ADR-062).
-		lookupTag := store.ComputeLookupTag(params.Pepper, params.PresentedToken)
-		cred, err := scanPreAuthCredential(tx.QueryRowContext(
-			ctx,
-			`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
-			 FROM preauth_credentials WHERE network_id = ? AND lookup_tag = ?`,
-			params.NetworkID[:], lookupTag[:],
-		))
+		if net.RequireApproval && !params.AllowPending {
+			return store.ErrApprovalUnsupported
+		}
+		open, err := s.enrollRequestRetryTx(ctx, tx, params)
 		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return store.ErrInvalidCredential
-			}
 			return err
 		}
-		if !store.VerifyPreAuthToken(params.Pepper, cred.VerifierVersion, cred.Salt, cred.LookupTag, cred.Verifier, params.PresentedToken) {
-			return store.ErrInvalidCredential
-		}
-		if cred.RevokedAt != nil {
-			return store.ErrCredentialRevoked
-		}
-		if cred.ExpiresAt <= params.NowUnix {
-			return store.ErrCredentialExpired
-		}
-		if !cred.Reusable && (cred.ConsumedAt != nil || cred.UseCount > 0) {
-			return store.ErrCredentialConsumed
+		if open != nil && open.CredentialID != nil && bytes.Equal(open.ClientOpID, params.ClientOpID) {
+			result = &store.EnrollResult{Pending: open, Replayed: true}
+			return nil
 		}
 
-		// Allocate IPv4 and IPv6 addresses inside the serialized BEGIN IMMEDIATE write transaction (ADR-031).
-		var ipv4 [4]byte
-		var ipv6 [16]byte
-		if params.AllocateIPs != nil {
-			used4, used6, err := loadUsedAddresses(ctx, tx, params.NetworkID)
-			if err != nil {
+		cred, err := verifyPreAuthCredentialTx(ctx, tx, params.NetworkID, params.Pepper, params.PresentedToken, params.NowUnix)
+		if err != nil {
+			return err
+		}
+		if open != nil {
+			if err := s.supersedeJoinTx(ctx, tx, open, params.NowUnix, params.Audit); err != nil {
 				return err
 			}
-			ipv4, ipv6, err = params.AllocateIPs(net.IPv4Prefix, net.IPv6ULAPrefix, used4, used6)
-			if err != nil {
+		}
+		if params.AllowPending {
+			result, err = s.enrollPendingTx(ctx, tx, net, cred, params)
+			if result != nil || err != nil {
 				return err
 			}
-		} else {
-			ipv4 = *params.StaticIPv4
-			ipv6 = *params.StaticIPv6
+		}
+		if params.AllocateIPs == nil && (params.StaticIPv4 == nil || params.StaticIPv6 == nil) {
+			return fmt.Errorf("%w: IP allocator or static addresses are required", store.ErrInvalidInput)
 		}
 
-		// Atomically consume or increment use count.
-		var updateRes sql.Result
-		if cred.Reusable {
-			updateRes, err = tx.ExecContext(
-				ctx,
-				`UPDATE preauth_credentials SET use_count = use_count + 1
-				 WHERE credential_id = ? AND network_id = ? AND revoked_at IS NULL AND expires_at > ?`,
-				cred.CredentialID[:], params.NetworkID[:], params.NowUnix,
-			)
-		} else {
-			updateRes, err = tx.ExecContext(
-				ctx,
-				`UPDATE preauth_credentials SET consumed_at = ?, use_count = use_count + 1
-				 WHERE credential_id = ? AND network_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND use_count = 0`,
-				params.NowUnix, cred.CredentialID[:], params.NetworkID[:], params.NowUnix,
-			)
-		}
-		if err != nil {
-			return err
-		}
-		affected, err := updateRes.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return store.ErrCredentialConsumed
-		}
-
-		// Names are read only after the credential is verified, so an unauthenticated
-		// request cannot make the controller scan a network's nodes (AB-04).
-		nodeName, err := uniqueEnrollmentNodeName(ctx, tx, params.NetworkID, params.NodeName)
-		if err != nil {
+		if err := consumeCredentialTx(ctx, tx, cred, params.NetworkID, params.NowUnix); err != nil {
 			return err
 		}
 
@@ -139,127 +87,30 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 		if err != nil {
 			return err
 		}
-		keyID, err := store.NewID()
-		if err != nil {
-			return err
-		}
-		allocID, err := store.NewID()
-		if err != nil {
-			return err
-		}
-		// ADR-061 stores timestamps as signed seconds; never commit a wrapped key expiry (AB-13).
-		if params.NowUnix > math.MaxInt64-net.NodeKeyLifetimeS {
-			return fmt.Errorf("%w: node key expiry exceeds timestamp range", store.ErrInvalidInput)
-		}
-		keyExpiresAt := params.NowUnix + net.NodeKeyLifetimeS
-
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, created_at, updated_at, removed_at)
-			 VALUES (?, ?, ?, 'active', ?, ?, ?, NULL)`,
-			nodeID[:], params.NetworkID[:], params.MachinePubKey[:], nodeName, params.NowUnix, params.NowUnix,
-		); err != nil {
-			return err
-		}
-
-		if err := addNodeTagsTx(ctx, tx, params.NetworkID, nodeID, cred.TagIDs); err != nil {
-			return err
-		}
-
-		var discoArg any
-		if params.DiscoPubKey != nil {
-			if err := requireUnusedDiscoKey(ctx, tx, params.NetworkID, nodeID, *params.DiscoPubKey); err != nil {
-				return err
-			}
-			discoArg = params.DiscoPubKey[:]
-		}
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
-			keyID[:], params.NetworkID[:], nodeID[:], params.NodePubKey[:], discoArg, params.NowUnix, keyExpiresAt,
-		); err != nil {
-			return err
-		}
-
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO address_allocations (allocation_id, network_id, node_id, ipv4, ipv6, allocated_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			allocID[:], params.NetworkID[:], nodeID[:], ipv4[:], ipv6[:], params.NowUnix,
-		); err != nil {
-			return err
-		}
-
-		// Replace expired retry binding if (client_op_id, machine_pubkey) existed past retention;
-		// otherwise insert fresh binding.
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO enrollment_retry_bindings (client_op_id, machine_pubkey, credential_id, network_id, node_pubkey, node_id, committed_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(client_op_id, machine_pubkey) DO UPDATE SET
-			   credential_id = excluded.credential_id,
-			   network_id = excluded.network_id,
-			   node_pubkey = excluded.node_pubkey,
-			   node_id = excluded.node_id,
-			   committed_at = excluded.committed_at`,
-			params.ClientOpID, params.MachinePubKey[:], cred.CredentialID[:], params.NetworkID[:], params.NodePubKey[:], nodeID[:], params.NowUnix,
-		); err != nil {
-			return err
-		}
-
-		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.NowUnix)
+		rec, newRev, commitPos, err := s.createNodeTx(ctx, tx, createNodeArgs{
+			network:       net,
+			nodeID:        nodeID,
+			machinePubKey: params.MachinePubKey,
+			nodePubKey:    params.NodePubKey,
+			discoPubKey:   params.DiscoPubKey,
+			baseName:      params.NodeName,
+			tagIDs:        cred.TagIDs,
+			allocateIPs:   params.AllocateIPs,
+			staticIPv4:    params.StaticIPv4,
+			staticIPv6:    params.StaticIPv6,
+			nowUnix:       params.NowUnix,
+			audit:         params.Audit,
+		})
 		if err != nil {
 			return err
 		}
 
-		if err := checkPolicyCapacityTx(ctx, tx, params.NetworkID); err != nil {
-			return err
-		}
-		audit := params.Audit
-		if audit.TargetID == nil {
-			audit.TargetID = &nodeID
-		}
-		netID := params.NetworkID
-		if err := s.insertAuditEvent(ctx, tx, &netID, audit); err != nil {
-			return err
-		}
-
-		commitPos, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.enrolled", params.NowUnix)
-		if err != nil {
+		if err := upsertRetryBindingTx(ctx, tx, params.ClientOpID, params.MachinePubKey, cred.CredentialID, params.NetworkID, params.NodePubKey, nodeID, params.NowUnix); err != nil {
 			return err
 		}
 
 		result = &store.EnrollResult{
-			Node: store.NodeRecord{
-				Node: store.Node{
-					NodeID:        nodeID,
-					NetworkID:     params.NetworkID,
-					MachinePubKey: params.MachinePubKey,
-					State:         store.NodeStateActive,
-					Name:          nodeName,
-					CreatedAt:     params.NowUnix,
-					UpdatedAt:     params.NowUnix,
-				},
-				ActiveKey: store.NodePublicKey{
-					KeyID:       keyID,
-					NetworkID:   params.NetworkID,
-					NodeID:      nodeID,
-					NodePubKey:  params.NodePubKey,
-					DiscoPubKey: params.DiscoPubKey,
-					CreatedAt:   params.NowUnix,
-					ExpiresAt:   keyExpiresAt,
-				},
-				Allocation: store.AddressAllocation{
-					AllocationID: allocID,
-					NetworkID:    params.NetworkID,
-					NodeID:       nodeID,
-					IPv4:         ipv4,
-					IPv6:         ipv6,
-					AllocatedAt:  params.NowUnix,
-				},
-				TagIDs: cred.TagIDs,
-			},
+			Node:           rec,
 			PolicyRevision: newRev,
 			CommitPos:      commitPos,
 			Replayed:       false,
@@ -267,6 +118,250 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 		return nil
 	})
 	return result, err
+}
+
+func verifyPreAuthCredentialTx(ctx context.Context, tx *sql.Tx, networkID store.ID, pepper [32]byte, presentedToken []byte, nowUnix int64) (*store.PreAuthCredential, error) {
+	// Fresh credential verification via network-scoped HMAC lookup tag + constant-time salted SHA-256 verifier (ADR-061, ADR-062).
+	lookupTag := store.ComputeLookupTag(pepper, presentedToken)
+	cred, err := scanPreAuthCredential(tx.QueryRowContext(
+		ctx,
+		`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
+		        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
+		 FROM preauth_credentials WHERE network_id = ? AND lookup_tag = ?`,
+		networkID[:], lookupTag[:],
+	))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, store.ErrInvalidCredential
+		}
+		return nil, err
+	}
+	if !store.VerifyPreAuthToken(pepper, cred.VerifierVersion, cred.Salt, cred.LookupTag, cred.Verifier, presentedToken) {
+		return nil, store.ErrInvalidCredential
+	}
+	if cred.RevokedAt != nil {
+		return nil, store.ErrCredentialRevoked
+	}
+	if cred.ExpiresAt <= nowUnix {
+		return nil, store.ErrCredentialExpired
+	}
+	if !cred.Reusable && (cred.ConsumedAt != nil || cred.UseCount > 0) {
+		return nil, store.ErrCredentialConsumed
+	}
+	return cred, nil
+}
+
+func consumeCredentialTx(ctx context.Context, tx *sql.Tx, cred *store.PreAuthCredential, networkID store.ID, nowUnix int64) error {
+	var updateRes sql.Result
+	var err error
+	if cred.Reusable {
+		updateRes, err = tx.ExecContext(
+			ctx,
+			`UPDATE preauth_credentials SET use_count = use_count + 1
+			 WHERE credential_id = ? AND network_id = ? AND revoked_at IS NULL AND expires_at > ?`,
+			cred.CredentialID[:], networkID[:], nowUnix,
+		)
+	} else {
+		updateRes, err = tx.ExecContext(
+			ctx,
+			`UPDATE preauth_credentials SET consumed_at = ?, use_count = use_count + 1
+			 WHERE credential_id = ? AND network_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND use_count = 0`,
+			nowUnix, cred.CredentialID[:], networkID[:], nowUnix,
+		)
+	}
+	if err != nil {
+		return err
+	}
+	affected, err := updateRes.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return store.ErrCredentialConsumed
+	}
+	return nil
+}
+
+func upsertRetryBindingTx(ctx context.Context, tx *sql.Tx, clientOpID []byte, machinePubKey [32]byte, credentialID, networkID store.ID, nodePubKey [32]byte, nodeID store.ID, nowUnix int64) error {
+	// Replace expired retry binding if (client_op_id, machine_pubkey) existed past retention;
+	// otherwise insert fresh binding.
+	_, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO enrollment_retry_bindings (client_op_id, machine_pubkey, credential_id, network_id, node_pubkey, node_id, committed_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(client_op_id, machine_pubkey) DO UPDATE SET
+		   credential_id = excluded.credential_id,
+		   network_id = excluded.network_id,
+		   node_pubkey = excluded.node_pubkey,
+		   node_id = excluded.node_id,
+		   committed_at = excluded.committed_at`,
+		clientOpID, machinePubKey[:], credentialID[:], networkID[:], nodePubKey[:], nodeID[:], nowUnix,
+	)
+	return err
+}
+
+type createNodeArgs struct {
+	network       *store.Network
+	nodeID        store.ID
+	machinePubKey [32]byte
+	nodePubKey    [32]byte
+	discoPubKey   *[32]byte
+	baseName      string
+	ownerUserID   *store.ID
+	tagIDs        []store.ID
+	allocateIPs   store.IPAllocator
+	staticIPv4    *[4]byte
+	staticIPv6    *[16]byte
+	nowUnix       int64
+	audit         store.AuditInput
+}
+
+// createNodeTx inserts a node, its tags, key, address allocation, revision bump,
+// audit event, and outbox row inside the caller's write transaction.
+func (s *Store) createNodeTx(ctx context.Context, tx *sql.Tx, args createNodeArgs) (store.NodeRecord, uint64, int64, error) {
+	if len(args.tagIDs) > 0 && args.ownerUserID != nil {
+		return store.NodeRecord{}, 0, 0, store.ErrNodeTagged
+	}
+	if args.allocateIPs == nil && (args.staticIPv4 == nil || args.staticIPv6 == nil) {
+		return store.NodeRecord{}, 0, 0, fmt.Errorf("%w: IP allocator or static addresses are required", store.ErrInvalidInput)
+	}
+
+	// Allocate IPv4 and IPv6 addresses inside the serialized BEGIN IMMEDIATE write transaction (ADR-031).
+	var ipv4 [4]byte
+	var ipv6 [16]byte
+	if args.allocateIPs != nil {
+		used4, used6, err := loadUsedAddresses(ctx, tx, args.network.NetworkID)
+		if err != nil {
+			return store.NodeRecord{}, 0, 0, err
+		}
+		ipv4, ipv6, err = args.allocateIPs(args.network.IPv4Prefix, args.network.IPv6ULAPrefix, used4, used6)
+		if err != nil {
+			return store.NodeRecord{}, 0, 0, err
+		}
+	} else {
+		ipv4 = *args.staticIPv4
+		ipv6 = *args.staticIPv6
+	}
+
+	// Names are read only after the credential/request is verified, so an unauthenticated
+	// request cannot make the controller scan a network's nodes (AB-04).
+	nodeName, err := uniqueEnrollmentNodeName(ctx, tx, args.network.NetworkID, args.baseName)
+	if err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	keyID, err := store.NewID()
+	if err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+	allocID, err := store.NewID()
+	if err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+	// ADR-061 stores timestamps as signed seconds; never commit a wrapped key expiry (AB-13).
+	if args.nowUnix > math.MaxInt64-args.network.NodeKeyLifetimeS {
+		return store.NodeRecord{}, 0, 0, fmt.Errorf("%w: node key expiry exceeds timestamp range", store.ErrInvalidInput)
+	}
+	keyExpiresAt := args.nowUnix + args.network.NodeKeyLifetimeS
+
+	var ownerArg any
+	if args.ownerUserID != nil {
+		ownerArg = args.ownerUserID[:]
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO nodes (node_id, network_id, machine_pubkey, state, name, owner_user_id, created_at, updated_at, removed_at)
+		 VALUES (?, ?, ?, 'active', ?, ?, ?, ?, NULL)`,
+		args.nodeID[:], args.network.NetworkID[:], args.machinePubKey[:], nodeName, ownerArg, args.nowUnix, args.nowUnix,
+	); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	if err := s.checkFault("node_tags"); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+	if err := addNodeTagsTx(ctx, tx, args.network.NetworkID, args.nodeID, args.tagIDs); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	var discoArg any
+	if args.discoPubKey != nil {
+		if err := requireUnusedDiscoKey(ctx, tx, args.network.NetworkID, args.nodeID, *args.discoPubKey); err != nil {
+			return store.NodeRecord{}, 0, 0, err
+		}
+		discoArg = args.discoPubKey[:]
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+		keyID[:], args.network.NetworkID[:], args.nodeID[:], args.nodePubKey[:], discoArg, args.nowUnix, keyExpiresAt,
+	); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO address_allocations (allocation_id, network_id, node_id, ipv4, ipv6, allocated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		allocID[:], args.network.NetworkID[:], args.nodeID[:], ipv4[:], ipv6[:], args.nowUnix,
+	); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	newRev, err := s.incrementPolicyRevision(ctx, tx, args.network.NetworkID, args.nowUnix)
+	if err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	if err := checkPolicyCapacityTx(ctx, tx, args.network.NetworkID); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+	audit := args.audit
+	if audit.TargetID == nil {
+		id := args.nodeID
+		audit.TargetID = &id
+	}
+	netID := args.network.NetworkID
+	if err := s.insertAuditEvent(ctx, tx, &netID, addPolicyWarnings(ctx, tx, netID, audit, args.nowUnix)); err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	commitPos, err := s.insertOutboxEvent(ctx, tx, args.network.NetworkID, newRev, &args.nodeID, "node.enrolled", args.nowUnix)
+	if err != nil {
+		return store.NodeRecord{}, 0, 0, err
+	}
+
+	return store.NodeRecord{
+		Node: store.Node{
+			NodeID:        args.nodeID,
+			NetworkID:     args.network.NetworkID,
+			MachinePubKey: args.machinePubKey,
+			State:         store.NodeStateActive,
+			Name:          nodeName,
+			CreatedAt:     args.nowUnix,
+			UpdatedAt:     args.nowUnix,
+			OwnerUserID:   args.ownerUserID,
+		},
+		ActiveKey: store.NodePublicKey{
+			KeyID:       keyID,
+			NetworkID:   args.network.NetworkID,
+			NodeID:      args.nodeID,
+			NodePubKey:  args.nodePubKey,
+			DiscoPubKey: args.discoPubKey,
+			CreatedAt:   args.nowUnix,
+			ExpiresAt:   keyExpiresAt,
+		},
+		Allocation: store.AddressAllocation{
+			AllocationID: allocID,
+			NetworkID:    args.network.NetworkID,
+			NodeID:       args.nodeID,
+			IPv4:         ipv4,
+			IPv6:         ipv6,
+			AllocatedAt:  args.nowUnix,
+		},
+		TagIDs: args.tagIDs,
+	}, newRev, commitPos, nil
 }
 
 // uniqueEnrollmentNodeName keeps name allocation inside the serialized enrollment transaction.

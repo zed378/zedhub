@@ -1,6 +1,21 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07 and P3-08 (round 87). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07 and P3-08 (rounds 87 and 88). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (`RESULTS PENDING` for round 88).
+
+## AB-01: enrollment credential and login-code misuse
+
+| Obligation | Tests |
+|---|---|
+| Interactive login creates no node before a confirmed code, sends the code once, and refuses a second code within 30 s | `TestAB01_LoginNeedsAConfirmedCode` ([challenge](../../internal/controller/challenge/login_test.go)) |
+| Lookup and confirm require CSRF and Origin, share a `5/min` per-account limit, and refuse malformed/unknown/expired/unpermitted codes with equal 404 | `TestAB01_JoinRoutes_RateLimitAndCSRF`, `TestJoinRoutes_RefusedCodesGiveEqual404`, `TestJoinRoutes_WrongFingerprintChangesNothing` ([httpapi](../../internal/controller/httpapi/joinroutes_test.go)) |
+| The real agent and controller complete a login and an approval over TLS, and no code or key reaches a log or file | `TestAB01_LoginEndToEnd`, `TestAB01_ApprovalEndToEnd` ([abuse](../../test/abuse/ab01_join_e2e_test.go)), `test/lab/join.sh` |
+| Single-use pre-auth keys stay consumed after rejection; pending requests hold no node or addresses | `TestSQLite_JoinRequests_PreAuthApprovalTagsAndRejection` ([store](../../internal/controller/store/sqlite/join_test.go)) |
+
+## AB-02: replayed or invalid machine-key proof
+
+| Obligation | Tests |
+|---|---|
+| Interactive login requires a valid `ENROLL` machine-key proof and changes no state on failure | `TestAB02_LoginNeedsTheMachineProof` ([challenge](../../internal/controller/challenge/login_test.go)) |
 
 ## AB-04: exhaustion of the management API
 
@@ -10,6 +25,16 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3
 | Policies are bounded in size, depth, count and work, and few are checked at once | `TestAB04_PolicyParserBounds`, `FuzzPolicyDocument` ([policy](../../internal/controller/policy/policy_test.go)), `TestPolicyBodyLimits` and `TestAB04_PolicyCheckAdmission` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
 | Policy rules in a netmap are counted before they are decoded | `TestAB04_PolicyFilterWireBounds` ([controlproto](../../internal/controlproto/policy_test.go)), `FuzzDecodePolicyFilter` ([controlproto](../../internal/controlproto/parser_inventory_fuzz_test.go)) |
 
+
+## AB-05: resource exhaustion
+
+| Obligation | Tests |
+|---|---|
+| Waiting devices hold no control stream; an agent before protocol `1.3` never sees `EnrollPending` | `TestAB05_WaitingDeviceHoldsNoStream` ([transport](../../internal/controller/transport/login_test.go)) |
+| Open join requests are bounded (`16/net` and `256` global `awaiting_user`, `50/net` `awaiting_approval`, `initial values`) | `TestSQLite_JoinRequests_Limits` ([store](../../internal/controller/store/sqlite/join_test.go)) |
+
+Residual risk: a device that knows the network ID can fill the `16` `awaiting_user` places of that network for `10 min` (`initial values`).
+
 ## AB-10: replayed, altered or downgraded control messages
 
 | Obligation | Tests |
@@ -18,6 +43,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3
 | A changed version of a node never gives two contents under one revision | `TestAB10_ProtocolChangeMovesRevision` ([netmap](../../internal/controller/netmap/policy_test.go)), `TestAB10_NodeNetmapFilter` ([store](../../internal/controller/store/sqlite/policy_test.go)) |
 | Every part of a filter is bound by the digests | `TestPolicyGoldenVectorsADR202`, `TestPolicyDigestDirectionBoundary` ([netmapdigest](../../internal/netmapdigest/v5_test.go)) |
 | A delta cannot make filter and peers disagree | `TestAB10_ReceiverPolicyFilter` ([agent netmap](../../internal/agent/netmap/policy_filter_test.go)) |
+| Interactive login is refused for agents older than `1.3` and when accounts are not configured | `TestAB10_LoginRefusedForOldAgentsAndWithoutAccounts` ([challenge](../../internal/controller/challenge/login_test.go)) |
 
 ## AB-11: more network access than the policy allows
 
@@ -52,6 +78,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3
 |---|---|
 | Five-minute expiry margin applies across checks; sweep expires active nodes only, never disabled nodes, with relay revocations and audit | `TestAB13_ExpiryMarginAndSweep` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
 | Forced expiry clamps `expires_at` for active and disabled nodes; enable rejects keys inside the five-minute margin | `TestAB13_ForcedExpiryAndEnable` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
+| A pre-auth key with the same tags renews an existing node on protocol `1.3` only; older agents and mismatched tags are refused | `TestAB13_JoinRequests_PreAuthRenewsNode` ([store](../../internal/controller/store/sqlite/join_test.go)) |
 
 ## AB-14: stolen session and CSRF
 
@@ -78,6 +105,7 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 | A node has an owner or tags, never both (code and SQLite triggers); foreign and unknown tags are refused | `TestAB15_OwnerOrTags` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
 | A member manages only own nodes (rename, disable, delete) and loses access once a node is tagged | `TestAB15_MemberOwnNode` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
 | Tag routes, node filters, forced expiry, and host commands enforce network scope | `TestTagRoutes` ([httpapi](../../internal/controller/httpapi/tags_test.go)), `TestAB15AdminTagNetworkScope` ([admin](../../internal/controller/admin/admin_tag_test.go)) |
+| Join-request lookup/confirm, pending list, approve, reject, and host commands enforce role and network scope | `TestAB15_RBACRouteMatrix` and `TestAB15_RBACHiddenAndMissingLookEqual` ([httpapi](../../internal/controller/httpapi/manage_test.go)), `TestSQLite_JoinRequests_ListGuardAndMaintenance` ([store](../../internal/controller/store/sqlite/join_test.go)), `TestAdminJoin_NetworkSwitchPendingApproveReject` ([admin](../../internal/controller/admin/admin_join_test.go)) |
 
 ## AB-21: secrets in output
 
@@ -85,6 +113,7 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 |---|---|
 | Answers and audit repeat no text of a refused policy | `TestAB21_PolicyDiagnosticsRedact` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
 | No secret in events, audit, errors or formatted values | `TestAB21_NoSecretInEventsAuditOrErrors` ([httpapi](../../internal/controller/httpapi/api_test.go)), `TestAB21_RBACNoSecrets` ([httpapi](../../internal/controller/httpapi/manage_test.go)), `TestAB21_AdminUser_NoSecretsInOutputOrAudit` ([admin](../../internal/controller/admin/admin_user_test.go)), `TestAB21_Redaction` ([password](../../internal/controller/auth/password/password_test.go)), `TestAB21_SealerRedaction` and `TestAB21_SecretRedaction` ([totp](../../internal/controller/auth/totp/totp_test.go)), `TestAB21_LimiterRedaction` ([loginlimit](../../internal/controller/auth/loginlimit/loginlimit_test.go)) |
+| Login codes never appear in responses, errors, events, audit, pending files, or host CLI output; invalid pending text is rejected | `TestAB21_JoinRoutes_CodeNeverLeaked` ([httpapi](../../internal/controller/httpapi/joinroutes_test.go)), `TestPrepareLogin_PendingRestartAndEnrolled` ([enrollflow](../../internal/agent/enrollflow/login_test.go)), `TestAdminJoin_NetworkSwitchPendingApproveReject` ([admin](../../internal/controller/admin/admin_join_test.go)), `TestUpLogin_RejectsInvalidPendingNetworkText` ([cli](../../internal/cli/login_test.go)) |
 
 ## AB-25: password and TOTP guessing
 

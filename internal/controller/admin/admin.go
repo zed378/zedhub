@@ -184,6 +184,7 @@ func safeExitMessage(err error) string {
 		store.ErrBusy, store.ErrSchemaUninitialized, store.ErrSchemaTooOld,
 		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
 		store.ErrLastOwner, store.ErrUnknownTag, store.ErrTagInUse, store.ErrTagLimit, store.ErrNodeTagged,
+		store.ErrJoinRequestLimit, store.ErrMachineKeyUsed,
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
 		store.ErrPoolExhausted, store.ErrPolicyActive, store.ErrNotFound, cli.ErrInvalidFlag,
 		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
@@ -227,6 +228,8 @@ func exitCodeForError(err error) int {
 		errors.Is(err, store.ErrTagInUse),
 		errors.Is(err, store.ErrTagLimit),
 		errors.Is(err, store.ErrNodeTagged),
+		errors.Is(err, store.ErrJoinRequestLimit),
+		errors.Is(err, store.ErrMachineKeyUsed),
 		errors.Is(err, store.ErrConflict),
 		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
@@ -306,6 +309,9 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  preauth-key list      List pre-auth key metadata")
 	_, _ = fmt.Fprintln(w, "  preauth-key revoke    Revoke an active pre-auth key")
 	_, _ = fmt.Fprintln(w, "  node list             List nodes in a network")
+	_, _ = fmt.Fprintln(w, "  node pending          List join requests waiting for approval in --network N")
+	_, _ = fmt.Fprintln(w, "  node approve          Approve a pending join request: <request-id> --network N [--tags a,b]")
+	_, _ = fmt.Fprintln(w, "  node reject           Reject an open join request: <request-id> --network N")
 	_, _ = fmt.Fprintln(w, "  node get              Inspect a node (alias: inspect)")
 	_, _ = fmt.Fprintln(w, "  node rename           Rename a non-removed node")
 	_, _ = fmt.Fprintln(w, `  node tag              Replace tags: <node-id> --network N --tags a,b (use --tags "" to clear; adding tags removes the owner)`)
@@ -427,15 +433,12 @@ func runNetworkCreate(ctx context.Context, args []string, stdout io.Writer, opts
 	fs.StringVar(&name, "name", "", "Unique network name")
 	fs.StringVar(&ipv4Prefix, "ipv4-prefix", "", "Explicit IPv4 CIDR prefix (/16 to /26)")
 	fs.StringVar(&keyExpiryStr, "key-expiry", "180d", "Node key lifetime (e.g. 180d or 4320h)")
-	fs.BoolVar(&requireApproval, "require-approval", false, "Manual node approval (unsupported in P1)")
+	fs.BoolVar(&requireApproval, "require-approval", false, "Require manual approval for new devices")
 	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
-	}
-	if requireApproval {
-		return store.ErrApprovalUnsupported
 	}
 	if err := validateNetworkName(name); err != nil {
 		return err
@@ -480,6 +483,7 @@ func runNetworkCreate(ctx context.Context, args []string, stdout io.Writer, opts
 	metaJSON := marshalAuditMeta(map[string]any{
 		"ipv4Prefix":       prefixInfo.Canonical,
 		"ipv6UlaPrefix":    ulaPrefix,
+		"requireApproval":  requireApproval,
 		"nodeKeyLifetimeS": lifetimeS,
 	})
 
@@ -488,7 +492,7 @@ func runNetworkCreate(ctx context.Context, args []string, stdout io.Writer, opts
 		Name:             name,
 		IPv4Prefix:       prefixInfo.Canonical,
 		IPv6ULAPrefix:    ulaPrefix,
-		RequireApproval:  false,
+		RequireApproval:  requireApproval,
 		NodeKeyLifetimeS: lifetimeS,
 		NowUnix:          nowUnix,
 		Audit: store.AuditInput{
@@ -505,8 +509,8 @@ func runNetworkCreate(ctx context.Context, args []string, stdout io.Writer, opts
 		return err
 	}
 
-	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s key_expiry_s=%d policy_revision=%d\n",
-		created.NetworkID.String(), created.Name, created.IPv4Prefix, created.IPv6ULAPrefix, created.NodeKeyLifetimeS, created.PolicyRevision)
+	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s require_approval=%t key_expiry_s=%d policy_revision=%d\n",
+		created.NetworkID.String(), created.Name, created.IPv4Prefix, created.IPv6ULAPrefix, created.RequireApproval, created.NodeKeyLifetimeS, created.PolicyRevision)
 	if prefixInfo.Advisory != "" {
 		_, _ = fmt.Fprintln(stdout, prefixInfo.Advisory)
 	}
@@ -630,7 +634,7 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 	fs.StringVar(&newName, "name", "", "Updated network name")
 	fs.StringVar(&newIPv4, "ipv4-prefix", "", "Updated IPv4 CIDR prefix (only when network has no node history)")
 	fs.StringVar(&newExpiryStr, "key-expiry", "", "Updated node key lifetime")
-	fs.BoolVar(&requireApproval, "require-approval", false, "Manual node approval (unsupported in P1)")
+	fs.BoolVar(&requireApproval, "require-approval", false, "Require manual approval for new devices (true or false)")
 	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
 		return err
 	}
@@ -642,10 +646,11 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 	} else if fs.NArg() != 0 {
 		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
 	}
-	if requireApproval {
-		return store.ErrApprovalUnsupported
+	var reqApprovalPtr *bool
+	if visitedFlags(fs)["require-approval"] {
+		reqApprovalPtr = &requireApproval
 	}
-	if newName == "" && newIPv4 == "" && newExpiryStr == "" {
+	if newName == "" && newIPv4 == "" && newExpiryStr == "" && reqApprovalPtr == nil {
 		return fmt.Errorf("%w: at least one update flag is required", store.ErrInvalidInput)
 	}
 	if newName != "" {
@@ -688,10 +693,6 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 	if err != nil {
 		return err
 	}
-	// ADR-032: fail closed rather than silently clearing a stored require_approval flag.
-	if existing.RequireApproval {
-		return store.ErrApprovalUnsupported
-	}
 	nameToUse := existing.Name
 	if newName != "" {
 		nameToUse = newName
@@ -716,7 +717,7 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 		NetworkID:         netID,
 		Name:              nameToUse,
 		IPv4Prefix:        prefixToUse,
-		RequireApproval:   false,
+		RequireApproval:   reqApprovalPtr,
 		NodeKeyLifetimeS:  lifetimeToUse,
 		ExpectedUpdatedAt: &expectedUpdated,
 		NowUnix:           nowUnix,
@@ -734,8 +735,8 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 		return err
 	}
 
-	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s key_expiry_s=%d updated_at=%s\n",
-		updated.NetworkID.String(), updated.Name, updated.IPv4Prefix, updated.IPv6ULAPrefix, updated.NodeKeyLifetimeS,
+	_, _ = fmt.Fprintf(stdout, "id=%s name=%s ipv4_prefix=%s ipv6_ula_prefix=%s require_approval=%t key_expiry_s=%d updated_at=%s\n",
+		updated.NetworkID.String(), updated.Name, updated.IPv4Prefix, updated.IPv6ULAPrefix, updated.RequireApproval, updated.NodeKeyLifetimeS,
 		time.Unix(updated.UpdatedAt, 0).UTC().Format(time.RFC3339),
 	)
 	if info, vErr := ipam.ValidateIPv4Prefix(updated.IPv4Prefix); vErr == nil && info.Advisory != "" {
@@ -781,10 +782,6 @@ func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts
 	existing, err := resolveNetwork(ctx, s, target)
 	if err != nil {
 		return err
-	}
-	// ADR-032: fail closed rather than silently clearing a stored require_approval flag.
-	if existing.RequireApproval {
-		return store.ErrApprovalUnsupported
 	}
 	nowUnix := opts.Now().UTC().Unix()
 	netID := existing.NetworkID

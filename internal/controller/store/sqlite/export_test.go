@@ -19,6 +19,7 @@ const (
 	FaultPolicyHead   FaultStep = "policy_head"
 	FaultCommit       FaultStep = "commit"
 	FaultNodeTags     FaultStep = "node_tags"
+	FaultJoinClose    FaultStep = "join_close"
 )
 
 // RawDBForTesting exposes the underlying *sql.DB exclusively for sqlite package tests.

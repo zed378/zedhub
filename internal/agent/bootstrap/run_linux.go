@@ -295,7 +295,27 @@ func (p prepareAndBind) AbandonPending(ctx context.Context) error {
 func (p prepareAndBind) PrepareUp(ctx context.Context, url, network string, key []byte) error {
 	defer clear(key)
 	if err := p.preparer.PrepareUp(ctx, url, network, key); err != nil {
-		p.events.Enrollment(err)
+		var pending *agentruntime.PendingError
+		if !errors.As(err, &pending) {
+			p.events.Enrollment(err)
+		}
+		return err
+	}
+	err := p.bind(ctx)
+	p.events.Enrollment(err)
+	return err
+}
+
+func (p prepareAndBind) PrepareLogin(ctx context.Context, url, network string, newCode bool) error {
+	login, ok := p.preparer.(agentruntime.LoginPreparer)
+	if !ok {
+		return agentruntime.ErrPrepareUp
+	}
+	if err := login.PrepareLogin(ctx, url, network, newCode); err != nil {
+		var pending *agentruntime.PendingError
+		if !errors.As(err, &pending) {
+			p.events.Enrollment(err)
+		}
 		return err
 	}
 	err := p.bind(ctx)

@@ -477,56 +477,60 @@ func writeSelfSignedPair(t *testing.T, dir string) (string, string) {
 	return certPath, keyPath
 }
 
-func TestAdminCLI_NetworkUpdateRefusesStoredRequireApproval(t *testing.T) {
+func TestAdminCLI_NetworkRequireApprovalToggle(t *testing.T) {
 	ctx := context.Background()
 	dbPath := initTestDB(t)
 	opts := testOpts(0)
 
 	var stdout, stderr bytes.Buffer
 	if code := admin.RunWithOptions(ctx, []string{
-		"admin", "network", "create", "--db", dbPath, "--name", "future-net", "--ipv4-prefix", "10.64.0.0/24",
+		"admin", "network", "create", "--db", dbPath, "--name", "future-net", "--ipv4-prefix", "10.64.0.0/24", "--require-approval=true",
 	}, &stdout, &stderr, "dev", opts); code != admin.ExitOK {
 		t.Fatalf("network create exit = %d, stderr=%q", code, stderr.String())
 	}
-
-	raw, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatalf("sql.Open: %v", err)
+	if !strings.Contains(stdout.String(), "require_approval=true") {
+		t.Fatalf("network create output missing require_approval=true: %q", stdout.String())
 	}
-	if _, err := raw.ExecContext(ctx, "UPDATE networks SET require_approval = 1 WHERE name = 'future-net'"); err != nil {
-		_ = raw.Close()
-		t.Fatalf("set require_approval=1: %v", err)
-	}
-	_ = raw.Close()
 
 	stdout.Reset()
 	stderr.Reset()
-	code := admin.RunWithOptions(ctx, []string{
-		"admin", "network", "update", "future-net", "--db", dbPath, "--name", "downgraded-net",
-	}, &stdout, &stderr, "dev", opts)
-	if code != admin.ExitUsage {
-		t.Fatalf("network update with stored require_approval=1 exit = %d, want %d (stderr=%q)", code, admin.ExitUsage, stderr.String())
+	if code := admin.RunWithOptions(ctx, []string{
+		"admin", "network", "update", "future-net", "--db", dbPath, "--name", "gated-net",
+	}, &stdout, &stderr, "dev", opts); code != admin.ExitOK {
+		t.Fatalf("network update keep exit = %d, stderr=%q", code, stderr.String())
 	}
-	stdout.Reset()
-	stderr.Reset()
-	code = admin.RunWithOptions(ctx, []string{
-		"admin", "network", "delete", "future-net", "--db", dbPath,
-	}, &stdout, &stderr, "dev", opts)
-	if code != admin.ExitUsage || stdout.Len() != 0 {
-		t.Fatalf("network delete with stored require_approval=1 exit = %d, stdout bytes = %d", code, stdout.Len())
+	if !strings.Contains(stdout.String(), "require_approval=true") {
+		t.Fatalf("network update cleared require_approval: %q", stdout.String())
 	}
 
-	s, err := sqlite.OpenExisting(ctx, sqlite.Config{Path: dbPath})
-	if err != nil {
-		t.Fatalf("OpenExisting: %v", err)
+	stdout.Reset()
+	stderr.Reset()
+	if code := admin.RunWithOptions(ctx, []string{
+		"admin", "network", "update", "gated-net", "--db", dbPath, "--require-approval=false",
+	}, &stdout, &stderr, "dev", opts); code != admin.ExitOK {
+		t.Fatalf("network update off exit = %d, stderr=%q", code, stderr.String())
 	}
-	defer func() { _ = s.Close() }()
-	netRec, err := s.GetNetworkByName(ctx, "future-net")
-	if err != nil {
-		t.Fatalf("expected network name to remain future-net: %v", err)
+	if !strings.Contains(stdout.String(), "require_approval=false") {
+		t.Fatalf("network update did not clear require_approval: %q", stdout.String())
 	}
-	if !netRec.RequireApproval {
-		t.Fatal("admin network update silently cleared require_approval")
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := admin.RunWithOptions(ctx, []string{
+		"admin", "network", "update", "gated-net", "--db", dbPath, "--require-approval=true",
+	}, &stdout, &stderr, "dev", opts); code != admin.ExitOK {
+		t.Fatalf("network update on exit = %d, stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "require_approval=true") {
+		t.Fatalf("network update did not enable require_approval: %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := admin.RunWithOptions(ctx, []string{
+		"admin", "network", "delete", "gated-net", "--db", dbPath,
+	}, &stdout, &stderr, "dev", opts); code != admin.ExitOK {
+		t.Fatalf("network delete exit = %d, stderr=%q", code, stderr.String())
 	}
 }
 

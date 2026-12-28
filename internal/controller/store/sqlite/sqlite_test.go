@@ -298,7 +298,10 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			"00014_owners_and_tags.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nSELECT 1;\n"),
 			},
-			"00015_bad.sql": &fstest.MapFile{
+			"00015_join_requests.sql": &fstest.MapFile{
+				Data: []byte("-- +goose Up\nSELECT 1;\n"),
+			},
+			"00016_bad.sql": &fstest.MapFile{
 				Data: []byte("-- +goose Up\nCREATE TABLE should_rollback (id INTEGER PRIMARY KEY);\nTHIS IS INVALID SQL;\n"),
 			},
 		}
@@ -320,11 +323,11 @@ func TestSQLite_DirtyAndIncompatibleMigrationsRefused(t *testing.T) {
 			t.Fatalf("should_rollback table exists after failed migration")
 		}
 		var badCount int
-		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 15").Scan(&badCount); err != nil {
-			t.Fatalf("check version 15 rollback: %v", err)
+		if err := raw.QueryRowContext(ctx, "SELECT COUNT(*) FROM goose_db_version WHERE version_id = 16").Scan(&badCount); err != nil {
+			t.Fatalf("check version 16 rollback: %v", err)
 		}
 		if badCount != 0 {
-			t.Fatalf("goose_db_version retained version 15 row after failed migration: count=%d", badCount)
+			t.Fatalf("goose_db_version retained version 16 row after failed migration: count=%d", badCount)
 		}
 	})
 
@@ -965,8 +968,8 @@ func TestSQLite_UpgradeFromV1PreservesData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemaVersion: %v", err)
 	}
-	if schemaVer != 14 {
-		t.Fatalf("SchemaVersion = %d, want 14", schemaVer)
+	if schemaVer != 15 {
+		t.Fatalf("SchemaVersion = %d, want 15", schemaVer)
 	}
 	// ADR-142: upgrading a populated database backfills durable reservations.
 	var reservations int
@@ -1102,8 +1105,8 @@ func TestSQLite_UpgradeFromV2PreservesData(t *testing.T) {
 	defer func() { _ = s.Close() }()
 
 	ver, err := s.SchemaVersion(ctx)
-	if err != nil || ver != 14 {
-		t.Fatalf("SchemaVersion = %d (err=%v), want 14", ver, err)
+	if err != nil || ver != 15 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 15", ver, err)
 	}
 
 	inst, err := s.GetInstallation(ctx)
@@ -1158,8 +1161,8 @@ func TestSQLite_DirtyOlderAndNewerRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SchemaVersion: %v", err)
 		}
-		if ver != 14 {
-			t.Fatalf("SchemaVersion = %d, want 14", ver)
+		if ver != 15 {
+			t.Fatalf("SchemaVersion = %d, want 15", ver)
 		}
 	})
 
@@ -1586,8 +1589,8 @@ func TestSQLite_UpgradeFromV3AndSetNodeEndpoint(t *testing.T) {
 		t.Fatalf("sqlite.Open upgrade v3->v11: %v", err)
 	}
 	defer func() { _ = s.Close() }()
-	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 14 {
-		t.Fatalf("SchemaVersion = %d (err=%v), want 14", ver, err)
+	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 15 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 15", ver, err)
 	}
 }
 
@@ -1750,7 +1753,7 @@ func TestSQLite_WALRetryHonorsContextCancellation(t *testing.T) {
 	_, _ = holder.ExecContext(context.Background(), "COMMIT")
 }
 
-func TestSQLite_UpdateNetworkRefusesStoredRequireApproval(t *testing.T) {
+func TestSQLite_UpdateNetworkRequireApprovalToggle(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "stored_approval.db")
 	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
@@ -1773,28 +1776,87 @@ func TestSQLite_UpdateNetworkRefusesStoredRequireApproval(t *testing.T) {
 		t.Fatalf("CreateNetwork: %v", err)
 	}
 
-	if _, err := s.RawDBForTesting().ExecContext(ctx, `UPDATE networks SET require_approval = 1 WHERE network_id = ?`, netID[:]); err != nil {
-		t.Fatalf("set require_approval=1: %v", err)
-	}
-
+	on, off := true, false
+	// Enable require_approval with an atomic audit event carrying before/after.
+	s.SetFaultHookForTesting(sqlite.FaultAuditInsert)
 	if _, err := s.UpdateNetwork(ctx, store.UpdateNetworkParams{
 		NetworkID:        netID,
-		Name:             "renamed-net",
+		Name:             "approval-net",
 		IPv4Prefix:       "100.64.250.0/24",
-		RequireApproval:  false,
+		RequireApproval:  &on,
+		NodeKeyLifetimeS: 86400,
+		NowUnix:          now + 5,
+		Audit:            testAudit(store.AuditActionNetworkUpdate, "network", &netID, now+5),
+	}); !errors.Is(err, store.ErrStorage) {
+		t.Fatalf("audit fault err = %v, want ErrStorage", err)
+	}
+	s.SetFaultHookForTesting("")
+	got, err := s.GetNetwork(ctx, netID)
+	if err != nil || got.RequireApproval {
+		t.Fatalf("after audit fault got=%+v err=%v, want require_approval=false", got, err)
+	}
+
+	got, err = s.UpdateNetwork(ctx, store.UpdateNetworkParams{
+		NetworkID:        netID,
+		Name:             "approval-net",
+		IPv4Prefix:       "100.64.250.0/24",
+		RequireApproval:  &on,
 		NodeKeyLifetimeS: 86400,
 		NowUnix:          now + 10,
 		Audit:            testAudit(store.AuditActionNetworkUpdate, "network", &netID, now+10),
-	}); !errors.Is(err, store.ErrApprovalUnsupported) {
-		t.Fatalf("UpdateNetwork with stored require_approval=1 err = %v, want ErrApprovalUnsupported", err)
+	})
+	if err != nil || !got.RequireApproval {
+		t.Fatalf("enable require_approval got=%+v err=%v", got, err)
 	}
 
-	got, err := s.GetNetwork(ctx, netID)
-	if err != nil {
-		t.Fatalf("GetNetwork: %v", err)
+	// nil keeps the stored require_approval value.
+	got, err = s.UpdateNetwork(ctx, store.UpdateNetworkParams{
+		NetworkID:        netID,
+		Name:             "renamed-net",
+		IPv4Prefix:       "100.64.250.0/24",
+		NodeKeyLifetimeS: 86400,
+		NowUnix:          now + 20,
+		Audit:            testAudit(store.AuditActionNetworkUpdate, "network", &netID, now+20),
+	})
+	if err != nil || !got.RequireApproval || got.Name != "renamed-net" {
+		t.Fatalf("keep require_approval got=%+v err=%v", got, err)
 	}
-	if !got.RequireApproval || got.Name != "approval-net" {
-		t.Fatalf("UpdateNetwork mutated stored network: %+v", got)
+
+	// Disable require_approval again.
+	got, err = s.UpdateNetwork(ctx, store.UpdateNetworkParams{
+		NetworkID:        netID,
+		Name:             "renamed-net",
+		IPv4Prefix:       "100.64.250.0/24",
+		RequireApproval:  &off,
+		NodeKeyLifetimeS: 86400,
+		NowUnix:          now + 30,
+		Audit:            testAudit(store.AuditActionNetworkUpdate, "network", &netID, now+30),
+	})
+	if err != nil || got.RequireApproval {
+		t.Fatalf("disable require_approval got=%+v err=%v", got, err)
+	}
+
+	audits, err := s.ListAuditEvents(ctx, &netID, store.PageRequest{Limit: 10})
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	var updates []string
+	for _, ev := range audits.Items {
+		if ev.Action == store.AuditActionNetworkUpdate {
+			updates = append(updates, ev.MetadataJSON)
+		}
+	}
+	if len(updates) != 3 {
+		t.Fatalf("got %d network.update audit events, want 3", len(updates))
+	}
+	if !strings.Contains(updates[0], `"requireApprovalBefore":false`) || !strings.Contains(updates[0], `"requireApprovalAfter":true`) {
+		t.Fatalf("enable audit metadata = %s", updates[0])
+	}
+	if strings.Contains(updates[1], "requireApproval") {
+		t.Fatalf("unchanged audit metadata = %s", updates[1])
+	}
+	if !strings.Contains(updates[2], `"requireApprovalBefore":true`) || !strings.Contains(updates[2], `"requireApprovalAfter":false`) {
+		t.Fatalf("disable audit metadata = %s", updates[2])
 	}
 }
 

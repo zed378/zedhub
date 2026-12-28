@@ -333,7 +333,15 @@ EOF
   : > "$bar_trigger"
   s4_wait_file "$bar_done" "$bar_ctrl_pid" "S4(e2) delta sent"
   wait_for_status_json "$s4e_ns" "$bar_sock" "$bar_dir/status-closed.json" present '"gateOpen":false' "S4(e2) gate closed on barrier error"
-  local e2_nft_after e2_link_out
+  # status stops reporting an open gate when the apply starts, before the kernel
+  # gate closes. The marker goes away in Step 2, so Step 1 is complete by then.
+  local e2_nft_after e2_link_out e2_wait
+  for ((e2_wait=0; e2_wait<100; e2_wait++)); do
+    [[ -e "$bar_fail" ]] || break
+    sleep 0.05
+  done
+  # Only the injected failure removes this marker; another cause must not pass.
+  [[ ! -e "$bar_fail" ]] || { lab_die "S4(e2) injected barrier failure was not consumed"; return 1; }
   e2_nft_after=$(s4_nft_status "$s4e_ns" zhlab-wg4b)
   grep -Fq '"gate_open":[]' <<<"$e2_nft_after" || lab_die "S4(e2) gate_open stayed open after barrier failure"
   # The gate closes at barrier Step 1; isolation (link down) follows the failed
@@ -345,8 +353,6 @@ EOF
     sleep 0.05
   done
   ((e2_attempt < 100)) || { lab_die "S4(e2) zhlab-wg4b remained UP after Isolate"; return 1; }
-  # Only the injected failure removes this marker; another cause must not pass.
-  [[ ! -e "$bar_fail" ]] || { lab_die "S4(e2) injected barrier failure was not consumed"; return 1; }
 
   stop_daemon_clean bar_daemon_pid "$bar_sock" "s4e-bar"
   s4_stop_pid "$bar_ctrl_pid"

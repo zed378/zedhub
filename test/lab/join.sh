@@ -510,7 +510,9 @@ REQ_B2_ID=$(extract_uuid_field "$PENDING_B2" "request_id")
 lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node approve "$REQ_B2_ID" --db "$CTRL_DB_PATH" --network "$NETWORK_ID" >/dev/null
 
 JOIN_EXIT=99
-join_wait_pid_exit "$UP_B2_PID" 90 || { relay_record step4_expire_a FAIL "agent B second up did not exit after approval"; exit 1; }
+# B has used most of its 4 challenge attempts per 60 s by now (ADR-040), and the
+# retry backoff can add up to 60 s.
+join_wait_pid_exit "$UP_B2_PID" 150 || { relay_record step4_expire_a FAIL "agent B second up did not exit after approval"; exit 1; }
 UP_B2_PID=
 rm -f -- "$KEY_B2_FILE"
 if ((JOIN_EXIT != 0)); then

@@ -445,6 +445,7 @@ type controlService struct {
 	netmapStreamer    NetmapStreamer
 	relayTokenIssuer  RelayTokenIssuer
 	disco             DiscoService
+	routes            RouteService
 	paths             PathService
 	hints             *hintLimiter
 	handshakeDeadline time.Duration
@@ -764,16 +765,17 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	idle := newSendIdleTracker(nowFn)
 
 	var tokenGate *relayTokenGate
-	var discoReqs *discoGate
+	var discoReqs, routeReqs *discoGate
 	var pathReqs *pathGate
 	var replyCh, hintCh chan sideMessage
 	readerErrCh := make(chan error, 1)
 	if selectedVer.Minor >= 1 {
 		tokenGate = newRelayTokenGate(nowFn)
-		// One slot for each kind of reply that may wait: token, disco, home relay, candidates.
-		replyCh = make(chan sideMessage, 4)
+		// One slot for each kind of reply that may wait: token, disco, home relay, candidates, routes.
+		replyCh = make(chan sideMessage, 5)
 		hintCh = make(chan sideMessage, hintQueueSize)
 		discoReqs = &discoGate{now: nowFn}
+		routeReqs = &discoGate{now: nowFn}
 		pathReqs = &pathGate{now: nowFn}
 		s.registry.acceptHints(session.NodeID, streamID, hintCh)
 	}
@@ -824,6 +826,21 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 					}
 					select {
 					case replyCh <- sideMessage{msg: s.answerDisco(streamCtx, sessionNetID, sessionNodeID, res.msg), taken: discoReqs.release}:
+					case <-streamCtx.Done():
+						return
+					}
+					continue
+				}
+				if req := res.msg.GetSetAdvertisedRoutes(); req != nil {
+					// Each request writes to the database, so it has the limit of a disco key.
+					if err := routeReqs.admit(true); err != nil {
+						readerErrCh <- err
+						cancelStream()
+						queue.Close()
+						return
+					}
+					select {
+					case replyCh <- sideMessage{msg: s.answerRoutes(streamCtx, sessionNetID, sessionNodeID, req), taken: routeReqs.release}:
 					case <-streamCtx.Done():
 						return
 					}

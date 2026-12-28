@@ -860,6 +860,9 @@ func (s *Store) transitionNodeTx(ctx context.Context, tx *sql.Tx, params store.T
 			params.NetworkID[:], params.NodeID[:]); err != nil {
 			return nil, err
 		}
+		if err := s.withdrawNodeRoutesTx(ctx, tx, params.NetworkID, params.NodeID, params.NowUnix); err != nil {
+			return nil, err
+		}
 	case store.NodeStateExpired:
 		// A forced expiry must also hold where only the time of the key counts.
 		if _, err := tx.ExecContext(ctx,

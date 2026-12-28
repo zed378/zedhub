@@ -49,6 +49,9 @@ type ServerConfig struct {
 	// Disco handles protocol 1.1 disco keys and hints. Without it, keys are
 	// refused and hints are dropped (ADR-173, ADR-175).
 	Disco DiscoService
+	// Routes stores advertised subnet routes from protocol 1.5 on. Without it every
+	// advertisement is refused and the stream stays open (ADR-214).
+	Routes RouteService
 	// Paths keeps published home relays and candidates (ADR-180). Without it every
 	// publication is refused and the stream stays open.
 	Paths PathService
@@ -141,6 +144,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		netmapStreamer:    cfg.NetmapStreamer,
 		relayTokenIssuer:  cfg.RelayTokenIssuer,
 		disco:             cfg.Disco,
+		routes:            cfg.Routes,
 		paths:             cfg.Paths,
 		hints:             newHintLimiter(time.Now),
 		handshakeDeadline: cfg.HandshakeDeadline,

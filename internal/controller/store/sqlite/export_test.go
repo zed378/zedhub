@@ -6,6 +6,8 @@ import (
 	"io/fs"
 
 	moderncsqlite "modernc.org/sqlite"
+
+	"github.com/zed378/zedhub/internal/controller/store"
 )
 
 // FaultStep identifies a test-only fault-injection point inside write transactions.
@@ -44,4 +46,14 @@ func OpenWithMigrationsForTesting(ctx context.Context, cfg Config, migrationsFS 
 // EnsureWALModeForTesting exposes ensureWALMode for deterministic WAL retry cancellation tests (ADR-074).
 func EnsureWALModeForTesting(ctx context.Context, conn moderncsqlite.ExecQuerierContext) error {
 	return ensureWALMode(ctx, conn)
+}
+
+// ApprovedRoutesForTesting exposes approvedRoutesTx for sqlite package tests.
+func (s *Store) ApprovedRoutesForTesting(ctx context.Context, networkID store.ID) ([]store.SubnetRoute, error) {
+	var out []store.SubnetRoute
+	err := s.withReadTx(ctx, "approved routes for testing", func(tx *sql.Tx) (err error) {
+		out, err = approvedRoutesTx(ctx, tx, networkID)
+		return err
+	})
+	return out, err
 }

@@ -34,6 +34,9 @@ type View struct {
 	Peers    []store.ID
 	Inbound  []PeerRule
 	Outbound []PeerRule
+	// RoutesIn is what peers reach behind self. RoutesOut is what self reaches
+	// behind peers.
+	RoutesIn, RoutesOut []RouteRule
 }
 
 // viewProtocols defines the output protocol order independently of Protocol's
@@ -108,6 +111,15 @@ func (p *Policy) View(self store.ID) (*View, error) {
 		}
 	}
 	view := &View{}
+	var err error
+	if view.RoutesIn, view.RoutesOut, err = p.routeRules(selfIdx); err != nil {
+		return nil, err
+	}
+	for _, rules := range [2][]RouteRule{view.RoutesIn, view.RoutesOut} {
+		for i := range rules {
+			peers |= 1 << p.index[rules[i].Peer]
+		}
+	}
 	// p.nodes is sorted ascending by ID in apply, so set bits yield sorted peers.
 	for peers != 0 {
 		peerIdx := bits.TrailingZeros64(peers)
@@ -115,7 +127,6 @@ func (p *Policy) View(self store.ID) (*View, error) {
 		peer := p.nodes[peerIdx].ID
 		view.Peers = append(view.Peers, peer)
 		for _, f := range [2]Family{IPv4, IPv6} {
-			var err error
 			if view.Inbound, err = appendRules(view.Inbound, peer, f, in[peerIdx][f]); err != nil {
 				return nil, err
 			}
@@ -181,7 +192,8 @@ func mergePorts(ports []PortRange) []PortRange {
 
 // EchoOnly reports whether the view fits protocol 1.0 and 1.1: only echo rules,
 // with both address families present together for each peer and direction
-// (ADR-202). An empty view is EchoOnly.
+// (ADR-202). An empty view is EchoOnly. Routes do not count, because an older
+// agent gets its view without them (ADR-214).
 func (v *View) EchoOnly() bool {
 	return echoOnlyRules(v.Inbound) && echoOnlyRules(v.Outbound)
 }

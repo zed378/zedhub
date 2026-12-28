@@ -480,7 +480,7 @@ func TestPolicyRoutes_NodesWithoutPortFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.SetNodeNetmapFilter(ctx, netAID, n1ID, true, f.now.Unix()); err != nil {
+	if err := f.db.SetNodeNetmapContents(ctx, netAID, n1ID, store.NetmapContents{Filter: true}, f.now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.db.TransitionNodeState(ctx, store.TransitionNodeStateParams{

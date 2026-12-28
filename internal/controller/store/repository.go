@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"net/netip"
 	"time"
 )
 
@@ -66,8 +67,8 @@ type Repository interface {
 	// RotateNodeKey replaces the WireGuard key (and disco key) of an active
 	// node whose key is still usable, keeping the original expiry (ADR-205 point 8).
 	RotateNodeKey(ctx context.Context, params RotateNodeKeyParams) (*NodeRecord, error)
-	// SetNodeNetmapFilter records whether the netmaps of a node can carry a policy filter (ADR-203).
-	SetNodeNetmapFilter(ctx context.Context, networkID, nodeID ID, filter bool, nowUnix int64) error
+	// SetNodeNetmapContents records what the netmaps of a node can carry (ADR-203, ADR-214).
+	SetNodeNetmapContents(ctx context.Context, networkID, nodeID ID, contents NetmapContents, nowUnix int64) error
 	FilterNodes(ctx context.Context, networkID ID, filter NodeFilter, page PageRequest) (*Page[NodeRecord], error)
 	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
 	// ExpireNodes moves nodes whose key is no longer usable to expired, each in
@@ -96,6 +97,13 @@ type Repository interface {
 	CheckPolicy(ctx context.Context, networkID ID, document []byte, nowUnix int64) (*PolicyCheck, error)
 	PublishPolicy(ctx context.Context, params PublishPolicyParams) (*PolicyStatus, error)
 	ListPolicyVersions(ctx context.Context, networkID ID, req PageRequest) (*Page[PolicyVersion], error)
+
+	// Subnet routes (P4-04, ADR-214)
+	SetAdvertisedRoutes(ctx context.Context, networkID, nodeID ID, prefixes []netip.Prefix, nowUnix int64) (accepted int, err error)
+	ListSubnetRoutes(ctx context.Context, networkID ID, filter SubnetRouteFilter, req PageRequest) (*Page[SubnetRoute], error)
+	GetSubnetRoute(ctx context.Context, networkID, routeID ID) (*SubnetRoute, error)
+	ApproveSubnetRoute(ctx context.Context, params SubnetRouteActionParams) (*SubnetRoute, error)
+	RevokeSubnetRoute(ctx context.Context, params SubnetRouteActionParams) (*SubnetRoute, error)
 
 	// Relays, signing-key metadata, revocations, and token eligibility (P2-04, ADR-136, ADR-164, ADR-166, ADR-168)
 	AddRelay(ctx context.Context, params CreateRelayParams) (*Relay, error)

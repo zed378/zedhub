@@ -45,5 +45,9 @@ var (
 	ErrReplayCapacity = errors.New("too many idempotency keys")
 	// ErrAPITokenLimit limits the live tokens of one user (ADR-213).
 	ErrAPITokenLimit = errors.New("too many API tokens")
-	ErrStorage       = errors.New("storage failure")
+	// ErrSubnetRouteConflict refuses approving a prefix that overlaps an approved route of another node (ADR-214).
+	ErrSubnetRouteConflict = errors.New("subnet route conflicts with an approved route")
+	// ErrSubnetRouteLimit limits the approved subnet routes of one network (ADR-214).
+	ErrSubnetRouteLimit = errors.New("too many approved subnet routes")
+	ErrStorage          = errors.New("storage failure")
 )

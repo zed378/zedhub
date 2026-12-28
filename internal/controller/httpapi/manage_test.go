@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -124,6 +125,12 @@ func routeMatrix(t *testing.T, byToken bool) {
 		tokens["owner"] = f.bearer(f.token(owner, ownerTOTP, "", store.DelegableScopes()...))
 	}
 	node := f.node(owner, netA, "node-1", 1)
+	nodeID, _ := store.ParseID(node)
+	netAID, _ := store.ParseID(netA)
+	if _, err := f.db.SetAdvertisedRoutes(context.Background(), netAID, nodeID, []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, f.now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	route := owner.want(200, "GET", v1+"/networks/"+netA+"/routes", "").body["items"].([]any)[0].(map[string]any)["routeId"].(string)
 	key := owner.want(201, "POST", v1+"/networks/"+netA+"/preauth-keys", `{"expiresInSeconds":60}`).str("credentialId")
 	relay := owner.want(201, "POST", v1+"/relays", relayBody("relay-1")).str("relayId")
 	tag := owner.want(201, "POST", v1+"/networks/"+netA+"/tags", `{"name":"web"}`).str("tagId")
@@ -142,7 +149,7 @@ func routeMatrix(t *testing.T, byToken bool) {
 		{"auditor", f.login("auditor-a")}, {"admin of A", adminA}, {"owner", owner},
 	}
 	foreign := mustID(t).String()
-	fill := strings.NewReplacer("{token}", foreign, "{net}", netA, "{node}", node, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
+	fill := strings.NewReplacer("{token}", foreign, "{net}", netA, "{node}", node, "{route}", route, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
 	matrix := []struct {
 		route, body string
 		want        [6]int // in the order of callers
@@ -160,6 +167,10 @@ func routeMatrix(t *testing.T, byToken bool) {
 		{"PUT /dns/settings", `{"baseDomain":"example.internal"}`, [6]int{403, 403, 403, 403, 403, 428}},
 		{"GET /networks/{net}/nodes", "", [6]int{404, 404, 200, 200, 200, 200}},
 		{"GET /networks/{net}/nodes/{node}", "", [6]int{404, 404, 404, 200, 200, 200}},
+		{"GET /networks/{net}/routes", "", [6]int{404, 404, 403, 200, 200, 200}},
+		{"GET /networks/{net}/routes/{route}", "", [6]int{404, 404, 403, 200, 200, 200}},
+		{"POST /networks/{net}/routes/{route}/approve", "", [6]int{404, 404, 403, 403, 200, 200}},
+		{"POST /networks/{net}/routes/{route}/revoke", "", [6]int{404, 404, 403, 403, 200, 200}},
 		{"PATCH /networks/{net}/nodes/{node}", `{"name":""}`, [6]int{404, 404, 404, 403, 400, 400}},
 		{"POST /networks/{net}/nodes/{node}/enable", "", [6]int{404, 404, 404, 403, 409, 409}},
 		{"PATCH /networks/{net}/nodes/{node}", `{"tagIds":["` + tag + `","x"]}`, [6]int{404, 404, 404, 403, 400, 400}},

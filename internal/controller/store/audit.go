@@ -83,6 +83,9 @@ var auditActions = map[string][]string{
 	AuditActionGrantRevoke:   {"sourceNodeId", "destNodeId"},
 	AuditActionPolicyPublish: {"previousRevision", "revision", "schemaVersion", "ruleCount", "testCount"},
 	AuditActionPolicyImport:  {"previousRevision", "revision", "schemaVersion", "ruleCount", "testCount"},
+	AuditActionRouteApprove:  {"nodeId", "prefix"},
+	AuditActionRouteRevoke:   {"nodeId", "prefix"},
+	AuditActionRouteWithdraw: {"nodeId", "prefix"},
 
 	AuditActionRelayAdd:         {"name", "hostname", "tlsServerName", "tcpPort", "udpStunPort"},
 	AuditActionRelayUpdate:      {"name", "hostname", "tlsServerName", "tcpPort", "udpStunPort", "changed"},

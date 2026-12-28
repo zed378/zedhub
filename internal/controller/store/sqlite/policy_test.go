@@ -440,7 +440,8 @@ func TestPolicyRejectNoChange(t *testing.T) {
 		{"account without a role here", "unresolvedSelector", "/groups/0/users/0",
 			[]byte(`{"version":1,"groups":[{"name":"g","users":["` + user.String() + `"]}],"allow":[],"tests":[]}`)},
 		{"itself", "emptyMatch", "/allow/0", policyText(nodeRule(p.a, p.a), "")},
-		{"foreign address", "invalidSelector", "/allow/0/destinations/0", policyText(echoRule("node:"+p.a.String(), "cidr:100.64.89.0/24"), "")},
+		{"prefix without an approved route", "emptyMatch", "/allow/0/destinations/0", policyText(echoRule("node:"+p.a.String(), "cidr:100.64.89.0/24"), "")},
+		{"prefix wider than the overlay", "invalidSelector", "/allow/0/destinations/0", policyText(echoRule("node:"+p.a.String(), "cidr:100.64.0.0/10"), "")},
 		{"failed test", "assertionFailed", "/tests/0/expect", policyText(nodeRule(p.a, p.b), echoTest(p.b, p.a, "allow"))},
 	} {
 		_, err := p.publish(c.doc)
@@ -777,11 +778,11 @@ func TestAB10_NodeNetmapFilter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return in.PolicyRevision, in.HighWaterCommitPos, in.FilterSent
+		return in.PolicyRevision, in.HighWaterCommitPos, in.Sent.Filter
 	}
 	set := func(node store.ID, filter bool) {
 		t.Helper()
-		if err := p.s.SetNodeNetmapFilter(ctx, p.net, node, filter, policyNow+20); err != nil {
+		if err := p.s.SetNodeNetmapContents(ctx, p.net, node, store.NetmapContents{Filter: filter}, policyNow+20); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -831,7 +832,7 @@ func TestSQLite_PolicyNamesNodesWithoutPortFilter(t *testing.T) {
 	}
 
 	// p.a has netmap_filter = 1, p.b stays active with 0, p.c is disabled with 0.
-	if err := p.s.SetNodeNetmapFilter(ctx, p.net, p.a, true, policyNow+1); err != nil {
+	if err := p.s.SetNodeNetmapContents(ctx, p.net, p.a, store.NetmapContents{Filter: true}, policyNow+1); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.move(p.c, store.NodeStateDisabled); err != nil {

@@ -378,8 +378,9 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	nowUnix := now.Unix()
 	// ADR-203: the version decides what the view contains, so a change of it needs
 	// a new policy revision.
-	if filter := sub.protocolMinor >= filterMinor; filter != snapInput.FilterSent {
-		if err := h.repo.SetNodeNetmapFilter(ctx, sub.networkID, sub.nodeID, filter, nowUnix); err != nil {
+	contents := store.NetmapContents{Filter: sub.protocolMinor >= filterMinor, Routes: sub.protocolMinor >= controlproto.SubnetRoutesMinor}
+	if contents != snapInput.Sent {
+		if err := h.repo.SetNodeNetmapContents(ctx, sub.networkID, sub.nodeID, contents, nowUnix); err != nil {
 			return mapStoreNetmapError(err)
 		}
 		if snapInput, err = h.repo.ReadNetworkSnapshotForNode(ctx, sub.networkID, sub.nodeID); err != nil {
@@ -702,6 +703,8 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 	if in.PolicyActive && minor >= filterMinor {
 		filter = &controlv1.PolicyFilter{}
 	}
+	// ADR-214: an older agent gets the rest of its view without the routes.
+	withRoutes := filter != nil && minor >= controlproto.SubnetRoutesMinor
 	echoOnly := true
 	for _, p := range in.Peers {
 		if p.Node.NetworkID != in.Recipient.Node.NetworkID {
@@ -714,7 +717,7 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 			continue
 		}
 		// ADR-029: minimal reciprocal view includes only peers with a permission.
-		if !p.MayInitiateEcho && p.InboundGrantID == nil && len(p.Inbound) == 0 && len(p.Outbound) == 0 {
+		if !p.HasPermission(withRoutes) {
 			continue
 		}
 		echoOnly = echoOnly && isEchoPair(p.Inbound) && isEchoPair(p.Outbound)
@@ -744,6 +747,13 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		if filter != nil {
 			filter.InboundRules = appendRules(filter.InboundRules, view.NodeId, p.Inbound)
 			filter.OutboundRules = appendRules(filter.OutboundRules, view.NodeId, p.Outbound)
+			if withRoutes {
+				for _, r := range p.Routes {
+					view.Routes = append(view.Routes, r.String())
+				}
+				filter.InboundRouteRules = appendRouteRules(filter.InboundRouteRules, view.NodeId, p.RoutesIn)
+				filter.OutboundRouteRules = appendRouteRules(filter.OutboundRouteRules, view.NodeId, p.RoutesOut)
+			}
 		} else if p.InboundGrantID != nil {
 			grants = append(grants, &controlv1.InboundEchoGrant{
 				GrantId:      p.InboundGrantID.String(),
@@ -776,6 +786,11 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 	// The rules of one peer are in order already.
 	for _, rules := range [][]*controlv1.PolicyRule{filter.GetInboundRules(), filter.GetOutboundRules()} {
 		slices.SortStableFunc(rules, func(a, b *controlv1.PolicyRule) int {
+			return strings.Compare(a.GetPeerNodeId(), b.GetPeerNodeId())
+		})
+	}
+	for _, rules := range [][]*controlv1.RouteRule{filter.GetInboundRouteRules(), filter.GetOutboundRouteRules()} {
+		slices.SortStableFunc(rules, func(a, b *controlv1.RouteRule) int {
 			return strings.Compare(a.GetPeerNodeId(), b.GetPeerNodeId())
 		})
 	}
@@ -842,21 +857,41 @@ func appendRules(rules []*controlv1.PolicyRule, peerID string, perms []store.Pee
 		if p.IPv6 {
 			r.Family = controlv1.AddressFamily_ADDRESS_FAMILY_IPV6
 		}
-		// An unknown protocol stays unspecified, which the validation refuses.
-		switch p.Protocol {
-		case "echo":
-			r.Protocol = controlv1.RuleProtocol_RULE_PROTOCOL_ECHO
-		case "tcp":
-			r.Protocol = controlv1.RuleProtocol_RULE_PROTOCOL_TCP
-		case "udp":
-			r.Protocol = controlv1.RuleProtocol_RULE_PROTOCOL_UDP
-		}
-		for _, x := range p.Ports {
-			r.DestinationPorts = append(r.DestinationPorts, &controlv1.PortRange{FromPort: uint32(x.From), ToPort: uint32(x.To)})
-		}
+		r.Protocol, r.DestinationPorts = ruleProtocol(p.Protocol), rulePorts(p.Ports)
 		rules = append(rules, r)
 	}
 	return rules
+}
+
+func appendRouteRules(rules []*controlv1.RouteRule, peerID string, perms []store.RoutePermission) []*controlv1.RouteRule {
+	for _, p := range perms {
+		rules = append(rules, &controlv1.RouteRule{
+			PeerNodeId: peerID, DestinationPrefix: p.Destination.String(),
+			Protocol: ruleProtocol(p.Protocol), DestinationPorts: rulePorts(p.Ports),
+		})
+	}
+	return rules
+}
+
+// ruleProtocol leaves an unknown protocol unspecified, which the validation refuses.
+func ruleProtocol(name string) controlv1.RuleProtocol {
+	switch name {
+	case "echo":
+		return controlv1.RuleProtocol_RULE_PROTOCOL_ECHO
+	case "tcp":
+		return controlv1.RuleProtocol_RULE_PROTOCOL_TCP
+	case "udp":
+		return controlv1.RuleProtocol_RULE_PROTOCOL_UDP
+	}
+	return controlv1.RuleProtocol_RULE_PROTOCOL_UNSPECIFIED
+}
+
+func rulePorts(spans []store.PortSpan) []*controlv1.PortRange {
+	var out []*controlv1.PortRange
+	for _, x := range spans {
+		out = append(out, &controlv1.PortRange{FromPort: uint32(x.From), ToPort: uint32(x.To)})
+	}
+	return out
 }
 
 // checkRelayMapSuccessor refuses to send a relay map that is older than the last

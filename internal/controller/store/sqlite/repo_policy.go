@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"slices"
 
 	"github.com/zed378/zedhub/internal/controller/policy"
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/subnet"
 )
 
 type policyHead struct {
@@ -125,6 +127,13 @@ func policyFactsTx(ctx context.Context, tx *sql.Tx, net *store.Network, doc *pol
 	if err := nodes.Err(); err != nil {
 		return f, err
 	}
+	routes, err := approvedRoutesTx(ctx, tx, net.NetworkID)
+	if err != nil {
+		return f, err
+	}
+	for _, r := range routes {
+		f.Routes = append(f.Routes, policy.Route{Node: r.NodeID, Prefix: r.Prefix})
+	}
 	if f.Tags, err = networkTagIDsTx(ctx, tx, net.NetworkID); err != nil || !doc.NamesUsers() {
 		return f, err
 	}
@@ -182,7 +191,11 @@ func activePolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, nowUnix
 	return p, err
 }
 
-type peerPermissions struct{ in, out []store.PeerPermission }
+type peerPermissions struct {
+	in, out             []store.PeerPermission
+	routesIn, routesOut []store.RoutePermission
+	routes              []netip.Prefix // sorted, each once
+}
 
 // peerPermissionsOf compiles the view of one node. A view that has grown too
 // large after the publication is empty (ADR-202); the policy status warns.
@@ -205,34 +218,68 @@ func peerPermissionsOf(p *policy.Policy, self store.ID) (map[store.ID]peerPermis
 		of.out = append(of.out, peerPermission(r))
 		out[r.Peer] = of
 	}
+	for _, r := range view.RoutesIn {
+		of := out[r.Peer]
+		of.routesIn = append(of.routesIn, routePermission(r))
+		out[r.Peer] = of
+	}
+	for _, r := range view.RoutesOut {
+		of := out[r.Peer]
+		of.routesOut = append(of.routesOut, routePermission(r))
+		if !slices.Contains(of.routes, r.Route) {
+			of.routes = append(of.routes, r.Route)
+			slices.SortFunc(of.routes, subnet.Compare)
+		}
+		out[r.Peer] = of
+	}
 	return out, nil
 }
 
-func peerPermission(r policy.PeerRule) store.PeerPermission {
-	p := store.PeerPermission{IPv6: r.Family == policy.IPv6, Protocol: string(r.Protocol)}
-	for _, x := range r.Ports {
-		p.Ports = append(p.Ports, store.PortSpan(x))
-	}
-	return p
+func routePermission(r policy.RouteRule) store.RoutePermission {
+	return store.RoutePermission{Destination: r.Destination, Protocol: string(r.Protocol), Ports: portSpans(r.Ports)}
 }
 
-// SetNodeNetmapFilter records whether the netmaps of a node can carry a policy
-// filter. With a policy in force the node then sees other content, so the policy
-// revision rises: agents refuse other content under the same one (ADR-203).
-func (s *Store) SetNodeNetmapFilter(ctx context.Context, networkID, nodeID store.ID, filter bool, nowUnix int64) error {
-	return s.withWriteTx(ctx, "set node netmap filter", func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			`UPDATE nodes SET netmap_filter = ? WHERE network_id = ? AND node_id = ? AND state = 'active' AND netmap_filter <> ?`,
-			filter, networkID[:], nodeID[:], filter)
+func portSpans(ports []policy.PortRange) []store.PortSpan {
+	var out []store.PortSpan
+	for _, x := range ports {
+		out = append(out, store.PortSpan(x))
+	}
+	return out
+}
+
+func peerPermission(r policy.PeerRule) store.PeerPermission {
+	return store.PeerPermission{IPv6: r.Family == policy.IPv6, Protocol: string(r.Protocol), Ports: portSpans(r.Ports)}
+}
+
+// SetNodeNetmapContents records what the netmaps of a node can carry. If the
+// policy gives the node something that depends on it, its view changes, so the
+// policy revision rises: agents refuse other content under the same one (ADR-203).
+func (s *Store) SetNodeNetmapContents(ctx context.Context, networkID, nodeID store.ID, contents store.NetmapContents, nowUnix int64) error {
+	return s.withWriteTx(ctx, "set node netmap contents", func(tx *sql.Tx) error {
+		var old store.NetmapContents
+		err := tx.QueryRowContext(ctx,
+			`SELECT netmap_filter, netmap_routes FROM nodes WHERE network_id = ? AND node_id = ? AND state = 'active'`,
+			networkID[:], nodeID[:]).Scan(&old.Filter, &old.Routes)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && old == contents {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE nodes SET netmap_filter = ?, netmap_routes = ? WHERE network_id = ? AND node_id = ?`,
+			contents.Filter, contents.Routes, networkID[:], nodeID[:]); err != nil {
 			return err
 		}
 		head, err := policyHeadTx(ctx, tx, networkID)
 		if err != nil || head == nil {
 			return err
+		}
+		if old.Filter == contents.Filter {
+			routes, err := approvedRoutesTx(ctx, tx, networkID)
+			if err != nil || len(routes) == 0 {
+				return err
+			}
 		}
 		revision, err := s.incrementPolicyRevision(ctx, tx, networkID, nowUnix)
 		if err != nil {
@@ -418,48 +465,55 @@ func checkPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, raw []by
 	return out, nil
 }
 
-// unfilteredNodesTx lists the nodes that get no peer because their own rules need
-// the filter of protocol 1.2 and their last session was older. It applies the
-// condition of the netmap compiler (ADR-202, ADR-211).
-func unfilteredNodesTx(ctx context.Context, tx *sql.Tx, networkID store.ID, p *policy.Policy, nodes []policy.Node) ([]store.ID, error) {
+// olderNodesTx lists the nodes whose last session was too old for what the policy
+// gives them. Unfiltered nodes get no peer, because their rules need the filter of
+// protocol 1.2 (ADR-202, ADR-211). Unrouted nodes only lack their subnet routes
+// (ADR-214). It applies the conditions of the netmap compiler.
+func olderNodesTx(ctx context.Context, tx *sql.Tx, networkID store.ID, p *policy.Policy, nodes []policy.Node) (unfiltered, unrouted []store.ID, err error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT node_id FROM nodes WHERE network_id = ? AND state = 'active' AND netmap_filter = 0`, networkID[:])
+		`SELECT node_id, netmap_filter, netmap_routes FROM nodes
+		 WHERE network_id = ? AND state = 'active' AND (netmap_filter = 0 OR netmap_routes = 0)`, networkID[:])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	old := map[store.ID]bool{}
+	old := map[store.ID]store.NetmapContents{}
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
+		var has store.NetmapContents
+		if err := rows.Scan(&raw, &has.Filter, &has.Routes); err != nil {
+			return nil, nil, err
 		}
 		id, err := bytesToID(raw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		old[id] = true
+		old[id] = has
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []store.ID
 	for i := range nodes { // At most policy.MaxNodes, ordered by ID.
-		if !old[nodes[i].ID] {
+		id := nodes[i].ID
+		has, ok := old[id]
+		if !ok {
 			continue
 		}
-		v, err := p.View(nodes[i].ID)
+		v, err := p.View(id)
 		if errors.Is(err, policy.ErrViewTooLarge) {
 			continue // Empty on every version, and a warning already.
 		}
 		if err != nil {
-			return nil, store.ErrStorage
+			return nil, nil, store.ErrStorage
 		}
-		if !v.EchoOnly() {
-			out = append(out, nodes[i].ID)
+		if !has.Filter && !v.EchoOnly() {
+			unfiltered = append(unfiltered, id)
+		}
+		if !has.Routes && len(v.RoutesIn)+len(v.RoutesOut) > 0 {
+			unrouted = append(unrouted, id)
 		}
 	}
-	return out, nil
+	return unfiltered, unrouted, nil
 }
 
 // policyWarnings lists what the policy in force names in vain and which tests fail.
@@ -490,7 +544,7 @@ func readPolicyTx(ctx context.Context, tx *sql.Tx, networkID store.ID, nowUnix i
 	}
 	out.Active, out.DocumentRevision, out.Document = true, head.revision, head.raw
 	out.Warnings, out.WarningCount = policyWarnings(p, store.MaxPolicyWarnings)
-	out.UnfilteredNodes, err = unfilteredNodesTx(ctx, tx, networkID, p, nodes)
+	out.UnfilteredNodes, out.UnroutedNodes, err = olderNodesTx(ctx, tx, networkID, p, nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -520,14 +574,15 @@ func (s *Store) CheckPolicy(ctx context.Context, networkID store.ID, document []
 		if err != nil {
 			return err
 		}
-		nodes, err := unfilteredNodesTx(ctx, tx, networkID, c.policy, c.nodes)
+		unfiltered, unrouted, err := olderNodesTx(ctx, tx, networkID, c.policy, c.nodes)
 		if err != nil {
 			return err
 		}
 		out = &store.PolicyCheck{
 			Revision:        net.PolicyRevision,
 			Tests:           c.tests,
-			UnfilteredNodes: nodes,
+			UnfilteredNodes: unfiltered,
+			UnroutedNodes:   unrouted,
 		}
 		return nil
 	})

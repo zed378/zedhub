@@ -62,7 +62,7 @@ func TestAuditCatalog_AllMutationsCovered(t *testing.T) {
 		"NextHistoryEpoch",             // Counter of controller starts (ADR-114).
 		"RecordLoginFailure",           // Outsiders could fill the table (ADR-196).
 		"TouchSession",                 // Idle time only (ADR-196).
-		"SetNodeNetmapFilter",          // Follows the protocol of the agent (ADR-203).
+		"SetNodeNetmapContents",        // Follows the protocol of the agent (ADR-203).
 		"PruneOutbox",                  // Retention of rows without own meaning.
 		"PruneExpiredRetryBindings",    // The same.
 		"PruneRemovedNodes",            // The removal has its event (ADR-142).
@@ -73,7 +73,7 @@ func TestAuditCatalog_AllMutationsCovered(t *testing.T) {
 		"TouchAPIToken",                // Time of the last use only (ADR-213).
 	}
 	// These build the event themselves, from facts that only the transaction knows.
-	internal := []string{"PublishPolicy", "ExpireNodes", "MaintainJoinRequests"}
+	internal := []string{"PublishPolicy", "ExpireNodes", "MaintainJoinRequests", "SetAdvertisedRoutes"}
 
 	repo := reflect.TypeFor[store.Repository]()
 	auditInput := reflect.TypeFor[store.AuditInput]()

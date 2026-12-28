@@ -62,6 +62,9 @@ type PolicyStatus struct {
 	// UnfilteredNodes names, by ID, the active nodes that get no peer because
 	// their rules need the filter of protocol 1.2 and they are older (ADR-211).
 	UnfilteredNodes []ID
+	// UnroutedNodes names the active nodes whose view lacks subnet routes that the
+	// policy gives them, because their agent is older than protocol 1.5 (ADR-214).
+	UnroutedNodes []ID
 }
 
 // PolicyTag guards an edit of the policy. Every change of the network moves it,
@@ -83,6 +86,8 @@ type PolicyCheck struct {
 	// UnfilteredNodes names, by ID, the active nodes that get no peer because
 	// their rules need the filter of protocol 1.2 and they are older (ADR-211).
 	UnfilteredNodes []ID
+	// UnroutedNodes is the same as in PolicyStatus.
+	UnroutedNodes []ID
 }
 
 // PolicyVersion describes one published policy.

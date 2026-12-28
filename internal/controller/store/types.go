@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 )
 
 const (
@@ -238,6 +239,18 @@ type PeerSnapshot struct {
 	InboundGrantID  *ID
 	// What the policy allows from the peer and to it. Empty without a policy.
 	Inbound, Outbound []PeerPermission
+	// RoutesIn is what the peer reaches behind the recipient, RoutesOut what the
+	// recipient reaches behind the peer. Routes are the approved prefixes that
+	// RoutesOut uses (ADR-214).
+	RoutesIn, RoutesOut []RoutePermission
+	Routes              []netip.Prefix
+}
+
+// HasPermission reports whether the recipient may know the peer. Only agents that
+// understand routes count them.
+func (p *PeerSnapshot) HasPermission(routes bool) bool {
+	return p.MayInitiateEcho || p.InboundGrantID != nil || len(p.Inbound) != 0 || len(p.Outbound) != 0 ||
+		routes && (len(p.RoutesIn) != 0 || len(p.RoutesOut) != 0)
 }
 
 // PeerPermission is one compiled policy rule for a peer (ADR-202).
@@ -246,6 +259,18 @@ type PeerPermission struct {
 	Protocol string // echo, tcp or udp
 	Ports    []PortSpan
 }
+
+// RoutePermission is one compiled policy rule for a destination behind a subnet
+// router (ADR-214).
+type RoutePermission struct {
+	Destination netip.Prefix
+	Protocol    string // echo, tcp or udp
+	Ports       []PortSpan
+}
+
+// NetmapContents tells what the netmaps of a node can carry. It follows the
+// protocol of its last session (ADR-203, ADR-214).
+type NetmapContents struct{ Filter, Routes bool }
 
 // PortSpan includes both ends.
 type PortSpan struct{ From, To uint16 }
@@ -262,9 +287,8 @@ type NetmapSnapshotInput struct {
 	PolicyActive bool
 	// DNS is nil while the internal DNS of the network is off (ADR-209).
 	DNS *NetworkDNS
-	// FilterSent tells whether the last netmap of the recipient could carry a
-	// policy filter (ADR-203).
-	FilterSent bool
+	// Sent tells what the last netmap of the recipient could carry (ADR-203).
+	Sent NetmapContents
 }
 
 // PageRequest specifies cursor pagination bounds (00-API-STANDARDS.md).

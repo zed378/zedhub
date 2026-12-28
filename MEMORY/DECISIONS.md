@@ -3753,3 +3753,37 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - After an approval a device connects within about 20 seconds, not 5.
 - A device that is started again several times within a minute can still meet the limit. It then waits and tries again.
 - A test ties the two values together, so a later change of one of them fails without the other.
+
+## ADR-208 — Key change and login again without a new node
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-08 (completes ADR-205 and ADR-206; replaces the planned messages in section 9.3 of the P3-08 specification) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: A node needs two operations that keep its ID, addresses, tags and owner: replace its keys while they are valid, and log in again when they expire. The specification planned a `ReauthRequest` message, an operation ID for the key change, and a second state file. Round 88 already lets a known machine enroll again on protocol 1.3 and renews its node. The agent must survive a stop between the answer of the controller and the write of its new keys.
+
+**Decision**:
+
+1. Login again has no message of its own. The device sends `EnrollRequest` on the `ENROLL` path with new node and disco keys, by pre-auth key or by login code. The rules of ADR-206 points 4 and 5 apply.
+2. `RotateNodeKeyRequest` (protocol 1.3) takes the place of the netmap subscription on an authenticated stream. The controller answers and ends the stream, because every later map of that session would name the old key. The agent then connects with the new key.
+3. The node key and the disco key always change together. The machine key never changes.
+4. A key change keeps the expiry. An expired, disabled or removed node cannot change its key. Only a login again gives a new expiry (AB-13).
+5. The request has no operation ID. The same two keys sent again get the same answer and make no second change.
+6. The agent writes the new keys to `keys.next` before it sends them, and moves them into use through `keys.commit`. It keeps staged keys while the controller could still accept them, and discards them only when a login again is refused for good.
+7. A current network map that names the staged key also moves it into use. This covers a lost answer and an approval that comes after the command ended. A map that names any other key changes nothing.
+8. The agent rebuilds its runtime under the same process lock after a key change. The tunnel is interrupted for a moment. The protected record takes the new node key only, and keeps its revision floor, so an old map stays refused.
+9. Keys change only by command: `zedhub up --rotate-key`, or `zedhub up --reauth` with a pre-auth key or `--login`. There is no automatic key change in this phase.
+10. The operation ID of a login again is derived from the staged node key, so a repeated command continues the same request and needs no extra file.
+11. A removed node cannot log in again. It uses `zedhubd --reset-identity` (ADR-162) and enrolls as a new node.
+
+**Alternatives considered**: A `ReauthRequest` message: a second path to the same transaction, with its own checks to keep equal. Changing the key inside a running session: every component that holds the old key would need an update in one step, and a partial update could leave the packet gate open for the wrong key. Automatic key change at an interval: it interrupts the tunnel without a request from the operator, and needs a measured cadence first.
+
+**Consequences**:
+
+- A key change needs a controller and agent on protocol 1.3. An older controller is reported as unsupported.
+- Peers learn the new keys from their next map. Traffic to the node stops until then.
+- An operator who wants regular key changes must schedule the command.
+- An expired node keeps asking for its session and can use all four attempts that ADR-040 allows a machine in 60 seconds. The two commands therefore wait up to 80 seconds (initial value) while the controller answers that it is busy. The limits of ADR-040 do not change.

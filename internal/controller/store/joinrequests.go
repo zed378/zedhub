@@ -31,15 +31,18 @@ const (
 
 	// NodeReauthChangeKind is the netmap_outbox change_kind of a re-authentication.
 	NodeReauthChangeKind = "node.reauth"
+	// NodeKeyRotateChangeKind is the netmap_outbox change_kind of a node key rotation.
+	NodeKeyRotateChangeKind = "node.key.rotate"
 
 	// Audit actions of join-request operations.
-	AuditActionJoinCreate  = "join_request.create"
-	AuditActionJoinConfirm = "join_request.confirm"
-	AuditActionJoinApprove = "node.approve"
-	AuditActionJoinReject  = "node.reject"
-	AuditActionJoinExpire  = "join_request.expire"
-	AuditActionJoinVoid    = "join_request.void"
-	AuditActionNodeReauth  = "node.reauth"
+	AuditActionJoinCreate    = "join_request.create"
+	AuditActionJoinConfirm   = "join_request.confirm"
+	AuditActionJoinApprove   = "node.approve"
+	AuditActionJoinReject    = "node.reject"
+	AuditActionJoinExpire    = "join_request.expire"
+	AuditActionJoinVoid      = "join_request.void"
+	AuditActionNodeReauth    = "node.reauth"
+	AuditActionNodeKeyRotate = "node.key.rotate"
 
 	// AuditActorJoinExpiry is the audit actor used when an overdue request expires.
 	AuditActorJoinExpiry = "system:join-expiry"

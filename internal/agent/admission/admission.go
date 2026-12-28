@@ -102,11 +102,17 @@ type View struct {
 	// MonotonicDeadline carries process-local receipt authority (ADR-045).
 	// It is never serialized or restored as restart authority (ADR-057).
 	MonotonicDeadline time.Time
-	EnvelopeDigest    [32]byte
-	AuthDigest        [32]byte
-	Self              SelfConfig
-	Peers             []PeerConfig
-	InboundGrants     []InboundGrant
+	// BaseDeadline is the end of the snapshot lease and of the own key, without
+	// the keys of peers. It is set when expired peers are removed alone
+	// (ADR-205); zero means that the first expiry closes the gate.
+	BaseDeadline time.Time
+	// PeerExpiry marks the installed view again, without its expired peers.
+	PeerExpiry     bool
+	EnvelopeDigest [32]byte
+	AuthDigest     [32]byte
+	Self           SelfConfig
+	Peers          []PeerConfig
+	InboundGrants  []InboundGrant
 	// Policy is nil while echo grants decide. Otherwise it alone decides about
 	// packets, also when it is empty (ADR-202).
 	Policy *PolicyRules
@@ -476,8 +482,14 @@ func validateViewHeader(view View, local LocalIdentity) error {
 		if view.LeaseExpiresUnixS-view.LeaseIssuedUnixS > int64(OfflineLeaseMax/time.Second) {
 			return fmt.Errorf("%w: snapshot lease exceeds 24h maximum", ErrInvalidView)
 		}
+		if view.PeerExpiry {
+			return fmt.Errorf("%w: snapshot marked as peer expiry", ErrInvalidView)
+		}
 	} else {
-		if view.BaseSeq == 0 || view.Seq != view.BaseSeq+1 {
+		if view.PeerExpiry && view.BaseDeadline.IsZero() {
+			return fmt.Errorf("%w: peer expiry without base deadline", ErrInvalidView)
+		}
+		if !view.PeerExpiry && (view.BaseSeq == 0 || view.Seq != view.BaseSeq+1) {
 			return fmt.Errorf("%w: invalid delta seq/base_seq", ErrInvalidView)
 		}
 		if view.LeaseIssuedUnixS != 0 || view.LeaseExpiresUnixS != 0 {

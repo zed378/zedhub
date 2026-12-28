@@ -228,6 +228,20 @@ func (h observedChallenge) VerifyAndConsumeProof(ctx context.Context, in transpo
 	return result, err
 }
 
+// RotateNodeKey keeps the optional transport.KeyRotator visible through the
+// wrapper (ADR-208).
+func (h observedChallenge) RotateNodeKey(ctx context.Context, session *transport.AuthenticatedSession, req *controlv1.RotateNodeKeyRequest) (*controlv1.SelfNode, error) {
+	rotator, ok := h.handler.(transport.KeyRotator)
+	if !ok {
+		return nil, status.Error(codes.FailedPrecondition, "key rotation unavailable")
+	}
+	result, err := rotator.RotateNodeKey(ctx, session, req)
+	if err != nil {
+		h.events.emit("auth_rejected", controllerErrorClass(err), true)
+	}
+	return result, err
+}
+
 func (h observedChallenge) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnrollInput, admit transport.ProofAdmissionGate) (*transport.EnrollAuthResult, error) {
 	result, err := h.handler.VerifyAndEnroll(ctx, in, admit)
 	if err != nil {

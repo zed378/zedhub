@@ -83,7 +83,7 @@ func (e *EventLogger) emitDetail(event string, err error, detail string, attrs .
 // Startup reports completed process phases using fixed names only (P1-10/AB-21).
 func (e *EventLogger) Startup(phase string, err error) {
 	switch phase {
-	case "config", "ownership", "identity", "dataplane", "recovery", "composition", "supervisor", "shutdown":
+	case "config", "ownership", "identity", "dataplane", "recovery", "composition", "supervisor", "rekey", "shutdown":
 	default:
 		phase = "unknown"
 	}

@@ -852,22 +852,7 @@ func (s *Store) reauthNodeTx(ctx context.Context, tx *sql.Tx, net *store.Network
 		}
 	}
 
-	res, err := tx.ExecContext(ctx,
-		`UPDATE node_public_keys SET superseded_at = ?
-		 WHERE network_id = ? AND node_id = ? AND superseded_at IS NULL`,
-		nowUnix, net.NetworkID[:], rec.Node.NodeID[:])
-	if err := mustAffectOne(res, err, store.ErrStorage); err != nil {
-		return nil, err
-	}
-	keyID, err := store.NewID()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
-		keyID[:], net.NetworkID[:], rec.Node.NodeID[:], jr.NodePubKey[:], optionalBytes32(jr.DiscoPubKey),
-		nowUnix, nowUnix+net.NodeKeyLifetimeS); err != nil {
+	if err := replaceActiveNodeKeyTx(ctx, tx, net.NetworkID, rec.Node.NodeID, jr.NodePubKey, jr.DiscoPubKey, nowUnix, nowUnix+net.NodeKeyLifetimeS); err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -885,10 +870,35 @@ func (s *Store) reauthNodeTx(ctx context.Context, tx *sql.Tx, net *store.Network
 			return nil, err
 		}
 	}
-	if _, err := s.insertRelayRevocationTx(ctx, tx, net.NetworkID, rec.Node.NodeID, nowUnix, store.RelayRevocationKeyRotated); err != nil {
+	return s.finishKeyChangeTx(ctx, tx, net.NetworkID, rec.Node.NodeID, store.NodeReauthChangeKind, nowUnix, audit)
+}
+
+// replaceActiveNodeKeyTx marks the node's current key superseded and inserts a
+// new current key expiring at expiresAt.
+func replaceActiveNodeKeyTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID, nodePubKey [32]byte, discoPubKey *[32]byte, nowUnix, expiresAt int64) error {
+	res, err := tx.ExecContext(ctx,
+		`UPDATE node_public_keys SET superseded_at = ?
+		 WHERE network_id = ? AND node_id = ? AND superseded_at IS NULL`,
+		nowUnix, networkID[:], nodeID[:])
+	if err := mustAffectOne(res, err, store.ErrStorage); err != nil {
+		return err
+	}
+	keyID, err := store.NewID()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO node_public_keys (key_id, network_id, node_id, node_pubkey, disco_pubkey, created_at, expires_at, superseded_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+		keyID[:], networkID[:], nodeID[:], nodePubKey[:], optionalBytes32(discoPubKey), nowUnix, expiresAt)
+	return err
+}
+
+func (s *Store) finishKeyChangeTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID, changeKind string, nowUnix int64, audit store.AuditInput) (*store.NodeRecord, error) {
+	if _, err := s.insertRelayRevocationTx(ctx, tx, networkID, nodeID, nowUnix, store.RelayRevocationKeyRotated); err != nil {
 		return nil, err
 	}
-	return s.nodeChangedTx(ctx, tx, net.NetworkID, rec.Node.NodeID, store.NodeReauthChangeKind, nowUnix, audit)
+	return s.nodeChangedTx(ctx, tx, networkID, nodeID, changeKind, nowUnix, audit)
 }
 
 // RejectJoinRequest closes an open join request as rejected. A consumed single-use

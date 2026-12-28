@@ -96,6 +96,12 @@ type NetmapStreamer interface {
 	StreamNetmap(ctx context.Context, session *AuthenticatedSession, req *controlv1.SubscribeNetmapRequest, sender *SubscriberSender) error
 }
 
+// KeyRotator stores the new keys of an authenticated node (ADR-208). A
+// ChallengeHandler that lacks it refuses every rotation.
+type KeyRotator interface {
+	RotateNodeKey(ctx context.Context, session *AuthenticatedSession, req *controlv1.RotateNodeKeyRequest) (*controlv1.SelfNode, error)
+}
+
 // RelayTokenIssuer issues protocol 1.1 per-pair relay admission tokens (ADR-164, P2-04).
 // Implementations must never log tokens, relay IDs, or peer IDs (AB-21).
 type RelayTokenIssuer interface {
@@ -723,6 +729,9 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 		}
 		if err := controlproto.ValidateAgentMessageForVersion(res.msg, selectedVer.Minor); err != nil {
 			return status.Error(codes.InvalidArgument, "malformed netmap subscription")
+		}
+		if rotate := res.msg.GetRotateNodeKey(); rotate != nil {
+			return s.rotateNodeKey(streamCtx, session, rotate, sendWithDeadline)
 		}
 		req := res.msg.GetNetmapRequest()
 		if req == nil {

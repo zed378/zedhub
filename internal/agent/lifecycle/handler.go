@@ -29,6 +29,11 @@ type LoginRuntime interface {
 	UpLogin(ctx context.Context, controllerURL, networkID string, newCode bool) error
 }
 
+// ReauthRuntime is optional so existing runtimes keep working (ADR-208).
+type ReauthRuntime interface {
+	Reauth(ctx context.Context, req localapi.ReauthRequest) error
+}
+
 // PendingAbandoner is optional so existing runtimes retain ordinary Up behavior.
 // Implementations serialize abandonment against enrollment and refuse enrolled
 // nodes with an INVALID_ARGUMENT LocalError (ADR-117, AB-01).
@@ -86,15 +91,19 @@ func New(deps Dependencies) (*Handler, error) {
 }
 
 type Status struct {
-	State               string       `json:"state"`
-	Abandoning          bool         `json:"abandoning,omitempty"`
-	ControllerConnected bool         `json:"controllerConnected"`
-	NodeID              string       `json:"nodeID"`
-	NetworkID           string       `json:"networkID"`
-	Addresses           []string     `json:"addresses"`
-	GateOpen            bool         `json:"gateOpen"`
-	LeaseExpires        int64        `json:"leaseExpires"`
-	Peers               []StatusPeer `json:"peers"`
+	State               string   `json:"state"`
+	Abandoning          bool     `json:"abandoning,omitempty"`
+	ControllerConnected bool     `json:"controllerConnected"`
+	NodeID              string   `json:"nodeID"`
+	NetworkID           string   `json:"networkID"`
+	Addresses           []string `json:"addresses"`
+	GateOpen            bool     `json:"gateOpen"`
+	LeaseExpires        int64    `json:"leaseExpires"`
+	// KeyExpires is the end of the node key in Unix seconds, or 0 while unknown.
+	KeyExpires       int64        `json:"keyExpires,omitempty"`
+	KeyExpiringSoon  bool         `json:"keyExpiringSoon,omitempty"`
+	KeyChangePending bool         `json:"keyChangePending,omitempty"`
+	Peers            []StatusPeer `json:"peers"`
 }
 
 type StatusPeer struct {
@@ -120,11 +129,12 @@ type pingRequest struct {
 }
 
 type upResult struct {
-	State     string              `json:"state"`
-	NodeID    string              `json:"nodeID,omitempty"`
-	NetworkID string              `json:"networkID,omitempty"`
-	Addresses []string            `json:"addresses,omitempty"`
-	Pending   *localapi.UpPending `json:"pending,omitempty"`
+	State      string              `json:"state"`
+	NodeID     string              `json:"nodeID,omitempty"`
+	NetworkID  string              `json:"networkID,omitempty"`
+	Addresses  []string            `json:"addresses,omitempty"`
+	Pending    *localapi.UpPending `json:"pending,omitempty"`
+	Restarting bool                `json:"restarting,omitempty"`
 }
 
 type downResult struct {
@@ -220,6 +230,20 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 	if request.Login && (request.PreauthKey != "" || request.AbandonPending) {
 		return failure("INVALID_ARGUMENT"), nil
 	}
+	reauth := request.Reauth || request.RotateKey
+	var reauthReq localapi.ReauthRequest
+	if reauth {
+		credential := request.PreauthKey
+		reauthReq = localapi.ReauthRequest{
+			PreauthKey: credential,
+			Login:      request.Login,
+			NewCode:    request.NewCode,
+			RotateOnly: request.RotateKey,
+		}
+		if request.ControllerURL != "" || request.NetworkID != "" || request.AbandonPending || request.Reauth && request.RotateKey || !reauthReq.Valid() {
+			return failure("INVALID_ARGUMENT"), nil
+		}
+	}
 	if request.AbandonPending {
 		abandoner, ok := h.deps.Runtime.(PendingAbandoner)
 		if !ok || request.PreauthKey == "" {
@@ -230,7 +254,20 @@ func (h *Handler) up(ctx context.Context, raw json.RawMessage) (localapi.Respons
 		}
 	}
 	var err error
-	if request.Login {
+	if reauth {
+		reauthRT, ok := h.deps.Runtime.(ReauthRuntime)
+		if !ok {
+			return failure("UNIMPLEMENTED"), nil
+		}
+		err = reauthRT.Reauth(ctx, reauthReq)
+		reauthReq.PreauthKey = ""
+		request.PreauthKey = ""
+		if err == nil {
+			// The restart that follows ends this request's context, so neither it
+			// nor the status may turn an accepted key into a failure (ADR-208).
+			return success(upResult{State: "connecting", Restarting: true})
+		}
+	} else if request.Login {
 		loginRT, ok := h.deps.Runtime.(LoginRuntime)
 		if !ok {
 			return failure("UNIMPLEMENTED"), nil

@@ -46,6 +46,8 @@ type UpPayload struct {
 	AbandonPending bool
 	Login          bool
 	NewCode        bool
+	Reauth         bool
+	RotateKey      bool
 }
 
 // AB-21: redact diagnostics at the type boundary; MarshalJSON is transport only.
@@ -71,6 +73,18 @@ func (p *UpPayload) MarshalJSON() ([]byte, error) {
 			b = append(b, ',')
 		}
 		b = append(b, `"new_code":true`...)
+	}
+	if p.Reauth {
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		b = append(b, `"reauth":true`...)
+	}
+	if p.RotateKey {
+		if len(b) > 1 {
+			b = append(b, ',')
+		}
+		b = append(b, `"rotate_key":true`...)
 	}
 	if p.ControllerURL != "" {
 		u, err := json.Marshal(p.ControllerURL)

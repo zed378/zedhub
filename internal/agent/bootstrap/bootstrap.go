@@ -35,6 +35,10 @@ type process interface {
 	Run(context.Context) error
 	Close(context.Context) error
 }
+
+// restarter is a process that ended to be composed again, because the node has
+// new keys (ADR-208). The exclusive lock stays held in between.
+type restarter interface{ RestartWanted() bool }
 type dependencies struct {
 	load    func(string) (*config.Config, error)
 	acquire func(string) (ownership, error)
@@ -99,10 +103,23 @@ func run(ctx context.Context, opts Options, d dependencies) (result error) {
 			retain(lock, p)
 		}
 	}()
-	if ctx.Err() != nil {
-		return nil
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		var again bool
+		p, again, release, result = runOnce(ctx, cfg, opts, d)
+		if !again || result != nil {
+			return result
+		}
 	}
-	p, err = d.compose(ctx, cfg, opts)
+}
+
+// runOnce composes, runs and closes one process. release is false if the
+// teardown did not finish and the lock must stay held.
+func runOnce(ctx context.Context, cfg *config.Config, opts Options, d dependencies) (p process, again, release bool, result error) {
+	release = true
+	p, err := d.compose(ctx, cfg, opts)
 	if err != nil {
 		startup := ErrStartup
 		if errors.Is(err, ErrResetIncomplete) {
@@ -112,14 +129,13 @@ func run(ctx context.Context, opts Options, d dependencies) (result error) {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			if p.Close(cleanup) != nil {
-				release = false
-				return errors.Join(startup, ErrShutdown)
+				return p, false, false, errors.Join(startup, ErrShutdown)
 			}
 		}
-		return startup
+		return p, false, true, startup
 	}
 	if p == nil {
-		return ErrStartup
+		return nil, false, true, ErrStartup
 	}
 	if ctx.Err() == nil && p.Run(ctx) != nil {
 		result = ErrStartup
@@ -127,8 +143,8 @@ func run(ctx context.Context, opts Options, d dependencies) (result error) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if p.Close(cleanup) != nil {
-		release = false
-		result = errors.Join(result, ErrShutdown)
+		return p, false, false, errors.Join(result, ErrShutdown)
 	}
-	return result
+	r, ok := p.(restarter)
+	return p, ok && r.RestartWanted(), true, result
 }

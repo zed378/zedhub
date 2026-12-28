@@ -316,6 +316,21 @@ message EnrollResponse {
   SelfNode self = 1;
 }
 
+// RotateNodeKeyRequest replaces the WireGuard and disco keys of a node whose
+// current key is still valid. Protocol 1.3 only. It takes the place of the
+// netmap subscription on an authenticated stream, and its expiry stays the
+// same (ADR-205, ADR-208). Sending the same keys again is safe.
+message RotateNodeKeyRequest {
+  bytes new_node_public_key = 1;
+  bytes new_disco_public_key = 2;
+}
+
+// RotateNodeKeyResponse holds the node as stored with its new key. The
+// controller then ends the stream; the node connects again with that key.
+message RotateNodeKeyResponse {
+  SelfNode self = 1;
+}
+
 // SetDiscoKeyRequest registers the disco key of a node that has none stored.
 // Protocol 1.1 only. A stored key is never overwritten (ADR-173).
 message SetDiscoKeyRequest {
@@ -394,6 +409,7 @@ message AgentMessage {
     CallMeMaybeRequest call_me_maybe_request = 8;
     SetHomeRelayRequest set_home_relay = 9;
     PublishCandidatesRequest publish_candidates = 10;
+    RotateNodeKeyRequest rotate_node_key = 11;
   }
 }
 
@@ -414,6 +430,7 @@ message ControllerMessage {
     SetHomeRelayResponse set_home_relay_response = 11;
     PublishCandidatesResponse publish_candidates_response = 12;
     EnrollPending enroll_pending = 13;
+    RotateNodeKeyResponse rotate_node_key_response = 14;
   }
 }
 

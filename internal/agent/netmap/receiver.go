@@ -58,6 +58,9 @@ type CandidateView struct {
 	LeaseExpiresUnixS int64
 	LeaseDuration     time.Duration
 	MonotonicDeadline time.Time
+	// BaseDeadline and PeerExpiry are described at admission.View (ADR-205).
+	BaseDeadline time.Time
+	PeerExpiry   bool
 }
 
 // ViewApplier is the P1-09 / P1-10 data-plane installation seam.
@@ -131,6 +134,10 @@ type ReceiverConfig struct {
 	MonoNow              func() time.Time
 	WallNow              func() time.Time
 	OnLeaseExpired       func()
+	// OnOtherSelfKey gets the node key of a current snapshot that is not
+	// SelfNodePubKey. The snapshot is refused all the same. The call holds the
+	// receiver lock, so it must not block (ADR-208).
+	OnOtherSelfKey func(nodePublicKey [controlproto.WireGuardPublicKeySize]byte)
 }
 
 // Receiver implements control.NetmapHandler with strict P1 bounds, ADR-088 digests,
@@ -142,6 +149,7 @@ type Receiver struct {
 	monoNow        func() time.Time
 	wallNow        func() time.Time
 	onLeaseExpired func()
+	onOtherSelfKey func([controlproto.WireGuardPublicKeySize]byte)
 
 	nodeIDMu sync.RWMutex
 	nodeID   string
@@ -163,10 +171,17 @@ type Receiver struct {
 	leaseIssuedUnixS    int64
 	leaseExpiresUnixS   int64
 	monoDeadline        time.Time
-	leaseExpired        bool
-	peersAvailable      bool
-	peerDeadline        time.Time
-	expiredView         *viewReplayFence
+	// ADR-205, protocol 1.3: installedView keeps every peer that the controller
+	// sent, effectiveView only those whose key is still valid. baseDeadline is
+	// zero on older versions, where the first expiry ends the whole view.
+	effectiveView  *controlv1.NetmapSnapshot
+	baseDeadline   time.Time
+	peerCutoffs    map[string]peerCutoff
+	installedMinor uint32
+	leaseExpired   bool
+	peersAvailable bool
+	peerDeadline   time.Time
+	expiredView    *viewReplayFence
 	// ADR-171: the last relay map accepted in relayMapEpoch. It outlives lease
 	// expiry and 1.0 snapshots, which carry no map, but not Detach.
 	lastRelayMap  *controlv1.RelayMap
@@ -263,7 +278,8 @@ func (r *Receiver) rememberDiscoKeysLocked(minor uint32, epoch, revision uint64,
 
 func (r *Receiver) clearInstalledLocked() {
 	r.hasInstalled, r.peersAvailable = false, false
-	r.installedView, r.sourceSnapshot = nil, nil
+	r.installedView, r.effectiveView, r.sourceSnapshot = nil, nil, nil
+	r.baseDeadline, r.peerCutoffs = time.Time{}, nil
 	r.installedEpoch, r.installedSeq, r.installedRevision = 0, 0, 0
 	r.installedEnvDigest, r.installedAuthDigest = [32]byte{}, [32]byte{}
 	r.leaseIssuedUnixS, r.leaseExpiresUnixS = 0, 0
@@ -308,6 +324,7 @@ func NewReceiver(cfg ReceiverConfig) (*Receiver, error) {
 		monoNow:        monoNow,
 		wallNow:        wallNow,
 		onLeaseExpired: cfg.OnLeaseExpired,
+		onOtherSelfKey: cfg.OnOtherSelfKey,
 		status: StatusSnapshot{
 			RevisionFloor: cfg.InitialRevisionFloor,
 		},
@@ -367,11 +384,14 @@ func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
 		return nil
 	}
 	if !r.monoNow().Before(r.peerDeadline) {
-		r.peersAvailable = false
+		// Only the lease monitor can take a single peer out (ADR-205).
+		if r.baseDeadline.IsZero() {
+			r.peersAvailable = false
+		}
 		return nil
 	}
-	peers := make([]AuthorizedPeer, 0, len(r.installedView.GetPeers()))
-	for _, installed := range r.installedView.GetPeers() {
+	peers := make([]AuthorizedPeer, 0, len(r.effectiveView.GetPeers()))
+	for _, installed := range r.effectiveView.GetPeers() {
 		peer := AuthorizedPeer{NodeID: installed.GetNodeId(), MayInitiateEcho: installed.GetMayInitiateEcho(), LeaseExpiresUnixS: r.leaseExpiresUnixS}
 		copy(peer.NodePublicKey[:], installed.GetNodePublicKey())
 		copy(peer.DiscoPublicKey[:], installed.GetDiscoPublicKey())
@@ -441,6 +461,10 @@ func (r *Receiver) DetachContext(ctx context.Context) error {
 // ADR-045: capture key cutoffs in the same clock domain as the snapshot lease,
 // so wall-clock rewinds cannot prolong peer disclosure between monitor ticks.
 func (r *Receiver) updatePeerDeadlineLocked(monoNow time.Time, wallNow int64, snapshot bool) {
+	if !r.baseDeadline.IsZero() {
+		r.peerDeadline, r.peersAvailable = r.monoDeadline, true
+		return
+	}
 	deadline := r.monoDeadline
 	if !snapshot && r.peerDeadline.Before(deadline) {
 		deadline = r.peerDeadline
@@ -532,7 +556,7 @@ func (r *Receiver) HandleNetmap(ctx context.Context, env *controlv1.NetmapEnvelo
 	// ADR-030 duplicates remain no-ops only while the ADR-045 lease is valid (AB-13).
 	if fence := r.replayFenceLocked(); fence != nil && env.GetHistoryEpoch() == fence.epoch && env.GetSeq() == fence.seq {
 		if envDigest == fence.envDigest {
-			if r.leaseExpired || !r.monoNow().Before(r.monoDeadline) {
+			if r.leaseExpired || !r.monoNow().Before(r.leaseEndLocked()) {
 				r.expireInstalledLocked()
 				r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 				r.updateStatusLocked()
@@ -569,7 +593,10 @@ func (r *Receiver) handleSnapshotLocked(
 	if fence != nil && env.GetHistoryEpoch() == fence.epoch && env.GetSeq() < fence.seq {
 		return fmt.Errorf("%w: snapshot sequence regressed", ErrSequenceDivergence)
 	}
-	if !bytes.Equal(snap.GetSelf().GetNodePublicKey(), r.selfNodePubKey[:]) {
+	if selfKey := snap.GetSelf().GetNodePublicKey(); !bytes.Equal(selfKey, r.selfNodePubKey[:]) {
+		if r.onOtherSelfKey != nil && len(selfKey) == controlproto.WireGuardPublicKeySize {
+			r.onOtherSelfKey([controlproto.WireGuardPublicKeySize]byte(selfKey))
+		}
 		return ErrIdentityMismatch
 	}
 	if env.GetPolicyRevision() < r.revisionFloor {
@@ -600,12 +627,17 @@ func (r *Receiver) handleSnapshotLocked(
 
 	monoNow := r.monoNow()
 	wallNow := r.wallNow().UTC().Unix()
+	perPeer := minor >= peerExpiryMinor
+	keyExpiry := earliestKeyExpiry(snap)
+	if perPeer {
+		keyExpiry = snap.GetSelf().GetNodeKeyExpiresUnixS()
+	}
 	leaseDur, monoDeadline, err := computeMonotonicLease(
 		monoNow,
 		wallNow,
 		env.GetLeaseIssuedUnixS(),
 		env.GetLeaseExpiresUnixS(),
-		earliestKeyExpiry(snap),
+		keyExpiry,
 	)
 	if err != nil {
 		r.applier.OnIntegrityError(ctx, err)
@@ -614,6 +646,15 @@ func (r *Receiver) handleSnapshotLocked(
 
 	effective := proto.Clone(snap).(*controlv1.NetmapSnapshot)
 	canonicalizeSnapshot(effective)
+	full := effective
+	var baseDeadline time.Time
+	var cutoffs map[string]peerCutoff
+	if perPeer {
+		baseDeadline = monoDeadline
+		cutoffs = peerCutoffs(full, nil, monoNow, wallNow, env.GetLeaseIssuedUnixS())
+		effective, monoDeadline = withoutExpiredPeers(full, cutoffs, baseDeadline, monoNow)
+		leaseDur = monoDeadline.Sub(monoNow)
+	}
 	srcClone := proto.Clone(env).(*controlv1.NetmapEnvelope)
 
 	if env.GetPolicyRevision() > r.revisionFloor {
@@ -634,6 +675,7 @@ func (r *Receiver) handleSnapshotLocked(
 		LeaseExpiresUnixS: env.GetLeaseExpiresUnixS(),
 		LeaseDuration:     leaseDur,
 		MonotonicDeadline: monoDeadline,
+		BaseDeadline:      baseDeadline,
 	}
 	if err := r.applier.ApplyView(ctx, cand); err != nil {
 		r.updateStatusLocked()
@@ -646,9 +688,10 @@ func (r *Receiver) handleSnapshotLocked(
 	r.installedRevision = env.GetPolicyRevision()
 	r.installedEnvDigest = envDigest
 	r.installedAuthDigest = authDigest
-	r.installedView = effective
-	r.rememberRelayMapLocked(env.GetHistoryEpoch(), effective.GetRelayMap())
-	r.rememberDiscoKeysLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), effective.GetPeers())
+	r.installedView, r.effectiveView = full, effective
+	r.baseDeadline, r.peerCutoffs, r.installedMinor = baseDeadline, cutoffs, minor
+	r.rememberRelayMapLocked(env.GetHistoryEpoch(), full.GetRelayMap())
+	r.rememberDiscoKeysLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), full.GetPeers())
 	r.sourceSnapshot = srcClone
 	r.leaseIssuedUnixS = env.GetLeaseIssuedUnixS()
 	r.leaseExpiresUnixS = env.GetLeaseExpiresUnixS()
@@ -687,7 +730,7 @@ func (r *Receiver) handleDeltaLocked(
 	}
 
 	monoNow := r.monoNow()
-	if r.leaseExpired || !monoNow.Before(r.monoDeadline) {
+	if r.leaseExpired || !monoNow.Before(r.leaseEndLocked()) {
 		r.expireInstalledLocked()
 		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 		r.updateStatusLocked()
@@ -714,9 +757,14 @@ func (r *Receiver) handleDeltaLocked(
 	}
 
 	// ADR-045 / ADR-051: a delta can never extend the snapshot lease or key expiry deadline.
-	candidateDeadline := r.monoDeadline
+	perPeer := !r.baseDeadline.IsZero()
+	candidateDeadline := r.leaseEndLocked()
 	wallNow := r.wallNow().UTC().Unix()
-	keyRem := remainingKeyLease(earliestKeyExpiry(candidate), wallNow)
+	keyExpiry := earliestKeyExpiry(candidate)
+	if perPeer {
+		keyExpiry = candidate.GetSelf().GetNodeKeyExpiresUnixS()
+	}
+	keyRem := remainingKeyLease(keyExpiry, wallNow)
 	if keyRem <= 0 {
 		r.expireInstalledLocked()
 		r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
@@ -726,6 +774,14 @@ func (r *Receiver) handleDeltaLocked(
 	if tightDeadline := monoNow.Add(keyRem); tightDeadline.Before(candidateDeadline) {
 		candidateDeadline = tightDeadline
 	}
+	effective := candidate
+	var baseDeadline time.Time
+	var cutoffs map[string]peerCutoff
+	if perPeer {
+		baseDeadline = candidateDeadline
+		cutoffs = peerCutoffs(candidate, r.peerCutoffs, monoNow, wallNow, r.leaseIssuedUnixS)
+		effective, candidateDeadline = withoutExpiredPeers(candidate, cutoffs, baseDeadline, monoNow)
+	}
 
 	if env.GetPolicyRevision() > r.revisionFloor {
 		r.revisionFloor = env.GetPolicyRevision()
@@ -733,7 +789,7 @@ func (r *Receiver) handleDeltaLocked(
 
 	cand := CandidateView{
 		SourceEnvelope:    proto.Clone(r.sourceSnapshot).(*controlv1.NetmapEnvelope),
-		EffectiveView:     candidate,
+		EffectiveView:     effective,
 		ProtocolMinor:     minor,
 		EnvelopeDigest:    envDigest,
 		AuthDigest:        authDigest,
@@ -745,6 +801,7 @@ func (r *Receiver) handleDeltaLocked(
 		LeaseExpiresUnixS: r.leaseExpiresUnixS,
 		LeaseDuration:     candidateDeadline.Sub(monoNow),
 		MonotonicDeadline: candidateDeadline,
+		BaseDeadline:      baseDeadline,
 	}
 	if err := r.applier.ApplyView(ctx, cand); err != nil {
 		r.updateStatusLocked()
@@ -755,7 +812,8 @@ func (r *Receiver) handleDeltaLocked(
 	r.installedRevision = env.GetPolicyRevision()
 	r.installedEnvDigest = envDigest
 	r.installedAuthDigest = authDigest
-	r.installedView = candidate
+	r.installedView, r.effectiveView = candidate, effective
+	r.baseDeadline, r.peerCutoffs, r.installedMinor = baseDeadline, cutoffs, minor
 	r.rememberRelayMapLocked(env.GetHistoryEpoch(), candidate.GetRelayMap())
 	r.rememberDiscoKeysLocked(minor, env.GetHistoryEpoch(), env.GetPolicyRevision(), candidate.GetPeers())
 	r.monoDeadline = candidateDeadline
@@ -774,7 +832,13 @@ func (r *Receiver) CheckLease(ctx context.Context) bool {
 	if !r.hasInstalled || r.leaseExpired {
 		return !r.leaseExpired
 	}
-	if r.monoNow().Before(r.monoDeadline) {
+	monoNow := r.monoNow()
+	if r.peerExpiryDueLocked(monoNow) {
+		if r.removeExpiredPeersLocked(ctx, monoNow) == nil {
+			return true
+		}
+		// Fail closed as on the end of the lease: a new snapshot is needed.
+	} else if monoNow.Before(r.monoDeadline) {
 		return true
 	}
 	r.expireInstalledLocked()
@@ -806,9 +870,9 @@ func (r *Receiver) RunLeaseMonitor(ctx context.Context, interval time.Duration) 
 func (r *Receiver) updateStatusLocked() {
 	peerCount := 0
 	grantCount := 0
-	if r.installedView != nil {
-		peerCount = len(r.installedView.GetPeers())
-		grantCount = len(r.installedView.GetInboundGrants())
+	if r.effectiveView != nil {
+		peerCount = len(r.effectiveView.GetPeers())
+		grantCount = len(r.effectiveView.GetInboundGrants())
 	}
 	st := StatusSnapshot{
 		HasInstalled:      r.hasInstalled,

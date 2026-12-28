@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/localapi"
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 )
 
@@ -29,7 +30,9 @@ type SupervisorConfig struct {
 	Socket  Socket
 	// Handler, when supplied, must be bound to this supervisor before Listen.
 	// Nil preserves existing callers that supply their own dispatch (P1-10).
-	Handler         *ForwardingHandler
+	Handler *ForwardingHandler
+	// Reauth replaces the node keys on an enrolled agent (ADR-208).
+	Reauth          func(context.Context, localapi.ReauthRequest) error
 	Enrolled        bool
 	ShutdownTimeout time.Duration
 	StartupTimeout  time.Duration
@@ -279,6 +282,29 @@ func (s *Supervisor) UpLogin(ctx context.Context, controllerURL, networkID strin
 		return loginUnsupportedError{}
 	}
 	return login.UpLogin(opCtx, controllerURL, networkID, newCode)
+}
+
+type reauthError struct{ code string }
+
+func (e reauthError) Error() string          { return agentruntime.ErrPrepareUp.Error() }
+func (e reauthError) Unwrap() error          { return agentruntime.ErrPrepareUp }
+func (e reauthError) LocalErrorCode() string { return e.code }
+
+// Reauth forwards one key replacement request using the same process
+// cancellation and shutdown drain as Up (ADR-208, AB-21).
+func (s *Supervisor) Reauth(ctx context.Context, req localapi.ReauthRequest) error {
+	opCtx, finish, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	if !req.Valid() {
+		return reauthError{code: "INVALID_ARGUMENT"}
+	}
+	if s.cfg.Reauth == nil {
+		return reauthError{code: "UNIMPLEMENTED"}
+	}
+	return s.cfg.Reauth(opCtx, req)
 }
 
 // AbandonPending preserves Managed's optional enrollment operation while using

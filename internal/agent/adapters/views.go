@@ -27,6 +27,8 @@ type InstalledView struct {
 	Netmap       netmap.StatusSnapshot
 	Peers        []netmap.AuthorizedPeer
 	Deadline     time.Time
+	// KeyExpiresUnixS is the expiry of this node's own key.
+	KeyExpiresUnixS int64
 }
 
 // InstalledSource atomically returns a copied generation and its lifetime.

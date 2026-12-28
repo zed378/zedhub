@@ -328,6 +328,14 @@ func ValidateAgentMessageForVersion(msg *controlv1.AgentMessage, minor uint32) e
 			return fmt.Errorf("%w: nil publish_candidates payload", ErrMalformedMessage)
 		}
 		return ValidatePublishCandidatesRequest(p.PublishCandidates)
+	case *controlv1.AgentMessage_RotateNodeKey:
+		if minor < 3 {
+			return fmt.Errorf("%w: rotate_node_key needs protocol 1.3", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil rotate_node_key payload", ErrMalformedMessage)
+		}
+		return ValidateRotateNodeKeyRequest(p.RotateNodeKey)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -446,6 +454,14 @@ func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor
 			return fmt.Errorf("%w: nil enroll_pending payload", ErrMalformedMessage)
 		}
 		return ValidateEnrollPending(p.EnrollPending)
+	case *controlv1.ControllerMessage_RotateNodeKeyResponse:
+		if minor < 3 {
+			return fmt.Errorf("%w: rotate_node_key_response needs protocol 1.3", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil rotate_node_key_response payload", ErrMalformedMessage)
+		}
+		return ValidateRotateNodeKeyResponse(p.RotateNodeKeyResponse)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}

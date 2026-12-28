@@ -62,7 +62,7 @@ func (a installedApplier) ApplyView(ctx context.Context, c agentnetmap.Candidate
 	// ADR-055/099: publish only the installer-confirmed generation, with a
 	// monotonic deadline computed before the potentially blocking barrier.
 	status := a.installer.Status()
-	view := adapters.InstalledView{Installation: status, Peers: peers, Deadline: deadline, Netmap: agentnetmap.StatusSnapshot{HasInstalled: true, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, LeaseExpiresUnixS: c.LeaseExpiresUnixS}}
+	view := adapters.InstalledView{Installation: status, Peers: peers, Deadline: deadline, Netmap: agentnetmap.StatusSnapshot{HasInstalled: true, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, LeaseExpiresUnixS: c.LeaseExpiresUnixS}, KeyExpiresUnixS: v.Self.NodeKeyExpiresUnixS}
 	if err := a.views.Publish(view); err != nil {
 		_ = a.installer.CloseGateOnExpiry(ctx)
 		return ErrStartup
@@ -78,7 +78,7 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 		return admission.View{}, nil, time.Time{}, ErrStartup
 	}
 	v := admission.View{NetworkID: local.NetworkID, RecipientNodeID: local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
-	v.MonotonicDeadline = c.MonotonicDeadline
+	v.MonotonicDeadline, v.BaseDeadline, v.PeerExpiry = c.MonotonicDeadline, c.BaseDeadline, c.PeerExpiry
 	if c.IsSnapshot {
 		v.LeaseIssuedUnixS = c.LeaseIssuedUnixS
 		v.LeaseExpiresUnixS = c.LeaseExpiresUnixS
@@ -166,6 +166,7 @@ func nodeLifecycle(s controlv1.NodeLifecycleState) admission.NodeLifecycleState 
 }
 
 type localViews struct {
+	rekey     *rekey
 	slot      *sessionSlot
 	managed   *agentruntime.Managed
 	dataplane hostDataplane
@@ -213,7 +214,12 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 		}
 		return lifecycle.Status{State: "down", Addresses: []string{}, Peers: []lifecycle.StatusPeer{}}, nil
 	}
-	return a.Status(ctx)
+	status, err := a.Status(ctx)
+	if err == nil && v.rekey != nil {
+		// Only a hint for the user: an unreadable directory shows up elsewhere.
+		status.KeyChangePending, _ = v.rekey.Staged()
+	}
+	return status, err
 }
 func (v *localViews) Netcheck(ctx context.Context) (localapi.NetcheckResult, error) {
 	status, err := v.Status(ctx)

@@ -30,6 +30,11 @@ func (*FileStore) Save(Record) error {
 	return ErrUnsupportedPlatform
 }
 
+// AdoptNodeKey returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) AdoptNodeKey(ExpectedBinding) error {
+	return ErrUnsupportedPlatform
+}
+
 // Invalidate returns ErrUnsupportedPlatform on non-Linux operating systems.
 func (*FileStore) Invalidate() error {
 	return ErrUnsupportedPlatform

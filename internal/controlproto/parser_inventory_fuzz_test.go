@@ -113,6 +113,15 @@ func FuzzBoundedCodec(f *testing.F) {
 			EnrollPending: &controlv1.EnrollPending{State: state},
 		}}))
 	}
+	f.Add(mustMarshal(f, &controlv1.AgentMessage{Payload: &controlv1.AgentMessage_RotateNodeKey{
+		RotateNodeKey: &controlv1.RotateNodeKeyRequest{
+			NewNodePublicKey:  bytes.Repeat([]byte{0x66}, WireGuardPublicKeySize),
+			NewDiscoPublicKey: bytes.Repeat([]byte{0x77}, WireGuardPublicKeySize),
+		},
+	}}))
+	f.Add(mustMarshal(f, &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_RotateNodeKeyResponse{
+		RotateNodeKeyResponse: &controlv1.RotateNodeKeyResponse{Self: &controlv1.SelfNode{NodeId: testNetworkUUID}},
+	}}))
 	f.Add([]byte{})
 	f.Add([]byte{0x0a, 0x04, 0x08, 0x01, 0x10, 0x01})
 	f.Add([]byte{0x22, 0x00}) // Enrollment request without its mandatory proof.

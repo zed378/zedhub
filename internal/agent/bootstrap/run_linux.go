@@ -74,10 +74,13 @@ type linuxProcess struct {
 	dataplane  hostDataplane
 	runFailed  bool
 	events     *EventLogger
+	rekey      *rekey
 }
 
+func (p *linuxProcess) RestartWanted() bool { return p.rekey != nil && p.rekey.RestartWanted() }
+
 func (p *linuxProcess) Run(ctx context.Context) error {
-	err := p.supervisor.Run(ctx)
+	err := p.rekey.run(ctx, p.supervisor.Run)
 	p.events.Startup("supervisor", err)
 	p.runFailed = errors.Is(err, daemon.ErrSupervisorShutdown)
 	return err
@@ -159,10 +162,12 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	preparer, err := enrollflow.New(enrollflow.Config{ControllerURL: cfg.ControllerURL, ControllerID: cfg.ControllerID, RootCAs: roots, Proxy: proxy, Identity: keyIdentity, IdentityStore: ids, ProtectedRecord: store})
+	p.rekey = &rekey{stateDir: cfg.StateDir, current: keyIdentity, events: events}
+	preparer, err := enrollflow.New(enrollflow.Config{ControllerURL: cfg.ControllerURL, ControllerID: cfg.ControllerID, RootCAs: roots, Proxy: proxy, Identity: keyIdentity, IdentityStore: ids, ProtectedRecord: store, Stager: p.rekey})
 	if err != nil {
 		return p, ErrStartup
 	}
+	p.rekey.preparer = preparer
 	nft, err := hostlinux.NewFilter(*cfg)
 	if err != nil {
 		return p, ErrStartup
@@ -193,7 +198,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		}
 		boundConfig := *cfg
 		boundConfig.ControllerURL = origin
-		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events),
+		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, p.rekey.observed, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events),
 			// Nodes enrolled before P2-02 register their disco key here (ADR-173).
 			Disco: &control.DiscoConfig{PublicKey: keyIdentity.PublicKeys().Disco}}, relayRoots, events)
 		if err != nil {
@@ -205,6 +210,11 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if enrolled {
 		if rec == nil {
 			return p, ErrStartup
+		}
+		// A bad record must not stop here: the installer refuses it too, and it
+		// closes a gate that an earlier run left behind (ADR-057).
+		if err := adoptNodeKey(store, *rec, keyIdentity.PublicKeys(), cfg.ControllerURL); err != nil {
+			events.Startup("rekey", err)
 		}
 		if err := bind(ctx); err != nil {
 			return p, err
@@ -232,7 +242,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	p.managed = managed
-	diagnostics := &localViews{slot: slot, managed: managed, dataplane: dp}
+	diagnostics := &localViews{rekey: p.rekey, slot: slot, managed: managed, dataplane: dp}
 	probe, err := ping.NewAdapter(context.WithoutCancel(ctx), cfg.InterfaceName, diagnostics)
 	if err != nil {
 		return p, ErrStartup
@@ -245,7 +255,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	p.socket = socket
-	p.supervisor, err = daemon.NewSupervisor(daemon.SupervisorConfig{Runtime: managed, Socket: socket, Handler: handler, Enrolled: enrolled, ShutdownTimeout: 10 * time.Second, StartupTimeout: 60 * time.Second})
+	p.supervisor, err = daemon.NewSupervisor(daemon.SupervisorConfig{Runtime: managed, Socket: socket, Handler: handler, Reauth: p.rekey.Reauth, Enrolled: enrolled, ShutdownTimeout: 10 * time.Second, StartupTimeout: 60 * time.Second})
 	if err != nil {
 		return p, ErrStartup
 	}
@@ -253,6 +263,22 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	return p, nil
+}
+
+// adoptNodeKey follows a key change that ended before the protected record
+// named the new key (ADR-208).
+func adoptNodeKey(store *state.FileStore, rec identity.Record, pub keys.PublicKeys, configured string) error {
+	origin, err := enrollflow.ResolveControllerURL(configured, rec.ControllerURL, "")
+	if err != nil {
+		return err
+	}
+	if origin, err = state.NormalizeOrigin(origin); err != nil {
+		return err
+	}
+	return store.AdoptNodeKey(state.ExpectedBinding{
+		NetworkID: rec.NetworkID, RecipientNodeID: rec.NodeID,
+		MachinePublicKey: pub.Machine, NodePublicKey: pub.Node, ControllerOrigin: origin,
+	})
 }
 
 func checkExistingKeyCustody(dir string) error {
@@ -360,7 +386,7 @@ func (s *sessionSlot) cancelProbes() {
 	}
 }
 
-func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, transport control.ClientConfig, relayRoots *x509.CertPool, events *EventLogger) (*session, error) {
+func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, onOtherSelfKey func([32]byte), transport control.ClientConfig, relayRoots *x509.CertPool, events *EventLogger) (*session, error) {
 	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node}
 	private, err := key.WireGuardPrivateKey()
 	if err != nil {
@@ -388,7 +414,7 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	paths.discovery = finder
 	ports := newPortMapping(cfg, dp, finder, paths.overlayPrefixes, events.PortMapping)
 	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local, managed: paths.prepare}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}, OnLeaseExpired: func() {
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}, OnOtherSelfKey: onOtherSelfKey, OnLeaseExpired: func() {
 		views.Detach()
 		paths.clear()
 		prober.clearPeers()

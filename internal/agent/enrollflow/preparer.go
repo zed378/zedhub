@@ -87,6 +87,10 @@ type Config struct {
 	ProtectedRecord ProtectedRecordInitializer
 	Enroll          EnrollFunc
 	NewClientOpID   func() ([]byte, error)
+	// Stager and Rotate serve key changes of an enrolled node. Without a Stager
+	// they are refused.
+	Stager KeyStager
+	Rotate RotateFunc
 }
 
 // String redacts preparer configuration in ordinary formatting (AB-21).
@@ -116,6 +120,8 @@ type Preparer struct {
 	protectedRecord  ProtectedRecordInitializer
 	enroll           EnrollFunc
 	newClientOpID    func() ([]byte, error)
+	stager           KeyStager
+	rotate           RotateFunc
 	operation        chan struct{}
 }
 
@@ -158,6 +164,10 @@ func New(cfg Config) (*Preparer, error) {
 	if enrollFn == nil {
 		enrollFn = control.Enroll
 	}
+	rotateFn := cfg.Rotate
+	if rotateFn == nil {
+		rotateFn = control.RotateNodeKey
+	}
 	opIDFn := cfg.NewClientOpID
 	if opIDFn == nil {
 		opIDFn = defaultNewClientOpID
@@ -172,6 +182,8 @@ func New(cfg Config) (*Preparer, error) {
 		protectedRecord:  cfg.ProtectedRecord,
 		enroll:           enrollFn,
 		newClientOpID:    opIDFn,
+		stager:           cfg.Stager,
+		rotate:           rotateFn,
 		operation:        make(chan struct{}, 1),
 	}, nil
 }
@@ -373,6 +385,27 @@ func (p *Preparer) prepareUp(ctx context.Context, controllerURL, networkID strin
 }
 
 func (p *Preparer) handleEnrollPending(ctx context.Context, pendingResp *control.PendingError) error {
+	answer := p.pendingAnswer(pendingResp)
+	var pending *localapi.PendingError
+	if errors.As(answer, &pending) && pending.Reason == "rejected" {
+		// Remove the pending binding so the next up starts a new operation.
+		store, ok := p.identityStore.(interface{ AbandonPending(context.Context) error })
+		if !ok {
+			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+		if err := store.AbandonPending(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
+		}
+	}
+	return answer
+}
+
+// pendingAnswer checks the answer of the controller and converts it for the
+// local socket.
+func (p *Preparer) pendingAnswer(pendingResp *control.PendingError) error {
 	if pendingResp == nil {
 		return codedError{sentinel: ErrEnrollment, code: "ENROLLMENT_FAILED"}
 	}
@@ -391,19 +424,6 @@ func (p *Preparer) handleEnrollPending(ctx context.Context, pendingResp *control
 	}
 	if pendingResp.UserCode != "" && (reason != "login" || !joincode.IsCanonical(pendingResp.UserCode)) {
 		return codedError{sentinel: ErrEnrollment, code: "ENROLLMENT_FAILED"}
-	}
-	if reason == "rejected" {
-		// Remove the pending binding so the next up starts a new operation.
-		store, ok := p.identityStore.(interface{ AbandonPending(context.Context) error })
-		if !ok {
-			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
-		}
-		if err := store.AbandonPending(ctx); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return codedError{sentinel: ErrIdentityState, code: "INTERNAL"}
-		}
 	}
 	return &localapi.PendingError{
 		Reason:             reason,

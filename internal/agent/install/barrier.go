@@ -110,10 +110,13 @@ type Installer struct {
 	activeEnvDigest     [32]byte
 	activeDeadlineMono  time.Time
 	activeEarliestKeyEx int64
-	activeOwnAddresses  []netip.Prefix
-	activeLeaseExpires  int64
-	activeSpec          *wg.DeviceSpec
-	activeFilter        admission.FilterPolicy
+	// ADR-205: the lease and own key alone; zero when a peer key also ends the view.
+	activeBaseMono     time.Time
+	activeSelfKeyEx    int64
+	activeOwnAddresses []netip.Prefix
+	activeLeaseExpires int64
+	activeSpec         *wg.DeviceSpec
+	activeFilter       admission.FilterPolicy
 }
 
 // NewInstaller validates dependencies and constructs an Installer.
@@ -254,7 +257,7 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	}
 
 	// ADR-045 / AB-13: a closed gate does not renew a duplicate's cutoff.
-	if i.hasActiveSnapshot &&
+	if i.hasActiveSnapshot && !validated.View.PeerExpiry &&
 		(i.lastRecord == nil || !i.lastRecord.Pending) &&
 		validated.View.HistoryEpoch == i.activeEpoch &&
 		validated.View.Seq == i.activeSeq &&
@@ -272,13 +275,27 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 
 	var deadlineMono time.Time
 	earliestKeyExp := validated.EarliestKeyExpiryUnixS
+	baseMono, selfKeyExp := validated.View.BaseDeadline, validated.View.Self.NodeKeyExpiresUnixS
 	if validated.View.IsSnapshot {
 		var ok bool
 		deadlineMono, ok = admission.ComputeSnapshotDeadline(validated, nowMono, nowWallSec)
 		if !ok {
 			return i.rejectLocked(ctx, ErrLeaseExpired)
 		}
+	} else if !baseMono.IsZero() && !i.activeBaseMono.IsZero() {
+		// ADR-205: without the peer whose key ended, the view lives on, but never
+		// longer than the lease and own key of the snapshot (ADR-045, AB-13).
+		if i.activeBaseMono.Before(baseMono) {
+			baseMono = i.activeBaseMono
+		}
+		selfKeyExp = min(selfKeyExp, i.activeSelfKeyEx)
+		earliestKeyExp = min(earliestKeyExp, selfKeyExp)
+		deadlineMono = baseMono
+		if !validated.View.MonotonicDeadline.IsZero() && validated.View.MonotonicDeadline.Before(deadlineMono) {
+			deadlineMono = validated.View.MonotonicDeadline
+		}
 	} else {
+		baseMono = time.Time{}
 		deadlineMono = i.activeDeadlineMono
 		// ADR-045: a materialized delta may tighten the receiver cutoff, but
 		// cannot renew the snapshot lifetime retained by the barrier.
@@ -431,6 +448,7 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 	i.activeEnvDigest = validated.View.EnvelopeDigest
 	i.activeDeadlineMono = deadlineMono
 	i.activeEarliestKeyEx = earliestKeyExp
+	i.activeBaseMono, i.activeSelfKeyEx = baseMono, selfKeyExp
 	i.activeOwnAddresses = slices.Clone(validated.View.Self.Addresses)
 	i.activeSpec = &spec
 	i.activeFilter = validated.Filter
@@ -565,6 +583,15 @@ func (i *Installer) checkRevisionAndSequenceLocked(ctx context.Context, validate
 		if !i.hasActiveSnapshot {
 			return ErrSnapshotRequired
 		}
+		if v.PeerExpiry {
+			// The receiver may only take peers out of exactly the installed view.
+			if i.activeBaseMono.IsZero() || v.HistoryEpoch != i.activeEpoch || v.Seq != i.activeSeq ||
+				v.PolicyRevision != i.activeRevision || v.PolicyRevision < i.revisionFloor ||
+				v.EnvelopeDigest != i.activeEnvDigest || v.AuthDigest != i.activeAuthDigest {
+				return ErrSequenceMismatch
+			}
+			return nil
+		}
 		// ADR-030: a duplicate of the installed envelope is an idempotent no-op.
 		duplicate := i.gateOpen && v.Seq == i.activeSeq &&
 			v.EnvelopeDigest == i.activeEnvDigest && v.AuthDigest == i.activeAuthDigest
@@ -638,6 +665,7 @@ func (i *Installer) clearActiveSnapshotLocked() {
 	i.activeEnvDigest = [32]byte{}
 	i.activeDeadlineMono = time.Time{}
 	i.activeEarliestKeyEx = 0
+	i.activeBaseMono, i.activeSelfKeyEx = time.Time{}, 0
 	i.activeOwnAddresses = nil
 	i.activeLeaseExpires = 0
 	i.activeSpec = nil

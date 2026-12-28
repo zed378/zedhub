@@ -63,6 +63,8 @@ type UpRequest struct {
 	AbandonPending bool   `json:"abandon_pending,omitempty"`
 	Login          bool   `json:"login,omitempty"`
 	NewCode        bool   `json:"new_code,omitempty"`
+	Reauth         bool   `json:"reauth,omitempty"`
+	RotateKey      bool   `json:"rotate_key,omitempty"`
 }
 
 // UpPending describes an enroll_pending result returned by up.
@@ -89,15 +91,19 @@ type StatusRequest struct{}
 
 // StatusResult is the secret-free operational status payload defined by ADR-099.
 type StatusResult struct {
-	State               string       `json:"state"`
-	Abandoning          bool         `json:"abandoning,omitempty"`
-	ControllerConnected bool         `json:"controllerConnected"`
-	NodeID              string       `json:"nodeID"`
-	NetworkID           string       `json:"networkID"`
-	Addresses           []string     `json:"addresses"`
-	GateOpen            bool         `json:"gateOpen"`
-	LeaseExpires        int64        `json:"leaseExpires"`
-	Peers               []PeerStatus `json:"peers"`
+	State               string   `json:"state"`
+	Abandoning          bool     `json:"abandoning,omitempty"`
+	ControllerConnected bool     `json:"controllerConnected"`
+	NodeID              string   `json:"nodeID"`
+	NetworkID           string   `json:"networkID"`
+	Addresses           []string `json:"addresses"`
+	GateOpen            bool     `json:"gateOpen"`
+	LeaseExpires        int64    `json:"leaseExpires"`
+	// KeyExpires is the end of the node key in Unix seconds, or 0 while unknown.
+	KeyExpires       int64        `json:"keyExpires,omitempty"`
+	KeyExpiringSoon  bool         `json:"keyExpiringSoon,omitempty"`
+	KeyChangePending bool         `json:"keyChangePending,omitempty"`
+	Peers            []PeerStatus `json:"peers"`
 }
 
 // PeerStatus contains only peers already present in the authorized netmap.
@@ -301,6 +307,21 @@ func ValidateRequest(req Request) error {
 		}
 		if p.Login && (p.PreauthKey != "" || p.AbandonPending) {
 			return ErrInvalidRequest
+		}
+		if p.Reauth || p.RotateKey {
+			if p.ControllerURL != "" || p.NetworkID != "" || p.AbandonPending || p.Reauth && p.RotateKey {
+				return ErrInvalidRequest
+			}
+			credential := p.PreauthKey
+			rr := ReauthRequest{
+				PreauthKey: credential,
+				Login:      p.Login,
+				NewCode:    p.NewCode,
+				RotateOnly: p.RotateKey,
+			}
+			if !rr.Valid() {
+				return ErrInvalidRequest
+			}
 		}
 	case "down", "status", "netcheck":
 		var p struct{}

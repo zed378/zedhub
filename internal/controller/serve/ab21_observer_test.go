@@ -26,6 +26,40 @@ func (h canaryChallengeHandler) VerifyAndEnroll(context.Context, transport.Verif
 	return nil, h.err
 }
 
+type canaryRotator struct{ canaryChallengeHandler }
+
+func (h canaryRotator) RotateNodeKey(context.Context, *transport.AuthenticatedSession, *controlv1.RotateNodeKeyRequest) (*controlv1.SelfNode, error) {
+	return &controlv1.SelfNode{}, h.err
+}
+
+// The transport finds key rotation by a type assertion, which a wrapper without
+// the method would silently defeat.
+func TestObserveChallenge_KeepsKeyRotation(t *testing.T) {
+	const canary = "synthetic-rotate-secret-canary"
+	for _, handlerErr := range []error{nil, status.Error(codes.PermissionDenied, canary)} {
+		var out bytes.Buffer
+		h := NewEventLogger(&out).ObserveChallenge(canaryRotator{canaryChallengeHandler{err: handlerErr}})
+		rotator, ok := h.(transport.KeyRotator)
+		if !ok {
+			t.Fatal("wrapped handler lost key rotation")
+		}
+		self, err := rotator.RotateNodeKey(t.Context(), nil, nil)
+		if self == nil || err != handlerErr {
+			t.Fatalf("RotateNodeKey = %v, %v; want the handler result", self, err)
+		}
+		if strings.Contains(out.String(), "canary") {
+			t.Fatal("observer logged dependency data")
+		}
+		if want := handlerErr != nil; want != strings.Contains(out.String(), "event=auth_rejected outcome=failure reason=permission_denied") {
+			t.Fatalf("events = %q", out.String())
+		}
+	}
+	h := NewEventLogger(&bytes.Buffer{}).ObserveChallenge(canaryChallengeHandler{})
+	if _, err := h.(transport.KeyRotator).RotateNodeKey(t.Context(), nil, nil); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("handler without rotation: %v", err)
+	}
+}
+
 // AB-21: the production decorator must classify dependency failures without
 // logging their payloads, while preserving the handler result for transport.
 func TestAB21_ChallengeObserverExcludesDependencySecrets(t *testing.T) {

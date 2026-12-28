@@ -51,6 +51,7 @@ func TestAB01_ResetRemovesIdentityAndNextStartCreatesNewKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, dir, "identity.json", "enrollment-pending.json", "install.state", "install-state.hmac.key",
+		"keys.next", "keys.commit",
 		".zedhub-key-aa.tmp", ".identity-bb.tmp", ".install-state-cc.tmp", "agent.lock", "operator-notes")
 	if err := Reset(dir); err != nil {
 		t.Fatal(err)
@@ -129,8 +130,10 @@ func TestAB10_ResetInterruptedAtEachStepStaysPendingAndResumes(t *testing.T) {
 // AB-20: an unexpected entry stops the reset before the first change.
 func TestAB20_ResetRefusesUnsafeEntriesWithoutChange(t *testing.T) {
 	for name, plant := range map[string]func(dir string) error{
-		"symlink key":   func(d string) error { return os.Symlink("/etc/hostname", filepath.Join(d, "disco.key")) },
-		"directory key": func(d string) error { return os.Mkdir(filepath.Join(d, "disco.key"), 0o700) },
+		"symlink key":    func(d string) error { return os.Symlink("/etc/hostname", filepath.Join(d, "disco.key")) },
+		"symlink next":   func(d string) error { return os.Symlink("/etc/hostname", filepath.Join(d, "keys.next")) },
+		"symlink commit": func(d string) error { return os.Symlink("/etc/hostname", filepath.Join(d, "keys.commit")) },
+		"directory key":  func(d string) error { return os.Mkdir(filepath.Join(d, "disco.key"), 0o700) },
 		"hard link": func(d string) error {
 			return os.Link(filepath.Join(d, "node.key"), filepath.Join(d, "copy"))
 		},

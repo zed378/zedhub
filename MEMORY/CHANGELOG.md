@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Round 89, key change, login again and single expired peer removal
+
+- Added `RotateNodeKeyRequest` and `RotateNodeKeyResponse` on protocol `1.3` (`AgentMessage.rotate_node_key = 11`, `ControllerMessage.rotate_node_key_response = 14`; ADR-208). There is no `ReauthRequest` message and no operation ID on key rotation. Both node and disco keys always change together, expiry stays unchanged, expired/disabled/removed nodes cannot rotate, and the controller ends the stream after answering.
+- Fixed `serve.EventLogger.ObserveChallenge` hiding `transport.KeyRotator`, which previously refused every key change (`TestObserveChallenge_KeepsKeyRotation`).
+- Added Linux-only key staging and crash recovery (`keys.next`, `keys.commit`), `state.FileStore.AdoptNodeKey` (keeping `RevisionFloor`), `EnrollRequest`-based `Preparer.Reauth`, restart under the same `agent.lock` (brief tunnel interruption), single expired peer removal on protocol `1.3` (`PeerExpiryLead = 5 s`, `initial value`; older versions still close the whole gate at earliest expiry), `zedhub up --rotate-key` and `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab/join.sh` steps `step4a_rotate_a` and `step4b_reauth_a`.
+- Keys change only by command, never automatically. Removed nodes still use `zedhubd --reset-identity` (ADR-162). The console login page remains planned for P4-02. Verification: `RESULTS PENDING`.
+
+Evidence: [round 89 record](records/2026-12-28-P3-08-round89-key-change-and-reauth.md).
+
 ## 2026-12-28: Round 88, join requests, approval and login with a code
 
 - Added migration 15 (`join_requests`, 28 application tables total), `internal/joincode`, protocol `1.3` (`EnrollRequest.new_code`, `EnrollPendingState`, `EnrollPending`, `ControllerMessage.enroll_pending`), and `MaintainJoinRequests` (`24 h` closed-row retention, `initial value`).

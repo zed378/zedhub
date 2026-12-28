@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/zed378/zedhub/internal/cli/localclient"
@@ -54,11 +55,12 @@ type pendingWire struct {
 }
 
 type operationResult struct {
-	State     string         `json:"state"`
-	NodeID    string         `json:"nodeID,omitempty"`
-	NetworkID string         `json:"networkID,omitempty"`
-	Addresses []string       `json:"addresses,omitempty"`
-	Pending   *pendingResult `json:"pending,omitempty"`
+	State      string         `json:"state"`
+	NodeID     string         `json:"nodeID,omitempty"`
+	NetworkID  string         `json:"networkID,omitempty"`
+	Addresses  []string       `json:"addresses,omitempty"`
+	Pending    *pendingResult `json:"pending,omitempty"`
+	Restarting bool           `json:"restarting,omitempty"`
 	// Lifecycle replies may carry the complete ADR-099 status projection.
 	ControllerConnected *bool        `json:"controllerConnected,omitempty"`
 	GateOpen            *bool        `json:"gateOpen,omitempty"`
@@ -72,6 +74,7 @@ type operationWire struct {
 	NetworkID           string          `json:"networkID,omitempty"`
 	Addresses           []*string       `json:"addresses,omitempty"`
 	Pending             json.RawMessage `json:"pending,omitempty"`
+	Restarting          *bool           `json:"restarting,omitempty"`
 	ControllerConnected *bool           `json:"controllerConnected,omitempty"`
 	GateOpen            *bool           `json:"gateOpen,omitempty"`
 	LeaseExpires        *int64          `json:"leaseExpires,omitempty"`
@@ -106,6 +109,9 @@ type statusResult struct {
 	Addresses           []string     `json:"addresses"`
 	GateOpen            bool         `json:"gateOpen"`
 	LeaseExpires        int64        `json:"leaseExpires"`
+	KeyExpires          int64        `json:"keyExpires,omitempty"`
+	KeyExpiringSoon     bool         `json:"keyExpiringSoon,omitempty"`
+	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
 	Peers               []peerResult `json:"peers"`
 }
 
@@ -118,6 +124,9 @@ type statusWire struct {
 	Addresses           *[]*string   `json:"addresses"`
 	GateOpen            *bool        `json:"gateOpen"`
 	LeaseExpires        *int64       `json:"leaseExpires"`
+	KeyExpires          int64        `json:"keyExpires,omitempty"`
+	KeyExpiringSoon     bool         `json:"keyExpiringSoon,omitempty"`
+	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
 	Peers               *[]*peerWire `json:"peers"`
 }
 
@@ -273,13 +282,15 @@ func (r Runner) render(c command, b json.RawMessage) int {
 
 func (r Runner) renderOperation(c command, s operationResult) int {
 	code := 0
-	if s.State == "disabled" || s.State == "expired" || s.State == "removed" {
+	// The state still describes the old keys while the daemon restarts.
+	rekeyed := s.Restarting && (c.reauth || c.rotateKey)
+	if !rekeyed && (s.State == "disabled" || s.State == "expired" || s.State == "removed") {
 		code = 5
 	}
 	if c.method == "down" && s.State != "down" {
 		return r.failure(c.method, 1, "daemon did not confirm overlay down")
 	}
-	if c.method == "up" && code == 0 && s.State != "connected" && s.State != "offline-lease" {
+	if c.method == "up" && code == 0 && !rekeyed && s.State != "connected" && s.State != "offline-lease" {
 		return r.failure(c.method, 1, "daemon did not confirm overlay activation")
 	}
 	s.NodeID = safeText(s.NodeID)
@@ -292,6 +303,9 @@ func (r Runner) renderOperation(c command, s operationResult) int {
 	}
 	if c.method == "down" {
 		return r.output("Overlay is down (membership preserved)\n")
+	}
+	if rekeyed {
+		return r.output("New key accepted. The tunnel reconnects now.\n")
 	}
 	var text strings.Builder
 	if code == 0 {
@@ -666,7 +680,7 @@ func decodeOperation(b json.RawMessage) (operationResult, bool) {
 	} else if len(wire.Pending) != 0 {
 		return operationResult{}, false
 	}
-	return operationResult{
+	res := operationResult{
 		State:               wire.State,
 		NodeID:              wire.NodeID,
 		NetworkID:           wire.NetworkID,
@@ -676,7 +690,11 @@ func decodeOperation(b json.RawMessage) (operationResult, bool) {
 		GateOpen:            wire.GateOpen,
 		LeaseExpires:        wire.LeaseExpires,
 		Peers:               peers,
-	}, true
+	}
+	if wire.Restarting != nil {
+		res.Restarting = *wire.Restarting
+	}
+	return res, true
 }
 
 func decodeStatus(b json.RawMessage) (statusResult, bool) {
@@ -697,7 +715,8 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 			peers[i].Addresses = []string{}
 		}
 	}
-	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers}
+	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers,
+		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending}
 	if wire.Abandoning != nil {
 		s.Abandoning = *wire.Abandoning
 	}
@@ -738,7 +757,17 @@ func statusText(s statusResult) string {
 		gate = "open"
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, "State: %s\nController: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\nPacket gate: %s\nLease expires (Unix seconds): %d\nPeers (%d visible):\n", s.State, controller, s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "), gate, s.LeaseExpires, len(s.Peers))
+	fmt.Fprintf(&text, "State: %s\nController: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\nPacket gate: %s\nLease expires (Unix seconds): %d\n", s.State, controller, s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "), gate, s.LeaseExpires)
+	if s.KeyExpires > 0 {
+		fmt.Fprintf(&text, "Node key expires: %s\n", time.Unix(s.KeyExpires, 0).UTC().Format(time.RFC3339))
+	}
+	if s.KeyExpiringSoon {
+		text.WriteString("The node key expires soon. Renew it with: zedhub up --reauth\n")
+	}
+	if s.KeyChangePending {
+		text.WriteString("New keys wait for the controller to accept them.\n")
+	}
+	fmt.Fprintf(&text, "Peers (%d visible):\n", len(s.Peers))
 	for _, peer := range s.Peers {
 		if peer.Path != "" {
 			fmt.Fprintf(&text, "  %s: %s (last handshake: %d, path: %s)\n", peer.NodeID, strings.Join(peer.Addresses, ", "), peer.LastHandshake, peer.Path)

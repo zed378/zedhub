@@ -84,6 +84,9 @@ func (a *Adapter) active() (InstalledView, context.Context) {
 	return v, lifetime
 }
 
+// keyExpiringSoon is the remaining life at which status warns (initial value).
+const keyExpiringSoon = 7 * 24 * time.Hour
+
 func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 	if a == nil || a.cfg.Runtime == nil || a.cfg.Installed == nil || ctx == nil {
 		return lifecycle.Status{}, ErrUnavailable
@@ -144,6 +147,8 @@ func (a *Adapter) Status(ctx context.Context) (lifecycle.Status, error) {
 		s.ControllerConnected = rAfter.ControllerConnected
 	}
 	s.State, s.GateOpen, s.LeaseExpires = "connected", true, v.Installation.LeaseExpiresUnixS
+	s.KeyExpires = v.KeyExpiresUnixS
+	s.KeyExpiringSoon = s.KeyExpires > 0 && time.Until(time.Unix(s.KeyExpires, 0)) <= keyExpiringSoon
 	if !s.ControllerConnected {
 		s.State = "offline-lease"
 	}

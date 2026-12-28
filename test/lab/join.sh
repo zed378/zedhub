@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# P3-08 privileged Linux NAT-lab check of manual approval, rejection and expiry
-# (ADR-205, ADR-206). Reuses test/lab/run.sh (ZHLAB_TOPOLOGY_ONLY=1) and the
+# P3-08 privileged Linux NAT-lab check of manual approval, rejection, expiry and
+# new keys (ADR-205, ADR-206, ADR-208). Reuses test/lab/run.sh (ZHLAB_TOPOLOGY_ONLY=1) and the
 # helpers of test/lab/lib/relay.sh; removes all zhlab- resources on exit, error
 # or signal.
 set +x
@@ -12,7 +12,9 @@ Usage: test/lab/join.sh [--output DIR]
 Runs one controller, one relay, and agents A and B in zhlab- namespaces on a
 network with --require-approval. Checks that A waits without an address until
 approved on the host command line, that B waits and exits 5 without an address
-when rejected, and that expiring active node A stops its traffic to B.
+when rejected, that A keeps its ID, addresses and expiry when it changes its
+keys, that expiring active node A stops its traffic to B, and that A comes back
+in place with a new pre-auth key.
 Set ZHLAB_BIN_DIR to reuse prebuilt binaries (zedhub-controller, zedhubd,
 zedhub, zedhub-relay); otherwise they are built.
 EOF
@@ -145,7 +147,7 @@ ip -o link show > "$OUTPUT_DIR/root-links.before.txt"
 nft --stateless list ruleset | sha256sum > "$OUTPUT_DIR/root-nft.before.sha256"
 : > "$OUTPUT_DIR/result.txt"
 
-RUN_DEADLINE=$((SECONDS + ${ZHLAB_JOIN_BUDGET:-360}))
+RUN_DEADLINE=$((SECONDS + ${ZHLAB_JOIN_BUDGET:-480}))
 check_budget() {
   local label=$1
   ((SECONDS < RUN_DEADLINE)) || { relay_record "$label" "FAIL" "run exceeded its time budget"; exit 1; }
@@ -301,6 +303,56 @@ join_wait_pid_exit() {
   return 1
 }
 
+a_reaches_b() {
+  local deadline=$((SECONDS + $1))
+  while ((SECONDS < deadline)); do
+    if lab_ns_exec "$MEMBER_A_NS" ping -n -c 1 -W 1 "$NODE_B_V4" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
+}
+
+# node_keys prints "node-key disco-key expiry" of the active key of a node.
+node_keys() {
+  python3 - "$CTRL_DB_PATH" "$1" <<'PY'
+import sqlite3, sys, uuid
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5)
+row = db.execute(
+    "SELECT hex(node_pubkey), hex(disco_pubkey), expires_at FROM node_public_keys"
+    " WHERE node_id = ? AND superseded_at IS NULL", (uuid.UUID(sys.argv[2]).bytes,)).fetchone()
+print(*row)
+PY
+}
+
+# rekeyed_a waits until A works again and compares it with its old keys.
+# The second argument tells whether the expiry must stay the same or be later.
+rekeyed_a() {
+  local before=$1 expiry=$2 after info
+  local -a old new
+  REKEY_REASON="A->B traffic did not come back"
+  a_reaches_b 90 || return 1
+  after=$(node_keys "$NODE_A_ID")
+  IFS=' ' read -r -a old <<<"$before"
+  IFS=' ' read -r -a new <<<"$after"
+  REKEY_REASON="a key did not change"
+  [[ "${old[0]}" != "${new[0]}" && "${old[1]}" != "${new[1]}" ]] || return 1
+  REKEY_REASON="wrong expiry: ${old[2]} then ${new[2]}"
+  if [[ "$expiry" == same ]]; then
+    ((new[2] == old[2])) || return 1
+  else
+    ((new[2] > old[2])) || return 1
+  fi
+  REKEY_REASON="the node lost its addresses"
+  info=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node get "$NODE_A_ID" --db "$CTRL_DB_PATH" --network "$NETWORK_ID")
+  [[ "$(extract_kv "$info" ipv4)" == "$NODE_A_V4" && "$(extract_kv "$info" ipv6)" == "$NODE_A_V6" ]] || return 1
+  lab_ns_exec "$MEMBER_A_NS" ip -4 addr show | grep -Fq "$NODE_A_V4" || return 1
+  REKEY_REASON="staged keys are left on disk"
+  [[ ! -e "$AGENT_A_DIR/state/keys.next" && ! -e "$AGENT_A_DIR/state/keys.commit" ]] || return 1
+  REKEY_REASON=
+}
+
 has_overlay_addr() {
   local ns=$1
   lab_ns_exec "$ns" ip -4 addr show | grep -Fq '100.64.10.'
@@ -402,6 +454,7 @@ printf '%s\n' "$STATUS_A" > "$OUTPUT_DIR/status-a.json"
 NODE_A_ID=$(extract_node_id "$STATUS_A")
 NODE_A_INFO=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node get "$NODE_A_ID" --db "$CTRL_DB_PATH" --network "$NETWORK_ID")
 NODE_A_V4=$(extract_kv "$NODE_A_INFO" "ipv4")
+NODE_A_V6=$(extract_kv "$NODE_A_INFO" "ipv6")
 ID_MATCH_A=false
 [[ "$NODE_A_ID" != "$REQ_A_ID" ]] || ID_MATCH_A=true
 if ((JOIN_EXIT == 0)) && [[ "$ID_MATCH_A" == true ]] && has_overlay_addr "$MEMBER_A_NS"; then
@@ -475,20 +528,28 @@ lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
 relay_wait_for_status "$MEMBER_A_NS" "$SOCK_A" "$DAEMON_A_PID" "$OUTPUT_DIR/status-a-peer.json" present "\"nodeID\":\"$NODE_B_ID\"" 20 "member-a peer view"
 relay_wait_for_status "$MEMBER_B_NS" "$SOCK_B" "$DAEMON_B_PID" "$OUTPUT_DIR/status-b-peer.json" present "\"nodeID\":\"$NODE_A_ID\"" 20 "member-b peer view"
 
-PING_UP=0
-PING_DEADLINE=$((SECONDS + 30))
-while ((SECONDS < PING_DEADLINE)); do
-  if lab_ns_exec "$MEMBER_A_NS" ping -n -c 1 -W 1 "$NODE_B_V4" >/dev/null 2>&1; then
-    PING_UP=1
-    break
-  fi
-  sleep 0.2
-done
-if ((PING_UP != 1)); then
+if ! a_reaches_b 30; then
   relay_record step4_expire_a FAIL "A->B ping never answered before expiry"
   exit 1
 fi
 
+# Step 4a: A changes its keys. ID, addresses and expiry stay; traffic comes back.
+check_budget step4a_rotate_a
+KEYS_BEFORE=$(node_keys "$NODE_A_ID")
+ROTATE_EXIT=0
+lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_A" --rotate-key --json \
+  > "$OUTPUT_DIR/rotate-a.json" 2> "$OUTPUT_DIR/rotate-a.err.log" || ROTATE_EXIT=$?
+if ! rekeyed_a "$KEYS_BEFORE" same; then
+  relay_record step4a_rotate_a FAIL "exit=${ROTATE_EXIT} ${REKEY_REASON}"
+  exit 1
+fi
+if ((ROTATE_EXIT == 0)) && grep -Fq '"restarting":true' "$OUTPUT_DIR/rotate-a.json"; then
+  relay_record step4a_rotate_a PASS "new node and disco keys, same ID, addresses and expiry, traffic back"
+else
+  relay_record step4a_rotate_a FAIL "exit=${ROTATE_EXIT}"
+fi
+
+check_budget step4_expire_a
 EXPIRE_OUT=$(lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin node expire "$NODE_A_ID" --db "$CTRL_DB_PATH" --network "$NETWORK_ID")
 printf '%s\n' "$EXPIRE_OUT" > "$OUTPUT_DIR/expire-a.txt"
 EXPIRE_OK=0
@@ -506,6 +567,31 @@ if ((EXPIRE_OK == 1)) && grep -Fq 'state=expired' "$OUTPUT_DIR/expire-a.txt"; th
   relay_record step4_expire_a PASS "active A->B traffic stopped after admin node expire"
 else
   relay_record step4_expire_a FAIL "expire_ok=${EXPIRE_OK}"
+fi
+
+# The healthy node must not suffer from the expiry of its peer.
+relay_wait_for_status "$MEMBER_B_NS" "$SOCK_B" "$DAEMON_B_PID" "$OUTPUT_DIR/status-b-after.json" present '"gateOpen":true' 20 "member-b gate"
+
+# Step 4b: the expired A cannot change its keys, but a new pre-auth key renews it.
+check_budget step4b_reauth_a
+KEYS_BEFORE=$(node_keys "$NODE_A_ID")
+ROTATE_EXIT=0
+lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_A" --rotate-key --json \
+  > "$OUTPUT_DIR/rotate-expired-a.json" 2> "$OUTPUT_DIR/rotate-expired-a.err.log" || ROTATE_EXIT=$?
+if ((ROTATE_EXIT == 0)) || [[ "$(node_keys "$NODE_A_ID")" != "$KEYS_BEFORE" ]]; then
+  relay_record step4b_reauth_a FAIL "an expired node changed its keys, exit=${ROTATE_EXIT}"
+  exit 1
+fi
+KEY_A2_FILE="$FIXTURE_DIR/k_a2.key"
+issue_preauth_key "$KEY_A2_FILE"
+REAUTH_EXIT=0
+lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" up --socket "$SOCK_A" --reauth --preauth-key-file "$KEY_A2_FILE" --json \
+  > "$OUTPUT_DIR/reauth-a.json" 2> "$OUTPUT_DIR/reauth-a.err.log" || REAUTH_EXIT=$?
+rm -f -- "$KEY_A2_FILE"
+if ((REAUTH_EXIT == 0)) && rekeyed_a "$KEYS_BEFORE" later; then
+  relay_record step4b_reauth_a PASS "expired node refused a key change, then came back with the same ID and addresses"
+else
+  relay_record step4b_reauth_a FAIL "exit=${REAUTH_EXIT} ${REKEY_REASON:-}"
 fi
 
 # Step 5: AB-21 evidence scan.

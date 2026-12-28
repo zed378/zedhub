@@ -34,6 +34,7 @@ type Runner struct {
 const (
 	enrollPollInterval = controlproto.EnrollPollInterval
 	firstCallBusyLimit = 40 * time.Second
+	rekeyBusyLimit     = 80 * time.Second // initial value
 )
 
 type command struct {
@@ -44,6 +45,7 @@ type command struct {
 	json, keyStdin, ipv4, ipv6                  bool
 	count                                       int
 	abandonPending, login                       bool
+	reauth, rotateKey                           bool
 }
 
 type pingPayload struct {
@@ -53,7 +55,7 @@ type pingPayload struct {
 	Family    string `json:"family"`
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code confirmed through the management API of the controller (the console page does not exist yet)\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code confirmed through the management API of the controller (the console page does not exist yet)\n      --reauth requests new keys by login (default, or with --login) or with --preauth-key-file | --preauth-key-stdin\n      --rotate-key replaces the keys of an enrolled node without a new login or key\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -69,7 +71,7 @@ func parseCommand(args []string) (command, error) {
 			return c, errors.New("use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden")
 		}
 		switch name {
-		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending", "login":
+		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending", "login", "reauth", "rotate-key":
 			if !has {
 				value = "true"
 			}
@@ -115,6 +117,8 @@ func parseCommand(args []string) (command, error) {
 		fs.BoolVar(&c.keyStdin, "preauth-key-stdin", false, "")
 		fs.BoolVar(&c.abandonPending, "abandon-pending", false, "")
 		fs.BoolVar(&c.login, "login", false, "")
+		fs.BoolVar(&c.reauth, "reauth", false, "")
+		fs.BoolVar(&c.rotateKey, "rotate-key", false, "")
 	}
 	if c.method == "ping" {
 		fs.IntVar(&c.count, "count", 4, "")
@@ -127,10 +131,14 @@ func parseCommand(args []string) (command, error) {
 	}
 	// ADR-107: omission uses enrolled identity; an explicit value must be canonical.
 	invalidNetwork := false
+	networkSet := false
 	controllerSet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "network" && controlproto.ValidateCanonicalUUID(c.network) != nil {
-			invalidNetwork = true
+		if f.Name == "network" {
+			networkSet = true
+			if controlproto.ValidateCanonicalUUID(c.network) != nil {
+				invalidNetwork = true
+			}
 		}
 		if f.Name == "controller" {
 			controllerSet = true
@@ -141,6 +149,18 @@ func parseCommand(args []string) (command, error) {
 	}
 	if c.socket == "" || len(c.socket) > 4096 || c.keyFile != "" && c.keyStdin {
 		return c, ErrInvalidFlag
+	}
+	if c.reauth && c.rotateKey {
+		return c, errors.New("--reauth and --rotate-key cannot be combined")
+	}
+	if c.reauth && (controllerSet || networkSet || c.abandonPending) {
+		return c, errors.New("--reauth cannot be combined with --controller, --network, or --abandon-pending")
+	}
+	if c.rotateKey && (controllerSet || networkSet || c.abandonPending || c.login || c.keyFile != "" || c.keyStdin) {
+		return c, errors.New("--rotate-key cannot be combined with other enrollment flags")
+	}
+	if c.reauth && c.keyFile == "" && !c.keyStdin {
+		c.login = true
 	}
 	if c.login && (c.keyFile != "" || c.keyStdin || c.abandonPending) {
 		return c, errors.New("--login cannot be combined with --preauth-key-file, --preauth-key-stdin, or --abandon-pending")
@@ -250,6 +270,16 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	return r.render(c, result)
 }
 
+// busyLimit bounds how long a first call waits for a busy daemon. An expired
+// node keeps asking for its session and can hold all four attempts that the
+// controller allows a machine in 60 seconds (ADR-040), so new keys wait longer.
+func (c command) busyLimit() time.Duration {
+	if c.reauth || c.rotateKey {
+		return rekeyBusyLimit
+	}
+	return firstCallBusyLimit
+}
+
 func (r Runner) runUp(ctx context.Context, c command) int {
 	var key []byte
 	var err error
@@ -302,6 +332,8 @@ func (r Runner) runUp(ctx context.Context, c command) int {
 			AbandonPending: abandon,
 			Login:          c.login,
 			NewCode:        newCode,
+			Reauth:         c.reauth,
+			RotateKey:      c.rotateKey,
 		}
 		if len(key) > 0 {
 			// localclient.Call wipes p.PreauthKey after writing, so clone per call.
@@ -317,11 +349,11 @@ func (r Runner) runUp(ctx context.Context, c command) int {
 				return r.upInterrupted(c.method, retrying)
 			}
 			// Without a login a busy daemon ends the command at once (ADR-110).
-			if isBusyError(callErr) && (c.login || !firstCall) {
+			if isBusyError(callErr) && (c.login || c.reauth || c.rotateKey || !firstCall) {
 				var d time.Duration
 				if firstCall {
 					if busyDeadline.IsZero() {
-						busyDeadline = now().Add(firstCallBusyLimit)
+						busyDeadline = now().Add(c.busyLimit())
 					}
 					remaining := busyDeadline.Sub(now())
 					if remaining <= 0 {
@@ -351,6 +383,9 @@ func (r Runner) runUp(ctx context.Context, c command) int {
 				continue
 			}
 			code, message := classify(callErr)
+			if c.rotateKey && code == 5 {
+				message = "the controller refused the key change; if the node key has expired, use --reauth"
+			}
 			return r.failure(c.method, code, message)
 		}
 

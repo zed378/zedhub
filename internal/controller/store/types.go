@@ -412,6 +412,18 @@ type SetNodeDiscoKeyParams struct {
 	Audit       AuditInput
 }
 
+// RotateNodeKeyParams defines inputs for replacing an active node's WireGuard
+// key (and optionally its disco key) without extending expiry (ADR-205 point 8).
+type RotateNodeKeyParams struct {
+	NetworkID     ID
+	NodeID        ID
+	MachinePubKey [32]byte
+	NodePubKey    [32]byte
+	DiscoPubKey   *[32]byte
+	NowUnix       int64
+	Audit         AuditInput
+}
+
 // CreateEchoGrantParams defines inputs for creating a directed P1 echo grant (ADR-062).
 type CreateEchoGrantParams struct {
 	GrantID      ID

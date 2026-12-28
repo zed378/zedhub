@@ -25,15 +25,20 @@ const (
 	machineFile     = "machine.key"
 	nodeFile        = "node.key"
 	discoFile       = "disco.key"
+	nextKeysFile    = "keys.next"
+	commitKeysFile  = "keys.commit"
+	nodeRecordSize  = 8 + 32 + 32 + 8 + 8
+	discoRecordSize = 8 + 32 + 32
+	stagedKeysSize  = nodeRecordSize + discoRecordSize
 )
 
 // LoadOrCreate loads the sole persisted identity or creates one in a new,
 // owner-only directory. The path is explicit because SG-06 leaves deployment
 // defaults and service identity naming open.
 func LoadOrCreate(path string) (result *Identity, resultErr error) {
-	dirFD, err := openStateDirectory(path)
+	dirFD, err := openLockedStateDirectory(path)
 	if err != nil {
-		return nil, errors.New("key storage: directory verification failed")
+		return nil, err
 	}
 	defer func() {
 		// ADR-038: closing the only directory descriptor also releases flock.
@@ -42,16 +47,56 @@ func LoadOrCreate(path string) (result *Identity, resultErr error) {
 			result, resultErr = nil, errors.New("key storage: directory close failed")
 		}
 	}()
-	if err := filelock.Acquire(dirFD); err != nil {
-		return nil, errors.New("key storage: cannot serialize identity access")
-	}
+	return loadOrCreateLocked(dirFD)
+}
 
-	if !verifyDirectoryFD(dirFD) {
-		return nil, errors.New("key storage: directory permissions or ownership invalid")
+func openLockedStateDirectory(path string) (int, error) {
+	dirFD, err := openStateDirectory(path)
+	if err != nil {
+		return -1, errors.New("key storage: directory verification failed")
 	}
+	if err := filelock.Acquire(dirFD); err != nil {
+		_ = syscall.Close(dirFD)
+		return -1, errors.New("key storage: cannot serialize identity access")
+	}
+	if !verifyDirectoryFD(dirFD) {
+		_ = syscall.Close(dirFD)
+		return -1, errors.New("key storage: directory permissions or ownership invalid")
+	}
+	return dirFD, nil
+}
+
+func loadOrCreateLocked(dirFD int) (*Identity, error) {
 	machine, machineExists, err := readKeyAt(dirFD, machineFile)
 	if err != nil {
 		return nil, errors.New("key storage: machine record rejected")
+	}
+	if !machineExists {
+		_, nodeExists, err := readKeyAt(dirFD, nodeFile)
+		if err != nil {
+			return nil, errors.New("key storage: node record rejected")
+		}
+		_, discoExists, err := readKeyAt(dirFD, discoFile)
+		if err != nil {
+			return nil, errors.New("key storage: disco record rejected")
+		}
+		nextExists, err := entryExistsAt(dirFD, nextKeysFile)
+		if err != nil {
+			return nil, errors.New("key storage: staged key check failed")
+		}
+		commitExists, err := entryExistsAt(dirFD, commitKeysFile)
+		if err != nil {
+			return nil, errors.New("key storage: committed key check failed")
+		}
+		if nodeExists || discoExists || nextExists || commitExists {
+			return nil, errors.New("key storage: incomplete identity; refusing replacement")
+		}
+		return createIdentityLocked(dirFD)
+	}
+	// Finish a committed rotation before reading node.key and disco.key.
+	// keys.next is left alone because it is not committed yet.
+	if err := finishCommitAt(dirFD, machine); err != nil {
+		return nil, err
 	}
 	node, nodeExists, err := readKeyAt(dirFD, nodeFile)
 	if err != nil {
@@ -61,22 +106,22 @@ func LoadOrCreate(path string) (result *Identity, resultErr error) {
 	if err != nil {
 		return nil, errors.New("key storage: disco record rejected")
 	}
-	if machineExists && nodeExists && discoExists {
-		identity, err := identityFromRecords(machine, node, disco)
-		if err != nil {
-			return nil, errors.New("key storage: key record validation failed")
-		}
-		return identity, nil
-	}
-	if machineExists || nodeExists || discoExists {
+	if !nodeExists || !discoExists {
 		return nil, errors.New("key storage: incomplete identity; refusing replacement")
 	}
+	identity, err := identityFromRecords(machine, node, disco)
+	if err != nil {
+		return nil, errors.New("key storage: key record validation failed")
+	}
+	return identity, nil
+}
 
+func createIdentityLocked(dirFD int) (*Identity, error) {
 	identity, err := Generate()
 	if err != nil {
 		return nil, err
 	}
-	machine, node, disco, err = identity.records()
+	machine, node, disco, err := identity.records()
 	if err != nil {
 		return nil, errors.New("key storage: identity encoding failed")
 	}
@@ -199,15 +244,41 @@ func readKeyAt(dirFD int, name string) (data []byte, exists bool, resultErr erro
 	return data, true, nil
 }
 
+func entryExistsAt(dirFD int, name string) (bool, error) {
+	var stat unix.Stat_t
+	err := unix.Fstatat(dirFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil
+	}
+	return false, err
+}
+
 func validKeyFileStat(stat *syscall.Stat_t) bool {
-	uid := os.Geteuid()
-	if uid < 0 || uint64(uid) > math.MaxUint32 {
+	return validKeyFileMeta(stat.Mode, stat.Uid, uint64(stat.Nlink))
+}
+
+func validKeyFileMeta(mode, uid uint32, nlink uint64) bool {
+	euid := os.Geteuid()
+	if euid < 0 || uint64(euid) > math.MaxUint32 {
 		return false
 	}
-	return stat.Mode&syscall.S_IFMT == syscall.S_IFREG && stat.Mode&0o7777 == 0o600 && stat.Uid == uint32(uid) && stat.Nlink == 1
+	return mode&syscall.S_IFMT == syscall.S_IFREG && mode&0o7777 == 0o600 && uid == uint32(euid) && nlink == 1
 }
 
 func writeAtomicAt(dirFD int, target string, data []byte) error {
+	return writeAtomicWithFlagsAt(dirFD, target, data, unix.RENAME_NOREPLACE)
+}
+
+// writeAtomicReplaceAt replaces target atomically and is used only to finish
+// a committed key rotation.
+func writeAtomicReplaceAt(dirFD int, target string, data []byte) error {
+	return writeAtomicWithFlagsAt(dirFD, target, data, 0)
+}
+
+func writeAtomicWithFlagsAt(dirFD int, target string, data []byte, renameFlags uint) error {
 	if len(data) == 0 || len(data) > maxKeyFileBytes {
 		return errors.New("invalid key record size")
 	}
@@ -254,9 +325,8 @@ func writeAtomicAt(dirFD int, target string, data []byte) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	// P1-02 has no rotation API: an existing destination must never be replaced,
-	// including a destination installed between the initial check and publication.
-	if err := unix.Renameat2(dirFD, tempName, dirFD, target, unix.RENAME_NOREPLACE); err != nil {
+	// Callers choose RENAME_NOREPLACE unless finishing a committed key rotation.
+	if err := unix.Renameat2(dirFD, tempName, dirFD, target, renameFlags); err != nil {
 		return err
 	}
 	removeTemp = false

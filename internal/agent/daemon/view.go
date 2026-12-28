@@ -37,7 +37,7 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 	v := admission.View{NetworkID: a.local.NetworkID, RecipientNodeID: a.local.NodeID, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, IsSnapshot: c.IsSnapshot, EnvelopeDigest: c.EnvelopeDigest, AuthDigest: c.AuthDigest}
 	// ADR-045/AB-13: conversion and installation consume the receiver's lease;
 	// a later wall-clock sample must never create a new monotonic deadline.
-	v.MonotonicDeadline = c.MonotonicDeadline
+	v.MonotonicDeadline, v.BaseDeadline, v.PeerExpiry = c.MonotonicDeadline, c.BaseDeadline, c.PeerExpiry
 	if c.IsSnapshot {
 		v.LeaseIssuedUnixS = c.LeaseIssuedUnixS
 		v.LeaseExpiresUnixS = c.LeaseExpiresUnixS

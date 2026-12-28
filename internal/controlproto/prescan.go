@@ -51,6 +51,8 @@ const (
 	kindPolicyRule
 	kindPortRange
 	kindEnrollPending
+	kindRotateNodeKeyRequest
+	kindRotateNodeKeyResponse
 )
 
 type fieldRule struct {
@@ -79,6 +81,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		8:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindCallMeMaybeRequest, minMinor: 1},
 		9:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetHomeRelayRequest, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindPublishCandidatesRequest, minMinor: 1},
+		11: {wireType: protowire.BytesType, maxBytes: 128, maxCount: 1, nested: kindRotateNodeKeyRequest, minMinor: 3},
 	},
 	kindControllerMessage: {
 		1:  {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
@@ -94,6 +97,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		11: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindSetHomeRelayResponse, minMinor: 1},
 		12: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindPublishCandidatesResponse, minMinor: 1},
 		13: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindEnrollPending, minMinor: 3},
+		14: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindRotateNodeKeyResponse, minMinor: 3},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -208,6 +212,13 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 	kindRelayTokenResult: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
 		2: {wireType: protowire.BytesType, maxBytes: MaxRelayTokenBytes, maxCount: 1},
+	},
+	kindRotateNodeKeyRequest: {
+		1: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1},
+	},
+	kindRotateNodeKeyResponse: {
+		1: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindSelfNode},
 	},
 	kindSetDiscoKeyRequest: {
 		1: {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1},

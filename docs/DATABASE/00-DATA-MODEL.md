@@ -409,7 +409,7 @@ These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and 
 
 | ID | Unresolved work | Affected contract |
 |---|---|---|
-| PG-08 | Version support beyond P1 protocol 1.0 and P3 key rotation (ADR-067, ADR-083) | [Control](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
+| PG-08 | Version support beyond P1 protocol 1.0 (ADR-067, ADR-083); protocol `1.3` login/approval and `RotateNodeKeyRequest` are implemented (ADR-205, ADR-206, ADR-208; round 89 `RESULTS PENDING`) | [Control](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
 | PG-10 | Disco cryptography, encoding, hint transport, candidate safety, scheduling, mappings | [Disco](../PROTOCOL/02-DISCO-MESSAGES.md) |
 | PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
 | PG-12 | ADR-061/062 settle P1 schema/settings/verifier/retention/recovery; ADR-066 selects the driver; ADR-069 fixes pool/immediate-write/no-retry/distinct-busy policy; ADR-080 fixes daemon forward migrations and CLI schema refusal. Still verify pinned-driver/Goose behavior and define the supported multi-version upgrade matrix | This document and P1-01 section 16 |

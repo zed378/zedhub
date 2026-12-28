@@ -1,6 +1,6 @@
 # P3-08 — Expiry, Re-authentication, Approval, and Tags
 
-**Status:** In progress. Round 87 (owners, tags and expiry in the controller) and round 88 (join requests, approval, interactive login and protocol `1.3`) are implemented; round 88 passed the lab VM gate. Round 89 (online key rotation without a new login, `zedhub up --reauth`, removal of a single expired peer, and lab scenarios) is planned and does not work yet. The console login page is planned for `P4-02`, so today a user confirms a code only through the REST routes. `ADR-205` and `ADR-206` were accepted by delegation; the owner can reopen them.
+**Status:** In progress. Round 87 (owners, tags and expiry in the controller), round 88 (join requests, approval, interactive login and protocol `1.3`; passed the lab VM gate), and round 89 (key rotation without a new login, `zedhub up --reauth`, single expired peer removal on protocol `1.3`, and `test/lab/join.sh` steps; `RESULTS PENDING`) are implemented. The console login page is planned for `P4-02`, so today a user confirms a code only through the REST routes. `ADR-205` to `ADR-208` were accepted by delegation; the owner can reopen them.
 
 This specification aligns Phase 3 card [P3-08](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md#p3-08--expiry-re-authentication-approval-and-tags) with `ADR-205`. It covers node owners, tags, join requests and approval, uniform 5-minute expiry checks, online key rotation, in-place re-authentication, protocol `1.3` additions, and three delivery rounds (`87`, `88`, `89`).
 
@@ -9,8 +9,8 @@ This specification aligns Phase 3 card [P3-08](../../TASKS/PHASE-3-POLICY-IDENTI
 | Field | Specification |
 |---|---|
 | Task and phase | `P3-08`, Phase 3 (Policy, Identity, and DNS). Surfaces: `controller`, `agent`, `cli`, `db`, `protocol`. Depends on `P3-04`, `P3-06`, and `P3-07` (all `DONE` in `TASKS/PROGRESS.md`). |
-| Baseline and authoring date | Baseline 2026-12-02; authored on 2026-12-27, aligned to `ADR-205` and `ADR-206`. Phase 2 exit is accepted by delegation (`ADR-194`, rest work in `PG-53`). Not production acceptance. |
-| Decisions | Accepted: `ADR-006`, `ADR-010`, `ADR-011`, `ADR-021`, `ADR-024`, `ADR-025`, `ADR-026`, `ADR-030`, `ADR-031`, `ADR-032`, `ADR-034`, `ADR-036`, `ADR-038`, `ADR-040`, `ADR-044`, `ADR-045`, `ADR-046`, `ADR-048`, `ADR-051`, `ADR-054`, `ADR-055`, `ADR-057`, `ADR-060`, `ADR-061`, `ADR-062`, `ADR-067`, `ADR-068`, `ADR-069`, `ADR-070`, `ADR-072`, `ADR-075`, `ADR-076`, `ADR-080`, `ADR-082`, `ADR-083`, `ADR-161`, `ADR-162`, `ADR-166`, `ADR-167`, `ADR-170`, `ADR-171`, `ADR-173`, `ADR-174`, `ADR-189`, `ADR-190`, `ADR-194`, `ADR-195`, `ADR-196`, `ADR-197`, `ADR-198`, `ADR-199`, `ADR-201`, `ADR-202`, `ADR-203`, `ADR-204`, `ADR-205`, `ADR-206`. Proposed: `ADR-019` (network lock, Phase 5). Open backlog: `SG-01`, `SG-15`, `PG-18` (primary); `PG-08`, `PG-12`, `SG-02`, `SG-03`, `SG-10`, `SG-16`, `SG-17`, `Q-06`. |
+| Baseline and authoring date | Baseline 2026-12-02; authored on 2026-12-27, aligned to `ADR-205`, `ADR-206`, `ADR-207`, and `ADR-208`. Phase 2 exit is accepted by delegation (`ADR-194`, rest work in `PG-53`). Not production acceptance. |
+| Decisions | Accepted: `ADR-006`, `ADR-010`, `ADR-011`, `ADR-021`, `ADR-024`, `ADR-025`, `ADR-026`, `ADR-030`, `ADR-031`, `ADR-032`, `ADR-034`, `ADR-036`, `ADR-038`, `ADR-040`, `ADR-044`, `ADR-045`, `ADR-046`, `ADR-048`, `ADR-051`, `ADR-054`, `ADR-055`, `ADR-057`, `ADR-060`, `ADR-061`, `ADR-062`, `ADR-067`, `ADR-068`, `ADR-069`, `ADR-070`, `ADR-072`, `ADR-075`, `ADR-076`, `ADR-080`, `ADR-082`, `ADR-083`, `ADR-161`, `ADR-162`, `ADR-166`, `ADR-167`, `ADR-170`, `ADR-171`, `ADR-173`, `ADR-174`, `ADR-189`, `ADR-190`, `ADR-194`, `ADR-195`, `ADR-196`, `ADR-197`, `ADR-198`, `ADR-199`, `ADR-201`, `ADR-202`, `ADR-203`, `ADR-204`, `ADR-205`, `ADR-206`, `ADR-207`, `ADR-208`. Proposed: `ADR-019` (network lock, Phase 5). Open backlog: `SG-01`, `SG-15`, `PG-18` (primary); `PG-08`, `PG-12`, `SG-02`, `SG-03`, `SG-10`, `SG-16`, `SG-17`, `Q-06`. |
 | Traceability | `FR-01`..`FR-10`, `FR-12`..`FR-14`, `FR-22`, `FR-33`, `FR-36`, `FR-37`; `NFR-08`..`NFR-14`, `NFR-16`..`NFR-21`, `NFR-29`, `NFR-30`; `AC-04`, `AC-05`, `AC-07`, `AC-16`, `AC-18`, `AC-28`; `AB-01`, `AB-02`, `AB-13`, `AB-15`, `AB-21` (primary) and `AB-04`, `AB-05`, `AB-10`, `AB-12`, `AB-20` (regressions). |
 | Review roles | Controller/storage, agent/key-storage, protocol, security, and operator reviewers. No named assignees. |
 
@@ -80,7 +80,7 @@ The `nodes.state` SQL CHECK constraint remains `('active', 'disabled', 'expired'
 | Prior state | Next state | Actor and guard | Audit action | Outbox / relay cutoff |
 |---|---|---|---|---|
 | `Absent` | `active` | Pre-auth key (`require_approval = false`), direct interactive confirm, or approval of an `enroll` `join_request`. Copies key tags (`owner_user_id = NULL`) or sets confirming user (`owner_user_id`). Allocates IPv4/IPv6; `expires_at = now + node_key_lifetime_s`. | `node.enroll`, `join_request.confirm`, or `node.approve` | `node.enrolled` / no cutoff |
-| `active` | `active` (key rotation) | Self `zedhubd` (`protocol 1.3`, `AUTHENTICATE` proof). New unused `node_pubkey` (and optional `disco_pubkey`). Keeps `node_id`, addresses, owner/tags, and old `expires_at`. | `node.key.rotate` | `node.key.rotated` / `key_rotated` |
+| `active` | `active` (key rotation) | Self `zedhubd` (`protocol 1.3`, `AUTHENTICATE` proof). New unused `node_pubkey` and distinct `disco_pubkey` (both always change together on the wire, `ADR-208`). Keeps `node_id`, addresses, owner/tags, and old `expires_at`. | `node.key.rotate` | `node.key.rotate` / `key_rotated` |
 | `active` | `active` (pre-expiry re-auth) | Approved `reauth` request or valid pre-auth key (`require_approval = false`). New unused `node_pubkey` (optional `disco_pubkey`). Sets `expires_at = now + node_key_lifetime_s`. | `node.reauth` | `node.reauth` / `key_rotated` |
 | `active` | `disabled` | `owner`, `network-admin`, `member` (`Own`), host `root`, or user soft-delete (`ADR-205` point 6). | `node.disable` | `node.state.disabled` / `node_disabled` |
 | `disabled` | `active` | `owner`, `network-admin` (`node:update`), or host `root`. Guard: `active_key.expires_at - 300 > nowUnix` (`ADR-045`). | `node.enable` | `node.state.active` / no new cutoff |
@@ -102,23 +102,23 @@ There is no `expired -> pending` transition.
 1. **Interactive login (round 88):** `zedhub up --network <uuid> --login` sends `ENROLL` on `protocol 1.3` with empty `preauth_key` and `new_code = true`, receives `EnrollPending` once with `user_code`, `login_origin`, and `expires_at_unix_s`, and the controller closes the stream. The CLI prints the origin, `XXXX-XXXX` code, expiry, and `machine_fingerprint`, then polls every `20 s` (`initial value`, `EnrollPollInterval`) with `new_code = false` on a fresh `Connect` stream. The signed-in user calls `POST /api/v1/enrollments/lookup`, compares the fingerprint, and calls `POST /api/v1/enrollments/confirm` with `userCode` and `machineFingerprint` (no console page yet; `P4-02`). The result is either an active node (`EnrollResponse` on the next poll) or `awaiting_approval` until `node:approve`.
 2. **Pre-auth with approval (round 88):** `ENROLL` (`protocol 1.3`) with a pre-auth key on a `require_approval = true` network consumes a single-use key and creates an `awaiting_approval` row in `join_requests`, returning `EnrollPending` (`ENROLL_PENDING_STATE_AWAITING_APPROVAL`) and closing the stream. No `nodes` row or IP exists until `node:approve`. A pre-auth key with the exact same tags as an existing `active` or `expired` node renews it at once without a second approval (`1.3` only, `ADR-206` points 4–5).
 3. **Stream drop and poll recovery (round 88):** A waiting device holds no stream. Every poll opens a fresh `Connect` stream with a fresh `ENROLL` proof and the same `client_op_id` to retrieve the `EnrollPending` state or `EnrollResponse`. On `expired`, `enrollment-pending.json` stays and a new `--login` call sends `new_code = true`; on `rejected`, the agent removes `enrollment-pending.json` so the next `up` starts a new `client_op_id`.
-4. **Online key rotation and in-place re-auth (round 89, planned):** See sections 11.1 and 14.4.
+4. **Key rotation and in-place re-auth (round 89, `ADR-208`):** See sections 9.3, 11.1, and 14.4.
 
 ## 06 — Functional requirements
 
-| Requirement | `P3-08` obligation | Observable result | Planned test |
+| Requirement | `P3-08` obligation | Observable result | Existing test |
 |---|---|---|---|
-| `FR-01` | Nodes, join requests, tags, and pre-auth keys belong to one network. | Cross-network operations return `404` / fail closed. | `TestAB15_Lifecycle_CrossNetworkTagApproveConfirm` |
-| `FR-02` | Pre-auth keys carry optional immutable tags; redemption copies them with `owner_user_id = NULL`. | Enrolled node has key tags and no owner; referenced tags resist delete. | `TestPreAuthKey_TagsCopiedAndOwnerless` |
-| `FR-03` | Interactive login without a pre-auth key binds the confirming user as owner. | Confirmed device creates a node with `owner_user_id = caller`. | `TestInteractiveEnroll_HappyPathAndOwner` |
-| `FR-04` | `require_approval = true` holds every new device in `join_requests` until approved. | Waiting device gets no `nodes` row, no IPs, no netmap, no relay token. | `TestApproval_PendingGetsNoAccessUntilApproved` |
-| `FR-05` | Enforce separate `join_requests` and `nodes` transition tables. | Unlisted transitions return `store.ErrInvalidTransition` / `409`. | `TestLifecycle_FullTransitionMatrix` |
-| `FR-06` | Rotation and re-auth keep `node_id`, IPv4, and IPv6. | Same ID and addresses before and after. | `TestKeyRotation_PreservesIDAndAddresses` |
-| `FR-07`, `FR-22` | TLS 1.3 and Ed25519 machine-key proof required for enroll, rotate, and re-auth. | Bad proof or replay creates no row and grants no access. | `TestAB02_InteractiveAndRotateProofRequired` |
-| `FR-10`, `FR-12` | Controller stores public keys only. | DB and wire messages carry zero private bytes. | `TestAB21_Lifecycle_NoPrivateKeysOrCodesLogged` |
-| `FR-33` | 5-minute expiry margin everywhere; rotation keeps old `expires_at`. | Node moves to `expired` at `not_after - 5 min`; rotation never extends it. | `TestAB13_ExpiryCutoffAndRotationNoExtend` |
-| `FR-36` | Every mutation commits with its `audit_events` row. | Injected audit fault leaves zero partial change. | `TestSQLite_P308_AuditFailureRollsBack` |
-| `FR-37` | Expose REST routes under `/api/v1` with RFC 9457 errors. | Section 17 routes enforce `ADR-026` / `ADR-198`. | `TestREST_P308_RoutesAndErrors` |
+| `FR-01` | Nodes, join requests, tags, and pre-auth keys belong to one network. | Cross-network operations return `404` / fail closed. | `TestAB15_RBACRouteMatrix`, `TestAB15AdminTagNetworkScope`, `TestAdminJoin_NetworkSwitchPendingApproveReject` |
+| `FR-02` | Pre-auth keys carry optional immutable tags; redemption copies them with `owner_user_id = NULL`. | Enrolled node has key tags and no owner; referenced tags resist delete. | `TestSQLite_P308_KeyTagsAndTagDelete`, `TestSQLite_JoinRequests_PreAuthApprovalTagsAndRejection` |
+| `FR-03` | Interactive login without a pre-auth key binds the confirming user as owner. | Confirmed device creates a node with `owner_user_id = caller`. | `TestSQLite_JoinRequests_InteractiveEnrollAndApproval`, `TestJoinRoutes_HappyPathDirectActiveWithOwner` |
+| `FR-04` | `require_approval = true` holds every new device in `join_requests` until approved. | Waiting device gets no `nodes` row, no IPs, no netmap, no relay token. | `TestAB01_LoginNeedsAConfirmedCode`, `TestSQLite_JoinRequests_PreAuthApprovalTagsAndRejection`, `TestAB01_ApprovalEndToEnd` |
+| `FR-05` | Enforce separate `join_requests` and `nodes` transition tables. | Unlisted transitions return `store.ErrInvalidTransition` / `409`. | `TestAB13_ForcedExpiryAndEnable`, `TestSQLite_JoinRequests_ClosedOutcomes`, `TestAB13_RotateNodeKey_StatesAndExpiryMargin` |
+| `FR-06` | Rotation and re-auth keep `node_id`, IPv4, and IPv6. | Same ID and addresses before and after. | `TestKeyRotation_PreservesIDAndAddresses`, `TestSQLite_JoinRequests_ReauthAndRefusals` |
+| `FR-07`, `FR-22` | TLS 1.3 and Ed25519 machine-key proof required for enroll, rotate, and re-auth. | Bad proof or replay creates no row and grants no access. | `TestAB02_LoginNeedsTheMachineProof`, `TestAB02_RotationNeedsTheMachineOfTheNode` |
+| `FR-10`, `FR-12` | Controller stores public keys only. | DB and wire messages carry zero private bytes. | `TestAB21_JoinRoutes_CodeNeverLeaked`, `TestRotateConfig_FormattingRedacts`, `TestTransport_RotateNodeKeyRedactsErrorText` |
+| `FR-33` | 5-minute expiry margin everywhere; rotation keeps old `expires_at`. | Node moves to `expired` at `not_after - 5 min`; rotation never extends it. | `TestAB13_ExpiryMarginAndSweep`, `TestAB13_RotationNeverExtendsOrRevives`, `TestAB13_RotateNodeKey_KeepsExpiry`, `TestAB13_RotateNodeKey_StatesAndExpiryMargin` |
+| `FR-36` | Every mutation commits with its `audit_events` row. | Injected audit fault leaves zero partial change. | `audit_fault_matrix_test.go`, `TestSQLite_JoinRequests_FaultMatrixAfterReopen` |
+| `FR-37` | Expose REST routes under `/api/v1` with RFC 9457 errors. | Section 17 routes enforce `ADR-026` / `ADR-198`. | `TestTagRoutes`, `TestJoinRoutes_RefusedCodesGiveEqual404`, `TestAB15_RBACRouteMatrix` |
 
 ## 07 — Quality targets and measurement
 
@@ -129,7 +129,7 @@ Scale context (`Q-02`, `ADR-126`): `5` networks, `50` nodes per network (`250` t
 | Default node-key lifetime | `180 days` | `initial value` | `ADR-006`, `DefaultNodeKeyLifetime` (`admin.go`) |
 | Expiry cutoff margin | `5 min` (`300 s`) before `not_after` | `initial value` | `ADR-045`, `ADR-205` point 7 |
 | Offline netmap lease | `24 h` max from issue | `initial value` | `ADR-045` |
-| Expiry warning in `zedhub status` | `7 days` before `not_after` | `initial value` | Planned (round 89) |
+| Expiry warning in `zedhub status` | `7 days` before `not_after` | `initial value` | `internal/agent/adapters/adapters.go` (`keyExpiringSoon`, round 89) |
 | Agent lease/expiry check interval | `1 s` | `initial value` | `receiver.go` (`RunLeaseMonitor`) |
 | Relay token stop before key expiry | `10 min` (`5 min` token + `5 min` margin) | `initial value` | `repo_relays.go` (`RelayKeyExpiryMarginSeconds`) |
 | Interactive short code | `8` chars (`XXXX-XXXX`), 32-char unambiguous uppercase alphabet (`40` bits CSPRNG) | `initial value` | New in `P3-08` |
@@ -150,8 +150,8 @@ Browser (signed-in user) --HTTPS/TLS 1.3--> zedhub-controller (REST + gRPC)
                                               |-- SQLite (BEGIN IMMEDIATE):
 zedhubd (1.3 stream)     --gRPC/TLS 1.3--->   |     nodes, node_public_keys,
   - private keys local                        |     tags, node_tags, preauth_credential_tags (m14),
-  - 1.3 per-peer expiry                       |     join_requests (m15, planned),
-  - .next key swap (planned)                  |     relay_revocations, audit_events, netmap_outbox
+  - 1.3 per-peer expiry                       |     join_requests (m15),
+  - keys.next / keys.commit swap              |     relay_revocations, audit_events, netmap_outbox
                                               |
 zedhub-relay (Linux)     <--FetchState 30s----+
 ```
@@ -173,13 +173,13 @@ zedhub-relay (Linux)     <--FetchState 30s----+
 | `1.0` | Implemented | Phase 1 base: `hello`, `challenge`, `proof`, `enroll` (pre-auth), `netmap` with `echo_grants` and `inbound_grants`, optional `keepalive` (`accepts_keepalive`). |
 | `1.1` | Implemented (`ADR-167`) | Adds `relay_map`, `relay_token_request`/`response`, `disco_public_key`, `set_disco_key`, `call_me_maybe`, `home_relay_id`/`set_home_relay`, `candidates`/`publish_candidates` (`proto/zedhub/control/v1/control.proto`). |
 | `1.2` | Implemented (`ADR-202`, `ADR-203`, `ADR-204`) | Adds `PolicyFilter` (`policy_filter` on `NetmapSnapshot`, `policy_filter_update` on `NetmapDelta`). `nodes.netmap_filter` tracks whether a node's last netmap was `>= 1.2` (`filterMinor = 2` in `internal/controller/netmap/hub.go`). |
-| `1.3` | Implemented for login/approval (round 88; verified on the lab VM) | Keeps all `1.2` fields (including `PolicyFilter`) and adds `EnrollRequest.new_code`, `EnrollPendingState`, `EnrollPending`, and `ControllerMessage.enroll_pending` (section 9.3). Key rotation, in-place `reauth`, and per-peer monotonic expiry on the agent remain planned for round 89. |
+| `1.3` | Implemented (rounds 88–89; round 88 verified on the lab VM; round 89 `RESULTS PENDING`) | Keeps all `1.2` fields (including `PolicyFilter`) and adds `EnrollRequest.new_code`, `EnrollPendingState`, `EnrollPending`, `ControllerMessage.enroll_pending`, `RotateNodeKeyRequest`, `RotateNodeKeyResponse`, `AgentMessage.rotate_node_key`, and `ControllerMessage.rotate_node_key_response` (section 9.3), plus single expired peer removal on the agent (`ADR-205`, `ADR-208`). |
 
 ### 9.2 Challenge operation reuse (`ADR-054`)
 
 `MachineChallengeOperation` stays unchanged (`AUTHENTICATE = 1`, `ENROLL = 2`):
-- Interactive login, pending approval, and renewal via pre-auth key (round 88) all use `ENROLL = 2` (empty `node_id`, bound to `network_id`).
-- Online key rotation and in-place re-authentication (round 89, planned) use `AUTHENTICATE = 1` (bound to existing `network_id` and `node_id`).
+- Interactive login, pending approval, renewal via pre-auth key (round 88), and in-place re-authentication (`zedhub up --reauth`, round 89, `ADR-208`) all use `ENROLL = 2` (empty `node_id`, bound to `network_id`).
+- Online key rotation (`RotateNodeKeyRequest`, round 89, `ADR-208`) uses `AUTHENTICATE = 1` (bound to existing `network_id` and `node_id`).
 
 ### 9.3 Protocol `1.3` messages (`zedhub.control.v1`, `minMinor: 3`)
 
@@ -226,30 +226,33 @@ Validation (`internal/controlproto/enroll.go`, `validate.go`, `prescan.go`):
 - `expires_at_unix_s` must be positive for `AWAITING_LOGIN` and `AWAITING_APPROVAL`, and `0` for `REJECTED` and `EXPIRED`.
 - The controller does not send `machine_fingerprint` on the wire; the agent computes `joincode.Fingerprint(identity.PublicKeys().Machine)` locally.
 
-Planned for round 89 (not in `control.proto` yet):
+Implemented in round 89 (`proto/zedhub/control/v1/control.proto`, `ADR-208`):
 
 ```protobuf
-// Planned (round 89): sent on a 1.3 stream after AUTHENTICATE proof (active node).
-// Rotates node_pubkey (and optional disco_pubkey) without extending expires_at.
+// Sent on a 1.3 stream after AUTHENTICATE proof (active node), taking the place
+// of SubscribeNetmapRequest. Replaces both node and disco keys without extending
+// expires_at. The request has no operation ID; sending the same keys again is safe.
 message RotateNodeKeyRequest {
-  bytes new_node_public_key = 1;          // 32-byte X25519, globally unused
-  bytes new_disco_public_key = 2;         // optional 32-byte X25519
-  bytes client_op_id = 3;                 // 1..128 bytes
+  bytes new_node_public_key = 1;   // 32-byte X25519, globally unused
+  bytes new_disco_public_key = 2;  // 32-byte X25519, must differ from node key
 }
 
+// Returned before the controller ends the stream; the node connects again with
+// the new keys.
 message RotateNodeKeyResponse {
-  SelfNode self = 1;                      // same node_id, addresses, and expires_at
+  SelfNode self = 1;               // same node_id, addresses, and expires_at
 }
 
-// Planned (round 89): sent on a 1.3 stream after AUTHENTICATE proof for an expired
-// or active node.
-message ReauthRequest {
-  bytes new_node_public_key = 1;          // 32-byte X25519, globally unused
-  bytes new_disco_public_key = 2;         // optional 32-byte X25519
-  bytes preauth_key = 3;                  // empty for interactive re-auth
-  bytes client_op_id = 4;                 // 1..128 bytes
-}
+// On AgentMessage:      RotateNodeKeyRequest rotate_node_key = 11;
+// On ControllerMessage: RotateNodeKeyResponse rotate_node_key_response = 14;
 ```
+
+Validation (`internal/controlproto/rotate.go`, `transport/rotate.go`, `transport/stream.go`, `challenge/rotate.go`, `serve/events.go`):
+- There is no `ReauthRequest` message. Login again sends `EnrollRequest` on the `ENROLL` path with new node and disco keys (`ADR-208` point 1).
+- `rotate_node_key` and `rotate_node_key_response` are rejected on `1.0`–`1.2` (`InvalidArgument` on the stream). Sending `rotate_node_key` after `SubscribeNetmapRequest` returns `FailedPrecondition`.
+- Both `new_node_public_key` and `new_disco_public_key` are always required, validated as usable X25519 keys, and must differ. Unknown fields are rejected.
+- `serve.EventLogger.ObserveChallenge` wraps the handler in `observedChallenge`, which forwards `transport.KeyRotator` (`RotateNodeKey`).
+- After sending `RotateNodeKeyResponse`, the controller ends the stream; the node connects again with the new keys.
 
 ### 9.4 Behavior of older `1.0`, `1.1`, and `1.2` agents
 
@@ -259,8 +262,8 @@ message ReauthRequest {
 | Enroll when `require_approval = true` | Refused (`store.ErrApprovalUnsupported`, gRPC `FailedPrecondition`); cannot wait in `join_requests`. | Waits via `EnrollPending` and receives `EnrollResponse` on a later poll after approval. |
 | Pre-auth key renewal of an existing `active` or `expired` node | Refused (`AllowPending` is false on `< 1.3`). | Renews at once without a second approval when key tags match the node (`ADR-206` points 4–5). |
 | Interactive login (empty `preauth_key`) | Refused (`InvalidArgument`). | Supported when accounts and `--public-origin` are configured (round 88). |
-| Expiry cutoff (`not_after - 5 min`) | Enforced via `CheckLease` (`receiver.go`); closes whole gate on earliest expiring peer (`ADR-205` point 9). | Per-peer expiry removal is planned for round 89. |
-| Online key rotation / `zedhub up --reauth` | Unavailable; expired nodes use `zedhubd --reset-identity` (`ADR-162`). | Planned for round 89. |
+| Expiry cutoff (`not_after - 5 min`) | Enforced via `CheckLease` (`receiver.go`); closes whole gate on earliest expiring peer (`ADR-205` point 9). | Removes only the expiring peer (`PeerExpiryLead = 5 s`, `initial value`), while the gate timer still ends at the earliest cutoff (`internal/agent/netmap/peer_expiry.go`). |
+| Online key rotation / `zedhub up --reauth` | Unavailable; expired nodes use `zedhubd --reset-identity` (`ADR-162`). | Implemented on Linux (`ADR-208`, round 89; `RESULTS PENDING`). Older controllers return `ErrRotateUnsupported` (`UNIMPLEMENTED`). |
 
 ### 9.5 Digest parity (`internal/netmapdigest/digest.go`)
 
@@ -274,20 +277,21 @@ Tags, `owner_user_id`, `require_approval`, and `join_requests` are excluded from
 
 ## 11 — Agent and local host integration
 
-### 11.1 Crash-safe key rotation (`zedhubd`, round 89)
+### 11.1 Crash-safe key rotation (`zedhubd`, Linux only, round 89)
 
-Files under `stateDir` (`0700`, mode `0600`, `ADR-038`):
-1. Write new private keys to `node.key.next` and `disco.key.next` (`planned`, `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW`, `0600`, `fsync`). Write `client_op_id` to `key-rotation-pending.json` (`planned`, no private bytes).
-2. Send `RotateNodeKeyRequest` or `ReauthRequest` with public halves only.
-3. On commit, rename `.next` over `node.key` / `disco.key`, `fsync` `stateDir`, delete `key-rotation-pending.json`, and `fsync`.
-4. Update `Receiver`'s `selfNodePubKey` (currently immutable in `internal/agent/netmap/receiver.go`, which returns `ErrIdentityMismatch` on key change) or reconstruct `Receiver` before the new snapshot arrives. Reconfigure WireGuard and reconnect.
-5. On startup with pending `.next` files, retry with the same `client_op_id`; finish step 3 if committed, else delete `.next`. Never delete both keys.
+Files under `stateDir` (`0700`, mode `0600`, no symlinks or hard links, `ADR-038`, `ADR-208`). There is no `key-rotation-pending.json` file; `keys.next` and `keys.commit` each hold the concatenated `node.key` and `disco.key` records (`160` bytes):
+
+1. `keys.Identity.StageNext` verifies `machine.key` matches and no `keys.commit` exists. If a valid `keys.next` already exists, it returns it unchanged; otherwise it generates new node and disco keys (keeping the machine key) and writes `keys.next` atomically with `RENAME_NOREPLACE`.
+2. `enrollflow.Preparer.Reauth` sends either `RotateNodeKeyRequest` (public halves only, no operation ID) or `EnrollRequest` (for `--reauth`, with `client_op_id` derived from `"zedhub-reauth-key-v1:"` or `"zedhub-reauth-login-v1:"` plus the staged node key). Staged keys remain on disk on ambiguous errors; `DiscardNext` removes `keys.next` only on `REJECTED` or a late `FailedPrecondition` after a login.
+3. On acceptance (or when `Receiver`'s `OnOtherSelfKey` observes a current snapshot naming the staged node key), `rekey.adopt` runs `keys.CommitNext`: it checks that the staged key matches, promotes `keys.next` to `keys.commit` via `renameat2(..., RENAME_NOREPLACE)` and `fsync(dirFD)`, replaces `node.key` and `disco.key` atomically (`writeAtomicReplaceAt`), `fsync(dirFD)`, unlinks `keys.commit`, and `fsync(dirFD)`.
+4. `rekey.adopt` sets `wanted = true`, emits `startup` phase `rekey`, and cancels the run context. `bootstrap.run` re-composes the process under the same `agent.lock` only after `Close` succeeds cleanly. The tunnel is interrupted for a moment.
+5. On startup, `keys.LoadOrCreate` finishes any existing `keys.commit` and leaves `keys.next` untouched. `state.FileStore.AdoptNodeKey` updates only `NodePublicKey` in `install.state` when network ID, node ID, machine key, and controller origin match, preserving `RevisionFloor` (`AB-13`).
 
 ### 11.2 CLI and local socket (`zedhub`)
 
 - **Round 88 (implemented):** `zedhub up --network <uuid> --login` (cannot be combined with `--preauth-key-file`, `--preauth-key-stdin`, or `--abandon-pending`) prints `login_origin`, `user_code`, local `machine_fingerprint`, and expiry to stdout only (never logged, `AB-21`), and polls every `20 s` (`initial value`, `controlproto.EnrollPollInterval`) with `new_code = false` until connected, rejected (exit `5`), expired (exit `5`), or interrupted (exit `7`). With `--json`, each state change emits a JSON line. On first-call `BUSY` with `--login`, the CLI retries for up to `40 s` (`initial value`). For `up --preauth-key-file` / `--preauth-key-stdin` in a `require_approval = true` network, the CLI clones the key buffer per poll (since `localclient.Call` wipes it) and clears its copy on exit; the daemon rejects `up` without `--login` or a key (`NOT_ENROLLED`).
-- **Round 89 (planned):** `zedhub up --reauth [--preauth-key-file <path> | --preauth-key-stdin]` re-authenticates in place without deleting `identity.json`.
-- **Round 89 (planned):** `zedhub status` adds lifecycle state, `expires_at` (`RFC 3339` UTC), `expiring_soon` (`<= 7 days`, `initial value`), and `rotation_pending` — never codes, keys, or tokens.
+- **Round 89 (implemented, Linux only on agent; `RESULTS PENDING`):** Keys change only by command, never automatically. `zedhub up --rotate-key` replaces node and disco keys while keeping expiry (cannot be combined with other enrollment flags). `zedhub up --reauth [--login | --preauth-key-file <path> | --preauth-key-stdin]` re-authenticates in place without deleting `identity.json` (omitting key flags defaults to `--login`; cannot be combined with `--rotate-key`, `--controller`, `--network`, or `--abandon-pending`). Both print `"New key accepted. The tunnel reconnects now."` (or JSON `"restarting":true`). While the daemon answers `BUSY`, both retry for up to `80 s` (`initial value`), because the retries of an expired node can use its four `ADR-040` attempts for `60 s`.
+- **Round 89 (implemented; `RESULTS PENDING`):** `zedhub status` adds `keyExpires`, `keyExpiringSoon` (`<= 7 days`, `initial value`), and `keyChangePending` — never codes, keys, or tokens.
 - Socket permissions stay restricted to root and the operator group (`ADR-044`, `AB-20`). `zedhubd --reset-identity` (`ADR-162`) remains the recovery command for removed nodes and older agents.
 
 ## 12 — NAT traversal, roaming and path selection
@@ -334,11 +338,11 @@ Files under `stateDir` (`0700`, mode `0600`, `ADR-038`):
 - **Existing nodes:** stay `owner_user_id = NULL`; only `zedhub-controller admin node set-owner` assigns an owner (`ADR-205` point 6).
 - **Account lifecycle (`repo_accounts.go`):** deleting an account (`deleteUserTx`) disables its owned nodes (with `relay_revocations` `node_disabled`, revision bump, outbox) and sets `owner_user_id = NULL`. Disabling an account or revoking its role changes no node row; `user:` and `group:` stop matching in `P3-05`.
 
-### 14.4 Key rotation and re-authentication (`ADR-205` point 8, round 89)
+### 14.4 Key rotation and re-authentication (`ADR-205` point 8, `ADR-208`, round 89)
 
-- **Key rotation (`active -> active`):** authenticated `1.3` request; replaces active row in `node_public_keys`, preserves `node_id`, addresses, owner/tags, and **keeps the old `expires_at`**.
-- **Re-authentication (`expired -> active`, or renewal of an `active` node at any time):** requires interactive login or a valid pre-auth key for the same network. Machine key alone is never enough. Creates a `join_requests` row with `purpose = 'reauth'` and `target_node_id = existing node_id`. On approval, supersedes the old `node_public_keys` row, preserves `node_id` and addresses, and sets `expires_at = now + node_key_lifetime_s`.
-- Machine keys do not rotate in `P3-08` (`SG-10`).
+- **Key rotation (`active -> active`):** authenticated `1.3` `RotateNodeKeyRequest` (no operation ID); both node and disco keys always change together on the wire, preserving `node_id`, addresses, owner/tags, and **keeping the old `expires_at`**. Repeating the exact same keys returns the stored record without a second change. The controller ends the stream after answering.
+- **Re-authentication (`expired -> active`, or renewal of an `active` node at any time):** no `ReauthRequest` message exists; the agent sends `EnrollRequest` on the `ENROLL` path with new node and disco keys (`client_op_id` derived from the staged node key and proof kind). Requires interactive login (creates a `join_requests` row with `purpose = 'reauth'`) or a valid pre-auth key with matching tags (renews immediately without creating a `join_requests` row, `ADR-206` points 4–5). Machine key alone is never enough. Preserves `node_id`, addresses, owner, and tags, and sets `expires_at = now + node_key_lifetime_s`.
+- A removed node cannot log in again; it uses `zedhubd --reset-identity` (`ADR-162`). Machine keys do not rotate in `P3-08` (`SG-10`).
 
 ### 14.5 Uniform 5-minute expiry margin (`ADR-205` point 7, round 87)
 
@@ -447,12 +451,13 @@ Bounded passes within `store.MaxMaintenanceBatchRows` (`1000`, `initial value`):
 Implemented on `store.Repository`:
 - Round 87: `CreateTag`, `RenameTag`, `DeleteTag`, `GetTag`, `ListTags`, `SetNodeTags`, `SetNodeOwner`, `FilterNodes`, `ExpireNodes` (forced expiry uses `TransitionNodeState`).
 - Round 88: `CreateJoinRequest`, `FindJoinRequestByCode`, `ConfirmJoinRequest`, `ApproveJoinRequest`, `RejectJoinRequest`, `GetJoinRequest`, `ListJoinRequests`, `MaintainJoinRequests`.
-- Planned (round 89): `RotateNodeKey`, `ReauthenticateNode`.
+- Round 89 (implemented): `RotateNodeKey` (`internal/controller/store/sqlite/repo_rotate.go`). There is no `ReauthenticateNode` method; re-authentication uses `EnrollNode` (pre-auth) or `CreateJoinRequest` / `ConfirmJoinRequest` / `ApproveJoinRequest` (login).
 
 Audit actions:
 - Round 87 (implemented): `tag.create`, `tag.rename`, `tag.delete`, `node.tags.set`, `node.owner.set`, `node.expire`.
 - Round 88 (implemented): `join_request.create`, `join_request.confirm`, `node.approve`, `node.reject`, `join_request.expire`, `join_request.void` (reasons `superseded`, `userDeleted`, `networkDeleted`); `node.reauth` on a renewal with a pre-auth key. A confirmation is `join_request.confirm`, whether or not it activates the node.
-- Planned (round 89 / `P5-03`): `node.key.rotate`, `join_request.invalidate`. Never put codes, pre-auth keys, private keys, or cookies in `metadata_json` (`AB-21`).
+- Round 89 (implemented): `node.key.rotate`.
+- Planned (`P5-03`): `join_request.invalidate`. Never put codes, pre-auth keys, private keys, or cookies in `metadata_json` (`AB-21`).
 
 ## 17 — REST API, CLI and console
 
@@ -498,29 +503,29 @@ All routes live under `/api/v1`, use `camelCase`, `Cache-Control: no-store`, `X-
 | After expiry | Direct and relayed traffic stopped; `AUTHENTICATE` refused; restart stays closed (`ADR-057`); `identity.json` and `machine.key` stay intact for `reauth`. |
 | Controller outage | Unexpired nodes keep working up to `24 h` (`initial value`, `ADR-045`); nodes reaching `not_after - 5 min` still stop monotonically; relays still enforce `session_max_unix_s`. |
 | Clock skew | Agent uses monotonic time inside one process; fast clock expires early; backward jump never extends. Controller UTC is authoritative and `nodes.state = 'expired'` persists. |
-| Crash during key rotation | Section 11.1 `.next` + `key-rotation-pending.json` recover cleanly without losing both keys. |
+| Crash during key rotation | Section 11.1 `keys.next` + `keys.commit` recover cleanly without losing both keys; `LoadOrCreate` finishes `keys.commit` and `AdoptNodeKey` updates `install.state` while keeping `RevisionFloor`. |
 | Audit failure / `ErrBusy` | Whole `withWriteTx` rolls back (`ADR-069`, `Hard rule 8`). |
 | Database restore (`ADR-161`, `P5-03`) | Active nodes become `disabled`; keys/sessions/tokens revoked; planned to void all open `awaiting_user` login codes while keeping `awaiting_approval` requests (`ADR-205` point 11). Not implemented yet. |
 | Mixed versions | Section 9.4. |
 
 ## 20 — Threats, abuse cases, controls and detection
 
-| AB ID | Scenario in `P3-08` | Control | Detection | Planned test |
+| AB ID | Scenario in `P3-08` | Control | Detection | Existing test |
 |---|---|---|---|---|
 | `AB-01` | Pre-auth reuse; device-code phishing; code brute force; agent claims tags; waiting device gets access. | Atomic redemption; 40-bit CSPRNG code, `10 min` TTL, `5/min` per-account rate limit (no per-code wrong-attempt counter, `ADR-206` point 7), two-step `POST` with CSRF + `Origin` + `machineFingerprint` (equal `404` on refused codes); no agent-supplied tags; `join_requests` invisible to netmaps/relays. | `DET-01` | `TestAB01_LoginNeedsAConfirmedCode`, `TestAB01_JoinRoutes_RateLimitAndCSRF`, `TestJoinRoutes_RefusedCodesGiveEqual404` |
-| `AB-02` | Replayed `ENROLL`/`AUTHENTICATE` challenge on interactive login, rotate, or re-auth. | Single-use `ADR-040` ledger bound to stream and `machine_pubkey` (`ADR-054`). | `DET-01` | `TestAB02_LoginNeedsTheMachineProof` (rotate/re-auth planned in round 89) |
-| `AB-13` | Bypassing expiry via outage, restart, clock jump, rotation extending `expires_at`, or enabling an expired node. | Uniform `not_after - 5 min` margin; `node_expired` cutoff; `enable` checks margin; pre-auth renewal requires matching tags (`1.3` only); rotation keeps `expires_at` (round 89). | `DET-06` | `TestAB13_ExpiryMarginAndSweep`, `TestAB13_ForcedExpiryAndEnable`, `TestAB13_JoinRequests_PreAuthRenewsNode` |
+| `AB-02` | Replayed `ENROLL`/`AUTHENTICATE` challenge on interactive login, rotate, or re-auth; wrong machine key on rotation. | Single-use `ADR-040` ledger bound to stream and `machine_pubkey` (`ADR-054`); `RotateNodeKey` verifies `MachinePubKey` in store transaction. | `DET-01` | `TestAB02_LoginNeedsTheMachineProof`, `TestAB02_RotationNeedsTheMachineOfTheNode` |
+| `AB-13` | Bypassing expiry via outage, restart, clock jump, rotation extending `expires_at`, enabling an expired node, or peer expiry closing healthy peers. | Uniform `not_after - 5 min` margin; `node_expired` cutoff; `enable` checks margin; pre-auth renewal requires matching tags (`1.3` only); rotation keeps `expires_at` and refuses expired/disabled/removed nodes; `1.3` removes only expired peers; `AdoptNodeKey` preserves `RevisionFloor`. | `DET-06` | `TestAB13_ExpiryMarginAndSweep`, `TestAB13_ForcedExpiryAndEnable`, `TestAB13_JoinRequests_PreAuthRenewsNode`, `TestAB13_RotateNodeKey_KeepsExpiry`, `TestAB13_RotateNodeKey_StatesAndExpiryMargin`, `TestAB13_RotationNeverExtendsOrRevives`, `TestAB13_PeerExpiryBlastRadius`, `TestAB13_AdoptNodeKeyKeepsTheFloor`, `TestAB13_UnknownNodeKeyChangesNothing` |
 | `AB-15` | Cross-network tag/approve/expire/confirm; `member` calling admin actions; former owner accessing a tagged node. | `ADR-198` `404`/`403`; write-time checks in `withWriteTx`; owner-or-tags invariant; `ListJoinRequests`/`GetJoinRequest` guard; equal `404` on foreign/unpermitted codes. | `DET-07` | `TestAB15_RBACRouteMatrix`, `TestAB15_RBACHiddenAndMissingLookEqual`, `TestSQLite_JoinRequests_ListGuardAndMaintenance` |
-| `AB-21` | Short code, pre-auth key, or private key leaked in logs, errors, metrics, CLI, or audit. | HMAC-only storage; single delivery of code; `PendingError` redaction; fixed errors; canary checks. | `DET-08` | `TestAB21_JoinRoutes_CodeNeverLeaked`, `TestPrepareLogin_PendingRestartAndEnrolled` |
-| `AB-04` | Oversized/malformed `1.3` messages, tag names, or JSON bodies. | `prescan.go` `minMinor: 3` bounds, strict validators, `joincode.Parse` fuzzing (`ADR-082`). | `DET-02` | `FuzzParse`, `TestUpLogin_RejectsInvalidPendingNetworkText` (`FuzzParseInteractiveAndRotate` planned) |
+| `AB-21` | Short code, pre-auth key, or private key leaked in logs, errors, metrics, CLI, or audit. | HMAC-only storage; single delivery of code; `PendingError` redaction; fixed errors; canary checks. | `DET-08` | `TestAB21_JoinRoutes_CodeNeverLeaked`, `TestPrepareLogin_PendingRestartAndEnrolled`, `TestTransport_RotateNodeKeyRedactsErrorText`, `TestRotateConfig_FormattingRedacts` |
+| `AB-04` | Oversized/malformed `1.3` messages, tag names, or JSON bodies. | `prescan.go` `minMinor: 3` bounds, strict validators, `joincode.Parse` and `RotateNodeKey` fuzzing (`ADR-082`). | `DET-02` | `FuzzParse`, `FuzzDecodeRotateNodeKey`, `TestRotateNodeKey_ValidationAndWireBounds`, `TestUpLogin_RejectsInvalidPendingNetworkText` |
 | `AB-05` | Flood of join requests exhausting DB, memory, streams, or IP pool. | Caps `16/net` and `256` global `awaiting_user`, `50/net` `awaiting_approval` (`initial values`); `30 s` code replace interval; waiting devices hold no stream; no IP allocation until approved; no eviction. **Known limit:** a device that knows the network ID can fill the `16` `awaiting_user` places of that network for `10 min` (initial values). | `DET-02` | `TestAB05_WaitingDeviceHoldsNoStream`, `TestSQLite_JoinRequests_Limits` |
-| `AB-10` | Downgrade to `1.0`–`1.2` to bypass approval or expiry. | `require_approval = true` and pre-auth renewal refuse `< 1.3`; interactive login refuses `< 1.3`; expiry enforced server-side on all versions. | `DET-05` | `TestAB10_LoginRefusedForOldAgentsAndWithoutAccounts` |
+| `AB-10` | Downgrade to `1.0`–`1.2` to bypass approval or expiry; split processes during rekey. | `require_approval = true` and pre-auth renewal refuse `< 1.3`; interactive login and `RotateNodeKeyRequest` refuse `< 1.3`; expiry enforced server-side on all versions; rekey restarts under the same `agent.lock` and never restarts on failed close. | `DET-05` | `TestAB10_LoginRefusedForOldAgentsAndWithoutAccounts`, `TestRotateNodeKey_RoundTripAndVersionGate`, `TestAB10_RekeyRestartsUnderTheSameLock`, `TestAB10_FailedCloseNeverRestarts` |
 | `AB-12` | Disclosing `join_requests`, `expired` nodes, tags, or owner to peers. | Omitted from netmaps and relay eligibility. | `DET-06` | `TestSQLite_JoinRequests_InteractiveEnrollAndApproval` (dedicated `AB-12` abuse test planned) |
-| `AB-20` | Unprivileged local caller reading `.next` keys or calling `--reauth`. | Root/operator socket (`ADR-044`); `0600` `.next` files (`ADR-038`). | `DET-09` | `TestAB20_KeyRotationStagingPermissions` (planned in round 89) |
+| `AB-20` | Unprivileged local caller reading `keys.next` / `keys.commit` or calling `--reauth`. | Root/operator socket (`ADR-044`); `0600` staging files, no symlinks or hard links (`ADR-038`). | `DET-09` | `TestAB20_KeyRotationStagingPermissions` (`keys` and `bootstrap`) |
 
 ## 21 — Test plan, acceptance and evidence
 
-The `R87` tests exist; their results are in the [round 87 record](../records/2026-12-28-P3-08-round87-owners-tags-expiry.md). The `R88` tests listed below exist; their results are in the [round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md). The `R89` tests are **planned**: none exists or has run. Use synthetic keys, users, and codes only (`Hard rule 12`). No CI exists (`ADR-025`): record local `make check`, `make test`, `make test-abuse`, `make test-lab`, and `go test -fuzz` runs with host, Go version, and commit.
+The `R87` tests exist; their results are in the [round 87 record](../records/2026-12-28-P3-08-round87-owners-tags-expiry.md). The `R88` tests listed below exist; their results are in the [round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md). The `R89` tests listed below exist; their run results are `RESULTS PENDING` in the [round 89 record](../records/2026-12-28-P3-08-round89-key-change-and-reauth.md). Use synthetic keys, users, and codes only (`Hard rule 12`). No CI exists (`ADR-025`): record local `make check`, `make test`, `make test-abuse`, `make test-lab`, and `go test -fuzz` runs with host, Go version, and commit.
 
 | Round | Layer | Test / fuzz name | What it verifies |
 |---|---|---|---|
@@ -542,15 +547,15 @@ The `R87` tests exist; their results are in the [round 87 record](../records/202
 | `R88` | REST (`httpapi`) | `TestJoinRoutes_HappyPathDirectActiveWithOwner`, `TestJoinRoutes_ApprovalPendingApproveAndReject`, `TestJoinRoutes_WrongFingerprintChangesNothing`, `TestJoinRoutes_RefusedCodesGiveEqual404`, `TestAB01_JoinRoutes_RateLimitAndCSRF`, `TestAB21_JoinRoutes_CodeNeverLeaked`, `TestAB15_RBACRouteMatrix`, `TestAB15_RBACHiddenAndMissingLookEqual` | Two-step lookup/confirm, pending list and cursor separation, approve/reject idempotency, fingerprint mismatch, equal `404`, `5/min` rate limit, CSRF/Origin, no leaked code, route matrix. |
 | `R88` | Host commands (`admin`) | `TestAdminJoin_NetworkSwitchPendingApproveReject` | `admin network update --require-approval`, `admin node pending|approve|reject`, cross-network and non-root refusal, no leaked code. |
 | `R88` | Agent and CLI | `TestPrepareLogin_PendingRestartAndEnrolled`, `TestPrepareLogin_RejectedRemovesPendingExpiredKeepsPending`, `TestPrepareUp_PreAuthApprovalWaitsAndWipesKey`, `TestPrepareLogin_MapsOldControllerAndBusy`, `TestSupervisorUpLogin_PreservesPendingError`, `TestSupervisorUpLogin_UnsupportedOverlay`, `TestUpLogin_FlagExclusionsAndUsage`, `TestUpLogin_WaitLoopTextAndJSON`, `TestUpLogin_RejectedAndExpiredFailWithExit5`, `TestUpPreAuth_ApprovalKeepsKeyAcrossPollsAndClears`, `TestUpLogin_BusyAndTransientRetriesAndInterrupt`, `TestUpLogin_RejectsInvalidPendingNetworkText` | Restart recovery, `new_code` sent once, pending file kept on `expired` / removed on `rejected`, pre-auth key cloning and clearing, CLI wait loop/exit codes/redaction. |
-| `R89` | Unit / controller | `TestKeyRotation_PreservesIDAndAddresses` | Rotation keeps `node_id`, IPs, and old `expires_at`; emits `key_rotated` cutoff; rejects reused/low-order keys. |
-| `R89` | Unit / controller | `TestReauth_PreservesIDAndAddresses` | Expired node re-authenticates via `join_requests` (`purpose = 'reauth'`), keeps `node_id` and IPs, refreshes `expires_at`. |
-| `R89` | Unit / agent | `TestAgent_KeyRotationCrashRecovery` | Crash before commit keeps old key; crash after commit completes `.next` swap without losing both keys. |
-| `R89` | Abuse (`test/abuse`) | `TestAB02_RotateAndReauthProofRequired` | Replayed or bad `AUTHENTICATE` proof fails closed on rotate and re-auth. |
-| `R89` | Abuse (`test/abuse`) | `TestAB13_ExpiryCutoffAndRotationNoExtend` | Direct and relayed traffic stop at `not_after - 5 min`; outage, restart, clock jump, and rotation cannot extend; `enable` refuses expired key. |
-| `R89` | Abuse (`test/abuse`) | `TestAB13_PeerExpiryBlastRadius` | On `1.3`, only the expiring peer is removed; on `1.0`–`1.2`, whole gate closes at earliest expiry (`ADR-205` point 9). |
-| `R89` | Abuse (`test/abuse`) | `TestAB20_KeyRotationStagingPermissions` | Unprivileged user cannot read `.next` / `key-rotation-pending.json` or call `--reauth`. |
-| `R89` | Fuzz (`ADR-082`) | `FuzzParseInteractiveAndRotate` | Corpus + `60 s` (`initial value`) covering `RotateNodeKeyRequest` and `ReauthRequest`. |
-| `R89` | Lab | `test/lab` expiry, approval, and re-auth scenario (`planned`) | Running Linux tunnel stops at `not_after - 5 min`, healthy peers stay up on `1.3`, and node resumes with same IPv4/IPv6 after in-place re-auth. |
+| `R89` | Control protocol / fuzz | `TestRotateNodeKey_RoundTripAndVersionGate`, `TestRotateNodeKey_ValidationAndWireBounds`, `FuzzDecodeRotateNodeKey` | Protocol `1.3` gate, unknown fields, distinct usable X25519 keys, prescan bounds, fuzz coverage. |
+| `R89` | Repository (`store/sqlite`) | `TestAB13_RotateNodeKey_KeepsExpiry`, `TestRotateNodeKey_RefusesReusedAndInvalidKeys`, `TestAB13_RotateNodeKey_StatesAndExpiryMargin`, `TestRotateNodeKey_ConcurrentRotationsLeaveOneCurrentKey` | Keeps ID, addresses, owner/tags, and `expires_at`; idempotent retry; refuses reused/invalid keys and expired/disabled/removed states; concurrent rotations leave one current key. |
+| `R89` | Controller (`challenge`) | `TestKeyRotation_PreservesIDAndAddresses`, `TestAB13_RotationNeverExtendsOrRevives`, `TestAB02_RotationNeedsTheMachineOfTheNode` | Rotation keeps ID, addresses, and `expires_at`; refuses disabled/expired nodes, wrong machine key, and `< 1.3`. |
+| `R89` | Controller (`transport`, `serve`) | `TestTransport_RotateNodeKeySucceedsAndEndsStreamOK`, `TestTransport_RotateNodeKeyWithoutRotatorFailsPrecondition`, `TestTransport_RotateNodeKeyRedactsErrorText`, `TestTransport_RotateNodeKeyRefusedAtMinor2AndAfterSubscription`, `TestObserveChallenge_KeepsKeyRotation` | Stream ends after answer, refuses without rotator, redacts error text, refuses `< 1.3` and post-subscription, `observedChallenge` forwards `KeyRotator`. |
+| `R89` | Agent (`control`, `enrollflow`) | `TestRotateNodeKey_Success`, `TestRotateNodeKey_UnsupportedOnMinor2`, `TestRotateNodeKey_ErrorMapping`, `TestRotateNodeKey_RejectsMismatchedAnswer`, `TestRotateConfig_FormattingRedacts`, `TestReauth_WaysAndOperationIDs`, `TestReauth_PollAfterTheKeyIsInUse`, `TestReauth_Refusals`, `TestReauth_KeepsTheStagedKeysWhileTheyCanStillBeAccepted` | Client protocol exchange, redaction, `EnrollRequest`-based re-auth operation IDs, keeping staged keys on ambiguous errors. |
+| `R89` | Agent (`keys`, `state`) | `TestStageCommitAndRepeat`, `TestCommitNextWrongPublicKeyChangesNothing`, `TestRotationCrashRecovery`, `TestDiscardNext`, `TestWriteAtomicAtRefusesReplacement`, `TestAB20_KeyRotationStagingPermissions`, `TestAB13_AdoptNodeKeyKeepsTheFloor`, `TestAB13_AdoptNodeKeyRefusesOtherNodes` | `keys.next`/`keys.commit` swap and crash recovery, `0600` no-symlink/no-hard-link checks, `AdoptNodeKey` keeps `RevisionFloor`. |
+| `R89` | Agent (`bootstrap`, `netmap`) | `TestAgent_KeyRotationCrashRecovery`, `TestAB13_UnknownNodeKeyChangesNothing`, `TestAB20_KeyRotationStagingPermissions`, `TestAB10_RekeyRestartsUnderTheSameLock`, `TestAB10_FailedCloseNeverRestarts`, `TestAB13_PeerExpiryBlastRadius`, `TestAB13_PeerExpiryFailureEndsTheView` | Crash recovery via `OnOtherSelfKey`, restart under the same `agent.lock`, `1.3` single expired peer removal vs `1.0`–`1.2` full-gate close. |
+| `R89` | CLI (`internal/cli`) | `TestUpReauth_FlagExclusionsAndUsage`, `TestUpReauth_LoginPollingNewCodeOnlyFirstCall`, `TestUpReauth_FirstCallBusyRetriesWithNewCode`, `TestUpReauth_PreauthKeyTextAndJSONAndWipe`, `TestUpRotateKey_TextJSONAndExitCodes` | `--rotate-key` and `--reauth` flags, exclusions, `new_code` sent once, key wiping, exit codes. |
+| `R89` | Lab | `test/lab/join.sh` (`step4a_rotate_a`, `step4_expire_a`, `step4b_reauth_a`) | Key change keeps ID, addresses, and expiry; expiring A stops A->B while B's gate stays open; expired A refuses `--rotate-key` and renews in place with a pre-auth key. `RESULTS PENDING`. |
 
 ## 22 — Delivery, operations, documentation and open decisions
 
@@ -558,11 +563,11 @@ The `R87` tests exist; their results are in the [round 87 record](../records/202
 
 - **Round 87 — Owners, tags, expiry in controller (implemented):** wired migration 14 (`00014_owners_and_tags.sql`) into `laterApplicationTables`, `transitionNodeTx` (deletes `node_tags` on `removed`), `DeleteNetwork`, and `deleteUserTx`; added tag CRUD (`policy:read` for reads, unpaged list), pre-auth/node tags, `admin node set-owner`, `state`/`tag`/`user` node filters, uniform 5-minute expiry margin, `ExpireNodes` sweep (`active` nodes only, `ADR-206`), and `POST .../expire`. Results: [round 87 record](../records/2026-12-28-P3-08-round87-owners-tags-expiry.md).
 - **Round 88 — Join requests, approval, interactive login (implemented; verified on the lab VM):** added migration 15 (`join_requests`), `internal/joincode`, protocol `1.3` (`EnrollRequest.new_code`, `EnrollPending`, `ControllerMessage.enroll_pending`), controller lookup/confirm/approve/reject, `require_approval`, `GET .../nodes?state=pending`, `admin network update --require-approval`, `admin node pending|approve|reject`, `MaintainJoinRequests`, `zedhub up --login`, and `20 s` polling with no held stream. Restore invalidation hook (`ADR-205` point 11) remains for `P5-03`. Record: [round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md).
-- **Round 89 — Key change, re-auth, per-peer expiry, labs (planned):** add `RotateNodeKeyRequest` and `ReauthRequest`, crash-safe `.next` rotation, `Receiver` rotation transition and `1.3` per-peer expiry cutoff, `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab` scenarios.
-- **Operations:** add runbooks (`PG-23`) for approval/rejection, key rotation, forced expiry, stuck `.next` recovery, and `admin node set-owner`. Keep `node_key_expiring_soon` and `pending_node_count` metrics bounded (`PG-27`).
+- **Round 89 — Key change, re-auth, per-peer expiry, labs (implemented; `RESULTS PENDING`):** added `RotateNodeKeyRequest` / `RotateNodeKeyResponse` on protocol `1.3` (no `ReauthRequest`, no operation ID), `observedChallenge.RotateNodeKey` fix, Linux `keys.next` / `keys.commit` staging and `AdoptNodeKey`, `EnrollRequest`-based `Preparer.Reauth`, restart under the same `agent.lock`, `1.3` per-peer expiry removal (`PeerExpiryLead = 5 s`, `initial value`), `zedhub up --rotate-key`, `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab/join.sh` steps `step4a_rotate_a` and `step4b_reauth_a`. Record: [round 89 record](../records/2026-12-28-P3-08-round89-key-change-and-reauth.md).
+- **Operations:** add runbooks (`PG-23`) for approval/rejection, key rotation, forced expiry, stuck `keys.next`/`keys.commit` recovery, and `admin node set-owner`. Keep `node_key_expiring_soon` and `pending_node_count` metrics bounded (`PG-27`).
 - **Doc updates (separate from this draft):** update [01-MANAGEMENT-API.md](../../docs/API/01-MANAGEMENT-API.md), [00-DATA-MODEL.md](../../docs/DATABASE/00-DATA-MODEL.md), [09-ENROLLMENT-AND-NODE-LIFECYCLE.md](../../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), and [00-CONTROL-PROTOCOL.md](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) as each round lands. Add a `MEMORY/records/` entry and update `TASKS/PROGRESS.md` and `TASKS/PHASE-3-POLICY-IDENTITY-DNS.md` in each round's commit.
 
-### 22.2 Decisions (closed by `ADR-205` and `ADR-206`)
+### 22.2 Decisions (closed by `ADR-205`, `ADR-206`, and `ADR-208`)
 
 - `OD-P3-08-1` (`ADR-205` point 2): On a network requiring approval, every new device waits in `join_requests`, including one with a pre-auth key, and the request uses up a single-use key.
 - `OD-P3-08-2` (`ADR-205` point 1): Waiting devices live in `join_requests` with no addresses; IPv4/IPv6 are allocated only when the node is created on approval or activation.
@@ -575,19 +580,21 @@ The `R87` tests exist; their results are in the [round 87 record](../records/202
 - `OD-P3-08-9` (`ADR-205` point 5): A tag carried by a node or a usable pre-auth key cannot be deleted; pre-auth keys with tags require `node:tag`, and their tags never change.
 - `ADR-206` completes `ADR-205`: disabled nodes never expire by time; re-authentication belongs to the existing node with that machine key, requires the owner or an admin to confirm, needs no second approval, keeps owner and tags, and requires matching tags for a pre-auth key; single-use keys stay consumed on rejection/expiry; no per-code wrong-attempt counter is kept; codes work only for accounts with a role in the network; a global `owner` who confirms owns the node.
 
+- `ADR-208` replaces the planned `ReauthRequest`, rotation operation ID, and `key-rotation-pending.json` file with `RotateNodeKeyRequest` / `RotateNodeKeyResponse` (both keys together, no operation ID), `EnrollRequest` for re-authentication, `keys.next` / `keys.commit` staging, and restart under the same `agent.lock`.
+
 ### 22.3 Remaining contradictions and gaps in current code and docs
 
-1. **Peer expiry closes entire gate:** `internal/agent/netmap/receiver.go` (`earliestKeyExpiry`, `computeMonotonicLease`, `updatePeerDeadlineLocked`) caps the node's entire `monoDeadline` by the earliest expiring peer, whereas `hub.go` (`computeSnapshotLease`) uses only the recipient's key expiry. Addressed by protocol `1.3` in round 89.
+1. **Store vs wire disco key on rotation:** `store.RotateNodeKeyParams.DiscoPubKey` is nullable (`*[32]byte`), allowing a nil or unchanged disco key in `repo_rotate.go`, whereas the wire protocol (`controlproto.ValidateRotateNodeKeyRequest`, `ADR-208` point 3) always requires both keys to be present and different.
 2. **Restore invalidation hook not implemented yet:** `00015_join_requests.sql` defines outcomes `('approved', 'rejected', 'expired', 'voided')` (no `'invalidated'`), and voiding open login codes on database restore (`ADR-205` point 11) waits for `P5-03`.
 3. **No console login page yet:** confirmation uses `POST /api/v1/enrollments/lookup` and `POST /api/v1/enrollments/confirm` directly until `P4-02`.
 4. **Known capacity limit (`AB-05`):** a device that knows the network ID can fill the `16` `awaiting_user` places of that network for `10 min` (`initial values`).
-5. **Audit action name on direct confirmation:** `httpapi/joinroutes.go` writes `join_request.confirm` for both pending and direct confirmation; `store.AuditActionNodeEnrollInteractive` is defined in `store/joinrequests.go` but not yet used there.
+5. **Audit action name on direct confirmation:** `httpapi/joinroutes.go` writes `join_request.confirm` for both pending and direct confirmation; there is no separate audit action for an interactive enrollment that activates at once.
 6. **Per-account limiter only:** `joinLimit` in `httpapi/joinroutes.go` checks account ID only (not trusted source IP until Phase 5).
 7. **Fuzzing gap:** `joincode.FuzzParse` exists; no dedicated `FuzzDecodeEnrollPending` target was added in `internal/controlproto/parser_inventory_fuzz_test.go`.
 
 ### 22.4 Pre-readiness check
 
 - All 22 sections are present.
-- The status line separates implemented rounds 87 and 88 (verified on the lab VM) from planned round 89 and `P4-02`.
+- The status line covers rounds 87, 88 (verified on the lab VM), and 89 (`RESULTS PENDING`), with the console login page planned for `P4-02`.
 - All unmeasured numbers carry `initial value` or `target`.
 - No new `ADR`, `FR`, `NFR`, `AC`, `AB`, `PG`, or `SG` numbers appear.

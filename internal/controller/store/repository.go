@@ -56,6 +56,9 @@ type Repository interface {
 	// reports whether it changed anything. The same key again is a no-op; any
 	// other key, or a key of another node, returns ErrConflict (ADR-173).
 	SetNodeDiscoKey(ctx context.Context, params SetNodeDiscoKeyParams) (bool, error)
+	// RotateNodeKey replaces the WireGuard key (and disco key) of an active
+	// node whose key is still usable, keeping the original expiry (ADR-205 point 8).
+	RotateNodeKey(ctx context.Context, params RotateNodeKeyParams) (*NodeRecord, error)
 	// SetNodeNetmapFilter records whether the netmaps of a node can carry a policy filter (ADR-203).
 	SetNodeNetmapFilter(ctx context.Context, networkID, nodeID ID, filter bool, nowUnix int64) error
 	FilterNodes(ctx context.Context, networkID ID, filter NodeFilter, page PageRequest) (*Page[NodeRecord], error)

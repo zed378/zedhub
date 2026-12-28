@@ -108,7 +108,7 @@ func TestAB03_AB12_Netmap_WithdrawOneOfTwoEchoGrants(t *testing.T) {
 
 	if err := h.repo.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
 		NetworkID: network, SourceNodeID: nodes[1].id, DestNodeID: nodes[0].id, NowUnix: now + 1,
-		Audit: store.AuditInput{Actor: "test", Action: "grant.delete", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
+		Audit: store.AuditInput{Actor: "test", Action: "grant.revoke", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
 	}); err != nil {
 		t.Fatal(err)
 	}

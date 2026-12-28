@@ -15,6 +15,7 @@ import (
 )
 
 type retentionRepo struct {
+	pruneAudit func(store.PruneAuditParams) (int64, error)
 	store.Repository
 	prune            func(ctx context.Context, now int64) error
 	pruneRevocations func(ctx context.Context, now int64) error
@@ -53,6 +54,16 @@ func (r retentionRepo) PruneReplays(_ context.Context, _ int64, limit int) (int6
 		panic("unexpected maintenance limit")
 	}
 	return 0, nil
+}
+
+func (r retentionRepo) PruneAuditEvents(_ context.Context, p store.PruneAuditParams) (int64, error) {
+	if p.Limit != 1000 {
+		panic("unexpected maintenance limit")
+	}
+	if r.pruneAudit == nil {
+		return 0, nil
+	}
+	return r.pruneAudit(p)
 }
 
 func (r retentionRepo) PruneExpiredRelayRevocations(ctx context.Context, now int64, limit int) (int64, error) {
@@ -96,7 +107,7 @@ func TestADR142_MaintenanceClockAndJoin(t *testing.T) {
 		defer cancel()
 		var seen []int64
 		joined := make(chan struct{})
-		worker := maintainedPublisher{
+		worker := &maintainedPublisher{
 			controllerPublisher: retentionPublisher{joined: joined},
 			repo:                retentionRepo{prune: func(_ context.Context, now int64) error { seen = append(seen, now); return nil }},
 			now:                 func() time.Time { return time.Unix(123456789, 0) },
@@ -126,7 +137,7 @@ func TestADR153_MaintenanceFailureRetriesWithBackoff(t *testing.T) {
 		var passes []time.Duration
 		joined := make(chan struct{})
 		var log bytes.Buffer
-		worker := maintainedPublisher{
+		worker := &maintainedPublisher{
 			controllerPublisher: retentionPublisher{joined: joined},
 			repo: retentionRepo{prune: func(context.Context, int64) error {
 				passes = append(passes, time.Since(start))
@@ -200,7 +211,7 @@ func TestADR153_MaintenanceBackoffStillStops(t *testing.T) {
 				if stop == "cancel with failing publisher" {
 					publisher.stopErr = publisherFailure
 				}
-				worker := maintainedPublisher{
+				worker := &maintainedPublisher{
 					controllerPublisher: publisher,
 					repo: retentionRepo{prune: func(ctx context.Context, _ int64) error {
 						if stop == "cancel during pass" {
@@ -260,7 +271,7 @@ func TestADR153_MaintenancePublisherExitDuringPass(t *testing.T) {
 				joined, fail := make(chan struct{}), make(chan error, 1)
 				passStarted, passExited := make(chan struct{}), make(chan struct{})
 				var log bytes.Buffer
-				worker := maintainedPublisher{
+				worker := &maintainedPublisher{
 					controllerPublisher: retentionPublisher{joined: joined, fail: fail},
 					repo: retentionRepo{prune: func(ctx context.Context, _ int64) error {
 						close(passStarted)
@@ -303,4 +314,38 @@ func TestADR153_MaintenancePublisherExitDuringPass(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Q-10: old audit events go away once an hour, and at once while more is waiting.
+func TestAuditRetentionSchedule(t *testing.T) {
+	const start = int64(1_800_000_000)
+	now, calls, deleted := start, 0, int64(1000)
+	var last store.PruneAuditParams
+	p := &maintainedPublisher{now: func() time.Time { return time.Unix(now, 0) }, repo: retentionRepo{
+		prune: func(context.Context, int64) error { return nil },
+		pruneAudit: func(in store.PruneAuditParams) (int64, error) {
+			calls, last = calls+1, in
+			if deleted < 0 {
+				return 0, store.ErrBusy
+			}
+			return deleted, nil
+		},
+	}}
+	pass := func(at, result int64, wantCalls int, wantErr error) {
+		t.Helper()
+		now, deleted = at, result
+		if err := p.pass(t.Context()); !errors.Is(err, wantErr) || calls != wantCalls {
+			t.Fatalf("at %d: %d calls and error %v, want %d and %v", at-start, calls, err, wantCalls, wantErr)
+		}
+	}
+	pass(start, 1000, 1, nil)
+	pass(start+1, -1, 2, store.ErrBusy)
+	pass(start+2, 7, 3, nil)
+	if last.CutoffUnix != start+2-365*24*60*60 || last.Audit.Actor != "system:retention" || last.Audit.Validate() != nil {
+		t.Fatalf("prune parameters %+v", last)
+	}
+	pass(start+3, 0, 3, nil)
+	pass(start+2+3599, 0, 3, nil)
+	pass(start+2+3600, 0, 4, nil)
+	pass(start-90000, 0, 5, nil) // The clock went back by more than a day.
 }

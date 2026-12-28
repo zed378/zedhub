@@ -106,10 +106,14 @@ func TestAB02_AB13_RevocationFlow(t *testing.T) {
 				// margin makes it do in service.
 				h.clock.Advance(time.Duration(selfB.GetNodeKeyExpiresUnixS()-h.clock.Now().Unix())*time.Second - controllernetmap.DefaultKeyExpiryMargin - time.Second)
 			}
+			action := map[store.NodeState]string{
+				store.NodeStateDisabled: store.AuditActionNodeDisable, store.NodeStateExpired: store.AuditActionNodeExpire,
+				store.NodeStateRemoved: store.AuditActionNodeRemove,
+			}[state]
 			now := h.clock.Now().Unix()
 			if _, err := h.repo.TransitionNodeState(ctx, store.TransitionNodeStateParams{
 				NetworkID: networkID, NodeID: nodeB, ToState: state, NowUnix: now,
-				Audit: store.AuditInput{Actor: "test", Action: "node." + string(state), TargetType: "node",
+				Audit: store.AuditInput{Actor: "test", Action: action, TargetType: "node",
 					TargetID: &nodeB, Outcome: "success", MetadataJSON: "{}", OccurredAt: now},
 			}); err != nil {
 				t.Fatal(err)

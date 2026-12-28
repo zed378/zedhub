@@ -28,7 +28,9 @@ func TestAB15_CrossNetworkNodeMutationsPreserveAllState(t *testing.T) {
 				t.Fatal(err)
 			}
 			nodeID := enrolled.Node.Node.NodeID
-			audit := testAudit("node."+operation, "node", &nodeID, now+2)
+			audit := testAudit(map[string]string{
+				"rename": store.AuditActionNodeRename, "endpoint": store.AuditActionNodeEndpointSet, "disable": store.AuditActionNodeDisable,
+			}[operation], "node", &nodeID, now+2)
 			before := enrollmentState(t, s)
 			var result *store.NodeRecord
 			switch operation {

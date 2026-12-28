@@ -242,7 +242,7 @@ func testPreAuthSingleUseRaceAndRetry(t *testing.T, factory Factory) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &credID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -459,7 +459,7 @@ func testPreAuthNetworkScopedLookupTag(t *testing.T, factory Factory) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &c1, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &c1, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential net1: %v", err)
 	}
@@ -476,7 +476,7 @@ func testPreAuthNetworkScopedLookupTag(t *testing.T, factory Factory) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &cDup, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &cDup, now),
 	}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("duplicate lookup_tag in same network err = %v, want ErrConflict", err)
 	}
@@ -493,7 +493,7 @@ func testPreAuthNetworkScopedLookupTag(t *testing.T, factory Factory) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &c2, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &c2, now),
 	}); err != nil {
 		t.Fatalf("equal lookup_tag in distinct network failed: %v", err)
 	}
@@ -506,7 +506,7 @@ func testPreAuthNetworkScopedLookupTag(t *testing.T, factory Factory) {
 		NetworkID:    net2,
 		CredentialID: c1,
 		RevokedAt:    now + 10,
-		Audit:        newAudit("preauthkey.revoke", "preauth_credential", &c1, now+10),
+		Audit:        newAudit("preauth_key.revoke", "preauth_credential", &c1, now+10),
 	}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("cross-network RevokePreAuthCredential err = %v, want ErrNotFound", err)
 	}
@@ -516,7 +516,7 @@ func testPreAuthNetworkScopedLookupTag(t *testing.T, factory Factory) {
 		NetworkID:    net1,
 		CredentialID: c1,
 		RevokedAt:    now + 11,
-		Audit:        newAudit("preauthkey.revoke", "preauth_credential", &c1, now+11),
+		Audit:        newAudit("preauth_key.revoke", "preauth_credential", &c1, now+11),
 	}); err != nil {
 		t.Fatalf("RevokePreAuthCredential net1: %v", err)
 	}
@@ -572,7 +572,7 @@ func testAddressUniquenessAndNoReuseAfterRemoval(t *testing.T, factory Factory) 
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &credID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -749,7 +749,7 @@ func testEchoGrantsConstraintsAndAtomicity(t *testing.T, factory Factory) {
 			CreatedAt:       now,
 			ExpiresAt:       now + 3600,
 			CreatedBy:       "cli:zedhub-controller-admin",
-			Audit:           newAudit("preauthkey.create", "preauth_credential", &cid, now),
+			Audit:           newAudit("preauth_key.create", "preauth_credential", &cid, now),
 		}); err != nil {
 			t.Fatalf("CreatePreAuthCredential: %v", err)
 		}
@@ -851,7 +851,7 @@ func testEchoGrantsConstraintsAndAtomicity(t *testing.T, factory Factory) {
 		SourceNodeID: nodeA,
 		DestNodeID:   nodeB,
 		NowUnix:      now + 5,
-		Audit:        newAudit("grant.delete", "echo_grant", &grantID, now+5),
+		Audit:        newAudit("grant.revoke", "echo_grant", &grantID, now+5),
 	}); err != nil {
 		t.Fatalf("DeleteEchoGrant: %v", err)
 	}
@@ -900,7 +900,7 @@ func testNetmapSnapshotCutoverAndMonotonicOutbox(t *testing.T, factory Factory) 
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -1129,7 +1129,7 @@ func testRetentionAndOutboxPruning(t *testing.T, factory Factory) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -1532,7 +1532,7 @@ func testNodeEndpointAndGlobalOutbox(t *testing.T, factory Factory) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           newAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           newAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}

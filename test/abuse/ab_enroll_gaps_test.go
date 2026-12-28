@@ -147,7 +147,7 @@ func (g *enrollGapHarness) issueKey(t *testing.T, netID store.ID, reusable bool,
 		CreatedAt:       nowUnix,
 		ExpiresAt:       nowUnix + int64(ttl/time.Second),
 		CreatedBy:       "host command: test",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &credID, nowUnix),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &credID, nowUnix),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestAB01_AuditFailureRollsBackMutation(t *testing.T) {
 		CreatedAt:       nowUnix,
 		ExpiresAt:       nowUnix + 3600,
 		CreatedBy:       "host command: test",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &cidFail, nowUnix),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &cidFail, nowUnix),
 	}); err == nil {
 		t.Fatal("CreatePreAuthCredential succeeded despite audit failure")
 	}
@@ -333,7 +333,7 @@ func TestAB01_AuditFailureRollsBackMutation(t *testing.T) {
 		NetworkID:    g.netA.NetworkID,
 		CredentialID: revKeyID,
 		RevokedAt:    g.clock.Now().Unix(),
-		Audit:        auditFor("preauthkey.revoke", "preauth_credential", &revKeyID, g.clock.Now().Unix()),
+		Audit:        auditFor("preauth_key.revoke", "preauth_credential", &revKeyID, g.clock.Now().Unix()),
 	}); err == nil {
 		t.Fatal("RevokePreAuthCredential succeeded despite audit failure")
 	}
@@ -564,7 +564,7 @@ func TestAB01_PreAuthKey_ReusableRespectsExpiryAndRevocation(t *testing.T) {
 		NetworkID:    g.netA.NetworkID,
 		CredentialID: revID,
 		RevokedAt:    g.clock.Now().Unix(),
-		Audit:        auditFor("preauthkey.revoke", "preauth_credential", &revID, g.clock.Now().Unix()),
+		Audit:        auditFor("preauth_key.revoke", "preauth_credential", &revID, g.clock.Now().Unix()),
 	}); err != nil {
 		t.Fatalf("RevokePreAuthCredential: %v", err)
 	}
@@ -716,7 +716,7 @@ func TestAB01_P105_EnrollRetryBoundaryAfterKeyExpiryDisabledRemovedAndRevoked(t 
 		NetworkID:    g.netA.NetworkID,
 		CredentialID: k3ID,
 		RevokedAt:    g.clock.Now().Unix(),
-		Audit:        auditFor("preauthkey.revoke", "preauth_credential", &k3ID, g.clock.Now().Unix()),
+		Audit:        auditFor("preauth_key.revoke", "preauth_credential", &k3ID, g.clock.Now().Unix()),
 	}); err != nil {
 		t.Fatal(err)
 	}

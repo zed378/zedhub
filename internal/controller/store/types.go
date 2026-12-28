@@ -177,6 +177,9 @@ func (a AuditInput) Validate() error {
 	if a.Action == "" {
 		return fmt.Errorf("%w: audit action is required", ErrInvalidInput)
 	}
+	if !IsAuditAction(a.Action) {
+		return fmt.Errorf("%w: unknown audit action", ErrInvalidInput)
+	}
 	if a.TargetType == "" {
 		return fmt.Errorf("%w: audit target type is required", ErrInvalidInput)
 	}

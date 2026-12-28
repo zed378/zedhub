@@ -255,7 +255,7 @@ func TestAB12_Netmap_GrantRevocationRemovesPeerOnLiveStream(t *testing.T) {
 	}
 	if err := repo.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
 		NetworkID: networkID, SourceNodeID: a, DestNodeID: b, NowUnix: now + 1,
-		Audit: store.AuditInput{Actor: "test", Action: "grant.delete", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
+		Audit: store.AuditInput{Actor: "test", Action: "grant.revoke", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
 	}); err != nil {
 		t.Fatal(err)
 	}

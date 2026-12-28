@@ -146,7 +146,7 @@ func TestSQLite_ForeignKeysAndDeleteRestrict(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           testAudit("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           testAudit("preauth_key.create", "preauth_credential", &credID, now),
 	}); !errors.Is(err, store.ErrForeignKey) {
 		t.Fatalf("dangling network FK err = %v, want ErrForeignKey", err)
 	}
@@ -162,7 +162,7 @@ func TestSQLite_ForeignKeysAndDeleteRestrict(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           testAudit("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           testAudit("preauth_key.create", "preauth_credential", &credID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestSQLite_PolicyRevisionExhaustion(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           testAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           testAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -563,7 +563,7 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           testAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           testAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -706,7 +706,7 @@ func TestSQLite_FaultInjectionAtomicRollback(t *testing.T) {
 				SourceNodeID: nA,
 				DestNodeID:   nB,
 				NowUnix:      now + 11,
-				Audit:        testAudit("grant.delete", "echo_grant", &gid, now+11),
+				Audit:        testAudit("grant.revoke", "echo_grant", &gid, now+11),
 			})
 			s.SetFaultHookForTesting("")
 			if delErr == nil {
@@ -1861,6 +1861,12 @@ func TestSQLite_UpdateNetworkRequireApprovalToggle(t *testing.T) {
 	if !strings.Contains(updates[2], `"requireApprovalBefore":true`) || !strings.Contains(updates[2], `"requireApprovalAfter":false`) {
 		t.Fatalf("disable audit metadata = %s", updates[2])
 	}
+}
+
+// stateAction names the audit action that leads to a node state.
+var stateAction = map[store.NodeState]string{
+	store.NodeStateActive: store.AuditActionNodeEnable, store.NodeStateDisabled: store.AuditActionNodeDisable,
+	store.NodeStateExpired: store.AuditActionNodeExpire, store.NodeStateRemoved: store.AuditActionNodeRemove,
 }
 
 func testAudit(action, targetType string, targetID *store.ID, now int64) store.AuditInput {

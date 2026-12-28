@@ -96,7 +96,7 @@ func TestAB01_PreAuthSingleUseRaceAndReplay(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &credID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestAB01_PreAuthExpiryRevocationWrongNetworkAndApproval(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 100,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &credID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -276,7 +276,7 @@ func TestAB01_PreAuthExpiryRevocationWrongNetworkAndApproval(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 100,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &appCredID, now),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &appCredID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential(approvalNet): %v", err)
 	}
@@ -316,7 +316,7 @@ func TestAB01_PreAuthExpiryRevocationWrongNetworkAndApproval(t *testing.T) {
 		NetworkID:    net1,
 		CredentialID: credID,
 		RevokedAt:    now + 20,
-		Audit:        auditFor("preauthkey.revoke", "preauth_credential", &credID, now+20),
+		Audit:        auditFor("preauth_key.revoke", "preauth_credential", &credID, now+20),
 	}); err != nil {
 		t.Fatalf("RevokePreAuthCredential: %v", err)
 	}

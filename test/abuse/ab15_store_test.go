@@ -55,7 +55,7 @@ func TestAB15_StoreCrossNetworkGrantAndRollbackAtomicity(t *testing.T) {
 			CreatedAt:       now,
 			ExpiresAt:       now + 3600,
 			CreatedBy:       "cli:zedhub-controller-admin",
-			Audit:           auditFor("preauthkey.create", "preauth_credential", &cid, now),
+			Audit:           auditFor("preauth_key.create", "preauth_credential", &cid, now),
 		}); err != nil {
 			t.Fatalf("CreatePreAuthCredential: %v", err)
 		}

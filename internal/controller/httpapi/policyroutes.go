@@ -28,16 +28,30 @@ type policyTestView struct {
 	Passed bool `json:"passed"`
 }
 
+type unfilteredNodesView struct {
+	Count   int      `json:"count"`
+	NodeIDs []string `json:"nodeIds"`
+}
+
 type policyView struct {
-	Mode             string            `json:"mode"`
-	Revision         string            `json:"revision"`
-	DocumentRevision *string           `json:"documentRevision"`
-	Policy           json.RawMessage   `json:"policy"`
-	Warnings         []policyIssueView `json:"warnings"`
-	WarningCount     int               `json:"warningCount"`
+	Mode                   string              `json:"mode"`
+	Revision               string              `json:"revision"`
+	DocumentRevision       *string             `json:"documentRevision"`
+	Policy                 json.RawMessage     `json:"policy"`
+	Warnings               []policyIssueView   `json:"warnings"`
+	WarningCount           int                 `json:"warningCount"`
+	NodesWithoutPortFilter unfilteredNodesView `json:"nodesWithoutPortFilter"`
 }
 
 func decimal(n uint64) string { return strconv.FormatUint(n, 10) }
+
+func viewUnfilteredNodes(ids []store.ID) unfilteredNodesView {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, id.String())
+	}
+	return unfilteredNodesView{Count: len(out), NodeIDs: out}
+}
 
 func viewIssue(i store.PolicyIssue) policyIssueView {
 	v := policyIssueView{Code: i.Code, Pointer: i.Pointer}
@@ -56,8 +70,14 @@ func viewTests(results []store.PolicyTestResult) []policyTestView {
 }
 
 func writePolicy(req *request, p *store.PolicyStatus) error {
-	v := policyView{Mode: "legacy", Revision: decimal(p.Revision), Policy: p.Document,
-		Warnings: make([]policyIssueView, 0, len(p.Warnings)), WarningCount: p.WarningCount}
+	v := policyView{
+		Mode:                   "legacy",
+		Revision:               decimal(p.Revision),
+		Policy:                 p.Document,
+		Warnings:               make([]policyIssueView, 0, len(p.Warnings)),
+		WarningCount:           p.WarningCount,
+		NodesWithoutPortFilter: viewUnfilteredNodes(p.UnfilteredNodes),
+	}
 	if p.Active {
 		at := decimal(p.DocumentRevision)
 		v.Mode, v.DocumentRevision = "active", &at
@@ -160,10 +180,11 @@ func (a *API) validatePolicy(req *request) error {
 		return err
 	}
 	writeJSON(req.w, http.StatusOK, struct {
-		Valid           bool             `json:"valid"`
-		CheckedRevision string           `json:"checkedRevision"`
-		Tests           []policyTestView `json:"tests"`
-	}{true, decimal(c.Revision), viewTests(c.Tests)})
+		Valid                  bool                `json:"valid"`
+		CheckedRevision        string              `json:"checkedRevision"`
+		Tests                  []policyTestView    `json:"tests"`
+		NodesWithoutPortFilter unfilteredNodesView `json:"nodesWithoutPortFilter"`
+	}{true, decimal(c.Revision), viewTests(c.Tests), viewUnfilteredNodes(c.UnfilteredNodes)})
 	return nil
 }
 

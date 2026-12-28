@@ -15,16 +15,21 @@ const (
 	maintenanceRetryMax = 30 * time.Second
 )
 
+// auditPruneInterval is in seconds (initial value, ADR-210).
+const auditPruneInterval = int64(60 * 60)
+
 // maintainedPublisher shares the existing poll cadence and lifecycle owner.
-// ADR-142 maintenance never invokes audit or outbox retention.
+// It never invokes outbox retention (ADR-142).
 type maintainedPublisher struct {
 	controllerPublisher
 	repo   store.Repository
 	now    func() time.Time
 	events *EventLogger
+	// nextAudit is the Unix time of the next look for old audit events.
+	nextAudit int64
 }
 
-func (p maintainedPublisher) pass(ctx context.Context) error {
+func (p *maintainedPublisher) pass(ctx context.Context) error {
 	now := p.now().Unix()
 	if _, err := p.repo.ExpireNodes(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
@@ -41,11 +46,40 @@ func (p maintainedPublisher) pass(ctx context.Context) error {
 	if _, err := p.repo.PruneSessions(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}
-	_, err := p.repo.PruneReplays(ctx, now, store.MaxMaintenanceBatchRows)
-	return err
+	if _, err := p.repo.PruneReplays(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
+		return err
+	}
+	return p.pruneAudit(ctx, now)
 }
 
-func (p maintainedPublisher) Run(ctx context.Context) error {
+// pruneAudit applies the retention of Q-10. A full batch means that more is
+// waiting, so the next pass goes on at once.
+func (p *maintainedPublisher) pruneAudit(ctx context.Context, now int64) error {
+	// A clock before 1971 is wrong, and the cutoff below could wrap around.
+	if now < store.AuditRetentionSeconds {
+		return nil
+	}
+	// The second test covers a clock that went back.
+	if now < p.nextAudit && p.nextAudit-now <= auditPruneInterval {
+		return nil
+	}
+	n, err := p.repo.PruneAuditEvents(ctx, store.PruneAuditParams{
+		CutoffUnix: now - store.AuditRetentionSeconds, Limit: store.MaxMaintenanceBatchRows,
+		Audit: store.AuditInput{
+			Actor: store.AuditActorRetention, Action: store.AuditActionAuditPrune, TargetType: "audit_events",
+			Outcome: "success", OccurredAt: now,
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if n < store.MaxMaintenanceBatchRows {
+		p.nextAudit = now + auditPruneInterval
+	}
+	return nil
+}
+
+func (p *maintainedPublisher) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {

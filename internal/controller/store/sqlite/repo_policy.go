@@ -152,33 +152,33 @@ func policyFactsTx(ctx context.Context, tx *sql.Tx, net *store.Network, doc *pol
 }
 
 // appliedPolicyTx applies the policy in force. Without a policy it returns nil.
-func appliedPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, nowUnix *int64, tests bool) (*policyHead, *policy.Policy, error) {
+func appliedPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, nowUnix *int64, tests bool) (*policyHead, *policy.Policy, []policy.Node, error) {
 	head, err := policyHeadTx(ctx, tx, net.NetworkID)
 	if err != nil || head == nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	doc, err := policy.Parse(head.raw)
 	if err != nil {
-		return nil, nil, store.ErrStorage
+		return nil, nil, nil, store.ErrStorage
 	}
 	if !tests {
 		doc.Tests = nil
 	}
 	facts, err := policyFactsTx(ctx, tx, net, doc, nowUnix)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	p, err := policy.Apply(doc, facts)
 	if err != nil {
-		return nil, nil, store.ErrStorage
+		return nil, nil, nil, store.ErrStorage
 	}
-	return head, p, nil
+	return head, p, facts.Nodes, nil
 }
 
 // activePolicyTx returns the policy that decides who sees whom, or nil when the
 // echo grants do.
 func activePolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, nowUnix *int64) (*policy.Policy, error) {
-	_, p, err := appliedPolicyTx(ctx, tx, net, nowUnix, false)
+	_, p, _, err := appliedPolicyTx(ctx, tx, net, nowUnix, false)
 	return p, err
 }
 
@@ -352,6 +352,8 @@ type submittedPolicy struct {
 	tests    []store.PolicyTestResult
 	head     *policyHead
 	imported bool
+	policy   *policy.Policy
+	nodes    []policy.Node
 }
 
 // checkPolicyTx decides about a submitted policy. Publication runs it in its own
@@ -412,6 +414,51 @@ func checkPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, raw []by
 	if p.OversizedViews() > 0 {
 		return nil, reject(&policy.Error{Code: policy.CodeLimitExceeded, Pointer: "/allow", Offset: -1}, nil)
 	}
+	out.policy, out.nodes = p, facts.Nodes
+	return out, nil
+}
+
+// unfilteredNodesTx lists the nodes that get no peer because their own rules need
+// the filter of protocol 1.2 and their last session was older. It applies the
+// condition of the netmap compiler (ADR-202, ADR-211).
+func unfilteredNodesTx(ctx context.Context, tx *sql.Tx, networkID store.ID, p *policy.Policy, nodes []policy.Node) ([]store.ID, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT node_id FROM nodes WHERE network_id = ? AND state = 'active' AND netmap_filter = 0`, networkID[:])
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	old := map[store.ID]bool{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		id, err := bytesToID(raw)
+		if err != nil {
+			return nil, err
+		}
+		old[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []store.ID
+	for i := range nodes { // At most policy.MaxNodes, ordered by ID.
+		if !old[nodes[i].ID] {
+			continue
+		}
+		v, err := p.View(nodes[i].ID)
+		if errors.Is(err, policy.ErrViewTooLarge) {
+			continue // Empty on every version, and a warning already.
+		}
+		if err != nil {
+			return nil, store.ErrStorage
+		}
+		if !v.EchoOnly() {
+			out = append(out, nodes[i].ID)
+		}
+	}
 	return out, nil
 }
 
@@ -433,7 +480,7 @@ func readPolicyTx(ctx context.Context, tx *sql.Tx, networkID store.ID, nowUnix i
 		return nil, err
 	}
 	out := &store.PolicyStatus{NetworkID: networkID, Revision: net.PolicyRevision}
-	head, p, err := appliedPolicyTx(ctx, tx, net, &nowUnix, true)
+	head, p, nodes, err := appliedPolicyTx(ctx, tx, net, &nowUnix, true)
 	if err != nil {
 		return nil, err
 	}
@@ -443,6 +490,10 @@ func readPolicyTx(ctx context.Context, tx *sql.Tx, networkID store.ID, nowUnix i
 	}
 	out.Active, out.DocumentRevision, out.Document = true, head.revision, head.raw
 	out.Warnings, out.WarningCount = policyWarnings(p, store.MaxPolicyWarnings)
+	out.UnfilteredNodes, err = unfilteredNodesTx(ctx, tx, networkID, p, nodes)
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -469,7 +520,15 @@ func (s *Store) CheckPolicy(ctx context.Context, networkID store.ID, document []
 		if err != nil {
 			return err
 		}
-		out = &store.PolicyCheck{Revision: net.PolicyRevision, Tests: c.tests}
+		nodes, err := unfilteredNodesTx(ctx, tx, networkID, c.policy, c.nodes)
+		if err != nil {
+			return err
+		}
+		out = &store.PolicyCheck{
+			Revision:        net.PolicyRevision,
+			Tests:           c.tests,
+			UnfilteredNodes: nodes,
+		}
 		return nil
 	})
 	if err != nil {
@@ -511,9 +570,9 @@ func (s *Store) insertPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Netwo
 	if err != nil {
 		return err
 	}
-	action, origin := "policy.publish", "publish"
+	action, origin := store.AuditActionPolicyPublish, "publish"
 	if c.imported {
-		action, origin = "policy.importEcho", "echoImport"
+		action, origin = store.AuditActionPolicyImport, "echoImport"
 	}
 	if err := s.checkFault("policy_insert"); err != nil {
 		return err
@@ -558,7 +617,7 @@ func addPolicyWarnings(ctx context.Context, tx *sql.Tx, networkID store.ID, in s
 	net, err := getNetworkTx(ctx, tx, networkID)
 	var p *policy.Policy
 	if err == nil {
-		_, p, err = appliedPolicyTx(ctx, tx, net, &nowUnix, true)
+		_, p, _, err = appliedPolicyTx(ctx, tx, net, &nowUnix, true)
 	}
 	switch {
 	case err != nil:

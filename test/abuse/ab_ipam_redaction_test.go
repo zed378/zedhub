@@ -97,7 +97,7 @@ func TestAB21_IPAM_AllocationFailureDiagnostics(t *testing.T) {
 		CredentialID: credID, NetworkID: netID, VerifierVersion: store.PreAuthVerifierVersionV1,
 		Salt: salt, LookupTag: tag, Verifier: verifier, Reusable: true,
 		CreatedAt: now, ExpiresAt: now + 3600, CreatedBy: "host command: test",
-		Audit: audit("preauthkey.create", "preauth_credential"),
+		Audit: audit("preauth_key.create", "preauth_credential"),
 	})
 	if err != nil {
 		t.Fatal("create credential failed")

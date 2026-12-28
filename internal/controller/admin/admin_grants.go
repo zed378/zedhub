@@ -100,7 +100,7 @@ func runGrantCreate(ctx context.Context, args []string, stdout io.Writer, opts O
 		CreatedBy:    "host command: admin grant create",
 		Audit: store.AuditInput{
 			Actor:      "host command: admin grant create",
-			Action:     "grant.create",
+			Action:     store.AuditActionGrantCreate,
 			TargetType: "echo_grant",
 			TargetID:   &grantID,
 			Outcome:    "success",
@@ -227,7 +227,7 @@ func runGrantRevoke(ctx context.Context, args []string, stdout io.Writer, opts O
 		NowUnix:      nowUnix,
 		Audit: store.AuditInput{
 			Actor:      "host command: admin grant revoke",
-			Action:     "grant.revoke",
+			Action:     store.AuditActionGrantRevoke,
 			TargetType: "echo_grant",
 			Outcome:    "success",
 			MetadataJSON: marshalAuditMeta(map[string]any{

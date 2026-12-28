@@ -32,7 +32,7 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 		_, err := s.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
 			CredentialID: credential, NetworkID: network, VerifierVersion: 1, Salt: salt,
 			LookupTag: tag, Verifier: verifier, CreatedAt: now, ExpiresAt: now + 3600,
-			CreatedBy: "test", Audit: testAudit("preauthkey.create", "preauth_credential", &credential, now),
+			CreatedBy: "test", Audit: testAudit("preauth_key.create", "preauth_credential", &credential, now),
 		})
 		return err
 	}
@@ -131,7 +131,7 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 		return func(s *sqlite.Store) error {
 			_, err := s.RevokePreAuthCredential(ctx, store.RevokePreAuthCredentialParams{
 				NetworkID: network, CredentialID: credential, RevokedAt: now + 1,
-				Audit: testAudit("preauthkey.revoke", "preauth_credential", &credential, now+1),
+				Audit: testAudit("preauth_key.revoke", "preauth_credential", &credential, now+1),
 			})
 			return err
 		}
@@ -162,7 +162,7 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 		return func(s *sqlite.Store) error {
 			_, err := s.SetNodeEndpoint(ctx, store.SetNodeEndpointParams{
 				NetworkID: network, NodeID: id, Endpoint: "192.0.2.1:51820", NowUnix: now + 2,
-				Audit: testAudit("node.endpoint.update", "node", &id, now+2),
+				Audit: testAudit("node.endpoint.set", "node", &id, now+2),
 			})
 			return err
 		}
@@ -282,7 +282,7 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 			return func(s *sqlite.Store) error {
 				return s.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
 					NetworkID: network, SourceNodeID: a, DestNodeID: b, NowUnix: now + 3,
-					Audit: testAudit("grant.delete", "echo_grant", &grant, now+3),
+					Audit: testAudit("grant.revoke", "echo_grant", &grant, now+3),
 				})
 			}
 		})

@@ -121,7 +121,7 @@ func (p *policyNet) allow(from, to store.ID) {
 
 func (p *policyNet) move(node store.ID, to store.NodeState) error {
 	_, err := p.s.TransitionNodeState(context.Background(), store.TransitionNodeStateParams{
-		NetworkID: p.net, NodeID: node, ToState: to, NowUnix: policyNow + 20, Audit: testAudit("node."+string(to), "node", &node, policyNow+20),
+		NetworkID: p.net, NodeID: node, ToState: to, NowUnix: policyNow + 20, Audit: testAudit(stateAction[to], "node", &node, policyNow+20),
 	})
 	return err
 }
@@ -814,4 +814,86 @@ func TestAB10_NodeNetmapFilter(t *testing.T) {
 	if r, _, _ := state(p.a); r != rev {
 		t.Error("a disabled node moved the revision")
 	}
+}
+
+func TestSQLite_PolicyNamesNodesWithoutPortFilter(t *testing.T) {
+	p := newPolicyNet(t)
+	ctx := context.Background()
+
+	// Create a second network with an active node that still has netmap_filter = 0.
+	otherNet := addNetwork(t, p.s, "other", "100.64.89.0/24", "fd12:3456:89::/48")
+	otherParams := makeNodeNameEnrollmentParams(t, otherNet, createNodeNameTestCredential(t, p.s, otherNet, policyNow), "other-a", 10, policyNow)
+	otherParams.AllocateIPs = nil
+	otherParams.StaticIPv4 = &[4]byte{100, 64, 89, 10}
+	otherParams.StaticIPv6 = &[16]byte{0xfd, 0x12, 0x34, 0x56, 0, 0x89, 15: 10}
+	if _, err := p.s.EnrollNode(ctx, otherParams); err != nil {
+		t.Fatal(err)
+	}
+
+	// p.a has netmap_filter = 1, p.b stays active with 0, p.c is disabled with 0.
+	if err := p.s.SetNodeNetmapFilter(ctx, p.net, p.a, true, policyNow+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.move(p.c, store.NodeStateDisabled); err != nil {
+		t.Fatal(err)
+	}
+
+	echoDoc := policyText(nodeRule(p.a, p.b), "")
+	tcpDoc := policyText(portRule("node:"+p.a.String(), "node:"+p.b.String(), "tcp", "443"), "")
+
+	wantNodes := func(what string, got []store.ID, want ...store.ID) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", what, got, want)
+		}
+	}
+
+	// Nothing is reported before a policy is published.
+	st, err := p.s.ReadPolicy(ctx, p.net, policyNow+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodes("read legacy", st.UnfilteredNodes)
+
+	chk, err := p.s.CheckPolicy(ctx, p.net, echoDoc, policyNow+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodes("check echo", chk.UnfilteredNodes)
+
+	chk, err = p.s.CheckPolicy(ctx, p.net, tcpDoc, policyNow+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodes("check tcp", chk.UnfilteredNodes, p.b)
+
+	st = p.mustPublish(echoDoc)
+	wantNodes("publish echo", st.UnfilteredNodes)
+	st, err = p.s.ReadPolicy(ctx, p.net, policyNow+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodes("read echo", st.UnfilteredNodes)
+
+	st = p.mustPublish(tcpDoc)
+	wantNodes("publish tcp", st.UnfilteredNodes, p.b)
+	st, err = p.s.ReadPolicy(ctx, p.net, policyNow+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodes("read tcp", st.UnfilteredNodes, p.b)
+
+	// Check uses the submitted policy, not the published one.
+	chk, err = p.s.CheckPolicy(ctx, p.net, echoDoc, policyNow+10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNodes("check echo over tcp", chk.UnfilteredNodes)
+
+	// An older node that only needs ping keeps its peers (ADR-202).
+	if err := p.move(p.c, store.NodeStateActive); err != nil {
+		t.Fatal(err)
+	}
+	st = p.mustPublish(policyText(nodeRule(p.a, p.c)+","+portRule("node:"+p.a.String(), "node:"+p.b.String(), "tcp", "443"), ""))
+	wantNodes("an older node with ping only", st.UnfilteredNodes, p.b)
 }

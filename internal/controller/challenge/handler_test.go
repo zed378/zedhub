@@ -107,7 +107,7 @@ func createTestPreAuthKey(t *testing.T, s *sqlite.Store, netID store.ID, pep pep
 		CreatedBy:       "host command: admin preauth-key create",
 		Audit: store.AuditInput{
 			Actor:        "host command: admin preauth-key create",
-			Action:       "preauthkey.create",
+			Action:       "preauth_key.create",
 			TargetType:   "preauth_credential",
 			TargetID:     &cid,
 			Outcome:      "success",

@@ -94,6 +94,8 @@ func (a *API) routes() []route {
 		role(http.MethodPatch, "/relays/{relay}", store.PermRelayManage, a.updateRelay),
 		role(http.MethodDelete, "/relays/{relay}", store.PermRelayManage, a.deleteRelay),
 
+		list("/audit-events", store.PermAuditRead, a.listAuditEvents),
+
 		role(http.MethodGet, "/health", store.PermSystemRead, a.health),
 	}
 }

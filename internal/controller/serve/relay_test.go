@@ -243,7 +243,7 @@ func TestRelayFeedObserver_BoundsLimitedEvents(t *testing.T) {
 func TestMaintenancePass_PrunesRelayRevocations(t *testing.T) {
 	failure := errors.New("prune failed")
 	var seen int64
-	p := maintainedPublisher{
+	p := &maintainedPublisher{
 		now: func() time.Time { return time.Unix(1770000000, 0) },
 		repo: retentionRepo{
 			prune:            func(context.Context, int64) error { return nil },

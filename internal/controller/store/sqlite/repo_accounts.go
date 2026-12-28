@@ -204,9 +204,12 @@ func (s *Store) CreateUser(ctx context.Context, params store.CreateUserParams) (
 				return err
 			}
 			grant := params.Audit
-			grant.Action, grant.TargetID = store.AuditActionRoleGrant, nil
-			grant.MetadataJSON = `{"role":"` + string(g.Role) + `"}`
-			if err := s.auditUser(ctx, tx, g.NetworkID, params.UserID, grant); err != nil {
+			grant.Action = store.AuditActionRoleGrant
+			grant, err = bindingAudit(grant, bindingID, params.UserID, g, "")
+			if err != nil {
+				return err
+			}
+			if err := s.insertAuditEvent(ctx, tx, g.NetworkID, grant); err != nil {
 				return err
 			}
 		}
@@ -414,11 +417,49 @@ func (s *Store) SetUserState(ctx context.Context, params store.SetUserStateParam
 	})
 }
 
+// bindingAudit names a role binding that another change made or removed.
+func bindingAudit(in store.AuditInput, bindingID, userID store.ID, g store.RoleGrant, reason string) (store.AuditInput, error) {
+	in.TargetType, in.TargetID, in.MetadataJSON = "role_binding", &bindingID, ""
+	meta := map[string]any{"userId": userID.String(), "role": string(g.Role)}
+	if g.NetworkID != nil {
+		meta["networkId"] = g.NetworkID.String()
+	}
+	if reason != "" {
+		meta["reason"] = reason
+	}
+	return withMetadata(in, meta)
+}
+
+// auditLostRolesTx records each role that goes away with its account, so that a
+// network auditor sees it too: the deletion itself is an event of the owner.
+func (s *Store) auditLostRolesTx(ctx context.Context, tx *sql.Tx, userID store.ID, audit store.AuditInput) error {
+	bindings, err := queryBindings(ctx, tx,
+		`SELECT `+bindingColumns+` FROM role_bindings WHERE user_id = ? ORDER BY created_at, binding_id`, userID[:])
+	if err != nil {
+		return err
+	}
+	for _, b := range bindings {
+		in := audit
+		in.Action = store.AuditActionRoleRevoke
+		in, err := bindingAudit(in, b.BindingID, userID, store.RoleGrant{Role: b.Role, NetworkID: b.NetworkID}, "userDeleted")
+		if err != nil {
+			return err
+		}
+		if err := s.insertAuditEvent(ctx, tx, b.NetworkID, in); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, userID store.ID, nowUnix int64, audit store.AuditInput) error {
 	if err := ensureOtherOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}
 	if _, err := s.revokeUserSessionsTx(ctx, tx, userID, store.SessionRevokeUserDeleted, nowUnix); err != nil {
+		return err
+	}
+	if err := s.auditLostRolesTx(ctx, tx, userID, audit); err != nil {
 		return err
 	}
 	for _, query := range []string{

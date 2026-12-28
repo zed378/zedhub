@@ -115,7 +115,7 @@ func abSetupIssueEnv(t *testing.T, now int64) (*sqlite.Store, store.ID, store.ID
 			CreatedAt:       now,
 			ExpiresAt:       now + 3600,
 			CreatedBy:       "cli:zedhub-controller-admin",
-			Audit:           abAudit("preauthkey.create", "preauth_credential", &cid, now),
+			Audit:           abAudit("preauth_key.create", "preauth_credential", &cid, now),
 		}); err != nil {
 			t.Fatal(err)
 		}

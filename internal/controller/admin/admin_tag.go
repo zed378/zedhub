@@ -109,7 +109,7 @@ func runAdminTag(ctx context.Context, args []string, stdout io.Writer, opts Opti
 		}
 		tag, err := s.CreateTag(ctx, store.CreateTagParams{
 			NetworkID: network, TagID: id, Name: name, NowUnix: now,
-			Audit: hostAudit(fs.Name(), "tag.create", "tag", id, now),
+			Audit: hostAudit(fs.Name(), store.AuditActionTagCreate, "tag", id, now),
 		})
 		if err != nil {
 			return err
@@ -134,7 +134,7 @@ func runAdminTag(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	if op == "delete" {
 		if err := s.DeleteTag(ctx, store.DeleteTagParams{
 			NetworkID: network, TagID: id, NowUnix: now,
-			Audit: hostAudit(fs.Name(), "tag.delete", "tag", id, now),
+			Audit: hostAudit(fs.Name(), store.AuditActionTagDelete, "tag", id, now),
 		}); err != nil {
 			return err
 		}
@@ -143,7 +143,7 @@ func runAdminTag(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	}
 	tag, err := s.RenameTag(ctx, store.RenameTagParams{
 		NetworkID: network, TagID: id, Name: name, NowUnix: now,
-		Audit: hostAudit(fs.Name(), "tag.rename", "tag", id, now),
+		Audit: hostAudit(fs.Name(), store.AuditActionTagRename, "tag", id, now),
 	})
 	if err != nil {
 		return err
@@ -259,7 +259,7 @@ func runNodeIdentity(ctx context.Context, args []string, stdout io.Writer, opts 
 		}
 		rec, err = s.SetNodeTags(ctx, store.SetNodeTagsParams{
 			NetworkID: network, NodeID: node, TagIDs: ids, NowUnix: now,
-			Audit: hostAudit(fs.Name(), "node.tags.set", "node", node, now),
+			Audit: hostAudit(fs.Name(), store.AuditActionNodeTagsSet, "node", node, now),
 		})
 	} else {
 		user, lookupErr := resolveUser(ctx, s, value)
@@ -268,7 +268,7 @@ func runNodeIdentity(ctx context.Context, args []string, stdout io.Writer, opts 
 		}
 		rec, err = s.SetNodeOwner(ctx, store.SetNodeOwnerParams{
 			NetworkID: network, NodeID: node, UserID: user.User.UserID, NowUnix: now,
-			Audit: hostAudit(fs.Name(), "node.owner.set", "node", node, now),
+			Audit: hostAudit(fs.Name(), store.AuditActionNodeOwnerSet, "node", node, now),
 		})
 	}
 	if err != nil {

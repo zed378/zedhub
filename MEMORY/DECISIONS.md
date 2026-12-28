@@ -3824,3 +3824,53 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - The service unit gets `CAP_NET_BIND_SERVICE`. It does not get write access to `/etc`: an operator of a host with a plain `/etc/resolv.conf` adds a drop-in with `ReadWritePaths=/etc`, or DNS is `unavailable` there.
 - If another program replaces the managed `/etc/resolv.conf`, such as a DHCP client, the agent leaves the new file alone and reports `unavailable` until DNS starts again.
 - FR-34, C-19 and AC-17 in `docs/PLAN/` still name `zh.internal`. They are design intent (hard rule 15) and get a separate change.
+
+## ADR-210 — Audit API: query, export, visibility and retention
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-10 (closes `OD-P3-10-1` to `OD-P3-10-7`) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen every point. |
+
+**Context**: Every administrative change writes an audit event since Phase 1, but only the database file could show them. The draft specification of P3-10 left seven choices open.
+
+**Decision**:
+
+1. `GET /audit-events` serves pages of JSON. With `format=ndjson` it serves one export as a download, one event on each line. There is no CSV: spreadsheet programs run formulas in it, and the metadata does not fit into columns.
+2. An export ends after 50,000 events or 8 seconds (initial values). Its last line is `{"end":true,"truncated":…}`, with a cursor when more events are left. A file without that line is not complete. The line is in the body because a browser cannot read HTTP trailers. Two exports run at once, one for each user, and an export costs as much as 20 reads.
+3. The newest event comes first, and `order=asc` turns that around. The position is the pair of time and event ID, so events of the same second are neither skipped nor repeated.
+4. Metadata is shown through a list of keys for each action. A stored key that is not on the list stays hidden. An action that is not in the catalog cannot be written at all. The name in `node.rename` is on the list, because the name of a node is no secret from someone who may read the events of its network.
+5. An administrator or auditor sees the events of the live networks where they hold that role. Only an owner sees global events and the events of a deleted network; everyone else gets the answer of an unknown network. Every page reads the roles again, so a role that is lost ends a listing or an export.
+6. Audit events stay for 365 days (initial value, Q-10). The controller removes older ones every hour, in batches, and each batch writes `audit.prune` with the number of events and the limit in the same transaction. A run that finds nothing writes nothing.
+7. The filters are network, scope, actor, action, target type, target ID and time. All compare exactly.
+8. When an account is deleted, each role that it loses writes a `role.revoke` in the network of that role, so the administrators of that network can see it.
+9. No new index. The slowest query, a filter without a match over 100,000 events, took 116 ms on the development laptop (one machine, no target). A normal page took less than 1 ms.
+
+**Alternatives considered**: HTTP trailers for the end of an export: `curl` and browsers hide them. A cursor that fails when any role changes: the check on every page already gives the right answer, and an unrelated new role would break a listing. A longest time range for a query: the row, time and rate limits already bound the work. Indexes for actor, action and target: each write would pay for queries that are fast enough today.
+
+**Consequences**:
+
+- An export of more than 50,000 events needs several requests with the cursor of the last line. A restart of the controller ends open cursors.
+- Reading the audit log writes no audit event. The operational log has `audit_events_export` with its outcome.
+- An installation with millions of events may need the indexes later. The benchmark `BenchmarkQueryAuditEvents` is there to measure it.
+- The retention follows the clock of the controller. A clock that is a year ahead deletes events too early, as it would for every other retention.
+- A person who can write to the database file can still change events. The log is not tamper-evident.
+
+## ADR-211 — The policy routes name nodes without a port filter
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-10 (closes PG-55) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen it. |
+
+**Context**: An agent on protocol 1.1 or older cannot enforce ports. If one of its own rules is for TCP or UDP, it gets no peer at all (ADR-202), also not for ping. Nothing told the administrator why (PG-55).
+
+**Decision**: Reading, publishing and validating a policy returns `nodesWithoutPortFilter` with the number and the IDs of the active nodes that get no peer for this reason: their last session was older than 1.2 and their own rules need the filter. An older node whose rules are only for ping keeps its peers and is not on the list. It is a notice. It does not refuse the policy, and it does not change what a node gets.
+
+**Alternatives considered**: Refusing the policy: one old node would block a change for the whole network. Allowing all ports for old nodes: that would be wider access than the policy says (hard rule 4).
+
+**Consequences**: The console can show the notice in Phase 4. A node leaves the list with its first connection on protocol 1.2 or later. A node that never connected is on the list too, because its version is not known yet (ADR-203).

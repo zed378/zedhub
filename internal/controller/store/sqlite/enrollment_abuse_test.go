@@ -40,7 +40,7 @@ func TestAB01_EnrollmentDenialsPreserveAllState(t *testing.T) {
 				CredentialID: credID, NetworkID: netID, VerifierVersion: 1,
 				Salt: salt, LookupTag: tag, Verifier: verifier,
 				CreatedAt: now, ExpiresAt: now + 3600, CreatedBy: "test",
-				Audit: testAudit("preauthkey.create", "preauth_credential", &credID, now),
+				Audit: testAudit("preauth_key.create", "preauth_credential", &credID, now),
 			})
 			if err != nil {
 				t.Fatalf("create credential: %v", err)
@@ -54,7 +54,7 @@ func TestAB01_EnrollmentDenialsPreserveAllState(t *testing.T) {
 			case "revoked":
 				_, err = s.RevokePreAuthCredential(ctx, store.RevokePreAuthCredentialParams{
 					NetworkID: netID, CredentialID: credID, RevokedAt: now,
-					Audit: testAudit("preauthkey.revoke", "preauth_credential", &credID, now),
+					Audit: testAudit("preauth_key.revoke", "preauth_credential", &credID, now),
 				})
 				want = store.ErrCredentialRevoked
 			case "wrong-network":
@@ -111,7 +111,7 @@ func TestAB13_RetryRejectsInactiveMembershipWithoutMutation(t *testing.T) {
 			}
 			_, err = s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
 				NetworkID: netID, NodeID: result.Node.Node.NodeID, ToState: state, NowUnix: now + 2,
-				Audit: testAudit("node.transition", "node", &result.Node.Node.NodeID, now+2),
+				Audit: testAudit(stateAction[state], "node", &result.Node.Node.NodeID, now+2),
 			})
 			if err != nil {
 				t.Fatalf("transition node: %v", err)

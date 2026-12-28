@@ -287,7 +287,7 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		AllowPending:   in.SelectedVersion.Minor >= 3,
 		Audit: store.AuditInput{
 			Actor:        "agent:machine-key",
-			Action:       "node.enroll",
+			Action:       store.AuditActionNodeEnroll,
 			TargetType:   "node",
 			Outcome:      "success",
 			MetadataJSON: "{}",

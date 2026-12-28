@@ -176,6 +176,7 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		{"POST /relays", relayBody("relay-1"), [6]int{403, 403, 403, 403, 403, 409}},
 		{"PATCH /relays/{relay}", `{"enabled":false}`, [6]int{403, 403, 403, 403, 403, 428}},
 		{"DELETE /relays/{relay}", "", [6]int{403, 403, 403, 403, 403, 428}},
+		{"GET /audit-events", "", [6]int{403, 200, 403, 200, 200, 200}},
 		{"GET /health", "", [6]int{403, 403, 403, 403, 403, 200}},
 	}
 

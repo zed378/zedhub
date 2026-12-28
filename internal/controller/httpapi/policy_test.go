@@ -455,3 +455,92 @@ func TestPolicyTagCheckedAtCommit(t *testing.T) {
 		t.Errorf("late policy = %d, want 412", rec.Code)
 	}
 }
+
+func TestPolicyRoutes_NodesWithoutPortFilter(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.addUser("boss", ownerGrant)
+	owner, _, _ := f.enroll("boss")
+	netA := f.network(owner, "net-a", "100.64.0.0/16")
+	netB := f.network(owner, "net-b", "100.65.0.0/16")
+	n1 := f.node(owner, netA, "n1", 1)
+	n2 := f.node(owner, netA, "n2", 2)
+	n3 := f.node(owner, netA, "n3", 3)
+	_ = f.node(owner, netB, "n4", 4)
+
+	netAID, err := store.ParseID(netA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n1ID, err := store.ParseID(n1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n3ID, err := store.ParseID(n3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.SetNodeNetmapFilter(ctx, netAID, n1ID, true, f.now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+		NetworkID: netAID, NodeID: n3ID, ToState: store.NodeStateDisabled, NowUnix: f.now.Unix(),
+		Audit: store.AuditInput{Actor: "test", Action: "node.disable", TargetType: "node", TargetID: &n3ID, Outcome: "success", OccurredAt: f.now.Unix()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantUnfiltered := func(what string, r reply, wantCount int, wantIDs ...string) {
+		t.Helper()
+		got, ok := r.body["nodesWithoutPortFilter"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: nodesWithoutPortFilter = %T (%v), want object", what, r.body["nodesWithoutPortFilter"], r.body["nodesWithoutPortFilter"])
+		}
+		if len(got) != 2 {
+			t.Fatalf("%s: nodesWithoutPortFilter = %v, want count and nodeIds only", what, got)
+		}
+		if c, ok := got["count"].(float64); !ok || int(c) != wantCount {
+			t.Fatalf("%s: nodesWithoutPortFilter.count = %v, want %d", what, got["count"], wantCount)
+		}
+		// A JSON null unmarshals as nil and fails the []any assertion.
+		rawIDs, ok := got["nodeIds"].([]any)
+		if !ok {
+			t.Fatalf("%s: nodesWithoutPortFilter.nodeIds = %T (%v), want array", what, got["nodeIds"], got["nodeIds"])
+		}
+		gotIDs := make([]string, 0, len(rawIDs))
+		for _, v := range rawIDs {
+			s, ok := v.(string)
+			if !ok {
+				t.Fatalf("%s: nodesWithoutPortFilter.nodeIds entry = %T, want string", what, v)
+			}
+			gotIDs = append(gotIDs, s)
+		}
+		if !slices.Equal(gotIDs, wantIDs) {
+			t.Fatalf("%s: nodesWithoutPortFilter.nodeIds = %v, want %v", what, gotIDs, wantIDs)
+		}
+	}
+
+	path := v1 + "/networks/" + netA + "/policy"
+	echoDoc := echoPolicy(n1, n2)
+	tcpDoc := fmt.Sprintf(
+		`{"version":1,"groups":[],"allow":[{"sources":["node:%s"],"destinations":["node:%s"],"protocol":"tcp","destinationPorts":[443]}],"tests":[]}`,
+		n1, n2,
+	)
+
+	get := owner.want(200, "GET", path, "")
+	wantUnfiltered("get legacy", get, 0)
+	tag := get.header.Get("ETag")
+
+	wantUnfiltered("validate echo", owner.want(200, "POST", path+"/validate", echoDoc), 0)
+	wantUnfiltered("validate tcp", owner.want(200, "POST", path+"/validate", tcpDoc), 1, n2)
+
+	putEcho := owner.copy("If-Match", tag).want(200, "PUT", path, echoDoc)
+	wantUnfiltered("put echo", putEcho, 0)
+	wantUnfiltered("get echo", owner.want(200, "GET", path, ""), 0)
+	tag = putEcho.header.Get("ETag")
+
+	putTCP := owner.copy("If-Match", tag).want(200, "PUT", path, tcpDoc)
+	wantUnfiltered("put tcp", putTCP, 1, n2)
+	wantUnfiltered("get tcp", owner.want(200, "GET", path, ""), 1, n2)
+	wantUnfiltered("validate echo over tcp", owner.want(200, "POST", path+"/validate", echoDoc), 0)
+}

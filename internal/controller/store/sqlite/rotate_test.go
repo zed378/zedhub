@@ -332,7 +332,7 @@ func TestAB13_RotateNodeKey_StatesAndExpiryMargin(t *testing.T) {
 		n := enrollRotatableNode(t, s, netID, string(state)+"-node", byte(10+i), nil, t0)
 		if _, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
 			NetworkID: netID, NodeID: n.Node.NodeID, ToState: state, NowUnix: t0 + 5,
-			Audit: testAudit("node.state."+string(state), "node", &n.Node.NodeID, t0+5),
+			Audit: testAudit(stateAction[state], "node", &n.Node.NodeID, t0+5),
 		}); err != nil {
 			t.Fatal(err)
 		}

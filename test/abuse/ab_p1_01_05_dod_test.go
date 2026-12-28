@@ -49,7 +49,7 @@ func newP10105Fixture(t *testing.T) *p10105Fixture {
 	if _, err := f.repo.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
 		CredentialID: f.credID, NetworkID: netID, VerifierVersion: store.PreAuthVerifierVersionV1,
 		Salt: salt, LookupTag: tag, Verifier: verifier, CreatedAt: now, ExpiresAt: now + 3600,
-		CreatedBy: "host command: test", Audit: auditFor("preauthkey.create", "preauth_credential", &f.credID, now),
+		CreatedBy: "host command: test", Audit: auditFor("preauth_key.create", "preauth_credential", &f.credID, now),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestAB01_AB03_P10105_DoD_RetryAndRevocationSurviveReopen(t *testing.T) {
 
 	if _, err := f.repo.RevokePreAuthCredential(ctx, store.RevokePreAuthCredentialParams{
 		NetworkID: f.params.NetworkID, CredentialID: f.credID, RevokedAt: f.params.NowUnix + 1,
-		Audit: auditFor("preauthkey.revoke", "preauth_credential", &f.credID, f.params.NowUnix+1),
+		Audit: auditFor("preauth_key.revoke", "preauth_credential", &f.credID, f.params.NowUnix+1),
 	}); err != nil {
 		t.Fatal(err)
 	}

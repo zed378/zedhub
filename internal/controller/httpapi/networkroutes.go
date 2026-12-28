@@ -340,7 +340,7 @@ func (a *API) updateNode(req *request) error {
 	if in.Name.V != n.Node.Name {
 		n, err = repo.RenameNode(req.r.Context(), store.RenameNodeParams{
 			NetworkID: *at.NetworkID, NodeID: *at.NodeID, Name: in.Name.V, NowUnix: a.now(),
-			Audit: a.audit(req, "node.rename", "node", *at.NodeID, nil),
+			Audit: a.audit(req, store.AuditActionNodeRename, "node", *at.NodeID, nil),
 		})
 		if err != nil {
 			return err
@@ -372,7 +372,7 @@ func (a *API) moveNode(req *request, to store.NodeState, action string) (*store.
 }
 
 func (a *API) disableNode(req *request) error {
-	n, err := a.moveNode(req, store.NodeStateDisabled, "node.disable")
+	n, err := a.moveNode(req, store.NodeStateDisabled, store.AuditActionNodeDisable)
 	if err != nil {
 		return err
 	}
@@ -380,7 +380,7 @@ func (a *API) disableNode(req *request) error {
 }
 
 func (a *API) enableNode(req *request) error {
-	n, err := a.moveNode(req, store.NodeStateActive, "node.enable")
+	n, err := a.moveNode(req, store.NodeStateActive, store.AuditActionNodeEnable)
 	if err != nil {
 		return err
 	}
@@ -396,7 +396,7 @@ func (a *API) expireNode(req *request) error {
 }
 
 func (a *API) removeNode(req *request) error {
-	if _, err := a.moveNode(req, store.NodeStateRemoved, "node.remove"); err != nil {
+	if _, err := a.moveNode(req, store.NodeStateRemoved, store.AuditActionNodeRemove); err != nil {
 		return err
 	}
 	req.w.WriteHeader(http.StatusNoContent)
@@ -485,7 +485,7 @@ func (a *API) createPreAuthKey(req *request) error {
 	}
 	now := a.now()
 	meta["expiresAt"] = now + in.ExpiresInSeconds
-	audit := a.audit(req, "preauth_key.create", "preauth_credential", id, meta)
+	audit := a.audit(req, store.AuditActionPreAuthCreate, "preauth_credential", id, meta)
 	c, err := a.view(req, at).CreatePreAuthCredential(req.r.Context(), store.CreatePreAuthCredentialParams{
 		CredentialID: id, NetworkID: net.NetworkID, VerifierVersion: store.PreAuthVerifierVersionV1,
 		Salt: salt, LookupTag: lookup, Verifier: verifier, Reusable: in.Reusable,
@@ -524,7 +524,7 @@ func (a *API) revokePreAuthKey(req *request) error {
 		return err
 	}
 	if _, err := a.view(req, store.Access{NetworkID: &netID}).RevokePreAuthCredential(req.r.Context(), store.RevokePreAuthCredentialParams{
-		NetworkID: netID, CredentialID: id, RevokedAt: a.now(), Audit: a.audit(req, "preauth_key.revoke", "preauth_credential", id, nil),
+		NetworkID: netID, CredentialID: id, RevokedAt: a.now(), Audit: a.audit(req, store.AuditActionPreAuthRevoke, "preauth_credential", id, nil),
 	}); err != nil {
 		return err
 	}

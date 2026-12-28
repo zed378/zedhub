@@ -182,7 +182,7 @@ func TestAB10_AB12_AB13_Netmap_DeltaThenReconnect(t *testing.T) {
 		now := h.clock.Now().Unix()
 		if err := h.repo.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
 			NetworkID: h.netA.NetworkID, SourceNodeID: a.node, DestNodeID: b.node, NowUnix: now,
-			Audit: store.AuditInput{Actor: "test", Action: "grant.delete", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now},
+			Audit: store.AuditInput{Actor: "test", Action: "grant.revoke", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now},
 		}); err != nil {
 			t.Fatal(err)
 		}

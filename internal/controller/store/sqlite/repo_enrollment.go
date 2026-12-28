@@ -789,7 +789,7 @@ func (s *Store) SetNodeDiscoKey(ctx context.Context, params store.SetNodeDiscoKe
 		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
 			return err
 		}
-		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.disco_key.set", params.NowUnix); err != nil {
+		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, store.AuditActionNodeDiscoKeySet, params.NowUnix); err != nil {
 			return err
 		}
 		changed = true

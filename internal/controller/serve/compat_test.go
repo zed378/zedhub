@@ -225,7 +225,7 @@ func newServeEnrollment(t *testing.T, ctx context.Context, nowUnix int64) (store
 		CreatedBy:       "host command: admin preauth-key create",
 		Audit: store.AuditInput{
 			Actor:        "host command: admin preauth-key create",
-			Action:       "preauthkey.create",
+			Action:       "preauth_key.create",
 			TargetType:   "preauth_credential",
 			TargetID:     &credID,
 			Outcome:      "success",

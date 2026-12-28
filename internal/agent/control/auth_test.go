@@ -244,7 +244,7 @@ func TestEndToEnd_AgentClientEnrollAndAuthenticateOverTLS13(t *testing.T) {
 		CreatedAt: nowUnix, ExpiresAt: nowUnix + 3600,
 		CreatedBy: "host command: admin preauth-key create",
 		Audit: store.AuditInput{
-			Actor: "host command: admin preauth-key create", Action: "preauthkey.create",
+			Actor: "host command: admin preauth-key create", Action: "preauth_key.create",
 			TargetType: "preauth_credential", TargetID: &cid, Outcome: "success", MetadataJSON: "{}", OccurredAt: nowUnix,
 		},
 	}); err != nil {

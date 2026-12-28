@@ -79,7 +79,7 @@ func setupRelayMapDBAt(t *testing.T, path string, nowUnix int64) (*sqlite.Store,
 		CreatedBy:       "host command: admin preauth-key create",
 		Audit: store.AuditInput{
 			Actor:        "host command: admin preauth-key create",
-			Action:       "preauthkey.create",
+			Action:       "preauth_key.create",
 			TargetType:   "preauth_credential",
 			TargetID:     &credID,
 			Outcome:      "success",

@@ -188,7 +188,7 @@ func TestAB05_AB12_Netmap_PollRecovery(t *testing.T) {
 	}
 	if err := h.repo.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
 		NetworkID: h.netA.NetworkID, SourceNodeID: nodes[0], DestNodeID: nodes[1], NowUnix: h.clock.Now().Unix(),
-		Audit: auditFor("grant.delete", "echo_grant", nil, h.clock.Now().Unix()),
+		Audit: auditFor("grant.revoke", "echo_grant", nil, h.clock.Now().Unix()),
 	}); err != nil {
 		t.Fatal(err)
 	}

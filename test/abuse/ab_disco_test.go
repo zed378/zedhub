@@ -353,7 +353,7 @@ func TestAB12_DiscoKey_OnlyAuthorizedPeers(t *testing.T) {
 			t.Fatal("withdrawn peer still admitted for probing or hints")
 		}
 	}
-	discoOK(t, h.repo.DeleteEchoGrant(h.ctx, store.DeleteEchoGrantParams{NetworkID: network, SourceNodeID: a.id, DestNodeID: b.id, NowUnix: now, Audit: auditFor("grant.delete", "echo_grant", nil, now)}))
+	discoOK(t, h.repo.DeleteEchoGrant(h.ctx, store.DeleteEchoGrantParams{NetworkID: network, SourceNodeID: a.id, DestNodeID: b.id, NowUnix: now, Audit: auditFor("grant.revoke", "echo_grant", nil, now)}))
 	discoOK(t, h.hub.PollOnce(h.ctx))
 	removed := func(client *discoClient, peer discoNode) {
 		t.Helper()

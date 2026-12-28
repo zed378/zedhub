@@ -358,7 +358,11 @@ func (s *Store) RevokeUserSessions(ctx context.Context, params store.UserActionP
 		if n, err = s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeAdmin, params.NowUnix); err != nil {
 			return err
 		}
-		return s.auditUser(ctx, tx, nil, u.UserID, params.Audit)
+		audit, err := withMetadata(params.Audit, map[string]any{"revokedCount": n})
+		if err != nil {
+			return err
+		}
+		return s.auditUser(ctx, tx, nil, u.UserID, audit)
 	})
 	if err != nil {
 		return 0, err

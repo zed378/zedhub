@@ -126,7 +126,7 @@ func TestAB15_Network_CrossScopeAndNonEmptyDeleteRejected(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "host command: test",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		_ = s.Close()
 		t.Fatalf("CreatePreAuthCredential: %v", err)

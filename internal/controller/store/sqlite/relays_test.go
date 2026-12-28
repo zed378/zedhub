@@ -1222,7 +1222,7 @@ func setupRelayTestNetworkNamed(t *testing.T, s *sqlite.Store, now int64, netNam
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "cli:zedhub-controller-admin",
-		Audit:           testAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           testAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}

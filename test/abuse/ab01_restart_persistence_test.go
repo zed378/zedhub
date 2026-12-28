@@ -38,7 +38,7 @@ func TestAB01_DistinctEnrollmentRefusedAfterReopen(t *testing.T) {
 			case store.ErrCredentialRevoked:
 				if _, err := f.repo.RevokePreAuthCredential(ctx, store.RevokePreAuthCredentialParams{
 					NetworkID: f.params.NetworkID, CredentialID: f.credID, RevokedAt: now,
-					Audit: auditFor("preauthkey.revoke", "preauth_credential", &f.credID, now),
+					Audit: auditFor("preauth_key.revoke", "preauth_credential", &f.credID, now),
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -69,7 +69,7 @@ func restartReusableKey(t *testing.T, f *p10105Fixture, now, expiry int64) store
 	if _, err := f.repo.CreatePreAuthCredential(t.Context(), store.CreatePreAuthCredentialParams{
 		CredentialID: id, NetworkID: f.params.NetworkID, VerifierVersion: store.PreAuthVerifierVersionV1,
 		Salt: salt, LookupTag: tag, Verifier: verifier, Reusable: true, CreatedAt: now, ExpiresAt: expiry,
-		CreatedBy: "host command: test", Audit: auditFor("preauthkey.create", "preauth_credential", &id, now),
+		CreatedBy: "host command: test", Audit: auditFor("preauth_key.create", "preauth_credential", &id, now),
 	}); err != nil {
 		t.Fatal(err)
 	}

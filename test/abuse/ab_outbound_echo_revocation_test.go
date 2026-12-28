@@ -134,7 +134,7 @@ func TestAB11_AB12_RevokeOutboundEchoKeepsInboundPeer(t *testing.T) {
 	f.live = true
 	if err := h.repo.DeleteEchoGrant(ctx, store.DeleteEchoGrantParams{
 		NetworkID: network, SourceNodeID: a, DestNodeID: b, NowUnix: now + 1,
-		Audit: store.AuditInput{Actor: "test", Action: "grant.delete", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
+		Audit: store.AuditInput{Actor: "test", Action: "grant.revoke", TargetType: "echo_grant", Outcome: "success", MetadataJSON: "{}", OccurredAt: now + 1},
 	}); err != nil {
 		t.Fatal(err)
 	}

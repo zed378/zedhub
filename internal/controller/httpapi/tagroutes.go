@@ -79,7 +79,7 @@ func (a *API) setNodeTags(req *request, at store.Access, raw []string) error {
 	}
 	n, err := a.view(req, at).SetNodeTags(req.r.Context(), store.SetNodeTagsParams{
 		NetworkID: *at.NetworkID, NodeID: *at.NodeID, TagIDs: ids, NowUnix: a.now(),
-		Audit: a.audit(req, "node.tags.set", "node", *at.NodeID, nil),
+		Audit: a.audit(req, store.AuditActionNodeTagsSet, "node", *at.NodeID, nil),
 	})
 	if err != nil {
 		return err
@@ -128,7 +128,7 @@ func (a *API) createTag(req *request) error {
 		return err
 	}
 	t, err := a.view(req, store.Access{NetworkID: &net, Replay: replay}).CreateTag(req.r.Context(), store.CreateTagParams{
-		TagID: id, NetworkID: net, Name: in.Name, NowUnix: a.now(), Audit: a.audit(req, "tag.create", "tag", id, nil),
+		TagID: id, NetworkID: net, Name: in.Name, NowUnix: a.now(), Audit: a.audit(req, store.AuditActionTagCreate, "tag", id, nil),
 	})
 	if earlier, ok := replayOf(err); ok {
 		t, err = a.view(req, store.Access{NetworkID: &net}).GetTag(req.r.Context(), net, earlier)
@@ -184,7 +184,7 @@ func (a *API) renameTag(req *request) error {
 	}
 	if in.Name != t.Name {
 		t, err = a.view(req, at).RenameTag(req.r.Context(), store.RenameTagParams{
-			NetworkID: t.NetworkID, TagID: t.TagID, Name: in.Name, NowUnix: a.now(), Audit: a.audit(req, "tag.rename", "tag", t.TagID, nil),
+			NetworkID: t.NetworkID, TagID: t.TagID, Name: in.Name, NowUnix: a.now(), Audit: a.audit(req, store.AuditActionTagRename, "tag", t.TagID, nil),
 		})
 		if err != nil {
 			return err
@@ -205,7 +205,7 @@ func (a *API) deleteTag(req *request) error {
 		return err
 	}
 	if err := a.view(req, at).DeleteTag(req.r.Context(), store.DeleteTagParams{
-		NetworkID: t.NetworkID, TagID: t.TagID, NowUnix: a.now(), Audit: a.audit(req, "tag.delete", "tag", t.TagID, nil),
+		NetworkID: t.NetworkID, TagID: t.TagID, NowUnix: a.now(), Audit: a.audit(req, store.AuditActionTagDelete, "tag", t.TagID, nil),
 	}); err != nil {
 		return err
 	}

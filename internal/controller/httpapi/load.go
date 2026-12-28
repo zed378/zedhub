@@ -41,7 +41,7 @@ func newLoadLimit(now func() time.Time) *loadLimit {
 // enter charges one request and takes a slot. The caller must call the returned
 // function when the request ends.
 func (l *loadLimit) enter(user store.ID, method string) (func(), error) {
-	if err := l.charge(user, method); err != nil {
+	if err := l.charge(user, method, 1); err != nil {
 		return nil, err
 	}
 	select {
@@ -52,7 +52,7 @@ func (l *loadLimit) enter(user store.ID, method string) (func(), error) {
 	}
 }
 
-func (l *loadLimit) charge(user store.ID, method string) error {
+func (l *loadLimit) charge(user store.ID, method string, cost float64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -77,10 +77,10 @@ func (l *loadLimit) charge(user store.ID, method string) error {
 	if method != http.MethodGet && method != http.MethodHead {
 		left, rate = &u.writes, writesPerMinute
 	}
-	if *left < 1 {
-		return &auth.LimitedError{RetryAfter: time.Duration((1 - *left) / rate * float64(time.Minute))}
+	if *left < cost {
+		return &auth.LimitedError{RetryAfter: time.Duration((cost - *left) / rate * float64(time.Minute))}
 	}
-	*left--
+	*left -= cost
 	return nil
 }
 

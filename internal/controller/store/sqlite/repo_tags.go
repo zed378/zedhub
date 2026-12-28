@@ -436,7 +436,7 @@ func (s *Store) releaseNodesTx(ctx context.Context, tx *sql.Tx, userID store.ID,
 		if _, err := s.transitionNodeTx(ctx, tx, store.TransitionNodeStateParams{
 			NetworkID: n.networkID, NodeID: n.nodeID, ToState: store.NodeStateDisabled, NowUnix: nowUnix,
 			Audit: store.AuditInput{
-				Actor: audit.Actor, Action: "node.disable", TargetType: "node", TargetID: &n.nodeID,
+				Actor: audit.Actor, Action: store.AuditActionNodeDisable, TargetType: "node", TargetID: &n.nodeID,
 				Outcome: "success", MetadataJSON: `{"reason":"ownerDeleted"}`, OccurredAt: audit.OccurredAt,
 			},
 		}); err != nil {

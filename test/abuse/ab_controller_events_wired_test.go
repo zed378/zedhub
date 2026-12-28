@@ -105,7 +105,7 @@ func TestAB21_ControllerServeEventsWired(t *testing.T) {
 		CreatedAt:       nowUnix,
 		ExpiresAt:       nowUnix + 3600,
 		CreatedBy:       "host command: test",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &credID, nowUnix),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &credID, nowUnix),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}

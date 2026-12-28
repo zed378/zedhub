@@ -18,7 +18,7 @@ func (h *Hub) SetDiscoKey(ctx context.Context, networkID, nodeID store.ID, key [
 	_, err := h.repo.SetNodeDiscoKey(ctx, store.SetNodeDiscoKeyParams{
 		NetworkID: networkID, NodeID: nodeID, DiscoPubKey: key, NowUnix: now,
 		Audit: store.AuditInput{
-			Actor: "agent:machine-key", Action: "node.disco_key.set", TargetType: "node", TargetID: &nodeID,
+			Actor: "agent:machine-key", Action: store.AuditActionNodeDiscoKeySet, TargetType: "node", TargetID: &nodeID,
 			Outcome: "success", MetadataJSON: "{}", OccurredAt: now,
 		},
 	})

@@ -59,6 +59,9 @@ type PolicyStatus struct {
 	Document         []byte
 	Warnings         []PolicyIssue
 	WarningCount     int
+	// UnfilteredNodes names, by ID, the active nodes that get no peer because
+	// their rules need the filter of protocol 1.2 and they are older (ADR-211).
+	UnfilteredNodes []ID
 }
 
 // PolicyTag guards an edit of the policy. Every change of the network moves it,
@@ -77,6 +80,9 @@ func (p PolicyStatus) Tag() Tag { return PolicyTag(p.NetworkID, p.Revision) }
 type PolicyCheck struct {
 	Revision uint64
 	Tests    []PolicyTestResult
+	// UnfilteredNodes names, by ID, the active nodes that get no peer because
+	// their rules need the filter of protocol 1.2 and they are older (ADR-211).
+	UnfilteredNodes []ID
 }
 
 // PolicyVersion describes one published policy.

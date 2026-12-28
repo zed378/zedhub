@@ -54,7 +54,7 @@ func TestAB03_IPAM_ConcurrentLowestFreeAndNoReuseAfterRemoval(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "host command: test",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &credID, now),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &credID, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestAB03_IPAM_ConcurrentLowestFreeAndNoReuseAfterRemoval(t *testing.T) {
 		CreatedAt:       now + 4,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "host command: test",
-		Audit:           auditFor("preauthkey.create", "preauth_credential", &suID, now+4),
+		Audit:           auditFor("preauth_key.create", "preauth_credential", &suID, now+4),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential single-use: %v", err)
 	}

@@ -53,18 +53,18 @@ func TestAB04_RBACLoadCapacity(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	l := newLoadLimit(func() time.Time { return now })
 	for i := range uint32(maxLoadUsers) {
-		if err := l.charge(loadUser(i), "GET"); err != nil {
+		if err := l.charge(loadUser(i), "GET", 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := l.charge(loadUser(maxLoadUsers), "GET"); !errors.Is(err, errOverloaded) {
+	if err := l.charge(loadUser(maxLoadUsers), "GET", 1); !errors.Is(err, errOverloaded) {
 		t.Fatalf("one user too many: %v", err)
 	}
-	if err := l.charge(loadUser(0), "GET"); err != nil {
+	if err := l.charge(loadUser(0), "GET", 1); err != nil {
 		t.Fatalf("a known user: %v", err)
 	}
 	now = now.Add(time.Minute)
-	if err := l.charge(loadUser(maxLoadUsers), "GET"); err != nil || len(l.users) != 1 {
+	if err := l.charge(loadUser(maxLoadUsers), "GET", 1); err != nil || len(l.users) != 1 {
 		t.Fatalf("after a minute: %v, %d users", err, len(l.users))
 	}
 

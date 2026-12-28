@@ -52,7 +52,7 @@ func TestRenameNodeAndOptionalDiscoKey(t *testing.T) {
 		CreatedAt:       now,
 		ExpiresAt:       now + 3600,
 		CreatedBy:       "host command: admin preauth-key create",
-		Audit:           testAudit("preauthkey.create", "preauth_credential", &cid, now),
+		Audit:           testAudit("preauth_key.create", "preauth_credential", &cid, now),
 	}); err != nil {
 		t.Fatalf("CreatePreAuthCredential: %v", err)
 	}

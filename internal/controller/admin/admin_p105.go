@@ -138,7 +138,7 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 		CreatedBy:       "host command: admin preauth-key create",
 		Audit: store.AuditInput{
 			Actor:        "host command: admin preauth-key create",
-			Action:       "preauth_key.create",
+			Action:       store.AuditActionPreAuthCreate,
 			TargetType:   "preauth_credential",
 			TargetID:     &credID,
 			Outcome:      "success",
@@ -285,7 +285,7 @@ func runPreAuthKeyRevoke(ctx context.Context, args []string, stdout io.Writer, o
 		RevokedAt:    nowUnix,
 		Audit: store.AuditInput{
 			Actor:        "host command: admin preauth-key revoke",
-			Action:       "preauth_key.revoke",
+			Action:       store.AuditActionPreAuthRevoke,
 			TargetType:   "preauth_credential",
 			TargetID:     &credID,
 			Outcome:      "success",
@@ -346,11 +346,11 @@ func runAdminNode(ctx context.Context, args []string, stdout io.Writer, opts Opt
 	case "expire":
 		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateExpired, store.AuditActionNodeExpire, "admin node expire")
 	case "disable":
-		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateDisabled, "node.disable", "admin node disable")
+		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateDisabled, store.AuditActionNodeDisable, "admin node disable")
 	case "enable":
-		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateActive, "node.enable", "admin node enable")
+		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateActive, store.AuditActionNodeEnable, "admin node enable")
 	case "remove":
-		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateRemoved, "node.remove", "admin node remove")
+		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateRemoved, store.AuditActionNodeRemove, "admin node remove")
 	default:
 		return fmt.Errorf("%w: unknown node subcommand", cli.ErrInvalidFlag)
 	}
@@ -529,7 +529,7 @@ func runNodeRename(ctx context.Context, args []string, stdout io.Writer, opts Op
 		NowUnix:   nowUnix,
 		Audit: store.AuditInput{
 			Actor:        "host command: admin node rename",
-			Action:       "node.rename",
+			Action:       store.AuditActionNodeRename,
 			TargetType:   "node",
 			TargetID:     &nodeID,
 			Outcome:      "success",
@@ -581,12 +581,12 @@ func runNodeSetEndpoint(ctx context.Context, args []string, stdout io.Writer, op
 	if clearEndpoint == (endpoint != "") {
 		return fmt.Errorf("%w: specify exactly one of --endpoint or --clear", store.ErrInvalidInput)
 	}
-	action := "node.endpoint.clear"
+	action := store.AuditActionNodeEndpointClear
 	if endpoint != "" {
 		if err := controlproto.ValidateEndpoint(endpoint); err != nil {
 			return fmt.Errorf("%w: invalid --endpoint", store.ErrInvalidInput)
 		}
-		action = "node.endpoint.set"
+		action = store.AuditActionNodeEndpointSet
 	}
 	if pepperPath != "" {
 		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {

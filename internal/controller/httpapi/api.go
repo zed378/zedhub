@@ -88,6 +88,7 @@ type API struct {
 	joinLimit *loginlimit.Limiter
 	// policyChecks holds one place for each policy that is being checked.
 	policyChecks chan struct{}
+	exports      exportSlots
 	// cursorKey signs list cursors. It is new in every process.
 	cursorKey [32]byte
 }

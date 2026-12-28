@@ -73,6 +73,7 @@ type fixture struct {
 	t      *testing.T
 	now    time.Time
 	db     *sqlite.Store
+	path   string
 	api    http.Handler
 	hasher *plainHasher
 	events *recorder
@@ -84,8 +85,8 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{t: t, now: time.Unix(1_800_000_000, 0), hasher: &plainHasher{}, events: &recorder{}}
-	db, err := sqlite.Open(context.Background(), sqlite.Config{Path: filepath.Join(t.TempDir(), "api.db")})
+	f := &fixture{t: t, now: time.Unix(1_800_000_000, 0), hasher: &plainHasher{}, events: &recorder{}, path: filepath.Join(t.TempDir(), "api.db")}
+	db, err := sqlite.Open(context.Background(), sqlite.Config{Path: f.path})
 	if err != nil {
 		t.Fatal(err)
 	}

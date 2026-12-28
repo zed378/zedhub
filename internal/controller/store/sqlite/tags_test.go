@@ -331,7 +331,7 @@ func TestAB11_PolicyFollowsOwnersAndTags(t *testing.T) {
 	}
 	setState := func(state store.UserState) func() error {
 		return func() error {
-			_, err := p.s.SetUserState(ctx, store.SetUserStateParams{UserID: alice, State: state, NowUnix: t0 + 9, Audit: auditOf("user.state")})
+			_, err := p.s.SetUserState(ctx, store.SetUserStateParams{UserID: alice, State: state, NowUnix: t0 + 9, Audit: auditOf(store.AuditActionUserUpdate)})
 			return err
 		}
 	}

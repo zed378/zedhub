@@ -138,6 +138,9 @@ type Repository interface {
 
 	// Audit and diagnostics
 	ListAuditEvents(ctx context.Context, networkID *ID, req PageRequest) (*Page[AuditEvent], error)
+	// QueryAuditEvents answers ErrNotFound for a network whose events the caller
+	// of an authorized view may not read, and ErrForbidden for the global scope.
+	QueryAuditEvents(ctx context.Context, q AuditQuery) (*Page[AuditEvent], error)
 	// Authorized returns a view of the same storage for one API request. Each
 	// transaction of the view first checks access against the current session
 	// and roles, and does nothing when the check fails (ADR-198).

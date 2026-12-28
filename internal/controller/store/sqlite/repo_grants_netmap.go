@@ -88,6 +88,16 @@ func (s *Store) DeleteEchoGrant(ctx context.Context, params store.DeleteEchoGran
 		if err := requireEchoGrantsTx(ctx, tx, params.NetworkID); err != nil {
 			return err
 		}
+		var grantB []byte
+		if err := tx.QueryRowContext(ctx,
+			`SELECT grant_id FROM echo_grants WHERE network_id = ? AND source_node_id = ? AND dest_node_id = ?`,
+			params.NetworkID[:], params.SourceNodeID[:], params.DestNodeID[:]).Scan(&grantB); err != nil {
+			return err
+		}
+		grantID, err := bytesToID(grantB)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(
 			ctx,
 			`DELETE FROM echo_grants WHERE network_id = ? AND source_node_id = ? AND dest_node_id = ?`,
@@ -109,7 +119,7 @@ func (s *Store) DeleteEchoGrant(ctx context.Context, params store.DeleteEchoGran
 			return err
 		}
 		netID := params.NetworkID
-		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
+		if err := s.insertAuditEvent(ctx, tx, &netID, auditWithTarget(params.Audit, grantID)); err != nil {
 			return err
 		}
 		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, nil, "grant.deleted", params.NowUnix); err != nil {
@@ -647,147 +657,4 @@ func (s *Store) pruneRetryBindingsBatch(ctx context.Context, cutoffUnix int64, l
 		return err
 	})
 	return deleted, err
-}
-
-func (s *Store) PruneAuditEvents(ctx context.Context, params store.PruneAuditParams) (int64, error) {
-	if err := params.Audit.Validate(); err != nil {
-		return 0, err
-	}
-	limit := params.Limit
-	if limit <= 0 {
-		limit = store.DefaultPageLimit
-	}
-	return pruneInBatches(ctx, limit, func(limit int) (int64, error) {
-		return s.pruneAuditEventsBatch(ctx, params, limit)
-	})
-}
-
-// pruneAuditEventsBatch records the audit.prune event in the same transaction
-// as each batch (hard rule 8).
-func (s *Store) pruneAuditEventsBatch(ctx context.Context, params store.PruneAuditParams, limit int) (int64, error) {
-	var deleted int64
-	err := s.withWriteTx(ctx, "prune audit events", func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(
-			ctx,
-			`DELETE FROM audit_events
-			 WHERE event_id IN (
-			   SELECT event_id FROM audit_events
-			   WHERE occurred_at < ?
-			   ORDER BY occurred_at ASC, event_id ASC
-			   LIMIT ?
-			 )`,
-			params.CutoffUnix, limit,
-		)
-		if err != nil {
-			return err
-		}
-		deleted, err = res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		return s.insertAuditEvent(ctx, tx, nil, params.Audit)
-	})
-	return deleted, err
-}
-
-func (s *Store) ListAuditEvents(ctx context.Context, networkID *store.ID, req store.PageRequest) (*store.Page[store.AuditEvent], error) {
-	limit := req.NormalizeLimit()
-	var hasCursor bool
-	var curTime int64
-	var curID store.ID
-	if req.Cursor != "" {
-		var err error
-		curTime, curID, err = decodeTimeIDCursor(req.Cursor)
-		if err != nil {
-			return nil, err
-		}
-		hasCursor = true
-	}
-
-	var items []store.AuditEvent
-	var nextCursor string
-	err := s.withReadTx(ctx, "list audit events", func(tx *sql.Tx) error {
-		var rows *sql.Rows
-		var err error
-		switch {
-		case networkID != nil && hasCursor:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT event_id, network_id, actor, action, target_type, target_id, outcome, metadata_json, occurred_at
-				 FROM audit_events
-				 WHERE network_id = ? AND ((occurred_at > ?) OR (occurred_at = ? AND event_id > ?))
-				 ORDER BY occurred_at ASC, event_id ASC
-				 LIMIT ?`,
-				(*networkID)[:], curTime, curTime, curID[:], limit+1,
-			)
-		case networkID != nil:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT event_id, network_id, actor, action, target_type, target_id, outcome, metadata_json, occurred_at
-				 FROM audit_events
-				 WHERE network_id = ?
-				 ORDER BY occurred_at ASC, event_id ASC
-				 LIMIT ?`,
-				(*networkID)[:], limit+1,
-			)
-		case hasCursor:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT event_id, network_id, actor, action, target_type, target_id, outcome, metadata_json, occurred_at
-				 FROM audit_events
-				 WHERE (occurred_at > ?) OR (occurred_at = ? AND event_id > ?)
-				 ORDER BY occurred_at ASC, event_id ASC
-				 LIMIT ?`,
-				curTime, curTime, curID[:], limit+1,
-			)
-		default:
-			rows, err = tx.QueryContext(
-				ctx,
-				`SELECT event_id, network_id, actor, action, target_type, target_id, outcome, metadata_json, occurred_at
-				 FROM audit_events
-				 ORDER BY occurred_at ASC, event_id ASC
-				 LIMIT ?`,
-				limit+1,
-			)
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-
-		for rows.Next() {
-			var eidB, nidB, targetB []byte
-			var ev store.AuditEvent
-			if err := rows.Scan(&eidB, &nidB, &ev.Actor, &ev.Action, &ev.TargetType, &targetB, &ev.Outcome, &ev.MetadataJSON, &ev.OccurredAt); err != nil {
-				return err
-			}
-			if ev.EventID, err = bytesToID(eidB); err != nil {
-				return err
-			}
-			if len(nidB) > 0 {
-				nid, err := bytesToID(nidB)
-				if err != nil {
-					return err
-				}
-				ev.NetworkID = &nid
-			}
-			if len(targetB) > 0 {
-				ev.TargetID = append([]byte(nil), targetB...)
-			}
-			items = append(items, ev)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(items) > limit {
-			last := items[limit-1]
-			nextCursor = encodeTimeIDCursor(last.OccurredAt, last.EventID)
-			items = items[:limit]
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &store.Page[store.AuditEvent]{Items: items, NextCursor: nextCursor}, nil
 }

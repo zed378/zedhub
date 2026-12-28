@@ -1,6 +1,6 @@
 # P3-08 — Expiry, Re-authentication, Approval, and Tags
 
-**Status:** In progress. Round 87 (owners, tags and expiry in the controller) and round 88 (join requests, approval, interactive login and protocol `1.3`) are implemented; round 88 verification is `RESULTS PENDING`. Round 89 (online key rotation without a new login, `zedhub up --reauth`, removal of a single expired peer, and lab scenarios) is planned and does not work yet. The console login page is planned for `P4-02`, so today a user confirms a code only through the REST routes. `ADR-205` and `ADR-206` were accepted by delegation; the owner can reopen them.
+**Status:** In progress. Round 87 (owners, tags and expiry in the controller) and round 88 (join requests, approval, interactive login and protocol `1.3`) are implemented; round 88 passed the lab VM gate. Round 89 (online key rotation without a new login, `zedhub up --reauth`, removal of a single expired peer, and lab scenarios) is planned and does not work yet. The console login page is planned for `P4-02`, so today a user confirms a code only through the REST routes. `ADR-205` and `ADR-206` were accepted by delegation; the owner can reopen them.
 
 This specification aligns Phase 3 card [P3-08](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md#p3-08--expiry-re-authentication-approval-and-tags) with `ADR-205`. It covers node owners, tags, join requests and approval, uniform 5-minute expiry checks, online key rotation, in-place re-authentication, protocol `1.3` additions, and three delivery rounds (`87`, `88`, `89`).
 
@@ -166,14 +166,14 @@ zedhub-relay (Linux)     <--FetchState 30s----+
 
 ### 9.1 Supported minor versions (`internal/controlproto/limits.go`)
 
-`MinSupportedProtocolMinor` stays `0`. Round 88 raises `MaxSupportedProtocolMinor` to `3` (`ADR-205` point 10). Unknown fields remain rejected on every version (`internal/controlproto/prescan.go`, `internal/controlproto/validate.go`). Version negotiation (`ADR-048`, `ADR-083`) picks the highest common minor. `buf lint` and `buf breaking` status for round 88 is `RESULTS PENDING`.
+`MinSupportedProtocolMinor` stays `0`. Round 88 raises `MaxSupportedProtocolMinor` to `3` (`ADR-205` point 10). Unknown fields remain rejected on every version (`internal/controlproto/prescan.go`, `internal/controlproto/validate.go`). Version negotiation (`ADR-048`, `ADR-083`) picks the highest common minor. `buf lint` and `buf breaking` status for round 88 is verified on the lab VM.
 
 | Minor | Status | What it carries |
 |---|---|---|
 | `1.0` | Implemented | Phase 1 base: `hello`, `challenge`, `proof`, `enroll` (pre-auth), `netmap` with `echo_grants` and `inbound_grants`, optional `keepalive` (`accepts_keepalive`). |
 | `1.1` | Implemented (`ADR-167`) | Adds `relay_map`, `relay_token_request`/`response`, `disco_public_key`, `set_disco_key`, `call_me_maybe`, `home_relay_id`/`set_home_relay`, `candidates`/`publish_candidates` (`proto/zedhub/control/v1/control.proto`). |
 | `1.2` | Implemented (`ADR-202`, `ADR-203`, `ADR-204`) | Adds `PolicyFilter` (`policy_filter` on `NetmapSnapshot`, `policy_filter_update` on `NetmapDelta`). `nodes.netmap_filter` tracks whether a node's last netmap was `>= 1.2` (`filterMinor = 2` in `internal/controller/netmap/hub.go`). |
-| `1.3` | Implemented for login/approval (round 88; `RESULTS PENDING`) | Keeps all `1.2` fields (including `PolicyFilter`) and adds `EnrollRequest.new_code`, `EnrollPendingState`, `EnrollPending`, and `ControllerMessage.enroll_pending` (section 9.3). Key rotation, in-place `reauth`, and per-peer monotonic expiry on the agent remain planned for round 89. |
+| `1.3` | Implemented for login/approval (round 88; verified on the lab VM) | Keeps all `1.2` fields (including `PolicyFilter`) and adds `EnrollRequest.new_code`, `EnrollPendingState`, `EnrollPending`, and `ControllerMessage.enroll_pending` (section 9.3). Key rotation, in-place `reauth`, and per-peer monotonic expiry on the agent remain planned for round 89. |
 
 ### 9.2 Challenge operation reuse (`ADR-054`)
 
@@ -520,7 +520,7 @@ All routes live under `/api/v1`, use `camelCase`, `Cache-Control: no-store`, `X-
 
 ## 21 — Test plan, acceptance and evidence
 
-The `R87` tests exist; their results are in the [round 87 record](../records/2026-12-28-P3-08-round87-owners-tags-expiry.md). The `R88` tests listed below exist; their verification status is `RESULTS PENDING` ([round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md)). The `R89` tests are **planned**: none exists or has run. Use synthetic keys, users, and codes only (`Hard rule 12`). No CI exists (`ADR-025`): record local `make check`, `make test`, `make test-abuse`, `make test-lab`, and `go test -fuzz` runs with host, Go version, and commit.
+The `R87` tests exist; their results are in the [round 87 record](../records/2026-12-28-P3-08-round87-owners-tags-expiry.md). The `R88` tests listed below exist; their results are in the [round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md). The `R89` tests are **planned**: none exists or has run. Use synthetic keys, users, and codes only (`Hard rule 12`). No CI exists (`ADR-025`): record local `make check`, `make test`, `make test-abuse`, `make test-lab`, and `go test -fuzz` runs with host, Go version, and commit.
 
 | Round | Layer | Test / fuzz name | What it verifies |
 |---|---|---|---|
@@ -557,7 +557,7 @@ The `R87` tests exist; their results are in the [round 87 record](../records/202
 ### 22.1 Delivery rounds, operations, and documentation
 
 - **Round 87 — Owners, tags, expiry in controller (implemented):** wired migration 14 (`00014_owners_and_tags.sql`) into `laterApplicationTables`, `transitionNodeTx` (deletes `node_tags` on `removed`), `DeleteNetwork`, and `deleteUserTx`; added tag CRUD (`policy:read` for reads, unpaged list), pre-auth/node tags, `admin node set-owner`, `state`/`tag`/`user` node filters, uniform 5-minute expiry margin, `ExpireNodes` sweep (`active` nodes only, `ADR-206`), and `POST .../expire`. Results: [round 87 record](../records/2026-12-28-P3-08-round87-owners-tags-expiry.md).
-- **Round 88 — Join requests, approval, interactive login (implemented; `RESULTS PENDING`):** added migration 15 (`join_requests`), `internal/joincode`, protocol `1.3` (`EnrollRequest.new_code`, `EnrollPending`, `ControllerMessage.enroll_pending`), controller lookup/confirm/approve/reject, `require_approval`, `GET .../nodes?state=pending`, `admin network update --require-approval`, `admin node pending|approve|reject`, `MaintainJoinRequests`, `zedhub up --login`, and `20 s` polling with no held stream. Restore invalidation hook (`ADR-205` point 11) remains for `P5-03`. Record: [round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md).
+- **Round 88 — Join requests, approval, interactive login (implemented; verified on the lab VM):** added migration 15 (`join_requests`), `internal/joincode`, protocol `1.3` (`EnrollRequest.new_code`, `EnrollPending`, `ControllerMessage.enroll_pending`), controller lookup/confirm/approve/reject, `require_approval`, `GET .../nodes?state=pending`, `admin network update --require-approval`, `admin node pending|approve|reject`, `MaintainJoinRequests`, `zedhub up --login`, and `20 s` polling with no held stream. Restore invalidation hook (`ADR-205` point 11) remains for `P5-03`. Record: [round 88 record](../records/2026-12-28-P3-08-round88-login-and-approval.md).
 - **Round 89 — Key change, re-auth, per-peer expiry, labs (planned):** add `RotateNodeKeyRequest` and `ReauthRequest`, crash-safe `.next` rotation, `Receiver` rotation transition and `1.3` per-peer expiry cutoff, `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab` scenarios.
 - **Operations:** add runbooks (`PG-23`) for approval/rejection, key rotation, forced expiry, stuck `.next` recovery, and `admin node set-owner`. Keep `node_key_expiring_soon` and `pending_node_count` metrics bounded (`PG-27`).
 - **Doc updates (separate from this draft):** update [01-MANAGEMENT-API.md](../../docs/API/01-MANAGEMENT-API.md), [00-DATA-MODEL.md](../../docs/DATABASE/00-DATA-MODEL.md), [09-ENROLLMENT-AND-NODE-LIFECYCLE.md](../../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), and [00-CONTROL-PROTOCOL.md](../../docs/PROTOCOL/00-CONTROL-PROTOCOL.md) as each round lands. Add a `MEMORY/records/` entry and update `TASKS/PROGRESS.md` and `TASKS/PHASE-3-POLICY-IDENTITY-DNS.md` in each round's commit.
@@ -588,6 +588,6 @@ The `R87` tests exist; their results are in the [round 87 record](../records/202
 ### 22.4 Pre-readiness check
 
 - All 22 sections are present.
-- The status line separates implemented rounds 87 and 88 (`RESULTS PENDING`) from planned round 89 and `P4-02`.
+- The status line separates implemented rounds 87 and 88 (verified on the lab VM) from planned round 89 and `P4-02`.
 - All unmeasured numbers carry `initial value` or `target`.
 - No new `ADR`, `FR`, `NFR`, `AC`, `AB`, `PG`, or `SG` numbers appear.

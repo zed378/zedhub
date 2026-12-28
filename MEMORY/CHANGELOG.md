@@ -9,7 +9,7 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 - Added migration 15 (`join_requests`, 28 application tables total), `internal/joincode`, protocol `1.3` (`EnrollRequest.new_code`, `EnrollPendingState`, `EnrollPending`, `ControllerMessage.enroll_pending`), and `MaintainJoinRequests` (`24 h` closed-row retention, `initial value`).
 - Added `POST /api/v1/enrollments/lookup`, `POST /api/v1/enrollments/confirm` (using `userCode` and `machineFingerprint`; `5/min` per-account limit), `GET /networks/{net}/nodes?state=pending`, `POST /networks/{net}/nodes/{node}/approve`, `POST /networks/{net}/nodes/{node}/reject` (`node:approve`; `DELETE` unchanged), `requireApproval` on network create/update, host commands `admin network update --require-approval` and `admin node pending|approve|reject`, and `zedhub up --login` (`20 s` polling, no held stream).
 - Older agents (`1.0` to `1.2`) are refused in networks with `require_approval = true`; on `1.3`, a pre-auth key with the same tags renews an existing `active` or `expired` node at once without a second approval.
-- Key rotation without a new login, `zedhub up --reauth`, and removal of a single expired peer remain planned for round 89. The console login page is planned for P4-02. Verification: `RESULTS PENDING`.
+- Key rotation without a new login, `zedhub up --reauth`, and removal of a single expired peer remain planned for round 89. The console login page is planned for P4-02. Verification: local checks, the lab VM gate and `test/lab/join.sh` passed.
 - A waiting device asks again every `20 s`, so that one of the four attempts of ADR-040 stays free for its first `AUTHENTICATE` (ADR-207).
 
 Evidence: [round 88 record](records/2026-12-28-P3-08-round88-login-and-approval.md).

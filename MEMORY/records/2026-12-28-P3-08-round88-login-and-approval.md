@@ -33,7 +33,20 @@ Date: 2026-12-28. Decisions: ADR-205, ADR-206 and ADR-207, made by delegation of
 
 ## Verification
 
-RESULTS PENDING
+Commit `687d1c7`, Go 1.27.5. There is no CI (ADR-025).
+
+| Check | Host | Result |
+|---|---|---|
+| `make check` | Lab VM, Linux amd64 | pass |
+| `make test` with the race detector | Lab VM | pass |
+| Root tests, with `TestAB01_LoginEndToEnd` and `TestAB01_ApprovalEndToEnd` | Lab VM | pass |
+| Overlay lab (`make test-lab`) | Lab VM | pass |
+| `test/lab/join.sh` and `test/lab/acl.sh` | Lab VM | pass, before the commit `687d1c7`; the other code was the same |
+| golangci-lint for Windows and Linux, staticcheck, gosec, `scripts/proto-check.sh`, all tests without the race detector | Windows laptop | pass |
+| `FuzzParse` 15 s, `FuzzBoundedCodec` 25 s | Windows laptop | pass |
+| gitleaks over the new commits | Windows laptop | pass |
+
+The race run on `403d67a` failed once in `TestClient_DiscoKeyRegisteredOncePerStreamAndRefusalKeepsIt`. The cause was older than this round (P2-02): the client sent its disco key before it published the stream session, so a fast answer found no session. Commit `687d1c7` publishes the session first.
 
 Existing tests in the repository for this round:
 

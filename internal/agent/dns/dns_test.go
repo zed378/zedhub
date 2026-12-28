@@ -21,12 +21,20 @@ import (
 
 func mustStartServer(t *testing.T, opts Options) *Server {
 	t.Helper()
+	return mustStartServerAt(t, opts, nil)
+}
+
+func mustStartServerAt(t *testing.T, opts Options, now func() time.Time) *Server {
+	t.Helper()
 	if !opts.Listen.IsValid() {
 		opts.Listen = netip.MustParseAddrPort("127.0.0.1:0")
 	}
 	s, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
+	}
+	if now != nil {
+		s.setClock(now)
 	}
 	if err := s.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -675,15 +683,16 @@ func TestAB17_LoopPrevention(t *testing.T) {
 
 	t.Run("only self returns SERVFAIL", func(t *testing.T) {
 		var seen atomic.Int64
-		var s *Server
-		s = mustStartServer(t, Options{
-			Previous: func() []netip.AddrPort { return []netip.AddrPort{s.Addr()} },
+		var self atomic.Pointer[Server]
+		s := mustStartServer(t, Options{
+			Previous: func() []netip.AddrPort { return []netip.AddrPort{self.Load().Addr()} },
 			Observe: func(reason string) {
 				if reason == ReasonUpstreamLoop {
 					seen.Add(1)
 				}
 			},
 		})
+		self.Store(s)
 		msg := unpackMsg(t, exchangeUDPClient(t, s.Addr(), buildTestQuery(t, 1, "example.com.", dnsmessage.TypeA, dnsmessage.ClassINET, true, 0)))
 		if msg.RCode != dnsmessage.RCodeServerFailure {
 			t.Fatalf("rcode = %v, want SERVFAIL", msg.RCode)
@@ -695,15 +704,16 @@ func TestAB17_LoopPrevention(t *testing.T) {
 
 	t.Run("skips self and uses next", func(t *testing.T) {
 		var seen atomic.Int64
-		var s *Server
-		s = mustStartServer(t, Options{
-			Previous: func() []netip.AddrPort { return []netip.AddrPort{s.Addr(), liveAddr} },
+		var self atomic.Pointer[Server]
+		s := mustStartServer(t, Options{
+			Previous: func() []netip.AddrPort { return []netip.AddrPort{self.Load().Addr(), liveAddr} },
 			Observe: func(reason string) {
 				if reason == ReasonUpstreamLoop {
 					seen.Add(1)
 				}
 			},
 		})
+		self.Store(s)
 		msg := unpackMsg(t, exchangeUDPClient(t, s.Addr(), buildTestQuery(t, 2, "example.com.", dnsmessage.TypeA, dnsmessage.ClassINET, true, 0)))
 		if msg.RCode != dnsmessage.RCodeSuccess {
 			t.Fatalf("rcode = %v, want NOERROR", msg.RCode)
@@ -923,15 +933,14 @@ func TestAB04_DNSRateLimitAndCacheBound(t *testing.T) {
 		}
 		return replyWithA(raw, [4]byte{203, 0, 113, 1}, 120)
 	})
-	s := mustStartServer(t, Options{
+	s := mustStartServerAt(t, Options{
 		Previous: func() []netip.AddrPort { return []netip.AddrPort{upAddr} },
 		Observe: func(reason string) {
 			mu.Lock()
 			obsCount[reason]++
 			mu.Unlock()
 		},
-	})
-	s.setClock(clock.now)
+	}, clock.now)
 
 	// Total rate limiter: burst 400.
 	now := clock.now()

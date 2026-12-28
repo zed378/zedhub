@@ -541,6 +541,7 @@ func newTokenBucket(ratePerSec, burst int, now time.Time) *tokenBucket {
 	}
 }
 
+// setClock must run before Start: the serve loops read s.now without a lock.
 func (s *Server) setClock(now func() time.Time) {
 	s.now = now
 	t := now()

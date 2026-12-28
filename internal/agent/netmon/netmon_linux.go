@@ -85,7 +85,7 @@ func defaultOverlayIndex(name string) (uint32, bool) {
 		return 0, false
 	}
 	iface, err := net.InterfaceByName(name)
-	if err != nil || iface.Index <= 0 || iface.Index > math.MaxUint32 {
+	if err != nil || iface.Index <= 0 || uint64(iface.Index) > math.MaxUint32 {
 		return 0, false
 	}
 	return uint32(iface.Index), true

@@ -46,7 +46,9 @@ A compiled view needs protocol `1.2` for TCP, UDP or echo limited to one address
 
 `nodeIds` lists the active nodes that get no peers for this reason, in ascending node ID order, and `count` is their number. A node counts as older until its first connection on protocol `1.2` or later (ADR-203). An older node whose own view does not need the filter is not listed. Without such nodes, and before the first publication, the value is `{"count":0,"nodeIds":[]}`. `nodeIds` is always an array.
 
-Subnet-router and exit-node advertisements are subject to administrator approval and ACL. The API must make approval state and the advertised prefixes clear to authorized administrators. It must not cause an unapproved route to be distributed or installed.
+The same three policy responses also include `nodesWithoutSubnetRoutes` (ADR-214), using the same `{"count": N, "nodeIds": [...]}` shape. It lists the active nodes with `netmap_routes = 0` (protocol older than `1.5`) whose own compiled view contains at least one inbound or outbound route rule (skipping oversized views). Those nodes keep their overlay peers and rules; only subnet routes and route rules are omitted until they connect on protocol `1.5`.
+
+Subnet-router and exit-node advertisements are subject to administrator approval and ACL. The API must make approval state and the advertised prefixes clear to authorized administrators. It must not cause an unapproved route to be distributed or installed. See [Subnet routes](#subnet-routes) below.
 
 ## Data visibility
 
@@ -115,8 +117,9 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `POST /networks/{net}/policy/validate` | Validate a candidate, run its assertions and return `nodesWithoutPortFilter` without publishing | `policy:read` | P3 (implemented) |
 | `PUT /networks/{net}/policy` | Publish a policy (`If-Match` the current revision) and return it with `nodesWithoutPortFilter`. The first policy must repeat the echo grants of the network (ADR-201) | `policy:write` | P3 (implemented) |
 | `GET /networks/{net}/policy/revisions` | Policy history with author and time, sorted by revision | `policy:read` | P3 (implemented) |
-| `GET /networks/{net}/routes` | Advertised subnet and exit routes with approval state | `route:read` | P4 |
-| `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | Approve or withdraw approval of an advertised route | `route:approve` | P4 |
+| `GET /networks/{net}/routes` | [List subnet routes](#subnet-routes); filters `state`, `nodeId` | `route:read` | P4 (implemented, ADR-214) |
+| `GET /networks/{net}/routes/{route}` | [Read one subnet route](#subnet-routes) | `route:read` | P4 (implemented, ADR-214) |
+| `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | [Approve an advertised route or revoke an advertised/approved route](#subnet-routes) (`Idempotency-Key`; empty body) | `route:approve` | P4 (implemented, ADR-214) |
 | `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user (`If-Match`). The own password changes only under `/me/password`. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 (implemented) |
@@ -141,6 +144,50 @@ Nodes do not use this API. Enrollment, key rotation, and netmap delivery go thro
 | `urn:zedhub:problem:network-name-not-dns-label` | `409` | Network name is not a DNS label | Enabling internal DNS on a network whose name is not a valid lower-case DNS label |
 
 Setting an owner on a tagged node (`store.ErrNodeTagged`), hitting a join-request capacity or replacement limit (`store.ErrJoinRequestLimit`), or reusing a blocked machine key (`store.ErrMachineKeyUsed`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
+
+## Subnet routes
+
+Subnet routes work on Linux agents only (`ADR-214`). The Linux lab run has not passed yet. Operator setup, forbidden prefixes, and limits are in [addressing and routing](../ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md#subnet-routers--phase-4).
+
+All four endpoints sit under `/api/v1`. `{net}` and `{route}` are canonical UUIDs.
+
+| Method and path | Permission | Notes |
+|---|---|---|
+| `GET /networks/{net}/routes` | `route:read` | Optional filters `state` (`advertised`, `approved`, `withdrawn`, `revoked`), `nodeId` (UUID), `limit` (default `50`, max `200`, `initial value`), and `cursor`. Returns `{"items": [...], "nextCursor": "..."}`. |
+| `GET /networks/{net}/routes/{route}` | `route:read` | Returns one route object. Missing or foreign-network IDs return `404`. |
+| `POST /networks/{net}/routes/{route}/approve` | `route:approve` | Empty body. Supports `Idempotency-Key`. Approves an `advertised` route on an `active` node. |
+| `POST /networks/{net}/routes/{route}/revoke` | `route:approve` | Empty body. Supports `Idempotency-Key`. Revokes an `approved` route or rejects an `advertised` route. |
+
+Each route object contains:
+
+| Field | Value |
+|---|---|
+| `routeId`, `networkId`, `nodeId` | Canonical UUIDs |
+| `prefix` | Canonical masked CIDR string |
+| `family` | `"ipv4"` or `"ipv6"` |
+| `state` | `"advertised"`, `"approved"`, `"withdrawn"`, or `"revoked"` |
+| `advertisedAt`, `updatedAt` | RFC 3339 UTC timestamps |
+| `approvedAt`, `approvedBy` | RFC 3339 UTC timestamp and user UUID, or `null` |
+| `revokedAt`, `revokedBy` | RFC 3339 UTC timestamp and user UUID, or `null` |
+
+States and transitions:
+
+- Approving an already `approved` route returns `200` with the current object. Approving a `withdrawn` or `revoked` route, or a route on a node that is not `active`, returns `409` (`conflict`).
+- Revoking an already `revoked` route returns `200` with the current object. Revoking a `withdrawn` route returns `409` (`conflict`).
+- A node withdrawing an approved prefix moves it to `withdrawn`. Re-advertising a `withdrawn` or `revoked` prefix moves it back to `advertised` and needs a fresh approval.
+
+Problem types for subnet routes:
+
+| Type | Status | Title | When returned |
+|---|---|---|---|
+| `urn:zedhub:problem:route-conflict` | `409` | Subnet route conflict | The prefix overlaps an `approved` route of another node, including `disabled` and `expired` nodes |
+| `urn:zedhub:problem:route-limit` | `409` | Too many approved subnet routes | The network already has `64` approved routes (`initial value`) |
+
+Audit actions (target type `subnet_route`, target ID `routeId`; allowed metadata keys are `nodeId` and `prefix`):
+
+- `route.approve`: written when approving a route.
+- `route.revoke`: written when revoking an `approved` or `advertised` route.
+- `route.withdraw`: written when a node drops an `approved` route from its offered list (actor `node:<nodeId>`). Unapproved advertisements, withdrawals of unapproved routes, and withdrawals on node removal write no `route.withdraw` event.
 
 ## API tokens
 

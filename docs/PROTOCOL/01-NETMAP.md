@@ -141,6 +141,24 @@ ADR-209 adds node names and network DNS configuration to snapshots and deltas on
 - `EnvelopeDigest` uses the domain `zedhub.netmap.v1/envelope-digest/v6` when `dns_config` / `dns_config_update` or any non-empty `node_name` is present (`internal/netmapdigest/v6_test.go`).
 - Changes to DNS settings or node/network names emit outbox events (`network.dns`, `node.renamed`) without incrementing `policy_revision`.
 
+### Subnet routes (protocol 1.5)
+
+ADR-214 adds approved subnet routes and route rules to snapshots and deltas on protocol `1.5` only (`controlproto.SubnetRoutesMinor = 5`). Subnet routes work on Linux agents only. The Linux lab run has not passed yet.
+
+| Message | Fields (`number: type name`) | Semantics |
+|---|---|---|
+| `PeerView` | `12: repeated string routes` | Approved subnet routes of this peer that the recipient may use. Ascending, no overlap, at most `16` per peer (`initial value`). Never overlaps another peer's route or any overlay address. `allowed_ips` stays strictly the host addresses (`/32` and `/128`). WireGuard `AllowedIPs` are `allowed_ips` plus `routes`. |
+| `PolicyFilter` | `3: repeated RouteRule inbound_route_rules`, `4: repeated RouteRule outbound_route_rules` | `inbound_route_rules`: the recipient is a subnet router, and `peer_node_id` may open connections to `destination_prefix` behind it. `outbound_route_rules`: the recipient may open connections to `destination_prefix` behind `peer_node_id`. |
+| `RouteRule` | `1: string peer_node_id`, `2: string destination_prefix`, `3: RuleProtocol protocol`, `4: repeated PortRange destination_ports` | `destination_prefix` is canonical and inside one approved route of the router. `destination_ports` follows `PolicyRule.destination_ports`. |
+
+- Route rules are strictly ordered by `(peer_node_id, destination_prefix, protocol)`. Each direction has at most `256` route rules (`initial value`), and each rule has at most `64` port ranges (`initial value`).
+- In a complete view (`NetmapSnapshot`), subnet routes require a present `PolicyFilter`. Every route rule must name a visible peer. Every `PeerView.routes` entry must be covered by at least one outbound route rule. Every outbound route rule destination must lie inside a route of that peer.
+- `AuthorizationDigest` uses domain `zedhub.netmap.v1/authorization-digest/v3` when `inbound_route_rules`, `outbound_route_rules`, or any `PeerView.routes` is present. It covers the `v2` fields plus each peer's `routes` (including empty lists) and both route rule slices.
+- `EnvelopeDigest` uses domain `zedhub.netmap.v1/envelope-digest/v7` when `inbound_route_rules`, `outbound_route_rules`, or any `PeerView.routes` is present. It covers the `v6` fields plus each peer's `routes` and both route rule slices.
+- Without route fields, earlier domains (`v1` to `v2` authorization, `v1` to `v6` envelope) stay unchanged.
+- An agent on protocol `1.0` to `1.4` receives no `PeerView.routes`, no route rules, and no peer visible only because of a route. All other peers and rules stay. Affected active nodes are reported in [`nodesWithoutSubnetRoutes`](../API/01-MANAGEMENT-API.md#policy-and-routes).
+- When a node switches between `< 1.5` and `>= 1.5` while the network has approved routes, the controller raises `policy_revision` before sending the snapshot, using `nodes.netmap_routes` (ADR-203, ADR-214).
+
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
 Deltas need explicit additions, replacements, and removals.

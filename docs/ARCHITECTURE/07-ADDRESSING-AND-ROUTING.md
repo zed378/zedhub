@@ -51,8 +51,8 @@ Once any node record exists, including a removed node, the network prefix is fro
 | Conflict | Required design treatment |
 |---|---|
 | Overlay prefix overlaps a local host route | Warn that the local route may shadow overlay addresses without changing unrelated host routes (ADR-078). The P1 check covers local interface prefixes only (ADR-155). |
-| Advertised LAN prefix overlaps overlay addresses | Define validation and precedence; PG-16 |
-| Multiple nodes advertise the same prefix | Define approval and route-selection behavior; PG-16 |
+| Advertised LAN prefix overlaps overlay addresses | Rejected by agent, protocol, and controller (`ADR-214`) |
+| Multiple nodes advertise the same or overlapping prefix | Approving the second route fails with `409` (`route-conflict`); no failover (`ADR-214`) |
 | Removed node's address is reassigned | Prohibited in P1 by ADR-031; any later reuse requires PG-16 and SG-01 stale-state rules |
 
 This document does not choose automatic renumbering, route metrics, or competing-router failover.
@@ -67,7 +67,7 @@ The controller compiles per-node policy and peer visibility. Each agent enforces
 
 ## Subnet routers — Phase 4
 
-A node may advertise LAN prefixes. Advertisements take effect only after admin approval and remain subject to ACL policy.
+Subnet routes are implemented in code for **Linux agents only** (`ADR-214`). The Linux lab run has not passed yet.
 
 ```text
 member node -> encrypted overlay -> approved subnet router -> LAN
@@ -77,7 +77,68 @@ member node -> encrypted overlay -> approved subnet router -> LAN
 
 The LAN beyond the subnet router is outside the WireGuard tunnel between Zedhub nodes. Endpoint encryption for onward LAN traffic is not supplied by that tunnel.
 
-Return-path routing, forwarding configuration, source NAT, overlapping LANs, and router selection remain PG-16. No automatic LAN discovery or implicit route approval is specified.
+### What the LAN needs
+
+The subnet router performs **no source address translation (no SNAT or masquerade)**. Forwarded packets keep the client's overlay IPv4 or IPv6 address as the source.
+
+Without a route back in the LAN, a subnet route does not work. Configure the LAN default gateway (or every reachable LAN host) with a static route for the network's IPv4 and IPv6 overlay prefixes pointing to the subnet router's LAN address.
+
+### Router forwarding setting
+
+Enable kernel IP forwarding on the Linux subnet router host:
+
+- IPv4 routes: `net.ipv4.ip_forward=1`
+- IPv6 routes: `net.ipv6.conf.all.forwarding=1`
+
+Set these with the host's configuration (for example under `/etc/sysctl.d/`). `zedhubd` only reads `/proc/sys/net/ipv4/ip_forward` and `/proc/sys/net/ipv6/conf/all/forwarding`. It never changes sysctls. If forwarding is off for a family that the router offers, `zedhub status` lists that family in `forwardingOff` and the agent logs a `subnet_routes` event with `reason=forwarding_off`.
+
+### Setup steps
+
+1. List the LAN prefixes in `advertiseRoutes` in the router's `agent.json` (see [agent architecture](03-AGENT.md)) and restart `zedhubd`. The agent sends the full list on every protocol `1.5` stream.
+2. Check `zedhub status` on the router. `advertisedState` shows `accepted` when the controller stored the list. This is not an approval.
+3. Have an `owner` or `network-admin` approve the exact `(nodeId, prefix)` via the [management API](../API/01-MANAGEMENT-API.md#subnet-routes). Approving a route alone allows zero packets.
+4. Publish an ACL policy rule using `cidr:` or `ip:` covering the destination inside the approved route (see [network ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md)). A policy rule alone creates no route.
+5. Clients on protocol `1.5` receive the route automatically. Older agents (`1.0` to `1.4`) do not receive routes and appear in `nodesWithoutSubnetRoutes`.
+
+An approval binds to one node and one exact canonical prefix. Changing a prefix (even narrowing it) withdraws the old route and creates an unapproved `advertised` row for the new prefix. Re-advertising a `withdrawn` or `revoked` prefix also needs a fresh approval. A `disabled` or `expired` router keeps its `approved` rows without effect, and those rows still block overlapping approvals on other nodes. Removing a node withdraws all its `advertised` and `approved` routes in the same transaction.
+
+### Allowed and forbidden prefixes
+
+A subnet route prefix must be a canonical masked IPv4 (`1..32`) or IPv6 (`1..128`) unicast prefix (`p == p.Masked()` and `p.String() == input`). Any other unicast prefix is allowed, not only RFC 1918 or ULA. The agent, protocol, and controller reject:
+
+| Class | Refused prefixes |
+|---|---|
+| Default routes | `0.0.0.0/0`, `::/0` (refused because they overlap `0.0.0.0/8` and `::/127`) |
+| Network overlay | Any prefix overlapping the network's `ipv4_prefix` or `ipv6_ula_prefix` |
+| IPv4 special ranges | Overlaps `0.0.0.0/8` (unspecified), `127.0.0.0/8` (loopback), `169.254.0.0/16` (link-local), or `224.0.0.0/3` (multicast, reserved, and broadcast `255.255.255.255/32`) |
+| IPv6 special ranges | Overlaps `::/127` (unspecified and loopback), `::ffff:0:0/96` (IPv4-mapped IPv6), `fe80::/10` (link-local), or `ff00::/8` (multicast) |
+
+A route that covers the address of the controller or of a relay can send the agent's own traffic into its tunnel (`PG-58`).
+
+Client local-network conflicts and packet-filter behavior are in [data plane](04-DATA-PLANE-WIREGUARD.md#subnet-route-data-plane-protocol-15-linux-only).
+
+### Limits
+
+All numbers below are `initial value`:
+
+- `16` advertised prefixes per node
+- `64` approved routes per network
+- `43` bytes max per canonical prefix string
+- `18` WireGuard `AllowedIPs` per peer (`2` host addresses plus `16` routes)
+- `256` route rules per direction per node
+- `64` port ranges per route rule
+- `2,048` compiled filter segments per direction per node
+- `64` ended (`withdrawn` or `revoked`) route rows kept per node
+
+### Not supported
+
+- **Failover:** Only one router may hold an approved route for any address. Approving an overlapping prefix on a second router fails with `409` (`route-conflict`). Moving a prefix requires revoking the first approval first, with a gap in between.
+- **Address translation:** No SNAT or masquerade on the router.
+- **Connections from the LAN:** Only overlay devices open connections to the LAN, and replies return. LAN hosts cannot open connections to overlay devices.
+- **Router's own addresses:** The router's own LAN addresses are not reachable through its subnet route. Use its overlay addresses instead. Tunnel-to-tunnel forwarding through a router is dropped.
+- **Exit nodes:** `0.0.0.0/0` and `::/0` belong to P4-05.
+- **Non-Linux agents:** Windows and macOS do not support subnet routes in P4-04.
+- **Discovery and dynamic routing:** No automatic LAN discovery, no implicit approval, no BGP/OSPF, and no L2 bridging.
 
 ## Exit nodes — Phase 4
 
@@ -101,6 +162,6 @@ Routing tests belong to the [test strategy](../TESTING/00-TEST-STRATEGY.md) and 
 
 ## Plan gap and decisions
 
-ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. PG-16 Phase 4 routing work remains open in the [backlog](../../TASKS/BACKLOG.md): route competition and precedence, subnet return paths/source NAT, transit ACL semantics, and exit-node selection/failure/DNS semantics must be approved before affected behavior is implemented.
+ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. ADR-214 closes the subnet-route part of PG-16 (Linux lab run not yet passed). Exit-node selection, failure, and DNS semantics remain open in the [backlog](../../TASKS/BACKLOG.md).
 
 ADR-009 defines addressing, ADR-010 defines tenancy, ADR-013 defines ACL enforcement, and ADR-015 places subnet routers and exit nodes in Phase 4. See [decisions](../../MEMORY/DECISIONS.md).

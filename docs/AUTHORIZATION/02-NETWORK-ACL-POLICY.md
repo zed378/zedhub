@@ -1,6 +1,6 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204, ADR-205, ADR-206). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Since round 87 (P3-08), `user:`, `group:`, and `tag:` selectors match real node owners and tags. Baseline: 2026-12-02.
+**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204, ADR-205, ADR-206). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Since round 87 (P3-08), `user:`, `group:`, and `tag:` selectors match real node owners and tags. Since P4-04 (ADR-214), `cidr:` and `ip:` destination selectors may match approved subnet routes outside the overlay prefix (Linux agents only; lab run not yet passed). Baseline: 2026-12-02.
 
 This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 and ADR-197 the policy is a versioned JSON document with explicit allow rules only, while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
@@ -68,6 +68,18 @@ Selectors hold IDs, never names: `node:`, `tag:`, `group:`, `user:` (sources onl
 ~~~
 
 Rules with `tcp` and `udp` ports are part of the language. Agents enforce them since P3-07 (ADR-204). An older agent gets an empty view when such a rule concerns it, so it also loses ping until it is updated (ADR-202). The example introduces no default allow rule.
+
+### Subnet route selectors (P4-04, ADR-214)
+
+Subnet routes work on Linux agents only. The Linux lab run has not passed yet.
+
+- `cidr:` and `ip:` **destination** selectors may point outside the network's overlay `IPv4Prefix` or `IPv6Prefix` to match destinations behind approved subnet routers.
+- `cidr:` and `ip:` **source** selectors outside the overlay prefix are rejected with `invalidSelector`. A LAN is never a source.
+- A destination prefix that overlaps the overlay prefix while extending outside it (`prefix.Bits() < network.Bits()`) is rejected with `invalidSelector`.
+- Default prefixes (`0.0.0.0/0`, `::/0`) stay rejected with `invalidSelector`.
+- A destination `cidr:` or `ip:` outside the overlay that does not overlap any currently `approved` route of an active node fails with `emptyMatch` on submission. After a route is withdrawn or revoked, `Apply` tolerates the selector and reports `emptyMatch` as a warning.
+- Both admin route approval and an explicit allow rule are required. Approval alone allows zero packets, and a rule alone creates no route. Legacy echo grants (before the first published policy) never cover subnet routes.
+- Policy `tests` also check destinations behind subnet routers.
 
 ## Compilation requirements
 

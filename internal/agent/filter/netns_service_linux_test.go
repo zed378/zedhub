@@ -190,7 +190,7 @@ func svcPacketCases(t *testing.T, ns, peer string) {
 					{name: "TCP_SYN_2_to_1_53", ipv6: ipv6, pkt: svcTCPFrame(ipv6, 2, 1, 50014, 53, tcpFlagSYN, 5, 0), chain: "tcp_in"},
 					{name: "UDP_2_to_1_443", ipv6: ipv6, pkt: svcUDPFrame(ipv6, 2, 1, 50015, 443, 8, 0), chain: "udp_in"},
 					{name: "TCP_SYN_3_to_1_443", ipv6: ipv6, pkt: svcTCPFrame(ipv6, 3, 1, 50016, 443, tcpFlagSYN, 5, 0), chain: "tcp_in"},
-					{name: "TCP_SYN_9_to_1_443", ipv6: ipv6, pkt: svcTCPFrame(ipv6, 9, 1, 50017, 443, tcpFlagSYN, 5, 0), chain: "in_filter"},
+					{name: "TCP_SYN_9_to_1_443", ipv6: ipv6, pkt: svcTCPFrame(ipv6, 9, 1, 50017, 443, tcpFlagSYN, 5, 0), chain: "route_in"},
 					{name: "TCP_SYNFIN_2_to_1_442", ipv6: ipv6, pkt: svcTCPFrame(ipv6, 2, 1, 50018, 442, tcpFlagSYN|tcpFlagFIN, 5, 0), chain: "tcp_in"},
 				}
 				for _, tc := range steps {

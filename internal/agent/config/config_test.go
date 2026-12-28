@@ -193,3 +193,25 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// AB-17: the resolver has no access control, so it listens on loopback only.
+func TestAB17_ParseDNS(t *testing.T) {
+	head := `{"controllerID":"controller.example","caFile":"/ca"`
+	cfg, err := Parse([]byte(head + `}`))
+	if err != nil || cfg.DNSMode != DNSModeAuto || cfg.DNSListen != DefaultDNSListen {
+		t.Fatalf("defaults: %+v, %v", cfg, err)
+	}
+	cfg, err = Parse([]byte(head + `,"dnsMode":"none","dnsListen":"[::1]:5353"}`))
+	if err != nil || cfg.DNSMode != DNSModeNone || cfg.DNSListen != "[::1]:5353" {
+		t.Fatalf("explicit values: %+v, %v", cfg, err)
+	}
+	for _, tail := range []string{
+		`"dnsMode":""`, `"dnsMode":null`, `"dnsMode":"resolvconf"`, `"dnsMode":true`,
+		`"dnsListen":""`, `"dnsListen":"0.0.0.0:53"`, `"dnsListen":"100.64.0.1:53"`, `"dnsListen":"127.0.0.55"`,
+		`"dnsListen":"127.0.0.55:0"`, `"dnsListen":"localhost:53"`, `"dnsListen":"[::ffff:127.0.0.1]:53"`,
+	} {
+		if _, err := Parse([]byte(head + "," + tail + "}")); err == nil {
+			t.Errorf("accepted %s", tail)
+		}
+	}
+}

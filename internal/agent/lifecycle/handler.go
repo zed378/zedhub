@@ -100,10 +100,13 @@ type Status struct {
 	GateOpen            bool     `json:"gateOpen"`
 	LeaseExpires        int64    `json:"leaseExpires"`
 	// KeyExpires is the end of the node key in Unix seconds, or 0 while unknown.
-	KeyExpires       int64        `json:"keyExpires,omitempty"`
-	KeyExpiringSoon  bool         `json:"keyExpiringSoon,omitempty"`
-	KeyChangePending bool         `json:"keyChangePending,omitempty"`
-	Peers            []StatusPeer `json:"peers"`
+	KeyExpires       int64 `json:"keyExpires,omitempty"`
+	KeyExpiringSoon  bool  `json:"keyExpiringSoon,omitempty"`
+	KeyChangePending bool  `json:"keyChangePending,omitempty"`
+	// DNSState is empty while the overlay is down (ADR-209).
+	DNSState      string       `json:"dnsState,omitempty"`
+	DNSBaseDomain string       `json:"dnsBaseDomain,omitempty"`
+	Peers         []StatusPeer `json:"peers"`
 }
 
 type StatusPeer struct {

@@ -357,9 +357,32 @@ checks (ADR-205, ADR-206):
 1. Agent A waits for approval with no overlay address while `admin node pending` shows one request; approving it lets A exit 0 and receive its address.
 2. Agent B waits for approval with no overlay address while `admin node pending` shows one request; rejecting it makes B exit 5 with no overlay address and no `enrollment-pending.json`.
 3. After B joins with a new approved key and A->B ping works, `admin node expire` on A stops A's traffic to B.
-4. No pre-auth key or private key header appears in the saved evidence (AB-21).
+4. `zedhub ping` reaches B by its name (ADR-209).
+5. No pre-auth key or private key header appears in the saved evidence (AB-21).
 
 Do not run it beside another agent lab.
+
+## Internal DNS (P3-09)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/dns.sh --output /tmp/zhlab-dns-evidence
+```
+
+`test/lab/dns.sh` reuses `test/lab/run.sh` (`ZHLAB_TOPOLOGY_ONLY=1`) with one
+controller, two small DNS servers and two agents. Agent A runs in its own mount
+namespace with its own `/etc`, so it can change a real `resolv.conf` file without
+touching the host. It checks (ADR-209):
+
+1. While DNS is off, `resolv.conf` does not change.
+2. A peer name, its reverse lookup, a split route and any other name each get their answer from the right place, and no private name reaches an upstream server (AB-17).
+3. A rename and a lost grant take effect. A hidden peer gives the same `NXDOMAIN` as a missing name (AB-12).
+4. `zedhub down` restores `resolv.conf` byte for byte.
+5. After `SIGKILL`, the next start restores it while the controller is off.
+6. Agent B shares `/etc` with the host. It reports `unavailable` and changes nothing.
+7. The agent log names no looked-up name (AB-21).
+
+It does not test `systemd-resolved`: that would change the lab host. Do not run it
+beside another agent lab.
 
 ## Router port mappings (P2-08)
 

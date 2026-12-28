@@ -87,6 +87,7 @@ type StatusSnapshot struct {
 // echo selection (ADR-055, ADR-099, AB-12). The key is public, for handshake lookup.
 type AuthorizedPeer struct {
 	NodeID            string
+	Name              string // Empty before protocol 1.4.
 	NodePublicKey     [controlproto.WireGuardPublicKeySize]byte
 	DiscoPublicKey    [controlproto.DiscoPublicKeySize]byte // Zero when the peer has none.
 	Addresses         []netip.Addr

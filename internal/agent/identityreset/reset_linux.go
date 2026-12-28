@@ -30,7 +30,7 @@ var identityFiles = []string{
 
 // tempPrefixes name interrupted atomic writes. A key temporary can hold a
 // complete private key, so it must not outlive the reset (ADR-038).
-var tempPrefixes = []string{".zedhub-key-", ".identity-", ".install-state-"}
+var tempPrefixes = []string{".zedhub-key-", ".identity-", ".install-state-", ".zedhub-dns-"}
 
 type operations struct {
 	unlink func(dir int, name string) error

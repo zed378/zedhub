@@ -3812,7 +3812,7 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 9. The existing permissions `network:read` and `network:update` cover the DNS settings of a network. The settings and all routes are one document with one `ETag`, so there is no route for a single split route.
 10. The parser is `golang.org/x/net/dns/dnsmessage`, with our limits before it. The module is already in the build, and a parser of our own would be new code to defend.
 11. On Linux the agent supports `systemd-resolved` through `resolvectl` with fixed arguments, and a regular `/etc/resolv.conf`. Other setups, such as the `resolvconf` tool, report `unavailable` and stay untouched. The overlay keeps running.
-12. The agent changes the resolver of a host only when it runs in the network namespace and the mount namespace of process 1, or differs from it in both. An interface number from another namespace could otherwise name a wrong interface of the host.
+12. The agent uses `resolvectl` only in the network namespace of process 1, because an interface number from another namespace could name a wrong interface of the host. In another network namespace it changes `/etc/resolv.conf` only if that is not the file of the host. The mount namespace says nothing: the service unit has its own, and `ip netns exec` gives one that still shows the file of the host. The agent compares `/proc/1/net/dev` and not `/proc/1/ns/net`, which the service may not read without `CAP_SYS_PTRACE`. (Corrected on the same day. The first text compared both namespaces and would have refused every host that runs our service unit.)
 13. No search domain is set. `zedhub ping` accepts a peer name and looks it up only in the installed view.
 
 **Alternatives considered**: DNS on by default: it changes hosts that nobody asked to change. Names in the authorization digest: a version change would then look like a changed policy (PG-51). A stricter rule for all names: it would refuse names that exist. The D-Bus interface of `systemd-resolved`: a new dependency for two calls. A search domain: a mistyped short name could reach another domain.
@@ -3821,5 +3821,6 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 
 - An agent on 1.3 or older gets no names and works as before.
 - With `systemd-resolved` only queries for the base domain, the split routes and the reverse zones reach the agent. With a plain `/etc/resolv.conf` every query passes through it.
-- The service unit needs `CAP_NET_BIND_SERVICE`, and the plain file mode needs write access to `/etc`.
+- The service unit gets `CAP_NET_BIND_SERVICE`. It does not get write access to `/etc`: an operator of a host with a plain `/etc/resolv.conf` adds a drop-in with `ReadWritePaths=/etc`, or DNS is `unavailable` there.
+- If another program replaces the managed `/etc/resolv.conf`, such as a DHCP client, the agent leaves the new file alone and reports `unavailable` until DNS starts again.
 - FR-34, C-19 and AC-17 in `docs/PLAN/` still name `zh.internal`. They are design intent (hard rule 15) and get a separate change.

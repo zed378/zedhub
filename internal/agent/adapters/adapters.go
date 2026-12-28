@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/control"
@@ -14,6 +15,7 @@ import (
 	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"github.com/zed378/zedhub/internal/agent/wg"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/dnsconf"
 )
 
 var ErrUnavailable = errors.New("adapters: local diagnostics unavailable")
@@ -180,9 +182,12 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 		return lifecycle.Peer{}, false, nil
 	}
 	addr, addrErr := netip.ParseAddr(selector)
-	if addrErr != nil && controlproto.ValidateCanonicalUUID(selector) != nil {
+	byName := addrErr != nil && controlproto.ValidateCanonicalUUID(selector) != nil
+	labels := strings.Split(strings.ToLower(strings.TrimSuffix(selector, ".")), ".")
+	if byName && slices.ContainsFunc(labels, func(l string) bool { return !dnsconf.ValidLabel(l) }) {
 		return lifecycle.Peer{}, false, nil
 	}
+	name, domain := labels[0], strings.Join(labels[1:], ".")
 	if addrErr == nil && !validAddress(addr) {
 		return lifecycle.Peer{}, false, nil
 	}
@@ -190,8 +195,12 @@ func (a *Adapter) ResolvePeer(ctx context.Context, selector string) (lifecycle.P
 	if lifetime == nil {
 		return lifecycle.Peer{}, false, nil
 	}
+	// A name comes only from the installed view, never from a DNS query (ADR-209).
+	if byName && domain != "" && domain != v.DNSDomain {
+		return lifecycle.Peer{}, false, nil
+	}
 	for _, p := range v.Peers {
-		if p.NodeID == selector || addrErr == nil && slices.Contains(p.Addresses, addr) {
+		if p.NodeID == selector || byName && p.Name == name || addrErr == nil && slices.Contains(p.Addresses, addr) {
 			var addresses, echo []netip.Addr
 			if addrErr == nil {
 				// ADR-116: an explicit overlay address must not let the

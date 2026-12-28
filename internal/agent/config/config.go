@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"strings"
 	"unicode/utf8"
 
@@ -23,6 +24,17 @@ const (
 	// DefaultInterfaceName is the managed Linux tunnel name (ADR-104).
 	DefaultInterfaceName  = "zedhub0"
 	maxInterfaceNameBytes = 15
+	// DefaultDNSListen is the loopback address of the resolver (ADR-209, initial value).
+	DefaultDNSListen = "127.0.0.55:53"
+)
+
+// Ways to change the resolver of the host (ADR-209). With DNSModeNone the
+// resolver still answers, but the agent does not touch the host.
+const (
+	DNSModeAuto     = "auto"
+	DNSModeResolved = "systemd-resolved"
+	DNSModeFile     = "resolv.conf"
+	DNSModeNone     = "none"
 )
 
 var ErrInvalidConfig = errors.New("invalid agent configuration")
@@ -39,8 +51,11 @@ type Config struct {
 	ListenPort    uint16 `json:"listenPort"`
 	InterfaceName string `json:"interfaceName,omitempty"`
 	PortMapping   bool   `json:"portMapping"` // default true (ADR-187)
-	rootCAs       *x509.CertPool
-	relayRootCAs  *x509.CertPool
+	// DNSMode and DNSListen control internal DNS on this host (ADR-209).
+	DNSMode      string `json:"dnsMode,omitempty"`
+	DNSListen    string `json:"dnsListen,omitempty"`
+	rootCAs      *x509.CertPool
+	relayRootCAs *x509.CertPool
 }
 
 // Parse decodes a bounded strict JSON configuration. Values are never included
@@ -68,8 +83,10 @@ func Parse(data []byte) (*Config, error) {
 		ListenPort    json.RawMessage
 		InterfaceName json.RawMessage
 		PortMapping   json.RawMessage
+		DNSMode       json.RawMessage
+		DNSListen     json.RawMessage
 	}
-	seen := make(map[string]struct{}, 10)
+	seen := make(map[string]struct{}, 12)
 	for d.More() {
 		keyToken, err := d.Token()
 		if err != nil {
@@ -108,6 +125,10 @@ func Parse(data []byte) (*Config, error) {
 			raw.InterfaceName = value
 		case "portMapping":
 			raw.PortMapping = value
+		case "dnsMode":
+			raw.DNSMode = value
+		case "dnsListen":
+			raw.DNSListen = value
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -145,6 +166,25 @@ func Parse(data []byte) (*Config, error) {
 	case "false":
 	default:
 		return nil, ErrInvalidConfig // also null, which must not mean a default
+	}
+	if cfg.DNSMode, err = optionalString(raw.DNSMode); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	switch cfg.DNSMode {
+	case "":
+		cfg.DNSMode = DNSModeAuto
+	case DNSModeAuto, DNSModeResolved, DNSModeFile, DNSModeNone:
+	default:
+		return nil, ErrInvalidConfig
+	}
+	if cfg.DNSListen, err = optionalString(raw.DNSListen); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.DNSListen == "" {
+		cfg.DNSListen = DefaultDNSListen
+	}
+	if !validDNSListen(cfg.DNSListen) {
+		return nil, ErrInvalidConfig
 	}
 	cfg.InterfaceName = DefaultInterfaceName
 	if len(raw.InterfaceName) != 0 {
@@ -231,6 +271,13 @@ func optionalString(raw json.RawMessage) (string, error) {
 		return "", nil
 	}
 	return requiredString(raw)
+}
+
+// validDNSListen accepts numeric loopback only: the resolver has no access
+// control, so no other address may reach it (ADR-209, AB-17).
+func validDNSListen(s string) bool {
+	ap, err := netip.ParseAddrPort(s)
+	return err == nil && ap.Port() != 0 && ap.Addr().IsLoopback() && ap.Addr().Zone() == "" && !ap.Addr().Is4In6()
 }
 
 func validAbsolutePath(s string) bool {

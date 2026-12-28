@@ -533,6 +533,16 @@ if ! a_reaches_b 30; then
   exit 1
 fi
 
+# A name comes from the installed view, so it works although DNS is off (ADR-209).
+NODE_B_NAME=$(extract_kv "$NODE_B_INFO" "name")
+PING_EXIT=0
+lab_ns_exec "$MEMBER_A_NS" "$BIN_DIR/zedhub" ping --socket "$SOCK_A" --count 3 "$NODE_B_NAME" > "$OUTPUT_DIR/ping-name.txt" 2>&1 || PING_EXIT=$?
+if ((PING_EXIT == 0)); then
+  relay_record step4_ping_name PASS "zedhub ping reached B by its name"
+else
+  relay_record step4_ping_name FAIL "exit=${PING_EXIT}"
+fi
+
 # Step 4a: A changes its keys. ID, addresses and expiry stay; traffic comes back.
 check_budget step4a_rotate_a
 KEYS_BEFORE=$(node_keys "$NODE_A_ID")

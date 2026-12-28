@@ -112,6 +112,8 @@ type statusResult struct {
 	KeyExpires          int64        `json:"keyExpires,omitempty"`
 	KeyExpiringSoon     bool         `json:"keyExpiringSoon,omitempty"`
 	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
+	DNSState            string       `json:"dnsState,omitempty"`
+	DNSBaseDomain       string       `json:"dnsBaseDomain,omitempty"`
 	Peers               []peerResult `json:"peers"`
 }
 
@@ -127,6 +129,8 @@ type statusWire struct {
 	KeyExpires          int64        `json:"keyExpires,omitempty"`
 	KeyExpiringSoon     bool         `json:"keyExpiringSoon,omitempty"`
 	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
+	DNSState            string       `json:"dnsState,omitempty"`
+	DNSBaseDomain       string       `json:"dnsBaseDomain,omitempty"`
 	Peers               *[]*peerWire `json:"peers"`
 }
 
@@ -716,7 +720,7 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 		}
 	}
 	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers,
-		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending}
+		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain}
 	if wire.Abandoning != nil {
 		s.Abandoning = *wire.Abandoning
 	}
@@ -736,6 +740,8 @@ func redactStatus(s statusResult) statusResult {
 	s.State = safeText(s.State)
 	s.NodeID = safeText(s.NodeID)
 	s.NetworkID = safeText(s.NetworkID)
+	s.DNSState = safeText(s.DNSState)
+	s.DNSBaseDomain = safeText(s.DNSBaseDomain)
 	for i := range s.Addresses {
 		s.Addresses[i] = safeText(s.Addresses[i])
 	}
@@ -766,6 +772,11 @@ func statusText(s statusResult) string {
 	}
 	if s.KeyChangePending {
 		text.WriteString("New keys wait for the controller to accept them.\n")
+	}
+	if s.DNSState != "" && s.DNSBaseDomain != "" {
+		fmt.Fprintf(&text, "Internal DNS: %s (%s)\n", s.DNSState, s.DNSBaseDomain)
+	} else if s.DNSState != "" {
+		fmt.Fprintf(&text, "Internal DNS: %s\n", s.DNSState)
 	}
 	fmt.Fprintf(&text, "Peers (%d visible):\n", len(s.Peers))
 	for _, peer := range s.Peers {

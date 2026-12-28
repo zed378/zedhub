@@ -38,7 +38,7 @@ func TestAB20_DeployUnitHardening(t *testing.T) {
 		"Service.KillSignal":               "SIGTERM",
 		"Service.KillMode":                 "control-group",
 		"Service.TimeoutStopSec":           "25s",
-		"Service.CapabilityBoundingSet":    "CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN",
+		"Service.CapabilityBoundingSet":    "CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN CAP_NET_BIND_SERVICE",
 		"Service.NoNewPrivileges":          "yes",
 		"Service.ProtectSystem":            "strict",
 		"Service.ProtectHome":              "yes",

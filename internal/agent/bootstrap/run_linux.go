@@ -121,6 +121,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	} else if pending {
 		return p, ErrResetIncomplete
 	}
+	restoreHostDNS(ctx, cfg, events)
 	ids, err := identity.OpenFileStore(cfg.StateDir)
 	if err != nil {
 		return p, ErrStartup
@@ -369,6 +370,7 @@ type session struct {
 	disco     *discoService
 	paths     *pathService
 	roaming   *roaming
+	dns       *dnsService
 	recovered bool
 	tornDown  bool
 }
@@ -413,9 +415,14 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay, paths.selector.NotifySTUNRound)
 	paths.discovery = finder
 	ports := newPortMapping(cfg, dp, finder, paths.overlayPrefixes, events.PortMapping)
+	names, err := newDNSService(cfg, events)
+	if err != nil {
+		return nil, err
+	}
 	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local, managed: paths.prepare}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}, OnOtherSelfKey: onOtherSelfKey, OnLeaseExpired: func() {
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: dnsApplier{dns: names, ViewApplier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}}, OnOtherSelfKey: onOtherSelfKey, OnLeaseExpired: func() {
 		views.Detach()
+		names.clearNames()
 		paths.clear()
 		prober.clearPeers()
 	}})
@@ -442,9 +449,9 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	hints.client.Store(client)
 	paths.client.Store(client)
 	roam := newRoaming(cfg.InterfaceName, events,
-		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged},
+		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged, names.networkChanged},
 		[]func(affectedFunc){paths.manager.NetworkChanged, client.NetworkChanged})
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, tornDown: true}, nil
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, dns: names, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -482,6 +489,7 @@ func (s installerSlot) CheckLease(ctx context.Context) (bool, error) {
 	}
 	if !ok || err != nil {
 		v.views.Detach()
+		v.dns.clearNames()
 	}
 	return ok, err
 }
@@ -538,7 +546,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 		return runWithDiscovery(ctx, v.disco.Run, func(ctx context.Context) error {
 			return runWithDiscovery(ctx, v.paths.Run, func(ctx context.Context) error {
 				return runWithDiscovery(ctx, v.ports.Run, func(ctx context.Context) error {
-					return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+					return runWithDiscovery(ctx, v.dns.Run, func(ctx context.Context) error {
+						return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+					})
 				})
 			})
 		})

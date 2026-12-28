@@ -62,7 +62,7 @@ func (a installedApplier) ApplyView(ctx context.Context, c agentnetmap.Candidate
 	// ADR-055/099: publish only the installer-confirmed generation, with a
 	// monotonic deadline computed before the potentially blocking barrier.
 	status := a.installer.Status()
-	view := adapters.InstalledView{Installation: status, Peers: peers, Deadline: deadline, Netmap: agentnetmap.StatusSnapshot{HasInstalled: true, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, LeaseExpiresUnixS: c.LeaseExpiresUnixS}, KeyExpiresUnixS: v.Self.NodeKeyExpiresUnixS}
+	view := adapters.InstalledView{Installation: status, Peers: peers, Deadline: deadline, Netmap: agentnetmap.StatusSnapshot{HasInstalled: true, HistoryEpoch: c.HistoryEpoch, Seq: c.Seq, PolicyRevision: c.PolicyRevision, LeaseExpiresUnixS: c.LeaseExpiresUnixS}, KeyExpiresUnixS: v.Self.NodeKeyExpiresUnixS, DNSDomain: dnsDomain(c.EffectiveView.GetDnsConfig())}
 	if err := a.views.Publish(view); err != nil {
 		_ = a.installer.CloseGateOnExpiry(ctx)
 		return ErrStartup
@@ -121,7 +121,7 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 			peer.Endpoints = append(peer.Endpoints, ep)
 		}
 		v.Peers = append(v.Peers, peer)
-		visible := agentnetmap.AuthorizedPeer{NodeID: peer.NodeID, NodePublicKey: peer.NodePublicKey, MayInitiateEcho: peer.MayInitiateEcho, LeaseExpiresUnixS: c.LeaseExpiresUnixS}
+		visible := agentnetmap.AuthorizedPeer{NodeID: peer.NodeID, Name: p.GetNodeName(), NodePublicKey: peer.NodePublicKey, MayInitiateEcho: peer.MayInitiateEcho, LeaseExpiresUnixS: c.LeaseExpiresUnixS}
 		for _, prefix := range peer.AllowedIPs {
 			visible.Addresses = append(visible.Addresses, prefix.Addr())
 		}
@@ -137,6 +137,15 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 	}
 	return v, peers, deadline, nil
 }
+
+// dnsDomain is the domain of the peer names, or empty while DNS is off.
+func dnsDomain(cfg *controlv1.DnsConfig) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.GetNetworkName() + "." + cfg.GetBaseDomain()
+}
+
 func hostPrefixes(raw []string) ([]netip.Prefix, error) {
 	result := make([]netip.Prefix, 0, len(raw))
 	for _, s := range raw {
@@ -218,6 +227,9 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 	if err == nil && v.rekey != nil {
 		// Only a hint for the user: an unreadable directory shows up elsewhere.
 		status.KeyChangePending, _ = v.rekey.Staged()
+	}
+	if s := v.slot.get(); err == nil && s != nil {
+		status.DNSState, status.DNSBaseDomain = s.dns.status()
 	}
 	return status, err
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/zed378/zedhub/internal/agent/control"
+	"github.com/zed378/zedhub/internal/agent/dns"
 	"github.com/zed378/zedhub/internal/agent/enrollflow"
 	"github.com/zed378/zedhub/internal/agent/filter"
 	"github.com/zed378/zedhub/internal/agent/install"
@@ -160,6 +161,9 @@ func (e *EventLogger) PortMapping(p portmap.Protocol, r portmap.Reason) {
 	e.disco("port_mapping", string(r), failed, "protocol", p.String())
 }
 
+// DNS reports the state of internal DNS without names or addresses (ADR-209, AB-21).
+func (e *EventLogger) DNS(reason string, failed bool) { e.disco("dns", reason, failed) }
+
 func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 	if e == nil {
 		return
@@ -184,6 +188,8 @@ func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 		allowed = []string{"confirmed", "dormant", "stale_evicted", "candidate_refused", "probe_rate_limited", "hint_requested"}
 	case "port_mapping":
 		allowed = []string{"active", "not_offered", "refused", "unusable", "lost", "removed"}
+	case "dns":
+		allowed = []string{"active", "disabled", "unavailable", "host_failed", "listen_failed", "modified_externally", "restore_failed", dns.ReasonUpstreamFailed, dns.ReasonUpstreamLoop, dns.ReasonMalformed, dns.ReasonRateLimited}
 	case "network":
 		allowed = []string{"changed", "monitor_degraded"}
 	default:

@@ -29,6 +29,8 @@ type InstalledView struct {
 	Deadline     time.Time
 	// KeyExpiresUnixS is the expiry of this node's own key.
 	KeyExpiresUnixS int64
+	// DNSDomain completes a peer name, or is empty while DNS is off (ADR-209).
+	DNSDomain string
 }
 
 // InstalledSource atomically returns a copied generation and its lifetime.

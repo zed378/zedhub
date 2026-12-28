@@ -34,6 +34,8 @@ func platformReset(ctx context.Context, configPath string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The backup of the host resolver belongs to the old run (ADR-209).
+	restoreHostDNS(ctx, cfg, NewEventLogger(nil))
 	switch err := identityreset.Reset(cfg.StateDir); {
 	case err == nil:
 		return nil

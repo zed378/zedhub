@@ -9,7 +9,7 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 - Nodes support owners (`owner_user_id`) and network-scoped tags (`tags`, `node_tags`, `preauth_credential_tags`), enforced as mutually exclusive in code and SQLite triggers (migration 14, ADR-205). Pre-auth keys carry optional immutable tags.
 - The controller applies the 5-minute expiry margin uniformly, sweeps `active` nodes to `expired` (never `disabled`, ADR-206), and supports forced expiry (`POST /networks/{net}/nodes/{node}/expire`, `admin node expire`).
 - Interactive login, manual approval, and re-authentication are not implemented yet (rounds 88 and 89). Until then, an expired node must be removed and enrolled anew.
-- Verification results are pending.
+- Local checks and the VM gate passed on `825a6b9`.
 
 Evidence: [round 87 record](records/2026-12-28-P3-08-round87-owners-tags-expiry.md).
 

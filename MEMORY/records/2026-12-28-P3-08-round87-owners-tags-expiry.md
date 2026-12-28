@@ -26,7 +26,17 @@ Date: 2026-12-28. Decisions: ADR-205 and ADR-206, made by delegation of the owne
 
 ## Verification
 
-RESULTS PENDING
+Commit `825a6b9`, Go 1.27.5. There is no CI (ADR-025).
+
+| Check | Host | Result |
+|---|---|---|
+| `make check` | Lab VM, Linux amd64 | pass |
+| `make test` with the race detector | Lab VM | pass |
+| Root tests | Lab VM | pass |
+| Overlay lab (`make test-lab`) | Lab VM | pass |
+| golangci-lint for Windows and Linux, `go vet`, staticcheck, gosec, all tests without the race detector | Windows laptop | pass |
+| `FuzzValidateTagName`, 20 s | Windows laptop | pass, before the final commit |
+| gitleaks over the new commits | Windows laptop | pass |
 
 Existing tests in the repository for this round:
 
@@ -39,4 +49,6 @@ Abuse cases mapped: AB-11, AB-13, AB-14, AB-15; see the [coverage map](P3-ab-cov
 
 ## Not run
 
-RESULTS PENDING
+- The ACL lab (`test/lab/acl.sh`) and the packet tests of round 86: this round does not change the agent or the compiled rules.
+- No lab scenario covers owners, tags or a real key expiry yet. The labs of round 89 do.
+- The full fuzz time of 60 s from the specification.

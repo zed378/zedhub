@@ -9,7 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
-| 2026-12-28 | P3-08 | [Round 87 owners, tags and expiry](records/2026-12-28-P3-08-round87-owners-tags-expiry.md) | Node owners, tags, pre-auth key tags, 5-minute expiry margin, sweep (`active` only), forced expiry, and REST/CLI routes in the controller (ADR-205, ADR-206). Verification results pending. |
+| 2026-12-28 | P3-08 | [Round 87 owners, tags and expiry](records/2026-12-28-P3-08-round87-owners-tags-expiry.md) | Node owners, tags, pre-auth key tags, 5-minute expiry margin, sweep (`active` only), forced expiry, and REST/CLI routes in the controller (ADR-205, ADR-206). Local checks and the VM gate passed on `825a6b9`. |
 | 2026-12-27 | P3-07 | [Round 86 packet filter](records/2026-12-27-P3-07-round86-packet-filter.md) | Agents enforce TCP and UDP rules with their own connection state and use protocol 1.2 (ADR-204). |
 | 2026-12-27 | P3-06 | [Round 85 compiled policies](records/2026-12-27-P3-06-round85-compiled-policy.md) | The controller compiles the policy for each node and can send it on protocol 1.2. Agents ask for 1.2 with P3-07 (ADR-202, ADR-203). |
 | 2026-12-27 | P3-05 | [Round 84 ACL policies](records/2026-12-27-P3-05-round84-acl-policy.md) | Policies are checked, stored and published, and replace the echo grants. Only ping can be allowed until P3-07 (ADR-201). |

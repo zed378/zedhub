@@ -1,14 +1,14 @@
 # 08 — DNS
 
-**Status:** Specified: ADR-134 direction accepted for Phase 3; unimplemented in P1.
+**Status:** Implemented for Linux (rounds 90 and 91, ADR-209). Verification: passed on the lab VM. The `systemd-resolved` backend is tested with a fake command runner only, not on a real host (`PG-56`).
 
-This document specifies the agent's internal name resolution boundary and its relationship to network membership, peer visibility, and host DNS. Baseline date: 2026-12-02. It describes the Phase 3 target and leaves unspecified resolver mechanics as explicit plan gaps.
+This document specifies the agent's internal name resolution boundary and its relationship to network membership, peer visibility, and host DNS. Baseline date: 2026-12-02; updated 2026-12-28 for ADR-209.
 
 ## Resolver role
 
-`zedhubd` runs a local DNS resolver bound to overlay or loopback addresses only (ADR-134). It resolves internal names under `<name>.<network>.zedhub.internal` (ADR-134, updating the earlier `zh.internal` draft) and forwards everything else to the host's previous resolver.
+`zedhubd` runs a local DNS resolver bound to loopback only, `127.0.0.55:53` for UDP and TCP (`initial value`, configurable via `dnsListen` to another numeric loopback address; ADR-209). It never binds to the overlay address. Internal DNS is **off** for every network by default until an administrator enables it. When enabled, it resolves internal names under `<node>.<network>.<base-domain>` (installation-wide `base_domain`, default `zedhub.internal`, `initial value`, changed only by an `owner`; ADR-209 replaces `zh.internal` of ADR-014) and forwards everything else to the host's previous resolver.
 
-Network administrators may configure split DNS routes (ADR-134). The resolver uses a bounded cache with short TTL, answers only for peers the node may see, and restores the previous host resolver configuration on `zedhub down` (SG-06, ADR-134). Detailed wire/OS resolver mechanics and tests are specified in Phase 3 (`P3`), and `zedhub ping` keeps canonical node IDs or overlay addresses until Phase 3 DNS arrives (ADR-116).
+Network administrators may configure up to `32` split DNS routes per network (ADR-209). The resolver uses a bounded forwarded-response cache (`1,024` entries / `1 MiB`, `initial value`, positive TTL clamped to `60 s`, negative TTL clamped to `15 s`), answers only for `self` and peers in the installed unexpired view (`TTL = 5 s`), and restores the previous host resolver configuration on `zedhub down`, stop, crash recovery, or `--reset-identity` (`SG-06`, ADR-209). `zedhub ping <name>` resolves names only from the installed view and never asks DNS (ADR-209).
 
 This resolver does not introduce a third-party SaaS dependency. Operators remain responsible for any upstream resolver they configure.
 
@@ -27,7 +27,7 @@ Local resolver in zedhubd
       +-- everything else -> host's previous resolver
 ```
 
-The diagram defines Phase 3 responsibility (not implemented in P1). Under ADR-134, the resolver binds to overlay or loopback addresses only; OS resolver integration and remaining port-binding mechanics are specified in Phase 3 (`PG-17`).
+The diagram defines the resolver responsibility implemented for Linux in rounds 90 and 91 (ADR-209). Under ADR-209, the resolver binds to loopback only (`127.0.0.55:53` default, never the overlay address) and drops non-loopback callers.
 
 ## Name and authority catalog
 
@@ -35,48 +35,49 @@ The diagram defines Phase 3 responsibility (not implemented in P1). Under ADR-13
 |---|---|
 | Node identity | Controller-managed network membership |
 | Assigned node addresses | Controller IPAM; see [addressing](07-ADDRESSING-AND-ROUTING.md) |
-| Network DNS configuration | Network administrator |
-| Local answers | Agent resolver |
+| Installation base domain | Global `owner` only (`dns_settings` singleton, default `zedhub.internal`) |
+| Network DNS configuration | Network administrator (`network_dns`, off by default; single document with up to 32 split routes) |
+| Local answers | Agent resolver (`internal/agent/dns`, protocol `1.4`) |
 | Non-internal queries | Host's previous resolver, except configured split routes |
-| Internal naming | `<name>.<network>.zedhub.internal` (ADR-134) |
+| Internal naming | `<node>.<network>.<base-domain>` (ADR-209) |
 
-Label syntax, uniqueness, normalization, renaming, record types, reverse DNS, and the distribution format are unspecified. They remain PG-17 rather than implicit conventions.
+Node and network names that are not valid lower-case DNS labels (`[a-z0-9-]`, max `63` bytes, no `xn--` prefix) get no DNS name and are never rewritten. DNS cannot be enabled for a network whose name is not a DNS label. Internal records answer `A`, `AAAA`, and overlay `PTR` (`TTL = 5 s`, `initial value`). `ANY`, `AXFR`, `IXFR`, and non-`IN` classes return `REFUSED`. Non-terminal base and network domains return empty `NOERROR`.
 
 ## Authorization boundary
 
 The controller supplies each node only the peers it is permitted to talk to. DNS behavior must preserve that visibility minimization and must not become an alternative peer-enumeration channel.
 
-The exact answer for an internal name outside the caller's authorized visibility remains PG-17. The architecture does not choose an error code or negative-cache behavior.
+Hidden, disabled, expired, removed, pending, cross-network, and nonexistent names under `<base-domain>` and unassigned or hidden overlay reverse addresses all return the same `NXDOMAIN` response (byte-identical outside query `ID` and echoed question, `AB-12`). Queries under `<base-domain>` and the overlay reverse zones never leave the host.
 
-An internal DNS answer does not authorize network traffic. The receiving agent still applies ACL policy on every packet, and WireGuard AllowedIPs still bind source addresses to the correct peer.
+An internal DNS answer does not authorize network traffic. The receiving agent still applies ACL policy on every packet, and WireGuard AllowedIPs still bind source addresses to the correct peer. Names and `DnsConfig` are excluded from `AuthorizationDigest` and included in `EnvelopeDigest` domain `v6` (ADR-209).
 
 DNS configuration changes are state-changing administrative actions and require controller-side authorization and an audit event in the same transaction. The [management API](../API/01-MANAGEMENT-API.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) own that surface.
 
 ## Split DNS
 
-Network administrators can configure split DNS routes. The baseline does not specify route matching precedence, resolver transport, search-domain behavior, or treatment of overlapping suffixes.
+Network administrators can configure up to `32` split DNS routes per network, each with `1` to `4` unique numeric global-unicast servers (`ip:port` or `[ipv6]:port`). Matching is label-aligned and **longest suffix wins**. A route may not overlap `<base-domain>` or reserved zones (`local`, `localhost`, `arpa`). If all servers of a split route fail, the resolver returns `SERVFAIL` and **never** falls back to the host's previous resolver (`AB-17`). No search domain is set automatically (ADR-209).
 
-Split DNS must be considered with subnet and exit routing. A DNS server reachable only through an approved subnet route may become unavailable when that route or router is unavailable. The exact resolver response and retry behavior remain PG-17.
+Split DNS must be considered with subnet and exit routing. A DNS server reachable only through an approved subnet route may become unavailable when that route or router is unavailable.
 
-DNS traffic that leaves the overlay follows the security properties of its selected upstream transport. This document makes no blanket claim that upstream DNS traffic is encrypted.
+Upstream DNS transport is **plain DNS over UDP and TCP** (retrying truncated UDP answers over TCP). DNS traffic that leaves the overlay is not encrypted outside the overlay unless the operator points to an encrypted local stub or an overlay peer.
 
 ## Host integration and lifecycle
 
-| Event | Required boundary | Unresolved detail |
-|---|---|---|
-| Agent activates | Install local resolution consistent with network configuration | Platform integration and conflict handling: PG-17 |
-| Agent stops or `zedhub down` is requested | Account for the previous host resolver configuration | Restore ownership and crash recovery: PG-17 |
-| Host changes networks | Account for changed upstream resolver information | Refresh and loop prevention: PG-17 |
-| Node loses controller connectivity | Apply the stale-state contract | Cache validity: PG-17 and SG-01 |
-| Node loses authorization | DNS must not independently preserve forbidden peer visibility | Removal and cache invalidation: PG-17 |
+Host DNS changes exist on **Linux only** (`internal/agent/hostdns`). Supported backends are `systemd-resolved` (via `/usr/bin/resolvectl` with fixed arguments, only in PID 1's network namespace comparing `/proc/1/net/dev`) and a regular `/etc/resolv.conf` (in another network namespace only if it is not PID 1's inode). There is no `resolvconf` backend; unsupported setups (including `resolvconf` and NetworkManager without `systemd-resolved`) leave the host untouched and report `dnsState = "unavailable"` (`PG-56`). `deploy/systemd/zedhubd.service` adds `CAP_NET_BIND_SERVICE` but keeps `ProtectSystem=strict`; a host with a plain `/etc/resolv.conf` needs a drop-in with `ReadWritePaths=/etc`.
 
-The resolver must not forward recursively to itself through a saved host configuration. The mechanism for detecting and avoiding that failure is part of PG-17.
+| Event | Implemented behavior (Linux, ADR-209) |
+|---|---|
+| Agent activates | Wait until a valid netmap carries `DnsConfig`, then start loopback listener and apply backend (or report `manual` when `dnsMode = "none"`). Backup stored in `dns-backup.state` (`0600`) in `stateDir`. |
+| Agent stops, `zedhub down`, crash, or `--reset-identity` | Restore host DNS (`3 s` timeout) before stopping the resolver; on startup or `--reset-identity`, recover `dns-backup.state` before connecting. An externally replaced `/etc/resolv.conf` is left untouched and reported as `unavailable` (`modified_externally`). |
+| Host changes networks | Flush forwarded cache and refresh previous resolvers (`systemd-resolved`) or detect external replacement of `/etc/resolv.conf`. |
+| Node loses controller connectivity | Internal names remain valid within the offline lease (`24 h` / `not_after - 5 min`, `ADR-045`). |
+| Node loses authorization or lease expires | Clear `Hosts` at once (`dnsState = "expired"`) while keeping `<base-domain>` and overlay reverse zones returning local `NXDOMAIN`. |
+
+The resolver dials captured previous-resolver IPs directly (at most `8`) and skips its own listen address to prevent recursive forwarding loops (`upstream_loop`).
 
 ## Failure handling
 
-An upstream outage must not broaden network authorization. DNS failure is not grounds to reveal hidden peers, disable packet filters, or widen AllowedIPs.
-
-Timeouts, retry budgets, positive and negative cache lifetimes, DNS response size limits, and failure response codes require a contract before implementation. This document assigns no numeric values.
+An upstream outage must not broaden network authorization. DNS failure is not grounds to reveal hidden peers, disable packet filters, or widen AllowedIPs. Upstream queries use at most `2` tries of `2 s` each (`initial value`) and return `SERVFAIL` on failure.
 
 The [failure-mode specification](10-RELIABILITY-AND-FAILURE-MODES.md) distinguishes controller outage from loss of an established data path. DNS cache behavior cannot silently redefine node-key expiry or revocation behavior.
 
@@ -89,10 +90,10 @@ The [failure-mode specification](10-RELIABILITY-AND-FAILURE-MODES.md) distinguis
 | AB-15 | DNS administration cannot alter another network's configuration | P3 |
 | AB-21 | Resolver logs and diagnostics exclude secrets | P1 baseline; exercised for DNS in P3 |
 
-Tests must cover internal resolution, forwarding to the previous resolver, split routes, upstream failure, host network change, and restoration behavior once PG-17 is resolved. See the [test strategy](../TESTING/00-TEST-STRATEGY.md).
+Unit, parser, fuzz, storage, HTTP, CLI, and host-integration tests exist (see [P3-09 specification](../../MEMORY/specs/P3-09-internal-dns.md#21--test-plan-acceptance-and-evidence)); the runs are in the [record](../../MEMORY/records/2026-12-28-P3-09-internal-dns.md). The `systemd-resolved` path is tested with a fake command runner only, not on a real host (`PG-56`).
 
 ## Plan gap and decision
 
-Open gap PG-17 (direction decided by ADR-134): Phase 3 (`P3`) specifies exact DNS record encoding, distribution, negative-cache behavior, cache TTL/size bounds (`bounded cache with short TTL`, ADR-134), upstream transport, and OS resolver restoration tests (`AB-17`, `SG-06`) before implementation. No DNS resolver is implemented in Phase 1.
+[ADR-209](../../MEMORY/DECISIONS.md#adr-209--internal-dns-domain-distribution-resolver-and-host-integration) settles the DNS contract and closes `PG-17` and the DNS part of `SG-06` for Linux. Open follow-up `PG-56` tracks unsupported host setups (`resolvconf`, NetworkManager without `systemd-resolved`) and testing `systemd-resolved` on a real host.
 
-ADR-014 specifies internal DNS on the agent. ADR-013 supplies the visibility and enforcement boundary. See [decisions](../../MEMORY/DECISIONS.md) and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).
+ADR-014 and ADR-134 supply background; ADR-209 supersedes `zh.internal` (ADR-014) and overlay-address binding (ADR-134). See [decisions](../../MEMORY/DECISIONS.md) and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).

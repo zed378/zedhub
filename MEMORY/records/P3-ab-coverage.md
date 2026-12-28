@@ -1,6 +1,6 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07 and P3-08 (rounds 87, 88 and 89). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (verified on the lab VM for round 88; round 89 verified on the lab VM).
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07, P3-08 (rounds 87, 88 and 89), and P3-09 (rounds 90 and 91, verified on the lab VM). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (verified on the lab VM for round 88 and round 89; P3-09 verified on the lab VM).
 
 ## AB-01: enrollment credential and login-code misuse
 
@@ -25,6 +25,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3
 | Requests of one user and in total are bounded | `TestAB04_RBACLoadAllowance` and `TestAB04_RBACLoadCapacity` ([httpapi](../../internal/controller/httpapi/load_test.go)), `TestAB04_RBACLoadLimitOnRoutes` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
 | Policies are bounded in size, depth, count and work, and few are checked at once | `TestAB04_PolicyParserBounds`, `FuzzPolicyDocument` ([policy](../../internal/controller/policy/policy_test.go)), `TestPolicyBodyLimits` and `TestAB04_PolicyCheckAdmission` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
 | Policy rules in a netmap are counted before they are decoded | `TestAB04_PolicyFilterWireBounds` ([controlproto](../../internal/controlproto/policy_test.go)), `FuzzDecodePolicyFilter` ([controlproto](../../internal/controlproto/parser_inventory_fuzz_test.go)) |
+| DNS config fields, queries, upstream answers, amplification, rate limits and cache are bounded and fuzzed | `TestAB04_DNSConfigBoundsBeforeDecode` ([controlproto](../../internal/controlproto/dns_test.go)), `TestAB04_DNSParserBounds`, `TestAB04_DNSNoAmplification`, `TestAB04_DNSRateLimitAndCacheBound`, `FuzzHandleQuery`, `FuzzUpstreamAnswer` ([agent dns](../../internal/agent/dns/dns_test.go)) |
 
 
 ## AB-05: resource exhaustion
@@ -73,6 +74,7 @@ Residual risk: a device that knows the network ID can fill the `16` `awaiting_us
 | The same from the stored policy to the messages | `TestAB12_StoredPolicyReachesAgents`, `TestPolicyFilterDelta` ([netmap](../../internal/controller/netmap/policy_test.go)) |
 | A relay token needs both nodes in the view of each other | `TestAB12_RelayNeedsBothViews` ([store](../../internal/controller/store/sqlite/see_each_other_test.go)) |
 | A message with a peer without a rule is refused | `TestPolicySnapshotADR029` ([controlproto](../../internal/controlproto/policy_test.go)) |
+| Hidden, missing, expired, removed, renamed, and foreign DNS names and reverse lookups return uniform `NXDOMAIN`; `ping <name>` uses the installed view only | `TestAB12_DNSHiddenMatchesMissing`, `TestAB12_ReverseHiddenReturnsNXDOMAIN`, `TestAB12_RenameAndRemovalDropOldName` ([agent dns](../../internal/agent/dns/dns_test.go)), `TestAB12_AB21_PingSelectorRefusesMalformedInputWithoutLookup`, `TestAB12_PingNameFindsInstalledPeersOnly` ([abuse](../../test/abuse/ab_ping_selector_test.go)) |
 
 ## AB-13: bypassing node-key expiry
 
@@ -83,6 +85,7 @@ Residual risk: a device that knows the network ID can fill the `16` `awaiting_us
 | A pre-auth key with the same tags renews an existing node on protocol `1.3` only; older agents and mismatched tags are refused | `TestAB13_JoinRequests_PreAuthRenewsNode` ([store](../../internal/controller/store/sqlite/join_test.go)) |
 | Key rotation never extends `expires_at`, refuses disabled/expired/removed nodes and the 5-minute margin, keeps `RevisionFloor` on state adoption, and ignores unknown self keys | `TestAB13_RotateNodeKey_KeepsExpiry` and `TestAB13_RotateNodeKey_StatesAndExpiryMargin` ([store](../../internal/controller/store/sqlite/rotate_test.go)), `TestAB13_RotationNeverExtendsOrRevives` ([challenge](../../internal/controller/challenge/rotate_test.go)), `TestAB13_AdoptNodeKeyKeepsTheFloor` and `TestAB13_AdoptNodeKeyRefusesOtherNodes` ([state](../../internal/agent/state/adopt_linux_test.go)), `TestAB13_UnknownNodeKeyChangesNothing` ([bootstrap](../../internal/agent/bootstrap/rekey_linux_test.go)) |
 | On protocol `1.3` only the expiring peer is removed while healthy peers stay open; older versions close the whole gate; failed removal ends the view | `TestAB13_PeerExpiryBlastRadius` and `TestAB13_PeerExpiryFailureEndsTheView` ([agent netmap](../../internal/agent/netmap/peer_expiry_test.go)) |
+| An expired lease drops DNS host names at once while keeping `<base-domain>` local | `TestAB13_DNSNamesEndWithTheLease` ([bootstrap](../../internal/agent/bootstrap/dns_test.go)) |
 
 ## AB-14: stolen session and CSRF
 
@@ -110,12 +113,21 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 | A member manages only own nodes (rename, disable, delete) and loses access once a node is tagged | `TestAB15_MemberOwnNode` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
 | Tag routes, node filters, forced expiry, and host commands enforce network scope | `TestTagRoutes` ([httpapi](../../internal/controller/httpapi/tags_test.go)), `TestAB15AdminTagNetworkScope` ([admin](../../internal/controller/admin/admin_tag_test.go)) |
 | Join-request lookup/confirm, pending list, approve, reject, and host commands enforce role and network scope | `TestAB15_RBACRouteMatrix` and `TestAB15_RBACHiddenAndMissingLookEqual` ([httpapi](../../internal/controller/httpapi/manage_test.go)), `TestSQLite_JoinRequests_ListGuardAndMaintenance` ([store](../../internal/controller/store/sqlite/join_test.go)), `TestAdminJoin_NetworkSwitchPendingApproveReject` ([admin](../../internal/controller/admin/admin_join_test.go)) |
+| DNS settings (`owner` only) and network DNS routes enforce role and network scope | `TestAB15_NonOwnerCannotSetBaseDomain`, `TestAB15_DNSConfigCrossNetworkDenied` ([httpapi](../../internal/controller/httpapi/dnsroutes_test.go)), `TestAB15_DNSConfigStoreAccess` ([store](../../internal/controller/store/sqlite/dns_test.go)) |
+
+## AB-17: DNS hijacking, leakage and restore
+
+| Obligation | Tests |
+|---|---|
+| Split routes cannot shadow the base domain or reserved zones; private and overlay reverse names never leave the host; split failure never falls back; forwarding loops are skipped | `TestAB17_SplitShadowRejected` ([dnsconf](../../internal/dnsconf/dnsconf_test.go)), `TestAB17_PrivateNamesNeverForwarded`, `TestAB17_SplitFailureNoFallback`, `TestAB17_LoopPrevention` ([agent dns](../../internal/agent/dns/dns_test.go)) |
+| Plain `/etc/resolv.conf` restores exact bytes and mode on stop/crash and leaves externally modified files untouched | `TestAB17_ResolvConfRestoreAndExternalEdit` ([hostdns](../../internal/agent/hostdns/hostdns_linux_test.go)), `TestAB17_DNSLeavesAnExternalChangeAlone` ([bootstrap](../../internal/agent/bootstrap/dns_test.go)) |
 
 ## AB-20: local key and staging permissions
 
 | Obligation | Tests |
 |---|---|
 | Key rotation staging files (`keys.next`, `keys.commit`) keep `0600` mode inside `0700` state directory and reject symlinks, hard links, wrong modes, and truncated records | `TestAB20_KeyRotationStagingPermissions` ([keys](../../internal/agent/keys/rotate_linux_test.go), [bootstrap](../../internal/agent/bootstrap/rekey_linux_test.go)) |
+| Host DNS backup state enforces `0700`/`0600` permissions, refuses symlinks, and protects PID 1's network namespace and `/etc/resolv.conf` | `TestAB20_DNSSymlinkRefused`, `TestAB20_DNSHostBackupPermissions`, `TestAB20_NamespaceGuard` ([hostdns](../../internal/agent/hostdns/hostdns_linux_test.go)) |
 
 ## AB-21: secrets in output
 
@@ -125,6 +137,7 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 | No secret in events, audit, errors or formatted values | `TestAB21_NoSecretInEventsAuditOrErrors` ([httpapi](../../internal/controller/httpapi/api_test.go)), `TestAB21_RBACNoSecrets` ([httpapi](../../internal/controller/httpapi/manage_test.go)), `TestAB21_AdminUser_NoSecretsInOutputOrAudit` ([admin](../../internal/controller/admin/admin_user_test.go)), `TestAB21_Redaction` ([password](../../internal/controller/auth/password/password_test.go)), `TestAB21_SealerRedaction` and `TestAB21_SecretRedaction` ([totp](../../internal/controller/auth/totp/totp_test.go)), `TestAB21_LimiterRedaction` ([loginlimit](../../internal/controller/auth/loginlimit/loginlimit_test.go)) |
 | Login codes never appear in responses, errors, events, audit, pending files, or host CLI output; invalid pending text is rejected | `TestAB21_JoinRoutes_CodeNeverLeaked` ([httpapi](../../internal/controller/httpapi/joinroutes_test.go)), `TestPrepareLogin_PendingRestartAndEnrolled` ([enrollflow](../../internal/agent/enrollflow/login_test.go)), `TestAdminJoin_NetworkSwitchPendingApproveReject` ([admin](../../internal/controller/admin/admin_join_test.go)), `TestUpLogin_RejectsInvalidPendingNetworkText` ([cli](../../internal/cli/login_test.go)) |
 | Key rotation errors, configs, and pre-auth re-auth output never expose secrets or keys | `TestTransport_RotateNodeKeyRedactsErrorText` ([transport](../../internal/controller/transport/rotate_test.go)), `TestRotateConfig_FormattingRedacts` ([agent control](../../internal/agent/control/rotate_test.go)), `TestUpReauth_PreauthKeyTextAndJSONAndWipe` ([cli](../../internal/cli/reauth_test.go)) |
+| Host DNS errors return fixed categories without leaking domains, interfaces, addresses, or command output | `TestAB21_HostDNSErrorsAreFixed` ([hostdns](../../internal/agent/hostdns/hostdns_linux_test.go)) |
 
 ## AB-25: password and TOTP guessing
 

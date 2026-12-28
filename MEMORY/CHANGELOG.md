@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Rounds 90 and 91, internal DNS and split DNS
+
+- Added `dns_settings` (singleton, default `zedhub.internal`, `owner` only) and `network_dns` (off by default, JSON `split_routes` up to `32`) in migration 16 (30 application tables total), protocol `1.4` (`DnsConfig`, `SplitDnsRoute`, `node_name`), and `EnvelopeDigest` domain `v6` outside `AuthorizationDigest` (ADR-209). Names and DNS changes emit `network.dns` and `node.renamed` without moving `policy_revision`.
+- Added REST routes `GET`/`PUT /api/v1/dns/settings` (`owner` only) and `GET`/`PUT /api/v1/networks/{net}/dns` (`network:read`/`network:update`, single document, no per-route endpoint), `dnsLabel` on nodes, and host commands `admin dns get|set|get-base-domain|set-base-domain`.
+- Added loopback-only resolver (`127.0.0.55:53` default, plain UDP/TCP upstream, `golang.org/x/net/dns/dnsmessage` with pre-validation limits), Linux-only `hostdns` (`systemd-resolved` via `resolvectl` tested with a fake runner only, and regular `/etc/resolv.conf` with `dns-backup.state`; no `resolvconf` backend; no search domain), `CAP_NET_BIND_SERVICE` in `zedhubd.service` (plain `/etc/resolv.conf` hosts need a drop-in with `ReadWritePaths=/etc`), `dnsState`/`dnsBaseDomain` status fields, and installed-view `zedhub ping <name>`.
+- Closed `PG-17` and the DNS part of `SG-06` for Linux; opened `PG-56` for unsupported host DNS setups and real-host `systemd-resolved` testing. Verification: passed on the lab VM.
+
+Evidence: [P3-09 record](records/2026-12-28-P3-09-internal-dns.md).
+
 ## 2026-12-28: Round 89, key change, login again and single expired peer removal
 
 - Added `RotateNodeKeyRequest` and `RotateNodeKeyResponse` on protocol `1.3` (`AgentMessage.rotate_node_key = 11`, `ControllerMessage.rotate_node_key_response = 14`; ADR-208). There is no `ReauthRequest` message and no operation ID on key rotation. Both node and disco keys always change together, expiry stays unchanged, expired/disabled/removed nodes cannot rotate, and the controller ends the stream after answering.

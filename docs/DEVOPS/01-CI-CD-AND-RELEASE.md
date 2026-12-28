@@ -51,7 +51,7 @@ job is reported as skipped, never counted as a passing phase gate.
 | `zedhub-relay` | Linux amd64, arm64 | Static binary, container image |
 | `zedhubd`, `zedhub` | Linux amd64, arm64, armv7; Windows 10/11 (amd64; arm64 waiting for Wintun verification under PG-30); macOS amd64, arm64 | Binaries and platform packages |
 | Console | Static SvelteKit SPA, TypeScript strict (ADR-018) | Embedded with `go:embed` in Phase 4 |
-| Service integration | Linux services and Compose | Reference configuration under `deploy/` (`deploy/systemd/zedhubd.service` exists; Compose definitions planned) |
+| Service integration | Linux services and Compose | Reference configuration under `deploy/` (`deploy/systemd/zedhubd.service` exists and sets `CAP_NET_BIND_SERVICE` with `ProtectSystem=strict`; plain `/etc/resolv.conf` hosts need a drop-in with `ReadWritePaths=/etc` for internal DNS, ADR-209; Compose definitions planned) |
 | Packages | Linux first (deb, rpm, tarball); Windows MSI with signed Wintun; macOS signed and notarized pkg (ADR-133) | P4 packaging and P5 release; upgrade via package, rollback installs previous package |
 
 Windows uses Wintun and macOS uses utun. Under ADR-133 (PG-15), packaging order is Linux first (`deb`, `rpm`, tarball), then Windows MSI with a signed Wintun, then macOS `pkg` (signed and notarized); Windows `arm64` waits for Wintun verification (PG-30). Upgrades go through the package, and rollback installs the previous package. Detailed packaging manifests and notarization scripts are specified in Phases 4 and 5 (`P4`, `P5`). Q-09 sets Linux, Windows, and macOS for 1.0, and no platform is described as supported before it ships and is tested (Hard rule 19).

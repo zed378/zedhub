@@ -123,13 +123,13 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / agent, controller, lab |
+| Status / surface | DONE (rounds 90 and 91, ADR-209; verified on the lab VM; `systemd-resolved` tested with a fake runner only, `PG-56`) / agent, controller, cli, db |
 | Depends on | P3-06, P3-07, P3-08 |
 | Specification required | Yes — DNS configuration and bounded message parsing |
 | References | [DNS](../docs/ARCHITECTURE/08-DNS.md), [agent](../docs/ARCHITECTURE/03-AGENT.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md) |
 | Goal | Resolve `<node>.<network>.<base-domain>` locally and forward unrelated names to the host's previous resolver; support admin-configured split DNS. |
-| Definition of done | The configurable base domain uses `zh.internal` as its default initial value. Tests cover authorized names, cross-network isolation, unauthorized configuration, malformed DNS messages, split routing, upstream failure, and host resolver restoration on shutdown. DNS results do not reveal peers hidden by policy. Parser bounds and fuzz tests are present. |
-| Abuse cases / evidence | AB-17, AB-12, AB-04, AB-15; DNS integration tests verify configuration authority and hostile response/input handling. |
+| Definition of done | The configurable installation-wide base domain uses `zedhub.internal` as its default initial value (ADR-209, replacing `zh.internal` of ADR-014). DNS is off per network by default. Tests cover authorized names, cross-network isolation, unauthorized configuration, malformed DNS messages, split routing, upstream failure, and host resolver restoration on shutdown. DNS results do not reveal peers hidden by policy. Parser bounds and fuzz tests are present. |
+| Abuse cases / evidence | AB-17, AB-12, AB-04, AB-13, AB-15, AB-20, AB-21; verified on the lab VM ([record](../MEMORY/records/2026-12-28-P3-09-internal-dns.md)). |
 
 ### P3-10 — Audit API and phase acceptance
 

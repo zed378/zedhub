@@ -125,6 +125,22 @@ ADR-202 adds the compiled ACL policy to snapshots and deltas. The controller sen
 - When a node subscribes on 1.2 after an older version, or the other way, and a policy is in force, the controller first raises `policy_revision` (ADR-203). An agent therefore never sees two contents under one revision.
 - One change of the policy is one delta with the whole new filter and the peers it adds and removes.
 
+### Internal DNS (protocol 1.4)
+
+ADR-209 adds node names and network DNS configuration to snapshots and deltas on protocol `1.4` only (`controlproto.DNSMinor = 4`, verified on the lab VM). Streams on `1.0` to `1.3` carry no DNS fields.
+
+| Message | Fields (`number: type name`) | Semantics |
+|---|---|---|
+| `NetmapSnapshot` | `6: DnsConfig dns_config` | Absent while internal DNS is off for the network. |
+| `NetmapDelta` | `7: DnsConfig dns_config_update` | Absent means unchanged. Present replaces the whole configuration; an empty `DnsConfig` turns internal DNS off. |
+| `DnsConfig` | `1: string base_domain`, `2: string network_name`, `3: repeated string overlay_prefixes`, `4: repeated SplitDnsRoute split_routes` | `overlay_prefixes` holds the canonical IPv4 (`>= /16`) and then IPv6 (`>= /48`) prefix. Up to `32` split routes sorted ascending by domain. |
+| `SplitDnsRoute` | `1: string domain`, `2: repeated string servers` | `1` to `4` unique numeric global-unicast `"ip:port"` or `"[ipv6]:port"` entries, in order of use. |
+| `SelfNode` / `PeerView` | `7: string node_name` / `11: string node_name` | Valid lower-case DNS label (`<= 63` bytes, no `xn--` prefix), or empty when the node's name is not a label. Names are never rewritten and grant no access. |
+
+- `AuthorizationDigest` leaves out `node_name` and `DnsConfig` (names give no access).
+- `EnvelopeDigest` uses the domain `zedhub.netmap.v1/envelope-digest/v6` when `dns_config` / `dns_config_update` or any non-empty `node_name` is present (`internal/netmapdigest/v6_test.go`).
+- Changes to DNS settings or node/network names emit outbox events (`network.dns`, `node.renamed`) without incrementing `policy_revision`.
+
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
 Deltas need explicit additions, replacements, and removals.

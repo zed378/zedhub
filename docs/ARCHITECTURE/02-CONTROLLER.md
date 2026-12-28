@@ -48,7 +48,7 @@ The Phase 2 design uses controller-issued relay admission tokens and keeps coord
 
 | State | Required controller responsibility | Related contract |
 |---|---|---|
-| Networks | Tenancy, configurable address prefixes, network settings | [Addressing](07-ADDRESSING-AND-ROUTING.md) |
+| Networks | Tenancy, configurable address prefixes, network settings, internal DNS (`dns_settings`, `network_dns`) | [Addressing](07-ADDRESSING-AND-ROUTING.md), [DNS](08-DNS.md) |
 | Nodes | Membership, public keys, assigned addresses, lifecycle state | [Lifecycle](09-ENROLLMENT-AND-NODE-LIFECYCLE.md) |
 | Enrollment | Pre-auth keys, interactive admission, optional approval | [Identity](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) |
 | Policy | Versioned JSON validation, test assertions, per-node compilation | [ACL policy](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md) |
@@ -82,7 +82,7 @@ Every state-changing admin action writes an audit event in the same transaction 
 Audit failure must not produce an unaudited committed admin change.
 
 The controller compiles default-deny policy into peer visibility and packet filters. It compiles the view of one node when it reads the netmap of that node, in the same read transaction, and keeps no compiled copy (ADR-202).
-It must not distribute unrelated network peers as a convenience for traversal or DNS.
+It must not distribute unrelated network peers as a convenience for traversal or DNS. Since round 90 (P3-09, ADR-209), it stores installation `base_domain` in `dns_settings` (default `zedhub.internal`, `owner` only) and per-network DNS toggle plus split routes in `network_dns` (off by default, migration 16), distributing `DnsConfig` and `node_name` on protocol `1.4` without changing `policy_revision` (verified on the lab VM).
 Agent AllowedIPs are restricted to peer addresses and approved routes.
 The planned console must use the same REST capabilities as other administrators, with no console-only authorization bypass.
 

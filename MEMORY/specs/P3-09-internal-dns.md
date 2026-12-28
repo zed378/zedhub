@@ -1,6 +1,6 @@
 # P3-09 — Internal DNS and Split DNS
 
-**Status:** Draft, nothing in this specification is implemented yet.
+**Status:** Implemented for Linux (rounds 90 and 91, ADR-209). Verification: passed on the lab VM. The `systemd-resolved` backend is tested with a fake command runner only, not on a real host.
 
 Phase 2 exit is accepted (ADR-194). This document specifies card [P3-09](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md#p3-09--internal-dns-and-split-dns): how `zedhubd` resolves internal overlay names and admin-configured split-DNS routes locally on Linux, hides peers outside the node's authorized view, bounds and fuzzes every DNS parser, avoids amplification and query-name logging, integrates with host DNS managers, and restores the previous resolver configuration after stop, crash, and update.
 
@@ -61,13 +61,13 @@ UI hiding never supplies authorization. Every DNS configuration mutation enforce
 
 | Prior state | Actor / event | Authorization | Action | Resulting state | Observable output |
 |---|---|---|---|---|---|
-| `stopped` | `zedhubd` start (`agent.lock` held, ADR-111) | Root (ADR-073) | Inspect `dns-backup.state`. If present from a crash, restore host DNS when `installed_sha256` still matches (section 11.3). Do **not** install managed host DNS yet (ADR-057). | `idle` | Previous host resolver stays active so `controllerURL` resolves during an outage. |
-| `idle` | First valid authenticated full snapshot arrives with `dns_config.enabled == true` | Verified control stream + deny barrier complete | Snapshot previous resolver(s), validate no loop, build immutable internal name map, start loopback listener, install host DNS integration. | `active` | Internal names, reverse lookups, and split routes resolve locally; unrelated names use previous resolver. |
-| `active` | Valid snapshot or delta updates peers, names, or `dns_config` | Verified control stream + deny barrier complete | Atomically swap immutable internal name map and split-route table; purge entire internal/split cache on change. Re-apply host routing domains if `systemd-resolved` or search domain changed. | `active` | Removed/hidden peer returns `NXDOMAIN` immediately; renamed node resolves only under new name. |
-| `active` | `dns_config.enabled == false` in netmap | Verified control stream | Clear internal name map and cache, stop listener, restore exact previous host DNS config. | `idle` | Host uses original resolver; zero stale overlay names. |
-| `active` | Lease expires or node key expires (ADR-045) | Monotonic timer / `CheckLease` | Atomically clear peer/self internal name map and purge cache. Keep previous-resolver forwarding active so controller hostname stays resolvable. Return `NXDOMAIN` for `<base-domain>` and overlay reverse zones; `SERVFAIL` for split-DNS domains whose upstream is unreachable or overlay-only. | `expired` | Hidden/expired peer names stop resolving immediately; no private name leaks upstream. |
-| `active` / `expired` | Host network change (`internal/agent/netmon`, ADR-189) | Kernel notification / `5 s` check | Flush forwarded (non-internal and split) cache; refresh captured previous resolvers if external change occurred; keep internal name map if lease valid; re-check loop prevention. | Same (`active` or `expired`) | Fixed `dns` event (`reason=upstream_changed`), no addresses or names logged. |
-| `active` / `expired` | `zedhub down` or `SIGTERM`/`SIGINT` | Root/operator-group socket or signal | Stop listener, clear map and cache, restore previous host DNS (checking `installed_sha256`), delete `dns-backup.state` on verified restore. Runs inside ADR-145 teardown containment budget before releasing `agent.lock`. | `stopped` (or `idle` after `down`) | Exact prior `/etc/resolv.conf` restored (unless modified externally). |
+| `stopped` | `zedhubd` start (`agent.lock` held, ADR-111) | Root (ADR-073) | Inspect `dns-backup.state`. If present from a crash, restore host DNS when the current file still matches `installed_sha256` (section 11.3). Do **not** install managed host DNS yet (ADR-057). | `""` (overlay down) | Previous host resolver stays active so `controllerURL` resolves during an outage. |
+| `""` (overlay down) | First valid authenticated full snapshot arrives with `dns_config` present | Verified control stream + deny barrier complete | Build immutable internal table, start loopback listener (`127.0.0.55:53` default), apply host DNS backend (unless `dnsMode` is `"none"`, which reports `manual`), capture previous resolver(s). | `active` (or `manual` / `unavailable`) | Internal names, reverse lookups, and split routes resolve locally; unrelated names use previous resolver. |
+| `active` / `manual` | Valid snapshot or delta updates peers, names, or `dns_config` | Verified control stream + deny barrier complete | Atomically swap immutable table and clear the response cache. Re-apply host routing domains on `systemd-resolved` if domains changed. | `active` / `manual` (or `unavailable`) | Removed/hidden peer returns `NXDOMAIN` immediately; renamed node resolves only under new name. |
+| `active` / `manual` | `dns_config` absent (or empty `dns_config_update` in delta) | Verified control stream | Restore host DNS first; only when restore succeeds, stop the resolver and report `disabled`. If restore fails, keep the resolver running and retry on the `1 min` check. | `disabled` (or `unavailable`) | Host uses original resolver; zero stale overlay names. |
+| `active` / `manual` | Lease expires, node key expires (ADR-045), or integrity error | Monotonic timer / `CheckLease` / `OnIntegrityError` | Clear `Hosts` from the active table at once while keeping the zone, reverse prefixes, and forwarding active. Return `NXDOMAIN` for `<base-domain>` and overlay reverse zones so internal queries never leave the host. | `expired` | Hidden/expired peer names stop resolving immediately; no private name leaks upstream. |
+| `active` / `expired` | Host network change (`internal/agent/netmon`, ADR-189) | Kernel notification / `5 s` check | Flush forwarded cache; call `host.Refresh()` (updates previous resolvers on `systemd-resolved`, or marks `unavailable` with `modified_externally` if another program replaced the managed `/etc/resolv.conf`). | Same, or `unavailable` | Fixed `dns` event only when state/reason changes; no addresses or names logged. |
+| `active` / `expired` / `manual` | `zedhub down` or `SIGTERM`/`SIGINT` | Root/operator-group socket or signal | Restore previous host DNS (checking `installed_sha256`, `3 s` timeout inside the `10 s` shutdown budget), stop listener, clear in-memory state. If restore fails, keep `dns-backup.state` so the next start retries. | `""` (overlay down) | Exact prior `/etc/resolv.conf` restored (unless modified externally). |
 | `active` | Uncatchable crash (`SIGKILL` / power loss) | OS | Process exits; `agent.lock` released; `wireguard-go` TUN vanishes (ADR-118). `dns-backup.state` remains synced on disk for the next start. | `crashed` | Next start restores exact previous host DNS before enrolling or connecting. |
 
 ### 5.2 Administrative DNS configuration flow (controller)
@@ -128,9 +128,8 @@ Every query must have `QCLASS = IN (1)`. Any other class (`CH`, `HS`, `ANY`) ret
 | Authorized name (`self` or visible peer in active view) | `AAAA (28)` | `NOERROR`, 1 `AAAA` RR with assigned IPv6 `/128` (or `NODATA` if none) | `5 s` |
 | Authorized name | `ANY (255)`, `AXFR (252)`, `IXFR (251)` | `REFUSED` (`RCODE = 5`), empty answer | none |
 | Authorized name | All other types (`PTR`, `MX`, `TXT`, `SRV`, `CNAME`, `CAA`, `HTTPS`, `SVCB`, `NS`, `SOA`, etc.) | `NOERROR`, empty Answer (`NODATA`) + fixed synthetic `SOA` in Authority | `5 s` (negative) |
-| Zone apex `<base-domain>.` or `<network>.<base-domain>.` | `SOA (6)` | `NOERROR`, fixed synthetic `SOA` (no real hostname/email, `mname=<base-domain>.`, `rname=hostmaster.<base-domain>.`) | `5 s` |
 | Zone apex `<base-domain>.` or `<network>.<base-domain>.` | `ANY`, `AXFR`, `IXFR` | `REFUSED` (`RCODE = 5`) | none |
-| Zone apex | Other types | `NOERROR`, empty Answer (`NODATA`) + fixed synthetic `SOA` | `5 s` |
+| Zone apex `<base-domain>.` or `<network>.<base-domain>.` | All other types (empty non-terminals) | `NOERROR`, empty Answer and Authority | none |
 | Hidden, disabled, expired, pending, removed, cross-network, or nonexistent name under `<base-domain>.` | `ANY`, `AXFR`, `IXFR` | `REFUSED` (`RCODE = 5`) | none |
 | Hidden, disabled, expired, pending, removed, cross-network, or nonexistent name under `<base-domain>.` | All other types (`A`, `AAAA`, `PTR`, `MX`, `TXT`, `SRV`, etc.) | **`NXDOMAIN` (`RCODE = 3`)**, empty Answer + identical fixed synthetic `SOA` in Authority | `5 s` (negative) |
 | Reverse `PTR` for assigned IPv4/IPv6 of `self` or visible peer | `PTR (12)` | `NOERROR`, 1 `PTR` RR to `<node>.<network>.<base-domain>.` | `5 s` |
@@ -147,15 +146,15 @@ Every query must have `QCLASS = IN (1)`. Any other class (`CH`, `HS`, `ANY`) ret
 Suffix matching is strictly label-boundary aligned (`notzedhub.internal` does not match `zedhub.internal`; `evilcorp.example` does not match `corp.example`). Matching order:
 
 1. **Internal zone:** `<base-domain>.` — always handled locally, never forwarded.
-2. **Overlay reverse zones:** exact reverse zones covering `dns_config.network_ipv4_prefix` (ADR-077) and the `/48` IPv6 ULA prefix derived from `self` (ADR-079) — always handled locally, never forwarded.
-3. **Split-DNS routes:** longest matching suffix wins (`OD-P3-09-4`). Query forwards **only** to that route's configured upstream server(s), tried in order within the retry budget. If all upstreams fail or time out, return `SERVFAIL` (`RCODE = 2`). **Never** fall back to the host's previous resolver for a split-DNS domain (`AB-17`).
+2. **Overlay reverse zones:** exact reverse zones covering `dns_config.overlay_prefixes` (the network IPv4 prefix, ADR-077, and IPv6 ULA `/48` prefix, ADR-079) — always handled locally, never forwarded.
+3. **Split-DNS routes:** longest matching suffix wins (ADR-209). Query forwards **only** to that route's configured upstream server(s), tried in order within the retry budget (`2` tries, `2 s` each). If all upstreams fail or time out, return `SERVFAIL` (`RCODE = 2`). **Never** fall back to the host's previous resolver for a split-DNS domain (`AB-17`).
 4. **All other queries:** forward to the host's captured previous resolver(s), skipping any address matching `zedhubd`'s own listener (loop prevention). If no non-self upstream exists, return `SERVFAIL`.
 
-Split-DNS route constraints (`initial values`):
+Split-DNS route constraints (`initial values`, implemented in `internal/dnsconf/dnsconf.go`):
 - At most `32` split-DNS routes per network.
-- Domain: `1..253` ASCII bytes, lowercase valid DNS labels, at least `2` labels (no bare TLD or root `.`), no wildcards.
-- Forbidden domains: `<base-domain>`, any subdomain or superdomain of `<base-domain>`, `localhost`, `local`, `in-addr.arpa`, `ip6.arpa`, or any suffix overlapping an overlay reverse zone.
-- Nameservers: `1..4` unique numeric literals (`ip` defaulting to port `53`, or `ip:port` / `[ipv6]:port`, port `1..65535`). Reject hostnames (prevents recursive bootstrap deadlock), zone IDs, `0.0.0.0`/`::`, multicast, and 4-in-6.
+- Domain: `<= 253` ASCII bytes, lowercase valid DNS labels, at least `2` labels (no bare TLD, root `.`, or all-numeric last label), no wildcards, no `xn--` prefix.
+- Forbidden domains: `<base-domain>`, any subdomain or superdomain of `<base-domain>`, `local`, `localhost`, or `arpa` (including `in-addr.arpa` and `ip6.arpa`).
+- Servers: `1..4` unique numeric literals (`ip` defaulting to port `53`, or `ip:port` / `[ipv6]:port`, max `47` bytes, port `1..65535`). Reject hostnames, zone IDs, `0.0.0.0`/`::`, loopback, link-local, multicast, broadcast, and 4-in-6 (`!addr.IsGlobalUnicast()`).
 - When a split-DNS upstream is an overlay peer IP, the query crosses WireGuard and remains subject to the network ACL (`udp`/`tcp` port `53`). DNS configuration grants no packet permission.
 
 ## 07 — Quality targets and measurement
@@ -186,7 +185,11 @@ All numeric bounds below are **`initial value`** unless labelled otherwise. No D
 | Max nameservers per split-DNS route | `4` | `initial value` | Bounded retry fan-out |
 | Max captured previous resolvers | `8` | `initial value` | Parsed from host resolver config |
 | Max backed-up `/etc/resolv.conf` size | `16 KiB` | `initial value` | Refuse larger backup files |
+| Max `dns-backup.state` size | `32 KiB` | `initial value` | Strict JSON state file |
+| Max `network_dns.split_routes` JSON column | `16,384 B` | `initial value` | SQLite CHECK constraint |
+| Max HTTP DNS PUT body | `24 KiB` | `initial value` | `maxDNSBody` in `httpapi/dnsroutes.go` |
 | Base domain length | `4..120 B` | `initial value` | Installation-wide default `zedhub.internal` |
+| DNS reconciliation check / restore timeout | `1 min` / `3 s` | `initial value` | `internal/agent/bootstrap/dns.go` |
 | Worst-case DNS netmap addition (`estimate`) | `~10 KiB`–`15 KiB` | `estimate` | `49` peers × `~65 B` name + `32` routes × `~420 B` |
 
 No capacity or QPS claim is made. Measurement in P3 / P5 records host, Go version, commit, query mix, p50/p95/p99 latency, allocations, and peak RSS per [performance method](../../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md).
@@ -200,7 +203,7 @@ No capacity or QPS claim is made. Measurement in P3 / P5 records host, Go versio
 |  Host application                                                 |
 |         |                                                         |
 |         v                                                         |
-|  OS stub (systemd-resolved / resolvconf / plain /etc/resolv.conf) |
+|  OS stub (systemd-resolved or plain /etc/resolv.conf)              |
 |         |  (loopback only: 127.0.0.55:53, local callers only)     |
 |         v                                                         |
 |  zedhubd [internal/agent/dns]                                     |
@@ -220,8 +223,8 @@ No capacity or QPS claim is made. Measurement in P3 / P5 records host, Go versio
           |
 +---------+---------------------------------------------------------+
 | zedhub-controller (trusted authority for names & DNS config)      |
-|  - SQLite: network_dns_config, network_split_dns_routes           |
-|  - Netmap hub attaches node_name & dns_config to authorized view  |
+|  - SQLite: dns_settings, network_dns (migration 00016_dns.sql)    |
+|  - Netmap hub attaches node_name & dns_config on protocol 1.4     |
 +-------------------------------------------------------------------+
 ```
 
@@ -236,39 +239,42 @@ Trust boundaries:
 
 No new RPC is added to `ControlService.Connect` (ADR-067). All additions in [control.proto](../../proto/zedhub/control/v1/control.proto) are **additive** and must pass `buf lint` and `buf breaking` (ADR-086, Hard Rule 16). Unknown fields remain rejected on every version.
 
-### 9.1 Proposed additive protobuf messages (`zedhub.control.v1`)
+### 9.1 Implemented additive protobuf messages (`zedhub.control.v1`, protocol `1.4`)
 
-Field numbers below reserve P3-06's proposed `NetmapSnapshot.policy_filter = 5` and `NetmapDelta.policy_filter_update = 6` to avoid collision:
+Defined in [control.proto](../../proto/zedhub/control/v1/control.proto) and validated by [dns.go](../../internal/controlproto/dns.go) (`DNSMinor = 4`, ADR-209):
 
 ```protobuf
-// SplitDnsRoute routes queries matching domain (label-aligned suffix) to nameservers.
-message SplitDnsRoute {
-  string domain = 1;               // Canonical lowercase FQDN without trailing dot, 1..253 bytes
-  repeated string nameservers = 2; // 1..4 unique numeric IP or IP:port literals
-}
-
-// DnsConfig carries network-scoped DNS configuration for protocol 1.2/1.3 (OD-P3-09-3).
+// DnsConfig tells an agent which names it answers and where it sends others.
 message DnsConfig {
-  bool enabled = 1;
-  string base_domain = 2;                  // Canonical lowercase, e.g. "zedhub.internal"
-  string network_name = 3;                 // Valid DNS label, 1..63 bytes
-  string network_ipv4_prefix = 4;          // Canonical IPv4 CIDR (ADR-077), for reverse NXDOMAIN
-  repeated SplitDnsRoute split_routes = 5; // 0..32 routes, sorted ascending by domain
+  // Names have the form node.network.base.
+  string base_domain = 1;
+  string network_name = 2;
+  // The IPv4 and then the IPv6 prefix of the network. Reverse queries for these
+  // addresses never leave the host.
+  repeated string overlay_prefixes = 3;
+  // At most 32, in ascending order of the domain.
+  repeated SplitDnsRoute split_routes = 4;
 }
 
-// Additive fields on existing messages (protocol 1.2/1.3 only, OD-P3-09-3):
-// SelfNode:       string node_name = 7;          // Valid DNS label or empty if legacy non-DNS name
-// PeerView:       string node_name = 11;         // Valid DNS label or empty if legacy non-DNS name
-// NetmapSnapshot: DnsConfig dns_config = 6;      // Absent on 1.0/1.1
-// NetmapDelta:    DnsConfig dns_config_update = 7; // Absent = unchanged; present = full replacement
+// SplitDnsRoute sends the names at and below a domain to its own servers.
+message SplitDnsRoute {
+  string domain = 1;
+  // 1 to 4 numeric "ip:port" or "[ipv6]:port", in order of use.
+  repeated string servers = 2;
+}
+
+// Additive fields on existing messages (protocol 1.4 only, ADR-209):
+// SelfNode:       string node_name = 7;            // DNS label or empty
+// PeerView:       string node_name = 11;           // DNS label or empty
+// NetmapSnapshot: DnsConfig dns_config = 6;        // Absent while DNS is off
+// NetmapDelta:    DnsConfig dns_config_update = 7; // Absent = unchanged; empty turns DNS off
 ```
 
 ### 9.2 Compatibility and digests
 
-- On `1.0` and `1.1` streams, zero DNS fields are sent. Existing `1.0`/`1.1` golden vectors stay unchanged (ADR-167).
-- Whether P3-09 shares protocol minor `2` with P3-06 or takes minor `3` is `OD-P3-09-3`.
-- **Digests (`ADR-088`, `ADR-171`, `ADR-174`):** Keep `dns_config`, `SelfNode.node_name`, and `PeerView.node_name` **out** of `AuthorizationDigest` (so version upgrades never trigger the PG-51 conflict). Include them in a new `EnvelopeDigest` domain (`v6` if P3-06 uses `v5`, with golden vectors). Track DNS config consistency in memory per `(history_epoch, policy_revision)`, matching `ADR-171` and `ADR-174`: refuse a netmap that alters DNS config or a peer's `node_name` without a higher `policy_revision`.
-- **Size bounds:** Pre-allocation prescan checks `<= 32` split routes, `<= 4` nameservers per route, `<= 253` bytes per domain, `<= 63` bytes per label, `<= 64` bytes per nameserver literal, `<= 256 KiB` delta, and `<= 1 MiB` outer wrapper (ADR-046). Oversized deltas close the stream to trigger a full snapshot resync; oversized snapshots fail closed.
+- On `1.0` to `1.3` streams, zero DNS fields are sent. `controlproto.ValidateDNSFields` refuses any DNS field on streams below `1.4`. Existing `1.0`–`1.3` golden vectors stay unchanged (ADR-167, ADR-202, ADR-209).
+- **Digests (`ADR-088`, `ADR-209`, [digest.go](../../internal/netmapdigest/digest.go)):** `dns_config`, `SelfNode.node_name`, and `PeerView.node_name` stay **out** of `AuthorizationDigest` (names give no access). They select `EnvelopeDigestDomainV6` (`"zedhub.netmap.v1/envelope-digest/v6"`) when a DNS config or any non-empty `node_name` is present. DNS and rename changes emit outbox events (`network.dns`, `node.renamed`) without incrementing `policy_revision`.
+- **Size bounds:** Pre-allocation prescan checks `<= 32` split routes, `2` overlay prefixes (IPv4 `>= /16`, IPv6 `>= /48`, canonical masked), `<= 120` bytes `base_domain`, `<= 63` bytes labels, `<= 47` bytes server literals, unknown fields rejected, `<= 256 KiB` delta, and `<= 1 MiB` outer wrapper (ADR-046).
 
 ## 10 — Data plane and WireGuard
 
@@ -277,60 +283,50 @@ P3-09 does not modify WireGuard keys, `AllowedIPs`, MTU (`1280`, ADR-092), or `i
 - Internal DNS answers are never used to install routes or widen `AllowedIPs` (Hard Rule 6).
 - An application connecting to a resolved peer IP still passes through WireGuard encryption and the receiving agent's packet filter (Hard Rule 5).
 - If a split-DNS route names an overlay peer IP as its upstream nameserver, the agent sends plain DNS packets through `zedhub0`, which still require matching ACL rules for `udp`/`tcp` port `53` on the receiving peer.
-- `zedhubd`'s DNS listener does **not** bind to `zedhub0` (`OD-P3-09-2`), so WireGuard traffic cannot query the local resolver.
+- `zedhubd`'s DNS listener does **not** bind to `zedhub0` (ADR-209), so WireGuard traffic cannot query the local resolver.
 
 ## 11 — Agent and local host integration
 
 ### 11.1 Listener binding and local-caller check
 
-- Default bind (`OD-P3-09-2`): **`127.0.0.55:53`** (both UDP and TCP, `initial value`). This avoids `systemd-resolved` (`127.0.0.53` and `127.0.0.54`) and common local resolvers on `127.0.0.1:53`.
+- Default bind (ADR-209): **`127.0.0.55:53`** (both UDP and TCP, `initial value`). This avoids `systemd-resolved` (`127.0.0.53` and `127.0.0.54`) and common local resolvers on `127.0.0.1:53`.
 - Configurable via optional strict JSON fields in `/etc/zedhub/agent.json` (`maxConfigBytes = 4 << 10`, ADR-097, ADR-112, [config.go](../../internal/agent/config/config.go)):
-  - `dnsEnabled` (`bool`, default `true` when unset; `false` disables the resolver and leaves host DNS untouched).
-  - `dnsListen` (`string`, default `"127.0.0.55:53"`; must be a numeric loopback IP `127.0.0.0/8` or `::1` with port `1..65535`; non-loopback rejected).
-  - `dnsMode` (`string`, default `"auto"`; allowed: `"auto"`, `"systemd-resolved"`, `"resolvconf"`, `"resolvconf-file"`, `"none"`).
+  - `dnsListen` (`string`, default `"127.0.0.55:53"`; must be a numeric loopback IP without zone or 4-in-6, port `1..65535`; non-loopback rejected).
+  - `dnsMode` (`string`, default `"auto"`; allowed: `"auto"`, `"systemd-resolved"`, `"resolv.conf"`, `"none"`). There is no `dnsEnabled` agent flag; DNS is enabled or disabled per network by the controller, and `"none"` runs the loopback resolver without changing the host (`dnsState = "manual"`).
   - Unknown or repeated fields remain rejected.
-- **Local callers only:** Reject (drop silently on UDP, close without reply on TCP) any packet whose source IP is not loopback (`!addr.IsLoopback()`). On Linux, also verify incoming interface is `lo` (using `IP_PKTINFO`/`IPV6_PKTINFO` on UDP where available).
-- **Port-binding caveat in [zedhubd.service](../../deploy/systemd/zedhubd.service):** The unit currently sets `CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_CHOWN`. Binding port `53` requires adding `CAP_NET_BIND_SERVICE`! It also sets `ProtectSystem=strict`, which blocks writing `/etc/resolv.conf` directly unless `ReadWritePaths=/etc` (or a narrower mechanism) is configured when using plain `/etc/resolv.conf` mode. `RestrictAddressFamilies` already allows `AF_UNIX AF_INET AF_INET6 AF_NETLINK`.
+- **Local callers only:** Reject (drop silently on UDP, close without reply on TCP) any packet whose source IP is not loopback (`!src.Addr().Unmap().IsLoopback()`). Incoming interface (`IP_PKTINFO`) is not separately checked.
+- **Service unit ([zedhubd.service](../../deploy/systemd/zedhubd.service)):** Adds `CAP_NET_BIND_SERVICE` to `CapabilityBoundingSet` for binding port `53`. `ProtectSystem=strict` stays in place, so the unit has no write access to `/etc`; a host using a plain `/etc/resolv.conf` needs a drop-in with `ReadWritePaths=/etc`, otherwise the agent reports DNS as `unavailable`. `RestrictAddressFamilies` already allows `AF_UNIX AF_INET AF_INET6 AF_NETLINK`.
 
-### 11.2 Host DNS integration backends (Linux)
+### 11.2 Host DNS integration backends (Linux only)
 
-Detection runs once at activation (with `agent.lock` held, ADR-111). Mode `"auto"` checks in order:
+On non-Linux platforms, `internal/agent/hostdns` is a stub returning `ErrUnavailable` (`hostdns_other.go`). On Linux, detection runs at activation (`internal/agent/hostdns/hostdns_linux.go`). There is **no `resolvconf` backend**; hosts using `resolvconf`, NetworkManager without `systemd-resolved`, or other setups report `unavailable` and remain untouched (PG-56). Mode `"auto"` checks in order:
 
 | Order | Backend | Detection | Install action | Previous resolver capture | Restore action |
 |---|---|---|---|---|---|
-| 1 | `systemd-resolved` | `/etc/resolv.conf` symlink points to `systemd-resolved` stub (`/run/systemd/resolve/stub-resolv.conf` or `resolv.conf`) **and** `org.freedesktop.resolve1` responds (or verified `resolvectl` binary exists) | Configure `cfg.InterfaceName` (`zedhub0`) with DNS `<listenIP>` (via D-Bus `SetLinkDNS` / `SetLinkDNSEx` or typed `resolvectl dns <if> <ip>`) and **routing-only domains** `~<base-domain>`, `~<split-domain>`, and `~<overlay-reverse-zones>` (`SetLinkDomains`). Unrelated host queries stay directly on `systemd-resolved`'s uplink resolvers! | Read `/run/systemd/resolve/resolv.conf` (never the `127.0.0.53` stub) filtered for non-self IPs, used only if local forwarding is triggered. | Call `RevertLink` on `cfg.InterfaceName`; `wireguard-go` TUN removal (ADR-118) also clears per-link state in `systemd-resolved`. |
-| 2 | `resolvconf` | Verified `/sbin/resolvconf` or `/usr/sbin/resolvconf` present (regular root-owned file, not writable by group/others) and `systemd-resolved` inactive | Write strict generated config (`nameserver <listenIP>`, optional `search` per `OD-P3-09-10`) via stdin to `resolvconf -a <ifname>.zedhub`. No shell invocation; fixed argv. | Snapshot current `/etc/resolv.conf` (excluding self IP) **before** calling `resolvconf -a`. | Call `resolvconf -d <ifname>.zedhub -f`; verify `<listenIP>` is absent from `/etc/resolv.conf`. |
-| 3 | Plain `/etc/resolv.conf` | Neither backend above active; `/etc/resolv.conf` is a regular root-owned file (refuse symlinks to unknown targets) | Write `dns-backup.state` atomically and `fsync` **first**. Then atomically replace `/etc/resolv.conf` via temp file in `/etc`, `0644`, `fsync`, rename, dir `fsync`. First line is `# managed by zedhubd` marker, then `nameserver <listenIP>`, safe preserved options (`edns0`, `ndots`, `timeout`, `attempts`), and optional `search`. | Parse `nameserver` lines from original bytes (up to `8`, skipping comments, malformed lines, and `zedhubd`'s own listen address). | Verify current `/etc/resolv.conf` SHA-256 equals `installed_sha256`. If equal, atomically restore exact `original_content`, `mode`, `uid`, `gid`, verify SHA-256 equals `original_sha256`, then delete `dns-backup.state` and `fsync` `stateDir`. If modified externally, leave newer file untouched, delete backup, log `modified_externally`. |
+| 1 | `systemd-resolved` | `/etc/resolv.conf` symlink points (within 4 hops) to `/run/systemd/resolve/stub-resolv.conf`, `/run/systemd/resolve/resolv.conf`, or `/usr/lib/systemd/resolv.conf`, `/usr/bin/resolvectl` is a regular root-owned non-group/world-writable executable, **and** `/proc/self/net/dev` matches `/proc/1/net/dev` (same network namespace as PID 1, ADR-209) | Run `/usr/bin/resolvectl` with fixed arguments: `dns <if> <addr>`, `domain <if> ~<base-domain> ~<split-domain> ~<reverse-zone>...`, and `default-route <if> false`. Unrelated host queries stay on `systemd-resolved`'s uplink resolvers. Tested with a fake command runner only, not on a real host (PG-56). | Read `/run/systemd/resolve/resolv.conf` filtered for non-self IPs (at most `8`). | Run `/usr/bin/resolvectl revert <if>` (skipped after reboot via `boot_id` or if `<if>` is gone). |
+| 2 | Plain `/etc/resolv.conf` | `/etc/resolv.conf` is a regular root-owned file (symlinks refused), listen port is `53`, and either in PID 1's network namespace or `/etc/resolv.conf` is not the same inode as `/proc/1/root/etc/resolv.conf` (ADR-209). A bind-mounted `/etc/resolv.conf` cannot be replaced by a rename, so DNS reports `unavailable`. | Stage temp file `.zedhub-resolv-*` in `/etc` first (so read-only `/etc` fails before writing state), then write and `fsync` `dns-backup.state`, then rename over `/etc/resolv.conf` and `fsync` `/etc`. First line is `# managed by zedhubd`, then `nameserver <listenIP>`, any existing `search`/`domain` line, and safe options (`ndots`, `timeout`, `attempts`, `edns0`; `trust-ad` dropped). | Parse `nameserver` lines from original bytes (up to `8`, skipping comments, malformed, unspecified, multicast, zone-ID, 4-in-6, and own listen address). | Verify current `/etc/resolv.conf` SHA-256 equals `installed_sha256`. If equal, atomically restore exact `original_content`, `mode`, `uid`, `gid`, verify SHA-256 equals `original_sha256`, and unlink `dns-backup.state`. If equal to `original_sha256` (pre-rename crash), remove backup only. If modified externally, leave the newer file untouched, remove backup, and return `ErrModified`. |
 
 ### 11.3 Backup record and exact restore (stop, crash, update, uninstall)
 
-State file in `stateDir` (`/var/lib/zedhub/agent`, root-owned `0700`, ADR-073): **`dns-backup.state`** (root-owned `0600` regular file, no symlink following, `<= 32 KiB` `initial value`, atomic temp-write + `fsync` + rename + dir `fsync`, reusing the pattern of [store_linux.go](../../internal/agent/state/store_linux.go)).
+State file in `stateDir` (`/var/lib/zedhub/agent`, root-owned `0700`, ADR-073): **`dns-backup.state`** (root-owned `0600` regular file, single link, no symlink following, `<= 32 KiB` `initial value`, atomic write via `openat`/`renameat`/`fsync`).
 
-Fields (strict versioned JSON):
-- `version` (`1`)
-- `method` (`"systemd-resolved" | "resolvconf" | "resolvconf-file"`)
-- `interface_name` (string, `<= 15` bytes)
-- `listen_addr` (string, e.g., `"127.0.0.55:53"`)
-- `boot_id` (36-char lowercase UUID)
-- `original_mode`, `original_uid`, `original_gid` (uint32, for `resolvconf-file`)
-- `original_sha256` (64 hex chars)
-- `installed_sha256` (64 hex chars, empty before `/etc/resolv.conf` rename completes)
-- `original_content` (base64 of exact raw bytes, `<= 16 KiB` decoded)
+Fields (strict versioned JSON in [files_linux.go](../../internal/agent/hostdns/files_linux.go)):
+- For `systemd-resolved`: `method` (`"systemd-resolved"`), `interface`, `boot_id`.
+- For `resolv.conf`: `version` (`1`), `method` (`"resolv.conf"`), `interface`, `listen`, `boot_id`, `original_mode`, `original_uid`, `original_gid`, `original_sha256`, `installed_sha256`, `original_content` (base64, `<= 16 KiB` decoded).
 
 Recovery rules:
-1. **Orderly stop (`zedhub down`, `SIGTERM`, `SIGINT`):** Runs inside [runtime.go](../../internal/agent/runtime/runtime.go) teardown containment (one `10 s` `ShutdownTimeout` budget, ADR-145) before `agent.lock` is released (ADR-111). Note: on `zedhub down`, the daemon and local socket stay running (ADR-109), while DNS is stopped and restored.
-2. **Crash (`SIGKILL` / power loss):** On the next `zedhubd` start, with `agent.lock` held and **before** enrollment or netmap work (in `compose` in [run_linux.go](../../internal/agent/bootstrap/run_linux.go)), read `dns-backup.state`:
-   - `resolvconf-file`: if `installed_sha256` is non-empty and matches current `/etc/resolv.conf`, restore exact `original_content`, `mode`, `uid`, `gid`, verify, then delete backup. If `/etc/resolv.conf` does not match (either crash occurred before write or DHCP/admin updated it afterward), do **not** overwrite; delete backup and log `modified_externally` (or `none` if `installed_sha256` empty).
-   - `resolvconf`: run `resolvconf -d <interface_name>.zedhub -f`, verify absence, delete backup.
-   - `systemd-resolved`: call `RevertLink` on `<interface_name>` (ignoring `ENOENT`/`ENODEV`), delete backup.
-3. **Update (ADR-132):** Old binary stops cleanly via `SIGTERM` and restores DNS. If old binary dies hard during update, the new binary recovers `dns-backup.state` on start before touching network state.
-4. **Uninstall:** Packaging script stops `zedhubd` and asserts `dns-backup.state` is absent (or invokes recovery).
-5. **Identity reset (`zedhubd --reset-identity`, ADR-162):** Extend `--reset-identity` cleanup to check/restore `dns-backup.state` only while `agent.lock` is held, or fail if backup exists without restoring first.
+1. **Orderly stop (`zedhub down`, `SIGTERM`, `SIGINT`):** `dnsService.stop` restores host DNS (`3 s` timeout) before stopping the resolver and tearing down the interface, inside the ADR-145 shutdown budget before releasing `agent.lock` (ADR-111).
+2. **Crash (`SIGKILL` / power loss):** On the next `zedhubd` start, `compose` in [run_linux.go](../../internal/agent/bootstrap/run_linux.go) calls `restoreHostDNS` before loading identity or connecting.
+   - `resolv.conf`: matches `installed_sha256` to restore original bytes/mode/uid/gid; matches `original_sha256` to discard pre-rename backups; leaves externally modified files alone and removes backup.
+   - `systemd-resolved`: skips `revert` if `boot_id` changed or the interface no longer exists, otherwise runs `resolvectl revert <if>`, then removes backup.
+3. **Update (ADR-132):** Old binary stops cleanly via `SIGTERM` and restores DNS; if killed, the new binary recovers `dns-backup.state` on start.
+4. **Uninstall:** Packaging script stops `zedhubd` and verifies `dns-backup.state` is absent (or restored).
+5. **Identity reset (`zedhubd --reset-identity`, ADR-162):** `platformReset` in [reset_linux.go](../../internal/agent/bootstrap/reset_linux.go) calls `restoreHostDNS` under `agent.lock` before `identityreset.Reset`, and `identityreset` cleans `.zedhub-dns-*.tmp` temporaries.
 
 ### 11.4 Local CLI and socket interaction
 
-- `zedhub status` (ADR-099): add optional non-secret fields `dns_state` (`disabled`, `idle`, `active`, `expired`, `unavailable`) and `dns_base_domain` (no split routes, no peer names, no upstream IPs).
-- `zedhub ping <name>` (ADR-116): today [adapters.go](../../internal/agent/adapters/adapters.go) refuses names. P3-09 allows `ResolvePeer` to match a peer's `node_name` or `<node>.<network>.<base-domain>` strictly against the installed authorized view in memory (never calling the OS DNS resolver!). Update [ab_ping_selector_test.go](../../test/abuse/ab_ping_selector_test.go) deliberately when P3-09 ships.
+- `zedhub status` (ADR-099, [protocol.go](../../internal/agent/localapi/protocol.go)): adds optional camelCase fields `dnsState` (`disabled`, `active`, `manual`, `expired`, `unavailable`; omitted when overlay is down) and `dnsBaseDomain` (no split routes, peer names, or upstream IPs). CLI prints `Internal DNS: <state> (<base>)` or `Internal DNS: <state>`.
+- `zedhub ping <name>` (ADR-116, ADR-209, [adapters.go](../../internal/agent/adapters/adapters.go)): `ResolvePeer` matches a peer's `node_name` or `<node>.<network>.<base-domain>` strictly against the installed view in memory and never queries DNS. Malformed selectors are rejected without lookup or echo (`TestAB12_AB21_PingSelectorRefusesMalformedInputWithoutLookup`, `TestAB12_PingNameFindsInstalledPeersOnly`).
 
 ## 12 — NAT traversal, roaming and path selection
 
@@ -355,7 +351,7 @@ Resolver resource limits (loopback listener, rate limits, concurrency caps, cach
 DNS uses no cryptographic keys of its own and never touches machine, node, or disco private keys (Hard Rule 1, ADR-006).
 
 - Lifecycle states follow ADR-068 (`1` pending, `2` active, `3` expired, `4` disabled, `5` removed).
-- Only `active` nodes with unexpired keys (`expires_at > nowUnix`) appear in any peer DNS table.
+- Only `active` nodes with unexpired keys (`expires_at - 5 min > nowUnix`, ADR-045, ADR-205) appear in any peer DNS table.
 - When a node's own key expires or is revoked (`ADR-045`), `zedhubd` clears its internal name map and cache immediately (section 05.1). Cached DNS records never extend key validity or offline lease.
 - When a node is disabled or removed, the controller bumps `policy_revision` and emits a delta removing it; surviving peers drop its DNS name immediately after applying the view.
 
@@ -369,70 +365,58 @@ DNS uses no cryptographic keys of its own and never touches machine, node, or di
 
 ## 16 — Data model, transactions and migration
 
-Existing migrations in [migrations.go](../../internal/controller/store/sqlite/migrations.go) run through migration 10 (`sessions`). P3-09 adds one Goose migration (next free version after P3-05 and P3-08):
+Migration 16 ([00016_dns.sql](../../internal/controller/store/sqlite/migrations/00016_dns.sql)) adds two `STRICT` tables (bringing the total to `30` application tables):
 
 ```sql
--- Installation-wide DNS base domain singleton (ADR-134, OD-P3-09-1).
+-- +goose Up
+-- P3-09: internal DNS (ADR-209). No row in network_dns means that DNS is off.
 CREATE TABLE dns_settings (
-    singleton_key INTEGER PRIMARY KEY CHECK (singleton_key = 1),
+    singleton_key INTEGER NOT NULL PRIMARY KEY CHECK (singleton_key = 1),
     base_domain TEXT NOT NULL CHECK (length(base_domain) BETWEEN 4 AND 120),
     updated_at INTEGER NOT NULL
 ) STRICT;
-INSERT INTO dns_settings (singleton_key, base_domain, updated_at)
-    VALUES (1, 'zedhub.internal', 0);
+INSERT INTO dns_settings (singleton_key, base_domain, updated_at) VALUES (1, 'zedhub.internal', 0);
 
--- Per-network DNS toggle (default enabled = 1).
-CREATE TABLE network_dns_config (
-    network_id BLOB PRIMARY KEY CHECK (length(network_id) = 16)
+CREATE TABLE network_dns (
+    network_id BLOB NOT NULL PRIMARY KEY CHECK (length(network_id) = 16)
         REFERENCES networks(network_id) ON DELETE CASCADE,
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    split_routes TEXT NOT NULL
+        CHECK (length(split_routes) <= 16384 AND json_valid(split_routes) AND json_type(split_routes) = 'array'),
     updated_at INTEGER NOT NULL
 ) STRICT;
-
--- Per-network split-DNS routes (max 32 per network enforced in transaction).
-CREATE TABLE network_split_dns_routes (
-    route_id BLOB PRIMARY KEY CHECK (length(route_id) = 16),
-    network_id BLOB NOT NULL CHECK (length(network_id) = 16)
-        REFERENCES networks(network_id) ON DELETE CASCADE,
-    domain TEXT NOT NULL CHECK (length(domain) BETWEEN 1 AND 253),
-    nameservers_json TEXT NOT NULL CHECK (json_valid(nameservers_json)),
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    UNIQUE (network_id, domain)
-) STRICT;
-CREATE INDEX network_split_dns_routes_net ON network_split_dns_routes(network_id, domain);
 ```
 
-Transaction invariants (matching [repository.go](../../internal/controller/store/repository.go) and [types.go](../../internal/controller/store/types.go)):
+Transaction invariants ([repo_dns.go](../../internal/controller/store/sqlite/repo_dns.go)):
 - Every write runs in one immediate transaction with `foreign_keys = ON`.
-- Changing `dns_settings.base_domain` updates the singleton, increments `policy_revision` for every network, writes one `netmap_outbox` row per network (`change_kind = 'dns.updated'`), and writes `audit_events` (`action = 'dns.base_domain.update'`, `network_id = NULL`).
-- Changing `network_dns_config` or `network_split_dns_routes` checks `COUNT(*) <= 32` inside the tx, checks `If-Match` against `networks.policy_revision`, updates the table, increments `networks.policy_revision`, appends `netmap_outbox` (`change_kind = 'dns.updated'`), and writes `audit_events` (`dns.config.update`, `dns.split_route.create`, `dns.split_route.update`, `dns.split_route.delete`).
-- Audit metadata records non-secret structure only (no credentials; `domain` and `nameservers` are admin-authored config, not user queries).
-- Rollback on any constraint, revision, or audit error leaves zero partial DB or outbox change.
-- Note: no table stores DNS queries, resolution history, or client names.
+- Changing `dns_settings.base_domain` checks every stored `network_dns.split_routes` (including disabled networks) for overlap with the new base domain, updates the singleton, writes one `netmap_outbox` row per enabled network (`change_kind = 'network.dns'`, leaving `policy_revision` unchanged), and writes `audit_events` (`action = 'dns.settings.update'`, `network_id = NULL`, metadata `baseDomainBefore`/`baseDomainAfter`).
+- Changing `network_dns` checks that `networks.name` is a valid DNS label when enabling, normalizes and validates `split_routes` (`<= 32`), checks the content-based `ETag` (`If-Match`, ADR-199), upserts the row, emits `netmap_outbox` (`change_kind = 'network.dns'`, leaving `policy_revision` unchanged) when DNS was or becomes enabled, and writes `audit_events` (`action = 'network.dns.update'`, metadata `enabledBefore`, `enabledAfter`, `routeCountBefore`, `routeCountAfter` — no server addresses).
+- Renaming a network with DNS enabled requires a valid DNS label and emits `network.dns`; renaming a node emits `node.renamed` (both keep `policy_revision` unchanged).
+- Rollback on any constraint or audit error leaves zero partial DB or outbox change.
+- No table stores DNS queries, resolution history, or client names.
 
 ## 17 — REST API, CLI and console
 
-Follows [API standards](../../docs/API/00-API-STANDARDS.md) (`camelCase`, `ETag`/`If-Match`, `Cache-Control: no-store`, RFC 9457 errors, cursor pagination, `Origin` + `X-CSRF-Token` per ADR-196). Every console action maps to a REST route (Hard Rule 7). Console UI lands in Phase 4.
+Follows [API standards](../../docs/API/00-API-STANDARDS.md) (`camelCase`, `ETag`/`If-Match`, `Cache-Control: no-store`, RFC 9457 errors, `Origin` + `X-CSRF-Token` per ADR-196). Implemented in [dnsroutes.go](../../internal/controller/httpapi/dnsroutes.go). There is no REST route for an individual split route; the settings and all split routes are one document with one `ETag`.
 
-| Method and path | Purpose | Scope / permission (`OD-P3-09-6`) |
+| Method and path | Purpose | Scope / permission (ADR-209) |
 |---|---|---|
-| `GET /api/v1/dns/settings` | Read installation `baseDomain` and revision | `owner` |
-| `PUT /api/v1/dns/settings` | Update installation `baseDomain` (`If-Match`) | `owner` |
-| `GET /api/v1/networks/{net}/dns` | Read network DNS `enabled`, `baseDomain`, `networkLabel`, `splitRoutes` (`ETag`) | `network:read` (excluding `member`, or per `OD-P3-09-6`) |
-| `PUT /api/v1/networks/{net}/dns` | Update `enabled` (`If-Match`) | `network:update` (or `dns:write`) |
-| `POST /api/v1/networks/{net}/dns/split-routes` | Add a split-DNS route (`Idempotency-Key`, `If-Match`) | `network:update` (or `dns:write`) |
-| `PATCH /api/v1/networks/{net}/dns/split-routes/{route}` | Update a split-DNS route (`If-Match`) | `network:update` (or `dns:write`) |
-| `DELETE /api/v1/networks/{net}/dns/split-routes/{route}` | Delete a split-DNS route (`If-Match`) | `network:update` (or `dns:write`) |
+| `GET /api/v1/dns/settings` | Read installation `baseDomain` and `updatedAt` (`ETag`) | `owner` only (`403` for all other roles) |
+| `PUT /api/v1/dns/settings` | Update installation `baseDomain` (`If-Match`) | `owner` only (`403` for all other roles) |
+| `GET /api/v1/networks/{net}/dns` | Read network DNS `enabled`, `baseDomain`, `networkDomain`, `splitRoutes`, `updatedAt` (`ETag`) | `network:read` (includes `member`, `network-auditor`, `network-admin`, `owner`) |
+| `PUT /api/v1/networks/{net}/dns` | Replace `enabled` and `splitRoutes` (`If-Match`) | `network:update` (`owner`, `network-admin`) |
 
-Note: [01-MANAGEMENT-API.md](../../docs/API/01-MANAGEMENT-API.md) does not yet list `/dns` routes, and [01-ADMIN-RBAC.md](../../docs/AUTHORIZATION/01-ADMIN-RBAC.md) does not yet list `dns:*` permissions (`OD-P3-09-6`).
+Problem types added in [problem.go](../../internal/controller/httpapi/problem.go):
+- `urn:zedhub:problem:dns-route-conflict` (`409`): a split route overlaps the base domain.
+- `urn:zedhub:problem:network-name-not-dns-label` (`409`): enabling DNS on a network whose name is not a DNS label.
 
-Host CLI additions in `zedhub-controller admin` (UID 0, ADR-075, atomic audit + outbox, safe sentinel exit messages per [admin.go](../../internal/controller/admin/admin.go)):
-- `admin dns set-base-domain --domain <d>`
-- `admin dns get --network <id|name>`
-- `admin dns enable --network <id|name>` / `admin dns disable --network <id|name>`
-- `admin dns route-add --network <id|name> --domain <d> --nameserver <ip[:port]>...`
-- `admin dns route-delete --network <id|name> --domain <d>`
+`nodeView` in [networkroutes.go](../../internal/controller/httpapi/networkroutes.go) adds `dnsLabel` (`string` or `null`).
+
+Host CLI in `zedhub-controller admin` (UID 0, ADR-075, atomic audit + outbox, implemented in [admin_dns.go](../../internal/controller/admin/admin_dns.go)):
+- `admin dns get --network N`
+- `admin dns set --network N [--enable|--disable] [--route domain=server[,server...]]... [--clear-routes]`
+- `admin dns get-base-domain`
+- `admin dns set-base-domain --domain D`
 
 ## 18 — Addressing, routing and DNS
 
@@ -462,165 +446,109 @@ Host CLI additions in `zedhub-controller admin` (UID 0, ADR-075, atomic audit + 
 
 Uses canonical IDs from [SECURITY/02](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [SECURITY/05](../../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), and [SECURITY/04](../../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md).
 
-| AB case | Exposure in P3-09 | Preventive control | Detection | Planned negative test |
+| AB case | Exposure in P3-09 | Preventive control | Detection | Existing test(s) |
 |---|---|---|---|---|
-| AB-17 | Unauthorized split-DNS edit, shadowing `<base-domain>`, private-name leak upstream, split-DNS fallback leak, recursive loop, non-loopback caller, hijacked `/etc/resolv.conf` | SC-13: RBAC + validation + strict suffix rules + no fallback + loopback-only bind + backup SHA-256 restore | DET-09 | `TestAB17_PrivateNamesNeverForwarded`, `TestAB17_SplitShadowRejected`, `TestAB17_SplitFailureNoFallback`, `TestAB17_LoopPrevention`, `TestAB17_NonLoopbackDropped`, `TestAB17_ResolvConfRestoreAndExternalEdit` |
-| AB-12 | DNS reveals hidden, disabled, expired, removed, or cross-network peers via answer, rcode, SOA, or PTR | SC-05: answer strictly from authorized view + uniform `NXDOMAIN` + reverse-zone filter | DET-06 | `TestAB12_DNSHiddenMatchesMissing`, `TestAB12_DNSNoCrossNetworkLeak`, `TestAB12_ReverseHiddenReturnsNXDOMAIN`, `TestAB12_RenameAndRemovalDropOldName` |
-| AB-04 | Malformed/oversized UDP or TCP DNS queries, compression pointer loops, hostile upstream responses, amplification via `ANY`/`AXFR`/`IXFR` | SC-08: strict bounds before allocation, `16`-jump cap, `REFUSED` for `ANY`/`AXFR`/`IXFR`, `QR=1` drop, rate limits, fuzzing | DET-02 | `TestAB04_DNSParserBoundsAndLoops`, `TestAB04_DNSNoAmplification`, `TestAB04_DNSRateLimitAndCacheBound`, `FuzzParseDNSQuery`, `FuzzParseDNSResponse`, `FuzzValidateDNSConfig` |
-| AB-15 | Cross-network DNS settings or split-route read/mutation; `network-admin` editing `base_domain` | SC-10, SC-12: scope check on real `network_id`, `owner`-only `base_domain`, atomic audit | DET-07 | `TestAB15_DNSConfigCrossNetworkDenied`, `TestAB15_NonOwnerCannotSetBaseDomain` |
-| AB-20 | Unprivileged local caller alters host DNS or symlink tricks redirect `dns-backup.state` / `/etc/resolv.conf` | SC-14: root-only `0700`/`0600`, `O_NOFOLLOW`, directory-fd ops, symlink refusal | DET-09 | `TestAB20_DNSSymlinkRefused`, `TestAB20_DNSHostBackupPermissions` |
-| AB-21 | Query names, peer names, network names, or upstream IPs appear in logs, errors, or metrics | SC-11: fixed `slog` categories (ADR-125), bounded `zedhub_dns_*` labels (ADR-124), zero query logging | DET-08 | `TestAB21_DNSLogsAndDiagnosticsRedact` |
+| AB-17 | Unauthorized split-DNS edit, shadowing `<base-domain>`, private-name leak upstream, split-DNS fallback leak, recursive loop, non-loopback caller, hijacked `/etc/resolv.conf` | SC-13: RBAC + validation + strict suffix rules + no fallback + loopback-only bind + backup SHA-256 restore | DET-09 | `TestAB17_PrivateNamesNeverForwarded`, `TestAB17_SplitShadowRejected`, `TestAB17_SplitFailureNoFallback`, `TestAB17_LoopPrevention`, `TestAB17_ResolvConfRestoreAndExternalEdit`, `TestAB17_DNSLeavesAnExternalChangeAlone` |
+| AB-12 | DNS reveals hidden, disabled, expired, removed, or cross-network peers via answer, rcode, SOA, or PTR | SC-05: answer strictly from authorized view + uniform `NXDOMAIN` + reverse-zone filter | DET-06 | `TestAB12_DNSHiddenMatchesMissing`, `TestAB12_ReverseHiddenReturnsNXDOMAIN`, `TestAB12_RenameAndRemovalDropOldName`, `TestAB12_PingNameFindsInstalledPeersOnly`, `TestAB12_AB21_PingSelectorRefusesMalformedInputWithoutLookup` |
+| AB-04 | Malformed/oversized UDP or TCP DNS queries, compression pointer loops, hostile upstream responses, amplification via `ANY`/`AXFR`/`IXFR` | SC-08: strict bounds before allocation, `16`-jump cap, `REFUSED` for `ANY`/`AXFR`/`IXFR`, `QR=1` drop, rate limits, fuzzing | DET-02 | `TestAB04_DNSConfigBoundsBeforeDecode`, `TestAB04_DNSParserBounds`, `TestAB04_DNSNoAmplification`, `TestAB04_DNSRateLimitAndCacheBound`, `FuzzHandleQuery`, `FuzzUpstreamAnswer` |
+| AB-13 | Expired lease or key leaves internal names resolving | SC-05: `clearNames()` empties `Hosts` while keeping zone/reverse local | DET-06 | `TestAB13_DNSNamesEndWithTheLease` |
+| AB-15 | Cross-network DNS settings or split-route read/mutation; `network-admin` editing `base_domain` | SC-10, SC-12: scope check on real `network_id`, `owner`-only `base_domain`, atomic audit | DET-07 | `TestAB15_DNSConfigCrossNetworkDenied`, `TestAB15_NonOwnerCannotSetBaseDomain`, `TestAB15_DNSConfigStoreAccess` |
+| AB-20 | Unprivileged local caller alters host DNS, namespace confusion, or symlink tricks redirect `dns-backup.state` / `/etc/resolv.conf` | SC-14: root-only `0700`/`0600`, `O_NOFOLLOW`, directory-fd ops, symlink refusal, PID 1 network-namespace guard | DET-09 | `TestAB20_DNSSymlinkRefused`, `TestAB20_DNSHostBackupPermissions`, `TestAB20_NamespaceGuard` |
+| AB-21 | Query names, peer names, network names, or upstream IPs appear in logs, errors, or metrics | SC-11: fixed `slog` categories (ADR-125), zero query logging | DET-08 | `TestAB21_HostDNSErrorsAreFixed` |
 
 ### 20.1 Logging and metrics contract (no names logged)
 
-Add `event=dns` to [events_linux.go](../../internal/agent/bootstrap/events_linux.go) and [00-LOGS-METRICS-ALERTS.md](../../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md). Every line uses UTC host time, `component=zedhubd`, `event=dns`, `outcome` (`success` or `failure`), and fixed `reason` only:
+Implemented as `event=dns` in [events_linux.go](../../internal/agent/bootstrap/events_linux.go) and documented in [00-LOGS-METRICS-ALERTS.md](../../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md). Every line uses UTC host time, `component=zedhubd`, `event=dns`, `outcome` (`success` or `failure`), and fixed `reason` only:
 
-`started`, `stopped`, `unavailable`, `restored`, `modified_externally`, `restore_failed`, `upstream_changed`, `upstream_loop`, `upstream_failed`, `malformed`, `rate_limited`, `cache_purged`, `config_invalid`, `other`.
+`active`, `disabled`, `unavailable`, `host_failed`, `listen_failed`, `modified_externally`, `restore_failed`, `upstream_failed`, `upstream_loop`, `malformed`, `rate_limited` (anything else maps to `other`).
 
-Hot-path reasons (`upstream_failed`, `malformed`, `rate_limited`) emit at most `1` line per reason per minute (matching `disco_probe`). **Never** log `qname`, `node_name`, `network_name`, `base_domain`, split-route domains, client/upstream/peer IPs, raw DNS wire bytes, or OS error text.
+Hot-path reasons (`upstream_failed`, `upstream_loop`, `malformed`, `rate_limited`) emit at most `1` line per reason per minute. **Never** log `qname`, `node_name`, `network_name`, `base_domain`, split-route domains, client/upstream/peer IPs, raw DNS wire bytes, or OS error text.
 
-Planned Prometheus counters (`ADR-124`, `PG-27`, not implemented until metrics exporter lands):
-- `zedhub_dns_queries_total{scope,rcode}` (`scope`: `internal`, `reverse`, `split`, `upstream`, `invalid`; bounded `rcode` names)
-- `zedhub_dns_upstream_failures_total{reason}` (`timeout`, `loop`, `limit`, `malformed`, `other`)
-- `zedhub_dns_rate_limited_total{bucket}` (`total`, `upstream`)
+No Prometheus metrics exporter is implemented yet (`PG-27`, `P4-08`).
 
 ## 21 — Test plan, acceptance and evidence
 
-Existing anchor (verified present, **not** evidence of P3-09 behavior):
-- [TestAB12_AB21_PingSelectorRefusesNamesWithoutLookupOrEcho](../../test/abuse/ab_ping_selector_test.go) — enforces P1/P2 name refusal per ADR-116.
+Verification status for P3-09 (rounds 90 and 91): verified on the lab VM.
 
-### 21.1 Planned unit, parser, storage, and abuse tests
+### 21.1 Existing unit, parser, storage, fuzz, and abuse tests
 
-| Layer / AC | Planned test | Required assertion |
+All test names below were verified present in this repository:
+
+| Layer / AC | Existing test | Package / file |
 |---|---|---|
-| Unit (AC-17) | `TestDNSInternalResolution_AAAAPTR` | `A`, `AAAA`, `PTR` for `self` and visible peers; `NODATA` for `MX`/`TXT`/`SRV` on visible peer; synthetic `SOA` at apex; `TTL = 5 s`. |
-| Unit (AC-17) | `TestDNSLabelValidationAndCollisions` | Rejects uppercase, `_`, `.`, leading/trailing `-`, `> 63` byte label, `xn--`, case-insensitive collisions, forbidden `base_domain` values. |
-| Unit (AC-17) | `TestDNSSplitRoutingAndFallback` | Label-boundary matching (`notcorp.example` != `corp.example`); longest-suffix match; non-split hits previous resolver; split failure returns `SERVFAIL`. |
-| Visibility (AC-17) | `TestAB12_DNSHiddenMatchesMissing`, `TestAB12_DNSNoCrossNetworkLeak`, `TestAB12_ReverseHiddenReturnsNXDOMAIN`, `TestAB12_RenameAndRemovalDropOldName` | Byte-identical `NXDOMAIN` (ignoring `ID`/question) for hidden, expired, disabled, removed, pending, cross-network, and missing names and reverse IPs. Old name gone immediately after rename. |
-| Security (AC-17) | `TestAB17_PrivateNamesNeverForwarded`, `TestAB17_SplitShadowRejected`, `TestAB17_SplitFailureNoFallback`, `TestAB17_LoopPrevention`, `TestAB17_NonLoopbackDropped` | Zero upstream packets for `<base-domain>` or overlay reverse zones; split shadowing rejected; self-upstream stripped; non-loopback UDP/TCP dropped silently. |
-| Parser & fuzz (AC-28) | `TestAB04_DNSParserBoundsAndLoops`, `TestAB04_DNSNoAmplification`, `TestAB04_DNSRateLimitAndCacheBound`, `FuzzParseDNSQuery`, `FuzzParseDNSResponse`, `FuzzValidateDNSConfig` | Truncated, oversized, `QR=1`, `QDCOUNT != 1`, compression loops, forward pointers, trailing bytes, `ANY`/`AXFR`/`IXFR` refused; cache capped at `1,024` / `1 MiB`; corpus replay + `60 s` fuzz per target (ADR-082). |
-| Storage & RBAC (AC-18) | `TestSQLite_DNSConfigAuditAtomicRollback`, `TestAB15_DNSConfigCrossNetworkDenied`, `TestAB15_NonOwnerCannotSetBaseDomain`, `TestDNSConfigAPICLIParity` | Atomic tx rollback on forced audit failure; `32`-route limit enforced; `If-Match` `412`; cross-network `404`; non-owner `403`. |
-| Host restore (AC-17) | `TestAB17_ResolvConfRestoreAndExternalEdit`, `TestAB20_DNSSymlinkRefused`, `TestAB20_DNSHostBackupPermissions`, `TestDNSBackends_SystemdResolvedAndResolvconf` | Exact byte/mode/uid/gid restore on `down`/`SIGTERM`/crash recovery; external edit preserved; symlink refused; `0700`/`0600` verified; stubbed `resolvectl`/`resolvconf` argv and stdin verified. |
-| Lifecycle & roaming (AC-17) | `TestDNSExpiryAndLeasePurge`, `TestDNSNetworkChangeFlushesCache`, `TestDNSRestartDuringOutageKeepsHostResolver` | Expiry clears internal map & cache while keeping previous-resolver forwarding; network change flushes forwarded cache; restart during outage leaves host DNS untouched. |
-| Redaction (AC-18) | `TestAB21_DNSLogsAndDiagnosticsRedact` | Synthetic canary query name, peer name, network name, split domain, and upstream IP never appear in `slog` output, errors, `status`, or metrics. |
+| Validation (AC-17) | `TestValidLabel`, `TestValidateBaseDomain`, `TestNormalizeServer`, `TestAB17_SplitShadowRejected`, `TestNormalizeRoutes` | [dnsconf_test.go](../../internal/dnsconf/dnsconf_test.go) |
+| Protocol (AC-17, AC-28) | `TestDNSFieldsNeedProtocol14`, `TestDNSFieldValidation`, `TestAB04_DNSConfigBoundsBeforeDecode` | [dns_test.go](../../internal/controlproto/dns_test.go) |
+| Digests (AC-17) | `TestDNSGoldenVectorsADR209`, `TestDNSDigestSensitivity` | [v6_test.go](../../internal/netmapdigest/v6_test.go) |
+| Storage (AC-18) | `TestDNSConfiguration`, `TestSQLite_DNSRouteLimitNoPartial`, `TestSQLite_DNSConfigAuditAtomicRollback`, `TestAB15_DNSConfigStoreAccess` | [dns_test.go](../../internal/controller/store/sqlite/dns_test.go) |
+| Netmap (AC-17) | `TestDNSReachesAgents` | [dns_test.go](../../internal/controller/netmap/dns_test.go) |
+| HTTP API (AC-18) | `TestAB15_NonOwnerCannotSetBaseDomain`, `TestAB15_DNSConfigCrossNetworkDenied`, `TestDNSRoutes_RoundTripAndUnchanged`, `TestDNSRoutes_ValidationAndConflicts` | [dnsroutes_test.go](../../internal/controller/httpapi/dnsroutes_test.go) |
+| Admin CLI (AC-18) | `TestAdminDNS_LifecycleAndAudit`, `TestAdminDNS_ConflictsErrorsAndUsage` | [admin_dns_test.go](../../internal/controller/admin/admin_dns_test.go) |
+| Resolver (AC-17, AC-28) | `TestDNSInternalResolution_AAAAPTR`, `TestAB12_DNSHiddenMatchesMissing`, `TestAB12_ReverseHiddenReturnsNXDOMAIN`, `TestAB12_RenameAndRemovalDropOldName`, `TestAB17_PrivateNamesNeverForwarded`, `TestAB17_SplitFailureNoFallback`, `TestAB17_LoopPrevention`, `TestDNSSplitLongestSuffix`, `TestAB04_DNSParserBounds`, `TestAB04_DNSNoAmplification`, `TestAB04_DNSRateLimitAndCacheBound`, `TestDNSUpstreamAnswerMustMatch`, `TestDNSTruncatedAnswerUsesTCP`, `TestDNSCloseStopsGoroutines`, `FuzzHandleQuery`, `FuzzUpstreamAnswer` | [dns_test.go](../../internal/agent/dns/dns_test.go) |
+| Host DNS (AC-17) | `TestAB17_ResolvConfRestoreAndExternalEdit`, `TestDNSBackupCrashBeforeRename`, `TestDNSBackupCrashAfterRename`, `TestDNSBackupWriteFailureLeavesResolvConf`, `TestAB20_DNSSymlinkRefused`, `TestAB20_DNSHostBackupPermissions`, `TestAB20_NamespaceGuard`, `TestHostDNSBindMountedFileIsUnavailable`, `TestResolvedArguments`, `TestPreviousResolvers`, `TestAB21_HostDNSErrorsAreFixed` | [hostdns_linux_test.go](../../internal/agent/hostdns/hostdns_linux_test.go) |
+| Bootstrap (AC-17) | `TestDNSFollowsTheInstalledView`, `TestAB13_DNSNamesEndWithTheLease`, `TestDNSHostFailures`, `TestAB17_DNSLeavesAnExternalChangeAlone`, `TestDNSRunRestoresOnStop`, `TestDNSRestoreFailureKeepsTheResolver`, `TestReverseZone` | [dns_test.go](../../internal/agent/bootstrap/dns_test.go) |
+| Ping selector (AC-17) | `TestAB12_AB21_PingSelectorRefusesMalformedInputWithoutLookup`, `TestAB12_PingNameFindsInstalledPeersOnly` | [ab_ping_selector_test.go](../../test/abuse/ab_ping_selector_test.go) |
 
-### 21.2 Failure cases that must leave no partial change
+### 21.2 Failure cases that leave no partial change
 
-| Failure scenario | Planned test | Required invariant |
+| Failure scenario | Existing test | Invariant |
 |---|---|---|
-| Audit write failure on DNS config/route mutation | `TestSQLite_DNSConfigAuditAtomicRollback` | DB tables, `policy_revision`, and `netmap_outbox` unchanged. |
-| Route #33 added to network | `TestSQLite_DNSRouteLimitNoPartial` | Rejected with limit error; existing `32` routes untouched. |
-| Stale `If-Match` on DNS update | `TestDNSConfigStaleETagRejected` | Returns `412`; stored config unchanged. |
-| Malformed `dns_config` or `node_name` in netmap | `TestDNSNetmapInvalidConfigNoSwap` | Existing valid DNS table and host resolver remain unchanged (or detached on integrity error per barrier). |
-| Crash after writing `dns-backup.state`, before renaming `/etc/resolv.conf` | `TestDNSBackupCrashBeforeRename` | `installed_sha256` empty; next start discards backup without modifying `/etc/resolv.conf`. |
+| Audit/outbox/commit failure on DNS config, base domain, or rename | `TestSQLite_DNSConfigAuditAtomicRollback` | DB tables, `policy_revision`, and `netmap_outbox` unchanged. |
+| Route #33 added to network | `TestSQLite_DNSRouteLimitNoPartial` | Rejected with `ErrTooManyRoutes`; existing `32` routes untouched. |
+| Stale `If-Match` on DNS update | `TestDNSRoutes_RoundTripAndUnchanged`, `TestAB15_DNSConfigStoreAccess` | Returns `412`; stored config unchanged. |
+| Crash after writing `dns-backup.state`, before renaming `/etc/resolv.conf` | `TestDNSBackupCrashBeforeRename` | `original_sha256` matches current file; backup removed without modifying `/etc/resolv.conf`. |
 | Crash while managed `/etc/resolv.conf` is installed | `TestDNSBackupCrashAfterRename` | Next start verifies `installed_sha256`, restores exact `original_content`, `mode`, `uid`, `gid`, removes backup. |
-| External DHCP edit to `/etc/resolv.conf` before `down` | `TestAB17_ResolvConfRestoreAndExternalEdit` | SHA-256 mismatch detected; external file kept intact; backup removed. |
-| Symlink at `/etc/resolv.conf` or `dns-backup.state` | `TestAB20_DNSSymlinkRefused` | Refused without following or overwriting target. |
+| External DHCP edit to `/etc/resolv.conf` before `down` or refresh | `TestAB17_ResolvConfRestoreAndExternalEdit`, `TestAB17_DNSLeavesAnExternalChangeAlone` | External file kept intact; backup removed on restore; state becomes `unavailable`. |
+| Symlink at `/etc/resolv.conf`, `stateDir`, or `dns-backup.state` | `TestAB20_DNSSymlinkRefused` | Refused without following or overwriting target. |
 | Failed `Write`/`fsync` while writing `dns-backup.state` | `TestDNSBackupWriteFailureLeavesResolvConf` | `/etc/resolv.conf` is never modified; temp file cleaned up. |
+| Read-only `/etc` or bind-mounted `/etc/resolv.conf` | `TestAB20_DNSHostBackupPermissions`, `TestHostDNSBindMountedFileIsUnavailable` | Returns `ErrUnavailable`; no leftover `dns-backup.state`. |
 
-### 21.3 Linux lab tests (`test/lab/dns.sh`)
+### 21.3 Linux lab tests
 
-Follows the [NAT lab safety rules](../../test/lab/README.md) (`zhlab-` namespaces, zero changes to the shared VM root namespace or host `/etc/resolv.conf`, ADR-027 amendment). Run plain `/etc/resolv.conf` tests inside a private mount namespace (`unshare -m` with a bind-mounted temporary `/etc/resolv.conf`).
-
-Required lab scenarios:
-1. Nodes `A`, `B`, `C` in network `n1`, node `D` in network `n2`, grant `A -> B` only. `A` resolves `b.n1.zedhub.internal` (`A`, `AAAA`) and reverse `PTR`; `A` gets identical `NXDOMAIN` for `c.n1.zedhub.internal`, `d.n2.zedhub.internal`, and `missing.n1.zedhub.internal`.
-2. Upstream stub DNS server inside `zhlab-*-svc` records every packet received: zero packets for `*.zedhub.internal` or overlay reverse zones; unrelated `example.test` reaches previous resolver stub.
-3. Second split-DNS stub for `corp.test`: matching queries hit only `corp.test` stub; stopping `corp.test` stub returns `SERVFAIL` with zero packets reaching previous resolver stub.
-4. `ANY`/`AXFR`/oversized UDP queries and a query from `B` over the tunnel receive zero amplification / zero reply.
-5. Policy narrowing revoking `A -> B`: `A` immediately receives `NXDOMAIN` for `b.n1.zedhub.internal`.
-6. Node rename `b` → `b2`: `b2.n1.zedhub.internal` resolves; `b.n1.zedhub.internal` returns `NXDOMAIN`.
-7. Orderly `zedhub down`, `SIGTERM`, and `SIGKILL` + restart restore exact `/etc/resolv.conf` bytes/mode/owner (inside private mount namespace).
-8. Log capture contains zero canary query names, peer names, or upstream IP addresses (`AB-21`).
-
-At implementation time, run `make check`, `make test`, `make test-abuse`, `make build-all`, `buf breaking`, the three fuzz targets (`60 s` each, ADR-082), and `sudo bash test/lab/dns.sh`. No tests were run for this specification draft.
+The live scenario is `test/lab/dns.sh` (seven steps on a plain `/etc/resolv.conf`); `test/lab/join.sh` covers `zedhub ping <name>` in `step4_ping_name`, because it needs a relay path. The `systemd-resolved` backend is tested with a fake command runner only (`TestResolvedArguments`), not on a real host (PG-56). Lab and full-suite results: verified on the lab VM.
 
 ## 22 — Delivery, operations, documentation and open decisions
 
-Implementation waits on [P3-06](P3-06-policy-compilation-and-peer-view.md), P3-07, and P3-08.
+Implemented in rounds 90 and 91 (ADR-209).
 
 Deployment and packaging changes:
-- Add `CAP_NET_BIND_SERVICE` to [zedhubd.service](../../deploy/systemd/zedhubd.service) if binding port `53`.
-- Document `/etc` write permission requirement (or `ReadWritePaths=/etc`) for plain `/etc/resolv.conf` mode under `ProtectSystem=strict`.
-- Uninstall script must stop `zedhubd` and verify `dns-backup.state` is absent / restored.
+- [zedhubd.service](../../deploy/systemd/zedhubd.service) adds `CAP_NET_BIND_SERVICE` for loopback port `53`. It keeps `ProtectSystem=strict`, so operators of hosts with a plain `/etc/resolv.conf` add a drop-in with `ReadWritePaths=/etc` (otherwise DNS reports `unavailable`).
+- Uninstall scripts must stop `zedhubd` and verify `dns-backup.state` is absent / restored.
 - No new public listeners or TLS certificates.
 
 Operations:
 - Operational logs use fixed `event=dns` categories on `stderr` (ADR-125). Never log query names or addresses.
-- Metrics use bounded `zedhub_dns_*` counters (ADR-124, `PG-27`).
-- Runbooks add checks for `dns_state=unavailable`, `upstream_loop`, and `modified_externally`.
+- Metrics exporter waits for `PG-27` / `P4-08`.
 
-Planned document updates at implementation time:
-- Deliberate updates: `docs/ARCHITECTURE/08-DNS.md`, `docs/ARCHITECTURE/03-AGENT.md`, `docs/PROTOCOL/01-NETMAP.md`, `docs/API/01-MANAGEMENT-API.md`, `docs/AUTHORIZATION/01-ADMIN-RBAC.md` (if `OD-P3-09-6` adds permissions), `docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md`, `test/lab/README.md`, `deploy/systemd/zedhubd.service`.
-- Reconcile `FR-34`, `C-19`, `AC-17`, `ADR-014`, and `TASKS/PHASE-3-POLICY-IDENTITY-DNS.md` only with explicit owner approval (Hard Rule 15).
-- Completion records: `TASKS/PROGRESS.md`, `TASKS/PHASE-3-POLICY-IDENTITY-DNS.md`, and a record in `MEMORY/records/`.
+Document updates applied:
+- `docs/ARCHITECTURE/08-DNS.md`, `02-CONTROLLER.md`, `03-AGENT.md`, `docs/PROTOCOL/00-CONTROL-PROTOCOL.md`, `01-NETMAP.md`, `docs/API/01-MANAGEMENT-API.md`, `docs/DATABASE/00-DATA-MODEL.md`, `docs/AUTHORIZATION/01-ADMIN-RBAC.md`, `docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md`, `docs/DEVOPS/01-CI-CD-AND-RELEASE.md`, `docs/DEVOPS/03-RUNBOOKS.md`.
+- `AGENTS.md`, `TASKS/PROGRESS.md`, `TASKS/PHASE-3-POLICY-IDENTITY-DNS.md`, `TASKS/BACKLOG.md` (closed `PG-17` and DNS part of `SG-06` for Linux; added `PG-56`), `MEMORY/CHANGELOG.md`, `MEMORY/MEMORY-INDEX.md`, `MEMORY/records/P3-ab-coverage.md`, and [the P3-09 record](../records/2026-12-28-P3-09-internal-dns.md).
+- `FR-34`, `C-19`, `AC-17` in `docs/PLAN/` still name `zh.internal` (design intent, hard rule 15) and require a separate deliberate change.
 
 ### 22.1 Contradictions and drift between sources
 
 | Sources | Discrepancy found |
 |---|---|
-| [ADR-014](../DECISIONS.md), [FR-34](../../docs/PLAN/02-REQUIREMENTS.md), [C-19](../../docs/PLAN/04-CONSTRAINTS-AND-ASSUMPTIONS.md), [AC-17](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [P3-09 card](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md#p3-09--internal-dns-and-split-dns) vs. [ADR-134](../DECISIONS.md), [08-DNS.md](../../docs/ARCHITECTURE/08-DNS.md), [03-AGENT.md](../../docs/ARCHITECTURE/03-AGENT.md) | The first group uses `zh.internal` (with `<node>.<network>.<base-domain>`, configurable). The second group uses `zedhub.internal` (with `<name>.<network>.zedhub.internal`, calling `zh.internal` an earlier draft). ADR-014 is not marked superseded in `MEMORY/DECISIONS.md`. |
-| [ADR-014](../DECISIONS.md) / [FR-34](../../docs/PLAN/02-REQUIREMENTS.md) vs. [ADR-134](../DECISIONS.md) | ADR-014 and FR-34 say the base domain is configurable. ADR-134 names `zedhub.internal` directly without stating whether it stays configurable. |
-| [validateNetworkName](../../internal/controller/admin/admin.go) / [00005_unique_node_names.sql](../../internal/controller/store/sqlite/migrations/00005_unique_node_names.sql) vs. RFC 1035 DNS labels | Network and node names currently allow uppercase ASCII, `_`, and `.`, and SQL uniqueness is case-sensitive. Valid DNS labels require case-insensitive lowercase `[a-z0-9-]` with no dots or underscores. |
-| [01-ADMIN-RBAC.md](../../docs/AUTHORIZATION/01-ADMIN-RBAC.md) (ADR-026) and [01-MANAGEMENT-API.md](../../docs/API/01-MANAGEMENT-API.md) vs. [08-DNS.md](../../docs/ARCHITECTURE/08-DNS.md) | `08-DNS.md` states network DNS changes require controller RBAC and audit, yet neither `01-ADMIN-RBAC.md` nor `01-MANAGEMENT-API.md` defines DNS permissions or `/dns` routes. |
+| [ADR-014](../DECISIONS.md), [FR-34](../../docs/PLAN/02-REQUIREMENTS.md), [C-19](../../docs/PLAN/04-CONSTRAINTS-AND-ASSUMPTIONS.md), [AC-17](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) vs. [ADR-134](../DECISIONS.md), [ADR-209](../DECISIONS.md) | The first group uses `zh.internal`; ADR-134 and ADR-209 use `zedhub.internal`. `docs/PLAN/` is left untouched under hard rule 15. |
 | [AC-17](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) vs. [BACKLOG.md](../../TASKS/BACKLOG.md) | AC-17 says "PG-16 covers rollback semantics" for DNS; in `BACKLOG.md`, **PG-16** is routing/IPAM/exit nodes, while DNS restoration and lifecycle are **PG-17** and **SG-06**. |
-| [zedhubd.service](../../deploy/systemd/zedhubd.service) vs. local port `53` / plain `/etc/resolv.conf` | The systemd unit omits `CAP_NET_BIND_SERVICE` (needed to bind port `53`) and sets `ProtectSystem=strict` (blocks writing `/etc/resolv.conf` directly). |
-| [ADR-116](../DECISIONS.md) / [ab_ping_selector_test.go](../../test/abuse/ab_ping_selector_test.go) vs. P3-09 | `zedhub ping` currently refuses all names without lookup. Enabling `ping <name>` requires an explicit update to `adapters.go` and that abuse test. |
-| [01-NETMAP.md](../../docs/PROTOCOL/01-NETMAP.md) vs. [control.proto](../../proto/zedhub/control/v1/control.proto) and [digest.go](../../internal/netmapdigest/digest.go) | Netmap doc omits `1.1` relay/disco/path fields and digest domains `v2`–`v4` already present in code (also noted in P3-06). |
-| [ADR-134](../DECISIONS.md) vs. P3-09 listener safety | ADR-134 allows binding to "overlay or loopback addresses only". Binding to the overlay interface risks exposing the stub to WireGuard peers unless strictly filtered; this draft recommends loopback only (`OD-P3-09-2`). |
-| [P3-06](P3-06-policy-compilation-and-peer-view.md) vs. [migrations.go](../../internal/controller/store/sqlite/migrations.go) | P3-06 proposes protocol `1.2` for `PolicyFilter` and digest `v5`. P3-09 must either merge into `1.2` or take `1.3` (`OD-P3-09-3`). |
+| [ADR-134](../DECISIONS.md) vs. [ADR-209](../DECISIONS.md) / code | ADR-134 allows binding to overlay or loopback addresses; ADR-209 and code bind loopback only (`127.0.0.55:53` default). |
+| Draft spec section 6.3 vs. [table.go](../../internal/agent/dns/table.go) | Draft asked for synthetic `SOA` at the zone apex; `table.go` returns `NOERROR` with empty Answer and Authority for the base and network empty non-terminals. |
+| Draft spec section 11.1 vs. [server.go](../../internal/agent/dns/server.go) | Draft asked for `IP_PKTINFO`/`IPV6_PKTINFO` `lo` interface checks on UDP; code checks loopback source IP only. |
+| [ADR-209](../DECISIONS.md) point 12 (first text) vs. `zedhubd.service` | The first text compared both network and mount namespaces, which would have refused every host running `zedhubd.service`. Corrected the same day to compare `/proc/1/net/dev` and inode equality of `/etc/resolv.conf` with `/proc/1/root/etc/resolv.conf`. |
+| Draft spec section 17 vs. [manage_test.go](../../internal/controller/httpapi/manage_test.go) | Draft excluded `member` from `GET /networks/{net}/dns`; code uses `network:read`, so `member` receives `200`. |
 
-### 22.2 Open decisions
+### 22.2 Closed decisions
 
-- **`OD-P3-09-1` — Which base domain default and scope should P3-09 use?**
-  - `(a)` Installation-wide configurable `base_domain`, default `zedhub.internal` (`initial value`). *Cost:* requires deliberate updates to FR-34, C-19, AC-17, ADR-014, and card P3-09; matches newer ADR-134 and `08-DNS.md`.
-  - `(b)` Installation-wide configurable `base_domain`, default `zh.internal` (`initial value`). *Cost:* contradicts newer ADR-134, `08-DNS.md`, and `03-AGENT.md`.
-  - `(c)` Per-network configurable `base_domain`. *Cost:* two networks can claim overlapping domains and collide on one host or in future multi-network nodes (Q-06).
-  - **Recommendation:** `(a)`.
+All open decisions from the draft are closed by [ADR-209](../DECISIONS.md#adr-209--internal-dns-domain-distribution-resolver-and-host-integration) (2026-12-28):
 
-- **`OD-P3-09-2` — Where should `zedhubd`'s DNS resolver listen?**
-  - `(a)` Loopback only, default `127.0.0.55:53` (UDP+TCP, configurable numeric loopback `ip:port`). *Cost:* avoids `systemd-resolved` (`127.0.0.53`/`.54`) and `127.0.0.1:53` conflicts; needs `CAP_NET_BIND_SERVICE` in systemd; peers cannot reach it over WireGuard.
-  - `(b)` `127.0.0.1:53`. *Cost:* frequently collides with `dnsmasq`/`unbound`/`named` on Linux hosts.
-  - `(c)` Node overlay addresses (`self4:53`, `self6:53`). *Cost:* exposes resolver port to WireGuard peers unless extra source/interface checks drop them, widening attack surface unnecessarily.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-3` — Which control protocol minor version carries DNS fields, and how are they digested?**
-  - `(a)` Separate protocol minor `1.3` (after P3-06's `1.2`), keeping `dns_config` and `node_name` out of `AuthorizationDigest` and adding `EnvelopeDigest` domain `v6` with in-memory revision checking (matching ADR-171/174). *Cost:* one extra minor version and digest domain; decouples P3-06/P3-07 rollout from P3-09.
-  - `(b)` Combine P3-09 DNS fields into P3-06's `1.2`. *Cost:* couples ACL and DNS shipping together; delays P3-06/P3-07 if P3-09 waits.
-  - `(c)` Put `dns_config` and `node_name` into `AuthorizationDigest`. *Cost:* recreates the PG-51 version-transition conflict fixed by ADR-171.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-4` — How should split-DNS suffix nesting and upstream IP ranges be restricted?**
-  - `(a)` Reject exact duplicate domains; allow strict parent/child nesting with longest-suffix match; allow any unicast numeric IP literal (overlay, LAN, or public) as upstream. *Cost:* simple and matches common corp DNS (`corp.example.com` vs `example.com`); admin stays responsible for upstream trust and ACL.
-  - `(b)` Reject any overlapping parent/child suffixes. *Cost:* blocks valid nested enterprise zones.
-  - `(c)` Restrict split-DNS upstreams to overlay IPs only. *Cost:* blocks pointing split DNS at an existing LAN or office DNS server reachable over the underlay.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-5` — Which upstream DNS transport does P3-09 support?**
-  - `(a)` Plain UDP/TCP port `53` (or configured port) only in Phase 3; encrypted upstream waits for a later phase or local encrypted stub. *Cost:* DNS leaving the overlay is unencrypted (explicitly disclosed in `08-DNS.md`).
-  - `(b)` Require DoT or DoH for non-overlay upstreams. *Cost:* adds TLS/CA/HTTP configuration, certificate lifecycle, and fails against typical internal UDP/53 resolvers.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-6` — Which RBAC permissions govern DNS management routes?**
-  - `(a)` Reuse existing accepted ADR-026 permissions: `owner` for installation `base_domain`; `network:read` (non-member) and `network:update` for per-network DNS toggle and split routes. *Cost:* cannot delegate DNS separately from network settings, but needs no ADR-026 table amendment.
-  - `(b)` Add `dns:read` and `dns:write` to `01-ADMIN-RBAC.md` via a new ADR. *Cost:* finer delegation, but amends ADR-026 and updates route/RBAC tests together.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-7` — What happens when host DNS integration fails (read-only `/etc`, foreign symlink, D-Bus refusal)?**
-  - `(a)` Keep the WireGuard overlay running with `dns_state=unavailable`, log fixed `event=dns reason=unavailable`, and never overwrite a foreign file or widen access. *Cost:* node stays reachable by IP during host misconfiguration; user must notice `status` shows DNS unavailable.
-  - `(b)` Fail `zedhub up` and detach the overlay. *Cost:* breaks IP-based overlay connectivity on hosts with immutable `/etc/resolv.conf` or restricted containers.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-8` — How should pre-existing network or node names that violate DNS label rules be handled?**
-  - `(a)` Refuse to advertise a DNS label (`node_name = ""`) for legacy non-DNS-safe names and surface a warning until renamed; enforce strict DNS label syntax on new names and renames when DNS is enabled. *Cost:* legacy nodes with `_`/`.`/uppercase lack a DNS name until renamed, with zero collision or hijacking risk.
-  - `(b)` Auto-sanitize (`_` → `-`, lowercase) on the fly. *Cost:* two distinct legacy names (`web_1` and `web-1`) silently collide and risk redirecting traffic (`AB-17`).
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-9` — Which DNS wire parser/encoder should `internal/agent/dns` use?**
-  - `(a)` Minimal stdlib-only RFC 1035 codec supporting `QUERY`, `A`, `AAAA`, `PTR`, `SOA`, `OPT`, and bounded upstream pass-through validation. *Cost:* ~500 lines of maintained project code to review and fuzz; zero new dependencies or SBOM additions.
-  - `(b)` Add an external Go DNS library (e.g., `miekg/dns`). *Cost:* less custom wire code, but adds a large third-party dependency requiring license, SBOM, and vulnerability tracking (ADR-020) and still needs custom pre-allocation bounds.
-  - **Recommendation:** `(a)`.
-
-- **`OD-P3-09-10` — Should `zedhubd` automatically add `<network>.<base-domain>` to host DNS `search` domains?**
-  - `(a)` Do not inject search domains automatically in P3-09 (opt-in later if wanted). *Cost:* users type full `<node>.<network>.zedhub.internal`, but single-label queries never leak unexpectedly across OS search-domain fallbacks.
-  - `(b)` Automatically add `<network>.<base-domain>` to host `search` domains. *Cost:* enables short names like `ping web`, but risks leaking misspelled single-label names to host search domains or colliding with LAN hostnames.
-  - **Recommendation:** `(a)`.
+| ID | Decision in ADR-209 |
+|---|---|
+| `OD-P3-09-1` | Installation-wide configurable `base_domain`, default `zedhub.internal` (`owner` only). See ADR-209 point 1. |
+| `OD-P3-09-2` | Loopback only, default `127.0.0.55:53` (UDP and TCP); never the overlay address. See ADR-209 point 3. |
+| `OD-P3-09-3` | Protocol `1.4` carries `DnsConfig` and `node_name`, inside `EnvelopeDigest` domain `v6` and outside `AuthorizationDigest`. See ADR-209 point 4. |
+| `OD-P3-09-4` | Up to `32` split routes, `1..4` numeric global-unicast servers each, longest suffix wins, `SERVFAIL` with no fallback on failure; no overlap with base domain or reverse zones. See ADR-209 point 7. |
+| `OD-P3-09-5` | Plain DNS over UDP and TCP in Phase 3. See ADR-209 point 8. |
+| `OD-P3-09-6` | Reuse `network:read` and `network:update` for `/api/v1/networks/{net}/dns` (`owner` only for `/api/v1/dns/settings`); single document, no per-route endpoint. See ADR-209 point 9. |
+| `OD-P3-09-7` | On host DNS failure, keep the overlay running, report `dnsState = "unavailable"`, and never overwrite a foreign file. See ADR-209 points 11 and 12 (and `internal/agent/bootstrap/dns.go`). |
+| `OD-P3-09-8` | Non-label names get no DNS name and are never rewritten; DNS cannot be enabled on a non-label network. See ADR-209 point 5. |
+| `OD-P3-09-9` | Use `golang.org/x/net/dns/dnsmessage` with pre-validation limits in `wire.go`. See ADR-209 point 10. |
+| `OD-P3-09-10` | No search domain is set automatically. See ADR-209 point 13. |

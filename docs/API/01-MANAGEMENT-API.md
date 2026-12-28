@@ -85,8 +85,12 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /networks/{net}` | Read a network | `network:read` | P1 (implemented) |
 | `PATCH /networks/{net}` | Update name, IPv4 prefix, `requireApproval`, and node-key lifetime (`If-Match`) | `network:update` | P1 (implemented); P3 (`requireApproval`, R88) |
 | `DELETE /networks/{net}` | Delete an empty network (`If-Match`) | `network:delete` | P1 (implemented) |
-| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`, or `pending`), `tag` (UUID), and `user` (UUID), bound to the cursor. `state=pending` lists `awaiting_approval` join requests (`requestId`, no `nodeId`, separate cursor; `tag`/`user` return `400`). Node items include `ownerUserId` and `tagIds` | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds`, R87; `state=pending`, R88) |
-| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, `ownerUserId` (`string` or `null`), `tagIds`, last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented); P3 (`ownerUserId`, `tagIds` implemented) |
+| `GET /dns/settings` | Read installation `baseDomain` and `updatedAt` (`ETag`) | `owner` only (`403` for other roles) | P3 (implemented, R90; verified on the lab VM) |
+| `PUT /dns/settings` | Update installation `baseDomain` (`If-Match`; refuses overlap with any stored split route, including disabled networks) | `owner` only (`403` for other roles) | P3 (implemented, R90; verified on the lab VM) |
+| `GET /networks/{net}/dns` | Read network DNS `enabled`, `baseDomain`, `networkDomain`, `splitRoutes`, and `updatedAt` (`ETag`); off by default | `network:read` (includes `member`) | P3 (implemented, R90; verified on the lab VM) |
+| `PUT /networks/{net}/dns` | Replace `enabled` and `splitRoutes` (single document, `If-Match`; no per-route endpoint) | `network:update` | P3 (implemented, R90; verified on the lab VM) |
+| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`, or `pending`), `tag` (UUID), and `user` (UUID), bound to the cursor. `state=pending` lists `awaiting_approval` join requests (`requestId`, no `nodeId`, separate cursor; `tag`/`user` return `400`). Node items include `ownerUserId`, `tagIds`, and `dnsLabel` (`string` or `null`) | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds`, R87; `state=pending`, R88; `dnsLabel`, R90) |
+| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, `ownerUserId` (`string` or `null`), `tagIds`, `dnsLabel` (`string` or `null`), last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented); P3 (`ownerUserId`, `tagIds` implemented; `dnsLabel`, R90) |
 | `PATCH /networks/{net}/nodes/{node}` | Rename, or replace `tagIds` (exactly one field per request, neither `null`; no `If-Match` or `Idempotency-Key`; setting any tag clears `ownerUserId`) | `node:update` (rename), `node:tag` (tags) | P1 (rename implemented); P3 (tags implemented) |
 | `POST /networks/{net}/nodes/{node}/approve` | Approve an `awaiting_approval` join request (`{node}` is `requestId`; optional `{"tagIds":[...]}`; `Idempotency-Key`) | `node:approve` (+ `node:tag` if `tagIds` non-empty) | P3 (implemented, R88; verified on the lab VM) |
 | `POST /networks/{net}/nodes/{node}/reject` | Reject an open join request (`{node}` is `requestId`; empty body; `Idempotency-Key`) | `node:approve` | P3 (implemented, R88; verified on the lab VM) |
@@ -127,6 +131,8 @@ Nodes do not use this API. Enrollment, key rotation, and netmap delivery go thro
 | `urn:zedhub:problem:tag-in-use` | `409` | Tag in use | Deleting a tag carried by a node or a usable pre-auth key |
 | `urn:zedhub:problem:tag-limit` | `409` | Too many tags | Creating a tag past the per-network limit (128, `initial value`) |
 | `urn:zedhub:problem:fingerprint-mismatch` | `409` | Fingerprint mismatch | `POST /enrollments/confirm` receives a `machineFingerprint` that does not match the code's request |
+| `urn:zedhub:problem:dns-route-conflict` | `409` | DNS route conflict | A split DNS route overlaps the base domain, or a new base domain overlaps a stored split route |
+| `urn:zedhub:problem:network-name-not-dns-label` | `409` | Network name is not a DNS label | Enabling internal DNS on a network whose name is not a valid lower-case DNS label |
 
 Setting an owner on a tagged node (`store.ErrNodeTagged`), hitting a join-request capacity or replacement limit (`store.ErrJoinRequestLimit`), or reusing a blocked machine key (`store.ErrMachineKeyUsed`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
 

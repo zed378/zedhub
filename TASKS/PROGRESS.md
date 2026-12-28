@@ -38,6 +38,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
+> State on 2026-12-28 after round 91: Rounds 90 and 91 of P3-09 implemented internal DNS and split DNS (`dns_settings` and `network_dns`, migration 16, off by default, installation-wide `base_domain` default `zedhub.internal` for `owner` only, protocol `1.4`, envelope digest `v6`, loopback resolver `127.0.0.55:53`, Linux `systemd-resolved`/plain `/etc/resolv.conf` integration with `dns-backup.state`, `CAP_NET_BIND_SERVICE` in `zedhubd.service`, `dnsState`/`dnsBaseDomain` status fields, and installed-view `ping <name>`; ADR-209, [record](../MEMORY/records/2026-12-28-P3-09-internal-dns.md)). `systemd-resolved` is tested with a fake command runner only (`PG-56`); `test/lab/dns.sh` covers plain `/etc/resolv.conf` only. Verification: passed on the lab VM.
+
 > State on 2026-12-28 after round 89: Round 89 of P3-08 implemented key rotation (`RotateNodeKeyRequest`/`RotateNodeKeyResponse` on protocol `1.3`, no `ReauthRequest`, no operation ID), `observedChallenge.RotateNodeKey` forwarding fix, Linux `keys.next`/`keys.commit` staging and `AdoptNodeKey`, `EnrollRequest`-based `Preparer.Reauth`, restart under the same `agent.lock`, single expired peer removal on protocol `1.3`, `zedhub up --rotate-key` and `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab/join.sh` steps `step4a_rotate_a` and `step4b_reauth_a` (ADR-208, [round 89 record](../MEMORY/records/2026-12-28-P3-08-round89-key-change-and-reauth.md)). Verification: local checks, the lab VM gate, `join.sh` and `acl.sh` passed.
 
 > State on 2026-12-28 after round 88: Round 88 of P3-08 implemented join requests (migration 15), manual approval (`require_approval`), interactive login with a short code on protocol `1.3`, `POST /api/v1/enrollments/lookup|confirm`, `POST .../approve|reject`, `GET .../nodes?state=pending`, `admin network update --require-approval`, `admin node pending|approve|reject`, `MaintainJoinRequests`, and `zedhub up --login` (ADR-205, ADR-206, [round 88 record](../MEMORY/records/2026-12-28-P3-08-round88-login-and-approval.md)). The console login page is planned for P4-02, so today a user confirms a code only through the REST routes. Verification: local checks, the lab VM gate and `test/lab/join.sh` passed.
@@ -71,10 +73,10 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
-| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 3 | 1 | 0 | 6 | — | P3-10 |
+| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 2 | 0 | 0 | 8 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **21** | **1** | **1** | **43** | **2** | |
+| **Total** | | **68** | **20** | **0** | **1** | **45** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -147,7 +149,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | DONE |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | DONE |
 | P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01; rounds 87, 88 and 89 passed the lab VM gate (ADR-205 to ADR-208) | DONE |
-| P3-09 | Internal DNS and split DNS | — | P3-06, P3-07, P3-08 | PG-17 | TODO |
+| P3-09 | Internal DNS and split DNS | — | P3-06, P3-07, P3-08 | PG-56 (follow-up); rounds 90 and 91 passed the lab VM gate (ADR-209) | DONE |
 | P3-10 | Audit API and phase acceptance | — | P3-01 to P3-09 | — | TODO |
 
 ## P4 — Console, routing, platforms

@@ -47,7 +47,21 @@ type Repository interface {
 	SetNodeDiscoKey(ctx context.Context, params SetNodeDiscoKeyParams) (bool, error)
 	// SetNodeNetmapFilter records whether the netmaps of a node can carry a policy filter (ADR-203).
 	SetNodeNetmapFilter(ctx context.Context, networkID, nodeID ID, filter bool, nowUnix int64) error
+	FilterNodes(ctx context.Context, networkID ID, filter NodeFilter, page PageRequest) (*Page[NodeRecord], error)
 	TransitionNodeState(ctx context.Context, params TransitionNodeStateParams) (*NodeRecord, error)
+	// ExpireNodes moves nodes whose key is no longer usable to expired, each in
+	// its own transaction, and returns how many (ADR-205).
+	ExpireNodes(ctx context.Context, nowUnix int64, limit int) (int64, error)
+
+	// Tags and owners (P3-08, ADR-205)
+	CreateTag(ctx context.Context, params CreateTagParams) (*NodeTag, error)
+	RenameTag(ctx context.Context, params RenameTagParams) (*NodeTag, error)
+	DeleteTag(ctx context.Context, params DeleteTagParams) error
+	GetTag(ctx context.Context, networkID, tagID ID) (*NodeTag, error)
+	// ListTags returns all tags of a network by name. There are at most MaxTagsPerNetwork.
+	ListTags(ctx context.Context, networkID ID) ([]NodeTag, error)
+	SetNodeTags(ctx context.Context, params SetNodeTagsParams) (*NodeRecord, error)
+	SetNodeOwner(ctx context.Context, params SetNodeOwnerParams) (*NodeRecord, error)
 
 	// Echo grants (ADR-029, ADR-043, ADR-062)
 	CreateEchoGrant(ctx context.Context, params CreateEchoGrantParams) (*EchoGrant, error)

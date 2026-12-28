@@ -397,7 +397,7 @@ func (s *Store) SetUserState(ctx context.Context, params store.SetUserStateParam
 				_, err = s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeUserDisabled, params.NowUnix)
 			}
 		case store.UserStateDeleted:
-			err = s.deleteUserTx(ctx, tx, u.UserID, params.NowUnix)
+			err = s.deleteUserTx(ctx, tx, u.UserID, params.NowUnix, params.Audit)
 		default:
 			return fmt.Errorf("%w: unknown user state", store.ErrInvalidInput)
 		}
@@ -407,11 +407,14 @@ func (s *Store) SetUserState(ctx context.Context, params store.SetUserStateParam
 		if err := touchUserTx(ctx, tx, u.UserID, params.NowUnix); err != nil {
 			return err
 		}
+		if err := s.ownerAccessChangedTx(ctx, tx, u.UserID, nil, params.NowUnix); err != nil {
+			return err
+		}
 		return s.auditUser(ctx, tx, nil, u.UserID, params.Audit)
 	})
 }
 
-func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, userID store.ID, nowUnix int64) error {
+func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, userID store.ID, nowUnix int64, audit store.AuditInput) error {
 	if err := ensureOtherOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}
@@ -427,6 +430,9 @@ func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, userID store.ID, n
 		if _, err := tx.ExecContext(ctx, query, userID[:]); err != nil {
 			return err
 		}
+	}
+	if err := s.releaseNodesTx(ctx, tx, userID, nowUnix, audit); err != nil {
+		return err
 	}
 	_, err := tx.ExecContext(ctx,
 		`UPDATE users SET state = 'deleted', password_hash = '', display_name = '', deleted_at = ? WHERE user_id = ?`, nowUnix, userID[:])
@@ -616,6 +622,9 @@ func (s *Store) GrantRole(ctx context.Context, params store.GrantRoleParams) (*s
 		if _, err := s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeRoleChanged, params.NowUnix); err != nil {
 			return err
 		}
+		if err := s.ownerAccessChangedTx(ctx, tx, u.UserID, binding.NetworkID, params.NowUnix); err != nil {
+			return err
+		}
 		return s.auditUser(ctx, tx, binding.NetworkID, u.UserID, params.Audit)
 	})
 	if err != nil {
@@ -648,6 +657,9 @@ func (s *Store) RevokeRole(ctx context.Context, params store.RevokeRoleParams) e
 			return err
 		}
 		if _, err := s.revokeUserSessionsTx(ctx, tx, b.UserID, store.SessionRevokeRoleChanged, params.NowUnix); err != nil {
+			return err
+		}
+		if err := s.ownerAccessChangedTx(ctx, tx, b.UserID, b.NetworkID, params.NowUnix); err != nil {
 			return err
 		}
 		return s.auditUser(ctx, tx, b.NetworkID, b.UserID, params.Audit)

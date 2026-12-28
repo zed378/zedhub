@@ -27,6 +27,13 @@ func (r retentionRepo) PruneRemovedNodes(ctx context.Context, now int64, limit i
 	return 0, r.prune(ctx, now)
 }
 
+func (r retentionRepo) ExpireNodes(_ context.Context, _ int64, limit int) (int64, error) {
+	if limit != 1000 {
+		panic("unexpected maintenance limit")
+	}
+	return 0, nil
+}
+
 func (r retentionRepo) PruneSessions(_ context.Context, _ int64, limit int) (int64, error) {
 	if limit != 1000 {
 		panic("unexpected maintenance limit")

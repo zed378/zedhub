@@ -3667,3 +3667,68 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - The first `ACK` or data packet of the opening node creates its entry again after the entries were cleared, so a running TCP connection survives a restart of the agent. The other side still needs its own rule for that packet.
 - An agent before this change cannot enforce such rules. It gets an empty view when a rule for TCP or UDP concerns it (ADR-202), so it also loses ping until it is updated.
 - The table has a new layout. If an older agent was killed and left its table behind, the new agent refuses to take it over and does not start. Deleting the table or restarting the host removes it.
+
+## ADR-205 — Node owners, tags, approval, expiry and re-authentication
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-27 |
+| Status | Accepted |
+| Task | P3-08 (adds to ADR-026, ADR-032, ADR-045, ADR-054, ADR-161 and ADR-197; closes OD-P3-08-1 to OD-P3-08-9, PG-18 and the enrollment part of SG-15) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: Nodes join only with a pre-auth key, have no owner and no tags, and lose their addresses when their key expires. The draft specification of P3-08 listed nine open decisions. It also planned the new messages for protocol 1.2, which P3-06 has used since.
+
+**Decision**:
+
+1. A device that waits for a login or an approval is not a node. It is a join request in its own table, with the ID that the node will get. It has no addresses and appears in no netmap, policy or relay token. The API shows it in the state `pending`. The state check of the table `nodes` does not change.
+2. In a network that requires approval every new device waits, also one with a pre-auth key. The request uses up a single-use key. An `owner` or `network-admin` who confirms a login approves the device with it. The device of a `member` waits.
+3. A login without a pre-auth key uses a code that the device shows. The user signs in, enters the code, compares the fingerprint of the machine key and confirms. No link and no `GET` request confirms anything. The user who confirms owns the node.
+4. A node with a tag has no owner. Setting a tag removes the owner, and removing the last tag does not bring the owner back. The database refuses a node with both. A tagged node therefore never matches `user:` or `group:`; this replaces the opposite sentence in the P3-05 specification.
+5. A tag that a node or a usable pre-auth key carries cannot be deleted. A pre-auth key with tags needs the right to set tags, and its tags never change.
+6. Existing nodes stay without an owner. Only a command on the controller host sets one. Deleting an account disables its nodes and removes the owner. Disabling an account or taking away its role changes no node, but `user:` and `group:` stop matching.
+7. The controller moves a node to `expired` when its key has 5 minutes left (ADR-045). All checks use the same margin.
+8. An expired node can log in again and keeps its ID and addresses. It needs a login or a pre-auth key. The machine key alone is not enough. Changing the node key before expiry does not extend the expiry.
+9. From the new protocol version on, an expired peer is removed alone. Older agents close the whole gate at the earliest expiry of a peer, as before.
+10. The new messages are protocol 1.3.
+11. After a restore of the database all open login codes are void. Requests that wait for approval stay.
+
+**Alternatives considered**: A state `pending` in the table `nodes`: every query would have to exclude it, a forgotten one would give access, and SQLite needs a rebuild of the table. Pre-auth keys that skip the approval: a leaked key would then bypass the setting. Owner and tag at the same time: a tagged server would stay reachable for the devices of the person who set it up. A new node after expiry: it loses its addresses and with them the rules that name them.
+
+**Consequences**:
+
+- Lists of nodes in the state `pending` come from another table and have their own order.
+- An administrator who tags a personal device takes it away from its user.
+- A user can still be talked into confirming the device of an attacker. The fingerprint and the warning reduce this and do not prevent it.
+- P3-08 takes several rounds: owners, tags and expiry in the controller; join requests and approval; key change and login again in the agent.
+
+## ADR-206 — Login again, approval and codes: rules that ADR-205 left open
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-08 (completes ADR-205) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner did not review it before it was recorded and can reopen it. |
+
+**Context**: The revision of the P3-08 specification found points that ADR-205 does not settle. Two of them would give access to the wrong person: who may confirm a new login of a node that belongs to someone else, and what becomes of a disabled node whose key ends.
+
+**Decision**:
+
+1. Time never changes a disabled node. Only an active node becomes `expired` by itself. An administrator can expire a disabled node, and allows a new login with that.
+2. A new login belongs to the existing node with the same machine key. It is the only request that may use the machine key of a node. The machine key of a removed node stays blocked until its record is deleted (ADR-142).
+3. The owner of the node, or an `owner` or `network-admin`, may confirm its new login. For everyone else the code does not exist. A node without an owner needs an administrator. A new login changes neither the owner nor the tags.
+4. A pre-auth key renews a node only if both carry the same tags.
+5. A new login needs no second approval, because the approval was for the device.
+6. A request with a single-use key uses the key up, also when the request is rejected or runs out. A retry with the same operation ID finds the request.
+7. A code has 8 characters from an alphabet of 32 and is valid for 10 minutes. A request that waits for approval ends after 24 hours. An account may look up 5 codes in a minute. A count of wrong attempts for each code is not possible, because a wrong code names no request. All values are initial values.
+8. A code works only for accounts with a role in the network of the request. A request ends when the account that confirmed it is deleted. Approval fails if that account is no longer active or has no role in the network.
+9. A global `owner` who confirms a login owns the node. `user:` still matches only with a role in that network (ADR-197).
+10. A restored request that waits for approval can still be approved, because an administrator looks at it.
+
+**Alternatives considered**: Let time expire disabled nodes: a stolen device could log in again with a pre-auth key after an administrator had disabled it. Let any member confirm a new login: a member could take over a node with its address. Give the single-use key back after a rejection: a rejected device could try again.
+
+**Consequences**:
+
+- A disabled node whose key ended can only be removed or expired by an administrator, not enabled.
+- An administrator cannot renew a tagged node with an untagged key.

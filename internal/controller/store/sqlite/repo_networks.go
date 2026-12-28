@@ -147,6 +147,8 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 		for _, query := range []string{
 			`UPDATE networks SET policy_document_id = NULL WHERE network_id = ?`,
 			`DELETE FROM policy_revisions WHERE network_id = ?`,
+			`DELETE FROM preauth_credential_tags WHERE network_id = ?`,
+			`DELETE FROM tags WHERE network_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, query, params.NetworkID[:]); err != nil {
 				return err

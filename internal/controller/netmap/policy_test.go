@@ -125,8 +125,8 @@ func TestAB10_PolicyFilterByVersion(t *testing.T) {
 		}
 	}
 
-	// The rules of a peer leave with its key.
-	v, err := compileSnapshotViewForVersion(policyInput(t, echo, store.PeerSnapshot{Inbound: web}), 1002, 2)
+	// The rules of a peer leave five minutes before its key ends (ADR-045).
+	v, err := compileSnapshotViewForVersion(policyInput(t, echo, store.PeerSnapshot{Inbound: web}), 702, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

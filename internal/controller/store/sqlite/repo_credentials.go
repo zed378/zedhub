@@ -31,6 +31,16 @@ func (s *Store) CreatePreAuthCredential(ctx context.Context, params store.Create
 			return err
 		}
 
+		tagIDs, err := knownTagsTx(ctx, tx, params.NetworkID, params.TagIDs)
+		if err != nil {
+			return err
+		}
+		for _, id := range tagIDs {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO preauth_credential_tags (network_id, credential_id, tag_id) VALUES (?, ?, ?)`,
+				params.NetworkID[:], params.CredentialID[:], id[:]); err != nil {
+				return err
+			}
+		}
 		netID := params.NetworkID
 		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
 			return err
@@ -48,6 +58,7 @@ func (s *Store) CreatePreAuthCredential(ctx context.Context, params store.Create
 			CreatedAt:       params.CreatedAt,
 			ExpiresAt:       params.ExpiresAt,
 			CreatedBy:       params.CreatedBy,
+			TagIDs:          tagIDs,
 		}
 		return nil
 	})
@@ -91,7 +102,7 @@ func (s *Store) RevokePreAuthCredential(ctx context.Context, params store.Revoke
 		cred, err := scanPreAuthCredential(tx.QueryRowContext(
 			ctx,
 			`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
 			 FROM preauth_credentials WHERE network_id = ? AND credential_id = ?`,
 			params.NetworkID[:], params.CredentialID[:],
 		))
@@ -113,7 +124,7 @@ func (s *Store) GetPreAuthCredential(ctx context.Context, networkID, credentialI
 		c, err := scanPreAuthCredential(tx.QueryRowContext(
 			ctx,
 			`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
 			 FROM preauth_credentials WHERE network_id = ? AND credential_id = ?`,
 			networkID[:], credentialID[:],
 		))
@@ -152,7 +163,7 @@ func (s *Store) ListPreAuthCredentials(ctx context.Context, networkID store.ID, 
 			rows, err = tx.QueryContext(
 				ctx,
 				`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-				        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+				        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
 				 FROM preauth_credentials
 				 WHERE network_id = ? AND ((created_at > ?) OR (created_at = ? AND credential_id > ?))
 				 ORDER BY created_at ASC, credential_id ASC
@@ -163,7 +174,7 @@ func (s *Store) ListPreAuthCredentials(ctx context.Context, networkID store.ID, 
 			rows, err = tx.QueryContext(
 				ctx,
 				`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-				        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+				        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
 				 FROM preauth_credentials
 				 WHERE network_id = ?
 				 ORDER BY created_at ASC, credential_id ASC
@@ -203,10 +214,11 @@ func scanPreAuthCredential(r rowScanner) (*store.PreAuthCredential, error) {
 	var cidB, nidB, saltB, tagB, verB []byte
 	var reusableInt int
 	var consumedAt, revokedAt sql.NullInt64
+	var tags sql.NullString
 	var c store.PreAuthCredential
 	if err := r.Scan(
 		&cidB, &nidB, &c.VerifierVersion, &saltB, &tagB, &verB,
-		&reusableInt, &c.UseCount, &c.CreatedAt, &c.ExpiresAt, &consumedAt, &revokedAt, &c.CreatedBy,
+		&reusableInt, &c.UseCount, &c.CreatedAt, &c.ExpiresAt, &consumedAt, &revokedAt, &c.CreatedBy, &tags,
 	); err != nil {
 		return nil, err
 	}
@@ -224,6 +236,9 @@ func scanPreAuthCredential(r rowScanner) (*store.PreAuthCredential, error) {
 		return nil, err
 	}
 	if c.Verifier, err = bytesTo32(verB); err != nil {
+		return nil, err
+	}
+	if c.TagIDs, err = parseTagIDs(tags.String); err != nil {
 		return nil, err
 	}
 	c.Reusable = reusableInt == 1

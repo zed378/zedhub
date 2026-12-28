@@ -653,7 +653,7 @@ func TestAB01_P105_EnrollRetryBoundaryAfterKeyExpiryDisabledRemovedAndRevoked(t 
 	ctx := context.Background()
 	g := newEnrollGapHarness(t, "100.64.93.0/24", 3600)
 
-	// 1. Active node retry succeeds at expires_at-1 and fails at exact expires_at.
+	// 1. A retry succeeds until five minutes before the key ends (ADR-045, ADR-205).
 	_, k1 := g.issueKey(t, g.netA.NetworkID, false, 24*time.Hour)
 	id1, _ := keys.Generate()
 	op1 := []byte("retry-expiry-op-1")
@@ -661,14 +661,14 @@ func TestAB01_P105_EnrollRetryBoundaryAfterKeyExpiryDisabledRemovedAndRevoked(t 
 	if err != nil {
 		t.Fatalf("initial enroll 1: %v", err)
 	}
-	g.clock.Advance(3599 * time.Second)
+	g.clock.Advance(3299 * time.Second)
 	self1Retry, err := g.enrollRPC(t, id1, g.netA.NetworkID, k1, op1)
 	if err != nil || self1Retry.GetNodeId() != self1.GetNodeId() {
-		t.Fatalf("retry before node-key expiry failed: self=%+v err=%v", self1Retry, err)
+		t.Fatalf("retry before the expiry margin failed: self=%+v err=%v", self1Retry, err)
 	}
-	g.clock.Advance(1 * time.Second) // exact node key expiry (3600s)
+	g.clock.Advance(1 * time.Second)
 	if _, err := g.enrollRPC(t, id1, g.netA.NetworkID, k1, op1); status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("retry at exact node-key expiry err = %v, want FailedPrecondition", err)
+		t.Fatalf("retry in the expiry margin err = %v, want FailedPrecondition", err)
 	}
 
 	// 2. Exact client_op_id retry after disable/remove fails closed.

@@ -174,6 +174,7 @@ func enrollmentState(t *testing.T, s *sqlite.Store) [][][]any {
 		"networks", "nodes", "node_public_keys", "address_allocations", "preauth_credentials",
 		"enrollment_retry_bindings", "audit_events", "netmap_outbox", "echo_grants", "installation",
 		"history_epoch", "node_address_reservations",
+		"tags", "node_tags", "preauth_credential_tags", "relay_revocations",
 	} {
 		rows, err := s.RawDBForTesting().QueryContext(context.Background(), "SELECT * FROM "+table+" ORDER BY rowid")
 		if err != nil {

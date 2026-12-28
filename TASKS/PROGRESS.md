@@ -38,6 +38,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
+> State on 2026-12-28 after round 87: Round 87 of P3-08 implemented node owners, tags, pre-auth key tags, the uniform 5-minute expiry margin, the expiry sweep (`active` nodes only), forced expiry, node list filters, and `admin tag`/`node tag`/`node set-owner`/`node expire` commands in the controller (ADR-205, ADR-206, [round 87 record](../MEMORY/records/2026-12-28-P3-08-round87-owners-tags-expiry.md)). Interactive login, manual approval, and re-authentication are not implemented yet (rounds 88 and 89); until then an expired node must be removed and enrolled anew. Verification results are pending.
+
 > State on 2026-12-27 after round 86: Policies can allow TCP and UDP ports, and Linux agents enforce them on every packet, over relays and direct paths (ADR-204, [round 86 record](../MEMORY/records/2026-12-27-P3-07-round86-packet-filter.md)). Update all agents before publishing such rules (PG-55). The next task is P3-08.
 
 > State on 2026-12-27 after round 85: The controller compiles policies with ping, TCP and UDP rules for each node and can send them on protocol 1.2 (ADR-202, ADR-203). Agents neither ask for 1.2 nor enforce such rules, so only ping can be published ([round 85 record](../MEMORY/records/2026-12-27-P3-06-round85-compiled-policy.md)). The next task is P3-07.
@@ -65,10 +67,10 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P0 Foundation | [PHASE-0](PHASE-0-FOUNDATION.md) | 10 | 0 | 0 | 1 | 9 | — | P0-10 |
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
-| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 4 | 0 | 0 | 6 | — | P3-10 |
+| **P3 Policy, identity, DNS (active)** | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 3 | 1 | 0 | 6 | — | P3-10 |
 | P4 Console, routing, platforms | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **22** | **0** | **1** | **43** | **2** | |
+| **Total** | | **68** | **21** | **1** | **1** | **43** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -140,7 +142,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-05 | ACL policy parsing, validation, and assertions | L | P3-04 | — | DONE |
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | DONE |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | DONE |
-| P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01, SG-15 | TODO |
+| P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01; enrollment part in rounds 88 and 89 (ADR-205, ADR-206) | WIP |
 | P3-09 | Internal DNS and split DNS | — | P3-06, P3-07, P3-08 | PG-17 | TODO |
 | P3-10 | Audit API and phase acceptance | — | P3-01 to P3-09 | — | TODO |
 

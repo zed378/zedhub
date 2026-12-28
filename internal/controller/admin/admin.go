@@ -149,7 +149,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|tag|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -183,7 +183,7 @@ func safeExitMessage(err error) string {
 		password.ErrBusy, password.ErrPolicy,
 		store.ErrBusy, store.ErrSchemaUninitialized, store.ErrSchemaTooOld,
 		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
-		store.ErrLastOwner,
+		store.ErrLastOwner, store.ErrUnknownTag, store.ErrTagInUse, store.ErrTagLimit, store.ErrNodeTagged,
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
 		store.ErrPoolExhausted, store.ErrPolicyActive, store.ErrNotFound, cli.ErrInvalidFlag,
 		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
@@ -224,6 +224,9 @@ func exitCodeForError(err error) int {
 		errors.Is(err, errNotBootstrapped),
 		errors.Is(err, errOwnerExists),
 		errors.Is(err, store.ErrLastOwner),
+		errors.Is(err, store.ErrTagInUse),
+		errors.Is(err, store.ErrTagLimit),
+		errors.Is(err, store.ErrNodeTagged),
 		errors.Is(err, store.ErrConflict),
 		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
@@ -238,6 +241,7 @@ func exitCodeForError(err error) int {
 		errors.Is(err, errPasswordInput),
 		errors.Is(err, errPasswordTooLarge),
 		errors.Is(err, password.ErrPolicy),
+		errors.Is(err, store.ErrUnknownTag),
 		errors.Is(err, store.ErrInvalidInput),
 		errors.Is(err, store.ErrApprovalUnsupported),
 		errors.Is(err, preauthkey.ErrInvalid),
@@ -264,6 +268,8 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return runAdminBootstrap(ctx, args[1:], stdout, opts)
 	case "network":
 		return runAdminNetwork(ctx, args[1:], stdout, opts)
+	case "tag":
+		return runAdminTag(ctx, args[1:], stdout, opts)
 	case "preauth-key":
 		return runAdminPreAuthKey(ctx, args[1:], stdout, opts)
 	case "node":
@@ -284,7 +290,7 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|tag|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -292,12 +298,19 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  network get           Inspect a network (alias: inspect)")
 	_, _ = fmt.Fprintln(w, "  network update        Update network settings")
 	_, _ = fmt.Fprintln(w, "  network delete        Delete an empty network")
-	_, _ = fmt.Fprintln(w, "  preauth-key create    Issue a one-shot or reusable pre-auth key (<= 24h)")
+	_, _ = fmt.Fprintln(w, "  tag create            Create a tag: <name> --network N")
+	_, _ = fmt.Fprintln(w, "  tag list              List tags in --network N")
+	_, _ = fmt.Fprintln(w, "  tag rename            Rename a tag: <id|name> --name NEW --network N")
+	_, _ = fmt.Fprintln(w, "  tag delete            Delete an unused tag: <id|name> --network N")
+	_, _ = fmt.Fprintln(w, "  preauth-key create    Issue a one-shot or reusable pre-auth key (<= 24h) [--tags a,b]")
 	_, _ = fmt.Fprintln(w, "  preauth-key list      List pre-auth key metadata")
 	_, _ = fmt.Fprintln(w, "  preauth-key revoke    Revoke an active pre-auth key")
 	_, _ = fmt.Fprintln(w, "  node list             List nodes in a network")
 	_, _ = fmt.Fprintln(w, "  node get              Inspect a node (alias: inspect)")
 	_, _ = fmt.Fprintln(w, "  node rename           Rename a non-removed node")
+	_, _ = fmt.Fprintln(w, `  node tag              Replace tags: <node-id> --network N --tags a,b (use --tags "" to clear; adding tags removes the owner)`)
+	_, _ = fmt.Fprintln(w, "  node set-owner        Assign an unowned, untagged node: <node-id> --user <id|name> --network N")
+	_, _ = fmt.Fprintln(w, "  node expire           Expire the node key: <node-id> --network N")
 	_, _ = fmt.Fprintln(w, "  node set-endpoint     Set or clear a node numeric UDP endpoint")
 	_, _ = fmt.Fprintln(w, "  node disable          Disable a node")
 	_, _ = fmt.Fprintln(w, "  node enable           Enable a disabled node with an unexpired key")

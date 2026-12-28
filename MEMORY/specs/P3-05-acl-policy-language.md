@@ -231,7 +231,7 @@ Use the [ACL contract](../../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md). Split
 
 Use canonical dotted-decimal IPv4 and compressed lowercase IPv6. Require exact round-trip text and a masked network address for prefixes. Reject host bits, leading zeroes, zone IDs, IPv4-mapped IPv6, unspecified, multicast, default routes and off-network prefixes. Match only the selected family. A match on a node's IPv4 address cannot authorize its IPv6 address. No endpoint IP, exit, LAN or unassigned host match.
 
-User/group ownership and explicit tag assignment are independent predicates in this proposal. A tagged node still matches its verified owner. A node without an owner cannot match any user or group. A removed identity is never rebound by a reused name. Validate all group definitions, including unused definitions. Every referenced account must exist, be enabled and bound here. Reject missing, foreign or ambiguous identities and each selector with no eligible match, including in a deny test. Return the same `unresolvedSelector` for unknown and out-of-scope references. Do not query a second network to tell them apart.
+A node has an owner or tags, never both (ADR-205). A tagged node has no owner and never matches `user:` or `group:`. A node without an owner cannot match any user or group. A removed identity is never rebound by a reused name. Validate all group definitions, including unused definitions. Every referenced account must exist, be enabled and bound here. Reject missing, foreign or ambiguous identities and each selector with no eligible match, including in a deny test. Return the same `unresolvedSelector` for unknown and out-of-scope references. Do not query a second network to tell them apart.
 
 ### 15.2 Directed decisions and assertions
 

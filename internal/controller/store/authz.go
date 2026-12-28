@@ -161,6 +161,8 @@ type Access struct {
 	// SessionHash is the SHA-256 of the session cookie.
 	SessionHash [32]byte
 	Permission  Permission
+	// Also must hold as well, for the same object.
+	Also []Permission
 	// NetworkID is the network of the object. Nil means an object outside any
 	// network, or a list that Networks limits.
 	NetworkID *ID
@@ -178,8 +180,10 @@ type Access struct {
 	RelayID   *ID
 	// Policy makes IfMatch the tag of the policy of NetworkID.
 	Policy bool
+	// TagID names a node tag of NetworkID.
+	TagID *ID
 	// IfMatch is the tag of the object that a change expects. It belongs to the
-	// binding, relay, account or network above, the first one that is set.
+	// binding, relay, account, node tag or network above, the first one that is set.
 	IfMatch *Tag
 	Replay  *Replay
 }

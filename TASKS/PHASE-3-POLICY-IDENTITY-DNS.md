@@ -111,7 +111,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, agent, cli, db |
+| Status / surface | WIP (round 87: owners, tags, expiry in controller; rounds 88 and 89 pending; ADR-205, ADR-206) / controller, agent, cli, db |
 | Depends on | P3-04, P3-06, P3-07 |
 | Specification required | Yes — enrollment, keys, and lifecycle transitions |
 | References | [Node lifecycle](../docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [identity](../docs/AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md), [reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) |

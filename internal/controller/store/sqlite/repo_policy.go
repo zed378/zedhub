@@ -68,8 +68,7 @@ func requireEchoGrantsTx(ctx context.Context, tx *sql.Tx, networkID store.ID) er
 }
 
 // policyFactsTx reads what a policy is applied to. A nil time keeps nodes with
-// an expired key, like the untimed snapshot does. Owners and tags of nodes do
-// not exist before P3-08. Users are read only for a document that names some.
+// an expired key, like the untimed snapshot does. Users are read only for a document that names some.
 func policyFactsTx(ctx context.Context, tx *sql.Tx, net *store.Network, doc *policy.Document, nowUnix *int64) (policy.Facts, error) {
 	var f policy.Facts
 	var err error
@@ -80,20 +79,22 @@ func policyFactsTx(ctx context.Context, tx *sql.Tx, net *store.Network, doc *pol
 		return f, store.ErrStorage
 	}
 	nodes, err := tx.QueryContext(ctx,
-		`SELECT n.node_id, a.ipv4, a.ipv6
+		`SELECT n.node_id, a.ipv4, a.ipv6, n.owner_user_id,
+		        (SELECT group_concat(hex(t.tag_id), '') FROM node_tags t WHERE t.network_id = n.network_id AND t.node_id = n.node_id)
 		 FROM nodes n
 		 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
 		 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
-		 WHERE n.network_id = ? AND n.state = 'active' AND (? IS NULL OR k.expires_at > ?)
+		 WHERE n.network_id = ? AND n.state = 'active' AND (? IS NULL OR k.expires_at - ? > ?)
 		 ORDER BY n.node_id
-		 LIMIT ?`, net.NetworkID[:], nowUnix, nowUnix, policy.MaxNodes+1)
+		 LIMIT ?`, net.NetworkID[:], nowUnix, store.KeyExpiryMarginSeconds, nowUnix, policy.MaxNodes+1)
 	if err != nil {
 		return f, err
 	}
 	defer func() { _ = nodes.Close() }()
 	for nodes.Next() {
-		var idB, ip4B, ip6B []byte
-		if err := nodes.Scan(&idB, &ip4B, &ip6B); err != nil {
+		var idB, ip4B, ip6B, ownerB []byte
+		var tags sql.NullString
+		if err := nodes.Scan(&idB, &ip4B, &ip6B, &ownerB, &tags); err != nil {
 			return f, err
 		}
 		var n policy.Node
@@ -108,10 +109,23 @@ func policyFactsTx(ctx context.Context, tx *sql.Tx, net *store.Network, doc *pol
 		if err != nil {
 			return f, err
 		}
+		if ownerB != nil {
+			owner, err := bytesToID(ownerB)
+			if err != nil {
+				return f, err
+			}
+			n.Owner = &owner
+		}
+		if n.Tags, err = parseTagIDs(tags.String); err != nil {
+			return f, err
+		}
 		n.IPv4, n.IPv6 = netip.AddrFrom4(ip4), netip.AddrFrom16(ip6)
 		f.Nodes = append(f.Nodes, n)
 	}
-	if err := nodes.Err(); err != nil || !doc.NamesUsers() {
+	if err := nodes.Err(); err != nil {
+		return f, err
+	}
+	if f.Tags, err = networkTagIDsTx(ctx, tx, net.NetworkID); err != nil || !doc.NamesUsers() {
 		return f, err
 	}
 
@@ -285,9 +299,9 @@ func convertedGrantsTx(ctx context.Context, tx *sql.Tx, networkID store.ID, nowU
 		     SELECT COUNT(*) FROM nodes n
 		     JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
 		     WHERE n.network_id = g.network_id AND n.node_id IN (g.source_node_id, g.dest_node_id)
-		       AND n.state = 'active' AND k.expires_at > ?)
+		       AND n.state = 'active' AND k.expires_at - ? > ?)
 		 FROM echo_grants g WHERE g.network_id = ? ORDER BY g.source_node_id, g.dest_node_id LIMIT ?`,
-		nowUnix, networkID[:], policy.MaxRules+1)
+		store.KeyExpiryMarginSeconds, nowUnix, networkID[:], policy.MaxRules+1)
 	if err != nil {
 		return nil, 0, err
 	}

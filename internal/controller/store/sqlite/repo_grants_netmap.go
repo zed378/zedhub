@@ -292,11 +292,11 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			 LEFT JOIN echo_grants in_g
 			   ON in_g.network_id = n.network_id AND in_g.source_node_id = n.node_id AND in_g.dest_node_id = ? AND NOT ?
 			 WHERE n.network_id = ? AND n.node_id <> ? AND n.state = 'active'
-			   AND (? IS NULL OR k.expires_at > ?)
+			   AND (? IS NULL OR k.expires_at - ? > ?)
 			   AND (? OR out_g.grant_id IS NOT NULL OR in_g.grant_id IS NOT NULL)
 			 ORDER BY n.created_at ASC, n.node_id ASC
 			 LIMIT ?`,
-			recipientNodeID[:], active != nil, recipientNodeID[:], active != nil, networkID[:], recipientNodeID[:], nowUnix, nowUnix, active != nil, limit,
+			recipientNodeID[:], active != nil, recipientNodeID[:], active != nil, networkID[:], recipientNodeID[:], nowUnix, store.KeyExpiryMarginSeconds, nowUnix, active != nil, limit,
 		)
 		if err != nil {
 			return err

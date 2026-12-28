@@ -52,10 +52,18 @@ func (a *API) routes() []route {
 
 		list(network+"/nodes", store.PermNodeRead, a.listNodes),
 		role(http.MethodGet, node, store.PermNodeRead, a.getNode),
-		role(http.MethodPatch, node, store.PermNodeRename, a.renameNode),
+		role(http.MethodPatch, node, store.PermNodeRename, a.updateNode),
 		role(http.MethodDelete, node, store.PermNodeDelete, a.removeNode),
 		retry(node+"/disable", store.PermNodeDisable, a.disableNode),
 		retry(node+"/enable", store.PermNodeEnable, a.enableNode),
+		retry(node+"/expire", store.PermNodeExpire, a.expireNode),
+
+		// Tags matter only to those who read the policy. A member's own nodes have none.
+		role(http.MethodGet, network+"/tags", store.PermPolicyRead, a.listTags),
+		retry(network+"/tags", store.PermNodeTag, a.createTag),
+		role(http.MethodGet, network+"/tags/{tag}", store.PermPolicyRead, a.getTag),
+		role(http.MethodPatch, network+"/tags/{tag}", store.PermNodeTag, a.renameTag),
+		role(http.MethodDelete, network+"/tags/{tag}", store.PermNodeTag, a.deleteTag),
 
 		list(network+"/preauth-keys", store.PermPreAuthRead, a.listPreAuthKeys),
 		retry(network+"/preauth-keys", store.PermPreAuthCreate, a.createPreAuthKey),

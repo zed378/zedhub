@@ -35,6 +35,15 @@ func openNodeNameTestStore(t *testing.T) (*sqlite.Store, store.ID, int64) {
 
 func createNodeNameTestCredential(t *testing.T, s *sqlite.Store, netID store.ID, now int64) []byte {
 	t.Helper()
+	_, token, err := createTaggedCredential(t, s, netID, now)
+	if err != nil {
+		t.Fatalf("CreatePreAuthCredential: %v", err)
+	}
+	return token
+}
+
+func createTaggedCredential(t *testing.T, s *sqlite.Store, netID store.ID, now int64, tags ...store.ID) (store.ID, []byte, error) {
+	t.Helper()
 	pepper := [32]byte{1, 2, 3, 4}
 	token := randBytes32(t)
 	salt, tag, verifier, err := store.NewPreAuthVerifierMaterial(pepper, token[:])
@@ -42,14 +51,12 @@ func createNodeNameTestCredential(t *testing.T, s *sqlite.Store, netID store.ID,
 		t.Fatalf("NewPreAuthVerifierMaterial: %v", err)
 	}
 	credID := mustID(t)
-	if _, err := s.CreatePreAuthCredential(context.Background(), store.CreatePreAuthCredentialParams{
+	_, err = s.CreatePreAuthCredential(context.Background(), store.CreatePreAuthCredentialParams{
 		CredentialID: credID, NetworkID: netID, VerifierVersion: 1, Salt: salt,
 		LookupTag: tag, Verifier: verifier, CreatedAt: now, ExpiresAt: now + 3600,
-		CreatedBy: "test", Audit: testAudit("preauth_key.create", "preauth_credential", &credID, now),
-	}); err != nil {
-		t.Fatalf("CreatePreAuthCredential: %v", err)
-	}
-	return append([]byte(nil), token[:]...)
+		CreatedBy: "test", TagIDs: tags, Audit: testAudit("preauth_key.create", "preauth_credential", &credID, now),
+	})
+	return credID, token[:], err
 }
 
 func makeNodeNameEnrollmentParams(t *testing.T, netID store.ID, token []byte, name string, serial byte, now int64) store.EnrollNodeParams {

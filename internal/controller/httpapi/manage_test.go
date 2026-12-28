@@ -111,6 +111,7 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 	node := f.node(owner, netA, "node-1", 1)
 	key := owner.want(201, "POST", v1+"/networks/"+netA+"/preauth-keys", `{"expiresInSeconds":60}`).str("credentialId")
 	relay := owner.want(201, "POST", v1+"/relays", relayBody("relay-1")).str("relayId")
+	tag := owner.want(201, "POST", v1+"/networks/"+netA+"/tags", `{"name":"web"}`).str("tagId")
 	binding := ""
 	for _, item := range owner.want(200, "GET", v1+"/role-bindings?networkId="+netA, "").body["items"].([]any) {
 		if b := item.(map[string]any); b["userId"] == memberID {
@@ -125,7 +126,7 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		{"nobody", f.login("nobody")}, {"admin of B", adminB}, {"member", f.login("member-a")},
 		{"auditor", f.login("auditor-a")}, {"admin of A", adminA}, {"owner", owner},
 	}
-	fill := strings.NewReplacer("{net}", netA, "{node}", node, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay)
+	fill := strings.NewReplacer("{net}", netA, "{node}", node, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
 	matrix := []struct {
 		route, body string
 		want        [6]int // in the order of callers
@@ -139,8 +140,15 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		{"GET /networks/{net}/nodes/{node}", "", [6]int{404, 404, 404, 200, 200, 200}},
 		{"PATCH /networks/{net}/nodes/{node}", `{"name":""}`, [6]int{404, 404, 404, 403, 400, 400}},
 		{"POST /networks/{net}/nodes/{node}/enable", "", [6]int{404, 404, 404, 403, 409, 409}},
+		{"PATCH /networks/{net}/nodes/{node}", `{"tagIds":["` + tag + `","x"]}`, [6]int{404, 404, 404, 403, 400, 400}},
 		{"POST /networks/{net}/nodes/{node}/disable", "", [6]int{404, 404, 404, 403, 200, 409}},
+		{"POST /networks/{net}/nodes/{node}/expire", "", [6]int{404, 404, 404, 403, 200, 409}},
 		{"DELETE /networks/{net}/nodes/{node}", "", [6]int{404, 404, 404, 403, 204, 409}},
+		{"GET /networks/{net}/tags", "", [6]int{404, 404, 403, 200, 200, 200}},
+		{"POST /networks/{net}/tags", `{"name":"web"}`, [6]int{404, 404, 403, 403, 409, 409}},
+		{"GET /networks/{net}/tags/{tag}", "", [6]int{404, 404, 403, 200, 200, 200}},
+		{"PATCH /networks/{net}/tags/{tag}", `{"name":"x"}`, [6]int{404, 404, 403, 403, 428, 428}},
+		{"DELETE /networks/{net}/tags/{tag}", "", [6]int{404, 404, 403, 403, 428, 428}},
 		{"GET /networks/{net}/preauth-keys", "", [6]int{404, 404, 403, 200, 200, 200}},
 		{"POST /networks/{net}/preauth-keys", `{"expiresInSeconds":0}`, [6]int{404, 404, 403, 403, 400, 400}},
 		{"DELETE /networks/{net}/preauth-keys/{key}", "", [6]int{404, 404, 403, 403, 204, 204}},
@@ -172,7 +180,9 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 	}
 	covered := []string{}
 	for _, tc := range matrix {
-		covered = append(covered, tc.route)
+		if !slices.Contains(covered, tc.route) {
+			covered = append(covered, tc.route)
+		}
 		method, path, _ := strings.Cut(fill.Replace(tc.route), " ")
 		f.browser().want(401, method, v1+path, tc.body)
 		for i, c := range callers {
@@ -224,6 +234,7 @@ func TestAB15_RBACHiddenAndMissingLookEqual(t *testing.T) {
 	admin, _, _ := f.enroll("admin-a")
 	nodeB := f.node(owner, netB, "node-b", 1)
 	keyB := owner.want(201, "POST", v1+"/networks/"+netB+"/preauth-keys", `{"expiresInSeconds":60}`).str("credentialId")
+	tagB := owner.want(201, "POST", v1+"/networks/"+netB+"/tags", `{"name":"web"}`).str("tagId")
 	bindingB := owner.want(200, "GET", v1+"/role-bindings?networkId="+netB, "").body["items"].([]any)[0].(map[string]any)["bindingId"].(string)
 	id, _ := store.NewID()
 	missing := id.String()
@@ -234,6 +245,10 @@ func TestAB15_RBACHiddenAndMissingLookEqual(t *testing.T) {
 		{"GET", "/networks/" + netB + "/nodes", "/networks/" + missing + "/nodes", ""},
 		{"GET", "/networks/" + netA + "/nodes/" + nodeB, "/networks/" + netA + "/nodes/" + missing, ""},
 		{"POST", "/networks/" + netA + "/nodes/" + nodeB + "/disable", "/networks/" + netA + "/nodes/" + missing + "/disable", ""},
+		{"POST", "/networks/" + netA + "/nodes/" + nodeB + "/expire", "/networks/" + netA + "/nodes/" + missing + "/expire", ""},
+		{"GET", "/networks/" + netB + "/tags", "/networks/" + missing + "/tags", ""},
+		{"GET", "/networks/" + netA + "/tags/" + tagB, "/networks/" + netA + "/tags/" + missing, ""},
+		{"DELETE", "/networks/" + netA + "/tags/" + tagB, "/networks/" + netA + "/tags/not-an-id", ""},
 		{"DELETE", "/networks/" + netA + "/preauth-keys/" + keyB, "/networks/" + netA + "/preauth-keys/" + missing, ""},
 		{"GET", "/users/" + hidden, "/users/" + missing, ""},
 		{"GET", "/users?networkId=" + netB, "/users?networkId=" + missing, ""},

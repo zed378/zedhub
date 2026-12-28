@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -195,13 +196,15 @@ func replayOf(err error) (store.ID, bool) {
 type listQuery struct {
 	page      store.PageRequest
 	networkID *store.ID
-	scope     string
+	// filters holds the filters that only this route has.
+	filters map[string]string
+	scope   string
 }
 
-// query reads limit, cursor and, where the route has it, networkId. Everything
+// query reads limit, cursor, networkId and the filters that the route has. Everything
 // else and every repeated value is refused.
-func (a *API) query(req *request, byNetwork bool) (listQuery, error) {
-	var q listQuery
+func (a *API) query(req *request, byNetwork bool, filters ...string) (listQuery, error) {
+	q := listQuery{filters: map[string]string{}}
 	values, err := url.ParseQuery(req.r.URL.RawQuery)
 	if err != nil {
 		return q, errBadQuery
@@ -226,11 +229,16 @@ func (a *API) query(req *request, byNetwork bool) (listQuery, error) {
 				return q, err
 			}
 			q.networkID = &id
+		case slices.Contains(filters, name):
+			q.filters[name] = v[0]
 		default:
 			return q, errBadQuery
 		}
 	}
 	q.scope = req.principal.User.UserID.String() + "\x00" + req.r.URL.Path + "\x00" + values.Get("networkId")
+	for _, name := range filters {
+		q.scope += "\x00" + values.Get(name)
+	}
 	if cursor == "" {
 		return q, nil
 	}

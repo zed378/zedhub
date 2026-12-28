@@ -204,25 +204,33 @@ func (a *API) deleteNetwork(req *request) error {
 }
 
 type nodeView struct {
-	NodeID        string `json:"nodeId"`
-	NetworkID     string `json:"networkId"`
-	Name          string `json:"name"`
-	State         string `json:"state"`
-	IPv4          string `json:"ipv4"`
-	IPv6          string `json:"ipv6"`
-	KeyExpiresAt  string `json:"keyExpiresAt"`
-	CreatedAt     string `json:"createdAt"`
-	MachinePubKey string `json:"machinePubKey,omitempty"`
-	NodePubKey    string `json:"nodePubKey,omitempty"`
-	DiscoPubKey   string `json:"discoPubKey,omitempty"`
+	NodeID       string `json:"nodeId"`
+	NetworkID    string `json:"networkId"`
+	Name         string `json:"name"`
+	State        string `json:"state"`
+	IPv4         string `json:"ipv4"`
+	IPv6         string `json:"ipv6"`
+	KeyExpiresAt string `json:"keyExpiresAt"`
+	CreatedAt    string `json:"createdAt"`
+	// Null for a node without an owner, which includes every node with tags.
+	OwnerUserID   *string  `json:"ownerUserId"`
+	TagIDs        []string `json:"tagIds"`
+	MachinePubKey string   `json:"machinePubKey,omitempty"`
+	NodePubKey    string   `json:"nodePubKey,omitempty"`
+	DiscoPubKey   string   `json:"discoPubKey,omitempty"`
 }
 
 func viewNode(n *store.NodeRecord) nodeView {
-	return nodeView{
+	v := nodeView{
 		NodeID: n.Node.NodeID.String(), NetworkID: n.Node.NetworkID.String(), Name: n.Node.Name, State: string(n.Node.State),
 		IPv4: netip.AddrFrom4(n.Allocation.IPv4).String(), IPv6: netip.AddrFrom16(n.Allocation.IPv6).String(),
-		KeyExpiresAt: timestamp(n.ActiveKey.ExpiresAt), CreatedAt: timestamp(n.Node.CreatedAt),
+		KeyExpiresAt: timestamp(n.ActiveKey.ExpiresAt), CreatedAt: timestamp(n.Node.CreatedAt), TagIDs: idStrings(n.TagIDs),
 	}
+	if n.Node.OwnerUserID != nil {
+		id := n.Node.OwnerUserID.String()
+		v.OwnerUserID = &id
+	}
+	return v
 }
 
 // writeNode adds the public keys, which lists leave out.
@@ -242,11 +250,15 @@ func (a *API) listNodes(req *request) error {
 	if err != nil {
 		return err
 	}
-	q, err := a.query(req, false)
+	q, err := a.query(req, false, "state", "tag", "user")
 	if err != nil {
 		return err
 	}
-	page, err := a.view(req, store.Access{NetworkID: &id}).ListNodes(req.r.Context(), id, q.page)
+	filter, err := nodeFilter(q)
+	if err != nil {
+		return err
+	}
+	page, err := a.view(req, store.Access{NetworkID: &id}).FilterNodes(req.r.Context(), id, filter, q.page)
 	if err != nil {
 		return err
 	}
@@ -278,7 +290,9 @@ func (a *API) getNode(req *request) error {
 	return writeNode(req, n)
 }
 
-func (a *API) renameNode(req *request) error {
+// updateNode changes the name or the tags. The two need different rights and
+// have their own audit events, so one request does not mix them.
+func (a *API) updateNode(req *request) error {
 	at, err := nodeAccess(req)
 	if err != nil {
 		return err
@@ -289,17 +303,25 @@ func (a *API) renameNode(req *request) error {
 		return err
 	}
 	var in struct {
-		Name string `json:"name"`
+		Name   opt[string]   `json:"name"`
+		TagIDs opt[[]string] `json:"tagIds"`
 	}
 	if err := decode(req, maxManagementBody, &in); err != nil {
 		return err
 	}
-	if err := store.ValidateName(in.Name); err != nil {
+	if in.Name.Set == in.TagIDs.Set || in.Name.Null || in.TagIDs.Null {
+		return errBadRequest
+	}
+	if in.TagIDs.Set {
+		at.Also = []store.Permission{store.PermNodeTag}
+		return a.setNodeTags(req, at, in.TagIDs.V)
+	}
+	if err := store.ValidateName(in.Name.V); err != nil {
 		return err
 	}
-	if in.Name != n.Node.Name {
+	if in.Name.V != n.Node.Name {
 		n, err = repo.RenameNode(req.r.Context(), store.RenameNodeParams{
-			NetworkID: *at.NetworkID, NodeID: *at.NodeID, Name: in.Name, NowUnix: a.now(),
+			NetworkID: *at.NetworkID, NodeID: *at.NodeID, Name: in.Name.V, NowUnix: a.now(),
 			Audit: a.audit(req, "node.rename", "node", *at.NodeID, nil),
 		})
 		if err != nil {
@@ -347,6 +369,14 @@ func (a *API) enableNode(req *request) error {
 	return writeNode(req, n)
 }
 
+func (a *API) expireNode(req *request) error {
+	n, err := a.moveNode(req, store.NodeStateExpired, store.AuditActionNodeExpire)
+	if err != nil {
+		return err
+	}
+	return writeNode(req, n)
+}
+
 func (a *API) removeNode(req *request) error {
 	if _, err := a.moveNode(req, store.NodeStateRemoved, "node.remove"); err != nil {
 		return err
@@ -356,21 +386,22 @@ func (a *API) removeNode(req *request) error {
 }
 
 type preAuthKeyView struct {
-	CredentialID string  `json:"credentialId"`
-	NetworkID    string  `json:"networkId"`
-	Reusable     bool    `json:"reusable"`
-	UseCount     int64   `json:"useCount"`
-	CreatedAt    string  `json:"createdAt"`
-	ExpiresAt    string  `json:"expiresAt"`
-	ConsumedAt   *string `json:"consumedAt"`
-	RevokedAt    *string `json:"revokedAt"`
+	CredentialID string   `json:"credentialId"`
+	NetworkID    string   `json:"networkId"`
+	Reusable     bool     `json:"reusable"`
+	UseCount     int64    `json:"useCount"`
+	CreatedAt    string   `json:"createdAt"`
+	ExpiresAt    string   `json:"expiresAt"`
+	ConsumedAt   *string  `json:"consumedAt"`
+	RevokedAt    *string  `json:"revokedAt"`
+	TagIDs       []string `json:"tagIds"`
 }
 
 func viewPreAuthKey(c *store.PreAuthCredential) preAuthKeyView {
 	return preAuthKeyView{
 		CredentialID: c.CredentialID.String(), NetworkID: c.NetworkID.String(), Reusable: c.Reusable, UseCount: c.UseCount,
 		CreatedAt: timestamp(c.CreatedAt), ExpiresAt: timestamp(c.ExpiresAt),
-		ConsumedAt: optionalTimestamp(c.ConsumedAt), RevokedAt: optionalTimestamp(c.RevokedAt),
+		ConsumedAt: optionalTimestamp(c.ConsumedAt), RevokedAt: optionalTimestamp(c.RevokedAt), TagIDs: idStrings(c.TagIDs),
 	}
 }
 
@@ -396,8 +427,9 @@ func (a *API) createPreAuthKey(req *request) error {
 		return err
 	}
 	var in struct {
-		ExpiresInSeconds int64 `json:"expiresInSeconds"`
-		Reusable         bool  `json:"reusable"`
+		ExpiresInSeconds int64    `json:"expiresInSeconds"`
+		Reusable         bool     `json:"reusable"`
+		TagIDs           []string `json:"tagIds"`
 	}
 	if err := decode(req, maxManagementBody, &in); err != nil {
 		return err
@@ -405,12 +437,20 @@ func (a *API) createPreAuthKey(req *request) error {
 	if in.ExpiresInSeconds <= 0 || in.ExpiresInSeconds > store.MaxPreAuthLifetimeSeconds {
 		return errBadRequest
 	}
+	tagIDs, err := parseTagIDs(in.TagIDs)
+	if err != nil {
+		return err
+	}
+	at := store.Access{NetworkID: &net.NetworkID}
+	meta := map[string]any{"reusable": in.Reusable}
+	if len(tagIDs) > 0 {
+		at.Also, meta["tagIds"] = []store.Permission{store.PermNodeTag}, idStrings(tagIDs)
+	}
 	id, err := newID()
 	if err != nil {
 		return err
 	}
-	replay, err := once(req, id)
-	if err != nil {
+	if at.Replay, err = once(req, id); err != nil {
 		return err
 	}
 	key, err := preauthkey.Generate()
@@ -426,11 +466,12 @@ func (a *API) createPreAuthKey(req *request) error {
 		return err
 	}
 	now := a.now()
-	audit := a.audit(req, "preauth_key.create", "preauth_credential", id, map[string]any{"reusable": in.Reusable, "expiresAt": now + in.ExpiresInSeconds})
-	c, err := a.view(req, store.Access{NetworkID: &net.NetworkID, Replay: replay}).CreatePreAuthCredential(req.r.Context(), store.CreatePreAuthCredentialParams{
+	meta["expiresAt"] = now + in.ExpiresInSeconds
+	audit := a.audit(req, "preauth_key.create", "preauth_credential", id, meta)
+	c, err := a.view(req, at).CreatePreAuthCredential(req.r.Context(), store.CreatePreAuthCredentialParams{
 		CredentialID: id, NetworkID: net.NetworkID, VerifierVersion: store.PreAuthVerifierVersionV1,
 		Salt: salt, LookupTag: lookup, Verifier: verifier, Reusable: in.Reusable,
-		CreatedAt: now, ExpiresAt: now + in.ExpiresInSeconds, CreatedBy: audit.Actor, Audit: audit,
+		CreatedAt: now, ExpiresAt: now + in.ExpiresInSeconds, CreatedBy: audit.Actor, TagIDs: tagIDs, Audit: audit,
 	})
 	out := struct {
 		preAuthKeyView

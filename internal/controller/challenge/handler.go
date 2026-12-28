@@ -197,7 +197,7 @@ func (h *Handler) VerifyAndConsumeProof(ctx context.Context, in transport.Verify
 		return nil, status.Error(codes.PermissionDenied, "node membership is not active")
 	}
 	nowUnix := h.wallNow().UTC().Unix()
-	if rec.ActiveKey.ExpiresAt <= nowUnix {
+	if !rec.ActiveKey.Usable(nowUnix) {
 		h.authState.Add(1)
 		return nil, status.Error(codes.PermissionDenied, "node key expired")
 	}
@@ -315,7 +315,7 @@ func (h *Handler) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnroll
 		h.enrollRej.Add(1)
 		return nil, status.Error(codes.PermissionDenied, "node membership is not active")
 	}
-	if res.Node.ActiveKey.ExpiresAt <= nowUnix {
+	if !res.Node.ActiveKey.Usable(nowUnix) {
 		h.enrollRej.Add(1)
 		return nil, status.Error(codes.PermissionDenied, "node key expired")
 	}

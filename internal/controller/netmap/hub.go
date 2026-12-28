@@ -388,7 +388,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	if snapInput.Recipient.Node.State != store.NodeStateActive {
 		return status.Error(codes.PermissionDenied, "node membership is not active")
 	}
-	if snapInput.Recipient.ActiveKey.ExpiresAt <= nowUnix {
+	if !snapInput.Recipient.ActiveKey.Usable(nowUnix) {
 		return status.Error(codes.PermissionDenied, "node key expired")
 	}
 
@@ -705,7 +705,7 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		if p.Node.NodeID == in.Recipient.Node.NodeID {
 			return nil, status.Error(codes.Internal, "self node in snapshot peers")
 		}
-		if p.Node.State != store.NodeStateActive || p.ActiveKey.ExpiresAt <= nowUnix {
+		if p.Node.State != store.NodeStateActive || !p.ActiveKey.Usable(nowUnix) {
 			continue
 		}
 		// ADR-029: minimal reciprocal view includes only peers with a permission.

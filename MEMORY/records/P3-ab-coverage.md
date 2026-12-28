@@ -1,6 +1,6 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06. It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07 and P3-08 (round 87). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results.
 
 ## AB-04: exhaustion of the management API
 
@@ -35,6 +35,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06.
 | The other side can neither open a connection nor keep one open | `TestAB03_AB11_NFTServicePackets` ([filter](../../internal/agent/filter/netns_service_linux_test.go)) |
 | A policy change ends exactly the connections that lost their rule | `TestAB11_FlowsSurviveOnlyPolicyUpdates` ([filter](../../internal/agent/filter/service_test.go)), `test/lab/acl.sh` |
 | A changed rule, set or permission in the kernel is noticed | `TestAB10_AB11_ReadbackRefusesEachWeakenedServiceRule`, `TestAB11_ReadbackComparesEveryServiceSet`, `TestAB10_AB11_ManagerReadsServiceSetsButNeverFlows` ([filter](../../internal/agent/filter/service_test.go)) |
+| Selectors follow node owners, account state, roles, and tags, each with a new revision | `TestAB11_PolicyFollowsOwnersAndTags` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
 
 ## AB-12: disclosure of peers outside the policy
 
@@ -45,6 +46,13 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06.
 | A relay token needs both nodes in the view of each other | `TestAB12_RelayNeedsBothViews` ([store](../../internal/controller/store/sqlite/see_each_other_test.go)) |
 | A message with a peer without a rule is refused | `TestPolicySnapshotADR029` ([controlproto](../../internal/controlproto/policy_test.go)) |
 
+## AB-13: bypassing node-key expiry
+
+| Obligation | Tests |
+|---|---|
+| Five-minute expiry margin applies across checks; sweep expires active nodes only, never disabled nodes, with relay revocations and audit | `TestAB13_ExpiryMarginAndSweep` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
+| Forced expiry clamps `expires_at` for active and disabled nodes; enable rejects keys inside the five-minute margin | `TestAB13_ForcedExpiryAndEnable` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
+
 ## AB-14: stolen session and CSRF
 
 | Obligation | Tests |
@@ -52,6 +60,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05 and P3-06.
 | Foreign or missing origin, absent or wrong CSRF token | `TestAB14_HostileOriginAndCSRF` ([httpapi](../../internal/controller/httpapi/api_test.go)) |
 | Password, factor, role or state change ends every session | `TestAB14_ChangesEndAllSessions` ([store](../../internal/controller/store/sqlite/accounts_test.go)), `TestSessions_ExpireAndEndWithThePassword` ([httpapi](../../internal/controller/httpapi/api_test.go)) |
 | Expired and revoked sessions grant nothing | `TestSessions_LimitsAndExpiry` ([store](../../internal/controller/store/sqlite/accounts_test.go)) |
+| Deleting an account disables its active owned nodes with relay revocations and clears `owner_user_id` atomically | `TestAB14_DeletedAccountReleasesNodes` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
 
 Residual risk: a stolen session stays usable until it expires or is revoked (ADR-196).
 
@@ -66,6 +75,9 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 | Nobody grants more than allowed | `TestAB15_RBACGrantCeilingAndDirectory` ([httpapi](../../internal/controller/httpapi/manage_test.go)) |
 | A policy names only nodes and users of its network, and its history shows nothing of others | `TestPolicyUsersOfTheNetwork`, `TestAB15_PolicyRoleRevokedBeforeCommit` ([store](../../internal/controller/store/sqlite/policy_test.go)), `TestPolicyHistoryCursorScope` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
 | Lost rights win over a waiting change and over a repeated request | `TestAB15_RBACRevokedWhileQueued`, `TestAB15_RBACReplayRecords`, `TestAB15_RBACNestedNodeIDs` ([store](../../internal/controller/store/sqlite/authz_test.go)) |
+| A node has an owner or tags, never both (code and SQLite triggers); foreign and unknown tags are refused | `TestAB15_OwnerOrTags` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
+| A member manages only own nodes (rename, disable, delete) and loses access once a node is tagged | `TestAB15_MemberOwnNode` ([store](../../internal/controller/store/sqlite/tags_test.go)) |
+| Tag routes, node filters, forced expiry, and host commands enforce network scope | `TestTagRoutes` ([httpapi](../../internal/controller/httpapi/tags_test.go)), `TestAB15AdminTagNetworkScope` ([admin](../../internal/controller/admin/admin_tag_test.go)) |
 
 ## AB-21: secrets in output
 

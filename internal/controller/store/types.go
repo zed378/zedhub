@@ -97,6 +97,8 @@ type Node struct {
 	CreatedAt     int64
 	UpdatedAt     int64
 	RemovedAt     *int64
+	// OwnerUserID is nil for a node without an owner. A node with tags has none (ADR-205).
+	OwnerUserID *ID
 }
 
 // NodePublicKey represents a node's public-key history row (ADR-006, ADR-061).
@@ -121,11 +123,20 @@ type AddressAllocation struct {
 	AllocatedAt  int64
 }
 
+// NodeFilter limits a list of nodes. Empty fields match every node.
+type NodeFilter struct {
+	State   NodeState
+	TagID   *ID
+	OwnerID *ID
+}
+
 // NodeRecord aggregates a node with its current active public key and address allocation.
 type NodeRecord struct {
 	Node       Node
 	ActiveKey  NodePublicKey
 	Allocation AddressAllocation
+	// TagIDs is sorted.
+	TagIDs []ID
 }
 
 // PreAuthCredential represents persisted non-secret pre-auth credential verifier state (ADR-061).
@@ -143,6 +154,8 @@ type PreAuthCredential struct {
 	ConsumedAt      *int64
 	RevokedAt       *int64
 	CreatedBy       string
+	// TagIDs is sorted. An enrolled node gets these tags.
+	TagIDs []ID
 }
 
 // AuditInput supplies caller-provided audit metadata required on every state-changing operation (Hard rule 8).
@@ -314,6 +327,7 @@ type CreatePreAuthCredentialParams struct {
 	CreatedAt       int64
 	ExpiresAt       int64
 	CreatedBy       string
+	TagIDs          []ID
 	Audit           AuditInput
 }
 

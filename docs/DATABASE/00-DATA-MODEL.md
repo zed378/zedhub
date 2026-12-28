@@ -1,6 +1,6 @@
 # 00 — Data Model
 
-**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 13 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196), 11 replay records (ADR-199), 12 policies (ADR-201) and 13 the netmap kind of a node (ADR-203). PG-12 and SG-05 verification remains outstanding.
+**Status:** Specified. ADR-061 defines P1 storage. Extensions cover `echo_grants` (ADR-062), `installation` (ADR-071), deleted-network audit retention (ADR-087), node UDP endpoints (ADR-091), unique node names (ADR-096), the durable `history_epoch` counter (ADR-114) and address reservations (ADR-142). Migrations 1 to 14 are implemented; 9 and 10 add accounts and sessions (ADR-195, ADR-196), 11 replay records (ADR-199), 12 policies (ADR-201), 13 the netmap kind of a node (ADR-203) and 14 node owners and tags (ADR-205). PG-12 and SG-05 verification remains outstanding.
 
 This document catalogs persistent controller facts, key relationships, integrity constraints, and migration requirements. ADR-061 accepts the initial P1 physical schema, credential representation, SQLite settings, retention, and backup recovery. ADR-062 adds the P1 echo-grant table and settles network-scoped lookup-tag uniqueness. ADR-071 adds `installation`. Migration 6 adds the durable `history_epoch` counter incremented at every `serve` start (ADR-114). Remaining PG-12 implementation checks stay explicit. This target contract does not establish implementation or test completion. ADR-066 selects the pure-Go driver, ADR-069 fixes pool/retry policy, and ADR-070 fixes direct-database administration and polling. Accepted ADR-004 selects SQLite with WAL by default and reserves PostgreSQL for HA. ADR-024 selects a single controller with tested backup and restore for 1.0. PostgreSQL and HA are not built for 1.0.
 
@@ -150,7 +150,8 @@ The accepted R10/U54 option A contract has eight original application tables,
 extended by `echo_grants` under ADR-062 and `installation` under ADR-071,
 excluding Goose metadata. [P1-01 section 16.2.1](../../MEMORY/specs/P1-01-repository-and-audit.md#1621-exact-physical-ddl-adr-061-adr-062-adr-071) describes the initial schema.
 Migrations 6 and 7 bring the total to twelve application tables, migration 8 to
-sixteen, migrations 9 and 10 to twenty-two, migration 11 to twenty-three, and migration 12 to twenty-four.
+sixteen, migrations 9 and 10 to twenty-two, migration 11 to twenty-three,
+migration 12 to twenty-four, and migration 14 to twenty-seven.
 All except `history_epoch` use SQLite `STRICT`. Random UUID identifiers are 16-byte BLOBs checked
 for length. The retry table instead has its specified composite key, and the
 outbox has its integer position key. Timestamps are signed 64-bit Unix seconds
@@ -160,7 +161,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 |---|---|---|
 | `installation` (ADR-071, migration 2) | Single-row installation id and bootstrap time; a uniqueness constraint permits at most one row | None |
 | `networks` | `network_id` primary key; unique `name` and `ipv6_ula_prefix`; positive key lifetime, boolean approval flag, nonnegative durable `policy_revision`; prefixes and creation/update times | Unique constraints provide indexes |
-| `nodes` | `node_id` primary key, network FK with delete restriction, globally unique 32-byte `machine_pubkey`, P1 state CHECK, unique `(network_id,node_id)` and `(network_id,name)`, name, nullable endpoint and lifecycle timestamps; `netmap_filter`, true when the last netmap was on protocol 1.2 or later (migration 13, ADR-203) | `(network_id,state,node_id)`, `(network_id,created_at,node_id)`, partial `(removed_at,node_id) WHERE state = 'removed'` |
+| `nodes` | `node_id` primary key, network FK with delete restriction, globally unique 32-byte `machine_pubkey`, P1 state CHECK, unique `(network_id,node_id)` and `(network_id,name)`, name, nullable endpoint and lifecycle timestamps; `netmap_filter`, true when the last netmap was on protocol 1.2 or later (migration 13, ADR-203); nullable `owner_user_id` FK to `users(user_id)` with `ON DELETE RESTRICT` (migration 14, ADR-205) | `(network_id,state,node_id)`, `(network_id,created_at,node_id)`, partial `(removed_at,node_id) WHERE state = 'removed'`, partial `nodes_owner(owner_user_id,network_id) WHERE owner_user_id IS NOT NULL` |
 | `node_public_keys` | `key_id` primary key; composite `(network_id,node_id)` FK with delete restriction; globally unique 32-byte node public key; nullable 32-byte disco key; key creation/expiry/supersession times; unique `(network_id,node_id,key_id)` | Partial unique `(node_id) WHERE superseded_at IS NULL`; `(network_id,node_id,created_at)` |
 | `address_allocations` | `allocation_id` primary key; composite node/network FK with delete restriction; 4-byte IPv4 and 16-byte IPv6; unique `(network_id,ipv4)`, `(network_id,ipv6)` and `(network_id,node_id)`; allocation time | Unique constraints provide indexes |
 | `preauth_credentials` | `credential_id` primary key; network FK with delete restriction; version 1; 32-byte salt, lookup tag and verifier; boolean reusable, nonnegative use count; creation/expiry/consumption/revocation times and creator; unique `(network_id,credential_id)` | Unique `(network_id,lookup_tag)`; `(network_id,expires_at,revoked_at)` |
@@ -182,13 +183,22 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `sessions` (migration 10) | `session_id` primary key; user FK; unique SHA-256 of the token, never the token; assurance level; idle and absolute expiry; revocation time and reason | Partial `(user_id,created_at,session_id) WHERE revoked_at IS NULL`; `(idle_expires_at)` |
 | `management_replays` (migration 11, ADR-199) | Primary key `(user_id,route_digest,key_digest)`; user FK with cascade; digest of the body; ID of the created or changed object; expiry after 24 hours. Never a response, a key or a body | `(expires_at)` |
 | `policy_revisions` (migration 12, ADR-201) | `document_id` primary key; network FK with delete restriction; `revision` of the network at publication; schema version; JSON document of at most 64 KiB; author without a foreign key; creation time; origin `publish` or `echoImport`. Rows never change. `networks.policy_document_id` names the policy in force; NULL means that the echo grants decide | Unique `(network_id,revision)` |
+| `tags` (migration 14, ADR-205) | 16-byte `tag_id` primary key; 16-byte `network_id` FK to `networks` with `ON DELETE RESTRICT`; `name` TEXT (1 to 32 bytes in SQL; code validates `[a-z][a-z0-9-]*`, max 128 tags per network, `initial value`); `created_at`, `updated_at`; unique `(network_id,name)` and `(network_id,tag_id)` | Unique constraints provide indexes |
+| `node_tags` (migration 14, ADR-205) | Primary key `(network_id,node_id,tag_id)`; composite FKs to `nodes(network_id,node_id)` and `tags(network_id,tag_id)` with `ON DELETE RESTRICT`. Code caps tags per node at 16 (`initial value`). Rows are deleted when a node transitions to `removed` | `node_tags_tag(network_id,tag_id,node_id)` |
+| `preauth_credential_tags` (migration 14, ADR-205) | Primary key `(network_id,credential_id,tag_id)`; composite FKs to `preauth_credentials(network_id,credential_id)` and `tags(network_id,tag_id)` with `ON DELETE RESTRICT`. Code caps tags per key at 16 (`initial value`). Deleting an unused tag also deletes its rows from unusable keys | `preauth_credential_tags_tag(network_id,tag_id)` |
+
+Migration 14 also adds two SQLite triggers that enforce owner-or-tags mutual exclusion even if repository code fails (ADR-205):
+- `node_tags_no_owner` (`BEFORE INSERT ON node_tags`): aborts if the target node has `owner_user_id IS NOT NULL`.
+- `nodes_owner_no_tags` (`BEFORE UPDATE OF owner_user_id ON nodes`): aborts if the new `owner_user_id IS NOT NULL` and the node has any row in `node_tags`.
+
+`DeleteTag` refuses deletion while a tag appears in `node_tags` or on a usable pre-auth key (unrevoked, unexpired, and reusable or unconsumed). `DeleteNetwork` deletes `preauth_credential_tags` and `tags` when deleting an empty network. Soft-deleting a user (`deleteUserTx`) disables that user's `active` nodes (with `node_disabled` relay revocations) and sets `owner_user_id = NULL` on all nodes owned by that user in the same transaction.
 
 `policy_revision` has unsigned application semantics but SQLite INTEGER is
 signed: reject an increment at `2^63-1` before any mutation. Outbox positions
 are strictly increasing across committed events, not necessarily consecutive;
 `AUTOINCREMENT` prevents reuse after pruning. Fail closed before exhaustion;
 never wrap (ADR-061). Composite network-scoped relationships reject
-cross-network links. Maintenance prunes old node and allocation rows but keeps address reservations indefinitely (ADR-142).
+cross-network links. Maintenance prunes old node and allocation rows but keeps address reservations indefinitely (ADR-142). It also runs `ExpireNodes` (ADR-205, ADR-206), moving `active` nodes (never `disabled`) whose active key has at most `300 s` left (`initial value`) to `expired`.
 
 **PG-12 remains open:** Verify immediate-write support, Goose locking/transaction
 and dirty-state behavior with the ADR-066 pinned `modernc.org/sqlite` driver,

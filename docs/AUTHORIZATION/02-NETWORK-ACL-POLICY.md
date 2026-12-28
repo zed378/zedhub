@@ -1,6 +1,6 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Baseline: 2026-12-02.
+**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204, ADR-205, ADR-206). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Since round 87 (P3-08), `user:`, `group:`, and `tag:` selectors match real node owners and tags. Baseline: 2026-12-02.
 
 This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 and ADR-197 the policy is a versioned JSON document with explicit allow rules only, while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
@@ -98,7 +98,10 @@ ADR-197 settles the grammar and the assertions. ADR-029 selects deny-barrier ins
 6. Check the approved test assertions and reject a policy that fails its required assertions.
 7. Distribute mutually consistent peer and filter state through the netmap contract.
 
-ADR-197 settles unresolved identities, empty selector sets and identities that later change. Tag assignment authority follows the [permission table](01-ADMIN-RBAC.md); a node must not gain ACL authority merely by claiming a tag in an advertisement.
+ADR-197 settles unresolved identities, empty selector sets and identities that later change. Tag assignment authority follows the [permission table](01-ADMIN-RBAC.md); a node must not gain ACL authority merely by claiming a tag in an advertisement. Since round 87 (P3-08, ADR-205, ADR-206), `user:`, `group:`, and `tag:` selectors match real nodes through `nodes.owner_user_id` and `node_tags`:
+- A node has an owner or tags, never both. A tagged node matches `tag:` (and `node:`, `ip:`, `cidr:`), never `user:` or `group:`.
+- `user:` and `group:` match only while the owner account is active and holds a role binding in that network. Disabling the account or revoking its role changes no node row, but stops those selectors from matching. Deleting the account disables its active nodes and removes `owner_user_id`.
+- Changes to node tags, owners, owner state, or owner role bindings on a network with an active policy raise `policy_revision` and write an outbox event (`node.tags.updated` or `node.owner.updated`).
 
 The control protocol and netmap sequencing are specified in [Control Protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md) and [Netmap](../PROTOCOL/01-NETMAP.md). ADR-029 sets the installation and rollback rules. ADR-051 defines `policy_revision` on the wire and ADR-057 defines P1 restart recovery.
 

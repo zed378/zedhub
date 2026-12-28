@@ -32,7 +32,7 @@ Local accounts and browser sessions exist in the controller (ADR-195, ADR-196). 
 
 ## Enrollment and node lifecycle
 
-Agents enroll through the control protocol using pre-auth keys in Phase 1 (ADR-032). Interactive login and manual approval are planned for Phase 3. When approval is required, a joining node remains **pending** until an authorized administrator approves it. Node lifecycle states are **pending**, **active**, **expired**, **disabled**, and **removed**; transition rules belong to [enrollment and node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
+Agents enroll through the control protocol using pre-auth keys in Phase 1 (ADR-032). Since round 87 (P3-08, ADR-205, ADR-206), nodes support owners, tags, 5-minute key expiry, and forced expiry. Interactive login, manual approval, and re-authentication (login again) are not implemented yet (rounds 88 and 89); until then, an expired node must be removed and enrolled anew. When approval is added, a joining node will appear as **pending** until an authorized administrator approves it. Node lifecycle states are **pending**, **active**, **expired**, **disabled**, and **removed**; transition rules belong to [enrollment and node lifecycle](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md).
 
 The API must not accept or return node private keys. The agent creates and retains machine, node, and disco private keys. The controller stores public keys only. See [key management](../SECURITY/03-KEY-MANAGEMENT.md).
 
@@ -83,15 +83,20 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /networks/{net}` | Read a network | `network:read` | P1 (implemented) |
 | `PATCH /networks/{net}` | Update name, IPv4 prefix and node-key lifetime (`If-Match`); the approval requirement follows with P3-08 | `network:update` | P1 (implemented) |
 | `DELETE /networks/{net}` | Delete an empty network (`If-Match`) | `network:delete` | P1 (implemented) |
-| `GET /networks/{net}/nodes` | List nodes; filters by state, tag and user follow (ADR-199) | `node:read` | P1 (implemented) |
-| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented) |
-| `PATCH /networks/{net}/nodes/{node}` | Rename; change tags | `node:update` (tags: `node:tag`) | P1 (rename implemented, tags P3) |
+| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`; `pending` returns `400`), `tag` (UUID), and `user` (UUID), bound to the cursor. Items include `ownerUserId` and `tagIds` | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds` implemented) |
+| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, `ownerUserId` (`string` or `null`), `tagIds`, last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented); P3 (`ownerUserId`, `tagIds` implemented) |
+| `PATCH /networks/{net}/nodes/{node}` | Rename, or replace `tagIds` (exactly one field per request, neither `null`; no `If-Match` or `Idempotency-Key`; setting any tag clears `ownerUserId`) | `node:update` (rename), `node:tag` (tags) | P1 (rename implemented); P3 (tags implemented) |
 | `POST /networks/{net}/nodes/{node}/approve` | Approve a `pending` node | `node:approve` | P3 |
-| `POST /networks/{net}/nodes/{node}/disable`, `.../enable` | Disable or re-enable a node | `node:update` | P1 (implemented) |
-| `POST /networks/{net}/nodes/{node}/expire` | Force re-authentication by expiring the node key now | `node:update` | P3 |
+| `POST /networks/{net}/nodes/{node}/disable`, `.../enable` | Disable or re-enable a node (`Idempotency-Key`) | `node:update` | P1 (implemented) |
+| `POST /networks/{net}/nodes/{node}/expire` | Force expiry of an `active` or `disabled` node now and clamp `keyExpiresAt` (`Idempotency-Key`; empty body) | `node:update` (`owner`, `network-admin` only; `node:update/expire` in code) | P3 (implemented) |
 | `DELETE /networks/{net}/nodes/{node}` | Remove a node | `node:delete` | P1 (implemented) |
-| `GET /networks/{net}/preauth-keys` | List pre-auth key metadata (never the secret) | `preauthkey:read` | P1 (implemented) |
-| `POST /networks/{net}/preauth-keys` | Create a key; the secret is returned once | `preauthkey:create` | P1 (implemented) |
+| `GET /networks/{net}/tags` | List all tags of the network by name (not paged; at most 128) | `policy:read` | P3 (implemented) |
+| `POST /networks/{net}/tags` | Create a tag (`Idempotency-Key`; returns `ETag`) | `node:tag` | P3 (implemented) |
+| `GET /networks/{net}/tags/{tag}` | Read a tag (returns `ETag`) | `policy:read` | P3 (implemented) |
+| `PATCH /networks/{net}/tags/{tag}` | Rename a tag (`If-Match`; returns `ETag`; tag ID stays the same) | `node:tag` | P3 (implemented) |
+| `DELETE /networks/{net}/tags/{tag}` | Delete an unused tag (`If-Match`; `409` while carried by a node or usable pre-auth key) | `node:tag` | P3 (implemented) |
+| `GET /networks/{net}/preauth-keys` | List pre-auth key metadata, including `tagIds` (never the secret) | `preauthkey:read` | P1 (implemented); P3 (`tagIds` implemented) |
+| `POST /networks/{net}/preauth-keys` | Create a key with optional immutable `tagIds`; the secret is returned once (`Idempotency-Key`) | `preauthkey:create` (+ `node:tag` when `tagIds` is non-empty) | P1 (implemented); P3 (`tagIds` implemented) |
 | `DELETE /networks/{net}/preauth-keys/{key}` | Revoke a key | `preauthkey:revoke` | P1 (implemented) |
 | `GET /networks/{net}/policy` | Current policy, revision (`ETag`) and warnings; before the first publication the echo grants written as a policy | `policy:read` | P3 (implemented) |
 | `POST /networks/{net}/policy/validate` | Validate a candidate policy and run its assertions without publishing | `policy:read` | P3 (implemented) |
@@ -110,6 +115,16 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 Outside `/api/v1`, `GET /healthz` returns `200` with `{"status":"ok"}`, or `503` when the controller is not ready, and needs no authentication, so load balancers and container health checks can use it. It discloses nothing beyond liveness.
 
 Nodes do not use this API. Enrollment, key rotation, and netmap delivery go through the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
+
+### Tag and expiry problem types
+
+| Type | Status | Title | When returned |
+|---|---|---|---|
+| `urn:zedhub:problem:unknown-tag` | `422` | Unknown tag | A tag ID does not belong to the network |
+| `urn:zedhub:problem:tag-in-use` | `409` | Tag in use | Deleting a tag carried by a node or a usable pre-auth key |
+| `urn:zedhub:problem:tag-limit` | `409` | Too many tags | Creating a tag past the per-network limit (128, `initial value`) |
+
+Setting an owner on a tagged node (`store.ErrNodeTagged`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
 
 ## Open contract details
 

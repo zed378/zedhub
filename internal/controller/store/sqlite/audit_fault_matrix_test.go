@@ -187,6 +187,81 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 			return err
 		}
 	})
+	tagID := mustID(t)
+	createTag := func(s *sqlite.Store) error {
+		_, err := s.CreateTag(ctx, store.CreateTagParams{TagID: tagID, NetworkID: network, Name: "web", NowUnix: now, Audit: testAudit("tag.create", "tag", &tagID, now)})
+		return err
+	}
+	withTag := func(t *testing.T, s *sqlite.Store) {
+		t.Helper()
+		withNetwork(t, s)
+		if err := createTag(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("CreateTag", audit, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		return createTag
+	})
+	run("RenameTag", audit, func(t *testing.T, s *sqlite.Store) mutation {
+		withTag(t, s)
+		return func(s *sqlite.Store) error {
+			_, err := s.RenameTag(ctx, store.RenameTagParams{TagID: tagID, NetworkID: network, Name: "front", NowUnix: now + 1, Audit: testAudit("tag.rename", "tag", &tagID, now+1)})
+			return err
+		}
+	})
+	run("DeleteTag", audit, func(t *testing.T, s *sqlite.Store) mutation {
+		withTag(t, s)
+		return func(s *sqlite.Store) error {
+			return s.DeleteTag(ctx, store.DeleteTagParams{TagID: tagID, NetworkID: network, NowUnix: now + 1, Audit: testAudit("tag.delete", "tag", &tagID, now+1)})
+		}
+	})
+	run("CreateTaggedPreAuthCredential", audit, func(t *testing.T, s *sqlite.Store) mutation {
+		withTag(t, s)
+		return func(s *sqlite.Store) error {
+			_, _, err := createTaggedCredential(t, s, network, now, tagID)
+			return err
+		}
+	})
+	run("EnrollTaggedNode", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withTag(t, s)
+		_, tok, err := createTaggedCredential(t, s, network, now, tagID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := makeNodeNameEnrollmentParams(t, network, tok, "tagged", 1, now+1)
+		return func(s *sqlite.Store) error {
+			_, err := s.EnrollNode(ctx, params)
+			return err
+		}
+	})
+	run("SetNodeTags", append([]sqlite.FaultStep{sqlite.FaultNodeTags}, policy...), func(t *testing.T, s *sqlite.Store) mutation {
+		withTag(t, s)
+		id, user := node(t, s, "owned", 1), addUser(t, s, "alice")
+		if _, err := s.SetNodeOwner(ctx, store.SetNodeOwnerParams{NetworkID: network, NodeID: id, UserID: user, NowUnix: now + 2, Audit: testAudit("node.owner.set", "node", &id, now+2)}); err != nil {
+			t.Fatal(err)
+		}
+		return func(s *sqlite.Store) error {
+			_, err := s.SetNodeTags(ctx, store.SetNodeTagsParams{NetworkID: network, NodeID: id, TagIDs: []store.ID{tagID}, NowUnix: now + 3, Audit: testAudit("node.tags.set", "node", &id, now+3)})
+			return err
+		}
+	})
+	run("SetNodeOwner", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		id, user := node(t, s, "free", 1), addUser(t, s, "alice")
+		return func(s *sqlite.Store) error {
+			_, err := s.SetNodeOwner(ctx, store.SetNodeOwnerParams{NetworkID: network, NodeID: id, UserID: user, NowUnix: now + 3, Audit: testAudit("node.owner.set", "node", &id, now+3)})
+			return err
+		}
+	})
+	run("ExpireNodes", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		node(t, s, "old", 1)
+		return func(s *sqlite.Store) error {
+			_, err := s.ExpireNodes(ctx, now+90000, 10)
+			return err
+		}
+	})
 	for _, name := range []string{"CreateEchoGrant", "DeleteEchoGrant"} {
 		run(name, policy, func(t *testing.T, s *sqlite.Store) mutation {
 			withNetwork(t, s)

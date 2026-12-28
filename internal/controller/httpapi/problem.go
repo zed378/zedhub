@@ -53,6 +53,9 @@ var (
 	errReplayOther  = problem(http.StatusUnprocessableEntity, "idempotency-mismatch", "Idempotency-Key already used", "The key belongs to a different request.")
 	errGrantsLeft   = problem(http.StatusConflict, "legacy-not-convertible", "Echo grants not convertible", "Revoke the echo grants of nodes that are not active, then try again.")
 	errNotPreview   = problem(http.StatusConflict, "legacy-preview-required", "Conversion comes first", "The first policy must equal the one that GET shows.")
+	errUnknownTag   = problem(http.StatusUnprocessableEntity, "unknown-tag", "Unknown tag", "The network has no such tag.")
+	errTagInUse     = problem(http.StatusConflict, "tag-in-use", "Tag in use", "Remove the tag from all nodes and revoke the pre-auth keys that carry it first.")
+	errTagLimit     = problem(http.StatusConflict, "tag-limit", "Too many tags", "Delete a tag of this network first.")
 	secretDelivered = problem(http.StatusCreated, "secret-already-delivered", "Secret already delivered", "The secret was already delivered. Revoke and replace it if lost.")
 	busyRetryWindow = 2 * time.Second
 	replayFullWait  = time.Hour
@@ -69,6 +72,12 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return policyProblem(rejected.Issue, &rejected.Revision, rejected.Tests), 0
 	case errors.Is(err, store.ErrLegacyNotConvertible):
 		return errGrantsLeft, 0
+	case errors.Is(err, store.ErrUnknownTag):
+		return errUnknownTag, 0
+	case errors.Is(err, store.ErrTagInUse):
+		return errTagInUse, 0
+	case errors.Is(err, store.ErrTagLimit):
+		return errTagLimit, 0
 	case errors.Is(err, store.ErrLegacyPreview):
 		return errNotPreview, 0
 	case errors.Is(err, errOverloaded):
@@ -111,7 +120,8 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errLimited, replayFullWait
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrForeignKey), errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrApprovalUnsupported), errors.Is(err, ipam.ErrNetworkLimit),
-		errors.Is(err, store.ErrPoolExhausted), errors.Is(err, store.ErrPolicyActive):
+		errors.Is(err, store.ErrPoolExhausted), errors.Is(err, store.ErrPolicyActive),
+		errors.Is(err, store.ErrNodeTagged):
 		return errConflict, 0
 	default:
 		return errInternal, 0

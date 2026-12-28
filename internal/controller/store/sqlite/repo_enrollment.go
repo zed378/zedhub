@@ -60,7 +60,7 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 		cred, err := scanPreAuthCredential(tx.QueryRowContext(
 			ctx,
 			`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+			        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
 			 FROM preauth_credentials WHERE network_id = ? AND lookup_tag = ?`,
 			params.NetworkID[:], lookupTag[:],
 		))
@@ -162,6 +162,10 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 			return err
 		}
 
+		if err := addNodeTagsTx(ctx, tx, params.NetworkID, nodeID, cred.TagIDs); err != nil {
+			return err
+		}
+
 		var discoArg any
 		if params.DiscoPubKey != nil {
 			if err := requireUnusedDiscoKey(ctx, tx, params.NetworkID, nodeID, *params.DiscoPubKey); err != nil {
@@ -254,6 +258,7 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 					IPv6:         ipv6,
 					AllocatedAt:  params.NowUnix,
 				},
+				TagIDs: cred.TagIDs,
 			},
 			PolicyRevision: newRev,
 			CommitPos:      commitPos,
@@ -345,7 +350,7 @@ func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store
 	cred, err := scanPreAuthCredential(tx.QueryRowContext(
 		ctx,
 		`SELECT credential_id, network_id, verifier_version, salt, lookup_tag, verifier,
-		        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by
+		        reusable, use_count, created_at, expires_at, consumed_at, revoked_at, created_by, `+keyTagIDs+`
 		 FROM preauth_credentials WHERE network_id = ? AND credential_id = ?`,
 		params.NetworkID[:], boundCredID[:],
 	))
@@ -364,7 +369,7 @@ func (s *Store) tryEnrollmentRetry(ctx context.Context, tx *sql.Tx, params store
 		return nil, err
 	}
 	// A replay admits the node like AUTHENTICATE does, so an expired key fails closed (AB-13).
-	if rec.Node.State != store.NodeStateActive || rec.ActiveKey.ExpiresAt <= params.NowUnix {
+	if rec.Node.State != store.NodeStateActive || !rec.ActiveKey.Usable(params.NowUnix) {
 		return nil, store.ErrInvalidTransition
 	}
 	// ADR-173: a retry never changes a stored disco key. A node without one
@@ -460,18 +465,27 @@ func (s *Store) GetNodeByMachinePubKey(ctx context.Context, machinePubKey [32]by
 }
 
 func (s *Store) ListNodes(ctx context.Context, networkID store.ID, req store.PageRequest) (*store.Page[store.NodeRecord], error) {
+	return s.FilterNodes(ctx, networkID, store.NodeFilter{}, req)
+}
+
+// FilterNodes lists the nodes of a network that match the filter.
+func (s *Store) FilterNodes(ctx context.Context, networkID store.ID, filter store.NodeFilter, req store.PageRequest) (*store.Page[store.NodeRecord], error) {
 	if networkID.IsZero() {
 		return nil, fmt.Errorf("%w: network_id is required", store.ErrInvalidInput)
 	}
 	limit := req.NormalizeLimit()
-	query, args, err := pageQuery(`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
-		       k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
-		       a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
-		FROM nodes n
-		JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
-		JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
-		WHERE n.network_id = ?`, "n.created_at", "n.node_id", req, func(q string, _ []any) (string, []any) {
-		return s.guard.visible(q, []any{networkID[:]}, `= n.network_id`, false)
+	query, args, err := pageQuery(nodeRecordQuery+` WHERE n.network_id = ?`, "n.created_at", "n.node_id", req, func(q string, _ []any) (string, []any) {
+		args := []any{networkID[:]}
+		if filter.State != "" {
+			q, args = q+` AND n.state = ?`, append(args, string(filter.State))
+		}
+		if filter.TagID != nil {
+			q, args = q+` AND EXISTS(SELECT 1 FROM node_tags t WHERE t.network_id = n.network_id AND t.node_id = n.node_id AND t.tag_id = ?)`, append(args, filter.TagID[:])
+		}
+		if filter.OwnerID != nil {
+			q, args = q+` AND n.owner_user_id = ?`, append(args, filter.OwnerID[:])
+		}
+		return s.guard.visibleNodes(q, args)
 	})
 	if err != nil {
 		return nil, err
@@ -644,7 +658,7 @@ func (s *Store) SetNodeDiscoKey(ctx context.Context, params store.SetNodeDiscoKe
 		if err != nil {
 			return err
 		}
-		if rec.Node.State != store.NodeStateActive || rec.ActiveKey.ExpiresAt <= params.NowUnix {
+		if rec.Node.State != store.NodeStateActive || !rec.ActiveKey.Usable(params.NowUnix) {
 			return store.ErrInvalidTransition
 		}
 		if stored := rec.ActiveKey.DiscoPubKey; stored != nil {
@@ -717,105 +731,123 @@ func (s *Store) TransitionNodeState(ctx context.Context, params store.Transition
 	}
 
 	var out *store.NodeRecord
-	err := s.withWriteTx(ctx, "transition node state", func(tx *sql.Tx) error {
-		rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
-		if err != nil {
-			return err
-		}
-		if !isAllowedP1Transition(rec.Node.State, params.ToState, rec.ActiveKey.ExpiresAt, params.NowUnix) {
-			return store.ErrInvalidTransition
-		}
-
-		var removedAt any
-		if params.ToState == store.NodeStateRemoved {
-			removedAt = params.NowUnix
-		}
-		if _, err := tx.ExecContext(
-			ctx,
-			`UPDATE nodes SET state = ?, updated_at = ?, removed_at = COALESCE(removed_at, ?)
-			 WHERE network_id = ? AND node_id = ?`,
-			string(params.ToState), params.NowUnix, removedAt, params.NetworkID[:], params.NodeID[:],
-		); err != nil {
-			return err
-		}
-
-		// ADR-136 / ADR-166: record a per-node cutoff in the same transaction as disable,
-		// remove, or expire. Re-enabling leaves the entry in place; the cutoff makes newer tokens valid.
-		if reason, ok := revocationReasonForNodeState(params.ToState); ok {
-			if _, err := s.insertRelayRevocationTx(ctx, tx, params.NetworkID, params.NodeID, params.NowUnix, reason); err != nil {
-				return err
-			}
-		}
-
-		newRev, err := s.incrementPolicyRevision(ctx, tx, params.NetworkID, params.NowUnix)
-		if err != nil {
-			return err
-		}
-		if params.ToState == store.NodeStateActive {
-			if err := checkPolicyCapacityTx(ctx, tx, params.NetworkID); err != nil {
-				return err
-			}
-		}
-		netID := params.NetworkID
-		nodeID := params.NodeID
-		if err := s.insertAuditEvent(ctx, tx, &netID, addPolicyWarnings(ctx, tx, netID, params.Audit, params.NowUnix)); err != nil {
-			return err
-		}
-		if _, err := s.insertOutboxEvent(ctx, tx, params.NetworkID, newRev, &nodeID, "node.state."+string(params.ToState), params.NowUnix); err != nil {
-			return err
-		}
-
-		updated, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
-		if err != nil {
-			return err
-		}
-		out = updated
-		return nil
+	err := s.withWriteTx(ctx, "transition node state", func(tx *sql.Tx) (err error) {
+		out, err = s.transitionNodeTx(ctx, tx, params)
+		return err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// isAllowedP1Transition enforces the ADR-032 P1 lifecycle state machine.
-func isAllowedP1Transition(from, to store.NodeState, keyExpiresAt, nowUnix int64) bool {
+func (s *Store) transitionNodeTx(ctx context.Context, tx *sql.Tx, params store.TransitionNodeStateParams) (*store.NodeRecord, error) {
+	rec, err := getNodeRecordTx(ctx, tx, params.NetworkID, params.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	if !isAllowedTransition(rec.Node.State, params.ToState, rec.ActiveKey.Usable(params.NowUnix)) {
+		return nil, store.ErrInvalidTransition
+	}
+
+	var removedAt any
+	switch params.ToState {
+	case store.NodeStateRemoved:
+		removedAt = params.NowUnix
+		// A removed node must not keep a tag from being deleted.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM node_tags WHERE network_id = ? AND node_id = ?`,
+			params.NetworkID[:], params.NodeID[:]); err != nil {
+			return nil, err
+		}
+	case store.NodeStateExpired:
+		// A forced expiry must also hold where only the time of the key counts.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE node_public_keys SET expires_at = MIN(expires_at, ?) WHERE network_id = ? AND node_id = ? AND superseded_at IS NULL`,
+			params.NowUnix, params.NetworkID[:], params.NodeID[:]); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE nodes SET state = ?, updated_at = ?, removed_at = COALESCE(removed_at, ?)
+		 WHERE network_id = ? AND node_id = ?`,
+		string(params.ToState), params.NowUnix, removedAt, params.NetworkID[:], params.NodeID[:],
+	); err != nil {
+		return nil, err
+	}
+
+	// ADR-136 / ADR-166: record a per-node cutoff in the same transaction as disable,
+	// remove, or expire. Re-enabling leaves the entry in place; the cutoff makes newer tokens valid.
+	if reason, ok := revocationReasonForNodeState(params.ToState); ok {
+		if _, err := s.insertRelayRevocationTx(ctx, tx, params.NetworkID, params.NodeID, params.NowUnix, reason); err != nil {
+			return nil, err
+		}
+	}
+	if params.ToState == store.NodeStateActive {
+		if err := checkPolicyCapacityTx(ctx, tx, params.NetworkID); err != nil {
+			return nil, err
+		}
+	}
+	return s.nodeChangedTx(ctx, tx, params.NetworkID, params.NodeID, "node.state."+string(params.ToState), params.NowUnix, params.Audit)
+}
+
+// nodeChangedTx completes a change that other nodes can see: a new revision, the
+// audit event and the outbox row.
+func (s *Store) nodeChangedTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID, kind string, nowUnix int64, audit store.AuditInput) (*store.NodeRecord, error) {
+	revision, err := s.incrementPolicyRevision(ctx, tx, networkID, nowUnix)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.insertAuditEvent(ctx, tx, &networkID, addPolicyWarnings(ctx, tx, networkID, audit, nowUnix)); err != nil {
+		return nil, err
+	}
+	if _, err := s.insertOutboxEvent(ctx, tx, networkID, revision, &nodeID, kind, nowUnix); err != nil {
+		return nil, err
+	}
+	return getNodeRecordTx(ctx, tx, networkID, nodeID)
+}
+
+// isAllowedTransition is the state machine of ADR-032 and ADR-205. A login again
+// is the only way out of expired and has its own operation.
+func isAllowedTransition(from, to store.NodeState, keyUsable bool) bool {
 	switch from {
 	case store.NodeStateActive:
 		return to == store.NodeStateDisabled || to == store.NodeStateExpired || to == store.NodeStateRemoved
 	case store.NodeStateDisabled:
-		if to == store.NodeStateActive {
-			return keyExpiresAt > nowUnix
-		}
-		return to == store.NodeStateRemoved
+		return to == store.NodeStateExpired || to == store.NodeStateRemoved || (to == store.NodeStateActive && keyUsable)
 	case store.NodeStateExpired:
 		return to == store.NodeStateRemoved
-	case store.NodeStateRemoved:
-		return false
 	default:
 		return false
 	}
 }
 
+// nodeRecordQuery reads what scanNodeRecord expects.
+const nodeRecordQuery = `SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
+	       n.owner_user_id, (SELECT group_concat(hex(t.tag_id), '') FROM node_tags t WHERE t.network_id = n.network_id AND t.node_id = n.node_id),
+	       k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
+	       a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
+	FROM nodes n
+	JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
+	JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id`
+
 func getNodeRecordTx(ctx context.Context, tx *sql.Tx, networkID, nodeID store.ID) (*store.NodeRecord, error) {
 	return scanNodeRecord(tx.QueryRowContext(
 		ctx,
-		`SELECT n.node_id, n.network_id, n.machine_pubkey, n.state, n.name, n.endpoint, n.created_at, n.updated_at, n.removed_at,
-		        k.key_id, k.node_pubkey, k.disco_pubkey, k.created_at, k.expires_at, k.superseded_at,
-		        a.allocation_id, a.ipv4, a.ipv6, a.allocated_at
-		 FROM nodes n
-		 JOIN node_public_keys k ON k.network_id = n.network_id AND k.node_id = n.node_id AND k.superseded_at IS NULL
-		 JOIN address_allocations a ON a.network_id = n.network_id AND a.node_id = n.node_id
-		 WHERE n.network_id = ? AND n.node_id = ?`,
+		nodeRecordQuery+` WHERE n.network_id = ? AND n.node_id = ?`,
 		networkID[:], nodeID[:],
 	))
 }
 
 func scanNodeRecord(r rowScanner) (*store.NodeRecord, error) {
-	var nodeIDB, netIDB, machineB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B []byte
+	var nodeIDB, netIDB, machineB, ownerB, keyIDB, nodePubB, discoB, allocIDB, ip4B, ip6B []byte
 	var stateStr string
-	var endpoint sql.NullString
+	var endpoint, tags sql.NullString
 	var removedAt, supersededAt sql.NullInt64
 	var rec store.NodeRecord
 	if err := r.Scan(
 		&nodeIDB, &netIDB, &machineB, &stateStr, &rec.Node.Name, &endpoint, &rec.Node.CreatedAt, &rec.Node.UpdatedAt, &removedAt,
+		&ownerB, &tags,
 		&keyIDB, &nodePubB, &discoB, &rec.ActiveKey.CreatedAt, &rec.ActiveKey.ExpiresAt, &supersededAt,
 		&allocIDB, &ip4B, &ip6B, &rec.Allocation.AllocatedAt,
 	); err != nil {
@@ -841,6 +873,16 @@ func scanNodeRecord(r rowScanner) (*store.NodeRecord, error) {
 	if removedAt.Valid {
 		v := removedAt.Int64
 		rec.Node.RemovedAt = &v
+	}
+	if ownerB != nil {
+		owner, err := bytesToID(ownerB)
+		if err != nil {
+			return nil, err
+		}
+		rec.Node.OwnerUserID = &owner
+	}
+	if rec.TagIDs, err = parseTagIDs(tags.String); err != nil {
+		return nil, err
 	}
 
 	if rec.ActiveKey.KeyID, err = bytesToID(keyIDB); err != nil {

@@ -45,7 +45,7 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.BoolVar(&reusable, "reusable", false, "Allow multiple enrollments before expiry")
 	fs.StringVar(&expiryStr, "expiry", "24h", "Pre-auth key lifetime (mandatory, <= 24h in P1)")
-	fs.StringVar(&tags, "tags", "", "Unsupported in P1")
+	fs.StringVar(&tags, "tags", "", "Comma-separated tag IDs or names")
 	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
 		return err
 	}
@@ -55,8 +55,8 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	if strings.TrimSpace(networkTarget) == "" {
 		return fmt.Errorf("%w: --network is required", store.ErrInvalidInput)
 	}
-	if strings.TrimSpace(tags) != "" {
-		return fmt.Errorf("%w: pre-auth key tags are unsupported in P1", store.ErrInvalidInput)
+	if visitedFlags(fs)["tags"] && strings.TrimSpace(tags) == "" {
+		return fmt.Errorf("%w: --tags cannot be blank", store.ErrInvalidInput)
 	}
 	expDur, err := cli.ParseDuration(expiryStr)
 	if err != nil {
@@ -92,6 +92,10 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	if err != nil {
 		return err
 	}
+	tagIDs, _, err := resolveTagIDs(ctx, s, netRec.NetworkID, tags)
+	if err != nil {
+		return err
+	}
 	credID, err := opts.NewID()
 	if err != nil {
 		return fmt.Errorf("generate credential id: %w", store.ErrStorage)
@@ -112,6 +116,14 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	now := opts.Now().UTC()
 	nowUnix := now.Unix()
 	expiresAt := now.Add(expDur).Unix()
+	metadata := map[string]any{"reusable": reusable, "expiresAt": expiresAt}
+	if len(tagIDs) != 0 {
+		ids := make([]string, len(tagIDs))
+		for i, id := range tagIDs {
+			ids[i] = id.String()
+		}
+		metadata["tagIds"] = ids
+	}
 	cred, err := s.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
 		CredentialID:    credID,
 		NetworkID:       netRec.NetworkID,
@@ -120,6 +132,7 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 		LookupTag:       lookupTag,
 		Verifier:        verifier,
 		Reusable:        reusable,
+		TagIDs:          tagIDs,
 		CreatedAt:       nowUnix,
 		ExpiresAt:       expiresAt,
 		CreatedBy:       "host command: admin preauth-key create",
@@ -129,7 +142,7 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 			TargetType:   "preauth_credential",
 			TargetID:     &credID,
 			Outcome:      "success",
-			MetadataJSON: marshalAuditMeta(map[string]any{"reusable": reusable, "expiresAt": expiresAt}),
+			MetadataJSON: marshalAuditMeta(metadata),
 			OccurredAt:   nowUnix,
 		},
 	})
@@ -198,15 +211,24 @@ func runPreAuthKeyList(ctx context.Context, args []string, stdout io.Writer, opt
 		return err
 	}
 
+	tags, err := s.ListTags(ctx, netRec.NetworkID)
+	if err != nil {
+		return err
+	}
 	nowUnix := opts.Now().UTC().Unix()
 	for _, c := range page.Items {
-		_, _ = fmt.Fprintf(stdout, "id=%s reusable=%t use_count=%d state=%s created_at=%s expires_at=%s\n",
+		names, err := formatTags(tags, c.TagIDs)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(stdout, "id=%s reusable=%t use_count=%d state=%s created_at=%s expires_at=%s tags=%s\n",
 			c.CredentialID.String(),
 			c.Reusable,
 			c.UseCount,
 			credentialState(c, nowUnix),
 			time.Unix(c.CreatedAt, 0).UTC().Format(time.RFC3339),
 			time.Unix(c.ExpiresAt, 0).UTC().Format(time.RFC3339),
+			names,
 		)
 	}
 	if page.NextCursor != "" {
@@ -313,6 +335,10 @@ func runAdminNode(ctx context.Context, args []string, stdout io.Writer, opts Opt
 		return runNodeRename(ctx, args[1:], stdout, opts)
 	case "set-endpoint":
 		return runNodeSetEndpoint(ctx, args[1:], stdout, opts)
+	case "tag", "set-owner":
+		return runNodeIdentity(ctx, args, stdout, opts)
+	case "expire":
+		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateExpired, store.AuditActionNodeExpire, "admin node expire")
 	case "disable":
 		return runNodeStateTransition(ctx, args[1:], stdout, opts, store.NodeStateDisabled, "node.disable", "admin node disable")
 	case "enable":
@@ -365,16 +391,25 @@ func runNodeList(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	if err != nil {
 		return err
 	}
+	tags, err := s.ListTags(ctx, netRec.NetworkID)
+	if err != nil {
+		return err
+	}
 	for _, nr := range page.Items {
+		names, err := formatTags(tags, nr.TagIDs)
+		if err != nil {
+			return err
+		}
 		v4 := netip.AddrFrom4(nr.Allocation.IPv4)
 		v6 := netip.AddrFrom16(nr.Allocation.IPv6)
-		_, _ = fmt.Fprintf(stdout, "id=%s name=%s state=%s ipv4=%s ipv6=%s key_expires_at=%s\n",
+		_, _ = fmt.Fprintf(stdout, "id=%s name=%s state=%s ipv4=%s ipv6=%s key_expires_at=%s tags=%s owner=%s\n",
 			nr.Node.NodeID.String(),
 			nr.Node.Name,
 			nr.Node.State,
 			v4.String(),
 			v6.String(),
 			time.Unix(nr.ActiveKey.ExpiresAt, 0).UTC().Format(time.RFC3339),
+			names, formatOwner(nr.Node.OwnerUserID),
 		)
 	}
 	if page.NextCursor != "" {
@@ -384,47 +419,30 @@ func runNodeList(ctx context.Context, args []string, stdout io.Writer, opts Opti
 }
 
 func runNodeGet(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
-	target, remaining := extractLeadingTarget(args)
+	var cmd networkCommand
 	fs := flag.NewFlagSet("admin node get", flag.ContinueOnError)
-	var dbPath, pepperPath, networkTarget string
-	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
-	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := cmd.parse(fs, args, true); err != nil {
 		return err
 	}
-	if target == "" {
-		if fs.NArg() != 1 {
-			return fmt.Errorf("%w: node id is required", cli.ErrInvalidFlag)
-		}
-		target = fs.Arg(0)
-	} else if fs.NArg() != 0 {
-		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
-	}
-	if strings.TrimSpace(networkTarget) == "" {
-		return fmt.Errorf("%w: --network is required", store.ErrInvalidInput)
-	}
-	nodeID, err := store.ParseID(target)
+	nodeID, err := store.ParseID(cmd.target)
 	if err != nil {
 		return fmt.Errorf("%w: invalid node id", store.ErrInvalidInput)
 	}
-	if pepperPath != "" {
-		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
-			return err
-		}
-	}
-
-	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	s, network, err := cmd.open(ctx, opts.HostGuard)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = s.Close() }()
 
-	netRec, err := resolveNetwork(ctx, s, networkTarget)
+	nr, err := s.GetNode(ctx, network, nodeID)
 	if err != nil {
 		return err
 	}
-	nr, err := s.GetNode(ctx, netRec.NetworkID, nodeID)
+	tags, err := s.ListTags(ctx, network)
+	if err != nil {
+		return err
+	}
+	names, err := formatTags(tags, nr.TagIDs)
 	if err != nil {
 		return err
 	}
@@ -434,7 +452,7 @@ func runNodeGet(ctx context.Context, args []string, stdout io.Writer, opts Optio
 	if epDisplay == "" {
 		epDisplay = "none"
 	}
-	_, _ = fmt.Fprintf(stdout, "id=%s network_id=%s name=%s state=%s ipv4=%s ipv6=%s endpoint=%s machine_key=%s node_key=%s key_expires_at=%s created_at=%s updated_at=%s\n",
+	_, _ = fmt.Fprintf(stdout, "id=%s network_id=%s name=%s state=%s ipv4=%s ipv6=%s endpoint=%s machine_key=%s node_key=%s key_expires_at=%s created_at=%s updated_at=%s tags=%s owner=%s\n",
 		nr.Node.NodeID.String(),
 		nr.Node.NetworkID.String(),
 		nr.Node.Name,
@@ -447,6 +465,7 @@ func runNodeGet(ctx context.Context, args []string, stdout io.Writer, opts Optio
 		time.Unix(nr.ActiveKey.ExpiresAt, 0).UTC().Format(time.RFC3339),
 		time.Unix(nr.Node.CreatedAt, 0).UTC().Format(time.RFC3339),
 		time.Unix(nr.Node.UpdatedAt, 0).UTC().Format(time.RFC3339),
+		names, formatOwner(nr.Node.OwnerUserID),
 	)
 	return nil
 }
@@ -611,61 +630,30 @@ func runNodeSetEndpoint(ctx context.Context, args []string, stdout io.Writer, op
 }
 
 func runNodeStateTransition(ctx context.Context, args []string, stdout io.Writer, opts Options, toState store.NodeState, auditAction, cmdLabel string) error {
-	target, remaining := extractLeadingTarget(args)
-	fs := flag.NewFlagSet("admin "+cmdLabel, flag.ContinueOnError)
-	var dbPath, pepperPath, networkTarget string
-	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
-	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	var cmd networkCommand
+	fs := flag.NewFlagSet(cmdLabel, flag.ContinueOnError)
+	if err := cmd.parse(fs, args, true); err != nil {
 		return err
 	}
-	if target == "" {
-		if fs.NArg() != 1 {
-			return fmt.Errorf("%w: node id is required", cli.ErrInvalidFlag)
-		}
-		target = fs.Arg(0)
-	} else if fs.NArg() != 0 {
-		return fmt.Errorf("%w: unexpected arguments", cli.ErrInvalidFlag)
-	}
-	if strings.TrimSpace(networkTarget) == "" {
-		return fmt.Errorf("%w: --network is required", store.ErrInvalidInput)
-	}
-	nodeID, err := store.ParseID(target)
+	nodeID, err := store.ParseID(cmd.target)
 	if err != nil {
 		return fmt.Errorf("%w: invalid node id", store.ErrInvalidInput)
 	}
-	if pepperPath != "" {
-		if _, err := opts.HostGuard.LoadPepper(pepperPath, filepath.Dir(dbPath)); err != nil {
-			return err
-		}
-	}
-
-	s, err := openExistingAdminStore(ctx, dbPath, opts.HostGuard)
+	s, network, err := cmd.open(ctx, opts.HostGuard)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = s.Close() }()
 
-	netRec, err := resolveNetwork(ctx, s, networkTarget)
-	if err != nil {
-		return err
-	}
 	nowUnix := opts.Now().UTC().Unix()
+	audit := hostAudit(cmdLabel, auditAction, "node", nodeID, nowUnix)
+	audit.MetadataJSON = marshalAuditMeta(map[string]any{"toState": string(toState)})
 	nr, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
-		NetworkID: netRec.NetworkID,
+		NetworkID: network,
 		NodeID:    nodeID,
 		ToState:   toState,
 		NowUnix:   nowUnix,
-		Audit: store.AuditInput{
-			Actor:        "host command: " + cmdLabel,
-			Action:       auditAction,
-			TargetType:   "node",
-			TargetID:     &nodeID,
-			Outcome:      "success",
-			MetadataJSON: marshalAuditMeta(map[string]any{"toState": string(toState)}),
-			OccurredAt:   nowUnix,
-		},
+		Audit:     audit,
 	})
 	if err != nil {
 		return err

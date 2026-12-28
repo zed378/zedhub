@@ -32,7 +32,7 @@ const (
 	// RelayRevocationRetentionSeconds covers the maximum 24 h relay session cutoff (initial value, ADR-045, P2-04 section 16).
 	RelayRevocationRetentionSeconds = int64(24 * 60 * 60)
 	// RelayKeyExpiryMarginSeconds is the 5 min ADR-045 node-key margin required for relay token issuance.
-	RelayKeyExpiryMarginSeconds = int64(5 * 60)
+	RelayKeyExpiryMarginSeconds = KeyExpiryMarginSeconds
 	// RelayKeyActivateLeadSeconds is the routine rotation pending lead time before activation (initial value, P2-04 section 14.2).
 	RelayKeyActivateLeadSeconds = int64(2 * 60)
 	// RelayKeyVerifyOverlapSeconds is the routine rotation verify-only overlap window (initial value, P2-04 section 14.2).

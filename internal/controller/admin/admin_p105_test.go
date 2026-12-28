@@ -188,7 +188,7 @@ func TestAdminCLI_PreAuthKeyLifecycle(t *testing.T) {
 		t.Fatalf("expiry > 24h exit = %d, want %d (stderr=%q)", code, admin.ExitUsage, stderr.String())
 	}
 
-	// --tags rejected in P1 (non-empty tags unsupported).
+	// Policy selectors are not tag names (ADR-205).
 	stdout.Reset()
 	stderr.Reset()
 	code = admin.RunWithOptions(ctx, []string{
@@ -196,7 +196,7 @@ func TestAdminCLI_PreAuthKeyLifecycle(t *testing.T) {
 		"--db", dbPath, "--pepper-file", pepperPath, "--network", "net-a", "--tags", "tag:prod",
 	}, &stdout, &stderr, "dev", opts)
 	if code != admin.ExitUsage {
-		t.Fatalf("tags in P1 exit = %d, want %d (stderr=%q)", code, admin.ExitUsage, stderr.String())
+		t.Fatalf("invalid tag name exit = %d, want %d (stderr=%q)", code, admin.ExitUsage, stderr.String())
 	}
 
 	// Create valid one-shot and reusable keys.

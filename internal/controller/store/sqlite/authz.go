@@ -109,6 +109,12 @@ func (g *guard) checkTag(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		current = u.Tag()
+	case a.TagID != nil && a.NetworkID != nil:
+		t, err := getTagTx(ctx, tx, *a.NetworkID, *a.TagID)
+		if err != nil {
+			return err
+		}
+		current = t.Tag()
 	case a.NetworkID != nil:
 		n, err := getNetworkTx(ctx, tx, *a.NetworkID)
 		if err != nil {
@@ -181,6 +187,18 @@ func (g *guard) visible(query string, args []any, column string, members bool) (
 		append(args, g.access.SessionHash[:])
 }
 
+// visibleNodes limits a query over nodes n to those that the caller may see: all
+// of them for staff, and the own ones for a member.
+func (g *guard) visibleNodes(query string, args []any) (string, []any) {
+	if g == nil {
+		return query, args
+	}
+	return query + ` AND EXISTS(SELECT 1 FROM role_bindings g JOIN sessions gs ON gs.user_id = g.user_id
+		WHERE gs.token_hash = ? AND (g.role = 'owner' OR (g.network_id = n.network_id
+			AND (g.role IN ('network-admin', 'network-auditor') OR (g.role = 'member' AND n.owner_user_id = g.user_id)))))`,
+		append(args, g.access.SessionHash[:])
+}
+
 // ownerOr shows rows that fail the condition only to an owner.
 func (g *guard) ownerOr(query string, args []any, condition string) (string, []any) {
 	if g == nil {
@@ -212,18 +230,22 @@ func checkObject(ctx context.Context, tx *sql.Tx, p *store.Principal, a store.Ac
 	if a.NodeID == nil && a.Permission == store.PermNodeRead {
 		return nil // Every role may list nodes. visible leaves out those of others.
 	}
+	own := false
 	if a.NodeID != nil {
-		// Nodes have no owner before P3-08, so no node counts as the caller's own.
-		if !p.Can(store.PermNodeRead, a.NetworkID, false) {
+		if err := tx.QueryRowContext(ctx, `SELECT owner_user_id IS ? FROM nodes WHERE network_id = ? AND node_id = ?`,
+			p.User.UserID[:], a.NetworkID[:], a.NodeID[:]).Scan(&own); errors.Is(err, sql.ErrNoRows) {
 			return store.ErrNotFound
-		}
-		if err := requireRow(ctx, tx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE network_id = ? AND node_id = ?)`,
-			a.NetworkID[:], a.NodeID[:]); err != nil {
+		} else if err != nil {
 			return err
 		}
+		if !p.Can(store.PermNodeRead, a.NetworkID, own) {
+			return store.ErrNotFound
+		}
 	}
-	if !p.Can(a.Permission, a.NetworkID, false) {
-		return store.ErrForbidden
+	for _, perm := range append([]store.Permission{a.Permission}, a.Also...) {
+		if !p.Can(perm, a.NetworkID, own) {
+			return store.ErrForbidden
+		}
 	}
 	return nil
 }

@@ -26,6 +26,9 @@ type maintainedPublisher struct {
 
 func (p maintainedPublisher) pass(ctx context.Context) error {
 	now := p.now().Unix()
+	if _, err := p.repo.ExpireNodes(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
+		return err
+	}
 	if _, err := p.repo.PruneRemovedNodes(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}

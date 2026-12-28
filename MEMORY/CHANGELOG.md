@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Round 87, node owners, tags and expiry
+
+- Nodes support owners (`owner_user_id`) and network-scoped tags (`tags`, `node_tags`, `preauth_credential_tags`), enforced as mutually exclusive in code and SQLite triggers (migration 14, ADR-205). Pre-auth keys carry optional immutable tags.
+- The controller applies the 5-minute expiry margin uniformly, sweeps `active` nodes to `expired` (never `disabled`, ADR-206), and supports forced expiry (`POST /networks/{net}/nodes/{node}/expire`, `admin node expire`).
+- Interactive login, manual approval, and re-authentication are not implemented yet (rounds 88 and 89). Until then, an expired node must be removed and enrolled anew.
+- Verification results are pending.
+
+Evidence: [round 87 record](records/2026-12-28-P3-08-round87-owners-tags-expiry.md).
+
 ## 2026-12-27: Round 86, TCP and UDP rules
 
 - Policies can allow TCP and UDP ports. Linux agents enforce them on every packet they receive, over relays and direct paths, for IPv4 and IPv6 (ADR-204). Agents now use protocol 1.2.

@@ -1172,6 +1172,9 @@ func TestIssueRelayTokens_ConcurrentCalls(t *testing.T) {
 
 	st := newFakeStore()
 	kl := newFakeKeyLoader()
+	// The issuer zeroes a key that it loaded for nothing, so each call needs its
+	// own copy, as relaykey.Dir gives.
+	kl.hook = func([relaykey.KeyIDSize]byte) (relaykey.Key, error) { return makeTestKeyPair(t, 0x71).key, nil }
 	setupActive(st, kl, relayID, kp, now-10)
 	addActiveSourceNode(st, netID, srcID, makeTestPubKey(0xaa))
 	st.eligibility[eligKey{netID: netID, srcID: srcID, dstID: dstID}] = &store.RelayTokenEligibility{

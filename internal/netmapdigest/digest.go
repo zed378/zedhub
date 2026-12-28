@@ -22,6 +22,8 @@ const (
 	AuthorizationDigestDomainV2 = "zedhub.netmap.v1/authorization-digest/v2"
 	// AuthorizationDigestDomainV3 adds subnet routes and their rules (ADR-214).
 	AuthorizationDigestDomainV3 = "zedhub.netmap.v1/authorization-digest/v3"
+	// AuthorizationDigestDomainV4 adds exit rules (ADR-216).
+	AuthorizationDigestDomainV4 = "zedhub.netmap.v1/authorization-digest/v4"
 	// EnvelopeDigestDomain is the exact ADR-088 domain prefix for EnvelopeDigest.
 	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
 	// EnvelopeDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
@@ -38,6 +40,8 @@ const (
 	EnvelopeDigestDomainV6 = "zedhub.netmap.v1/envelope-digest/v6"
 	// EnvelopeDigestDomainV7 adds subnet routes and their rules (ADR-214).
 	EnvelopeDigestDomainV7 = "zedhub.netmap.v1/envelope-digest/v7"
+	// EnvelopeDigestDomainV8 adds exit rules (ADR-216).
+	EnvelopeDigestDomainV8 = "zedhub.netmap.v1/envelope-digest/v8"
 )
 
 // Presence flags of the optional peer fields in the v4 encoding.
@@ -131,6 +135,9 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 	if err := controlproto.ValidateRouteFields(snap.Peers, snap.PolicyFilter, true, minor); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
+	if err := controlproto.ValidateExitFields(snap.PolicyFilter, minor); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
 
 	domain := AuthorizationDigestDomain
 	if f := snap.GetPolicyFilter(); f != nil {
@@ -145,7 +152,10 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		}
 		domain = AuthorizationDigestDomainV2
-		if controlproto.HasRoutes(snap.Peers, f) {
+		switch {
+		case controlproto.HasExits(f):
+			domain = AuthorizationDigestDomainV4
+		case controlproto.HasRoutes(snap.Peers, f):
 			domain = AuthorizationDigestDomainV3
 		}
 	}
@@ -174,10 +184,7 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 			return nil, err
 		}
 	}
-	if domain == AuthorizationDigestDomainV3 {
-		return appendRoutes(out, sortedPeers, snap.PolicyFilter)
-	}
-	return out, nil
+	return appendRoutesAndExits(out, domain, sortedPeers, snap.PolicyFilter)
 }
 
 func envelopePreimage(env *controlv1.NetmapEnvelope) ([]byte, error) {
@@ -263,6 +270,8 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	}
 	domain := EnvelopeDigestDomain
 	switch {
+	case controlproto.HasExits(filter):
+		domain = EnvelopeDigestDomainV8
 	case routed:
 		domain = EnvelopeDigestDomainV7
 	case dns != nil || named(self, sortedPeers):
@@ -355,7 +364,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	if err != nil {
 		return nil, err
 	}
-	withDNS := domain == EnvelopeDigestDomainV6 || domain == EnvelopeDigestDomainV7
+	withDNS := domain == EnvelopeDigestDomainV6 || domain == EnvelopeDigestDomainV7 || domain == EnvelopeDigestDomainV8
 	if withDNS {
 		out = append(out, boolByte(filter != nil))
 	}
@@ -369,10 +378,21 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 			return nil, err
 		}
 	}
-	if routed {
-		return appendRoutes(out, sortedPeers, filter)
+	return appendRoutesAndExits(out, domain, sortedPeers, filter)
+}
+
+// appendRoutesAndExits writes the parts that the domain promises. A domain with
+// exits always holds the route part too, so that the two cannot be confused.
+func appendRoutesAndExits(dst []byte, domain string, sorted []*controlv1.PeerView, f *controlv1.PolicyFilter) ([]byte, error) {
+	exits := domain == AuthorizationDigestDomainV4 || domain == EnvelopeDigestDomainV8
+	if !exits && domain != AuthorizationDigestDomainV3 && domain != EnvelopeDigestDomainV7 {
+		return dst, nil
 	}
-	return out, nil
+	dst, err := appendRoutes(dst, sorted, f)
+	if err != nil || !exits {
+		return dst, err
+	}
+	return appendRules(dst, f.GetInboundExitRules(), f.GetOutboundExitRules())
 }
 
 // appendRoutes writes one list for each peer, also an empty one, so that a route
@@ -473,7 +493,7 @@ func appendList(dst []byte, items []string) ([]byte, error) {
 func appendExtensions(dst []byte, domain string, sorted []*controlv1.PeerView, rm *controlv1.RelayMap) ([]byte, error) {
 	var err error
 	switch domain {
-	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5, EnvelopeDigestDomainV6, EnvelopeDigestDomainV7:
+	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5, EnvelopeDigestDomainV6, EnvelopeDigestDomainV7, EnvelopeDigestDomainV8:
 		dst, err = appendPeerOptionalFields(dst, sorted)
 	case EnvelopeDigestDomainV3:
 		dst, err = appendPeerDiscoKeys(dst, sorted)
@@ -494,8 +514,12 @@ func appendExtensions(dst []byte, domain string, sorted []*controlv1.PeerView, r
 
 // ADR-202: validation fixes tuple order. Separate counts bind each rule to its direction.
 func appendPolicyFilter(dst []byte, filter *controlv1.PolicyFilter) ([]byte, error) {
+	return appendRules(dst, filter.InboundRules, filter.OutboundRules)
+}
+
+func appendRules(dst []byte, lists ...[]*controlv1.PolicyRule) ([]byte, error) {
 	var err error
-	for _, rules := range [][]*controlv1.PolicyRule{filter.InboundRules, filter.OutboundRules} {
+	for _, rules := range lists {
 		dst, err = appendCount(dst, len(rules))
 		if err != nil {
 			return nil, err

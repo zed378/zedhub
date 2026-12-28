@@ -60,6 +60,8 @@ const (
 	kindRouteRule
 	kindSetAdvertisedRoutesRequest
 	kindSetAdvertisedRoutesResponse
+	kindSetExitOfferRequest
+	kindSetExitOfferResponse
 )
 
 type fieldRule struct {
@@ -90,6 +92,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		10: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindPublishCandidatesRequest, minMinor: 1},
 		11: {wireType: protowire.BytesType, maxBytes: 128, maxCount: 1, nested: kindRotateNodeKeyRequest, minMinor: 3},
 		12: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindSetAdvertisedRoutesRequest, minMinor: SubnetRoutesMinor},
+		13: {wireType: protowire.BytesType, maxBytes: 8, maxCount: 1, nested: kindSetExitOfferRequest, minMinor: ExitNodesMinor},
 	},
 	kindControllerMessage: {
 		1:  {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
@@ -107,6 +110,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		13: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindEnrollPending, minMinor: 3},
 		14: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindRotateNodeKeyResponse, minMinor: 3},
 		15: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindSetAdvertisedRoutesResponse, minMinor: SubnetRoutesMinor},
+		16: {wireType: protowire.BytesType, maxBytes: 2, maxCount: 1, nested: kindSetExitOfferResponse, minMinor: ExitNodesMinor},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -198,6 +202,8 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		2: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule},
 		3: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindRouteRule, minMinor: SubnetRoutesMinor},
 		4: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindRouteRule, minMinor: SubnetRoutesMinor},
+		5: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule, minMinor: ExitNodesMinor},
+		6: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule, minMinor: ExitNodesMinor},
 	},
 	kindRouteRule: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
@@ -210,6 +216,13 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 	},
 	kindSetAdvertisedRoutesResponse: {
 		1: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxUint32},
+	},
+	kindSetExitOfferRequest: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
+		2: {wireType: protowire.VarintType, maxCount: 1},
+	},
+	kindSetExitOfferResponse: {
+		1: {wireType: protowire.VarintType, maxCount: 1},
 	},
 	kindPolicyRule: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},

@@ -344,6 +344,14 @@ func ValidateAgentMessageForVersion(msg *controlv1.AgentMessage, minor uint32) e
 			return fmt.Errorf("%w: nil set_advertised_routes payload", ErrMalformedMessage)
 		}
 		return ValidateSetAdvertisedRoutesRequest(p.SetAdvertisedRoutes)
+	case *controlv1.AgentMessage_SetExitOffer:
+		if minor < ExitNodesMinor {
+			return fmt.Errorf("%w: set_exit_offer needs protocol 1.6", ErrMalformedMessage)
+		}
+		if p == nil || p.SetExitOffer == nil || hasUnknownFields(p.SetExitOffer.ProtoReflect()) {
+			return fmt.Errorf("%w: invalid set_exit_offer", ErrMalformedMessage)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -478,6 +486,14 @@ func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor
 			return fmt.Errorf("%w: nil set_advertised_routes_response payload", ErrMalformedMessage)
 		}
 		return ValidateSetAdvertisedRoutesResponse(p.SetAdvertisedRoutesResponse)
+	case *controlv1.ControllerMessage_SetExitOfferResponse:
+		if minor < ExitNodesMinor {
+			return fmt.Errorf("%w: set_exit_offer_response needs protocol 1.6", ErrMalformedMessage)
+		}
+		if p == nil || p.SetExitOfferResponse == nil || hasUnknownFields(p.SetExitOfferResponse.ProtoReflect()) {
+			return fmt.Errorf("%w: invalid set_exit_offer_response", ErrMalformedMessage)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -782,6 +798,9 @@ func validateNetmapSnapshotForVersion(snap *controlv1.NetmapSnapshot, networkID,
 	if err := ValidateRouteFields(snap.Peers, snap.PolicyFilter, true, minor); err != nil {
 		return err
 	}
+	if err := ValidateExitFields(snap.PolicyFilter, minor); err != nil {
+		return err
+	}
 	if snap.PolicyFilter != nil {
 		return validateSnapshotPolicy(snap, recipientID)
 	}
@@ -834,6 +853,9 @@ func validateNetmapDeltaForVersion(delta *controlv1.NetmapDelta, networkID, reci
 		return err
 	}
 	if err := ValidateRouteFields(delta.UpsertPeers, delta.PolicyFilterUpdate, false, minor); err != nil {
+		return err
+	}
+	if err := ValidateExitFields(delta.PolicyFilterUpdate, minor); err != nil {
 		return err
 	}
 	if len(delta.RemovePeerIds) > MaxPeersPerView {
@@ -895,14 +917,14 @@ func ValidatePolicyFilter(f *controlv1.PolicyFilter, peerIDs map[string]struct{}
 	if err := ValidateCanonicalUUID(selfID); err != nil {
 		return err
 	}
-	if len(f.InboundRules) > MaxPolicyRulesPerDirection || len(f.OutboundRules) > MaxPolicyRulesPerDirection {
-		return fmt.Errorf("%w: too many policy rules", ErrCollectionLimit)
-	}
 	if hasUnknownFields(f.ProtoReflect()) {
 		return fmt.Errorf("%w: unknown policy fields", ErrMalformedMessage)
 	}
 	seen := make(map[string]struct{})
-	for _, rules := range [][]*controlv1.PolicyRule{f.InboundRules, f.OutboundRules} {
+	for _, rules := range [][]*controlv1.PolicyRule{f.InboundRules, f.OutboundRules, f.InboundExitRules, f.OutboundExitRules} {
+		if len(rules) > MaxPolicyRulesPerDirection {
+			return fmt.Errorf("%w: too many policy rules", ErrCollectionLimit)
+		}
 		for i, rule := range rules {
 			if err := validatePolicyRule(rule, selfID); err != nil {
 				return err

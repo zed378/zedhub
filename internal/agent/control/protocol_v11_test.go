@@ -153,7 +153,7 @@ func TestClient_DefaultOfferHelloRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cli.cfg.OfferHello.GetMinimumMajor() != 1 || cli.cfg.OfferHello.GetMaximumMajor() != 1 ||
-		cli.cfg.OfferHello.GetMinimumMinor() != 0 || cli.cfg.OfferHello.GetMaximumMinor() != 5 {
+		cli.cfg.OfferHello.GetMinimumMinor() != 0 || cli.cfg.OfferHello.GetMaximumMinor() != 6 {
 		t.Fatalf("unexpected default OfferHello range: %+v", cli.cfg.OfferHello)
 	}
 }
@@ -287,7 +287,7 @@ func TestClient_Negotiates10And11AndEnroll11(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 5 {
+			if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 6 {
 				t.Fatalf("offered minor range = %d..%d, want 0..4", gotHello.GetMinimumMinor(), gotHello.GetMaximumMinor())
 			}
 			if gotSub.GetProtocolMinor() != serverMax {
@@ -386,7 +386,7 @@ func TestClient_Negotiates10And11AndEnroll11(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 5 {
+		if gotHello.GetMinimumMinor() != 0 || gotHello.GetMaximumMinor() != 6 {
 			t.Fatalf("enroll offered minor range = %d..%d, want 0..4", gotHello.GetMinimumMinor(), gotHello.GetMaximumMinor())
 		}
 	})

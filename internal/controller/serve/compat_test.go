@@ -255,7 +255,7 @@ func TestCompat_ServeVersionNegotiationAndAdditiveKeepalive(t *testing.T) {
 	// ADR-083: incompatible version offers must fail closed before challenge issuance.
 	for _, offer := range []*controlv1.VersionHelloRequest{
 		{MinimumMajor: 2, MaximumMajor: 2, MinimumMinor: 0, MaximumMinor: 0},
-		{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 6, MaximumMinor: 7},
+		{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 7, MaximumMinor: 8},
 		{MinimumMajor: 0, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
 		{MinimumMajor: 2, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 0},
 	} {

@@ -4004,3 +4004,38 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - An auditor who wants to use a device needs the `member` role too.
 - Someone who reads a page for 29 minutes without touching it must wait for one check.
 - Building a release needs Node. Working on the Go code does not.
+
+## ADR-216 — Exit nodes: offer, choice, fail-closed routing and DNS
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P4-05 (adds to ADR-010, ADR-057, ADR-204, ADR-209 and ADR-214; decides the rest of PG-16 and PG-58) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen it. |
+
+**Context**: Hard rule 6 and AB-19 ask for an approval, a policy rule and a choice on the client before a device sends its internet traffic through another. The [specification](specs/P4-05-approved-exit-nodes.md) compares the options.
+
+**Decision** (numbers are initial values):
+
+1. **Offer and approval.** A Linux agent offers itself with `advertiseExit` in `agent.json`, apart from subnet routes. An administrator approves each address family. A network can have several approved exits, at most 16. They are stored in their own table and managed under `/networks/{net}/exits`.
+2. **Policy.** A new selector `exit:<node-id>` in policy version 2 allows the internet through one exit, by protocol and port. It is a destination only, also in policy tests, and never matches devices or subnet routes. The exit itself refuses private addresses (point 9). Version 1 stays valid. The netmap carries the rules in the form of the other rules, apart from them, so a default route never appears among the routes of a peer.
+3. **Choice.** `zedhub exit set <node>` selects one exit on the client. The choice is stored on the client and never reaches the controller. Nothing selects or changes an exit by itself.
+4. **Separation of the own traffic.** The sockets of the agent carry a mark, and policy routing sends them past the tunnel. Overlay and subnet routes move from the main table to an own table below that rule. This also closes PG-58.
+5. **Fail closed.** While an exit is selected, a blackhole route backs the default route. It stays when the exit is gone, when the agent stops or crashes, and after `zedhub down`. Only `zedhub exit clear`, or `zedhubd --clear-exit` with a stopped agent, ends it. `zedhub down` says so. After a revocation the user must select the exit again; after an outage traffic resumes by itself.
+6. **Families.** A family that the exit does not offer, or that the policy does not allow, is blocked and shown in the status.
+7. **LAN.** The local network is blocked too, unless the user chooses `--allow-lan`. This opens only directly attached networks.
+8. **DNS.** Queries go through the exit or fail. If the resolver of the host is not a public address, `zedhub exit set` needs `--dns` with a public resolver. The names of the controller, the relays and the proxy are resolved outside the tunnel by the agent itself, and only those.
+9. **Exit side.** The exit translates addresses in an own nftables table, only for the clients that the policy allows. Before that it drops everything to private, link-local, metadata, multicast and overlay addresses and to its own networks. The operator turns on IP forwarding.
+10. **Local control.** The operator group may use `exit set` and `exit clear`, as it may use `down`.
+11. **Older agents** keep everything else and see no exits. The policy routes list them.
+
+**Alternatives considered**: Host routes for the addresses of the controller and relays instead of a mark: they fail when an address changes. Direct traffic after `zedhub down`: easier for the user, but a silent change to unprotected traffic. `cidr:0.0.0.0/0` as the selector: it looks like it covers private networks.
+
+**Consequences**:
+
+- The exit sees all traffic that the application does not encrypt. The documentation and the command must say so.
+- Between the boot and the start of the agent, traffic is not blocked. An early unit can close this later.
+- Someone who works on a remote host over its public address can lock themselves out with `exit set`.
+- A host with strict reverse path filtering needs a sysctl that the agent does not set.
+- Linux only. Windows and macOS follow with P4-06 and P4-07.

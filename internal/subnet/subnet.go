@@ -24,6 +24,10 @@ var (
 	ErrTooMany       = errors.New("too many prefixes")
 )
 
+// Defaults are the prefixes of an exit node: IPv4, then IPv6 (ADR-216). Parse
+// refuses them, so that they never become a subnet route.
+var Defaults = [2]netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+
 // forbidden never leaves the host or the link, or is no unicast address. A
 // default route contains some of them, so it is refused too (AB-19).
 var forbidden = []netip.Prefix{

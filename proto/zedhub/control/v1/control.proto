@@ -213,6 +213,14 @@ message PolicyFilter {
   // Protocol 1.5 only. The recipient may connect to these destinations behind
   // the peer.
   repeated RouteRule outbound_route_rules = 4;
+  // Protocol 1.6 only (ADR-216). The recipient is an approved exit node and the
+  // peer may connect to the internet through it, never to a private address, to
+  // the overlay or to a network of the exit.
+  repeated PolicyRule inbound_exit_rules = 5;
+  // Protocol 1.6 only. The peer is an approved exit node that the recipient may
+  // use for the internet, if its user selects it. A family without a rule is not
+  // offered or not permitted.
+  repeated PolicyRule outbound_exit_rules = 6;
 }
 // RouteRule permits new connections to a part of an approved subnet route. The
 // overlay address of the other side is the source.
@@ -451,6 +459,17 @@ message SetAdvertisedRoutesRequest {
 message SetAdvertisedRoutesResponse {
   uint32 accepted_count = 1;
 }
+// SetExitOfferRequest replaces the offer of the node to be an exit node
+// (ADR-216). Without a family it withdraws the offer. An offer has no effect
+// before an administrator approves it.
+message SetExitOfferRequest {
+  bool ipv4 = 1;
+  bool ipv6 = 2;
+}
+message SetExitOfferResponse {
+  // False if the controller did not store the offer.
+  bool accepted = 1;
+}
 
 // ADR-067: only hello, then challenge request, then proof or ENROLL may
 // precede authorization. Empty/unknown-only and out-of-order payloads close it.
@@ -468,6 +487,7 @@ message AgentMessage {
     PublishCandidatesRequest publish_candidates = 10;
     RotateNodeKeyRequest rotate_node_key = 11;
     SetAdvertisedRoutesRequest set_advertised_routes = 12;
+    SetExitOfferRequest set_exit_offer = 13;
   }
 }
 
@@ -490,6 +510,7 @@ message ControllerMessage {
     EnrollPending enroll_pending = 13;
     RotateNodeKeyResponse rotate_node_key_response = 14;
     SetAdvertisedRoutesResponse set_advertised_routes_response = 15;
+    SetExitOfferResponse set_exit_offer_response = 16;
   }
 }
 

@@ -353,7 +353,7 @@ func TestV2RejectsRelayMapOn10AndInvalidMinorsAndInputs(t *testing.T) {
 		t.Fatalf("1.0 EnvelopeDigest(delta) accepted relay_map_update: %v", err)
 	}
 
-	for _, badMinor := range []uint32{6, 99, math.MaxUint32} {
+	for _, badMinor := range []uint32{7, 99, math.MaxUint32} {
 		if _, err := AuthorizationDigestForVersion(buildGoldenSnapshot().GetSnapshot(), badMinor); !errors.Is(err, ErrInvalidInput) || !errors.Is(err, controlproto.ErrUnsupportedVersion) {
 			t.Fatalf("bad minor %d auth err = %v", badMinor, err)
 		}

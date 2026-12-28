@@ -237,8 +237,10 @@ func TestJoinRoutes_RefusedCodesGiveEqual404(t *testing.T) {
 	netB := f.network(owner, "net-b", "100.65.0.0/16")
 	f.addUser("alice", f.grant(store.RoleMember, netA))
 	f.addUser("nobody")
+	f.addUser("auditor", f.grant(store.RoleNetworkAuditor, netA))
 	alice := f.login("alice")
 	nobody := f.login("nobody")
+	auditor := f.login("auditor")
 
 	_, otherCode, otherFP := f.makeJoinRequest(netB, 30, "other-net")
 	_, expCode, expFP := f.makeJoinRequest(netA, 31, "expired")
@@ -259,6 +261,7 @@ func TestJoinRoutes_RefusedCodesGiveEqual404(t *testing.T) {
 		{"malformed", alice, "not-a-code", freshFP},
 		{"other-network", alice, otherCode, otherFP},
 		{"no-role", nobody, freshCode, freshFP},
+		{"auditor", auditor, freshCode, freshFP},
 		{"expired", alice, expCode, expFP},
 	}
 

@@ -980,3 +980,53 @@ func TestSQLite_JoinRequests_FaultMatrixAfterReopen(t *testing.T) {
 }
 
 var _ = reflect.DeepEqual
+
+func TestAB15_JoinRequests_AuditorCannotConfirm(t *testing.T) {
+	ctx, s := context.Background(), newAccountStore(t)
+	net := addApprovalNetwork(t, s, "audited", "100.64.60.0/24", "fd00:60::/48", true)
+	other := addApprovalNetwork(t, s, "elsewhere", "100.64.61.0/24", "fd00:61::/48", true)
+	auditor := addUser(t, s, "auditor", inNet(store.RoleNetworkAuditor, &net), memberOf(other))
+	both := addUser(t, s, "both", inNet(store.RoleNetworkAuditor, &net), memberOf(net))
+
+	machine, code := randBytes32(t), randBytes32(t)
+	jr, err := createJoin(ctx, s, makeJoinParams(t, net, "audited", machine, randBytes32(t), code, t0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(user store.ID) error {
+		_, err := s.ConfirmJoinRequest(ctx, store.ConfirmJoinRequestParams{
+			CodeHMAC: code, MachinePubKey: machine, UserID: user, AllocateIPs: ipam.AllocateLowestFree,
+			NowUnix: t0 + 1, Audit: testAudit(store.AuditActionJoinConfirm, "join_request", &jr.RequestID, t0+1),
+		})
+		return err
+	}
+	before := dumpJoinState(t, s)
+	_, err = s.FindJoinRequestByCode(ctx, code, auditor, t0+1)
+	wantErr(t, "auditor lookup", err, store.ErrNotFound)
+	wantErr(t, "auditor confirmation", confirm(auditor), store.ErrNotFound)
+	if after := dumpJoinState(t, s); after != before {
+		t.Fatalf("a refused confirmation changed state:\n%s\nwant\n%s", after, before)
+	}
+	if err := confirm(both); err != nil {
+		t.Fatalf("auditor with a member role: %v", err)
+	}
+
+	// Approval checks the confirming account again.
+	bindings, err := s.ListRoleBindings(ctx, &net, store.PageRequest{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range bindings.Items {
+		if b.UserID != both || b.Role != store.RoleMember {
+			continue
+		}
+		if err := s.RevokeRole(ctx, store.RevokeRoleParams{BindingID: b.BindingID, NowUnix: t0 + 2, Audit: auditOf(store.AuditActionRoleRevoke)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = s.ApproveJoinRequest(ctx, store.ApproveJoinRequestParams{
+		NetworkID: net, RequestID: jr.RequestID, AllocateIPs: ipam.AllocateLowestFree,
+		NowUnix: t0 + 3, Audit: testAudit(store.AuditActionJoinApprove, "join_request", &jr.RequestID, t0+3),
+	})
+	wantErr(t, "approval for an account that is only an auditor now", err, store.ErrInvalidTransition)
+}

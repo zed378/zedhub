@@ -245,7 +245,9 @@ func auditWithTarget(in store.AuditInput, targetID store.ID) store.AuditInput {
 	return in
 }
 
-func loadActivePrincipalInNetworkTx(ctx context.Context, tx *sql.Tx, userID, networkID store.ID) (hasAccess, isAdmin bool, err error) {
+// loadConfirmerTx reports whether an account may confirm devices in a network.
+// An auditor role alone is read-only and does not count (ADR-215).
+func loadConfirmerTx(ctx context.Context, tx *sql.Tx, userID, networkID store.ID) (mayConfirm, isAdmin bool, err error) {
 	u, err := getUserTx(ctx, tx, userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
@@ -260,9 +262,9 @@ func loadActivePrincipalInNetworkTx(ctx context.Context, tx *sql.Tx, userID, net
 	if err != nil {
 		return false, false, err
 	}
-	isOwner := p.IsOwner()
 	roles := p.RolesIn(networkID)
-	return isOwner || len(roles) > 0, isOwner || slices.Contains(roles, store.RoleNetworkAdmin), nil
+	isAdmin = p.IsOwner() || slices.Contains(roles, store.RoleNetworkAdmin)
+	return isAdmin || slices.Contains(roles, store.RoleMember), isAdmin, nil
 }
 
 func loadCredentialTagsTx(ctx context.Context, tx *sql.Tx, networkID, credentialID store.ID) ([]store.ID, error) {
@@ -572,11 +574,11 @@ func confirmableJoinTx(ctx context.Context, tx *sql.Tx, codeHMAC [32]byte, userI
 	if jr.ExpiresAt <= nowUnix {
 		return nil, false, store.ErrNotFound
 	}
-	hasAccess, isAdmin, err := loadActivePrincipalInNetworkTx(ctx, tx, userID, jr.NetworkID)
+	mayConfirm, isAdmin, err := loadConfirmerTx(ctx, tx, userID, jr.NetworkID)
 	if err != nil {
 		return nil, false, err
 	}
-	if !hasAccess {
+	if !mayConfirm {
 		return nil, false, store.ErrNotFound
 	}
 	if jr.Purpose == store.JoinPurposeReauth && !isAdmin {
@@ -730,11 +732,11 @@ func (s *Store) ApproveJoinRequest(ctx context.Context, params store.ApproveJoin
 			return store.ErrInvalidTransition
 		}
 		if jr.ConfirmedByUserID != nil {
-			hasAccess, _, err := loadActivePrincipalInNetworkTx(ctx, tx, *jr.ConfirmedByUserID, jr.NetworkID)
+			mayConfirm, _, err := loadConfirmerTx(ctx, tx, *jr.ConfirmedByUserID, jr.NetworkID)
 			if err != nil {
 				return err
 			}
-			if !hasAccess {
+			if !mayConfirm {
 				return store.ErrInvalidTransition
 			}
 		}

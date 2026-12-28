@@ -114,11 +114,14 @@ func (s *discoSession) send(msg *controlv1.AgentMessage) error {
 	return nil
 }
 
-// registerKey sends the key without holding up the receive loop.
-func (s *discoSession) registerKey(now time.Time) {
+// registerKey sends the key without holding up the receive loop. It publishes
+// the session between the reservation and the send, so no other message goes
+// first and a caller that sees the key sent also finds the session.
+func (s *discoSession) registerKey(now time.Time, publish func(*discoSession)) {
 	if s.reserve(discoAwaitKey, now) != nil {
 		return
 	}
+	publish(s)
 	go func() {
 		_ = s.send(&controlv1.AgentMessage{Payload: &controlv1.AgentMessage_SetDiscoKey{
 			SetDiscoKey: &controlv1.SetDiscoKeyRequest{DiscoPublicKey: s.cfg.PublicKey[:]},

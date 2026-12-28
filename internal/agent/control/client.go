@@ -629,8 +629,7 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 			c.setTokenSession(tokenSession)
 			if c.cfg.Disco != nil {
 				disco = &discoSession{cfg: *c.cfg.Disco, stream: shared, cancelStream: cancelStream}
-				disco.registerKey(time.Now())
-				c.setDiscoSession(disco)
+				disco.registerKey(time.Now(), c.setDiscoSession)
 			}
 			if c.cfg.Paths != nil {
 				paths = newPathsSession(*c.cfg.Paths, shared, cancelStream)

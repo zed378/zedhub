@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
 	fs := flag.NewFlagSet("labinject", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, fault-controller, init-db, or publish-policy")
+	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, fault-controller, init-db, publish-policy, or subnet-route")
 	ifname := fs.String("ifname", "", "zhlab- interface name")
 	table := fs.String("table", filter.DefaultTableName, "nftables inet table name")
 	srcStr := fs.String("src", "", "source IPv4/IPv6 address")
@@ -65,7 +65,10 @@ func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
 	listenAddr := fs.String("listen", "", "fault-controller listen ip:port")
 	controllerID := fs.String("controller-id", "", "fault-controller ID")
 	dbPath := fs.String("db", "", "fault-controller SQLite DB path")
-	networkID := fs.String("network", "", "network ID for publish-policy")
+	networkID := fs.String("network", "", "network ID for publish-policy and subnet-route")
+	routeAction := fs.String("action", "", "list, approve, or revoke for subnet-route")
+	routeNode := fs.String("node", "", "node ID for subnet-route")
+	routePrefix := fs.String("prefix", "", "prefix for subnet-route")
 	policyPath := fs.String("policy-file", "", "policy document for publish-policy")
 	pepperPath := fs.String("pepper-file", "", "fault-controller 32-byte pepper file")
 	tlsCert := fs.String("tls-cert", "", "fault-controller TLS certificate PEM path")
@@ -120,6 +123,9 @@ func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
 
 	case "publish-policy":
 		return publishPolicy(ctx, *dbPath, *networkID, *policyPath)
+
+	case "subnet-route":
+		return subnetRoute(ctx, *dbPath, *networkID, *routeAction, *routeNode, *routePrefix, out)
 
 	case "fault-controller":
 		return runFaultController(ctx, FaultControllerConfig{

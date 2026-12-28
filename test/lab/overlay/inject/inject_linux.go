@@ -319,6 +319,13 @@ func readNFTStatus(ctx context.Context, ifname, tableName string, out io.Writer)
 	if gateOpen == nil {
 		gateOpen = []string{}
 	}
+	// A packet that no rule allows ends in a chain below the hook (ADR-214).
+	drops := func(chains ...string) (n uint64) {
+		for _, chain := range chains {
+			n += snap.Diagnostics.ChainDrops[chain]
+		}
+		return n
+	}
 	report := nftStatusReport{
 		Table:          snap.TableName,
 		Interface:      ifname,
@@ -327,9 +334,9 @@ func readNFTStatus(ctx context.Context, ifname, tableName string, out io.Writer)
 		Live6Count:     snap.Live6Count,
 		PreFragDrops:   snap.Diagnostics.ChainDrops["pre_frag"],
 		OutFragDrops:   snap.Diagnostics.ChainDrops["out_frag"],
-		InFilterDrops:  snap.Diagnostics.ChainDrops["in_filter"],
-		FwdFilterDrops: snap.Diagnostics.ChainDrops["fwd_filter"],
-		OutFilterDrops: snap.Diagnostics.ChainDrops["out_filter"],
+		InFilterDrops:  drops("in_filter", "route_in", "route_reply"),
+		FwdFilterDrops: drops("fwd_in", "fwd_serve", "route_serve", "fwd_out", "fwd_answer", "route_answer"),
+		OutFilterDrops: drops("out_filter", "route_out", "route_open"),
 		GateDrops:      snap.Diagnostics.ChainDrops["gate"],
 		EchoInDrops:    snap.Diagnostics.ChainDrops["echo_in"],
 		EchoInAccepts:  snap.Diagnostics.ChainAccepts["echo_in"],

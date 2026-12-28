@@ -42,8 +42,8 @@ func newManagementAPI(cfg Config, events *EventLogger, now func() time.Time) (ht
 	if err != nil {
 		return nil, fmt.Errorf("prepare password checks: %w", err)
 	}
-	// A nil clock is the monotonic one, so a clock change gives no extra attempts.
-	limits, err := loginlimit.New(nil)
+	// The monotonic clock (nil is time.Now), so a clock change gives no extra attempts.
+	limits, err := loginlimit.New(cfg.MonoNow)
 	if err != nil {
 		return nil, fmt.Errorf("prepare login limits: %w", err)
 	}

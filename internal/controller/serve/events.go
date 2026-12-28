@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zed378/zedhub/internal/controller/console"
 	"github.com/zed378/zedhub/internal/controller/relayfeed"
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
@@ -74,6 +75,18 @@ func (e *EventLogger) HistoryEpoch(err error) {
 
 // Listen records binding's result without a listener address or path (AB-21).
 func (e *EventLogger) Listen(err error) { e.emit("listen", controllerErrorClass(err), err != nil) }
+
+// Console records whether the embedded web console can be used (ADR-215).
+func (e *EventLogger) Console(err error) {
+	reason := controllerErrorClass(err)
+	switch {
+	case errors.Is(err, console.ErrNotBuilt):
+		reason = "not_built"
+	case errors.Is(err, console.ErrInvalidBuild):
+		reason = "invalid_build"
+	}
+	e.emit("console", reason, err != nil)
+}
 
 // Shutdown records controller server/publisher teardown outcome (AB-21).
 func (e *EventLogger) Shutdown(err error) { e.emit("shutdown", controllerErrorClass(err), err != nil) }

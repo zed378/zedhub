@@ -58,7 +58,10 @@ type ServerConfig struct {
 	// RelayFeed serves the relay state feed when set (ADR-166).
 	RelayFeed   relayv1.RelayControlServiceServer
 	RESTHandler http.Handler
-	HealthCheck func(context.Context) error
+	// ConsoleHandler serves the web console on every other path (ADR-215).
+	// Without it these paths do not exist.
+	ConsoleHandler http.Handler
+	HealthCheck    func(context.Context) error
 	// ErrorLogWriter receives fixed-category HTTP diagnostics; nil disables output (AB-21).
 	ErrorLogWriter io.Writer
 	// Now optionally overrides the clock used for per-stream rate windows.
@@ -68,7 +71,7 @@ type ServerConfig struct {
 	WriteDeadline     time.Duration // Defaults to 5s (ADR-046)
 }
 
-// Server hosts gRPC ControlService, /api/v1, and /healthz on one TLS 1.3 HTTP/2 listener.
+// Server hosts gRPC ControlService, /api/v1, /healthz, and the console on one TLS 1.3 HTTP/2 listener.
 type Server struct {
 	cfg        ServerConfig
 	admission  *AdmissionController
@@ -367,7 +370,11 @@ func (s *Server) routeHTTP2(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 			return
 		}
-		http.NotFound(w, r)
+		if s.cfg.ConsoleHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.cfg.ConsoleHandler.ServeHTTP(w, r)
 	}
 }
 

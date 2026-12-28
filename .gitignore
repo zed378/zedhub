@@ -1,5 +1,9 @@
 bin/
 dist/
+# The controller embeds this folder. Only the placeholder is tracked (ADR-215).
+!/internal/controller/console/dist/
+/internal/controller/console/dist/*
+!/internal/controller/console/dist/placeholder.html
 .tools/
 *.exe
 *.out

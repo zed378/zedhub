@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/controller/challenge"
+	"github.com/zed378/zedhub/internal/controller/console"
 	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/netmap"
@@ -101,7 +102,12 @@ func Run(ctx context.Context, cfg Config) error {
 	if restHandler == nil {
 		restHandler = httpapi.NewHandler()
 	}
+	var consoleHandler http.Handler
 	if cfg.Accounts != nil {
+		page, err := console.New(console.Files())
+		// A broken console must not stop the control service (ADR-215).
+		events.Console(err)
+		consoleHandler = page
 		api, err := newManagementAPI(cfg, events, now)
 		if err != nil {
 			events.Start(err)
@@ -219,6 +225,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Paths:                  hub,
 		RelayFeed:              feedHandler,
 		RESTHandler:            restHandler,
+		ConsoleHandler:         consoleHandler,
 		HealthCheck:            cfg.Repo.Ping,
 		ErrorLogWriter:         events.destination,
 	})

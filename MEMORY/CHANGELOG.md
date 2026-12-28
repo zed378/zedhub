@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Round 96, console foundation
+
+- The controller serves a web console at its own address when accounts are configured. People sign in, set up the second factor, and confirm a device that shows a login code (ADR-215). Administration screens follow with P4-03.
+- An account whose only role in a network is `network-auditor` can no longer confirm a device there. Give it the `member` role too if it needs a device.
+- Building a release needs `make console` first (Node 26, npm 12). `ZEDHUB_RELEASE=1 make build-all` refuses to build without it. Working on the Go code needs no Node.
+- The controller logs the event `console` at the start.
+
+Evidence: [round 96 record](records/2026-12-28-P4-02-round96-console-foundation.md).
+
 ## 2026-12-28: Round 95, subnet routes
 
 - A Linux agent offers the networks behind it with `advertiseRoutes` in `agent.json`. A route works after an administrator approves it and a policy rule allows the traffic (ADR-214).

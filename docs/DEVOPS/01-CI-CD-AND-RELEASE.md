@@ -50,7 +50,7 @@ job is reported as skipped, never counted as a passing phase gate.
 | `zedhub-controller` | Linux amd64, arm64 | Static binary, container image |
 | `zedhub-relay` | Linux amd64, arm64 | Static binary, container image |
 | `zedhubd`, `zedhub` | Linux amd64, arm64, armv7; Windows 10/11 (amd64; arm64 waiting for Wintun verification under PG-30); macOS amd64, arm64 | Binaries and platform packages |
-| Console | Static SvelteKit SPA, TypeScript strict (ADR-018) | Embedded with `go:embed` in Phase 4 |
+| Console | Static SvelteKit SPA, TypeScript strict (ADR-018) | Embedded with `go:embed`. Run `make console` before the release build; `ZEDHUB_RELEASE=1 make build-all` fails without a complete console (ADR-215). Two builds of the same source give the same files. |
 | Service integration | Linux services and Compose | Reference configuration under `deploy/` (`deploy/systemd/zedhubd.service` exists and sets `CAP_NET_BIND_SERVICE` with `ProtectSystem=strict`; plain `/etc/resolv.conf` hosts need a drop-in with `ReadWritePaths=/etc` for internal DNS, ADR-209; Compose definitions planned) |
 | Packages | Linux first (deb, rpm, tarball); Windows MSI with signed Wintun; macOS signed and notarized pkg (ADR-133) | P4 packaging and P5 release; upgrade via package, rollback installs previous package |
 

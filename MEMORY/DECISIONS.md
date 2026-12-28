@@ -3970,3 +3970,37 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - A second router for the same LAN needs the first approval to be revoked. There is a gap in between.
 - An upgrade of an agent to 1.5 moves the policy revision once if the network has approved routes (as ADR-203).
 - The filter table changes. An agent refuses a table that a killed older version left behind (as ADR-204).
+
+## ADR-215 — Console foundation: routes, session handling, build and delivery
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P4-02 (adds to ADR-018, ADR-195, ADR-196 and ADR-206) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen it. |
+
+**Context**: ADR-018 settles SvelteKit, TypeScript and static files inside the controller binary. The [specification](specs/P4-02-console-foundation.md) lists what was still open.
+
+**Decision** (numbers are initial values):
+
+1. **Auditors.** A person whose only role in a network is `network-auditor` cannot confirm a device there. The role table says that an auditor changes nothing, but the controller accepted any role. The controller enforces this, not the page.
+2. **Reset of the second factor.** Who must enroll again stays as built: accounts whose role needs a second factor. The text of ADR-195 point 7, which names every account, is corrected by this point.
+3. **Pages.** `/`, `/login` and `/device`. Secrets, codes and the steps of a login never appear in the address or the history.
+4. **Idle.** The page hides its content after 29 minutes without use and asks the controller before it shows anything again. It never polls, because that would extend the session.
+5. **Tabs.** A tab tells the others only that something changed. Each asks the controller itself.
+6. **Second factor.** The key is shown as text, with no QR code at first. Recovery codes need an explicit confirmation that they were saved.
+7. **Device.** The full fingerprint is shown. The person confirms the match, then confirms the device in a second step.
+8. **Language.** Indonesian and English after the browser setting, English otherwise. The choice is not stored.
+9. **Build.** The generated files are not committed. A placeholder is, so that Go builds without Node. A release build fails when it finds the placeholder or files that do not belong together.
+10. **Delivery.** Files with a hash in the name are cached for a year, everything else is not stored. The content security policy allows only own files and the one start script by its hash. Unknown paths below `/api` and the asset folder give `404`, not the page. A broken console never stops the control service.
+11. **Checks.** Unit and browser tests run on a developer machine with `make console-check`. The lab VM has no Node.
+12. **Lost answers.** If the answer to a change is lost, the page says that the result is unknown. It never repeats the change by itself.
+
+**Alternatives considered**: The specification lists them for each point.
+
+**Consequences**:
+
+- An auditor who wants to use a device needs the `member` role too.
+- Someone who reads a page for 29 minutes without touching it must wait for one check.
+- Building a release needs Node. Working on the Go code does not.

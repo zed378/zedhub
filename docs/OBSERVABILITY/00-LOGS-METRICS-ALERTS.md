@@ -71,6 +71,7 @@ configuration paths are included (AB-21).
 |---|---|
 | `start` | Startup completion/failure supplied by the process owner (wired in `cmd/zedhub-controller`, `admin`, and `serve`). |
 | `history_epoch` | `ADR-114` durable history-epoch reservation outcome during `serve.Run` (wired in `serve`). |
+| `console` | Whether the embedded console can be used, logged at the start when accounts are configured (ADR-215, wired in `serve`). `reason` is `not_built` or `invalid_build` on failure. |
 | `listen` | Listener bind result, without an address or path (wired in `serve`). |
 | `shutdown` | Controller server/publisher teardown outcome at the end of `serve.Run` (wired in `serve`). |
 | `maintenance` | A failed maintenance pass, including audit pruning, or the first success after a failure (ADR-153, ADR-210). Ordinary passes and passes interrupted by shutdown are not logged. |

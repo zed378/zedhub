@@ -1,6 +1,6 @@
 # 00 — Identity and Sessions
 
-**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). Management routes check roles since P3-04 (ADR-198). Interactive login and manual approval are implemented in round 88 (P3-08, ADR-205, ADR-206; verified on the lab VM); the console login page is planned for `P4-02`. Online key rotation and `zedhub up --reauth` are implemented in round 89 (ADR-208, verified on the lab VM, Linux only on the agent). API tokens are implemented in P4-01 (ADR-213). OIDC is not implemented. Baseline: 2026-12-02.
+**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). Management routes check roles since P3-04 (ADR-198). Interactive login and manual approval are implemented in round 88 (P3-08, ADR-205, ADR-206; verified on the lab VM); the console has the login pages since P4-02 (ADR-215). Online key rotation and `zedhub up --reauth` are implemented in round 89 (ADR-208, verified on the lab VM, Linux only on the agent). API tokens are implemented in P4-01 (ADR-213). OIDC is not implemented. Baseline: 2026-12-02.
 
 This document specifies how people and nodes authenticate to Zedhub, how browser sessions relate to administrative authority, and which identity decisions remain open. Parts that are not implemented are named as planned. Administrative permissions belong to [Admin RBAC](01-ADMIN-RBAC.md); packet access belongs to [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -39,7 +39,7 @@ All numeric values above are `initial value`. This specification supplies no imp
 
 ## Browser sessions
 
-Accepted ADR-018 (Q-07) selects a SvelteKit static SPA using the static adapter and TypeScript strict mode, embedded in the controller with `go:embed`. The planned console uses same-origin cookie sessions with CSRF protection. ADR-137 sets the session lifetimes below.
+Accepted ADR-018 (Q-07) selects a SvelteKit static SPA using the static adapter and TypeScript strict mode, embedded in the controller with `go:embed`. The console uses same-origin cookie sessions with CSRF protection. ADR-137 sets the session lifetimes below.
 
 Under [ADR-034](../../MEMORY/DECISIONS.md#adr-034--cloudflare-accepted-as-a-trusted-edge-for-the-control-plane-and-console), the ADR-021 Cloudflare Tunnel deployment accepts Cloudflare as a trusted edge and trusted web origin. Cloudflare can read and alter control-plane traffic and SPA delivery, including netmaps, enrollment pre-auth keys, console passwords, TOTP submissions and session cookies. Node private keys and plaintext user traffic are not exposed. There is no inner encrypted channel. The cloudflared-to-controller origin path requires private-CA mTLS (ADR-084). ADR-147 defers origin client-certificate verification and SG-17 to Phase 5 release acceptance. Phase 1 stream evidence establishes neither origin authentication nor trust in `CF-Connecting-IP`. HttpOnly cookies, TOTP, CSRF tokens and log redaction do not protect against the TLS terminator. Machine signatures prove machine-key possession but do not make a malicious edge harmless. Operators who cannot accept this trust boundary must run the controller on its own public address, a supported ADR-021 topology.
 

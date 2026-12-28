@@ -12,7 +12,7 @@ Member nodes require no public IP. The controller and at least one relay must ne
 
 | Decision or input | Treatment |
 |---|---|
-| Q-07 / ADR-018 | SvelteKit static SPA with TypeScript strict and `go:embed` is Proposed. Obtain console-stack confirmation before stack-specific implementation. |
+| Q-07 / ADR-018 | SvelteKit static SPA with TypeScript strict and `go:embed` is accepted (Q-07 answered 2026-12-02). |
 | Q-09 | First-release platform selection needs an owner answer. This phase's specified exit still includes Windows and macOS E2E; narrowing it requires an explicit design change. |
 | Q-03 | Relay inventory and bandwidth costs inform operations; do not invent regions or budgets. |
 | Q-10 | Audit events are kept one year and operational logs 30 days (`initial values`, accepted 2026-12-02). |
@@ -38,8 +38,8 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO — stack confirmation pending / console, controller |
-| Depends on | Q-07 owner answer; Phase 3 exit gate |
+| Status / surface | DONE 2026-12-28 (ADR-215, [specification](../MEMORY/specs/P4-02-console-foundation.md), [record](../MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md)); rest work PG-59 / console, controller |
+| Depends on | Q-07 (answered); Phase 3 exit gate |
 | Specification required | Yes — browser trust and session integration |
 | References | [Console](../docs/FRONTEND/00-CONSOLE.md), [identity and sessions](../docs/AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md), [API standards](../docs/API/00-API-STANDARDS.md), [decisions](../MEMORY/DECISIONS.md) |
 | Goal | Serve the agreed static SPA from the controller with same-origin cookie sessions and CSRF protection. |

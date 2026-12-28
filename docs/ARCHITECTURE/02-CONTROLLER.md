@@ -8,7 +8,7 @@ This document specifies `zedhub-controller` as Zedhub's coordination and adminis
 
 The deployment target is Linux amd64/arm64 as a static binary or container image.
 The reference deployment places the controller behind Cloudflare Tunnel, with the planned Phase 2 relay on its own VPS (ADR-021).
-One controller hostname and HTTPS endpoint serves gRPC over HTTP/2. The planned REST API and console use distinct paths on that endpoint (ADR-035, ADR-039).
+One controller hostname and HTTPS endpoint serves gRPC over HTTP/2. The REST API and the console use distinct paths on that endpoint (ADR-035, ADR-039, ADR-215).
 Cloudflare accepts public TCP 443 (`initial value`) and `cloudflared` connects to a private HTTPS origin on TCP 8443 (`initial value`). The origin hop is never plaintext (ADR-039). An operator private CA issues the origin certificate. ADR-084 calls for a dedicated `cloudflared` client certificate with documented rotation. The origin listener is not publicly exposed. Under ADR-121 (PG-36), controller serve enforces a `5 s` (`initial value`) shutdown timeout and a `64 KiB` (`initial value`) size limit on each certificate and CA file. With `--origin-mtls`, the listener requires a client certificate that chains to the configured CA. Phase 1 does not trust `CF-Connecting-IP` or `X-Forwarded-For`. ADR-147 defers ADR-084 origin client-certificate verification and SG-17 to Phase 5 release acceptance. P1-14 still requires the operator's long-lived tunnel stream test (ADR-085, ADR-119, ADR-147). Under ADR-124 and ADR-125, the controller logs to `stderr` as `slog` text with fixed category fields and UTC host-clock timestamps (no sensitive diagnostic mode), and is required to expose Prometheus text metrics (`zedhub_*` names, bounded category labels) only on an internal listener, never on the public tunnel.
 
 Controller startup reads each TLS certificate, CA and companion key through `serve.ReadTLSFile` with a `10 s` deadline (`initial value`, ADR-141), in addition to the byte limit above. A read timeout fails closed without returning TLS material.
@@ -91,7 +91,7 @@ Subnet routes are stored in [`subnet_routes`](../DATABASE/00-DATA-MODEL.md) and 
 The controller compiles default-deny policy into peer visibility and packet filters. It compiles the view of one node when it reads the netmap of that node, in the same read transaction, and keeps no compiled copy (ADR-202).
 It must not distribute unrelated network peers as a convenience for traversal or DNS. Since round 90 (P3-09, ADR-209), it stores installation `base_domain` in `dns_settings` (default `zedhub.internal`, `owner` only) and per-network DNS toggle plus split routes in `network_dns` (off by default, migration 16), distributing `DnsConfig` and `node_name` on protocol `1.4` without changing `policy_revision` (verified on the lab VM).
 Agent AllowedIPs are restricted to peer addresses and approved routes.
-The planned console must use the same REST capabilities as other administrators, with no console-only authorization bypass.
+The console must use the same REST capabilities as other administrators, with no console-only authorization bypass.
 
 ## Persistence and availability
 

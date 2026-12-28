@@ -32,7 +32,7 @@ ADR-018 and Q-07 select the console stack for Phase 4.
 | Database | Serve as a data-plane transport | Stores coordination and administration state only |
 
 All executable components are Go in one module with a pinned toolchain (ADR-001).
-The planned browser console uses TypeScript strict and a static SvelteKit build embedded with `go:embed`.
+The browser console uses TypeScript strict and a static SvelteKit build embedded with `go:embed`.
 The [repository structure](../ENGINEERING/01-REPOSITORY-STRUCTURE.md) defines planned source ownership; these source directories are not evidence of implementation.
 
 ## Interface catalog

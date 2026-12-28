@@ -1,12 +1,14 @@
 # 00 — Console
 
-**Status:** Specified: ADR-018 and ADR-129 directions accepted for Phase 4; console unimplemented.
+**Status:** Sign-in, the second factor, the account page and the confirmation of a device are implemented (P4-02, ADR-215) and tested in the browser engines of Playwright. The administrative areas below are not (P4-03).
 
 This document specifies the scope and security behavior of the Zedhub web console embedded in the controller. It provides administrators with a browser interface to the management REST API while keeping the API as the shared contract for every administrative capability.
 
 ## Delivery and technology
 
 The console is a static single-page application embedded in **zedhub-controller** and served from the controller's origin. Accepted ADR-018 (Q-07) selects SvelteKit with its static adapter and strict TypeScript, embedded using Go embed, built in Phase 4 (`P4`); React was the rejected alternative.
+
+The controller serves the console only when accounts are configured. Pages are `/`, `/login` and `/device`. An unknown path below `/api`, `/healthz`, `/_app` or a gRPC service gives an error, never the page. The content security policy allows only the files of the console and its one start script by hash. Files with a hash in the name are cached for a year, everything else is not stored. If the console was not built or its files do not match their checksums, the controller shows a placeholder, logs the event `console` and keeps running (ADR-215).
 
 The console uses the controller's REST API under **/api/v1**. It does not connect directly to the database, relay, or agent and does not have server-only administrative actions. Every console capability has a corresponding REST API operation.
 
@@ -17,6 +19,12 @@ Administrators and users sign in using the supported local-account or optional O
 The controller authorizes every request. Console route guards and hidden controls may improve navigation but are not security controls. On an authentication or authorization failure, the console must not present stale data as current or imply that a denied operation succeeded.
 
 The console must not display private keys, passwords, TOTP secrets, session cookie values, or API token values after their one-time issuance flow. Secret-bearing values must not be placed in browser logs, URLs, analytics, or persistent client storage.
+
+The page hides its content after 29 minutes without use (`initial value`) and asks the controller before it shows anything again. It never polls, because that would extend the session. Tabs tell each other only that something changed. The language follows the browser and can be switched; the choice is not stored.
+
+## Confirming a device
+
+A person enters the code that the device shows, compares all eight groups of the fingerprint, ticks that they match, and confirms in a separate step. The page shows the network, the account and what the confirmation does. It tells a device that waits for an administrator apart from an active one. If the answer to the confirmation is lost, it says that the result is unknown. Every unusable code gives the same message.
 
 ## Administrative areas
 
@@ -59,7 +67,7 @@ The console supports keyboard navigation, visible focus, programmatic labels for
 
 Focus moves to meaningful headings or error summaries after navigation and failed submission, while preserving a visible focus indicator. Dialogs and menus support keyboard entry and exit and do not trap focus after they close.
 
-The accessibility target is WCAG 2.2 level AA (`target`, verified in Phase 4 `P4-03` with automated checks plus keyboard-only and screen-reader passes). Under ADR-129 (PG-26, Phase 4 targets and requirements, not yet implemented), the console supports the last `2` releases (`target`) of Chrome, Firefox, Safari, and Edge, responsive widths from `360 px` (`target`), English and Indonesian localization from 1.0 (with string-catalog tests for missing keys), and an own small design system without a heavy UI framework. Detailed visual tokens and layouts are specified in Phase 4 (`P4-02`). No conformance is claimed before it is tested.
+The accessibility target is WCAG 2.2 level AA (`target`, verified in Phase 4 `P4-03` with automated checks plus keyboard-only and screen-reader passes). Under ADR-129 (PG-26), the console targets the last `2` releases (`target`) of Chrome, Firefox, Safari, and Edge, responsive widths from `360 px` (`target`), English and Indonesian localization from 1.0 (with string-catalog tests for missing keys), and an own small design system without a heavy UI framework. Tokens and layout are in the [design notes](../../console/DESIGN.md), a draft until the owner has seen it. The pages of P4-02 pass axe and a keyboard-only run in both languages and themes. A screen reader and the release versions of the browsers have not been tested (PG-59), so no conformance is claimed.
 
 ## References
 

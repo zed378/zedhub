@@ -6,7 +6,7 @@ A self-hosted L3 mesh VPN under development. The design uses WireGuard for encry
 
 ## Intended capabilities
 
-This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Scripts can use that API with scoped tokens. Keys expire, and devices can find each other by name. A device can give others access to the network behind it, after an administrator approves the route. The console, exit nodes and the Windows and macOS agents are Phase 4; they are not available yet.
+This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Scripts can use that API with scoped tokens. Keys expire, and devices can find each other by name. A device can give others access to the network behind it, after an administrator approves the route. The web console lets people sign in, set up the second factor and confirm a device. Its administration screens, exit nodes and the Windows and macOS agents are not available yet.
 
 - Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
 - Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.
@@ -43,7 +43,7 @@ In the target system, member devices need no public IP. The controller and at le
 
 ## Planned full-system enrollment
 
-The sequence below describes the target system, including the future console. Today a separately running Linux daemon handles enrollment through the local CLI. Interactive login works, but its code is confirmed through the HTTP API until the console exists.
+The sequence below describes the target system, including administration in the console. Today a separately running Linux daemon handles enrollment through the local CLI. For an interactive login, a person confirms the code of the device in the console.
 
 1. An administrator creates a pre-auth key in the console or API, or the user signs in interactively through the controller's login page.
 2. `zedhub up` asks the running agent to enroll; the agent generates its keys locally and connects outbound to the controller over TLS on port 443.
@@ -55,7 +55,7 @@ Established tunnels are required to continue with the last netmap only within th
 
 ## Target components
 
-Roles and platforms below describe the intended system, not shipped platform support. Only the Linux userspace WireGuard backend is wired (ADR-118). The console remains later work, and local DNS works on Linux only.
+Roles and platforms below describe the intended system, not shipped platform support. Only the Linux userspace WireGuard backend is wired (ADR-118). The console has no administration screens yet, and local DNS works on Linux only.
 
 | Component | Binary | Runs on | Role |
 |---|---|---|---|
@@ -66,7 +66,7 @@ Roles and platforms below describe the intended system, not shipped platform sup
 | Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap, network, pre-auth key, node and grant administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
-The Go services are intended to ship as binaries and container images managed with Docker Compose or systemd. The planned console uses SvelteKit and TypeScript (ADR-018). Packaging and platform support require release evidence (ADR-133); compilation alone does not establish runtime support. Decisions are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md).
+The Go services are intended to ship as binaries and container images managed with Docker Compose or systemd. The console uses SvelteKit and TypeScript (ADR-018). Packaging and platform support require release evidence (ADR-133); compilation alone does not establish runtime support. Decisions are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md).
 
 ## Security model in brief
 
@@ -86,7 +86,7 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 4 active; see progress board |
 | [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
-| `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, console placeholder, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`console/` and `pkg/` are placeholders); capability acceptance remains phase-gated |
+| `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, web console, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`pkg/` is a placeholder); capability acceptance remains phase-gated |
 
 ## Roadmap
 

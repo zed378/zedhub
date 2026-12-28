@@ -12,7 +12,7 @@ This document describes the local development entry points, agent process contra
 | Contract tools | `buf` v1.47.2, `protoc-gen-go` v1.36.12, `protoc-gen-go-grpc` v1.6.2 (`ADR-086`). |
 | Static analysis | `golangci-lint` v2.15.0, `staticcheck` v0.8.2, `gosec` v2.30.0 (with `-exclude-generated`), `govulncheck` v1.8.0, `gitleaks` v8.28.0 (`ADR-053`). |
 | NAT lab host | Linux with network namespaces, `nftables 1.1.6` (`ADR-100`) and `strace` (overlay lab); controlled privilege for `zhlab-`-scoped lab setup. |
-| Console tools | ADR-018 accepted (Q-07: SvelteKit static SPA, TypeScript strict); console implementation and toolchain pin remain Phase 4 (`P4-02`). |
+| Console tools | Node 26 and npm 12, only for the console (ADR-018, ADR-215). Exact versions are in `console/package.json`. The Go code builds and tests without them. |
 | CI | No CI for now; record local command evidence per [ADR-025](../../MEMORY/DECISIONS.md#adr-025--no-ci-for-now). |
 | Signing | The release-signing skeleton targets keyless signing with one dedicated identity and offline bundle verification (ADR-023, ADR-028). |
 
@@ -27,7 +27,9 @@ This document describes the local development entry points, agent process contra
 | `make test` | Unit and non-privileged integration tests with `-race`. Requires a supported host and C compiler. | Named suites and failures. No silent dependency skips. |
 | `make test-lab` | Privileged Linux NAT topology and connectivity scenarios. | Topology, path evidence, results, and cleanup evidence. |
 | `make test-abuse` | Applicable AB-nn security regression scenarios. | Explicit AB-nn-to-test mapping and results. |
-| `make build-all` | Build the supported component OS/architecture matrix. | Artifact matrix with successes and failures. |
+| `make console` | Install the locked packages, check types and build the console into the controller sources. | Number of copied files. |
+| `make console-check` | The same, then unit tests and browser tests against a real controller on the local host. The browsers are a separate download: `npx playwright install chromium firefox webkit`. | Passed tests per engine. |
+| `make build-all` | Build the supported component OS/architecture matrix. With `ZEDHUB_RELEASE=1` it needs a built console. | Artifact matrix with successes and failures. |
 
 These entry points support [Phase 0](../../TASKS/PHASE-0-FOUNDATION.md) and [Phase 1](../../TASKS/PHASE-1-CORE-OVERLAY.md). GNU make, race-enabled tests, and the privileged NAT lab run on the Linux lab host. The lab uses a dedicated or explicitly isolated Linux VM with explicit `nftables` profiles per [ADR-027](../../MEMORY/DECISIONS.md#adr-027--nat-lab-explicit-nftables-profiles-on-a-dedicated-linux-vm). Phase 0 `test/lab/run.sh` is implemented. Phase 1 extends `test/abuse` and adds `test/lab/overlay/` (`run.sh`, `s4.sh`, `s5.sh`, `s6.sh`, `s8.sh`, `abandon-pending.sh`, `p115.sh`, `inject/`, `cmd/labtls`) and `test/lab/tunnel/` (`ADR-119`). See [Phase 1 contracts and evidence limits](#phase-1-contracts-and-evidence-limits) for recorded results. A suite that does not yet pass a scenario must not report that scenario as passed.
 

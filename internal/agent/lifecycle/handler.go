@@ -104,9 +104,16 @@ type Status struct {
 	KeyExpiringSoon  bool  `json:"keyExpiringSoon,omitempty"`
 	KeyChangePending bool  `json:"keyChangePending,omitempty"`
 	// DNSState is empty while the overlay is down (ADR-209).
-	DNSState      string       `json:"dnsState,omitempty"`
-	DNSBaseDomain string       `json:"dnsBaseDomain,omitempty"`
-	Peers         []StatusPeer `json:"peers"`
+	DNSState      string `json:"dnsState,omitempty"`
+	DNSBaseDomain string `json:"dnsBaseDomain,omitempty"`
+	// Subnet routes (ADR-214): what this node offers, whether the controller took
+	// the list, the families that the kernel does not forward, and the approved
+	// routes that overlap a network of this host.
+	AdvertisedRoutes []string     `json:"advertisedRoutes,omitempty"`
+	AdvertisedState  string       `json:"advertisedState,omitempty"`
+	ForwardingOff    []string     `json:"forwardingOff,omitempty"`
+	RouteConflicts   []string     `json:"routeConflicts,omitempty"`
+	Peers            []StatusPeer `json:"peers"`
 }
 
 type StatusPeer struct {

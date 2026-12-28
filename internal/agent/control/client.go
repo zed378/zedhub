@@ -160,7 +160,9 @@ type ClientConfig struct {
 	// Disco enables disco key registration and hints from protocol 1.1 on.
 	Disco *DiscoConfig
 	// Paths enables home relay and candidate publishing from protocol 1.1 on.
-	Paths         *PathsConfig
+	Paths *PathsConfig
+	// Routes offers the prefixes behind this node from protocol 1.5 on.
+	Routes        *RoutesConfig
 	StateObserver func(ClientStatus)
 	// AttemptObserver receives the already sanitized error that ended a connect
 	// attempt, for operator diagnostics. It never sees credentials (AB-21).
@@ -528,10 +530,15 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 	var tokenSession *relayTokenSession
 	var disco *discoSession
 	var paths *pathsSession
+	var routes *routesSession
 	var watchdog *silenceWatchdog
 	defer func() {
 		if watchdog != nil {
 			watchdog.stopAndWait()
+		}
+		if routes != nil {
+			cancelStream(streamCause)
+			<-routes.done
 		}
 		if paths != nil {
 			c.clearPathsSession(paths)
@@ -606,6 +613,12 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 			}
 			continue
 		}
+		if resp := msg.GetSetAdvertisedRoutesResponse(); resp != nil {
+			if err := routes.handle(resp); err != nil {
+				return healthy, false, err
+			}
+			continue
+		}
 		env := msg.GetNetmap()
 		if env == nil {
 			return healthy, false, errors.New("unexpected non-netmap message after authentication")
@@ -636,6 +649,12 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 				c.setPathsSession(paths)
 				paths.notifyReady()
 			}
+			if c.cfg.Routes != nil && selectedVer.Minor >= controlproto.SubnetRoutesMinor {
+				routes = offerRoutes(*c.cfg.Routes, shared, cancelStream)
+			}
+		}
+		if !subscriptionReady && c.cfg.Routes != nil && selectedVer.Minor < controlproto.SubnetRoutesMinor {
+			c.cfg.Routes.report(RoutesUnsupported)
 		}
 		healthy = true
 		subscriptionReady = true

@@ -15,6 +15,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/admission"
 	"github.com/zed378/zedhub/internal/diag"
+	"github.com/zed378/zedhub/internal/subnet"
 )
 
 const (
@@ -125,7 +126,7 @@ type Dataplane interface {
 	Teardown(ctx context.Context) error
 }
 
-// ValidateDeviceSpec checks narrow AllowedIPs, exact host addresses, and P1 MTU.
+// ValidateDeviceSpec checks exact host addresses, approved routes and the P1 MTU.
 func ValidateDeviceSpec(spec DeviceSpec) error {
 	if _, ok := spec.PrivateKey.copyBytes(); !ok {
 		return fmt.Errorf("%w: missing private key", ErrInvalidConfig)
@@ -170,6 +171,29 @@ func ValidateDeviceSpec(spec DeviceSpec) error {
 			addresses[p.Addr()] = true
 		}
 	}
+	return validateSubnetRoutes(spec.Peers, addresses)
+}
+
+// validateSubnetRoutes allows one peer for each address behind a subnet router.
+// WireGuard would move an overlapping prefix to the last peer (AB-18).
+func validateSubnetRoutes(peers []admission.WireGuardPeer, hosts map[netip.Addr]bool) error {
+	var all []netip.Prefix
+	for _, peer := range peers {
+		if len(peer.Routes) > subnet.MaxPerNode {
+			return fmt.Errorf("%w: too many subnet routes", ErrInvalidConfig)
+		}
+		for _, r := range peer.Routes {
+			if _, err := subnet.Parse(r.String()); err != nil || subnet.Overlaps(r, all) {
+				return fmt.Errorf("%w: invalid subnet route", ErrInvalidConfig)
+			}
+			all = append(all, r)
+		}
+	}
+	for addr := range hosts {
+		if slices.ContainsFunc(all, func(r netip.Prefix) bool { return r.Contains(addr) }) {
+			return fmt.Errorf("%w: subnet route covers an overlay address", ErrInvalidConfig)
+		}
+	}
 	return nil
 }
 
@@ -189,6 +213,7 @@ func BuildDeviceSpec(priv PrivateKey, listenPort int, view *admission.ValidatedV
 	// P1-09 plans must remain immutable while the barrier owns its candidate.
 	for i := range spec.Peers {
 		spec.Peers[i].AllowedIPs = slices.Clone(view.Peers[i].AllowedIPs)
+		spec.Peers[i].Routes = slices.Clone(view.Peers[i].Routes)
 		if view.Peers[i].Endpoint != nil {
 			ep := *view.Peers[i].Endpoint
 			spec.Peers[i].Endpoint = &ep

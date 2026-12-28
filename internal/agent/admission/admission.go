@@ -55,6 +55,9 @@ type LocalIdentity struct {
 	NetworkID     string
 	NodeID        string
 	NodePublicKey [32]byte
+	// AdvertisedRoutes are the prefixes that the configuration of this host offers.
+	// The node forwards nothing else, whatever the controller sends (AB-18).
+	AdvertisedRoutes []netip.Prefix
 }
 
 // SelfConfig holds the recipient node's own view fields.
@@ -72,6 +75,7 @@ type PeerConfig struct {
 	NodeID              string
 	NodePublicKey       [32]byte
 	AllowedIPs          []netip.Prefix
+	Routes              []netip.Prefix // approved subnet routes behind the peer (ADR-214)
 	Endpoints           []netip.AddrPort
 	LifecycleState      NodeLifecycleState
 	NodeKeyExpiresUnixS int64
@@ -144,12 +148,32 @@ type PolicyRule struct {
 type PolicyRules struct {
 	Inbound  []PolicyRule
 	Outbound []PolicyRule
+	// What the peers reach behind this node, and what it reaches behind them.
+	InboundRoutes, OutboundRoutes []RouteRule
+}
+
+// RouteRule permits new connections through a subnet router. Destination lies
+// behind this node for an inbound rule and behind the peer for an outbound one.
+type RouteRule struct {
+	PeerNodeID  string
+	Destination netip.Prefix
+	Protocol    RuleProtocol
+	Ports       []PortRange
 }
 
 // ServicePermission allows Src to open connections to the ports of Dst.
 type ServicePermission struct {
 	Src, Dst netip.Addr
 	Ports    PortRange
+}
+
+// RoutePermission allows Src to open connections to a range of addresses behind a
+// subnet router. Ports is empty for echo.
+type RoutePermission struct {
+	Src         netip.Addr
+	First, Last netip.Addr
+	Protocol    RuleProtocol
+	Ports       PortRange
 }
 
 // AddressPair4 is an ordered (source, destination) IPv4 tuple in grant_in4 / grant_out4.
@@ -179,6 +203,9 @@ type FilterPolicy struct {
 	// destination and first port.
 	TCPIn4, TCPIn6, TCPOut4, TCPOut6 []ServicePermission
 	UDPIn4, UDPIn6, UDPOut4, UDPOut6 []ServicePermission
+	// Permissions through this router and through others (ADR-214), sorted by
+	// source, protocol, first address and first port.
+	RouteIn4, RouteIn6, RouteOut4, RouteOut6 []RoutePermission
 }
 
 // WireGuardPeer is the validated peer configuration applied via wgctrl (ADR-002, Hard rule 6).
@@ -186,8 +213,14 @@ type WireGuardPeer struct {
 	NodeID      string
 	PublicKey   [32]byte
 	AllowedIPs  []netip.Prefix
+	Routes      []netip.Prefix // approved subnet routes, in addition to AllowedIPs
 	Endpoint    *netip.AddrPort
 	PathManaged bool
+}
+
+// Prefixes returns everything that WireGuard accepts from the peer (hard rule 6).
+func (p WireGuardPeer) Prefixes() []netip.Prefix {
+	return slices.Concat(p.AllowedIPs, p.Routes)
 }
 
 // ValidatedView is an immutable, pre-validated admission plan for the deny barrier.
@@ -272,6 +305,10 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 	}
 	if len(view.InboundGrants) > controlproto.MaxInboundGrantsPerView {
 		return nil, fmt.Errorf("%w: inbound grants exceed %d", ErrInvalidView, controlproto.MaxInboundGrantsPerView)
+	}
+
+	if err := validateRoutes(view.Peers, selfPrefixes); err != nil {
+		return nil, err
 	}
 
 	seenPeerIDs := make(map[string]peerAddrs, len(view.Peers))
@@ -369,13 +406,14 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 			NodeID:      peer.NodeID,
 			PublicKey:   peer.NodePublicKey,
 			AllowedIPs:  allowed,
+			Routes:      slices.Clone(peer.Routes),
 			Endpoint:    endpointCopy,
 			PathManaged: peer.PathManaged,
 		})
 	}
 
 	if view.Policy != nil {
-		if err := policy.compileRules(view, peerAddrs{selfV4, selfV6}, seenPeerIDs); err != nil {
+		if err := policy.compileRules(view, peerAddrs{selfV4, selfV6}, seenPeerIDs, local.AdvertisedRoutes); err != nil {
 			return nil, err
 		}
 	}
@@ -521,6 +559,9 @@ func sortPolicyAndPeers(p *FilterPolicy, peers []WireGuardPeer) {
 			return cmp.Or(a.Src.Compare(b.Src), a.Dst.Compare(b.Dst), cmp.Compare(a.Ports.From, b.Ports.From))
 		})
 	}
+	for _, permissions := range [][]RoutePermission{p.RouteIn4, p.RouteIn6, p.RouteOut4, p.RouteOut6} {
+		slices.SortFunc(permissions, CompareRoutes)
+	}
 	slices.SortFunc(peers, func(a, b WireGuardPeer) int {
 		return cmp.Compare(a.NodeID, b.NodeID)
 	})
@@ -543,13 +584,17 @@ func comparePair6(a, b AddressPair6) int {
 func cloneView(v View) View {
 	out := v
 	if v.Policy != nil {
-		out.Policy = &PolicyRules{Inbound: cloneRules(v.Policy.Inbound), Outbound: cloneRules(v.Policy.Outbound)}
+		out.Policy = &PolicyRules{
+			Inbound: cloneRules(v.Policy.Inbound), Outbound: cloneRules(v.Policy.Outbound),
+			InboundRoutes: cloneRouteRules(v.Policy.InboundRoutes), OutboundRoutes: cloneRouteRules(v.Policy.OutboundRoutes),
+		}
 	}
 	out.Self.Addresses = slices.Clone(v.Self.Addresses)
 	out.Peers = make([]PeerConfig, len(v.Peers))
 	for i, p := range v.Peers {
 		out.Peers[i] = p
 		out.Peers[i].AllowedIPs = slices.Clone(p.AllowedIPs)
+		out.Peers[i].Routes = slices.Clone(p.Routes)
 		out.Peers[i].Endpoints = slices.Clone(p.Endpoints)
 	}
 	out.InboundGrants = make([]InboundGrant, len(v.InboundGrants))

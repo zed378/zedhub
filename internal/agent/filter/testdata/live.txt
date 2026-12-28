@@ -3,7 +3,7 @@ table inet zhlab-smoke {
 		type ifname
 		size 1	# count 1
 		flags timeout
-		elements = { "zhlab-wg" timeout 30s expires 29s954ms }
+		elements = { "zhlab-wg" timeout 30s expires 29s964ms }
 	}
 
 	set self4 {
@@ -61,7 +61,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 5s
 		gc-interval 1s
-		elements = { 100.64.0.1 . 100.64.0.3 . 7 . 9 expires 4s975ms }
+		elements = { 100.64.0.1 . 100.64.0.3 . 7 . 9 expires 4s983ms }
 	}
 
 	set live6 {
@@ -70,7 +70,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 5s
 		gc-interval 1s
-		elements = { fd00:db8::1 . fd00:db8::3 . 7 . 9 expires 4s975ms }
+		elements = { fd00:db8::1 . fd00:db8::3 . 7 . 9 expires 4s983ms }
 	}
 
 	set tcp_in4 {
@@ -137,7 +137,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 2m
 		gc-interval 10s
-		elements = { 100.64.0.1 . 40000 . 100.64.0.3 . 22 timeout 2h4m expires 2h3m59s975ms }
+		elements = { 100.64.0.1 . 40000 . 100.64.0.3 . 22 timeout 2h4m expires 2h3m59s983ms }
 	}
 
 	set tcp_flow6 {
@@ -146,7 +146,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 2m
 		gc-interval 10s
-		elements = { fd00:db8::1 . 40000 . fd00:db8::3 . 22 timeout 2h4m expires 2h3m59s974ms }
+		elements = { fd00:db8::1 . 40000 . fd00:db8::3 . 22 timeout 2h4m expires 2h3m59s982ms }
 	}
 
 	set tcp_fin4 {
@@ -155,7 +155,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 2m
 		gc-interval 10s
-		elements = { 100.64.0.1 . 40001 . 100.64.0.3 . 22 expires 1m59s974ms }
+		elements = { 100.64.0.1 . 40001 . 100.64.0.3 . 22 expires 1m59s982ms }
 	}
 
 	set tcp_fin6 {
@@ -164,7 +164,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 2m
 		gc-interval 10s
-		elements = { fd00:db8::1 . 40001 . fd00:db8::3 . 22 expires 1m59s973ms }
+		elements = { fd00:db8::1 . 40001 . fd00:db8::3 . 22 expires 1m59s981ms }
 	}
 
 	set udp_flow4 {
@@ -173,7 +173,7 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 2m
 		gc-interval 10s
-		elements = { 100.64.0.1 . 40002 . 100.64.0.3 . 5000 expires 1m59s973ms }
+		elements = { 100.64.0.1 . 40002 . 100.64.0.3 . 5000 expires 1m59s981ms }
 	}
 
 	set udp_flow6 {
@@ -182,7 +182,43 @@ table inet zhlab-smoke {
 		flags dynamic,timeout
 		timeout 2m
 		gc-interval 10s
-		elements = { fd00:db8::1 . 40002 . fd00:db8::3 . 5000 expires 1m59s973ms }
+		elements = { fd00:db8::1 . 40002 . fd00:db8::3 . 5000 expires 1m59s980ms }
+	}
+
+	set route_in4 {
+		type ipv4_addr . ipv4_addr . inet_proto . inet_service
+		size 2048	# count 3
+		flags interval
+		elements = { 100.64.0.2 . 198.51.100.1-198.51.100.20 . icmp . 0-65535,
+			     100.64.0.2 . 198.51.100.0/24 . tcp . 8000-8010,
+			     100.64.0.2 . 198.51.100.10 . udp . 53 }
+	}
+
+	set route_in6 {
+		type ipv6_addr . ipv6_addr . inet_proto . inet_service
+		size 2048	# count 3
+		flags interval
+		elements = { fd00:db8::2 . 2001:db8:51::1-2001:db8:51::20 . ipv6-icmp . 0-65535,
+			     fd00:db8::2 . 2001:db8:51::/64 . tcp . 8000-8010,
+			     fd00:db8::2 . 2001:db8:51::10 . udp . 53 }
+	}
+
+	set route_out4 {
+		type ipv4_addr . ipv4_addr . inet_proto . inet_service
+		size 2048	# count 3
+		flags interval
+		elements = { 100.64.0.1 . 192.0.2.10 . icmp . 0-65535,
+			     100.64.0.1 . 192.0.2.0/24 . tcp . 443,
+			     100.64.0.1 . 192.0.2.10 . udp . 5000-5100 }
+	}
+
+	set route_out6 {
+		type ipv6_addr . ipv6_addr . inet_proto . inet_service
+		size 2048	# count 3
+		flags interval
+		elements = { fd00:db8::1 . 2001:db8:50::10 . ipv6-icmp . 0-65535,
+			     fd00:db8::1 . 2001:db8:50::/64 . tcp . 443,
+			     fd00:db8::1 . 2001:db8:50::10 . udp . 5000-5100 }
 	}
 
 	chain gate {
@@ -269,6 +305,80 @@ table inet zhlab-smoke {
 		counter packets 0 bytes 0 drop
 	}
 
+	chain route_open {
+		tcp urgptr >= 0 tcp doff >= 5 jump tcp_track
+		udp checksum >= 0 udp length >= 8 jump udp_track
+		ip protocol icmp icmp type echo-request icmp code 0 add @live4 { ip saddr . ip daddr . icmp id . icmp sequence }
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 add @live6 { ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence }
+		ip protocol icmp icmp type echo-request icmp code 0 ip saddr . ip daddr . icmp id . icmp sequence @live4 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence @live6 counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 drop
+	}
+
+	chain route_reply {
+		tcp urgptr >= 0 tcp doff >= 5 tcp flags & (syn | ack) != syn ip daddr . tcp dport . ip saddr . tcp sport @tcp_flow4 counter packets 0 bytes 0 accept
+		udp checksum >= 0 udp length >= 8 ip daddr . udp dport . ip saddr . udp sport @udp_flow4 counter packets 0 bytes 0 accept
+		tcp urgptr >= 0 tcp doff >= 5 tcp flags & (syn | ack) != syn ip6 daddr . tcp dport . ip6 saddr . tcp sport @tcp_flow6 counter packets 0 bytes 0 accept
+		udp checksum >= 0 udp length >= 8 ip6 daddr . udp dport . ip6 saddr . udp sport @udp_flow6 counter packets 0 bytes 0 accept
+		ip protocol icmp icmp type echo-reply icmp code 0 ip daddr . ip saddr . icmp id . icmp sequence @live4 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 ip6 daddr . ip6 saddr . icmpv6 id . icmpv6 sequence @live6 counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 drop
+	}
+
+	chain route_serve {
+		tcp urgptr >= 0 tcp doff >= 5 counter packets 0 bytes 0 accept
+		udp checksum >= 0 udp length >= 8 counter packets 0 bytes 0 accept
+		ip protocol icmp icmp type echo-request icmp code 0 icmp sequence >= 0 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 icmpv6 sequence >= 0 counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 drop
+	}
+
+	chain route_answer {
+		tcp urgptr >= 0 tcp doff >= 5 tcp flags & (syn | ack) != syn counter packets 0 bytes 0 accept
+		udp checksum >= 0 udp length >= 8 counter packets 0 bytes 0 accept
+		ip protocol icmp icmp type echo-reply icmp code 0 icmp sequence >= 0 counter packets 0 bytes 0 accept
+		ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 icmpv6 sequence >= 0 counter packets 0 bytes 0 accept
+		counter packets 0 bytes 0 drop
+	}
+
+	chain route_out {
+		ip saddr . ip daddr . meta l4proto . th dport @route_out4 jump route_open
+		ip6 saddr . ip6 daddr . meta l4proto . th dport @route_out6 jump route_open
+		counter packets 0 bytes 0 drop
+	}
+
+	chain route_in {
+		ip daddr . ip saddr . meta l4proto . th sport @route_out4 jump route_reply
+		ip6 daddr . ip6 saddr . meta l4proto . th sport @route_out6 jump route_reply
+		counter packets 0 bytes 0 drop
+	}
+
+	chain fwd_serve {
+		ip saddr . ip daddr . meta l4proto . th dport @route_in4 jump route_serve
+		ip6 saddr . ip6 daddr . meta l4proto . th dport @route_in6 jump route_serve
+		counter packets 0 bytes 0 drop
+	}
+
+	chain fwd_answer {
+		ip daddr . ip saddr . meta l4proto . th sport @route_in4 jump route_answer
+		ip6 daddr . ip6 saddr . meta l4proto . th sport @route_in6 jump route_answer
+		counter packets 0 bytes 0 drop
+	}
+
+	chain fwd_in {
+		jump gate
+		oifname "zhlab-wg" counter packets 0 bytes 0 drop
+		jump fwd_serve
+	}
+
+	chain fwd_out {
+		jump gate
+		ip frag-off & 0x3fff != 0x0 counter packets 0 bytes 0 drop
+		ip hdrlength != 5 counter packets 0 bytes 0 drop
+		ip6 nexthdr != { tcp, udp, ipv6-icmp } counter packets 0 bytes 0 drop
+		jump fwd_answer
+	}
+
 	chain pre_frag {
 		type filter hook prerouting priority -450; policy accept;
 		iifname != "zhlab-wg" accept
@@ -302,13 +412,15 @@ table inet zhlab-smoke {
 		ip6 saddr @peer6 ip6 daddr @self6 ip6 nexthdr tcp tcp urgptr >= 0 jump tcp_in
 		ip6 saddr @peer6 ip6 daddr @self6 ip6 nexthdr udp udp checksum >= 0 jump udp_in
 		ip6 saddr @peer6 ip6 daddr @self6 jump echo_in
+		ip daddr @self4 jump route_in
+		ip6 daddr @self6 jump route_in
 		counter packets 0 bytes 0 drop
 	}
 
 	chain fwd_filter {
 		type filter hook forward priority filter - 10; policy accept;
-		iifname "zhlab-wg" counter packets 0 bytes 0 drop
-		oifname "zhlab-wg" counter packets 0 bytes 0 drop
+		iifname "zhlab-wg" jump fwd_in
+		oifname "zhlab-wg" jump fwd_out
 	}
 
 	chain out_filter {
@@ -324,6 +436,8 @@ table inet zhlab-smoke {
 		ip6 saddr @self6 ip6 daddr @peer6 ip6 nexthdr tcp tcp urgptr >= 0 jump tcp_out
 		ip6 saddr @self6 ip6 daddr @peer6 ip6 nexthdr udp udp checksum >= 0 jump udp_out
 		ip6 saddr @self6 ip6 daddr @peer6 jump echo_out
+		ip saddr @self4 jump route_out
+		ip6 saddr @self6 jump route_out
 		counter packets 0 bytes 0 drop
 	}
 }

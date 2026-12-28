@@ -164,6 +164,9 @@ func (e *EventLogger) PortMapping(p portmap.Protocol, r portmap.Reason) {
 // DNS reports the state of internal DNS without names or addresses (ADR-209, AB-21).
 func (e *EventLogger) DNS(reason string, failed bool) { e.disco("dns", reason, failed) }
 
+// Subnets reports the state of subnet routes without prefixes (ADR-214, AB-21).
+func (e *EventLogger) Subnets(reason string, failed bool) { e.disco("subnet_routes", reason, failed) }
+
 func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 	if e == nil {
 		return
@@ -190,6 +193,8 @@ func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 		allowed = []string{"active", "not_offered", "refused", "unusable", "lost", "removed"}
 	case "dns":
 		allowed = []string{"active", "disabled", "unavailable", "host_failed", "listen_failed", "modified_externally", "restore_failed", dns.ReasonUpstreamFailed, dns.ReasonUpstreamLoop, dns.ReasonMalformed, dns.ReasonRateLimited}
+	case "subnet_routes":
+		allowed = []string{offerAccepted, offerRefused, offerUnsupported, "refresh_failed", "conflict", "forwarding_off"}
 	case "network":
 		allowed = []string{"changed", "monitor_degraded"}
 	default:

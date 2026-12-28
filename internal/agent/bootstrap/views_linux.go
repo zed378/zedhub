@@ -113,6 +113,9 @@ func materialize(c agentnetmap.CandidateView, local admission.LocalIdentity) (ad
 		if err != nil {
 			return v, nil, time.Time{}, err
 		}
+		if peer.Routes, err = hostPrefixes(p.GetRoutes()); err != nil {
+			return v, nil, time.Time{}, err
+		}
 		for _, raw := range p.GetEndpoints() {
 			ep, err := netip.ParseAddrPort(raw)
 			if err != nil {
@@ -230,6 +233,7 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 	}
 	if s := v.slot.get(); err == nil && s != nil {
 		status.DNSState, status.DNSBaseDomain = s.dns.status()
+		s.subnets.fill(&status)
 	}
 	return status, err
 }

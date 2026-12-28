@@ -42,6 +42,10 @@ type Manager struct {
 	pinnedEndpoints map[wgtypes.Key]bool
 	pathState       peerPathState
 
+	// Routes of the last Apply. RefreshRoutes checks them again after a network change.
+	hostRoutes, subnetRoutes []netip.Prefix
+	conflicts                atomic.Pointer[[]netip.Prefix]
+
 	// Userspace wireguard-go ownership (nil for BackendKernel).
 	tunDev     tun.Device
 	wgDev      *device.Device
@@ -480,8 +484,38 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	if err := m.nl.setLinkState(info.Index, true, uint32(spec.MTU)); err != nil { // #nosec G115 -- MTU validated == 1280
 		return fmt.Errorf("set link %s up: %w", m.ifname, err)
 	}
-	if err := m.reconcileRoutesLocked(info.Index, desiredPeerRoutes(spec.Peers)); err != nil {
+	m.hostRoutes, m.subnetRoutes = desiredPeerRoutes(spec.Peers)
+	return m.reconcileRoutesLocked(info.Index)
+}
+
+// RefreshRoutes compares the installed subnet routes with the networks that the
+// host is in now (ADR-214 point 2).
+func (m *Manager) RefreshRoutes(ctx context.Context) error {
+	if err := m.mu.lock(ctx); err != nil {
 		return err
+	}
+	defer m.mu.Unlock()
+	if len(m.subnetRoutes) == 0 {
+		return nil
+	}
+	if err := m.beginLocked(ctx, false); err != nil {
+		return err
+	}
+	if err := m.ensureClientsLocked(); err != nil {
+		return err
+	}
+	info, err := m.nl.getLinkByName(m.ifname)
+	if err != nil {
+		return fmt.Errorf("query link %s: %w", m.ifname, err)
+	}
+	return m.reconcileRoutesLocked(info.Index)
+}
+
+// RouteConflicts returns the approved routes that are not installed because this
+// host is itself in such a network.
+func (m *Manager) RouteConflicts() []netip.Prefix {
+	if c := m.conflicts.Load(); c != nil {
+		return slices.Clone(*c)
 	}
 	return nil
 }
@@ -552,7 +586,10 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 	if err != nil {
 		return fmt.Errorf("%w: list routes: %w", ErrVerificationMismatch, err)
 	}
-	if !equalPrefixSets(actualRoutes, desiredPeerRoutes(spec.Peers)) {
+	hosts, subnets := desiredPeerRoutes(spec.Peers)
+	conflicts := m.RouteConflicts()
+	subnets = slices.DeleteFunc(subnets, func(p netip.Prefix) bool { return slices.Contains(conflicts, p) })
+	if !equalPrefixSets(actualRoutes, append(hosts, subnets...)) {
 		return fmt.Errorf("%w: owned routes diverge from narrow peer AllowedIPs", ErrVerificationMismatch)
 	}
 	return nil
@@ -645,6 +682,8 @@ func (m *Manager) Teardown(ctx context.Context) error {
 }
 
 func (m *Manager) isolateLinkLocked(info linkInfo) error {
+	m.hostRoutes, m.subnetRoutes = nil, nil
+	m.conflicts.Store(nil)
 	var errs []error
 	if err := m.nl.setLinkState(info.Index, false, 0); err != nil {
 		errs = append(errs, fmt.Errorf("link down: %w", err))
@@ -739,12 +778,20 @@ func (m *Manager) reconcileAddrsLocked(ifindex int32, desired []netip.Prefix) er
 	return nil
 }
 
-func (m *Manager) reconcileRoutesLocked(ifindex int32, desired []netip.Prefix) error {
+func (m *Manager) reconcileRoutesLocked(ifindex int32) error {
 	current, err := m.nl.listRoutes(ifindex)
 	if err != nil {
 		return fmt.Errorf("list routes: %w", err)
 	}
-	desiredSet := prefixSet(desired)
+	subnets, conflicts := m.subnetRoutes, []netip.Prefix(nil)
+	if len(subnets) != 0 {
+		local, err := m.nl.listOtherAddrs(ifindex)
+		if err != nil {
+			return fmt.Errorf("list host networks: %w", err)
+		}
+		subnets, conflicts = splitLocalConflicts(subnets, local)
+	}
+	desiredSet := prefixSet(slices.Concat(m.hostRoutes, subnets))
 	currentSet := prefixSet(current)
 	for _, p := range current {
 		if _, keep := desiredSet[p]; !keep {
@@ -753,22 +800,33 @@ func (m *Manager) reconcileRoutesLocked(ifindex int32, desired []netip.Prefix) e
 			}
 		}
 	}
-	for _, p := range desired {
+	for _, p := range m.hostRoutes {
 		if _, ok := currentSet[p]; !ok {
 			if err := m.nl.addRoute(ifindex, p); err != nil {
 				return fmt.Errorf("add route %v: %w", p, err)
 			}
 		}
 	}
+	for _, p := range subnets {
+		if _, ok := currentSet[p]; ok {
+			continue
+		}
+		if err := m.nl.addSubnetRoute(ifindex, p); errors.Is(err, unix.EEXIST) {
+			conflicts = append(conflicts, p)
+		} else if err != nil {
+			return fmt.Errorf("add subnet route %v: %w", p, err)
+		}
+	}
+	m.conflicts.Store(&conflicts)
 	return nil
 }
 
-func desiredPeerRoutes(peers []admission.WireGuardPeer) []netip.Prefix {
-	var routes []netip.Prefix
+func desiredPeerRoutes(peers []admission.WireGuardPeer) (hosts, subnets []netip.Prefix) {
 	for _, p := range peers {
-		routes = append(routes, p.AllowedIPs...)
+		hosts = append(hosts, p.AllowedIPs...)
+		subnets = append(subnets, p.Routes...)
 	}
-	return routes
+	return hosts, subnets
 }
 
 func prefixesToIPNets(prefixes []netip.Prefix) []net.IPNet {
@@ -794,10 +852,11 @@ func ipNetsToPrefixes(nets []net.IPNet) ([]netip.Prefix, error) {
 		}
 		addr = addr.Unmap()
 		ones, bits := n.Mask.Size()
-		if bits != addr.BitLen() || ones != addr.BitLen() {
-			return nil, fmt.Errorf("%w: non-host AllowedIPs in wgctrl readback", ErrVerificationMismatch)
+		p := netip.PrefixFrom(addr, ones)
+		if bits != addr.BitLen() || p != p.Masked() {
+			return nil, fmt.Errorf("%w: invalid AllowedIPs in wgctrl readback", ErrVerificationMismatch)
 		}
-		out = append(out, netip.PrefixFrom(addr, ones))
+		out = append(out, p)
 	}
 	return out, nil
 }
@@ -819,7 +878,7 @@ func verifyWGPeers(actual []wgtypes.Peer, expected []admission.WireGuardPeer) er
 		if err != nil {
 			return err
 		}
-		if !equalPrefixSets(gotPrefixes, want.AllowedIPs) {
+		if !equalPrefixSets(gotPrefixes, want.Prefixes()) {
 			return fmt.Errorf("%w: peer AllowedIPs mismatch in wgctrl readback", ErrVerificationMismatch)
 		}
 		if want.Endpoint != nil {

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/subnet"
 )
 
 const (
@@ -52,8 +54,12 @@ type Config struct {
 	InterfaceName string `json:"interfaceName,omitempty"`
 	PortMapping   bool   `json:"portMapping"` // default true (ADR-187)
 	// DNSMode and DNSListen control internal DNS on this host (ADR-209).
-	DNSMode      string `json:"dnsMode,omitempty"`
-	DNSListen    string `json:"dnsListen,omitempty"`
+	DNSMode   string `json:"dnsMode,omitempty"`
+	DNSListen string `json:"dnsListen,omitempty"`
+	// AdvertiseRoutes are the prefixes behind this node in ascending order. An
+	// administrator approves each one before it has an effect (ADR-214).
+	AdvertiseRoutes []netip.Prefix `json:"advertiseRoutes,omitempty"`
+
 	rootCAs      *x509.CertPool
 	relayRootCAs *x509.CertPool
 }
@@ -85,8 +91,9 @@ func Parse(data []byte) (*Config, error) {
 		PortMapping   json.RawMessage
 		DNSMode       json.RawMessage
 		DNSListen     json.RawMessage
+		Routes        json.RawMessage
 	}
-	seen := make(map[string]struct{}, 12)
+	seen := make(map[string]struct{}, 13)
 	for d.More() {
 		keyToken, err := d.Token()
 		if err != nil {
@@ -129,6 +136,8 @@ func Parse(data []byte) (*Config, error) {
 			raw.DNSMode = value
 		case "dnsListen":
 			raw.DNSListen = value
+		case "advertiseRoutes":
+			raw.Routes = value
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -184,6 +193,9 @@ func Parse(data []byte) (*Config, error) {
 		cfg.DNSListen = DefaultDNSListen
 	}
 	if !validDNSListen(cfg.DNSListen) {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.AdvertiseRoutes, err = advertisedRoutes(raw.Routes); err != nil {
 		return nil, ErrInvalidConfig
 	}
 	cfg.InterfaceName = DefaultInterfaceName
@@ -278,6 +290,31 @@ func optionalString(raw json.RawMessage) (string, error) {
 func validDNSListen(s string) bool {
 	ap, err := netip.ParseAddrPort(s)
 	return err == nil && ap.Port() != 0 && ap.Addr().IsLoopback() && ap.Addr().Zone() == "" && !ap.Addr().Is4In6()
+}
+
+// advertisedRoutes accepts any order, unlike the protocol. The controller also
+// refuses an overlap with the overlay, which is not known here.
+func advertisedRoutes(raw json.RawMessage) ([]netip.Prefix, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var list []*string
+	if err := json.Unmarshal(raw, &list); err != nil || list == nil || len(list) > subnet.MaxPerNode {
+		return nil, ErrInvalidConfig
+	}
+	out := make([]netip.Prefix, 0, len(list))
+	for _, s := range list {
+		if s == nil {
+			return nil, ErrInvalidConfig
+		}
+		p, err := subnet.Parse(*s)
+		if err != nil || subnet.Overlaps(p, out) {
+			return nil, ErrInvalidConfig
+		}
+		out = append(out, p)
+	}
+	slices.SortFunc(out, subnet.Compare)
+	return out, nil
 }
 
 func validAbsolutePath(s string) bool {

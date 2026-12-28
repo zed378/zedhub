@@ -20,6 +20,10 @@ const (
 	// zedhubRouteProtocol marks host routes installed by zedhubd in RT_TABLE_MAIN.
 	zedhubRouteProtocol uint8 = 99
 
+	// subnetRouteMetric lets every other route of the host to the same prefix win,
+	// also one that appears before the agent notices it (ADR-214, initial value).
+	subnetRouteMetric uint32 = 32000
+
 	netlinkIOTimeout = 5 * time.Second
 	// ADR-120, PG-35: initial values for one whole dump, not each multipart
 	// read. Larger host dumps still fail closed (AB-05).
@@ -541,6 +545,15 @@ func (c *netlinkClient) deleteLink(ifindex int32) error {
 }
 
 func (c *netlinkClient) listAddrs(ifindex int32) ([]netip.Prefix, error) {
+	return c.dumpAddrs(ifindex, true)
+}
+
+// listOtherAddrs returns the addresses of all interfaces except ifindex.
+func (c *netlinkClient) listOtherAddrs(ifindex int32) ([]netip.Prefix, error) {
+	return c.dumpAddrs(ifindex, false)
+}
+
+func (c *netlinkClient) dumpAddrs(ifindex int32, own bool) ([]netip.Prefix, error) {
 	if ifindex <= 0 {
 		return nil, errors.New("netlink: invalid ifindex")
 	}
@@ -559,7 +572,7 @@ func (c *netlinkClient) listAddrs(ifindex int32) ([]netip.Prefix, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ifa.Index != targetIdx || ifa.Scope != unix.RT_SCOPE_UNIVERSE {
+		if (ifa.Index == targetIdx) != own || ifa.Scope != unix.RT_SCOPE_UNIVERSE {
 			continue
 		}
 		attrs, err := parseAttrs(rest)
@@ -696,18 +709,23 @@ func isKernelAddressRoute(protocol uint8, dst netip.Prefix) bool {
 }
 
 func (c *netlinkClient) addRoute(ifindex int32, dst netip.Prefix) error {
-	return c.changeRoute(unix.RTM_NEWROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_REPLACE, ifindex, dst)
+	return c.changeRoute(unix.RTM_NEWROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_REPLACE, ifindex, dst, 0)
+}
+
+// addSubnetRoute never replaces a route of the host.
+func (c *netlinkClient) addSubnetRoute(ifindex int32, dst netip.Prefix) error {
+	return c.changeRoute(unix.RTM_NEWROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_EXCL, ifindex, dst, subnetRouteMetric)
 }
 
 func (c *netlinkClient) delRoute(ifindex int32, dst netip.Prefix) error {
-	err := c.changeRoute(unix.RTM_DELROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK, ifindex, dst)
+	err := c.changeRoute(unix.RTM_DELROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK, ifindex, dst, 0)
 	if errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) {
 		return nil
 	}
 	return err
 }
 
-func (c *netlinkClient) changeRoute(msgType, flags uint16, ifindex int32, dst netip.Prefix) error {
+func (c *netlinkClient) changeRoute(msgType, flags uint16, ifindex int32, dst netip.Prefix, metric uint32) error {
 	if ifindex <= 0 || !dst.IsValid() {
 		return errors.New("netlink: invalid route target")
 	}
@@ -730,6 +748,9 @@ func (c *netlinkClient) changeRoute(msgType, flags uint16, ifindex int32, dst ne
 	})
 	body = appendAttr(body, unix.RTA_DST, addr.AsSlice())
 	body = appendUint32Attr(body, unix.RTA_OIF, uint32(ifindex)) // #nosec G115 -- validated > 0
+	if metric != 0 {
+		body = appendUint32Attr(body, unix.RTA_PRIORITY, metric)
+	}
 	_, err := c.roundTrip(msgType, flags, body)
 	return err
 }

@@ -188,6 +188,7 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
   }
 `)
 	writeServiceSets(&b)
+	writeRouteSets(&b)
 	b.WriteString(`  chain gate {
     iifname @gate_open return
     oifname @gate_open return
@@ -211,6 +212,7 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
   }
 `)
 	writeServiceChains(&b)
+	writeRouteChains(&b, ifname)
 	fmt.Fprintf(&b, `  chain pre_frag {
     type filter hook prerouting priority -450; policy accept;
     iifname != %q accept
@@ -242,12 +244,14 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     meta nfproto ipv6 ip6 saddr @peer6 ip6 daddr @self6 ip6 nexthdr tcp tcp urgptr >= 0 jump tcp_in
     meta nfproto ipv6 ip6 saddr @peer6 ip6 daddr @self6 ip6 nexthdr udp udp checksum >= 0 jump udp_in
     meta nfproto ipv6 ip6 saddr @peer6 ip6 daddr @self6 jump echo_in
+    ip daddr @self4 jump route_in
+    ip6 daddr @self6 jump route_in
     counter drop
   }
   chain fwd_filter {
     type filter hook forward priority -10; policy accept;
-    iifname %q counter drop
-    oifname %q counter drop
+    iifname %q jump fwd_in
+    oifname %q jump fwd_out
   }
   chain out_filter {
     type filter hook output priority -10; policy accept;
@@ -262,6 +266,8 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
     meta nfproto ipv6 ip6 saddr @self6 ip6 daddr @peer6 ip6 nexthdr tcp tcp urgptr >= 0 jump tcp_out
     meta nfproto ipv6 ip6 saddr @self6 ip6 daddr @peer6 ip6 nexthdr udp udp checksum >= 0 jump udp_out
     meta nfproto ipv6 ip6 saddr @self6 ip6 daddr @peer6 jump echo_out
+    ip saddr @self4 jump route_out
+    ip6 saddr @self6 jump route_out
     counter drop
   }
 }
@@ -389,6 +395,9 @@ func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string,
 	for _, set := range serviceSets(policy) {
 		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, set.name)
 	}
+	for _, set := range routeSets(policy) {
+		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, set.name)
+	}
 
 	if err := writeAddrElements(&b, tableName, "self4", policy.Self4, true); err != nil {
 		return "", err
@@ -416,6 +425,11 @@ func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string,
 	}
 	for _, set := range serviceSets(policy) {
 		if err := writeServiceElements(&b, tableName, set); err != nil {
+			return "", err
+		}
+	}
+	for _, set := range routeSets(policy) {
+		if err := writeRouteElements(&b, tableName, set); err != nil {
 			return "", err
 		}
 	}

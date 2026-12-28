@@ -16,6 +16,10 @@ flush set inet zhlab-smoke udp_in4
 flush set inet zhlab-smoke udp_in6
 flush set inet zhlab-smoke udp_out4
 flush set inet zhlab-smoke udp_out6
+flush set inet zhlab-smoke route_in4
+flush set inet zhlab-smoke route_in6
+flush set inet zhlab-smoke route_out4
+flush set inet zhlab-smoke route_out6
 add element inet zhlab-smoke self4 { 100.64.0.1 }
 add element inet zhlab-smoke self6 { fd00:db8::1 }
 add element inet zhlab-smoke peer4 { 100.64.0.2, 100.64.0.3 }
@@ -32,3 +36,7 @@ add element inet zhlab-smoke udp_in4 { 100.64.0.2 . 100.64.0.1 . 53 }
 add element inet zhlab-smoke udp_in6 { fd00:db8::2 . fd00:db8::1 . 53 }
 add element inet zhlab-smoke udp_out4 { 100.64.0.1 . 100.64.0.3 . 5000-5100 }
 add element inet zhlab-smoke udp_out6 { fd00:db8::1 . fd00:db8::3 . 5000-5100 }
+add element inet zhlab-smoke route_in4 { 100.64.0.2 . 198.51.100.1-198.51.100.20 . icmp . 0-65535, 100.64.0.2 . 198.51.100.0-198.51.100.255 . tcp . 8000-8010, 100.64.0.2 . 198.51.100.10 . udp . 53 }
+add element inet zhlab-smoke route_in6 { fd00:db8::2 . 2001:db8:51::1-2001:db8:51::20 . ipv6-icmp . 0-65535, fd00:db8::2 . 2001:db8:51::-2001:db8:51:0:ffff:ffff:ffff:ffff . tcp . 8000-8010, fd00:db8::2 . 2001:db8:51::10 . udp . 53 }
+add element inet zhlab-smoke route_out4 { 100.64.0.1 . 192.0.2.10 . icmp . 0-65535, 100.64.0.1 . 192.0.2.0-192.0.2.255 . tcp . 443, 100.64.0.1 . 192.0.2.10 . udp . 5000-5100 }
+add element inet zhlab-smoke route_out6 { fd00:db8::1 . 2001:db8:50::10 . ipv6-icmp . 0-65535, fd00:db8::1 . 2001:db8:50::-2001:db8:50:0:ffff:ffff:ffff:ffff . tcp . 443, fd00:db8::1 . 2001:db8:50::10 . udp . 5000-5100 }

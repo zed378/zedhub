@@ -47,3 +47,11 @@ is `nft -j -t list table`, and each `set-*.json` is `nft -j list set`, the two
 kinds of listing that the agent reads. The independent model in `canonical.go`
 matched these captures without a change. The earlier sections describe the
 captures that these files replaced.
+
+## Round 95 capture (ADR-214)
+
+On 2026-12-28 the lab VM (nftables 1.1.6) produced all fixtures again from the
+plan with subnet routes, inside an owned `zhlab-` namespace. The policy now also
+holds route permissions as a prefix, an address range and a single address.
+`set-route_in4.json` and `set-route_out6.json` are new. The model in
+`canonical.go` matched these captures without a change.

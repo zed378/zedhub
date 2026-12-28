@@ -45,6 +45,10 @@ func canonicalSet(table, name string, size int) jsonObject {
 		typ := addressType(name)
 		s["type"] = []string{typ, typ, "inet_service"}
 		s["flags"] = []string{"interval"}
+	case isRouteSet(name):
+		typ := addressType(name)
+		s["type"] = []string{typ, typ, "inet_proto", "inet_service"}
+		s["flags"] = []string{"interval"}
 	case isFlowSet(name):
 		typ := addressType(name)
 		s["type"] = []string{typ, "inet_service", typ, "inet_service"}
@@ -146,15 +150,20 @@ func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][
 			dispatch("ip", "protocol", "4")
 			addRule(chain, append([]any{v6}, counted("drop")...)...)
 			dispatch("ip6", "nexthdr", "6")
+			for _, f := range []struct{ ip, n string }{{"ip", "4"}, {"ip6", "6"}} {
+				field := "daddr"
+				if chain == "out_filter" {
+					field = "saddr"
+				}
+				addRule(chain, match("==", payload(f.ip, field), "@self"+f.n), jump("route_"+direction))
+			}
 			addRule(chain, counted("drop")...)
 		} else {
 			addRule(chain, append([]any{v6}, counted("drop")...)...)
 			addRule(chain, append([]any{match("!=", meta("nfproto"), jsonObject{"set": []string{"ipv4", "ipv6"}})}, counted("drop")...)...)
 		}
 	}
-	for _, key := range []string{"iifname", "oifname"} {
-		addRule("fwd_filter", append([]any{match("==", meta(key), ifname)}, counted("drop")...)...)
-	}
+	addRouteRules(addRule, ifname, fragment, options, v6)
 	return objects, rules
 }
 
@@ -503,6 +512,10 @@ func verifyElements(name string, elems []any, ifname string) error {
 	}
 	if isServiceSet(name) {
 		_, err := decodeServiceElements(name, elems)
+		return err
+	}
+	if isRouteSet(name) {
+		_, err := decodeRouteElements(name, elems)
 		return err
 	}
 	seen := map[string]bool{}

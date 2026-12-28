@@ -50,6 +50,7 @@ func clonePeerSpecs(peers []admission.WireGuardPeer) []admission.WireGuardPeer {
 	for i, p := range peers {
 		out[i] = p
 		out[i].AllowedIPs = slices.Clone(p.AllowedIPs)
+		out[i].Routes = slices.Clone(p.Routes)
 		if p.Endpoint != nil {
 			ep := *p.Endpoint
 			out[i].Endpoint = &ep
@@ -241,7 +242,7 @@ func peerConfigWithManaged(actual []wgtypes.Peer, wanted []admission.WireGuardPe
 		if p.Endpoint != nil {
 			pc.Endpoint = net.UDPAddrFromAddrPort(*p.Endpoint)
 		}
-		for _, prefix := range p.AllowedIPs {
+		for _, prefix := range p.Prefixes() {
 			pc.AllowedIPs = append(pc.AllowedIPs, net.IPNet{IP: net.IP(prefix.Addr().AsSlice()), Mask: net.CIDRMask(prefix.Bits(), prefix.Addr().BitLen())})
 		}
 		got, exists := byKey[pc.PublicKey]
@@ -257,7 +258,7 @@ func peerConfigWithManaged(actual []wgtypes.Peer, wanted []admission.WireGuardPe
 			exists = false
 		}
 		if exists {
-			if sameAllowedIPs(got.AllowedIPs, p.AllowedIPs) {
+			if sameAllowedIPs(got.AllowedIPs, p.Prefixes()) {
 				pc.ReplaceAllowedIPs = false
 				pc.AllowedIPs = nil
 			}
@@ -303,4 +304,17 @@ func sameAllowedIPs(actual []net.IPNet, wanted []netip.Prefix) bool {
 		}
 	}
 	return true
+}
+
+// splitLocalConflicts leaves out the routes that overlap a network of this host:
+// its own LAN goes first (ADR-214 point 2).
+func splitLocalConflicts(routes, local []netip.Prefix) (install, conflicts []netip.Prefix) {
+	for _, r := range routes {
+		if slices.ContainsFunc(local, r.Overlaps) {
+			conflicts = append(conflicts, r)
+		} else {
+			install = append(install, r)
+		}
+	}
+	return install, conflicts
 }

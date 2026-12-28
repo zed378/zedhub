@@ -371,6 +371,7 @@ type session struct {
 	paths     *pathService
 	roaming   *roaming
 	dns       *dnsService
+	subnets   *subnetService
 	recovered bool
 	tornDown  bool
 }
@@ -389,7 +390,7 @@ func (s *sessionSlot) cancelProbes() {
 }
 
 func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, onOtherSelfKey func([32]byte), transport control.ClientConfig, relayRoots *x509.CertPool, events *EventLogger) (*session, error) {
-	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node}
+	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node, AdvertisedRoutes: cfg.AdvertiseRoutes}
 	private, err := key.WireGuardPrivateKey()
 	if err != nil {
 		return nil, ErrStartup
@@ -442,6 +443,8 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 		transport.Disco = &bound
 	}
 	transport.Paths = &control.PathsConfig{OnStream: paths.onStream}
+	subnets := newSubnetService(cfg.AdvertiseRoutes, dp, events)
+	transport.Routes = subnets.controlConfig()
 	client, err := control.NewClient(transport)
 	if err != nil {
 		return nil, ErrStartup
@@ -449,9 +452,9 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	hints.client.Store(client)
 	paths.client.Store(client)
 	roam := newRoaming(cfg.InterfaceName, events,
-		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged, names.networkChanged},
+		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged, names.networkChanged, subnets.networkChanged},
 		[]func(affectedFunc){paths.manager.NetworkChanged, client.NetworkChanged})
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, dns: names, tornDown: true}, nil
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, dns: names, subnets: subnets, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -547,7 +550,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 			return runWithDiscovery(ctx, v.paths.Run, func(ctx context.Context) error {
 				return runWithDiscovery(ctx, v.ports.Run, func(ctx context.Context) error {
 					return runWithDiscovery(ctx, v.dns.Run, func(ctx context.Context) error {
-						return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+						return runWithDiscovery(ctx, v.subnets.Run, func(ctx context.Context) error {
+							return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+						})
 					})
 				})
 			})

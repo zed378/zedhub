@@ -68,6 +68,9 @@ func withoutExpiredPeers(full *controlv1.NetmapSnapshot, cutoffs map[string]peer
 		dueRule := func(rule *controlv1.PolicyRule) bool { return due[rule.GetPeerNodeId()] }
 		f.InboundRules = slices.DeleteFunc(f.InboundRules, dueRule)
 		f.OutboundRules = slices.DeleteFunc(f.OutboundRules, dueRule)
+		dueRoute := func(rule *controlv1.RouteRule) bool { return due[rule.GetPeerNodeId()] }
+		f.InboundRouteRules = slices.DeleteFunc(f.InboundRouteRules, dueRoute)
+		f.OutboundRouteRules = slices.DeleteFunc(f.OutboundRouteRules, dueRoute)
 	}
 	return view, deadline
 }

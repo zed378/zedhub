@@ -114,6 +114,10 @@ type statusResult struct {
 	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
 	DNSState            string       `json:"dnsState,omitempty"`
 	DNSBaseDomain       string       `json:"dnsBaseDomain,omitempty"`
+	AdvertisedRoutes    []string     `json:"advertisedRoutes,omitempty"`
+	AdvertisedState     string       `json:"advertisedState,omitempty"`
+	ForwardingOff       []string     `json:"forwardingOff,omitempty"`
+	RouteConflicts      []string     `json:"routeConflicts,omitempty"`
 	Peers               []peerResult `json:"peers"`
 }
 
@@ -131,6 +135,10 @@ type statusWire struct {
 	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
 	DNSState            string       `json:"dnsState,omitempty"`
 	DNSBaseDomain       string       `json:"dnsBaseDomain,omitempty"`
+	AdvertisedRoutes    []string     `json:"advertisedRoutes,omitempty"`
+	AdvertisedState     string       `json:"advertisedState,omitempty"`
+	ForwardingOff       []string     `json:"forwardingOff,omitempty"`
+	RouteConflicts      []string     `json:"routeConflicts,omitempty"`
 	Peers               *[]*peerWire `json:"peers"`
 }
 
@@ -720,7 +728,8 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 		}
 	}
 	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers,
-		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain}
+		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain,
+		AdvertisedRoutes: wire.AdvertisedRoutes, AdvertisedState: wire.AdvertisedState, ForwardingOff: wire.ForwardingOff, RouteConflicts: wire.RouteConflicts}
 	if wire.Abandoning != nil {
 		s.Abandoning = *wire.Abandoning
 	}
@@ -742,6 +751,12 @@ func redactStatus(s statusResult) statusResult {
 	s.NetworkID = safeText(s.NetworkID)
 	s.DNSState = safeText(s.DNSState)
 	s.DNSBaseDomain = safeText(s.DNSBaseDomain)
+	s.AdvertisedState = safeText(s.AdvertisedState)
+	for _, list := range [][]string{s.AdvertisedRoutes, s.ForwardingOff, s.RouteConflicts} {
+		for i := range list {
+			list[i] = safeText(list[i])
+		}
+	}
 	for i := range s.Addresses {
 		s.Addresses[i] = safeText(s.Addresses[i])
 	}
@@ -752,6 +767,20 @@ func redactStatus(s statusResult) statusResult {
 		}
 	}
 	return s
+}
+
+// offerText must not suggest that a route works: approval is up to an administrator.
+func offerText(state string) string {
+	switch state {
+	case "accepted":
+		return "the controller has the list; each route needs approval"
+	case "refused":
+		return "the controller refused the list"
+	case "unsupported":
+		return "the controller does not support subnet routes"
+	default:
+		return "not sent yet"
+	}
 }
 
 func statusText(s statusResult) string {
@@ -777,6 +806,15 @@ func statusText(s statusResult) string {
 		fmt.Fprintf(&text, "Internal DNS: %s (%s)\n", s.DNSState, s.DNSBaseDomain)
 	} else if s.DNSState != "" {
 		fmt.Fprintf(&text, "Internal DNS: %s\n", s.DNSState)
+	}
+	if len(s.AdvertisedRoutes) != 0 {
+		fmt.Fprintf(&text, "Offered subnet routes: %s (%s)\n", strings.Join(s.AdvertisedRoutes, ", "), offerText(s.AdvertisedState))
+	}
+	if len(s.ForwardingOff) != 0 {
+		fmt.Fprintf(&text, "This host does not forward %s. Subnet routes need it: enable forwarding with sysctl.\n", strings.Join(s.ForwardingOff, " and "))
+	}
+	if len(s.RouteConflicts) != 0 {
+		fmt.Fprintf(&text, "Subnet routes not used, because this host is in the same network: %s\n", strings.Join(s.RouteConflicts, ", "))
 	}
 	fmt.Fprintf(&text, "Peers (%d visible):\n", len(s.Peers))
 	for _, peer := range s.Peers {

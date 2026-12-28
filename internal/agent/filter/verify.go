@@ -1,7 +1,6 @@
 package filter
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
+	"github.com/zed378/zedhub/internal/subnet"
 )
 
 // Diagnostics holds bounded packet/byte counters parsed from nft -j readback (DET-03).
@@ -35,6 +35,8 @@ type TableSnapshot struct {
 	Live6Count  int
 	// Services holds the TCP and UDP permissions by set name (ADR-204).
 	Services map[string][]admission.ServicePermission
+	// Routes holds the permissions through subnet routers by set name (ADR-214).
+	Routes map[string][]admission.RoutePermission
 	// FlowCount counts the entries of all flow sets.
 	FlowCount   int
 	Diagnostics Diagnostics
@@ -97,7 +99,8 @@ var expectedBaseChains = map[string]expectedBaseChain{
 	"out_filter": {hook: "output", prio: -10},
 }
 
-var expectedRegularChains = []string{"gate", "echo_in", "echo_out", "tcp_in", "tcp_track", "tcp_out", "udp_in", "udp_track", "udp_out"}
+var expectedRegularChains = []string{"gate", "echo_in", "echo_out", "tcp_in", "tcp_track", "tcp_out", "udp_in", "udp_track", "udp_out",
+	"route_open", "route_reply", "route_serve", "route_answer", "route_out", "route_in", "fwd_serve", "fwd_answer", "fwd_in", "fwd_out"}
 
 var expectedSets = map[string]int{
 	"gate_open":  1,
@@ -119,6 +122,10 @@ var expectedSets = map[string]int{
 	"udp_in6":    MaxServicePermissions,
 	"udp_out4":   MaxServicePermissions,
 	"udp_out6":   MaxServicePermissions,
+	"route_in4":  subnet.MaxSegments,
+	"route_in6":  subnet.MaxSegments,
+	"route_out4": subnet.MaxSegments,
+	"route_out6": subnet.MaxSegments,
 	"tcp_flow4":  FlowSetMaxEntries,
 	"tcp_flow6":  FlowSetMaxEntries,
 	"tcp_fin4":   FlowSetMaxEntries,
@@ -137,6 +144,9 @@ func isServiceSet(name string) bool {
 func staticSetNames() []string {
 	names := []string{"gate_open", "self4", "self6", "peer4", "peer6", "grant_in4", "grant_in6", "grant_out4", "grant_out6"}
 	for _, s := range serviceSets(admission.FilterPolicy{}) {
+		names = append(names, s.name)
+	}
+	for _, s := range routeSets(admission.FilterPolicy{}) {
 		names = append(names, s.name)
 	}
 	return names
@@ -335,15 +345,21 @@ func (snap *TableSnapshot) fill(seenSets map[string]nftJSONSet) error {
 	}
 	snap.Services = make(map[string][]admission.ServicePermission)
 	for _, set := range serviceSets(admission.FilterPolicy{}) {
-		elems := make([]any, len(seenSets[set.name].Elem))
-		for i, raw := range seenSets[set.name].Elem {
-			d := json.NewDecoder(bytes.NewReader(raw))
-			d.UseNumber()
-			if err := d.Decode(&elems[i]); err != nil {
-				return ErrReadbackMismatch
-			}
+		elems, err := decodeElements(seenSets[set.name].Elem)
+		if err != nil {
+			return err
 		}
 		if snap.Services[set.name], err = decodeServiceElements(set.name, elems); err != nil {
+			return err
+		}
+	}
+	snap.Routes = make(map[string][]admission.RoutePermission)
+	for _, set := range routeSets(admission.FilterPolicy{}) {
+		elems, err := decodeElements(seenSets[set.name].Elem)
+		if err != nil {
+			return err
+		}
+		if snap.Routes[set.name], err = decodeRouteElements(set.name, elems); err != nil {
 			return err
 		}
 	}
@@ -379,6 +395,13 @@ func VerifyStaticSets(snap *TableSnapshot, policy admission.FilterPolicy, gateOp
 		want := slices.Clone(set.entries)
 		slices.SortFunc(want, compareService)
 		if !slices.Equal(snap.Services[set.name], want) {
+			return fmt.Errorf("%w: static filter sets diverge from policy", ErrReadbackMismatch)
+		}
+	}
+	for _, set := range routeSets(policy) {
+		want := slices.Clone(set.entries)
+		slices.SortFunc(want, admission.CompareRoutes)
+		if !slices.Equal(snap.Routes[set.name], want) {
 			return fmt.Errorf("%w: static filter sets diverge from policy", ErrReadbackMismatch)
 		}
 	}

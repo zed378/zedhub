@@ -139,6 +139,9 @@ func fixturePolicy() admission.FilterPolicy {
 	sp := func(src, dst string, from, to uint16) admission.ServicePermission {
 		return admission.ServicePermission{Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(dst), Ports: admission.PortRange{From: from, To: to}}
 	}
+	rp := func(src, first, last string, proto admission.RuleProtocol, from, to uint16) admission.RoutePermission {
+		return admission.RoutePermission{Src: a(src), First: a(first), Last: a(last), Protocol: proto, Ports: admission.PortRange{From: from, To: to}}
+	}
 	return admission.FilterPolicy{
 		Self4: []netip.Addr{a("100.64.0.1")}, Self6: []netip.Addr{a("fd00:db8::1")},
 		Peer4: []netip.Addr{a("100.64.0.2"), a("100.64.0.3")}, Peer6: []netip.Addr{a("fd00:db8::2"), a("fd00:db8::3")},
@@ -154,6 +157,27 @@ func fixturePolicy() admission.FilterPolicy {
 		UDPIn6:    []admission.ServicePermission{sp("fd00:db8::2", "fd00:db8::1", 53, 53)},
 		UDPOut4:   []admission.ServicePermission{sp("100.64.0.1", "100.64.0.3", 5000, 5100)},
 		UDPOut6:   []admission.ServicePermission{sp("fd00:db8::1", "fd00:db8::3", 5000, 5100)},
+		// This node is a router for 198.51.100.0/24 and a client of 192.0.2.0/24.
+		RouteIn4: []admission.RoutePermission{
+			rp("100.64.0.2", "198.51.100.0", "198.51.100.255", admission.RuleTCP, 8000, 8010),
+			rp("100.64.0.2", "198.51.100.10", "198.51.100.10", admission.RuleUDP, 53, 53),
+			rp("100.64.0.2", "198.51.100.1", "198.51.100.20", admission.RuleEcho, 0, 0),
+		},
+		RouteIn6: []admission.RoutePermission{
+			rp("fd00:db8::2", "2001:db8:51::", "2001:db8:51:0:ffff:ffff:ffff:ffff", admission.RuleTCP, 8000, 8010),
+			rp("fd00:db8::2", "2001:db8:51::10", "2001:db8:51::10", admission.RuleUDP, 53, 53),
+			rp("fd00:db8::2", "2001:db8:51::1", "2001:db8:51::20", admission.RuleEcho, 0, 0),
+		},
+		RouteOut4: []admission.RoutePermission{
+			rp("100.64.0.1", "192.0.2.0", "192.0.2.255", admission.RuleTCP, 443, 443),
+			rp("100.64.0.1", "192.0.2.10", "192.0.2.10", admission.RuleUDP, 5000, 5100),
+			rp("100.64.0.1", "192.0.2.10", "192.0.2.10", admission.RuleEcho, 0, 0),
+		},
+		RouteOut6: []admission.RoutePermission{
+			rp("fd00:db8::1", "2001:db8:50::", "2001:db8:50:0:ffff:ffff:ffff:ffff", admission.RuleTCP, 443, 443),
+			rp("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleUDP, 5000, 5100),
+			rp("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleEcho, 0, 0),
+		},
 	}
 }
 

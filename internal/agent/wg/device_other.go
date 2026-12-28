@@ -2,7 +2,10 @@
 
 package wg
 
-import "context"
+import (
+	"context"
+	"net/netip"
+)
 
 // Manager is unavailable outside Linux in P1.
 type Manager struct{}
@@ -29,6 +32,12 @@ func (*Manager) Isolate(context.Context) error { return ErrUnsupportedPlatform }
 
 // Teardown returns ErrUnsupportedPlatform.
 func (*Manager) Teardown(context.Context) error { return ErrUnsupportedPlatform }
+
+// RefreshRoutes returns ErrUnsupportedPlatform.
+func (*Manager) RefreshRoutes(context.Context) error { return ErrUnsupportedPlatform }
+
+// RouteConflicts returns nil because no route is installed outside Linux.
+func (*Manager) RouteConflicts() []netip.Prefix { return nil }
 
 // MuxBind returns nil because userspace wireguard-go does not run outside Linux.
 func (*Manager) MuxBind() *MuxBind { return nil }

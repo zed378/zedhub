@@ -8,6 +8,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/admission"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/subnet"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 )
 
@@ -67,6 +68,9 @@ func (a viewApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView)
 		if err != nil {
 			return ErrBinding
 		}
+		if peer.Routes, err = prefixes(p.GetRoutes()); err != nil {
+			return ErrBinding
+		}
 		for _, raw := range p.GetEndpoints() {
 			ep, e := netip.ParseAddrPort(raw)
 			if e != nil {
@@ -100,7 +104,65 @@ func PolicyFromFilter(filter *controlv1.PolicyFilter) (*admission.PolicyRules, e
 	if err != nil {
 		return nil, err
 	}
-	return &admission.PolicyRules{Inbound: in, Outbound: out}, nil
+	routesIn, err := routeRules(filter.GetInboundRouteRules())
+	if err != nil {
+		return nil, err
+	}
+	routesOut, err := routeRules(filter.GetOutboundRouteRules())
+	if err != nil {
+		return nil, err
+	}
+	return &admission.PolicyRules{Inbound: in, Outbound: out, InboundRoutes: routesIn, OutboundRoutes: routesOut}, nil
+}
+
+func routeRules(rules []*controlv1.RouteRule) ([]admission.RouteRule, error) {
+	if len(rules) > controlproto.MaxPolicyRulesPerDirection {
+		return nil, ErrBinding
+	}
+	var result []admission.RouteRule
+	for _, raw := range rules {
+		r := admission.RouteRule{PeerNodeID: raw.GetPeerNodeId()}
+		var err error
+		if r.Destination, err = subnet.Parse(raw.GetDestinationPrefix()); err != nil {
+			return nil, ErrBinding
+		}
+		if r.Protocol, err = ruleProtocol(raw.GetProtocol()); err != nil {
+			return nil, err
+		}
+		if r.Ports, err = rulePorts(raw.GetDestinationPorts()); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+	return result, nil
+}
+
+func ruleProtocol(p controlv1.RuleProtocol) (admission.RuleProtocol, error) {
+	switch p {
+	case controlv1.RuleProtocol_RULE_PROTOCOL_ECHO:
+		return admission.RuleEcho, nil
+	case controlv1.RuleProtocol_RULE_PROTOCOL_TCP:
+		return admission.RuleTCP, nil
+	case controlv1.RuleProtocol_RULE_PROTOCOL_UDP:
+		return admission.RuleUDP, nil
+	default:
+		return 0, ErrBinding
+	}
+}
+
+func rulePorts(raw []*controlv1.PortRange) ([]admission.PortRange, error) {
+	if len(raw) > controlproto.MaxPortRangesPerRule {
+		return nil, ErrBinding
+	}
+	var out []admission.PortRange
+	for _, ports := range raw {
+		from, to := ports.GetFromPort(), ports.GetToPort()
+		if ports == nil || from > math.MaxUint16 || to > math.MaxUint16 {
+			return nil, ErrBinding
+		}
+		out = append(out, admission.PortRange{From: uint16(from), To: uint16(to)})
+	}
+	return out, nil
 }
 
 func policyRules(rules []*controlv1.PolicyRule) ([]admission.PolicyRule, error) {
@@ -117,25 +179,12 @@ func policyRules(rules []*controlv1.PolicyRule) ([]admission.PolicyRule, error) 
 		default:
 			return nil, ErrBinding
 		}
-		switch raw.GetProtocol() {
-		case controlv1.RuleProtocol_RULE_PROTOCOL_ECHO:
-			r.Protocol = admission.RuleEcho
-		case controlv1.RuleProtocol_RULE_PROTOCOL_TCP:
-			r.Protocol = admission.RuleTCP
-		case controlv1.RuleProtocol_RULE_PROTOCOL_UDP:
-			r.Protocol = admission.RuleUDP
-		default:
-			return nil, ErrBinding
+		var err error
+		if r.Protocol, err = ruleProtocol(raw.GetProtocol()); err != nil {
+			return nil, err
 		}
-		if len(raw.GetDestinationPorts()) > controlproto.MaxPortRangesPerRule {
-			return nil, ErrBinding
-		}
-		for _, ports := range raw.GetDestinationPorts() {
-			from, to := ports.GetFromPort(), ports.GetToPort()
-			if ports == nil || from > math.MaxUint16 || to > math.MaxUint16 {
-				return nil, ErrBinding
-			}
-			r.Ports = append(r.Ports, admission.PortRange{From: uint16(from), To: uint16(to)})
+		if r.Ports, err = rulePorts(raw.GetDestinationPorts()); err != nil {
+			return nil, err
 		}
 		result = append(result, r)
 	}

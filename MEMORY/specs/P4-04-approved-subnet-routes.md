@@ -250,6 +250,7 @@ Old agents cannot parse `1.5` fields and reject non-host `AllowedIPs`. When the 
   ```
   Also `pre_frag` and `out_frag` run at priority `-450` and drop fragments, IPv4 options (`ip hdrlength != 5`), and IPv6 extension headers other than `{ tcp, udp, ipv6-icmp }`.
 - **Planned change on the subnet router:**
+  0. **As built (round 95):** the permission sets are `route_in4/6` (behind this node) and `route_out4/6` (behind a peer) with source, destination range, protocol and port range. The chains are `fwd_in`, `fwd_out`, `fwd_serve`, `fwd_answer`, `route_serve` and `route_answer` on the router and `route_out`, `route_open`, `route_in` and `route_reply` on the client. The names in the points below are the ones of the plan.
   1. Replace the unconditional drop in `fwd_filter` with explicit rule chains (`fwd_in` for `iifname IF`, `fwd_out` for `oifname IF`) ending in a terminal `counter drop`. Leave `fwd_filter` dropping everything for non-router nodes or when the route rules is empty.
   2. For packets entering `IF` (`iifname IF`, going from overlay client `C` to LAN host `D`):
      - Require `jump gate` (closed gate drops forwarded traffic too).
@@ -258,11 +259,11 @@ Old agents cannot parse `1.5` fields and reject non-host `AllowedIPs`. When the 
      - Terminal `counter drop`.
   3. For return packets leaving toward `IF` (`oifname IF`, going from LAN host `D` back to overlay client `C`):
      - Require `jump gate`.
-     - Check that `(C, D_prefix, sport)` still matches the active forward permission set AND matches the live flow entry recorded when `C -> D` was forwarded (`fwd_tcp_flow4/6`, `fwd_udp_flow4/6`, `fwd_live4/6`) — and for TCP, is not `SYN` without `ACK` (mirroring ADR-204).
+     - Check that `(C, D, sport)` still matches the active forward permission set, and for TCP that the packet is not `SYN` without `ACK`. The router keeps no flow state (ADR-214 point 7): the client matches replies against its own flow sets.
      - A revoked route or removed ACL rule therefore stops return packets on the next packet.
      - If `LAN -> overlay` initiation is allowed in the future (`OD-P4-04-7`), it requires its own explicit reverse rule set; it is never implied by `overlay -> LAN`.
   4. On the **client** node, `out_filter` allows packets destined to `@fwd_out*` prefixes matching `outbound_route_rules`, and `in_filter` accepts replies matching the client's own flow sets and active rule (never allowing unsolicited LAN initiation).
-  5. **ICMP errors / PMTU (ADR-204 point 7):** Currently all ICMP errors are dropped. Because a LAN typically has MTU `1500` while `zedhub0` has MTU `1280` (ADR-092), `OD-P4-04-7` tracks allowing strictly matched ICMPv4 `3/4` (Fragmentation Needed) and ICMPv6 `2/0` (Packet Too Big) for active forwarded flows.
+  5. **ICMP errors / PMTU (ADR-204 point 7):** All ICMP errors stay dropped in the tunnel. A LAN typically has MTU `1500` while `zedhub0` has MTU `1280` (ADR-092). The kernel of the router answers a packet that is too big into the LAN, outside the tunnel, so no rule is needed (ADR-214 point 7).
   6. **Readback verification:** `internal/agent/filter/canonical.go` and `filter.go` must extend `expectedSets`, `expectedRegularChains`, and `verifyCanonical` to verify the new forward chains and sets strictly, matching ADR-100 (`nftables 1.1.6` or any newly added version). Note that changing the table layout will cause a new agent to refuse a stale table left by a killed older agent (same documented behavior as ADR-204).
   7. **Userspace backend:** Phase 1–3 Linux agents run `wireguard-go` only (ADR-118). Forwarded packets decrypted from `zedhub0` traverse the Linux kernel `forward` hook and `inet zedhub_filter`. Direct and relay paths both traverse this identical filter (AB-10).
 
@@ -486,7 +487,7 @@ Additional public/private prefix rules (e.g., whether RFC 1918/ULA only or any u
 |---|---|
 | Two routers advertise equal prefix `P` | Decided by `OD-P4-04-1` (refuse approving the second until the first is revoked/withdrawn). Both may appear as `advertised`. |
 | Two routers have overlapping prefixes (`192.168.0.0/16` vs `192.168.50.0/24`) | Decided by `OD-P4-04-1` (refuse approving the overlapping prefix; `wg.ValidateDeviceSpec` must reject overlapping peer `AllowedIPs`). |
-| Approved route overlaps a client's local LAN interface prefix | Decided by `OD-P4-04-2` (skip installing that route and its `AllowedIPs` entry on that conflicting client, never modify unrelated host routes per ADR-078, and report in `zedhub status`). |
+| Approved route overlaps a client's local LAN interface prefix | Decided by `OD-P4-04-2` (skip installing that kernel route on that conflicting client, keep `AllowedIPs` complete, never modify unrelated host routes per ADR-078, and report in `zedhub status`). |
 | Approved route overlaps the controller's overlay prefix | Always forbidden (table above). |
 | Advertised route overlaps a split-DNS server address | Split DNS still routes packets via OS table; if a split-DNS server sits inside an approved subnet, loss of the route makes that upstream return `SERVFAIL` with no fallback ([DNS architecture](../../docs/ARCHITECTURE/08-DNS.md), ADR-209). |
 

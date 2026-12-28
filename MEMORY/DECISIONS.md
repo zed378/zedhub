@@ -3946,14 +3946,14 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Decision** (numbers are initial values):
 
 1. **One router for each address (OD-1).** Approving a prefix that equals or overlaps an approved prefix of another node is refused with `409`. There is no failover.
-2. **Local network first (OD-2).** A client that is itself in a LAN overlapping the route does not install that route. It keeps its LAN and reports the conflict in `zedhub status`.
+2. **Local network first (OD-2).** A client that is itself in a LAN overlapping the route does not install that route. It keeps its LAN and reports the conflict in `zedhub status`. The WireGuard `AllowedIPs` stay complete, so only the kernel route is missing. Installed routes have the metric 32000 (initial value), so every other route of the host to the same prefix wins, also before the agent notices a new network.
 3. **No address translation (OD-3).** The router forwards with the overlay address as the source. The LAN needs a route back to the overlay prefix through the router. Translation can follow with its own ADR.
 4. **Forwarding is set by the operator (OD-4).** The agent reads the kernel setting and reports when it is off. It never changes it.
 5. **An approval is for one node and one exact prefix (OD-5, OD-10).** Any change needs a new approval, also a narrower prefix or one that comes back after it was withdrawn. `disabled` and `expired` keep the approval without effect; `removed` ends it.
 6. **Policy (OD-6).** `cidr:` and `ip:` can select approved routes. Approval alone permits no packet, and a rule alone creates no route. The echo grants from before the first policy never cover routes.
-7. **Direction (OD-7).** Devices of the network open connections to the LAN, and replies come back. The LAN cannot open connections into the network. The router lets ICMP "packet too big" through for an active flow, because a LAN has a larger MTU than the tunnel. This changes ADR-204 point 7 for forwarded flows only.
+7. **Direction (OD-7).** Devices of the network open connections to the LAN, and replies come back. The LAN cannot open connections into the network. The client keeps the state of its connections as in ADR-204. The router checks the permission on every packet and keeps no state, so a TCP packet that opens a connection from the LAN is dropped, but a UDP packet from a permitted port or an echo reply reaches the client, and the client drops it. No ICMP error passes the tunnel, so ADR-204 point 7 stays: when a packet from the LAN is too big for the tunnel, the kernel of the router answers into the LAN itself. A packet from the LAN without "do not fragment" that is larger than the tunnel MTU is lost, because the client drops fragments.
 8. **Older agents (OD-8).** An agent below protocol 1.5 gets its view without routes and without the rules for them. All its other rules stay. The API names these nodes in `nodesWithoutSubnetRoutes`.
-9. **Limits (OD-9).** 16 advertised prefixes for a node, 64 approved for a network, 18 `AllowedIPs` for a peer, 256 forwarding rules for each direction.
+9. **Limits (OD-9).** 16 advertised prefixes for a node, 64 approved for a network, 18 `AllowedIPs` for a peer, 256 route rules and 2,048 compiled filter entries for each direction. A policy that needs more is refused.
 10. **Allowed prefixes (OD-11).** Any canonical unicast prefix, except default routes, and prefixes that overlap the overlay, loopback, link-local, multicast, unspecified, IPv4-in-IPv6 or broadcast addresses.
 11. **API (OD-12).** A route has a UUID. `approve` and `revoke` are actions with `Idempotency-Key`. `revoke` also rejects a route that was never approved.
 12. **Order of removal (OD-13).** Close the gate, replace the filter sets, narrow `AllowedIPs`, delete the kernel route, verify, open the gate.
@@ -3965,6 +3965,8 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Consequences**:
 
 - Without a route back in the LAN, a subnet route does not work. The documentation must say this first.
+- A packet from the tunnel never goes back into it, and the addresses of the router itself are not reachable through its route. Both use overlay addresses instead.
+- A route that covers the address of the controller or of a relay can send the traffic of the agent into its own tunnel (PG-58).
 - A second router for the same LAN needs the first approval to be revoked. There is a gap in between.
 - An upgrade of an agent to 1.5 moves the policy revision once if the network has approved routes (as ADR-203).
 - The filter table changes. An agent refuses a table that a killed older version left behind (as ADR-204).

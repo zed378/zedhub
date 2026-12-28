@@ -73,7 +73,7 @@ func TestAuditCatalog_AllMutationsCovered(t *testing.T) {
 		"TouchAPIToken",                // Time of the last use only (ADR-213).
 	}
 	// These build the event themselves, from facts that only the transaction knows.
-	internal := []string{"PublishPolicy", "ExpireNodes", "MaintainJoinRequests", "SetAdvertisedRoutes"}
+	internal := []string{"PublishPolicy", "ExpireNodes", "MaintainJoinRequests", "SetAdvertisedRoutes", "SetExitOffer"}
 
 	repo := reflect.TypeFor[store.Repository]()
 	auditInput := reflect.TypeFor[store.AuditInput]()

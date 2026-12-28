@@ -15,7 +15,10 @@ import (
 
 const subnetRouteColumns = `route_id, network_id, node_id, prefix, state, advertised_at, updated_at, approved_at, approved_by, revoked_at, revoked_by`
 
-func scanSubnetRoute(r rowScanner) (*store.SubnetRoute, error) {
+func scanSubnetRoute(r rowScanner) (*store.SubnetRoute, error) { return scanRoute(r, subnet.Parse) }
+
+// scanRoute reads a subnet route or an exit. parse accepts the prefixes of one kind only.
+func scanRoute(r rowScanner, parse func(string) (netip.Prefix, error)) (*store.SubnetRoute, error) {
 	var (
 		routeIDB, netIDB, nodeIDB, approvedByB, revokedByB []byte
 		prefixStr, stateStr                                string
@@ -38,7 +41,7 @@ func scanSubnetRoute(r rowScanner) (*store.SubnetRoute, error) {
 	if out.NodeID, err = bytesToID(nodeIDB); err != nil {
 		return nil, err
 	}
-	if out.Prefix, err = subnet.Parse(prefixStr); err != nil {
+	if out.Prefix, err = parse(prefixStr); err != nil {
 		return nil, store.ErrStorage
 	}
 	out.State = store.SubnetRouteState(stateStr)
@@ -65,6 +68,10 @@ func scanSubnetRoute(r rowScanner) (*store.SubnetRoute, error) {
 }
 
 func querySubnetRoutes(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]store.SubnetRoute, error) {
+	return queryRoutes(ctx, tx, scanSubnetRoute, query, args...)
+}
+
+func queryRoutes(ctx context.Context, tx *sql.Tx, scan func(rowScanner) (*store.SubnetRoute, error), query string, args ...any) ([]store.SubnetRoute, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -72,7 +79,7 @@ func querySubnetRoutes(ctx context.Context, tx *sql.Tx, query string, args ...an
 	defer func() { _ = rows.Close() }()
 	var out []store.SubnetRoute
 	for rows.Next() {
-		r, err := scanSubnetRoute(rows)
+		r, err := scan(rows)
 		if err != nil {
 			return nil, err
 		}

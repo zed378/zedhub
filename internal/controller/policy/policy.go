@@ -1,5 +1,5 @@
-// Package policy reads and evaluates network ACL policies of version 1 (ADR-131,
-// ADR-197). It is pure: it reads no database, clock or network.
+// Package policy reads and evaluates network ACL policies of version 1 and 2 (ADR-131,
+// ADR-197, ADR-216). It is pure: it reads no database, clock or network.
 package policy
 
 import (
@@ -12,8 +12,9 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 )
 
-// Version is the only supported document version.
-const Version = 1
+// ExitVersion is the first document version that knows exit nodes (ADR-216).
+// Version 1 stays valid, also for a new document.
+const ExitVersion = 2
 
 // Limits of one document. All are initial values.
 const (
@@ -92,6 +93,8 @@ const (
 	KindGroup Kind = "group"
 	KindTag   Kind = "tag"
 	KindCIDR  Kind = "cidr"
+	// KindExit names the internet behind an exit node, not the node (ADR-216).
+	KindExit Kind = "exit"
 )
 
 // NamesUsers tells whether the document needs to know the users of the network.
@@ -138,9 +141,10 @@ type Test struct {
 
 // Document is a policy whose form is correct. Its names are not resolved.
 type Document struct {
-	Groups []Group
-	Allow  []Rule
-	Tests  []Test
+	Version int
+	Groups  []Group
+	Allow   []Rule
+	Tests   []Test
 }
 
 // Parse reads one document. Its error is ErrTooLarge or an *Error.
@@ -159,10 +163,15 @@ func Parse(data []byte) (*Document, error) {
 	if f[0].kind != 'n' {
 		return nil, issue(CodeWrongType, f[0].pointer, f[0].offset)
 	}
-	if f[0].text != strconv.Itoa(Version) {
+	doc := &Document{}
+	switch f[0].text {
+	case "1":
+		doc.Version = 1
+	case "2":
+		doc.Version = ExitVersion
+	default:
 		return nil, issue(CodeUnsupportedVersion, f[0].pointer, f[0].offset)
 	}
-	doc := &Document{}
 	if doc.Groups, err = each(f[1], 0, MaxGroups, readGroup); err != nil {
 		return nil, err
 	}
@@ -174,10 +183,10 @@ func Parse(data []byte) (*Document, error) {
 		}
 		names[g.Name] = true
 	}
-	if doc.Allow, err = each(f[2], 0, MaxRules, readRule); err != nil {
+	if doc.Allow, err = each(f[2], 0, MaxRules, doc.readRule); err != nil {
 		return nil, err
 	}
-	if doc.Tests, err = each(f[3], 0, MaxTests, readTest); err != nil {
+	if doc.Tests, err = each(f[3], 0, MaxTests, doc.readTest); err != nil {
 		return nil, err
 	}
 	return doc, nil
@@ -264,7 +273,7 @@ func readSelector(t *tree) (Selector, error) {
 	invalid := issue(CodeInvalidSelector, t.pointer, t.offset)
 	kind, value, _ := strings.Cut(s, ":")
 	switch k := Kind(kind); k {
-	case KindNode, KindUser, KindTag:
+	case KindNode, KindUser, KindTag, KindExit:
 		id, err := readID(value, t)
 		return Selector{Kind: k, ID: id}, err
 	case KindGroup:
@@ -292,12 +301,19 @@ func unicast(a netip.Addr) bool {
 	return a.Zone() == "" && !a.Is4In6() && !a.IsUnspecified() && !a.IsMulticast()
 }
 
-func readSource(t *tree) (Selector, error) { return readSelector(t) }
+// readSource refuses "exit:", which is a destination only (ADR-216).
+func readSource(t *tree) (Selector, error) {
+	s, err := readSelector(t)
+	if err == nil && s.Kind == KindExit {
+		return Selector{}, issue(CodeInvalidSelector, t.pointer, t.offset)
+	}
+	return s, err
+}
 
 // readDestination refuses "user:", which is a source only (ADR-197).
-func readDestination(t *tree) (Selector, error) {
+func (d *Document) readDestination(t *tree) (Selector, error) {
 	s, err := readSelector(t)
-	if err == nil && s.Kind == KindUser {
+	if err == nil && (s.Kind == KindUser || s.Kind == KindExit && d.Version < ExitVersion) {
 		return Selector{}, issue(CodeInvalidSelector, t.pointer, t.offset)
 	}
 	return s, err
@@ -315,7 +331,7 @@ func readProtocol(t *tree) (Protocol, error) {
 	return "", issue(CodeInvalidProtocol, t.pointer, t.offset)
 }
 
-func readRule(t *tree) (Rule, error) {
+func (d *Document) readRule(t *tree) (Rule, error) {
 	f, err := t.fields("sources", "destinations", "protocol", "destinationPorts")
 	if err != nil {
 		return Rule{}, err
@@ -327,7 +343,7 @@ func readRule(t *tree) (Rule, error) {
 	if err := unique(f[0]); err != nil {
 		return Rule{}, err
 	}
-	if r.Destinations, err = each(f[1], 1, MaxSelectors, readDestination); err != nil {
+	if r.Destinations, err = each(f[1], 1, MaxSelectors, d.readDestination); err != nil {
 		return Rule{}, err
 	}
 	if err := unique(f[1]); err != nil {
@@ -386,7 +402,7 @@ func readPort(t *tree) (uint16, error) {
 	return uint16(p), nil
 }
 
-func readTest(t *tree) (Test, error) {
+func (d *Document) readTest(t *tree) (Test, error) {
 	f, err := t.fields("source", "destination", "protocol", "destinationPort", "expect")
 	if err != nil {
 		return Test{}, err
@@ -395,7 +411,7 @@ func readTest(t *tree) (Test, error) {
 	if out.Source, err = readSource(f[0]); err != nil {
 		return Test{}, err
 	}
-	if out.Destination, err = readDestination(f[1]); err != nil {
+	if out.Destination, err = d.readDestination(f[1]); err != nil {
 		return Test{}, err
 	}
 	if out.Protocol, err = readProtocol(f[2]); err != nil {

@@ -244,13 +244,17 @@ type PeerSnapshot struct {
 	// RoutesOut uses (ADR-214).
 	RoutesIn, RoutesOut []RoutePermission
 	Routes              []netip.Prefix
+	// ExitsIn lets the peer use the recipient as an exit node, ExitsOut the other
+	// way round (ADR-216).
+	ExitsIn, ExitsOut []PeerPermission
 }
 
 // HasPermission reports whether the recipient may know the peer. Only agents that
-// understand routes count them.
-func (p *PeerSnapshot) HasPermission(routes bool) bool {
+// understand routes and exits count them.
+func (p *PeerSnapshot) HasPermission(routes, exits bool) bool {
 	return p.MayInitiateEcho || p.InboundGrantID != nil || len(p.Inbound) != 0 || len(p.Outbound) != 0 ||
-		routes && (len(p.RoutesIn) != 0 || len(p.RoutesOut) != 0)
+		routes && (len(p.RoutesIn) != 0 || len(p.RoutesOut) != 0) ||
+		exits && (len(p.ExitsIn) != 0 || len(p.ExitsOut) != 0)
 }
 
 // PeerPermission is one compiled policy rule for a peer (ADR-202).
@@ -269,8 +273,8 @@ type RoutePermission struct {
 }
 
 // NetmapContents tells what the netmaps of a node can carry. It follows the
-// protocol of its last session (ADR-203, ADR-214).
-type NetmapContents struct{ Filter, Routes bool }
+// protocol of its last session (ADR-203, ADR-214, ADR-216).
+type NetmapContents struct{ Filter, Routes, Exits bool }
 
 // PortSpan includes both ends.
 type PortSpan struct{ From, To uint16 }

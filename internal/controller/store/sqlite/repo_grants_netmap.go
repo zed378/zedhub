@@ -262,10 +262,10 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 		var sent store.NetmapContents
 		if err := tx.QueryRowContext(
 			ctx,
-			`SELECT (SELECT COALESCE(MAX(commit_pos), 0) FROM netmap_outbox WHERE network_id = n.network_id), n.netmap_filter, n.netmap_routes
+			`SELECT (SELECT COALESCE(MAX(commit_pos), 0) FROM netmap_outbox WHERE network_id = n.network_id), n.netmap_filter, n.netmap_routes, n.netmap_exits
 			 FROM nodes n WHERE n.network_id = ? AND n.node_id = ?`,
 			networkID[:], recipientNodeID[:],
-		).Scan(&highWater, &sent.Filter, &sent.Routes); err != nil {
+		).Scan(&highWater, &sent.Filter, &sent.Routes, &sent.Exits); err != nil {
 			return err
 		}
 
@@ -400,6 +400,7 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 				}
 				p.Inbound, p.Outbound = perms.in, perms.out
 				p.RoutesIn, p.RoutesOut, p.Routes = perms.routesIn, perms.routesOut, perms.routes
+				p.ExitsIn, p.ExitsOut = perms.exitsIn, perms.exitsOut
 			}
 			peers = append(peers, p)
 		}

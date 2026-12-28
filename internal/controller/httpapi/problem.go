@@ -39,6 +39,7 @@ var (
 	errTwoCredentials      = problem(http.StatusBadRequest, "ambiguous-credentials", "Two credentials", "Send either the session cookie or an API token.")
 	errTokenLimit          = problem(http.StatusConflict, "token-limit", "Too many API tokens", "Revoke an API token first.")
 	errSubnetRouteConflict = problem(http.StatusConflict, "route-conflict", "Subnet route conflict", "The prefix overlaps an approved route of another node.")
+	errExitLimit           = problem(http.StatusConflict, "route-limit", "Too many approved exit nodes", "Revoke the approval of an exit node first.")
 	errSubnetRouteLimit    = problem(http.StatusConflict, "route-limit", "Too many approved subnet routes", "Revoke an approved subnet route first.")
 	errTOTPEnabled         = problem(http.StatusConflict, "totp-already-enabled", "Second factor already enabled", "This account already has a second factor.")
 	errPassword            = problem(http.StatusUnprocessableEntity, "password-policy", "Password not accepted", "Use 12 to 128 bytes without control characters.")
@@ -115,6 +116,8 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errSubnetRouteConflict, 0
 	case errors.Is(err, store.ErrSubnetRouteLimit):
 		return errSubnetRouteLimit, 0
+	case errors.Is(err, store.ErrExitLimit):
+		return errExitLimit, 0
 	case errors.Is(err, auth.ErrTOTPEnabled):
 		return errTOTPEnabled, 0
 	case errors.Is(err, password.ErrPolicy):

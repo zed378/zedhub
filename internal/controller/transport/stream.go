@@ -765,17 +765,18 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 	idle := newSendIdleTracker(nowFn)
 
 	var tokenGate *relayTokenGate
-	var discoReqs, routeReqs *discoGate
+	var discoReqs, routeReqs, exitReqs *discoGate
 	var pathReqs *pathGate
 	var replyCh, hintCh chan sideMessage
 	readerErrCh := make(chan error, 1)
 	if selectedVer.Minor >= 1 {
 		tokenGate = newRelayTokenGate(nowFn)
-		// One slot for each kind of reply that may wait: token, disco, home relay, candidates, routes.
-		replyCh = make(chan sideMessage, 5)
+		// One slot for each kind of reply that may wait: token, disco, home relay, candidates, routes, exit offer.
+		replyCh = make(chan sideMessage, 6)
 		hintCh = make(chan sideMessage, hintQueueSize)
 		discoReqs = &discoGate{now: nowFn}
 		routeReqs = &discoGate{now: nowFn}
+		exitReqs = &discoGate{now: nowFn}
 		pathReqs = &pathGate{now: nowFn}
 		s.registry.acceptHints(session.NodeID, streamID, hintCh)
 	}
@@ -826,6 +827,20 @@ func (s *controlService) Connect(stream grpc.BidiStreamingServer[controlv1.Agent
 					}
 					select {
 					case replyCh <- sideMessage{msg: s.answerDisco(streamCtx, sessionNetID, sessionNodeID, res.msg), taken: discoReqs.release}:
+					case <-streamCtx.Done():
+						return
+					}
+					continue
+				}
+				if req := res.msg.GetSetExitOffer(); req != nil {
+					if err := exitReqs.admit(true); err != nil {
+						readerErrCh <- err
+						cancelStream()
+						queue.Close()
+						return
+					}
+					select {
+					case replyCh <- sideMessage{msg: s.answerExitOffer(streamCtx, sessionNetID, sessionNodeID, req), taken: exitReqs.release}:
 					case <-streamCtx.Done():
 						return
 					}

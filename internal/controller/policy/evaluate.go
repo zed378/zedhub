@@ -29,6 +29,7 @@ type Facts struct {
 	Users                  map[store.ID]bool // enabled accounts with a role in this network
 	Tags                   map[store.ID]bool
 	Routes                 []Route // approved subnet routes
+	Exits                  []Exit  // approved exit nodes
 }
 
 // Family is an address family.
@@ -43,7 +44,8 @@ const (
 // set holds node positions for each family. MaxNodes fits in one word.
 type set [2]uint64
 
-func (s set) or(o set) set { return set{s[0] | o[0], s[1] | o[1]} }
+func (s set) or(o set) set  { return set{s[0] | o[0], s[1] | o[1]} }
+func (s set) and(o set) set { return set{s[0] & o[0], s[1] & o[1]} }
 
 func onesExcept(mask uint64, i int) int { return bits.OnesCount64(mask &^ (1 << i)) }
 
@@ -59,6 +61,7 @@ func pairs(from, to set) int {
 type resolvedRule struct {
 	from, to set
 	behind   []target // destinations behind subnet routers
+	exits    set      // exit nodes for the internet
 	protocol Protocol
 	ports    []PortRange
 }
@@ -112,6 +115,7 @@ type resolver struct {
 	facts    Facts
 	nodes    []Node
 	routes   []target
+	exits    set
 	groups   map[string]set
 	strict   bool
 	warnings []Error
@@ -144,7 +148,11 @@ func apply(doc *Document, facts Facts, strict bool) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &resolver{facts: facts, nodes: nodes, routes: routes, groups: map[string]set{}, strict: strict}
+	exits, err := usableExits(facts, p.index)
+	if err != nil {
+		return nil, err
+	}
+	r := &resolver{facts: facts, nodes: nodes, routes: routes, exits: exits, groups: map[string]set{}, strict: strict}
 	for i, g := range doc.Groups {
 		var s set
 		for j, u := range g.Users {
@@ -167,15 +175,16 @@ func apply(doc *Document, facts Facts, strict bool) (*Policy, error) {
 	}
 	for i, rule := range doc.Allow {
 		at := join("/allow", i)
-		from, _, err := r.union(rule.Sources, at+"/sources", false)
+		src, err := r.union(rule.Sources, at+"/sources", false)
 		if err != nil {
 			return nil, err
 		}
-		to, behind, err := r.union(rule.Destinations, at+"/destinations", true)
+		dst, err := r.union(rule.Destinations, at+"/destinations", true)
 		if err != nil {
 			return nil, err
 		}
-		n := pairs(from, to) + routePairs(from, behind)
+		from := src.nodes
+		n := pairs(from, dst.nodes) + routePairs(from, dst.behind) + pairs(from, dst.exits)
 		if n == 0 {
 			if err := r.report(CodeEmptyMatch, at); err != nil {
 				return nil, err
@@ -184,19 +193,20 @@ func apply(doc *Document, facts Facts, strict bool) (*Policy, error) {
 		if err := spend(n*max(len(rule.Ports), 1), at); err != nil {
 			return nil, err
 		}
-		p.rules = append(p.rules, resolvedRule{from: from, to: to, behind: behind, protocol: rule.Protocol, ports: rule.Ports})
+		p.rules = append(p.rules, resolvedRule{from: from, to: dst.nodes, behind: dst.behind, exits: dst.exits, protocol: rule.Protocol, ports: rule.Ports})
 	}
 	for i, t := range doc.Tests {
 		at := join("/tests", i)
-		from, _, err := r.selector(t.Source, at+"/source", false)
+		src, err := r.selector(t.Source, at+"/source", false)
 		if err != nil {
 			return nil, err
 		}
-		to, behind, err := r.selector(t.Destination, at+"/destination", true)
+		dst, err := r.selector(t.Destination, at+"/destination", true)
 		if err != nil {
 			return nil, err
 		}
-		n := pairs(from, to) + routePairs(from, behind)
+		from := src.nodes
+		n := pairs(from, dst.nodes) + routePairs(from, dst.behind) + pairs(from, dst.exits)
 		if n == 0 {
 			if err := r.report(CodeEmptyMatch, at); err != nil {
 				return nil, err
@@ -205,7 +215,7 @@ func apply(doc *Document, facts Facts, strict bool) (*Policy, error) {
 		if err := spend(n, at); err != nil {
 			return nil, err
 		}
-		result := p.test(t, from, to, behind)
+		result := p.test(t, from, dst)
 		if !result.Passed && !strict {
 			_ = r.report(CodeAssertionFailed, at+"/expect")
 		}
@@ -230,20 +240,30 @@ func (r *resolver) owned(user store.ID) set {
 	return r.where(func(n *Node) bool { return n.Owner != nil && *n.Owner == user })
 }
 
-func (r *resolver) union(selectors []Selector, pointer string, destination bool) (all set, behind []target, err error) {
+// match is what selectors cover: devices, and for a destination also networks
+// behind subnet routers and the internet behind exit nodes.
+type match struct {
+	nodes, exits set
+	behind       []target
+}
+
+func (r *resolver) union(selectors []Selector, pointer string, destination bool) (match, error) {
+	var all match
 	for i, sel := range selectors {
-		s, b, err := r.selector(sel, join(pointer, i), destination)
+		m, err := r.selector(sel, join(pointer, i), destination)
 		if err != nil {
-			return set{}, nil, err
+			return match{}, err
 		}
-		all, behind = all.or(s), append(behind, b...)
+		all.nodes, all.exits, all.behind = all.nodes.or(m.nodes), all.exits.or(m.exits), append(all.behind, m.behind...)
 	}
-	return all, behind, nil
+	return all, nil
 }
 
 // selector finds the nodes of a selector, and for a destination also what it
 // covers behind subnet routers. A LAN is never a source (ADR-214).
-func (r *resolver) selector(sel Selector, pointer string, destination bool) (s set, behind []target, err error) {
+func (r *resolver) selector(sel Selector, pointer string, destination bool) (match, error) {
+	var s, exits set
+	var behind []target
 	known := true
 	switch sel.Kind {
 	case KindNode:
@@ -266,7 +286,7 @@ func (r *resolver) selector(sel Selector, pointer string, destination bool) (s s
 		}
 		if sel.Prefix.Bits() < network.Bits() || !network.Contains(sel.Prefix.Addr()) {
 			if !destination || network.Overlaps(sel.Prefix) {
-				return set{}, nil, r.report(CodeInvalidSelector, pointer)
+				return match{}, r.report(CodeInvalidSelector, pointer)
 			}
 			behind = r.behind(sel.Prefix)
 			break
@@ -277,48 +297,60 @@ func (r *resolver) selector(sel Selector, pointer string, destination bool) (s s
 				s[family] |= 1 << i
 			}
 		}
+	case KindExit:
+		s = r.where(func(n *Node) bool { return n.ID == sel.ID })
+		known = s != set{}
+		exits, s = s.and(r.exits), set{}
 	default:
 		known = false
 	}
 	switch {
 	case !known:
-		return set{}, nil, r.report(CodeUnresolvedSelector, pointer)
-	case s == set{} && len(behind) == 0:
-		return set{}, nil, r.report(CodeEmptyMatch, pointer)
+		return match{}, r.report(CodeUnresolvedSelector, pointer)
+	case s == set{} && exits == set{} && len(behind) == 0:
+		return match{}, r.report(CodeEmptyMatch, pointer)
 	}
-	return s, behind, nil
+	return match{nodes: s, exits: exits, behind: behind}, nil
 }
 
 // reach returns the nodes that node i may contact with one rule. Rules are never
 // combined.
 func (p *Policy) reach(i int, f Family, proto Protocol, port uint16) uint64 {
-	var to uint64
-	for k := range p.rules {
-		if r := &p.rules[k]; r.from[f]&(1<<i) != 0 && r.covers(proto, port) {
-			to |= r.to[f]
-		}
-	}
-	return to &^ (1 << i)
+	to, _ := p.reachable(i, f, proto, port)
+	return to
 }
 
-func (p *Policy) test(t Test, from, to set, behind []target) Result {
-	matched, failed := p.testRoutes(t, from, behind)
+// reachable returns also the exit nodes that node i may use.
+func (p *Policy) reachable(i int, f Family, proto Protocol, port uint16) (nodes, exits uint64) {
+	for k := range p.rules {
+		if r := &p.rules[k]; r.from[f]&(1<<i) != 0 && r.covers(proto, port) {
+			nodes |= r.to[f]
+			exits |= r.exits[f]
+		}
+	}
+	return nodes &^ (1 << i), exits &^ (1 << i)
+}
+
+func (p *Policy) test(t Test, from set, dst match) Result {
+	matched, failed := p.testRoutes(t, from, dst.behind)
 	if failed {
 		return Result{ActualAllow: !t.Allow}
 	}
 	for _, f := range []Family{IPv4, IPv6} {
 		for i := range p.nodes {
-			want := to[f] &^ (1 << i)
-			if from[f]&(1<<i) == 0 || want == 0 {
+			if from[f]&(1<<i) == 0 {
 				continue
 			}
-			matched = true
-			reach := p.reach(i, f, t.Protocol, t.Port)
-			if t.Allow && want&^reach != 0 {
-				return Result{ActualAllow: false}
-			}
-			if !t.Allow && want&reach != 0 {
-				return Result{ActualAllow: true}
+			nodes, exits := p.reachable(i, f, t.Protocol, t.Port)
+			for _, side := range [2][2]uint64{{dst.nodes[f], nodes}, {dst.exits[f], exits}} {
+				want, reach := side[0]&^(1<<i), side[1]
+				matched = matched || want != 0
+				if t.Allow && want&^reach != 0 {
+					return Result{ActualAllow: false}
+				}
+				if !t.Allow && want&reach != 0 {
+					return Result{ActualAllow: true}
+				}
 			}
 		}
 	}

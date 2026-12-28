@@ -27,7 +27,14 @@ const (
 	AuditActionRouteRevoke   = "route.revoke"
 	AuditActionRouteWithdraw = "route.withdraw"
 
-	// RouteUpdatedChangeKind is the netmap_outbox change_kind when an approved route changes.
+	AuditActionExitApprove  = "exit.approve"
+	AuditActionExitRevoke   = "exit.revoke"
+	AuditActionExitWithdraw = "exit.withdraw"
+
+	// MaxExitsPerNetwork limits the nodes with an approved exit (ADR-216, initial value).
+	MaxExitsPerNetwork = 16
+
+	// RouteUpdatedChangeKind is the netmap_outbox change_kind when an approved route or exit changes.
 	RouteUpdatedChangeKind = "route.updated"
 
 	// MaxEndedSubnetRoutesPerNode bounds withdrawn and revoked rows kept per node (initial value).
@@ -48,6 +55,10 @@ type SubnetRoute struct {
 	RevokedAt    *int64
 	RevokedBy    *ID
 }
+
+// ExitRoute is the offer of a node to be an exit node in one address family. It
+// lives like a subnet route, and its prefix is a default route (ADR-216).
+type ExitRoute = SubnetRoute
 
 // Family returns 4 for IPv4 prefixes and 6 for IPv6 prefixes.
 func (r SubnetRoute) Family() int {

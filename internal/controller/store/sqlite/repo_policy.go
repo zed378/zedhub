@@ -134,6 +134,17 @@ func policyFactsTx(ctx context.Context, tx *sql.Tx, net *store.Network, doc *pol
 	for _, r := range routes {
 		f.Routes = append(f.Routes, policy.Route{Node: r.NodeID, Prefix: r.Prefix})
 	}
+	exits, err := approvedExitsTx(ctx, tx, net.NetworkID)
+	if err != nil {
+		return f, err
+	}
+	for _, e := range exits {
+		family := policy.IPv4
+		if e.Family() == 6 {
+			family = policy.IPv6
+		}
+		f.Exits = append(f.Exits, policy.Exit{Node: e.NodeID, Family: family})
+	}
 	if f.Tags, err = networkTagIDsTx(ctx, tx, net.NetworkID); err != nil || !doc.NamesUsers() {
 		return f, err
 	}
@@ -193,6 +204,7 @@ func activePolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, nowUnix
 
 type peerPermissions struct {
 	in, out             []store.PeerPermission
+	exitsIn, exitsOut   []store.PeerPermission
 	routesIn, routesOut []store.RoutePermission
 	routes              []netip.Prefix // sorted, each once
 }
@@ -216,6 +228,16 @@ func peerPermissionsOf(p *policy.Policy, self store.ID) (map[store.ID]peerPermis
 	for _, r := range view.Outbound {
 		of := out[r.Peer]
 		of.out = append(of.out, peerPermission(r))
+		out[r.Peer] = of
+	}
+	for _, r := range view.ExitsIn {
+		of := out[r.Peer]
+		of.exitsIn = append(of.exitsIn, peerPermission(r))
+		out[r.Peer] = of
+	}
+	for _, r := range view.ExitsOut {
+		of := out[r.Peer]
+		of.exitsOut = append(of.exitsOut, peerPermission(r))
 		out[r.Peer] = of
 	}
 	for _, r := range view.RoutesIn {
@@ -258,8 +280,8 @@ func (s *Store) SetNodeNetmapContents(ctx context.Context, networkID, nodeID sto
 	return s.withWriteTx(ctx, "set node netmap contents", func(tx *sql.Tx) error {
 		var old store.NetmapContents
 		err := tx.QueryRowContext(ctx,
-			`SELECT netmap_filter, netmap_routes FROM nodes WHERE network_id = ? AND node_id = ? AND state = 'active'`,
-			networkID[:], nodeID[:]).Scan(&old.Filter, &old.Routes)
+			`SELECT netmap_filter, netmap_routes, netmap_exits FROM nodes WHERE network_id = ? AND node_id = ? AND state = 'active'`,
+			networkID[:], nodeID[:]).Scan(&old.Filter, &old.Routes, &old.Exits)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && old == contents {
 			return nil
 		}
@@ -267,8 +289,8 @@ func (s *Store) SetNodeNetmapContents(ctx context.Context, networkID, nodeID sto
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE nodes SET netmap_filter = ?, netmap_routes = ? WHERE network_id = ? AND node_id = ?`,
-			contents.Filter, contents.Routes, networkID[:], nodeID[:]); err != nil {
+			`UPDATE nodes SET netmap_filter = ?, netmap_routes = ?, netmap_exits = ? WHERE network_id = ? AND node_id = ?`,
+			contents.Filter, contents.Routes, contents.Exits, networkID[:], nodeID[:]); err != nil {
 			return err
 		}
 		head, err := policyHeadTx(ctx, tx, networkID)
@@ -276,9 +298,19 @@ func (s *Store) SetNodeNetmapContents(ctx context.Context, networkID, nodeID sto
 			return err
 		}
 		if old.Filter == contents.Filter {
-			routes, err := approvedRoutesTx(ctx, tx, networkID)
-			if err != nil || len(routes) == 0 {
-				return err
+			var routes, exits []store.SubnetRoute
+			if old.Routes != contents.Routes {
+				if routes, err = approvedRoutesTx(ctx, tx, networkID); err != nil {
+					return err
+				}
+			}
+			if old.Exits != contents.Exits {
+				if exits, err = approvedExitsTx(ctx, tx, networkID); err != nil {
+					return err
+				}
+			}
+			if len(routes)+len(exits) == 0 {
+				return nil
 			}
 		}
 		revision, err := s.incrementPolicyRevision(ctx, tx, networkID, nowUnix)
@@ -465,33 +497,35 @@ func checkPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Network, raw []by
 	return out, nil
 }
 
+type olderNodes struct{ unfiltered, unrouted, exitless []store.ID }
+
 // olderNodesTx lists the nodes whose last session was too old for what the policy
 // gives them. Unfiltered nodes get no peer, because their rules need the filter of
-// protocol 1.2 (ADR-202, ADR-211). Unrouted nodes only lack their subnet routes
-// (ADR-214). It applies the conditions of the netmap compiler.
-func olderNodesTx(ctx context.Context, tx *sql.Tx, networkID store.ID, p *policy.Policy, nodes []policy.Node) (unfiltered, unrouted []store.ID, err error) {
+// protocol 1.2 (ADR-202, ADR-211). Unrouted and exitless nodes only lack their subnet
+// routes or exit nodes (ADR-214, ADR-216). It applies the conditions of the netmap compiler.
+func olderNodesTx(ctx context.Context, tx *sql.Tx, networkID store.ID, p *policy.Policy, nodes []policy.Node) (out olderNodes, err error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT node_id, netmap_filter, netmap_routes FROM nodes
-		 WHERE network_id = ? AND state = 'active' AND (netmap_filter = 0 OR netmap_routes = 0)`, networkID[:])
+		`SELECT node_id, netmap_filter, netmap_routes, netmap_exits FROM nodes
+		 WHERE network_id = ? AND state = 'active' AND (netmap_filter = 0 OR netmap_routes = 0 OR netmap_exits = 0)`, networkID[:])
 	if err != nil {
-		return nil, nil, err
+		return olderNodes{}, err
 	}
 	defer func() { _ = rows.Close() }()
 	old := map[store.ID]store.NetmapContents{}
 	for rows.Next() {
 		var raw []byte
 		var has store.NetmapContents
-		if err := rows.Scan(&raw, &has.Filter, &has.Routes); err != nil {
-			return nil, nil, err
+		if err := rows.Scan(&raw, &has.Filter, &has.Routes, &has.Exits); err != nil {
+			return olderNodes{}, err
 		}
 		id, err := bytesToID(raw)
 		if err != nil {
-			return nil, nil, err
+			return olderNodes{}, err
 		}
 		old[id] = has
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return olderNodes{}, err
 	}
 	for i := range nodes { // At most policy.MaxNodes, ordered by ID.
 		id := nodes[i].ID
@@ -504,16 +538,19 @@ func olderNodesTx(ctx context.Context, tx *sql.Tx, networkID store.ID, p *policy
 			continue // Empty on every version, and a warning already.
 		}
 		if err != nil {
-			return nil, nil, store.ErrStorage
+			return olderNodes{}, store.ErrStorage
 		}
 		if !has.Filter && !v.EchoOnly() {
-			unfiltered = append(unfiltered, id)
+			out.unfiltered = append(out.unfiltered, id)
 		}
 		if !has.Routes && len(v.RoutesIn)+len(v.RoutesOut) > 0 {
-			unrouted = append(unrouted, id)
+			out.unrouted = append(out.unrouted, id)
+		}
+		if !has.Exits && len(v.ExitsIn)+len(v.ExitsOut) > 0 {
+			out.exitless = append(out.exitless, id)
 		}
 	}
-	return unfiltered, unrouted, nil
+	return out, nil
 }
 
 // policyWarnings lists what the policy in force names in vain and which tests fail.
@@ -544,10 +581,11 @@ func readPolicyTx(ctx context.Context, tx *sql.Tx, networkID store.ID, nowUnix i
 	}
 	out.Active, out.DocumentRevision, out.Document = true, head.revision, head.raw
 	out.Warnings, out.WarningCount = policyWarnings(p, store.MaxPolicyWarnings)
-	out.UnfilteredNodes, out.UnroutedNodes, err = olderNodesTx(ctx, tx, networkID, p, nodes)
+	older, err := olderNodesTx(ctx, tx, networkID, p, nodes)
 	if err != nil {
 		return nil, err
 	}
+	out.UnfilteredNodes, out.UnroutedNodes, out.ExitlessNodes = older.unfiltered, older.unrouted, older.exitless
 	return out, nil
 }
 
@@ -574,15 +612,16 @@ func (s *Store) CheckPolicy(ctx context.Context, networkID store.ID, document []
 		if err != nil {
 			return err
 		}
-		unfiltered, unrouted, err := olderNodesTx(ctx, tx, networkID, c.policy, c.nodes)
+		older, err := olderNodesTx(ctx, tx, networkID, c.policy, c.nodes)
 		if err != nil {
 			return err
 		}
 		out = &store.PolicyCheck{
 			Revision:        net.PolicyRevision,
 			Tests:           c.tests,
-			UnfilteredNodes: unfiltered,
-			UnroutedNodes:   unrouted,
+			UnfilteredNodes: older.unfiltered,
+			UnroutedNodes:   older.unrouted,
+			ExitlessNodes:   older.exitless,
 		}
 		return nil
 	})
@@ -635,7 +674,7 @@ func (s *Store) insertPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Netwo
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO policy_revisions (document_id, network_id, revision, schema_version, document, created_by, created_at, origin)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		params.DocumentID[:], net.NetworkID[:], int64(revision), policy.Version, string(params.Document), // #nosec G115 -- incrementPolicyRevision keeps it within int64.
+		params.DocumentID[:], net.NetworkID[:], int64(revision), c.doc.Version, string(params.Document), // #nosec G115 -- incrementPolicyRevision keeps it within int64.
 		params.UserID[:], params.NowUnix, origin,
 	); err != nil {
 		return err
@@ -648,7 +687,7 @@ func (s *Store) insertPolicyTx(ctx context.Context, tx *sql.Tx, net *store.Netwo
 		return err
 	}
 	meta, err := json.Marshal(map[string]any{
-		"previousRevision": net.PolicyRevision, "revision": revision, "schemaVersion": policy.Version,
+		"previousRevision": net.PolicyRevision, "revision": revision, "schemaVersion": c.doc.Version,
 		"ruleCount": len(c.doc.Allow), "testCount": len(c.doc.Tests),
 	})
 	if err != nil {

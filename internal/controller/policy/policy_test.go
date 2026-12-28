@@ -251,7 +251,7 @@ func TestPolicyParserRefusals(t *testing.T) {
 		{"other letter case", `{"Version":1,"groups":[],"allow":[],"tests":[]}`, CodeUnknownField, ""},
 		{"missing", `{"version":1,"groups":[],"allow":[]}`, CodeMissingField, "/tests"},
 		{"null", `{"version":1,"groups":null,"allow":[],"tests":[]}`, CodeWrongType, "/groups"},
-		{"version 2", `{"version":2,"groups":[],"allow":[],"tests":[]}`, CodeUnsupportedVersion, "/version"},
+		{"version 3", `{"version":3,"groups":[],"allow":[],"tests":[]}`, CodeUnsupportedVersion, "/version"},
 		{"version 1.0", `{"version":1.0,"groups":[],"allow":[],"tests":[]}`, CodeUnsupportedVersion, "/version"},
 		{"version text", `{"version":"1","groups":[],"allow":[],"tests":[]}`, CodeWrongType, "/version"},
 		{"too deep in an unknown field", `{"x":[[[[[]]]]]}`, CodeDepthExceeded, ""},

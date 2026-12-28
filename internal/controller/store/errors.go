@@ -49,5 +49,7 @@ var (
 	ErrSubnetRouteConflict = errors.New("subnet route conflicts with an approved route")
 	// ErrSubnetRouteLimit limits the approved subnet routes of one network (ADR-214).
 	ErrSubnetRouteLimit = errors.New("too many approved subnet routes")
-	ErrStorage          = errors.New("storage failure")
+	// ErrExitLimit limits the nodes with an approved exit in one network (ADR-216).
+	ErrExitLimit = errors.New("too many approved exit nodes")
+	ErrStorage   = errors.New("storage failure")
 )

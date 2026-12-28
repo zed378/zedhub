@@ -117,8 +117,8 @@ func TestSQLite_Migration8_RelaysAndRevocations(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 
-	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 18 {
-		t.Fatalf("SchemaVersion = %d (err=%v), want 18", ver, err)
+	if ver, err := s.SchemaVersion(ctx); err != nil || ver != 19 {
+		t.Fatalf("SchemaVersion = %d (err=%v), want 19", ver, err)
 	}
 
 	// Verify pre-existing v7 data survived untouched.

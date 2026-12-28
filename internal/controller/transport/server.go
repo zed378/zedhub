@@ -50,7 +50,8 @@ type ServerConfig struct {
 	// refused and hints are dropped (ADR-173, ADR-175).
 	Disco DiscoService
 	// Routes stores advertised subnet routes from protocol 1.5 on. Without it every
-	// advertisement is refused and the stream stays open (ADR-214).
+	// advertisement is refused and the stream stays open (ADR-214). It stores exit
+	// offers from protocol 1.6 on too (ADR-216).
 	Routes RouteService
 	// Paths keeps published home relays and candidates (ADR-180). Without it every
 	// publication is refused and the stream stays open.

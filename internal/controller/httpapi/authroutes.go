@@ -31,7 +31,7 @@ func (a *API) routes() []route {
 	}
 	listTokens := tokens(http.MethodGet, "/api-tokens", a.listTokens)
 	listTokens.list = true
-	const network, node, routePath = "/networks/{net}", "/networks/{net}/nodes/{node}", "/networks/{net}/routes/{route}"
+	const network, node, routePath, exitPath = "/networks/{net}", "/networks/{net}/nodes/{node}", "/networks/{net}/routes/{route}", "/networks/{net}/exits/{exit}"
 	return []route{
 		login("/auth/login", a.login),
 		login("/auth/totp", a.loginCode),
@@ -65,6 +65,11 @@ func (a *API) routes() []route {
 		role(http.MethodGet, routePath, store.PermRouteRead, a.getSubnetRoute),
 		retry(routePath+"/approve", store.PermRouteApprove, a.approveSubnetRoute),
 		retry(routePath+"/revoke", store.PermRouteApprove, a.revokeSubnetRoute),
+
+		list(network+"/exits", store.PermRouteRead, a.listExits),
+		role(http.MethodGet, exitPath, store.PermRouteRead, a.getExit),
+		retry(exitPath+"/approve", store.PermRouteApprove, a.approveExit),
+		retry(exitPath+"/revoke", store.PermRouteApprove, a.revokeExit),
 
 		list(network+"/nodes", store.PermNodeRead, a.listNodes),
 		role(http.MethodGet, node, store.PermNodeRead, a.getNode),

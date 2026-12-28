@@ -131,6 +131,10 @@ func routeMatrix(t *testing.T, byToken bool) {
 		t.Fatal(err)
 	}
 	route := owner.want(200, "GET", v1+"/networks/"+netA+"/routes", "").body["items"].([]any)[0].(map[string]any)["routeId"].(string)
+	if err := f.db.SetExitOffer(context.Background(), netAID, nodeID, true, false, f.now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	exit := owner.want(200, "GET", v1+"/networks/"+netA+"/exits", "").body["items"].([]any)[0].(map[string]any)["exitId"].(string)
 	key := owner.want(201, "POST", v1+"/networks/"+netA+"/preauth-keys", `{"expiresInSeconds":60}`).str("credentialId")
 	relay := owner.want(201, "POST", v1+"/relays", relayBody("relay-1")).str("relayId")
 	tag := owner.want(201, "POST", v1+"/networks/"+netA+"/tags", `{"name":"web"}`).str("tagId")
@@ -149,7 +153,7 @@ func routeMatrix(t *testing.T, byToken bool) {
 		{"auditor", f.login("auditor-a")}, {"admin of A", adminA}, {"owner", owner},
 	}
 	foreign := mustID(t).String()
-	fill := strings.NewReplacer("{token}", foreign, "{net}", netA, "{node}", node, "{route}", route, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
+	fill := strings.NewReplacer("{token}", foreign, "{net}", netA, "{node}", node, "{route}", route, "{exit}", exit, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
 	matrix := []struct {
 		route, body string
 		want        [6]int // in the order of callers
@@ -171,6 +175,10 @@ func routeMatrix(t *testing.T, byToken bool) {
 		{"GET /networks/{net}/routes/{route}", "", [6]int{404, 404, 403, 200, 200, 200}},
 		{"POST /networks/{net}/routes/{route}/approve", "", [6]int{404, 404, 403, 403, 200, 200}},
 		{"POST /networks/{net}/routes/{route}/revoke", "", [6]int{404, 404, 403, 403, 200, 200}},
+		{"GET /networks/{net}/exits", "", [6]int{404, 404, 403, 200, 200, 200}},
+		{"GET /networks/{net}/exits/{exit}", "", [6]int{404, 404, 403, 200, 200, 200}},
+		{"POST /networks/{net}/exits/{exit}/approve", "", [6]int{404, 404, 403, 403, 200, 200}},
+		{"POST /networks/{net}/exits/{exit}/revoke", "", [6]int{404, 404, 403, 403, 200, 200}},
 		{"PATCH /networks/{net}/nodes/{node}", `{"name":""}`, [6]int{404, 404, 404, 403, 400, 400}},
 		{"POST /networks/{net}/nodes/{node}/enable", "", [6]int{404, 404, 404, 403, 409, 409}},
 		{"PATCH /networks/{net}/nodes/{node}", `{"tagIds":["` + tag + `","x"]}`, [6]int{404, 404, 404, 403, 400, 400}},

@@ -105,6 +105,13 @@ type Repository interface {
 	ApproveSubnetRoute(ctx context.Context, params SubnetRouteActionParams) (*SubnetRoute, error)
 	RevokeSubnetRoute(ctx context.Context, params SubnetRouteActionParams) (*SubnetRoute, error)
 
+	// Exit nodes (P4-05, ADR-216). RouteID of the parameters is the exit ID.
+	SetExitOffer(ctx context.Context, networkID, nodeID ID, ipv4, ipv6 bool, nowUnix int64) error
+	ListExits(ctx context.Context, networkID ID, filter SubnetRouteFilter, req PageRequest) (*Page[ExitRoute], error)
+	GetExit(ctx context.Context, networkID, exitID ID) (*ExitRoute, error)
+	ApproveExit(ctx context.Context, params SubnetRouteActionParams) (*ExitRoute, error)
+	RevokeExit(ctx context.Context, params SubnetRouteActionParams) (*ExitRoute, error)
+
 	// Relays, signing-key metadata, revocations, and token eligibility (P2-04, ADR-136, ADR-164, ADR-166, ADR-168)
 	AddRelay(ctx context.Context, params CreateRelayParams) (*Relay, error)
 	GetRelay(ctx context.Context, relayID ID) (*Relay, error)

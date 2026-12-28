@@ -378,7 +378,7 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	nowUnix := now.Unix()
 	// ADR-203: the version decides what the view contains, so a change of it needs
 	// a new policy revision.
-	contents := store.NetmapContents{Filter: sub.protocolMinor >= filterMinor, Routes: sub.protocolMinor >= controlproto.SubnetRoutesMinor}
+	contents := store.NetmapContents{Filter: sub.protocolMinor >= filterMinor, Routes: sub.protocolMinor >= controlproto.SubnetRoutesMinor, Exits: sub.protocolMinor >= controlproto.ExitNodesMinor}
 	if contents != snapInput.Sent {
 		if err := h.repo.SetNodeNetmapContents(ctx, sub.networkID, sub.nodeID, contents, nowUnix); err != nil {
 			return mapStoreNetmapError(err)
@@ -703,8 +703,9 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 	if in.PolicyActive && minor >= filterMinor {
 		filter = &controlv1.PolicyFilter{}
 	}
-	// ADR-214: an older agent gets the rest of its view without the routes.
+	// ADR-214, ADR-216: an older agent gets the rest of its view without these.
 	withRoutes := filter != nil && minor >= controlproto.SubnetRoutesMinor
+	withExits := filter != nil && minor >= controlproto.ExitNodesMinor
 	echoOnly := true
 	for _, p := range in.Peers {
 		if p.Node.NetworkID != in.Recipient.Node.NetworkID {
@@ -717,7 +718,7 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 			continue
 		}
 		// ADR-029: minimal reciprocal view includes only peers with a permission.
-		if !p.HasPermission(withRoutes) {
+		if !p.HasPermission(withRoutes, withExits) {
 			continue
 		}
 		echoOnly = echoOnly && isEchoPair(p.Inbound) && isEchoPair(p.Outbound)
@@ -754,6 +755,10 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 				filter.InboundRouteRules = appendRouteRules(filter.InboundRouteRules, view.NodeId, p.RoutesIn)
 				filter.OutboundRouteRules = appendRouteRules(filter.OutboundRouteRules, view.NodeId, p.RoutesOut)
 			}
+			if withExits {
+				filter.InboundExitRules = appendRules(filter.InboundExitRules, view.NodeId, p.ExitsIn)
+				filter.OutboundExitRules = appendRules(filter.OutboundExitRules, view.NodeId, p.ExitsOut)
+			}
 		} else if p.InboundGrantID != nil {
 			grants = append(grants, &controlv1.InboundEchoGrant{
 				GrantId:      p.InboundGrantID.String(),
@@ -784,7 +789,7 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		return strings.Compare(a.GetGrantId(), b.GetGrantId())
 	})
 	// The rules of one peer are in order already.
-	for _, rules := range [][]*controlv1.PolicyRule{filter.GetInboundRules(), filter.GetOutboundRules()} {
+	for _, rules := range [][]*controlv1.PolicyRule{filter.GetInboundRules(), filter.GetOutboundRules(), filter.GetInboundExitRules(), filter.GetOutboundExitRules()} {
 		slices.SortStableFunc(rules, func(a, b *controlv1.PolicyRule) int {
 			return strings.Compare(a.GetPeerNodeId(), b.GetPeerNodeId())
 		})

@@ -78,6 +78,7 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrAPITokenLimit,
 		store.ErrSubnetRouteConflict,
 		store.ErrSubnetRouteLimit,
+		store.ErrExitLimit,
 		store.ErrPoolExhausted,
 		store.ErrPolicyActive,
 		store.ErrLegacyNotConvertible,

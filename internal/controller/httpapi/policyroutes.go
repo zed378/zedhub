@@ -42,6 +42,7 @@ type policyView struct {
 	WarningCount             int               `json:"warningCount"`
 	NodesWithoutPortFilter   nodeListView      `json:"nodesWithoutPortFilter"`
 	NodesWithoutSubnetRoutes nodeListView      `json:"nodesWithoutSubnetRoutes"`
+	NodesWithoutExitNodes    nodeListView      `json:"nodesWithoutExitNodes"`
 }
 
 func decimal(n uint64) string { return strconv.FormatUint(n, 10) }
@@ -79,6 +80,7 @@ func writePolicy(req *request, p *store.PolicyStatus) error {
 		WarningCount:             p.WarningCount,
 		NodesWithoutPortFilter:   viewNodeList(p.UnfilteredNodes),
 		NodesWithoutSubnetRoutes: viewNodeList(p.UnroutedNodes),
+		NodesWithoutExitNodes:    viewNodeList(p.ExitlessNodes),
 	}
 	if p.Active {
 		at := decimal(p.DocumentRevision)
@@ -187,7 +189,8 @@ func (a *API) validatePolicy(req *request) error {
 		Tests                    []policyTestView `json:"tests"`
 		NodesWithoutPortFilter   nodeListView     `json:"nodesWithoutPortFilter"`
 		NodesWithoutSubnetRoutes nodeListView     `json:"nodesWithoutSubnetRoutes"`
-	}{true, decimal(c.Revision), viewTests(c.Tests), viewNodeList(c.UnfilteredNodes), viewNodeList(c.UnroutedNodes)})
+		NodesWithoutExitNodes    nodeListView     `json:"nodesWithoutExitNodes"`
+	}{true, decimal(c.Revision), viewTests(c.Tests), viewNodeList(c.UnfilteredNodes), viewNodeList(c.UnroutedNodes), viewNodeList(c.ExitlessNodes)})
 	return nil
 }
 

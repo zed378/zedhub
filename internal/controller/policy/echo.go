@@ -29,7 +29,7 @@ func FromEchoGrants(edges []Edge) ([]byte, error) {
 		Groups  []struct{} `json:"groups"`
 		Allow   []rule     `json:"allow"`
 		Tests   []struct{} `json:"tests"`
-	}{Version, []struct{}{}, make([]rule, 0, len(edges)), []struct{}{}}
+	}{1, []struct{}{}, make([]rule, 0, len(edges)), []struct{}{}}
 	edges = slices.Clone(edges)
 	slices.SortFunc(edges, func(a, b Edge) int {
 		if c := bytes.Compare(a.From[:], b.From[:]); c != 0 {

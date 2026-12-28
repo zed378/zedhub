@@ -132,7 +132,7 @@ func TestPolicyValidatePublishParity(t *testing.T) {
 		{"unknown node", echoPolicy(n1, missingID.String()), 422, "urn:zedhub:problem:invalid-policy", "unresolvedSelector", "/allow/0/destinations/0", false},
 		{"unknown field", `{"version":1,"groups":[],"allow":[],"tests":[],"extra":1}`, 400, "urn:zedhub:problem:invalid-policy", "unknownField", "", false},
 		{"duplicate field", `{"version":1,"version":1,"groups":[],"allow":[],"tests":[]}`, 400, "urn:zedhub:problem:invalid-policy", "duplicateField", "/version", false},
-		{"version 2", `{"version":2,"groups":[],"allow":[],"tests":[]}`, 422, "urn:zedhub:problem:invalid-policy", "unsupportedVersion", "/version", false},
+		{"version 3", `{"version":3,"groups":[],"allow":[],"tests":[]}`, 422, "urn:zedhub:problem:invalid-policy", "unsupportedVersion", "/version", false},
 		{"failing test", failingTestDoc, 422, "urn:zedhub:problem:policy-assertion", "assertionFailed", "/tests/1/expect", true},
 		// Keep the valid case last so every failure shares the same unmutated revision.
 		{"valid tcp", tcpDoc, 200, "", "", "", false},

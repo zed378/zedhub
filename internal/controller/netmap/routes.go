@@ -15,3 +15,8 @@ var _ transport.RouteService = (*Hub)(nil)
 func (h *Hub) SetAdvertisedRoutes(ctx context.Context, networkID, nodeID store.ID, prefixes []netip.Prefix) (int, error) {
 	return h.repo.SetAdvertisedRoutes(ctx, networkID, nodeID, prefixes, h.now().UTC().Unix())
 }
+
+// SetExitOffer stores the offer of an authenticated node to be an exit (AB-19).
+func (h *Hub) SetExitOffer(ctx context.Context, networkID, nodeID store.ID, ipv4, ipv6 bool) error {
+	return h.repo.SetExitOffer(ctx, networkID, nodeID, ipv4, ipv6, h.now().UTC().Unix())
+}

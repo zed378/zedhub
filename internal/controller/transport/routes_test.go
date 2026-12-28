@@ -16,11 +16,17 @@ import (
 type stubRoutes struct {
 	seen chan store.ID
 	set  func([]netip.Prefix) (int, error)
+	exit func(ipv4, ipv6 bool) error
 }
 
 func (r *stubRoutes) SetAdvertisedRoutes(_ context.Context, _, node store.ID, prefixes []netip.Prefix) (int, error) {
 	r.seen <- node
 	return r.set(prefixes)
+}
+
+func (r *stubRoutes) SetExitOffer(_ context.Context, _, node store.ID, ipv4, ipv6 bool) error {
+	r.seen <- node
+	return r.exit(ipv4, ipv6)
 }
 
 func newRoutesHarness(t *testing.T, routes RouteService) *discoHarness {

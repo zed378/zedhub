@@ -13,11 +13,26 @@ import (
 // routesDeadline bounds the storage of one advertisement (initial value).
 const routesDeadline = 5 * time.Second
 
-// RouteService stores the prefixes that a subnet router offers (ADR-214).
+// RouteService stores what a subnet router or an exit node offers (ADR-214, ADR-216).
 type RouteService interface {
 	// SetAdvertisedRoutes replaces the complete list of the node and returns how
 	// many prefixes it holds now.
 	SetAdvertisedRoutes(ctx context.Context, networkID, nodeID store.ID, prefixes []netip.Prefix) (int, error)
+	// SetExitOffer replaces the exit offer of the node.
+	SetExitOffer(ctx context.Context, networkID, nodeID store.ID, ipv4, ipv6 bool) error
+}
+
+// answerExitOffer refuses like answerRoutes, without an end of the stream.
+func (s *controlService) answerExitOffer(ctx context.Context, networkID, nodeID store.ID, req *controlv1.SetExitOfferRequest) *controlv1.ControllerMessage {
+	accepted := false
+	if s.routes != nil {
+		ctx, cancel := context.WithTimeout(ctx, routesDeadline)
+		defer cancel()
+		accepted = s.routes.SetExitOffer(ctx, networkID, nodeID, req.GetIpv4(), req.GetIpv6()) == nil
+	}
+	return &controlv1.ControllerMessage{Payload: &controlv1.ControllerMessage_SetExitOfferResponse{
+		SetExitOfferResponse: &controlv1.SetExitOfferResponse{Accepted: accepted},
+	}}
 }
 
 // answerRoutes stores an advertisement. A refusal answers with zero and must not

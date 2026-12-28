@@ -59,6 +59,7 @@ var laterApplicationTables = map[string]int64{
 	"api_tokens":                17, // P4-01
 	"api_token_bindings":        17, // P4-01
 	"subnet_routes":             18, // P4-04
+	"exit_routes":               19, // P4-05
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process gate plus

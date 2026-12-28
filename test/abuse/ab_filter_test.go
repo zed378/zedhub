@@ -39,6 +39,11 @@ func service(src, dst string, from, to uint16) admission.ServicePermission {
 	return admission.ServicePermission{Src: netip.MustParseAddr(src), Dst: netip.MustParseAddr(dst), Ports: admission.PortRange{From: from, To: to}}
 }
 
+func route(src, first, last string, protocol admission.RuleProtocol, from, to uint16) admission.RoutePermission {
+	a := netip.MustParseAddr
+	return admission.RoutePermission{Src: a(src), First: a(first), Last: a(last), Protocol: protocol, Ports: admission.PortRange{From: from, To: to}}
+}
+
 func filterTestPolicy() admission.FilterPolicy {
 	a := netip.MustParseAddr
 	return admission.FilterPolicy{
@@ -58,6 +63,26 @@ func filterTestPolicy() admission.FilterPolicy {
 		UDPIn6:    []admission.ServicePermission{service("fd00:db8::2", "fd00:db8::1", 53, 53)},
 		UDPOut4:   []admission.ServicePermission{service("100.64.0.1", "100.64.0.3", 5000, 5100)},
 		UDPOut6:   []admission.ServicePermission{service("fd00:db8::1", "fd00:db8::3", 5000, 5100)},
+		RouteIn4: []admission.RoutePermission{
+			route("100.64.0.2", "198.51.100.0", "198.51.100.255", admission.RuleTCP, 8000, 8010),
+			route("100.64.0.2", "198.51.100.10", "198.51.100.10", admission.RuleUDP, 53, 53),
+			route("100.64.0.2", "198.51.100.1", "198.51.100.20", admission.RuleEcho, 0, 0),
+		},
+		RouteIn6: []admission.RoutePermission{
+			route("fd00:db8::2", "2001:db8:51::", "2001:db8:51:0:ffff:ffff:ffff:ffff", admission.RuleTCP, 8000, 8010),
+			route("fd00:db8::2", "2001:db8:51::10", "2001:db8:51::10", admission.RuleUDP, 53, 53),
+			route("fd00:db8::2", "2001:db8:51::1", "2001:db8:51::20", admission.RuleEcho, 0, 0),
+		},
+		RouteOut4: []admission.RoutePermission{
+			route("100.64.0.1", "192.0.2.0", "192.0.2.255", admission.RuleTCP, 443, 443),
+			route("100.64.0.1", "192.0.2.10", "192.0.2.10", admission.RuleUDP, 5000, 5100),
+			route("100.64.0.1", "192.0.2.10", "192.0.2.10", admission.RuleEcho, 0, 0),
+		},
+		RouteOut6: []admission.RoutePermission{
+			route("fd00:db8::1", "2001:db8:50::", "2001:db8:50:0:ffff:ffff:ffff:ffff", admission.RuleTCP, 443, 443),
+			route("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleUDP, 5000, 5100),
+			route("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleEcho, 0, 0),
+		},
 	}
 }
 
@@ -195,7 +220,9 @@ func TestAB11_FilterPlanEchoDirectionAndNoConntrack(t *testing.T) {
 		"ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_out6 add @live6 { ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence }",
 		"ip6 nexthdr ipv6-icmp icmpv6 type echo-request icmpv6 code 0 ip6 saddr . ip6 daddr @grant_out6 ip6 saddr . ip6 daddr . icmpv6 id . icmpv6 sequence @live6 counter accept",
 		"ip6 nexthdr ipv6-icmp icmpv6 type echo-reply icmpv6 code 0 icmpv6 sequence >= 0 ip6 daddr . ip6 saddr @grant_in6 counter accept",
-		"type filter hook forward priority -10; policy accept;\n    iifname \"zhlab-wg\" counter drop\n    oifname \"zhlab-wg\" counter drop",
+		"type filter hook forward priority -10; policy accept;\n    iifname \"zhlab-wg\" jump fwd_in\n    oifname \"zhlab-wg\" jump fwd_out",
+		// AB-18: forwarding stops at the gate, never returns to the tunnel, and ends in a drop.
+		"chain fwd_in {\n    jump gate\n    oifname \"zhlab-wg\" counter drop\n    jump fwd_serve\n  }",
 	}
 	for _, want := range requiredSnippets {
 		if !strings.Contains(plan, want) {
@@ -237,14 +264,14 @@ func TestAB03_AB11_FilterPlanIPv4IPv6ParityAndFragments(t *testing.T) {
 			t.Fatalf("missing hook %s", hook)
 		}
 	}
-	if strings.Count(plan, "meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop") != 4 {
-		t.Fatal("expected IPv4 fragment drop across pre_frag, out_frag, in_filter, and out_filter")
+	if strings.Count(plan, "meta nfproto ipv4 ip frag-off & 0x3fff != 0 counter drop") != 5 {
+		t.Fatal("expected IPv4 fragment drop across pre_frag, out_frag, in_filter, fwd_out, and out_filter")
 	}
-	if strings.Count(plan, "meta nfproto ipv4 ip hdrlength != 5 counter drop") != 4 {
-		t.Fatal("expected IPv4 option drop across pre_frag, out_frag, in_filter, and out_filter")
+	if strings.Count(plan, "meta nfproto ipv4 ip hdrlength != 5 counter drop") != 5 {
+		t.Fatal("expected IPv4 option drop across pre_frag, out_frag, in_filter, fwd_out, and out_filter")
 	}
-	if strings.Count(plan, "meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop") != 4 {
-		t.Fatal("expected IPv6 extension-header drop across pre_frag, out_frag, in_filter, and out_filter")
+	if strings.Count(plan, "meta nfproto ipv6 ip6 nexthdr != { tcp, udp, ipv6-icmp } counter drop") != 5 {
+		t.Fatal("expected IPv6 extension-header drop across pre_frag, out_frag, in_filter, fwd_out, and out_filter")
 	}
 	if strings.Count(plan, "meta nfproto != { ipv4, ipv6 } counter drop") != 2 {
 		t.Fatal("expected non-IPv4/IPv6 protocol drop in pre_frag and out_frag")
@@ -255,7 +282,7 @@ func TestAB03_AB11_FilterPlanIPv4IPv6ParityAndFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, setName := range []string{"self4", "self6", "peer4", "peer6", "grant_in4", "grant_in6", "grant_out4", "grant_out6", "live4", "live6",
-		"tcp_in4", "tcp_in6", "tcp_out4", "tcp_out6", "udp_in4", "udp_in6", "udp_out4", "udp_out6"} {
+		"tcp_in4", "tcp_in6", "tcp_out4", "tcp_out6", "udp_in4", "udp_in6", "udp_out4", "udp_out6", "route_in4", "route_in6", "route_out4", "route_out6"} {
 		if !strings.Contains(replaceScript, "flush set inet zhlab-ab "+setName+"\n") {
 			t.Fatalf("ReplaceSets omitted flush of %s", setName)
 		}
@@ -345,6 +372,8 @@ func TestAB10_AB11_FilterReadbackFailClosedAllBranches(t *testing.T) {
 
 	a := netip.MustParseAddr
 	for name, mutate := range map[string]func(*admission.FilterPolicy){
+		"route_in4":  func(p *admission.FilterPolicy) { p.RouteIn4 = p.RouteIn4[1:] },
+		"route_out6": func(p *admission.FilterPolicy) { p.RouteOut6 = p.RouteOut6[1:] },
 		"self4":      func(p *admission.FilterPolicy) { p.Self4 = []netip.Addr{a("100.64.0.9")} },
 		"self6":      func(p *admission.FilterPolicy) { p.Self6 = []netip.Addr{a("fd00:db8::9")} },
 		"peer4":      func(p *admission.FilterPolicy) { p.Peer4 = append(p.Peer4, a("100.64.0.9")) },

@@ -1,6 +1,6 @@
 # P4-04 — Approved Subnet Routes
 
-**Status:** Specified. ADR-214 decides `OD-P4-04-1` to `OD-P4-04-16`. The protocol messages, their checks and digests exist. The controller and agent do not use them yet.
+**Status:** Specified. ADR-214 decides `OD-P4-04-1` to `OD-P4-04-16`. Implemented for the controller and Linux agents ([round 95 record](../records/2026-12-28-P4-04-round95-subnet-routes.md)). Where a plan below and ADR-214 differ, ADR-214 describes what was built.
 
 This specification defines how Zedhub nodes advertise LAN IPv4 and IPv6 prefixes as subnet routers, how authorized administrators approve or revoke those prefixes, how approved routes enter the netmap and ACL compiler, and how receiving routers and clients enforce them on Linux. It follows the [feature specification template](../../docs/PLAN/09-FEATURE-SPECIFICATION-TEMPLATE.md) and separates existing repository code from planned Phase 4 changes. Nothing in this document claims that subnet routing is implemented or tested.
 
@@ -531,7 +531,7 @@ Note on AB-19 residual trust: even in P4-04, an **approved** subnet router decry
 
 ## 21 — Test plan, acceptance and evidence
 
-All tests below are **planned** (none exist or have run yet).
+This was the plan. The [round 95 record](../records/2026-12-28-P4-04-round95-subnet-routes.md) lists the tests that exist and their results.
 
 | Layer | Planned tests | Coverage |
 |---|---|---|

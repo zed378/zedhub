@@ -147,7 +147,7 @@ Setting an owner on a tagged node (`store.ErrNodeTagged`), hitting a join-reques
 
 ## Subnet routes
 
-Subnet routes work on Linux agents only (`ADR-214`). The Linux lab run has not passed yet. Operator setup, forbidden prefixes, and limits are in [addressing and routing](../ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md#subnet-routers--phase-4).
+Subnet routes work on Linux agents only (`ADR-214`). Verified in the NAT lab only. Operator setup, forbidden prefixes, and limits are in [addressing and routing](../ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md#subnet-routers--phase-4).
 
 All four endpoints sit under `/api/v1`. `{net}` and `{route}` are canonical UUIDs.
 

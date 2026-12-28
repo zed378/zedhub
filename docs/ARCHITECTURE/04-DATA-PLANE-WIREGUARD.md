@@ -127,7 +127,7 @@ At scoped `pre_frag`/`out_frag` priority `-450`, drop IPv4 whenever `(frag_off &
 
 ### Subnet route data plane (protocol 1.5, Linux only)
 
-Subnet routes work on Linux agents only (`ADR-214`). The Linux lab run has not passed yet.
+Subnet routes work on Linux agents only (`ADR-214`). Verified in the NAT lab only.
 
 - **`AllowedIPs`:** `PeerView.allowed_ips` keeps only `/32` and `/128` host addresses. Approved routes arrive in `PeerView.routes` (max `16` per peer, `initial value`). WireGuard peer `AllowedIPs` is the union of `allowed_ips` and `routes` (at most `18`, `initial value`). Both `admission` and `wg.ValidateDeviceSpec` reject overlapping routes across peers and any route overlapping an overlay address.
 - **Kernel routes:** The Linux agent installs approved subnet routes into `RT_TABLE_MAIN` with protocol `99` (`zedhubRouteProtocol`) and metric `32000` (`subnetRouteMetric`, `initial value`), using `NLM_F_CREATE | NLM_F_EXCL` so it never replaces an existing host route. Because of metric `32000`, every other host route to the same prefix wins, even before the agent detects a new network.

@@ -4,6 +4,16 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Round 95, subnet routes
+
+- A Linux agent offers the networks behind it with `advertiseRoutes` in `agent.json`. A route works after an administrator approves it and a policy rule allows the traffic (ADR-214).
+- New routes: `GET /networks/{net}/routes`, `GET /networks/{net}/routes/{route}`, and `POST` on its `/approve` and `/revoke`. The policy routes also return `nodesWithoutSubnetRoutes`.
+- `zedhub status` shows offered routes, their state, missing IP forwarding and routes that conflict with a local network.
+- Protocol 1.5. Agents on 1.0 to 1.4 keep working without subnet routes. Migration 18 adds `subnet_routes`; an older controller refuses the new database.
+- The layout of the packet filter changed. After a crash of an older agent, remove its table `inet zedhub_filter` before the new one starts.
+
+Evidence: [round 95 record](records/2026-12-28-P4-04-round95-subnet-routes.md).
+
 ## 2026-12-28: Round 94, API tokens
 
 - The management API accepts scoped API tokens for scripts: `GET`, `POST` and `DELETE /api/v1/api-tokens` and `Authorization: Bearer` (ADR-213). Migration 17 adds `api_tokens` and `api_token_bindings`; an older controller refuses the new database.

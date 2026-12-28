@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-28 | P4-04 | [Round 95 subnet routes](records/2026-12-28-P4-04-round95-subnet-routes.md) | Approved subnet routes on Linux agents, migration 18, protocol 1.5 (ADR-214). |
 | 2026-12-28 | P4-01 | [Round 94 API tokens](records/2026-12-28-P4-01-round94-api-tokens.md) | Scoped API tokens for the management API, migration 17 (ADR-213). |
 | 2026-12-28 | P3-10 | [Round 92 audit API](records/2026-12-28-P3-10-round92-audit-api.md) | `GET /audit-events`, NDJSON export, action catalog, retention of 365 days, `nodesWithoutPortFilter` (ADR-210, ADR-211). |
 | 2026-12-28 | P3-10 | [Round 93 evidence tests](records/2026-12-28-round93-phase-3-evidence-tests.md) | Tests for the largest gaps of the evidence map. No product code changed. |

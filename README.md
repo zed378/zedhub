@@ -6,7 +6,7 @@ A self-hosted L3 mesh VPN under development. The design uses WireGuard for encry
 
 ## Intended capabilities
 
-This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Scripts can use that API with scoped tokens. Keys expire, and devices can find each other by name. The console, subnet routes, exit nodes and the Windows and macOS agents are Phase 4; they are not available yet.
+This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Scripts can use that API with scoped tokens. Keys expire, and devices can find each other by name. A device can give others access to the network behind it, after an administrator approves the route. The console, exit nodes and the Windows and macOS agents are Phase 4; they are not available yet.
 
 - Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
 - Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.
@@ -14,7 +14,7 @@ This list describes the target system. Implemented so far, for Linux only: an ov
 - Falls back to a **self-hosted relay** when no direct path exists, for example between two symmetric NATs. Relays carry WireGuard ciphertext over UDP or over TLS on TCP 443, so they also work on networks that block UDP.
 - Applies a **default-deny policy**: a device is told about a peer only if it may talk to it, and the receiving agent filters every inbound packet.
 - Gives devices **names** (`<name>.<network>.zedhub.internal`, ADR-209) through a resolver inside the Linux agent. An administrator turns it on for each network.
-- Adds **subnet routers and exit nodes** in a later phase, each one active only after an administrator approves it.
+- Has **subnet routers**, each route active only after an administrator approves it. Exit nodes follow in a later step.
 
 ## The rendezvous point
 

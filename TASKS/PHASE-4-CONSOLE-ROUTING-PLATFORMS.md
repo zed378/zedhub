@@ -62,7 +62,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, agent, protocol, db, lab |
+| Status / surface | DONE 2026-12-28 for Linux agents (ADR-214, [specification](../MEMORY/specs/P4-04-approved-subnet-routes.md), [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)) / controller, agent, protocol, db, lab |
 | Depends on | Phase 3 exit gate |
 | Specification required | Yes — advertisements, approvals, route conflicts, and ACL enforcement |
 | References | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [Network ACL policy](../docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md), [netmap](../docs/PROTOCOL/01-NETMAP.md) |

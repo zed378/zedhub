@@ -67,7 +67,7 @@ The controller compiles per-node policy and peer visibility. Each agent enforces
 
 ## Subnet routers — Phase 4
 
-Subnet routes are implemented in code for **Linux agents only** (`ADR-214`). The Linux lab run has not passed yet.
+Subnet routes are implemented in code for **Linux agents only** (`ADR-214`). Verified in the NAT lab only.
 
 ```text
 member node -> encrypted overlay -> approved subnet router -> LAN
@@ -162,6 +162,6 @@ Routing tests belong to the [test strategy](../TESTING/00-TEST-STRATEGY.md) and 
 
 ## Plan gap and decisions
 
-ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. ADR-214 closes the subnet-route part of PG-16 (Linux lab run not yet passed). Exit-node selection, failure, and DNS semantics remain open in the [backlog](../../TASKS/BACKLOG.md).
+ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. ADR-214 closes the subnet-route part of PG-16 (verified on the lab VM). Exit-node selection, failure, and DNS semantics remain open in the [backlog](../../TASKS/BACKLOG.md).
 
 ADR-009 defines addressing, ADR-010 defines tenancy, ADR-013 defines ACL enforcement, and ADR-015 places subnet routers and exit nodes in Phase 4. See [decisions](../../MEMORY/DECISIONS.md).

@@ -342,6 +342,25 @@ path, it checks (ADR-204):
 
 A run takes about two minutes.
 
+## Subnet routes (P4-04)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/subnet.sh --output /tmp/zhlab-subnet-evidence
+```
+
+`test/lab/subnet.sh` uses the setup of `test/lab/acl.sh`. B is a router for a LAN in
+its own namespace, and A is a client. `ZHLAB_BIN_DIR` must also hold `labinject`. Do
+not run it beside another agent lab. For IPv4 and IPv6 it checks (ADR-214):
+
+1. An offer without an approval, and an approval without a rule, let nothing through (AB-18, AB-11).
+2. Over a relay and over the direct path: allowed traffic passes, B drops packets that skip the filter of A, the LAN cannot open a connection, and forged sources never reach the filter of B (AB-03).
+3. A second router cannot get an approval for an overlapping prefix.
+4. A network of A itself wins over the route.
+5. A revocation ends an open connection, and a changed prefix needs a new approval (AB-12, AB-18).
+6. A killed router forwards nothing until the controller sends it a fresh view (AB-10).
+
+A run takes about three minutes.
+
 ## Approval and expiry (P3-08)
 
 ```bash

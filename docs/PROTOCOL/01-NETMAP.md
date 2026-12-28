@@ -143,7 +143,7 @@ ADR-209 adds node names and network DNS configuration to snapshots and deltas on
 
 ### Subnet routes (protocol 1.5)
 
-ADR-214 adds approved subnet routes and route rules to snapshots and deltas on protocol `1.5` only (`controlproto.SubnetRoutesMinor = 5`). Subnet routes work on Linux agents only. The Linux lab run has not passed yet.
+ADR-214 adds approved subnet routes and route rules to snapshots and deltas on protocol `1.5` only (`controlproto.SubnetRoutesMinor = 5`). Subnet routes work on Linux agents only. Verified in the NAT lab only.
 
 | Message | Fields (`number: type name`) | Semantics |
 |---|---|---|

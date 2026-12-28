@@ -38,6 +38,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
+> State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.
+
 > State on 2026-12-28 after round 94: P4-01 is DONE. The management API accepts scoped API tokens for scripts (ADR-213, migration 17, [record](../MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md)). The lab VM gate passed.
 
 > State on 2026-12-28, Phase 3 closed: the owner accepted the exit (ADR-212). Remaining items are in PG-57. The active phase is **P4, console, routing and platforms**.
@@ -80,7 +82,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 1 | 0 | 0 | 9 | — | P3-10 |
-| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 9 | 0 | 0 | 1 | — | P4-10 |
+| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 8 | 0 | 0 | 2 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
 | **Total** | | **68** | **18** | **0** | **1** | **47** | **2** | |
 
@@ -167,7 +169,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-01 | Scoped management API tokens | — | P3-10 | — (SG-07, SG-15 decided by ADR-213) | DONE |
 | P4-02 | Embedded console foundation | — | P3-10 | PG-26 | TODO |
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — | TODO |
-| P4-04 | Approved subnet routes | — | P3-10 | PG-16 | TODO |
+| P4-04 | Approved subnet routes | — | P3-10 | — (routes of PG-16 decided by ADR-214); rest work PG-58 | DONE (Linux) |
 | P4-05 | Approved exit nodes | — | P4-04 | PG-16 | TODO |
 | P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
 | P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |

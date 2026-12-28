@@ -1000,6 +1000,12 @@ func materializeDeltaForVersion(
 	if rmu := delta.GetRelayMapUpdate(); rmu != nil {
 		next.RelayMap = proto.Clone(rmu).(*controlv1.RelayMap)
 	}
+	if d := delta.GetDnsConfigUpdate(); d != nil {
+		next.DnsConfig = nil
+		if !controlproto.DNSOff(d) {
+			next.DnsConfig = proto.Clone(d).(*controlv1.DnsConfig)
+		}
+	}
 
 	canonicalizeSnapshot(next)
 	if err := controlproto.ValidateStrictP1SnapshotForVersion(next, networkID, recipientID, minor); err != nil {

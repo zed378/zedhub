@@ -38,7 +38,7 @@ const (
 	SupportedProtocolMinor uint32 = 0
 	// Negotiable minor range for version-aware entry points (ADR-167, ADR-202).
 	MinSupportedProtocolMinor uint32 = 0
-	MaxSupportedProtocolMinor uint32 = 3
+	MaxSupportedProtocolMinor uint32 = 4
 
 	// Fixed cryptographic and identifier widths (ADR-040, ADR-054, ADR-062, ADR-072).
 	CanonicalUUIDLength     = 36
@@ -70,6 +70,8 @@ const (
 	// (ADR-207, initial value). A shorter wait would use up the attempts that
 	// ADR-040 allows one machine key in a minute.
 	EnrollPollInterval = 20 * time.Second
+	// MaxPrefixBytes bounds one overlay prefix of a DnsConfig.
+	MaxPrefixBytes = 43
 	// MaxLoginOriginBytes bounds https://host:port.
 	MaxLoginOriginBytes = 8 + MaxRelayHostnameBytes + 6
 

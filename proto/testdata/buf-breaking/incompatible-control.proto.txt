@@ -131,6 +131,8 @@ message NetmapSnapshot {
   // Protocol 1.2 only (ADR-202). Absent while the echo grants of the network
   // decide. Present, it alone decides about packets, also when it is empty.
   PolicyFilter policy_filter = 5;
+  // Protocol 1.4 only (ADR-209). Absent while internal DNS is off.
+  DnsConfig dns_config = 6;
 }
 
 // NetmapDelta updates a view relative to the prior sequence.
@@ -145,6 +147,28 @@ message NetmapDelta {
   // Protocol 1.2 only (ADR-202). Absent means unchanged; present replaces the
   // whole filter.
   PolicyFilter policy_filter_update = 6;
+  // Protocol 1.4 only (ADR-209). Absent means unchanged; present replaces the
+  // whole configuration. An empty message turns internal DNS off.
+  DnsConfig dns_config_update = 7;
+}
+
+// DnsConfig tells an agent which names it answers and where it sends others.
+message DnsConfig {
+  // Names have the form node.network.base.
+  string base_domain = 1;
+  string network_name = 2;
+  // The IPv4 and then the IPv6 prefix of the network. Reverse queries for these
+  // addresses never leave the host.
+  repeated string overlay_prefixes = 3;
+  // At most 32, in ascending order of the domain.
+  repeated SplitDnsRoute split_routes = 4;
+}
+
+// SplitDnsRoute sends the names at and below a domain to its own servers.
+message SplitDnsRoute {
+  string domain = 1;
+  // 1 to 4 numeric "ip:port" or "[ipv6]:port", in order of use.
+  repeated string servers = 2;
 }
 
 enum AddressFamily {
@@ -235,6 +259,9 @@ message SelfNode {
   bytes node_public_key = 4;
   repeated string addresses = 5;
   int64 node_key_expires_unix_s = 6;
+  // Protocol 1.4 only. The DNS label of the node; empty when its name is not one
+  // (ADR-209).
+  string node_name = 7;
 }
 
 // PeerView contains only an authorized peer's public state.
@@ -256,6 +283,8 @@ message PeerView {
   // Protocol 1.1 only. Numeric "ip:port" or "[ipv6]:port", in ascending order.
   // At most 8 together with endpoints (ADR-180). Never proof of a path.
   repeated string candidates = 10;
+  // Protocol 1.4 only. As SelfNode.node_name. A name gives no access.
+  string node_name = 11;
 }
 
 // InboundEchoGrant describes one explicit source grant for echo traffic.

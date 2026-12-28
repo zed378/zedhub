@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
+	"github.com/zed378/zedhub/internal/dnsconf"
 	"github.com/zed378/zedhub/internal/joincode"
 )
 
@@ -53,6 +54,8 @@ const (
 	kindEnrollPending
 	kindRotateNodeKeyRequest
 	kindRotateNodeKeyResponse
+	kindDnsConfig
+	kindSplitDnsRoute
 )
 
 type fieldRule struct {
@@ -163,6 +166,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		3: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: MaxInboundGrantsPerView, nested: kindInboundEchoGrant},
 		4: {wireType: protowire.BytesType, maxBytes: 32768, maxCount: 1, nested: kindRelayMap, minMinor: 1},
 		5: {wireType: protowire.BytesType, maxBytes: MaxControlMessageBytes, maxCount: 1, nested: kindPolicyFilter, minMinor: 2},
+		6: {wireType: protowire.BytesType, maxBytes: 24576, maxCount: 1, nested: kindDnsConfig, minMinor: DNSMinor},
 	},
 	kindNetmapDelta: {
 		1: {wireType: protowire.BytesType, maxBytes: 4096, maxCount: 1, nested: kindSelfNode},
@@ -171,6 +175,17 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		4: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindInboundFilterUpdate},
 		5: {wireType: protowire.BytesType, maxBytes: 32768, maxCount: 1, nested: kindRelayMap, minMinor: 1},
 		6: {wireType: protowire.BytesType, maxBytes: MaxSerializedDeltaBytes, maxCount: 1, nested: kindPolicyFilter, minMinor: 2},
+		7: {wireType: protowire.BytesType, maxBytes: 24576, maxCount: 1, nested: kindDnsConfig, minMinor: DNSMinor},
+	},
+	kindDnsConfig: {
+		1: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxBaseDomainBytes, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxLabelBytes, maxCount: 1},
+		3: {wireType: protowire.BytesType, maxBytes: MaxPrefixBytes, maxCount: MaxAddressesPerNode},
+		4: {wireType: protowire.BytesType, maxBytes: 512, maxCount: dnsconf.MaxSplitRoutes, nested: kindSplitDnsRoute},
+	},
+	kindSplitDnsRoute: {
+		1: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxDomainBytes, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxServerBytes, maxCount: dnsconf.MaxServersPerRoute},
 	},
 	kindPolicyFilter: {
 		1: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule},
@@ -256,6 +271,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		4: {wireType: protowire.BytesType, maxBytes: WireGuardPublicKeySize, maxCount: 1},
 		5: {wireType: protowire.BytesType, maxBytes: MaxCIDRStringBytes, maxCount: MaxAddressesPerNode},
 		6: {wireType: protowire.VarintType, maxCount: 1},
+		7: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxLabelBytes, maxCount: 1, minMinor: DNSMinor},
 	},
 	kindPeerView: {
 		1:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
@@ -268,6 +284,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		8:  {wireType: protowire.BytesType, maxBytes: DiscoPublicKeySize, maxCount: 1, minMinor: 1},
 		9:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxCandidatesPerPeer, minMinor: 1},
+		11: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxLabelBytes, maxCount: 1, minMinor: DNSMinor},
 	},
 	kindInboundEchoGrant: {
 		1: {wireType: protowire.BytesType, maxBytes: MaxGrantIDBytes, maxCount: 1},

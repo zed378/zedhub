@@ -259,6 +259,14 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			return err
 		}
 
+		dns, err := getNetworkDNSTx(ctx, tx, networkID)
+		if err != nil {
+			return err
+		}
+		if !dns.Enabled {
+			dns = nil
+		}
+
 		// A published policy replaces the echo grants completely (ADR-197). The two
 		// are never combined.
 		active, err := activePolicyTx(ctx, tx, net, nowUnix)
@@ -402,6 +410,7 @@ func (s *Store) readNetworkSnapshotForNode(ctx context.Context, networkID, recip
 			HighWaterCommitPos: highWater,
 			PolicyActive:       active != nil,
 			FilterSent:         filterSent,
+			DNS:                dns,
 		}
 		return nil
 	})

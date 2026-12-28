@@ -652,6 +652,12 @@ func (s *Store) RenameNode(ctx context.Context, params store.RenameNodeParams) (
 		); err != nil {
 			return err
 		}
+		if params.Name != rec.Node.Name {
+			// Peers show the new name; it changes no access (ADR-209).
+			if err := s.namesChanged(ctx, tx, params.NetworkID, store.ChangeKindNodeRenamed, params.NowUnix); err != nil {
+				return err
+			}
+		}
 		netID := params.NetworkID
 		if err := s.insertAuditEvent(ctx, tx, &netID, params.Audit); err != nil {
 			return err

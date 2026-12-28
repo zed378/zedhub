@@ -32,6 +32,8 @@ const (
 	EnvelopeDigestDomainV4 = "zedhub.netmap.v1/envelope-digest/v4"
 	// EnvelopeDigestDomainV5 binds a snapshot filter or a complete delta replacement (ADR-202).
 	EnvelopeDigestDomainV5 = "zedhub.netmap.v1/envelope-digest/v5"
+	// EnvelopeDigestDomainV6 binds names and the DNS configuration (ADR-209).
+	EnvelopeDigestDomainV6 = "zedhub.netmap.v1/envelope-digest/v6"
 )
 
 // Presence flags of the optional peer fields in the v4 encoding.
@@ -117,6 +119,11 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 		}
 	}
 
+	// Names give no access, so they are checked here but left out (ADR-209).
+	if err := controlproto.ValidateDNSFields(snap.Self, snap.Peers, snap.DnsConfig, false, minor); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+
 	domain := AuthorizationDigestDomain
 	if f := snap.GetPolicyFilter(); f != nil {
 		if minor < 2 || len(snap.InboundGrants) != 0 {
@@ -182,6 +189,8 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	var (
 		payloadRM   *controlv1.RelayMap
 		filter      *controlv1.PolicyFilter
+		self        *controlv1.SelfNode
+		dns         *controlv1.DnsConfig
 		sortedPeers []*controlv1.PeerView
 		used        byte
 		err         error
@@ -199,6 +208,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		}
 		payloadRM = p.Snapshot.GetRelayMap()
 		filter = p.Snapshot.GetPolicyFilter()
+		self, dns = p.Snapshot.GetSelf(), p.Snapshot.GetDnsConfig()
 		sortedPeers, used, err = sortAndValidatePeers(p.Snapshot.GetPeers(), minor)
 		if err != nil {
 			return nil, err
@@ -215,6 +225,7 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 		}
 		payloadRM = p.Delta.GetRelayMapUpdate()
 		filter = p.Delta.GetPolicyFilterUpdate()
+		self, dns = p.Delta.GetSelfUpdate(), p.Delta.GetDnsConfigUpdate()
 		sortedPeers, used, err = sortAndValidatePeers(p.Delta.GetUpsertPeers(), minor)
 		if err != nil {
 			return nil, err
@@ -225,12 +236,19 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	if payloadRM != nil && minor < 1 {
 		return nil, fmt.Errorf("%w: relay map prohibited on protocol 1.0", ErrInvalidInput)
 	}
-	domain := EnvelopeDigestDomain
-	switch {
-	case filter != nil:
+	if err := controlproto.ValidateDNSFields(self, sortedPeers, dns, env.GetDelta() != nil, minor); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+	if filter != nil {
 		if err := controlproto.ValidateNetmapEnvelopeForVersion(env, minor); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		}
+	}
+	domain := EnvelopeDigestDomain
+	switch {
+	case dns != nil || named(self, sortedPeers):
+		domain = EnvelopeDigestDomainV6
+	case filter != nil:
 		domain = EnvelopeDigestDomainV5
 	case used&(peerFlagHomeRelay|peerFlagCandidates) != 0:
 		domain = EnvelopeDigestDomainV4
@@ -318,17 +336,78 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	if err != nil {
 		return nil, err
 	}
+	if domain == EnvelopeDigestDomainV6 {
+		out = append(out, boolByte(filter != nil))
+	}
 	if filter != nil {
-		return appendPolicyFilter(out, filter)
+		if out, err = appendPolicyFilter(out, filter); err != nil {
+			return nil, err
+		}
+	}
+	if domain == EnvelopeDigestDomainV6 {
+		return appendDNS(out, self, sortedPeers, dns)
 	}
 	return out, nil
+}
+
+func named(self *controlv1.SelfNode, peers []*controlv1.PeerView) bool {
+	return self.GetNodeName() != "" || slices.ContainsFunc(peers, func(p *controlv1.PeerView) bool { return p.GetNodeName() != "" })
+}
+
+// appendDNS writes one name for the node and for each peer, also an empty one, so
+// that a name cannot move to another node. The order of servers has a meaning.
+func appendDNS(dst []byte, self *controlv1.SelfNode, sorted []*controlv1.PeerView, dns *controlv1.DnsConfig) ([]byte, error) {
+	texts := []string{self.GetNodeName()}
+	for _, p := range sorted {
+		texts = append(texts, p.GetNodeName())
+	}
+	var err error
+	for _, s := range texts {
+		if dst, err = appendStr(dst, s); err != nil {
+			return nil, err
+		}
+	}
+	dst = append(dst, boolByte(dns != nil))
+	if dns == nil {
+		return dst, nil
+	}
+	if dst, err = appendStr(dst, dns.GetBaseDomain()); err != nil {
+		return nil, err
+	}
+	if dst, err = appendStr(dst, dns.GetNetworkName()); err != nil {
+		return nil, err
+	}
+	if dst, err = appendList(dst, dns.GetOverlayPrefixes()); err != nil {
+		return nil, err
+	}
+	if dst, err = appendCount(dst, len(dns.GetSplitRoutes())); err != nil {
+		return nil, err
+	}
+	for _, r := range dns.GetSplitRoutes() {
+		if dst, err = appendStr(dst, r.GetDomain()); err != nil {
+			return nil, err
+		}
+		if dst, err = appendList(dst, r.GetServers()); err != nil {
+			return nil, err
+		}
+	}
+	return dst, nil
+}
+
+// appendList keeps the order of items.
+func appendList(dst []byte, items []string) ([]byte, error) {
+	dst, err := appendCount(dst, len(items))
+	for i := 0; err == nil && i < len(items); i++ {
+		dst, err = appendStr(dst, items[i])
+	}
+	return dst, err
 }
 
 // appendExtensions appends the Phase 2 fields in the layout of domain.
 func appendExtensions(dst []byte, domain string, sorted []*controlv1.PeerView, rm *controlv1.RelayMap) ([]byte, error) {
 	var err error
 	switch domain {
-	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5:
+	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5, EnvelopeDigestDomainV6:
 		dst, err = appendPeerOptionalFields(dst, sorted)
 	case EnvelopeDigestDomainV3:
 		dst, err = appendPeerDiscoKeys(dst, sorted)

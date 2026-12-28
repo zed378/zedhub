@@ -77,7 +77,7 @@ func TestReceiver_BuildSubscribeRequestSupportedVersions(t *testing.T) {
 			t.Fatalf("got version %d.%d, want 1.%d", req.GetProtocolMajor(), req.GetProtocolMinor(), minor)
 		}
 	}
-	for _, bad := range []controlproto.ProtocolVersion{{Major: 1, Minor: 4}, {Major: 2, Minor: 0}} {
+	for _, bad := range []controlproto.ProtocolVersion{{Major: 1, Minor: 5}, {Major: 2, Minor: 0}} {
 		if _, err := r.BuildSubscribeRequest(context.Background(), bad); !errors.Is(err, controlproto.ErrUnsupportedVersion) {
 			t.Fatalf("version %+v = %v, want ErrUnsupportedVersion", bad, err)
 		}

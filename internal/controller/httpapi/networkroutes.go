@@ -9,6 +9,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/dnsconf"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
@@ -213,14 +214,15 @@ func (a *API) deleteNetwork(req *request) error {
 }
 
 type nodeView struct {
-	NodeID       string `json:"nodeId"`
-	NetworkID    string `json:"networkId"`
-	Name         string `json:"name"`
-	State        string `json:"state"`
-	IPv4         string `json:"ipv4"`
-	IPv6         string `json:"ipv6"`
-	KeyExpiresAt string `json:"keyExpiresAt"`
-	CreatedAt    string `json:"createdAt"`
+	NodeID       string  `json:"nodeId"`
+	NetworkID    string  `json:"networkId"`
+	Name         string  `json:"name"`
+	DNSLabel     *string `json:"dnsLabel"`
+	State        string  `json:"state"`
+	IPv4         string  `json:"ipv4"`
+	IPv6         string  `json:"ipv6"`
+	KeyExpiresAt string  `json:"keyExpiresAt"`
+	CreatedAt    string  `json:"createdAt"`
 	// Null for a node without an owner, which includes every node with tags.
 	OwnerUserID   *string  `json:"ownerUserId"`
 	TagIDs        []string `json:"tagIds"`
@@ -234,6 +236,10 @@ func viewNode(n *store.NodeRecord) nodeView {
 		NodeID: n.Node.NodeID.String(), NetworkID: n.Node.NetworkID.String(), Name: n.Node.Name, State: string(n.Node.State),
 		IPv4: netip.AddrFrom4(n.Allocation.IPv4).String(), IPv6: netip.AddrFrom16(n.Allocation.IPv6).String(),
 		KeyExpiresAt: timestamp(n.ActiveKey.ExpiresAt), CreatedAt: timestamp(n.Node.CreatedAt), TagIDs: idStrings(n.TagIDs),
+	}
+	if dnsconf.ValidLabel(n.Node.Name) {
+		label := n.Node.Name
+		v.DNSLabel = &label
 	}
 	if n.Node.OwnerUserID != nil {
 		id := n.Node.OwnerUserID.String()

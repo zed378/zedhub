@@ -27,6 +27,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 	"github.com/zed378/zedhub/internal/controller/transport"
+	"github.com/zed378/zedhub/internal/dnsconf"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
@@ -149,7 +150,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|tag|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -185,6 +186,8 @@ func safeExitMessage(err error) string {
 		store.ErrDirtyMigration, store.ErrSchemaTooNew, store.ErrAlreadyBootstrapped,
 		store.ErrLastOwner, store.ErrUnknownTag, store.ErrTagInUse, store.ErrTagLimit, store.ErrNodeTagged,
 		store.ErrJoinRequestLimit, store.ErrMachineKeyUsed,
+		store.ErrNotDNSLabel, dnsconf.ErrRouteConflict,
+		dnsconf.ErrInvalidBaseDomain, dnsconf.ErrInvalidRoute, dnsconf.ErrTooManyRoutes,
 		store.ErrConflict, store.ErrInvalidTransition, store.ErrForeignKey,
 		store.ErrPoolExhausted, store.ErrPolicyActive, store.ErrNotFound, cli.ErrInvalidFlag,
 		store.ErrInvalidInput, store.ErrApprovalUnsupported, preauthkey.ErrInvalid,
@@ -230,6 +233,8 @@ func exitCodeForError(err error) int {
 		errors.Is(err, store.ErrNodeTagged),
 		errors.Is(err, store.ErrJoinRequestLimit),
 		errors.Is(err, store.ErrMachineKeyUsed),
+		errors.Is(err, store.ErrNotDNSLabel),
+		errors.Is(err, dnsconf.ErrRouteConflict),
 		errors.Is(err, store.ErrConflict),
 		errors.Is(err, store.ErrInvalidTransition),
 		errors.Is(err, store.ErrForeignKey),
@@ -245,6 +250,9 @@ func exitCodeForError(err error) int {
 		errors.Is(err, errPasswordTooLarge),
 		errors.Is(err, password.ErrPolicy),
 		errors.Is(err, store.ErrUnknownTag),
+		errors.Is(err, dnsconf.ErrInvalidBaseDomain),
+		errors.Is(err, dnsconf.ErrInvalidRoute),
+		errors.Is(err, dnsconf.ErrTooManyRoutes),
 		errors.Is(err, store.ErrInvalidInput),
 		errors.Is(err, store.ErrApprovalUnsupported),
 		errors.Is(err, preauthkey.ErrInvalid),
@@ -273,6 +281,8 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return runAdminNetwork(ctx, args[1:], stdout, opts)
 	case "tag":
 		return runAdminTag(ctx, args[1:], stdout, opts)
+	case "dns":
+		return runAdminDNS(ctx, args[1:], stdout, opts)
 	case "preauth-key":
 		return runAdminPreAuthKey(ctx, args[1:], stdout, opts)
 	case "node":
@@ -293,7 +303,7 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|tag|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
@@ -305,6 +315,10 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  tag list              List tags in --network N")
 	_, _ = fmt.Fprintln(w, "  tag rename            Rename a tag: <id|name> --name NEW --network N")
 	_, _ = fmt.Fprintln(w, "  tag delete            Delete an unused tag: <id|name> --network N")
+	_, _ = fmt.Fprintln(w, "  dns get               Show internal DNS settings for --network N")
+	_, _ = fmt.Fprintln(w, "  dns set               Configure internal DNS for --network N [--enable|--disable] [--route domain=server[,server...]]... [--clear-routes]")
+	_, _ = fmt.Fprintln(w, "  dns get-base-domain   Show the installation DNS base domain")
+	_, _ = fmt.Fprintln(w, "  dns set-base-domain   Set the installation DNS base domain: --domain <domain>")
 	_, _ = fmt.Fprintln(w, "  preauth-key create    Issue a one-shot or reusable pre-auth key (<= 24h) [--tags a,b]")
 	_, _ = fmt.Fprintln(w, "  preauth-key list      List pre-auth key metadata")
 	_, _ = fmt.Fprintln(w, "  preauth-key revoke    Revoke an active pre-auth key")

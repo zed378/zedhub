@@ -146,7 +146,7 @@ func TestVersionNegotiationForVersionADR167(t *testing.T) {
 		{"minor_1_only_p1_ctrl", 0, &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 1, MaximumMinor: 1}, 0, ErrUnsupportedVersion},
 		{"minor_2_only_p2_ctrl", 1, &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 2, MaximumMinor: 2}, 0, ErrUnsupportedVersion},
 		{"ctrl_minor_2", 2, &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 2}, 2, nil},
-		{"ctrl_minor_4_refused", 4, &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 3}, 0, ErrUnsupportedVersion},
+		{"ctrl_minor_5_refused", 5, &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 3}, 0, ErrUnsupportedVersion},
 		{"ctrl_minor_max_refused", math.MaxUint32, &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 0, MaximumMinor: 1}, 0, ErrUnsupportedVersion},
 	}
 	for _, tc := range tests {
@@ -182,7 +182,7 @@ func TestVersionNegotiationForVersionADR167(t *testing.T) {
 }
 
 func TestInvalidMinorRejectedByAllVersionedEntryPoints(t *testing.T) {
-	badMinors := []uint32{4, math.MaxUint32}
+	badMinors := []uint32{5, math.MaxUint32}
 	for _, m := range badMinors {
 		if _, err := DecodeAgentMessageForVersion([]byte{0x0a, 0x00}, m); !errors.Is(err, ErrUnsupportedVersion) {
 			t.Fatalf("DecodeAgentMessageForVersion minor=%d err=%v", m, err)

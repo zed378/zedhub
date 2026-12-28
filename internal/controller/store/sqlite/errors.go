@@ -42,6 +42,11 @@ func mapSQLiteError(op string, err error) error {
 	// AB-21: preserve the category, not a dependency's potentially sensitive
 	// wrapper text, even when that wrapper contains a known store sentinel.
 	for _, sentinel := range []error{
+		// These wrap a general error below, so they come first.
+		store.ErrNotDNSLabel,
+		store.ErrDNSRouteOverlap,
+		store.ErrDNSRouteInvalid,
+		store.ErrDNSTooManyRoutes,
 		store.ErrNotFound,
 		store.ErrConflict,
 		store.ErrInvalidInput,

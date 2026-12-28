@@ -114,7 +114,10 @@ func (o *opt[T]) UnmarshalJSON(b []byte) error {
 		o.Null = true
 		return nil
 	}
-	return json.Unmarshal(b, &o.V)
+	// The strict setting of the outer decoder does not reach this method.
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	return d.Decode(&o.V)
 }
 
 // apply writes a field that was sent. Null is an error for a required value.

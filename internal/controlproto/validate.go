@@ -760,6 +760,9 @@ func validateNetmapSnapshotForVersion(snap *controlv1.NetmapSnapshot, networkID,
 	if err := validatePeerViewSliceForVersion(snap.Peers, minor); err != nil {
 		return err
 	}
+	if err := ValidateDNSFields(snap.Self, snap.Peers, snap.DnsConfig, false, minor); err != nil {
+		return err
+	}
 	if snap.PolicyFilter != nil {
 		return validateSnapshotPolicy(snap, recipientID)
 	}
@@ -806,6 +809,9 @@ func validateNetmapDeltaForVersion(delta *controlv1.NetmapDelta, networkID, reci
 		return fmt.Errorf("%w: upsert_peers exceed %d", ErrCollectionLimit, MaxPeersPerView)
 	}
 	if err := validatePeerViewSliceForVersion(delta.UpsertPeers, minor); err != nil {
+		return err
+	}
+	if err := ValidateDNSFields(delta.SelfUpdate, delta.UpsertPeers, delta.DnsConfigUpdate, true, minor); err != nil {
 		return err
 	}
 	if len(delta.RemovePeerIds) > MaxPeersPerView {
@@ -1158,6 +1164,9 @@ func ValidateStrictP1SnapshotForVersion(snap *controlv1.NetmapSnapshot, networkI
 		return fmt.Errorf("%w: self lifecycle_state must be ACTIVE in P1", ErrInvalidField)
 	}
 	if err := validateHostAddressSet(self.GetAddresses(), true); err != nil {
+		return err
+	}
+	if err := validateUniqueNames(snap); err != nil {
 		return err
 	}
 	peerSet := make(map[string]*controlv1.PeerView, len(snap.GetPeers()))

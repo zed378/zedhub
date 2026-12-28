@@ -88,7 +88,7 @@ func TestReceiver_BuildSubscribeRequestVersionCompatibility(t *testing.T) {
 	}
 
 	for _, ver := range []controlproto.ProtocolVersion{
-		{Major: 1, Minor: 4},
+		{Major: 1, Minor: 5},
 		{Major: 2, Minor: 0},
 	} {
 		if _, err := r.BuildSubscribeRequest(ctx, ver); !errors.Is(err, controlproto.ErrUnsupportedVersion) {

@@ -54,7 +54,7 @@ func TestCompat_VersionNegotiationAndBounds(t *testing.T) {
 	unsupportedVersions := []controlproto.ProtocolVersion{
 		{Major: 0, Minor: 0},
 		{Major: 0, Minor: 1},
-		{Major: 1, Minor: 4},
+		{Major: 1, Minor: 5},
 		{Major: 2, Minor: 0},
 	}
 

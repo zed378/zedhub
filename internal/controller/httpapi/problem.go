@@ -13,6 +13,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/auth/password"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/dnsconf"
 )
 
 const problemPrefix = "urn:zedhub:problem:"
@@ -56,6 +57,8 @@ var (
 	errUnknownTag          = problem(http.StatusUnprocessableEntity, "unknown-tag", "Unknown tag", "The network has no such tag.")
 	errTagInUse            = problem(http.StatusConflict, "tag-in-use", "Tag in use", "Remove the tag from all nodes and revoke the pre-auth keys that carry it first.")
 	errTagLimit            = problem(http.StatusConflict, "tag-limit", "Too many tags", "Delete a tag of this network first.")
+	errDNSRouteConflict    = problem(http.StatusConflict, "dns-route-conflict", "DNS route conflict", "A split DNS route overlaps the base domain.")
+	errNotDNSLabel         = problem(http.StatusConflict, "network-name-not-dns-label", "Network name is not a DNS label", "Rename the network to a lower-case DNS label before turning DNS on.")
 	errFingerprintMismatch = problem(http.StatusConflict, "fingerprint-mismatch", "Fingerprint mismatch", "The machine fingerprint does not match the login request.")
 	secretDelivered        = problem(http.StatusCreated, "secret-already-delivered", "Secret already delivered", "The secret was already delivered. Revoke and replace it if lost.")
 	busyRetryWindow        = 2 * time.Second
@@ -79,6 +82,10 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errTagInUse, 0
 	case errors.Is(err, store.ErrTagLimit):
 		return errTagLimit, 0
+	case errors.Is(err, store.ErrNotDNSLabel):
+		return errNotDNSLabel, 0
+	case errors.Is(err, dnsconf.ErrRouteConflict):
+		return errDNSRouteConflict, 0
 	case errors.Is(err, store.ErrLegacyPreview):
 		return errNotPreview, 0
 	case errors.Is(err, errOverloaded):
@@ -109,7 +116,9 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errForbidden, 0
 	case errors.Is(err, store.ErrNotFound):
 		return errNotFound, 0
-	case errors.Is(err, store.ErrInvalidInput), errors.Is(err, store.ErrConstraint):
+	case errors.Is(err, store.ErrInvalidInput), errors.Is(err, store.ErrConstraint),
+		errors.Is(err, dnsconf.ErrInvalidBaseDomain), errors.Is(err, dnsconf.ErrInvalidRoute),
+		errors.Is(err, dnsconf.ErrTooManyRoutes):
 		return errBadRequest, 0
 	case errors.Is(err, store.ErrLastOwner):
 		return errLastOwner, 0

@@ -257,6 +257,8 @@ type NetmapSnapshotInput struct {
 	HighWaterCommitPos int64
 	// PolicyActive means that the permissions of the peers decide, not the echo grants.
 	PolicyActive bool
+	// DNS is nil while the internal DNS of the network is off (ADR-209).
+	DNS *NetworkDNS
 	// FilterSent tells whether the last netmap of the recipient could carry a
 	// policy filter (ADR-203).
 	FilterSent bool

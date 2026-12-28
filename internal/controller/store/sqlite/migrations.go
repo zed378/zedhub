@@ -54,6 +54,8 @@ var laterApplicationTables = map[string]int64{
 	"node_tags":                 14, // P3-08
 	"preauth_credential_tags":   14, // P3-08
 	"join_requests":             15, // P3-08
+	"dns_settings":              16, // P3-09
+	"network_dns":               16, // P3-09
 }
 
 // fileMigrationLocker implements goose/lock.Locker using an in-process gate plus

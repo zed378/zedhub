@@ -180,6 +180,9 @@ type Access struct {
 	RelayID   *ID
 	// Policy makes IfMatch the tag of the policy of NetworkID.
 	Policy bool
+	// DNS makes IfMatch the tag of the DNS configuration of NetworkID, or of the
+	// installation without one.
+	DNS bool
 	// TagID names a node tag of NetworkID.
 	TagID *ID
 	// IfMatch is the tag of the object that a change expects. It belongs to the

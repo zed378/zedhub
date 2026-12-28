@@ -46,6 +46,10 @@ func (a *API) routes() []route {
 		role(http.MethodGet, network, store.PermNetworkRead, a.getNetwork),
 		role(http.MethodPatch, network, store.PermNetworkUpdate, a.updateNetwork),
 		role(http.MethodDelete, network, store.PermNetworkDelete, a.deleteNetwork),
+		role(http.MethodGet, network+"/dns", store.PermNetworkRead, a.getNetworkDNS),
+		role(http.MethodPut, network+"/dns", store.PermNetworkUpdate, a.putNetworkDNS),
+		role(http.MethodGet, "/dns/settings", store.PermSystemRead, a.getDNSSettings),
+		role(http.MethodPut, "/dns/settings", store.PermNetworkUpdate, a.putDNSSettings),
 
 		role(http.MethodGet, network+"/policy", store.PermPolicyRead, a.getPolicy),
 		role(http.MethodPut, network+"/policy", store.PermPolicyWrite, a.replacePolicy),

@@ -88,6 +88,18 @@ func (g *guard) checkTag(ctx context.Context, tx *sql.Tx) error {
 	}
 	var current store.Tag
 	switch {
+	case a.DNS && a.NetworkID == nil:
+		d, err := getDNSSettingsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		current = d.Tag()
+	case a.DNS:
+		d, err := getNetworkDNSTx(ctx, tx, *a.NetworkID)
+		if err != nil {
+			return err
+		}
+		current = d.Tag()
 	case a.BindingID != nil:
 		b, err := getBindingTx(ctx, tx, *a.BindingID)
 		if err != nil {

@@ -360,14 +360,14 @@ func TestAB10_ControlTransport_VersionHelloNegotiationAndMismatch(t *testing.T) 
 		t.Fatal("disjoint major version was accepted")
 	}
 
-	// A range above 1.3 (1.4..1.5) is rejected under ADR-083.
+	// A range above 1.4 (1.5..1.6) is rejected under ADR-083.
 	stBadMinor, err := client.Connect(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = stBadMinor.Send(&controlv1.AgentMessage{
 		Payload: &controlv1.AgentMessage_Hello{
-			Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 4, MaximumMinor: 5},
+			Hello: &controlv1.VersionHelloRequest{MinimumMajor: 1, MaximumMajor: 1, MinimumMinor: 5, MaximumMinor: 6},
 		},
 	})
 	if _, recvErr := stBadMinor.Recv(); status.Code(recvErr) == codes.OK {

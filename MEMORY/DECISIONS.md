@@ -3787,3 +3787,39 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - Peers learn the new keys from their next map. Traffic to the node stops until then.
 - An operator who wants regular key changes must schedule the command.
 - An expired node keeps asking for its session and can use all four attempts that ADR-040 allows a machine in 60 seconds. The two commands therefore wait up to 80 seconds (initial value) while the controller answers that it is busy. The limits of ADR-040 do not change.
+
+## ADR-209 — Internal DNS: domain, distribution, resolver and host integration
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-09 (closes PG-17 and the DNS part of SG-06 for Linux; closes `OD-P3-09-1` to `OD-P3-09-10`) |
+| Decision maker | Product owner for point 1 (2026-12-28). Coordinator for points 2 to 13, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen them. |
+
+**Context**: ADR-014 named `zh.internal` and ADR-134 named `zedhub.internal`. ADR-134 left the wire format, the listener, the cache, the upstream transport and the change of the host resolver open.
+
+**Decision**:
+
+1. The base domain is `zedhub.internal` (initial value). This replaces `zh.internal` of ADR-014. It is one setting for the installation, and only an `owner` changes it.
+2. DNS is off for every network until an administrator turns it on. A controller update must not change the resolver of every host.
+3. The resolver listens on loopback only, `127.0.0.55:53` for UDP and TCP (initial value, configurable to another loopback address). It never listens on the overlay address, which ADR-134 also allowed.
+4. Protocol 1.4 carries `DnsConfig` and the names of the node and its peers. They are part of the envelope digest (domain v6) and not of the authorization digest. A name gives no access: the packet filter and `AllowedIPs` decide as before.
+5. A name that is not a DNS label (lower-case letters, digits and hyphens, 63 bytes) gets no DNS name. Nothing rewrites it, because two names could become equal. The rules for node and network names do not change. DNS cannot be turned on for a network whose own name is not a label.
+6. A hidden, expired, removed or foreign name and a name that does not exist get the same `NXDOMAIN`. Queries under the base domain and in the reverse zones of the overlay never leave the host.
+7. Split routes: at most 32 for a network, 1 to 4 numeric servers each, the longest suffix wins. If the servers of a route fail, the answer is `SERVFAIL`. The query never goes to the previous resolver instead. A route may not cover the base domain or a reverse zone.
+8. The upstream transport is plain DNS over UDP and TCP. The documents say that this traffic is not encrypted outside the overlay.
+9. The existing permissions `network:read` and `network:update` cover the DNS settings of a network. The settings and all routes are one document with one `ETag`, so there is no route for a single split route.
+10. The parser is `golang.org/x/net/dns/dnsmessage`, with our limits before it. The module is already in the build, and a parser of our own would be new code to defend.
+11. On Linux the agent supports `systemd-resolved` through `resolvectl` with fixed arguments, and a regular `/etc/resolv.conf`. Other setups, such as the `resolvconf` tool, report `unavailable` and stay untouched. The overlay keeps running.
+12. The agent changes the resolver of a host only when it runs in the network namespace and the mount namespace of process 1, or differs from it in both. An interface number from another namespace could otherwise name a wrong interface of the host.
+13. No search domain is set. `zedhub ping` accepts a peer name and looks it up only in the installed view.
+
+**Alternatives considered**: DNS on by default: it changes hosts that nobody asked to change. Names in the authorization digest: a version change would then look like a changed policy (PG-51). A stricter rule for all names: it would refuse names that exist. The D-Bus interface of `systemd-resolved`: a new dependency for two calls. A search domain: a mistyped short name could reach another domain.
+
+**Consequences**:
+
+- An agent on 1.3 or older gets no names and works as before.
+- With `systemd-resolved` only queries for the base domain, the split routes and the reverse zones reach the agent. With a plain `/etc/resolv.conf` every query passes through it.
+- The service unit needs `CAP_NET_BIND_SERVICE`, and the plain file mode needs write access to `/etc`.
+- FR-34, C-19 and AC-17 in `docs/PLAN/` still name `zh.internal`. They are design intent (hard rule 15) and get a separate change.

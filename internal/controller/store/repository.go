@@ -28,6 +28,13 @@ type Repository interface {
 	ListNetworks(ctx context.Context, req PageRequest) (*Page[Network], error)
 	CountNetworkNodes(ctx context.Context, networkID ID) (NetworkNodeCounts, error)
 
+	// Internal DNS (P3-09, ADR-209). A change writes a netmap event for every
+	// network that it touches, without a new policy revision: names give no access.
+	GetDNSSettings(ctx context.Context) (*DNSSettings, error)
+	UpdateDNSSettings(ctx context.Context, params UpdateDNSSettingsParams) (*DNSSettings, error)
+	GetNetworkDNS(ctx context.Context, networkID ID) (*NetworkDNS, error)
+	PutNetworkDNS(ctx context.Context, params PutNetworkDNSParams) (*NetworkDNS, error)
+
 	// Pre-auth credentials (ADR-032, ADR-061, ADR-062)
 	CreatePreAuthCredential(ctx context.Context, params CreatePreAuthCredentialParams) (*PreAuthCredential, error)
 	RevokePreAuthCredential(ctx context.Context, params RevokePreAuthCredentialParams) (*PreAuthCredential, error)

@@ -89,6 +89,12 @@ func (s *Store) UpdateNetwork(ctx context.Context, params store.UpdateNetworkPar
 			}
 		}
 
+		if params.Name != existing.Name {
+			if err := s.networkRenamed(ctx, tx, existing, params.Name, params.NowUnix); err != nil {
+				return err
+			}
+		}
+
 		requireApproval := existing.RequireApproval
 		if params.RequireApproval != nil {
 			requireApproval = *params.RequireApproval

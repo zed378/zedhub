@@ -18,6 +18,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/dnsconf"
 	"github.com/zed378/zedhub/internal/netmapdigest"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
 	"google.golang.org/grpc/codes"
@@ -691,6 +692,10 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		NodeKeyExpiresUnixS: in.Recipient.ActiveKey.ExpiresAt,
 	}
 
+	if minor >= controlproto.DNSMinor {
+		self.NodeName = dnsLabel(in.Recipient.Node.Name)
+	}
+
 	peers := make([]*controlv1.PeerView, 0, len(in.Peers))
 	grants := make([]*controlv1.InboundEchoGrant, 0, len(in.Peers))
 	var filter *controlv1.PolicyFilter
@@ -729,6 +734,9 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 			MayInitiateEcho:     p.MayInitiateEcho,
 		}
 		// ADR-167: a 1.0 stream never carries the field.
+		if minor >= controlproto.DNSMinor {
+			view.NodeName = dnsLabel(p.Node.Name)
+		}
 		if minor >= 1 && p.ActiveKey.DiscoPubKey != nil {
 			view.DiscoPublicKey = append([]byte(nil), p.ActiveKey.DiscoPubKey[:]...)
 		}
@@ -782,13 +790,44 @@ func compileSnapshotViewForVersion(in *store.NetmapSnapshotInput, nowUnix int64,
 		}
 	}
 
-	return &controlv1.NetmapSnapshot{
+	snap := &controlv1.NetmapSnapshot{
 		Self:          self,
 		Peers:         peers,
 		InboundGrants: grants,
 		RelayMap:      relayMap,
 		PolicyFilter:  filter,
-	}, nil
+	}
+	if minor >= controlproto.DNSMinor {
+		snap.DnsConfig = compileDNSConfig(in)
+	}
+	return snap, nil
+}
+
+// dnsLabel leaves a name out that is not a DNS label. It is never rewritten,
+// because two nodes could then share it (ADR-209).
+func dnsLabel(name string) string {
+	if !dnsconf.ValidLabel(name) {
+		return ""
+	}
+	return name
+}
+
+func compileDNSConfig(in *store.NetmapSnapshotInput) *controlv1.DnsConfig {
+	if in.DNS == nil {
+		return nil
+	}
+	cfg := &controlv1.DnsConfig{
+		BaseDomain:  in.DNS.BaseDomain,
+		NetworkName: in.DNS.NetworkName,
+	}
+	// The stored text need not be in the canonical form that agents check.
+	for _, p := range overlayPrefixes(in.Network) {
+		cfg.OverlayPrefixes = append(cfg.OverlayPrefixes, p.String())
+	}
+	for _, r := range in.DNS.SplitRoutes {
+		cfg.SplitRoutes = append(cfg.SplitRoutes, &controlv1.SplitDnsRoute{Domain: r.Domain, Servers: r.Servers})
+	}
+	return cfg
 }
 
 // isEchoPair tells whether protocol 1.0 and 1.1 can express the permissions of
@@ -970,6 +1009,14 @@ func compileDelta(prev, next *controlv1.NetmapSnapshot) *controlv1.NetmapDelta {
 	}
 	if !proto.Equal(prev.GetRelayMap(), next.GetRelayMap()) && next.GetRelayMap() != nil {
 		delta.RelayMapUpdate = proto.Clone(next.GetRelayMap()).(*controlv1.RelayMap)
+		changed = true
+	}
+	if !proto.Equal(prev.GetDnsConfig(), next.GetDnsConfig()) {
+		// An empty configuration turns DNS off (ADR-209).
+		delta.DnsConfigUpdate = &controlv1.DnsConfig{}
+		if next.GetDnsConfig() != nil {
+			delta.DnsConfigUpdate = proto.Clone(next.GetDnsConfig()).(*controlv1.DnsConfig)
+		}
 		changed = true
 	}
 

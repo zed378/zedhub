@@ -49,6 +49,13 @@ func (r retentionRepo) PruneSessions(_ context.Context, _ int64, limit int) (int
 	return 0, nil
 }
 
+func (r retentionRepo) PruneAPITokens(_ context.Context, _ int64, limit int) (int64, error) {
+	if limit != 1000 {
+		panic("unexpected maintenance limit")
+	}
+	return 0, nil
+}
+
 func (r retentionRepo) PruneReplays(_ context.Context, _ int64, limit int) (int64, error) {
 	if limit != 1000 {
 		panic("unexpected maintenance limit")

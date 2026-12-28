@@ -26,7 +26,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, db |
+| Status / surface | DONE 2026-12-28 (ADR-213, [specification](../MEMORY/specs/P4-01-scoped-api-tokens.md), [record](../MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md)) / controller, db |
 | Depends on | Phase 3 exit gate |
 | Specification required | Yes — token lifecycle, authorization, and storage |
 | References | [API standards](../docs/API/00-API-STANDARDS.md), [management API](../docs/API/01-MANAGEMENT-API.md), [admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md), [data model](../docs/DATABASE/00-DATA-MODEL.md) |

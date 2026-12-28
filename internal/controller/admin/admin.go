@@ -360,7 +360,7 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  user disable          Disable an account and revoke all sessions")
 	_, _ = fmt.Fprintln(w, "  user enable           Enable a disabled account")
 	_, _ = fmt.Fprintln(w, "  user delete           Permanently tombstone an account and revoke all sessions")
-	_, _ = fmt.Fprintln(w, "  user revoke-sessions  End all active sessions for an account")
+	_, _ = fmt.Fprintln(w, "  user revoke-sessions  End all sessions and API tokens of an account")
 }
 
 func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {

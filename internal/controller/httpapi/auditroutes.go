@@ -153,7 +153,7 @@ func (a *API) exportAuditEvents(req *request, page listQuery, q store.AuditQuery
 	}
 	defer leave()
 	// The request itself already paid for one read.
-	if err := a.load.charge(user, http.MethodGet, exportCost-1); err != nil {
+	if err := a.load.charge(req.caller(), http.MethodGet, exportCost-1); err != nil {
 		return err
 	}
 	stop := time.Now().Add(exportDuration)

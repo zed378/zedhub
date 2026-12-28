@@ -20,6 +20,8 @@ const (
 	FaultCommit       FaultStep = "commit"
 	FaultNodeTags     FaultStep = "node_tags"
 	FaultJoinClose    FaultStep = "join_close"
+	FaultTokenBind    FaultStep = "token_bindings"
+	FaultTokenRevoke  FaultStep = "token_revoke"
 )
 
 // RawDBForTesting exposes the underlying *sql.DB exclusively for sqlite package tests.

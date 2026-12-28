@@ -78,6 +78,7 @@ Snapshot/delta sequencing and resynchronization belong in the [netmap specificat
 Phase 1 restricted administration to the local root CLI (ADR-035, ADR-075). Remote management requires configured accounts (ADR-195, ADR-196).
 Each management API request requires authorization for its route and target network.
 Roles are owner, network-admin, network-auditor, and member under the [RBAC contract](../AUTHORIZATION/01-ADMIN-RBAC.md).
+Scripts use scoped API tokens (ADR-213). The repository checks the scope, the network limit and the remaining roles of a token in the transaction of each request.
 Every state-changing admin action writes an audit event in the same transaction as the change.
 Audit failure must not produce an unaudited committed admin change.
 

@@ -108,6 +108,7 @@ connectivity. Agent resolver recovery must preserve host networking settings.
 | Trigger | Immediate direction | Related cases |
 |---|---|---|
 | Leaked pre-auth key | Stop further enrollment with the key; inspect joined identities | AB-01 |
+| Leaked API token | [Revoke it and check what it did](#leaked-api-token) | AB-16 |
 | Compromised node | Revoke/disable identity and review policy and route exposure | AB-03, AB-11, AB-18, AB-19 |
 | Compromised controller | Isolate authority; treat membership and distributed state as untrusted | AB-24 |
 | Compromised relay | Remove trust in host/tokens as appropriate; inspect metadata exposure | AB-08, AB-09 |
@@ -122,6 +123,14 @@ Under ADR-130 (PG-28), operators run Prometheus and Alertmanager with the
 alert rule examples planned for Phase 4 (`P4-08`). The controller has no built-in
 notifier, and thresholds are `initial value` set from lab and deployment
 measurements.
+
+### Leaked API token
+
+1. Find the token: `GET /api/v1/api-tokens`. An `owner` sees the tokens of everyone. Compare name, user and `lastUsedAt`.
+2. Revoke it with `DELETE /api/v1/api-tokens/{token}`. It stops working at once. If you do not know which token leaked, run `zedhub-controller admin user revoke-sessions` for the user on the controller host. This ends all sessions and all tokens of that user.
+3. Export the audit events of the user since `createdAt` of the token and look at the events whose metadata holds `apiTokenId`. They show the changes made with a token. Reads are not in the audit log.
+4. Undo unwanted changes. Revoke pre-auth keys that the token created and remove nodes that joined with them.
+5. Create a new token with only the scopes that the script needs, and a short lifetime.
 
 ## Runbook acceptance
 

@@ -43,5 +43,7 @@ var (
 	ErrReplayMismatch = errors.New("idempotency key was used for another request")
 	// ErrReplayCapacity limits the stored keys of one user (AB-05).
 	ErrReplayCapacity = errors.New("too many idempotency keys")
-	ErrStorage        = errors.New("storage failure")
+	// ErrAPITokenLimit limits the live tokens of one user (ADR-213).
+	ErrAPITokenLimit = errors.New("too many API tokens")
+	ErrStorage       = errors.New("storage failure")
 )

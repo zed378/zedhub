@@ -71,6 +71,9 @@ func (b *browser) serveTo(w http.ResponseWriter, path string) {
 	if b.ctx != nil {
 		req = req.WithContext(b.ctx)
 	}
+	for k, v := range b.header {
+		req.Header[k] = v
+	}
 	for k, v := range b.cookies {
 		req.AddCookie(&http.Cookie{Name: k, Value: v})
 	}

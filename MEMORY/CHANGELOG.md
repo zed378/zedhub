@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Round 94, API tokens
+
+- The management API accepts scoped API tokens for scripts: `GET`, `POST` and `DELETE /api/v1/api-tokens` and `Authorization: Bearer` (ADR-213). Migration 17 adds `api_tokens` and `api_token_bindings`; an older controller refuses the new database.
+- A password change or reset, a second-factor change or reset, disabling or deleting an account, and `admin user revoke-sessions` now also end the API tokens of the user.
+
+Evidence: [round 94 record](records/2026-12-28-P4-01-round94-api-tokens.md).
+
 ## 2026-12-28: Phase 3 exit accepted
 
 - The owner accepted the Phase 3 exit (ADR-212). Phase 4 is active. Round 93 added tests only.

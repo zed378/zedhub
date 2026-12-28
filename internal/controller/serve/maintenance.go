@@ -46,6 +46,9 @@ func (p *maintainedPublisher) pass(ctx context.Context) error {
 	if _, err := p.repo.PruneSessions(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}
+	if _, err := p.repo.PruneAPITokens(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
+		return err
+	}
 	if _, err := p.repo.PruneReplays(ctx, now, store.MaxMaintenanceBatchRows); err != nil {
 		return err
 	}

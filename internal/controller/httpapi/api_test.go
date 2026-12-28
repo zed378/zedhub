@@ -704,8 +704,7 @@ func TestAB25_NetworkAdminNeedsTheSecondFactor(t *testing.T) {
 	member.want(401, "GET", "/api/v1/networks/"+netA, "")
 }
 
-// There are no API tokens yet. A bearer header opens nothing, not even with
-// the secret of a live session.
+// A bearer header with the secret of a live session opens nothing.
 func TestAB15_BearerHeaderIsNoSession(t *testing.T) {
 	f := newFixture(t)
 	f.addUser("boss", ownerGrant)
@@ -718,6 +717,8 @@ func TestAB15_BearerHeaderIsNoSession(t *testing.T) {
 	b.want(401, "GET", "/api/v1/audit-events", "")
 	b.want(401, "GET", "/api/v1/networks", "")
 	b.want(401, "POST", "/api/v1/networks", `{"name":"net-a","ipv4Prefix":"100.64.0.0/16"}`)
+	b.header.Set("Authorization", "Bearer zhat_"+owner.cookies["__Host-zedhub_session"])
+	b.want(401, "GET", "/api/v1/networks", "")
 	if f.auditCount() != before {
 		t.Fatal("a refused request wrote an audit event")
 	}

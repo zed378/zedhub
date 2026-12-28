@@ -941,10 +941,9 @@ func (g *guard) visibleJoinRequests(query string, args []any) (string, []any) {
 	if g == nil {
 		return query, args
 	}
-	return query + ` AND EXISTS(SELECT 1 FROM role_bindings g JOIN sessions gs ON gs.user_id = g.user_id
-		WHERE gs.token_hash = ? AND (g.role = 'owner' OR (g.network_id = j.network_id
-			AND (g.role IN ('network-admin', 'network-auditor') OR (g.role = 'member' AND j.confirmed_by_user_id = g.user_id)))))`,
-		append(args, g.access.SessionHash[:])
+	from, hash := g.roles(`= j.network_id`)
+	return query + from + ` AND (g.role = 'owner' OR (g.network_id = j.network_id
+			AND (g.role IN ('network-admin', 'network-auditor') OR (g.role = 'member' AND j.confirmed_by_user_id = g.user_id)))))`, append(args, hash)
 }
 
 // GetJoinRequest reads one join request of a network.

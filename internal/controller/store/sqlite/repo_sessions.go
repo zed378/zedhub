@@ -123,7 +123,7 @@ func (s *Store) ConfirmTOTP(ctx context.Context, params store.ConfirmTOTPParams)
 		if err := insertRecoveryCodesTx(ctx, tx, u.UserID, params.RecoveryCodes, params.NowUnix); err != nil {
 			return err
 		}
-		if _, err := s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeTOTPChanged, params.NowUnix); err != nil {
+		if _, err := s.endUserAccessTx(ctx, tx, u.UserID, store.SessionRevokeTOTPChanged, params.NowUnix, params.Audit); err != nil {
 			return err
 		}
 		if err := s.auditUser(ctx, tx, nil, u.UserID, params.Audit); err != nil {
@@ -174,7 +174,7 @@ func (s *Store) ResetTOTP(ctx context.Context, params store.UserActionParams) er
 				return err
 			}
 		}
-		if _, err := s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeTOTPChanged, params.NowUnix); err != nil {
+		if _, err := s.endUserAccessTx(ctx, tx, u.UserID, store.SessionRevokeTOTPChanged, params.NowUnix, params.Audit); err != nil {
 			return err
 		}
 		return s.auditUser(ctx, tx, nil, u.UserID, params.Audit)
@@ -350,12 +350,13 @@ func (s *Store) RevokeSession(ctx context.Context, params store.RevokeSessionPar
 	})
 }
 
-// RevokeUserSessions ends all sessions of a user and returns how many there were.
+// RevokeUserSessions ends all sessions and API tokens of a user and returns the
+// number of sessions.
 func (s *Store) RevokeUserSessions(ctx context.Context, params store.UserActionParams) (int64, error) {
 	var n int64
 	_, err := s.changeUser(ctx, "revoke user sessions", params.UserID, nil, params.Audit, func(tx *sql.Tx, u store.User) error {
 		var err error
-		if n, err = s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeAdmin, params.NowUnix); err != nil {
+		if n, err = s.endUserAccessTx(ctx, tx, u.UserID, store.SessionRevokeAdmin, params.NowUnix, params.Audit); err != nil {
 			return err
 		}
 		audit, err := withMetadata(params.Audit, map[string]any{"revokedCount": n})

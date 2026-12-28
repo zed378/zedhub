@@ -34,7 +34,7 @@ func (g *guard) check(ctx context.Context, tx *sql.Tx) (store.ID, error) {
 	if g.now == nil || !a.Permission.IsValid() {
 		return store.ID{}, store.ErrForbidden
 	}
-	_, p, err := authenticateSessionTx(ctx, tx, a.SessionHash, g.now().Unix())
+	p, err := g.principal(ctx, tx)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, store.ErrNotFound) {
 		return store.ID{}, store.ErrUnauthenticated
 	}
@@ -48,6 +48,15 @@ func (g *guard) check(ctx context.Context, tx *sql.Tx) (store.ID, error) {
 		return store.ID{}, err
 	}
 	return p.User.UserID, checkGrants(ctx, tx, p, a)
+}
+
+func (g *guard) principal(ctx context.Context, tx *sql.Tx) (p *store.Principal, err error) {
+	if t := g.access.Token; t != nil {
+		_, p, err = authenticateAPITokenTx(ctx, tx, t.Hash, g.now().Unix())
+	} else {
+		_, p, err = authenticateSessionTx(ctx, tx, g.access.SessionHash, g.now().Unix())
+	}
+	return p, err
 }
 
 // beforeWrite also looks for an earlier request with the same key and compares
@@ -194,9 +203,22 @@ func (g *guard) visible(query string, args []any, column string, members bool) (
 	if members {
 		roles += `, 'member'`
 	}
-	return query + ` AND EXISTS(SELECT 1 FROM role_bindings g JOIN sessions gs ON gs.user_id = g.user_id
-		WHERE gs.token_hash = ? AND (g.role = 'owner' OR (g.role IN (` + roles + `) AND g.network_id ` + column + `)))`,
-		append(args, g.access.SessionHash[:])
+	from, hash := g.roles(column)
+	return query + from + ` AND (g.role = 'owner' OR (g.role IN (` + roles + `) AND g.network_id ` + column + `)))`, append(args, hash)
+}
+
+// roles opens a condition on the roles g that the credential of the request can
+// use. The caller adds its own condition and the closing parenthesis. column
+// compares a network with the row, so that a token which is limited to one
+// network finds no rows of others, also when an owner made it (AB-16).
+func (g *guard) roles(column string) (string, []byte) {
+	if t := g.access.Token; t != nil {
+		return ` AND EXISTS(SELECT 1 FROM api_tokens gs JOIN api_token_bindings gb ON gb.token_id = gs.token_id
+			JOIN role_bindings g ON g.binding_id = gb.binding_id
+			WHERE gs.token_hash = ? AND (gs.network_id IS NULL OR gs.network_id ` + column + `)`, t.Hash[:]
+	}
+	return ` AND EXISTS(SELECT 1 FROM role_bindings g JOIN sessions gs ON gs.user_id = g.user_id WHERE gs.token_hash = ?`,
+		g.access.SessionHash[:]
 }
 
 // visibleNodes limits a query over nodes n to those that the caller may see: all
@@ -205,10 +227,10 @@ func (g *guard) visibleNodes(query string, args []any) (string, []any) {
 	if g == nil {
 		return query, args
 	}
-	return query + ` AND EXISTS(SELECT 1 FROM role_bindings g JOIN sessions gs ON gs.user_id = g.user_id
-		WHERE gs.token_hash = ? AND (g.role = 'owner' OR (g.network_id = n.network_id
+	from, hash := g.roles(`= n.network_id`)
+	return query + from + ` AND (g.role = 'owner' OR (g.network_id = n.network_id
 			AND (g.role IN ('network-admin', 'network-auditor') OR (g.role = 'member' AND n.owner_user_id = g.user_id)))))`,
-		append(args, g.access.SessionHash[:])
+		append(args, hash)
 }
 
 // ownerOr shows rows that fail the condition only to an owner.
@@ -216,8 +238,9 @@ func (g *guard) ownerOr(query string, args []any, condition string) (string, []a
 	if g == nil {
 		return query, args
 	}
-	return query + ` AND (` + condition + ` OR EXISTS(SELECT 1 FROM role_bindings g JOIN sessions gs ON gs.user_id = g.user_id
-		WHERE gs.token_hash = ? AND g.role = 'owner'))`, append(args, g.access.SessionHash[:])
+	// These rows belong to no network, so a token with a network gets no exception.
+	from, hash := g.roles(`IS NULL`)
+	return query + ` AND (` + condition + ` OR (TRUE` + from + ` AND g.role = 'owner')))`, append(args, hash)
 }
 
 // checkObject answers ErrNotFound before ErrForbidden for an object that the
@@ -240,7 +263,11 @@ func checkObject(ctx context.Context, tx *sql.Tx, p *store.Principal, a store.Ac
 		return err
 	}
 	if a.NodeID == nil && a.Permission == store.PermNodeRead {
-		return nil // Every role may list nodes. visible leaves out those of others.
+		// Every role may list nodes. visible leaves out those of others.
+		if !p.InScope(a.Permission, a.NetworkID) {
+			return store.ErrForbidden
+		}
+		return nil
 	}
 	own := false
 	if a.NodeID != nil {
@@ -250,7 +277,7 @@ func checkObject(ctx context.Context, tx *sql.Tx, p *store.Principal, a store.Ac
 		} else if err != nil {
 			return err
 		}
-		if !p.Can(store.PermNodeRead, a.NetworkID, own) {
+		if !p.CanSeeNode(*a.NetworkID, own) {
 			return store.ErrNotFound
 		}
 	}

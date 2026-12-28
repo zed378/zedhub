@@ -81,3 +81,32 @@ func (Token) Format(state fmt.State, _ rune) { _, _ = io.WriteString(state, "[RE
 
 // LogValue redacts the token in slog (AB-21).
 func (Token) LogValue() slog.Value { return slog.StringValue("[REDACTED]") }
+
+const (
+	// apiTokenPrefix lets people and secret scanners recognize a token.
+	apiTokenPrefix = "zhat_"
+	// EncodedAPITokenLen is the length of an API token in a header.
+	EncodedAPITokenLen = len(apiTokenPrefix) + EncodedTokenLen
+
+	apiTokenLabel = "zedhub api token v1\x00" // #nosec G101 -- a public label
+)
+
+// NewAPIToken makes the secret of an API token.
+func NewAPIToken() (Token, error) { return newToken() }
+
+// ParseAPIToken accepts exactly the form that EncodeAPI returns.
+func ParseAPIToken(s string) (Token, error) {
+	if len(s) != EncodedAPITokenLen || s[:len(apiTokenPrefix)] != apiTokenPrefix {
+		return Token{}, errBadToken
+	}
+	return ParseToken(s[len(apiTokenPrefix):])
+}
+
+// EncodeAPI returns the secret for the one response that shows it.
+func (t Token) EncodeAPI() string { return apiTokenPrefix + t.Encode() }
+
+// APIHash is what the database holds. The label keeps it apart from Hash, so a
+// session token can never pass as an API token, or the other way around.
+func (t Token) APIHash() [sha256.Size]byte {
+	return sha256.Sum256(append([]byte(apiTokenLabel), (*t.value)[:]...))
+}

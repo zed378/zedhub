@@ -30,6 +30,7 @@ func TestAB15_RBACPermissionCells(t *testing.T) {
 		"user:manage": {no, no, no}, "role:read": {yes, yes, no},
 		"role:grant": {yes, no, no}, "audit:read": {yes, yes, no},
 		"relay:read": {yes, yes, no}, "relay:manage": {no, no, no}, "system:read": {no, no, no},
+		"token:manage": {yes, yes, yes},
 	}
 	if len(cells) != len(permissionTable) {
 		t.Fatalf("%d permissions in the test, %d in the table", len(cells), len(permissionTable))
@@ -58,7 +59,7 @@ func TestAB15_RBACPermissionCells(t *testing.T) {
 			if p.Can(perm, &netB, true) {
 				t.Errorf("%s of one network has %s in another", role, perm)
 			}
-			if got := p.Can(perm, nil, true); got != (perm == PermRelayRead && row[i] == yes) {
+			if got := p.Can(perm, nil, true); got != ((perm == PermRelayRead || perm == PermTokenManage) && row[i] == yes) {
 				t.Errorf("%s %s outside a network = %v", role, perm, got)
 			}
 		}

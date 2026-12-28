@@ -136,6 +136,9 @@ type Principal struct {
 	Roles                  []RoleBinding
 	TOTPEnabled            bool
 	RemainingRecoveryCodes int
+	// Token is set when the request came with an API token. Roles then holds only
+	// the bindings that existed when the token was made.
+	Token *TokenLimit
 }
 
 // TOTPRequired reports whether any role needs a second factor (ADR-195).
@@ -431,4 +434,19 @@ type AccountRepository interface {
 	RevokeSession(ctx context.Context, params RevokeSessionParams) error
 	RevokeUserSessions(ctx context.Context, params UserActionParams) (int64, error)
 	PruneSessions(ctx context.Context, nowUnix int64, limit int) (int64, error)
+
+	// CreateAPIToken refuses with ErrForbidden a scope that the user does not hold,
+	// with ErrFactorRejected a proof that is not valid any more, and with
+	// ErrAPITokenLimit one token too many (ADR-213).
+	CreateAPIToken(ctx context.Context, params CreateAPITokenParams) (*APIToken, error)
+	GetAPIToken(ctx context.Context, tokenID ID) (*APIToken, error)
+	// ListAPITokens returns the tokens that the caller may see, also ended ones
+	// until they are pruned.
+	ListAPITokens(ctx context.Context, req PageRequest) (*Page[APIToken], error)
+	// RevokeAPIToken changes nothing when the token was already revoked.
+	RevokeAPIToken(ctx context.Context, params RevokeAPITokenParams) error
+	// AuthenticateAPIToken answers ErrNotFound for every token that is not usable.
+	AuthenticateAPIToken(ctx context.Context, tokenHash [32]byte, nowUnix int64) (*APIToken, *Principal, error)
+	TouchAPIToken(ctx context.Context, tokenID ID, nowUnix int64) error
+	PruneAPITokens(ctx context.Context, nowUnix int64, limit int) (int64, error)
 }

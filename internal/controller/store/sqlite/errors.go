@@ -75,6 +75,7 @@ func mapSQLiteError(op string, err error) error {
 		store.ErrPrecondition,
 		store.ErrReplayMismatch,
 		store.ErrReplayCapacity,
+		store.ErrAPITokenLimit,
 		store.ErrPoolExhausted,
 		store.ErrPolicyActive,
 		store.ErrLegacyNotConvertible,

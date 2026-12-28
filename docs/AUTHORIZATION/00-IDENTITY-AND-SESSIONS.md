@@ -1,6 +1,6 @@
 # 00 — Identity and Sessions
 
-**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). Management routes check roles since P3-04 (ADR-198). Interactive login and manual approval are implemented in round 88 (P3-08, ADR-205, ADR-206; verified on the lab VM); the console login page is planned for `P4-02`. Online key rotation and `zedhub up --reauth` are implemented in round 89 (ADR-208, verified on the lab VM, Linux only on the agent). OIDC and API tokens are not implemented. Baseline: 2026-12-02.
+**Status:** Specified. Local accounts, TOTP and browser sessions are implemented in the controller (P3-01, P3-02; ADR-195, ADR-196). Management routes check roles since P3-04 (ADR-198). Interactive login and manual approval are implemented in round 88 (P3-08, ADR-205, ADR-206; verified on the lab VM); the console login page is planned for `P4-02`. Online key rotation and `zedhub up --reauth` are implemented in round 89 (ADR-208, verified on the lab VM, Linux only on the agent). API tokens are implemented in P4-01 (ADR-213). OIDC is not implemented. Baseline: 2026-12-02.
 
 This document specifies how people and nodes authenticate to Zedhub, how browser sessions relate to administrative authority, and which identity decisions remain open. Parts that are not implemented are named as planned. Administrative permissions belong to [Admin RBAC](01-ADMIN-RBAC.md); packet access belongs to [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -11,7 +11,7 @@ This document specifies how people and nodes authenticate to Zedhub, how browser
 | Local account | User or administrator login | Authentication alone grants no administrative permission |
 | Optional OIDC identity | Login through an operator-selected provider | Q-05 accepts optional later integration; SG-12 governs integration and account mapping |
 | Browser session | Same-origin console and management API access | Server checks the current principal and scope on every request |
-| API token | Programmatic management API access in Phase 4 | Scope and lifecycle contract remains SG-15 |
+| API token | Programmatic management API access | Scoped, always with an end, stored as a hash (ADR-213) |
 | Machine key | Ed25519 device identity for the control protocol | Does not grant a human administrator role |
 | Node key | Curve25519 WireGuard peer identity | Subject to expiry, membership and ACL |
 | Disco key | Curve25519 NAT-traversal message protection | Does not authorize enrollment or administration |
@@ -66,10 +66,14 @@ Session cookies, passwords and TOTP secrets must never appear in logs, metrics, 
 | Cookie and storage | `__Host-zedhub_session`, `Secure`, `HttpOnly`, `SameSite=Strict`, 256 random bits. The database holds its SHA-256 only (ADR-196) |
 | Idle and absolute lifetime | `30 minutes` idle and `12 hours` absolute (`initial value`, ADR-137). The last use is written at most once a minute |
 | Logout, revocation and concurrent sessions | Take effect at once. A user has at most `10` sessions (`initial value`); a new login ends the oldest |
-| Password, TOTP or role change, disabled or deleted account | Ends all sessions of the user in the same transaction (ADR-196) |
+| Password, TOTP or role change, disabled or deleted account | Ends all sessions of the user in the same transaction (ADR-196). All but a role change also end all API tokens (ADR-213) |
 | Step between password and second factor | In memory only, at most `5 min` and `5` tries (`initial value`); grants nothing and is lost on a restart |
 | Authentication and CSRF errors | Follow [API Standards](../API/00-API-STANDARDS.md). An unknown user, a wrong password, a disabled and a locked account get the same answer |
 | Audit and operational retention | Q-10 accepts audit events for one year and operational logs for 30 days, both initial values |
+
+## API tokens
+
+A user creates a token in a browser session and confirms with the password and, if enabled, a second factor. A token has a name, scopes, an optional network and an end between 1 hour and 365 days (`initial values`). It can use only the role bindings that the user had at that time and still has. A user has at most `20` usable tokens (`initial value`). An `owner` sees and revokes the tokens of everyone. See ADR-213 and the [API routes](../API/01-MANAGEMENT-API.md#api-tokens).
 
 ## Optional OIDC
 
@@ -91,7 +95,7 @@ The lifecycle states are pending, active, expired, disabled and removed. Their t
 
 Under [ADR-032](../../MEMORY/DECISIONS.md#adr-032--enrollment-identity-bound-retry-and-opaque-scoped-pre-auth-keys), pre-auth keys are opaque CSPRNG credentials containing at least 256 random bits (`initial value`), shown once with only a verifier stored. Only administrators issue or revoke them within ADR-026 authority. Keys have immutable network scope and mandatory expiry. P1 limits validity to 24 hours (`initial value`) for both single-use and explicitly selected reusable keys. Single use is the default. Reads and lists return metadata only; renewal issues a new key. Since round 87 (ADR-205), pre-auth keys may carry optional immutable tags (`tagIds`, requiring `node:tag`); enrolled nodes copy them with no owner. Redemption checks committed scope, expiry, use count and revocation state transactionally, without a positive authorization cache. Revocation prevents future enrollment only; existing membership requires separate disable/remove.
 
-ADR-032 requires identity-bound retry: one transaction checks the key, binds machine and node public keys to the network, allocates addresses and consumes the key according to its use mode. The same proven identity and exact enrollment tuple receive the same nonsecret result after fresh proof and current membership checks; another identity or changed tuple is rejected. The [lifecycle contract](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md#transition-boundaries) defines the transition subset. ADR-205, ADR-206, ADR-207, and ADR-208 decide tag assignment, owners, interactive-login binding, approval, key rotation, and re-authentication (PG-18 and the enrollment part of SG-15); login and approval are implemented in round 88 (verified on the lab VM), and online key rotation and `zedhub up --reauth` are implemented in round 89 (verified on the lab VM). API token lifecycle (P4) remains open in SG-15. Credentials a person pastes into chat must never be written into any file.
+ADR-032 requires identity-bound retry: one transaction checks the key, binds machine and node public keys to the network, allocates addresses and consumes the key according to its use mode. The same proven identity and exact enrollment tuple receive the same nonsecret result after fresh proof and current membership checks; another identity or changed tuple is rejected. The [lifecycle contract](../ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md#transition-boundaries) defines the transition subset. ADR-205, ADR-206, ADR-207, and ADR-208 decide tag assignment, owners, interactive-login binding, approval, key rotation, and re-authentication (PG-18 and the enrollment part of SG-15); login and approval are implemented in round 88 (verified on the lab VM), and online key rotation and `zedhub up --reauth` are implemented in round 89 (verified on the lab VM). ADR-213 decides the API token lifecycle. Credentials a person pastes into chat must never be written into any file.
 
 ## Authority and failure behavior
 

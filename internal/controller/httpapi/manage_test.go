@@ -95,10 +95,17 @@ func relayBody(name string) string {
 // TestAB15_RBACRouteMatrix holds the expected answer of every route for every
 // role, written down apart from the code. Requests that are allowed end in a
 // later error where possible, so that the table can use one state.
-func TestAB15_RBACRouteMatrix(t *testing.T) {
+func TestAB15_RBACRouteMatrix(t *testing.T) { routeMatrix(t, false) }
+
+// TestAB16_TokenRouteMatrix sends the same requests with an API token of each
+// caller that has every scope the caller can give away. The answers must be those
+// of the session, except where a token is never enough.
+func TestAB16_TokenRouteMatrix(t *testing.T) { routeMatrix(t, true) }
+
+func routeMatrix(t *testing.T, byToken bool) {
 	f := newFixture(t)
 	f.addUser("boss", ownerGrant)
-	owner, _, _ := f.enroll("boss")
+	owner, ownerTOTP, _ := f.enroll("boss")
 	netA := f.network(owner, "net-a", "100.64.0.0/16")
 	netB := f.network(owner, "net-b", "100.65.0.0/16")
 	f.addUser("admin-a", f.grant(store.RoleNetworkAdmin, netA))
@@ -106,8 +113,16 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 	f.addUser("auditor-a", f.grant(store.RoleNetworkAuditor, netA))
 	f.addUser("nobody")
 	memberID := f.addUser("member-a", f.grant(store.RoleMember, netA)).String()
-	adminA, _, _ := f.enroll("admin-a")
-	adminB, _, _ := f.enroll("admin-b")
+	adminA, totpA, _ := f.enroll("admin-a")
+	adminB, totpB, _ := f.enroll("admin-b")
+	tokens := map[string]*browser{}
+	if byToken {
+		tokens["admin of A"] = f.bearer(f.token(adminA, totpA, "", adminScopes...))
+		tokens["admin of B"] = f.bearer(f.token(adminB, totpB, "", adminScopes...))
+		tokens["member"] = f.bearer(f.token(f.login("member-a"), "", "", "network:read", "node:read", "node:update", "node:delete"))
+		tokens["auditor"] = f.bearer(f.token(f.login("auditor-a"), "", "", auditorScopes...))
+		tokens["owner"] = f.bearer(f.token(owner, ownerTOTP, "", store.DelegableScopes()...))
+	}
 	node := f.node(owner, netA, "node-1", 1)
 	key := owner.want(201, "POST", v1+"/networks/"+netA+"/preauth-keys", `{"expiresInSeconds":60}`).str("credentialId")
 	relay := owner.want(201, "POST", v1+"/relays", relayBody("relay-1")).str("relayId")
@@ -126,7 +141,8 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		{"nobody", f.login("nobody")}, {"admin of B", adminB}, {"member", f.login("member-a")},
 		{"auditor", f.login("auditor-a")}, {"admin of A", adminA}, {"owner", owner},
 	}
-	fill := strings.NewReplacer("{net}", netA, "{node}", node, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
+	foreign := mustID(t).String()
+	fill := strings.NewReplacer("{token}", foreign, "{net}", netA, "{node}", node, "{key}", key, "{user}", memberID, "{binding}", binding, "{relay}", relay, "{tag}", tag)
 	matrix := []struct {
 		route, body string
 		want        [6]int // in the order of callers
@@ -177,7 +193,20 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		{"PATCH /relays/{relay}", `{"enabled":false}`, [6]int{403, 403, 403, 403, 403, 428}},
 		{"DELETE /relays/{relay}", "", [6]int{403, 403, 403, 403, 403, 428}},
 		{"GET /audit-events", "", [6]int{403, 200, 403, 200, 200, 200}},
+		{"GET /api-tokens", "", [6]int{403, 200, 200, 200, 200, 200}},
+		{"POST /api-tokens", `{"name":"ci","scopes":["token:manage"]}`, [6]int{400, 400, 400, 400, 400, 400}},
+		{"GET /api-tokens/{token}", "", [6]int{403, 404, 404, 404, 404, 404}},
+		{"DELETE /api-tokens/{token}", "", [6]int{403, 404, 404, 404, 404, 404}},
 		{"GET /health", "", [6]int{403, 403, 403, 403, 403, 200}},
+	}
+
+	if byToken {
+		for i := range callers {
+			// The account without a role can give nothing away, so it has no token.
+			if b := tokens[callers[i].name]; b != nil {
+				callers[i].b = b
+			}
+		}
 	}
 
 	member := callers[2].b
@@ -204,8 +233,12 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		for i, c := range callers {
 			before := f.auditCount()
 			r := c.b.do(method, v1+path, tc.body)
-			if r.status != tc.want[i] {
-				t.Errorf("%s as %s = %d %s, want %d", tc.route, c.name, r.status, r.str("type"), tc.want[i])
+			want := tc.want[i]
+			if byToken && i > 0 {
+				want = tokenStatus(tc.route, want)
+			}
+			if r.status != want {
+				t.Errorf("%s as %s = %d %s, want %d", tc.route, c.name, r.status, r.str("type"), want)
 			}
 			if r.status >= 400 && f.auditCount() != before {
 				t.Errorf("%s as %s: a refused request wrote an audit event", tc.route, c.name)
@@ -221,6 +254,9 @@ func TestAB15_RBACRouteMatrix(t *testing.T) {
 		t.Fatalf("the table does not match the routes:\n got %q\nwant %q", got, want)
 	}
 
+	if byToken {
+		return
+	}
 	// Every change needs the CSRF token and the origin, whatever the roles are.
 	for _, tc := range matrix {
 		method, path, _ := strings.Cut(fill.Replace(tc.route), " ")

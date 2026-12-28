@@ -33,6 +33,13 @@ func (s *Store) insertAuditEvent(ctx context.Context, tx *sql.Tx, networkID *sto
 	if err != nil {
 		return err
 	}
+	// Every change of a token request names the token, also the ones that the
+	// store writes itself (ADR-213).
+	if s.guard != nil && s.guard.access.Token != nil {
+		if in, err = withMetadata(in, map[string]any{store.AuditKeyTokenID: s.guard.access.Token.ID.String()}); err != nil {
+			return err
+		}
+	}
 	meta := in.MetadataJSON
 	if meta == "" {
 		meta = "{}"

@@ -38,6 +38,7 @@ const (
 	PermRelayRead     Permission = "relay:read"
 	PermRelayManage   Permission = "relay:manage"
 	PermSystemRead    Permission = "system:read"
+	PermTokenManage   Permission = "token:manage"
 )
 
 // permissionRow lists who has a permission besides the owner, who has all of them.
@@ -84,6 +85,8 @@ var permissionTable = map[Permission]permissionRow{
 	PermRelayRead:     {roles: staff, anyNetwork: true},
 	PermRelayManage:   {},
 	PermSystemRead:    {},
+	// Everyone with a role manages the own tokens. The store shows others to an owner only.
+	PermTokenManage: {roles: everyone, anyNetwork: true},
 }
 
 // IsValid reports whether p is in the table.
@@ -92,8 +95,13 @@ func (p Permission) IsValid() bool {
 	return ok
 }
 
-// IsOwner reports whether the principal holds the global owner role.
+// IsOwner reports whether the principal acts as owner everywhere. A token that is
+// limited to one network does not, whoever made it.
 func (p Principal) IsOwner() bool {
+	return p.ownerRole() && (p.Token == nil || p.Token.NetworkID == nil)
+}
+
+func (p Principal) ownerRole() bool {
 	return slices.ContainsFunc(p.Roles, func(b RoleBinding) bool {
 		return b.Role == RoleOwner && b.NetworkID == nil
 	})
@@ -112,17 +120,28 @@ func (p Principal) RolesIn(networkID ID) []Role {
 
 // CanSeeNetwork reports whether the network exists for this principal.
 func (p Principal) CanSeeNetwork(networkID ID) bool {
-	return p.IsOwner() || len(p.RolesIn(networkID)) > 0
+	return p.Token.covers(networkID) && (p.ownerRole() || len(p.RolesIn(networkID)) > 0)
 }
 
 // Can decides one permission. A nil networkID means an object outside any
 // network. ownNode is true only for a node whose recorded owner is the principal.
+// For a token both its scope and the role of its user must allow the action (AB-16).
 func (p Principal) Can(perm Permission, networkID *ID, ownNode bool) bool {
+	return p.InScope(perm, networkID) && p.roleAllows(perm, networkID, ownNode)
+}
+
+// CanSeeNode decides by the role alone, so that a missing scope gives a refusal
+// and not the answer of a missing node.
+func (p Principal) CanSeeNode(networkID ID, ownNode bool) bool {
+	return p.CanSeeNetwork(networkID) && p.roleAllows(PermNodeRead, &networkID, ownNode)
+}
+
+func (p Principal) roleAllows(perm Permission, networkID *ID, ownNode bool) bool {
 	row, ok := permissionTable[perm]
 	if !ok || p.User.State != UserStateActive {
 		return false
 	}
-	if p.IsOwner() {
+	if p.ownerRole() {
 		return true
 	}
 	if networkID == nil {
@@ -149,6 +168,9 @@ func (p Principal) CanGrant(g RoleGrant) bool {
 
 // CanAnywhere reports whether a permission holds in at least one network.
 func (p Principal) CanAnywhere(perm Permission) bool {
+	if p.Token != nil && p.Token.NetworkID != nil {
+		return p.Can(perm, p.Token.NetworkID, false)
+	}
 	return p.Can(perm, nil, false) || slices.ContainsFunc(p.Roles, func(b RoleBinding) bool {
 		return b.NetworkID != nil && p.Can(perm, b.NetworkID, false)
 	})
@@ -160,7 +182,9 @@ func (p Principal) CanAnywhere(perm Permission) bool {
 type Access struct {
 	// SessionHash is the SHA-256 of the session cookie.
 	SessionHash [32]byte
-	Permission  Permission
+	// APIToken replaces the session for a request with an API token.
+	Token      *APITokenKey
+	Permission Permission
 	// Also must hold as well, for the same object.
 	Also []Permission
 	// NetworkID is the network of the object. Nil means an object outside any
@@ -189,6 +213,12 @@ type Access struct {
 	// binding, relay, account, node tag or network above, the first one that is set.
 	IfMatch *Tag
 	Replay  *Replay
+}
+
+// APITokenKey names the token of a request. ID goes into the audit events.
+type APITokenKey struct {
+	Hash [32]byte
+	ID   ID
 }
 
 // Tag identifies the content of an object for If-Match. Equal content gives an

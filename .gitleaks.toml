@@ -21,6 +21,11 @@ description = "Pre-authentication credential assignment"
 regex = '''(?i)(?:pre[_-]?auth[_-]?key|api[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?'''
 keywords = ["pre", "api"]
 
+[[rules]]
+id = "zedhub-api-token"
+description = "Management API token (ADR-213)"
+regex = '''\bzhat_[A-Za-z0-9_-]{43}'''
+keywords = ["zhat_"]
 
 # P0-03 / AB-21: cover login credentials and session material as well as keys.
 [[rules]]

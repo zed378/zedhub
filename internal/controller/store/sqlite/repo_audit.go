@@ -154,15 +154,14 @@ func (g *guard) auditScope(ctx context.Context, tx *sql.Tx, q store.AuditQuery) 
 	if g == nil || (q.NetworkID == nil && !q.Global) {
 		return nil
 	}
-	column, otherwise := "IS NULL AND FALSE", store.ErrForbidden
-	args := []any{}
+	// A role never compares equal to the NULL of the global scope. Only the role
+	// of an owner is left then.
+	var networkID []byte
+	otherwise := store.ErrForbidden
 	if q.NetworkID != nil {
-		column, otherwise = "= ?", store.ErrNotFound
+		networkID, otherwise = q.NetworkID[:], store.ErrNotFound
 	}
-	query, args := g.visible(`SELECT EXISTS(SELECT 1 WHERE TRUE`, args, column, false)
-	if q.NetworkID != nil {
-		args = append(args, q.NetworkID[:])
-	}
+	query, args := g.visible(`SELECT EXISTS(SELECT 1 FROM (SELECT ? AS network_id) e WHERE TRUE`, []any{networkID}, "= e.network_id", false)
 	var ok bool
 	if err := tx.QueryRowContext(ctx, query+")", args...).Scan(&ok); err != nil {
 		return err

@@ -28,7 +28,7 @@ The route catalog below fixes paths, methods, and the permission each route chec
 | Relays | Inspect relay inventory and administer the relay configuration exposed by the controller | Relay data does not include user traffic plaintext |
 | Health | Report controller and dependency health for operations and deployment checks | Health output excludes secrets and user traffic |
 
-Local accounts and browser sessions exist in the controller (ADR-195, ADR-196). Optional OIDC stays planned for Phase 3 (Q-05, ADR-138). Scoped API tokens are planned for Phase 4. See [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) for the authentication and permission rules.
+Local accounts and browser sessions exist in the controller (ADR-195, ADR-196). Optional OIDC stays planned for Phase 3 (Q-05, ADR-138). Scoped [API tokens](#api-tokens) exist since P4-01 (ADR-213). See [identity and sessions](../AUTHORIZATION/00-IDENTITY-AND-SESSIONS.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md) for the authentication and permission rules.
 
 ## Enrollment and node lifecycle
 
@@ -120,7 +120,7 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user (`If-Match`). The own password changes only under `/me/password`. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 (implemented) |
-| `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{token}` | List metadata, create (secret returned once), revoke | `token:manage` (own tokens: authenticated) | P4 |
+| `GET /api-tokens`, `POST /api-tokens`, `GET /api-tokens/{token}`, `DELETE /api-tokens/{token}` | [List metadata, create (secret returned once), read, revoke](#api-tokens). Browser session only | `token:manage` (own tokens; an `owner` lists and revokes all) | P4 (implemented, ADR-213) |
 | `GET /audit-events` | [Query or export audit events](#audit-events) by scope, actor, action, target and time | `audit:read` | P3 (implemented, ADR-210) |
 | `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries | `relay:read`, `relay:manage` | P2 (implemented) |
 | `GET /health` | Component health detail | `system:read` | P1 (implemented) |
@@ -142,9 +142,35 @@ Nodes do not use this API. Enrollment, key rotation, and netmap delivery go thro
 
 Setting an owner on a tagged node (`store.ErrNodeTagged`), hitting a join-request capacity or replacement limit (`store.ErrJoinRequestLimit`), or reusing a blocked machine key (`store.ErrMachineKeyUsed`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
 
+## API tokens
+
+A script sends `Authorization: Bearer zhat_...` instead of a cookie. The token works on every route of this API except `/auth`, `/me`, `/enrollments` and `/api-tokens`, within its scopes, its network and the current roles of its user (ADR-213).
+
+`POST /api/v1/api-tokens` creates a token for the signed-in user:
+
+| Field | Value |
+|---|---|
+| `name` | 1 to 64 characters |
+| `scopes` | One or more names from the [permission table](../AUTHORIZATION/01-ADMIN-RBAC.md), for example `["node:read"]`. The user must hold each of them. `token:manage`, `user:manage` and `role:grant` are refused. |
+| `networkId` | Optional. Limits the token to one network. `network:create`, `relay:read`, `relay:manage` and `system:read` are then refused. |
+| `expiresInSeconds` | Optional, `3600` to `31536000`, default `7776000` (90 days) (`initial values`) |
+| `password` | The password of the user |
+| `code` or `recoveryCode` | Needed when a second factor is enabled |
+
+`201` returns the metadata and the token in `secret`. No later request shows it again. If the answer is lost, revoke the token and create a new one. The metadata is `tokenId`, `userId`, `name`, `scopes`, `networkId`, `createdAt`, `expiresAt`, `lastUsedAt` (exact to one hour), `revokedAt` and, after a revocation, `revokedReason`.
+
+`DELETE` answers `204` and works at once. Tokens also end when the password or second factor of the user changes, the account is disabled or deleted, an administrator ends its sessions, or the network of the token is deleted. Ended tokens stay in the list for 30 days. A role that the user gets later does not reach an existing token.
+
+| Type | Status | Title | When returned |
+|---|---|---|---|
+| `urn:zedhub:problem:token-invalid` | `401` | API token not valid | Malformed, unknown, expired or revoked token (`WWW-Authenticate: Bearer`) |
+| `urn:zedhub:problem:session-required` | `401` | Session required | A token on a route that needs a browser session |
+| `urn:zedhub:problem:ambiguous-credentials` | `400` | Two credentials | Session cookie and `Authorization` in one request |
+| `urn:zedhub:problem:token-limit` | `409` | Too many API tokens | The user has 20 usable tokens (`initial value`) |
+
 ## Audit events
 
-`GET /api/v1/audit-events` requires a session and `audit:read` (P3-10, ADR-210). The controller checks both in each page or export batch. An `owner` sees global events and all networks, including deleted ones. A `network-admin` or `network-auditor` sees only rows recorded in networks where they hold either role. A `member` binding grants no audit access. See [audit requirements](../AUTHORIZATION/01-ADMIN-RBAC.md#audit-requirements).
+`GET /api/v1/audit-events` requires a session or an API token, and `audit:read` (P3-10, ADR-210). The controller checks both in each page or export batch. An `owner` sees global events and all networks, including deleted ones. A `network-admin` or `network-auditor` sees only rows recorded in networks where they hold either role. A `member` binding grants no audit access. See [audit requirements](../AUTHORIZATION/01-ADMIN-RBAC.md#audit-requirements).
 
 All parameters are optional. Send each at most once, with a nonempty value. Unknown parameters and invalid values return `400`. Filters combine with AND. UUIDs must be nonzero, lower-case and hyphenated.
 
@@ -186,7 +212,7 @@ All parameters are optional. Send each at most once, with a nonempty value. Unkn
 
 The controller checks the `50000`-event and `8 s` limits after each batch of up to `200` events (`initial values`). If more rows remain at either limit it sends the truncated end record. Each batch uses a fresh read transaction. A stream error after `200` ends the body without a completion record. See the [export runbook](../DEVOPS/03-RUNBOOKS.md#export-and-check-audit-events).
 
-An export costs `20` of the user's `120` reads per minute across all sessions (six exports per minute if otherwise unused). At most `2` exports run at once per controller and `1` per user (`initial values`).
+An export costs `20` of the user's `120` reads per minute across all sessions (six exports per minute if otherwise unused), or `20` of the `600` requests of an API token. At most `2` exports run at once per controller and `1` per user (`initial values`).
 
 ### Audit problem types
 
@@ -197,6 +223,7 @@ Before streaming starts, errors use `application/problem+json`. The same types a
 | `urn:zedhub:problem:invalid-query` | `400` | Invalid query | Bad, unknown, empty or repeated parameter, incompatible filters, `limit` on export, or invalid or mismatched cursor |
 | `urn:zedhub:problem:idempotency-key-unsupported` | `400` | Idempotency-Key not supported | The request includes `Idempotency-Key` |
 | `urn:zedhub:problem:session-required` | `401` | Session required | Missing or invalid session, including expired or revoked sessions |
+| `urn:zedhub:problem:token-invalid` | `401` | API token not valid | Malformed, unknown, expired or revoked API token |
 | `urn:zedhub:problem:forbidden` | `403` | Not allowed | No `audit:read` anywhere, or a non-owner requests `scope=global` |
 | `urn:zedhub:problem:remote-management-disabled` | `403` | Remote management is disabled | Accounts are not configured |
 | `urn:zedhub:problem:not-found` | `404` | Not found | A scoped reader specifies a foreign, missing or deleted `networkId` |
@@ -208,7 +235,7 @@ Before streaming starts, errors use `application/problem+json`. The same types a
 
 ## Open contract details
 
-Under ADR-128 (PG-25, `initial value`), login is rate-limited at `5` requests per minute per account, and per source address where that address is trusted (ADR-195), API tokens at `600` requests per minute (Phase 4), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement; remaining per-route-group limits are refined in Phases 3 and 4 (`AB-14`, `AB-16`, `AB-25`). API-token scope syntax is SG-15. These do not change the routes or security rules above.
+Under ADR-128 (PG-25, `initial value`), login is rate-limited at `5` requests per minute per account, and per source address where that address is trusted (ADR-195), API tokens at `600` requests per minute each (ADR-213), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement; remaining per-route-group limits are refined in Phases 3 and 4 (`AB-14`, `AB-16`, `AB-25`). These do not change the routes or security rules above.
 
 ## References
 

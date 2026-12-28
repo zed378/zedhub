@@ -101,9 +101,12 @@ type route struct {
 	perm    store.Permission
 	// list routes take query parameters, retry routes an Idempotency-Key.
 	list, retry bool
+	// sessionOnly routes refuse an API token before it is looked up.
+	sessionOnly bool
 }
 
 // request carries one call. Session and principal are not set for AccessLogin.
+// A request with an API token has apiToken instead of token and session.
 type request struct {
 	route     route
 	w         http.ResponseWriter
@@ -111,6 +114,7 @@ type request struct {
 	token     auth.Token
 	session   *store.Session
 	principal *store.Principal
+	apiToken  *store.APITokenKey
 	bodySum   [sha256.Size]byte
 }
 
@@ -172,18 +176,23 @@ func (a *API) register(rt route) error {
 
 func (a *API) serve(rt route, w http.ResponseWriter, r *http.Request) error {
 	req := &request{route: rt, w: w, r: r}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	byToken := usesToken(rt, r)
+	if !byToken && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if err := a.checkOrigin(r); err != nil {
 			return err
 		}
 	}
 	if rt.access != AccessLogin {
-		if err := a.authenticate(req); err != nil {
+		authenticate := a.authenticate
+		if byToken {
+			authenticate = a.authenticateToken
+		}
+		if err := authenticate(req); err != nil {
 			return err
 		}
 		// A user who spent the allowance must still be able to end the session.
 		if rt.path != logoutPath {
-			leave, err := a.load.enter(req.principal.User.UserID, r.Method)
+			leave, err := a.load.enter(req.caller(), r.Method)
 			if err != nil {
 				return err
 			}

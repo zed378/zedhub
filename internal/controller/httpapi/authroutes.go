@@ -26,6 +26,11 @@ func (a *API) routes() []route {
 	retry := func(path string, perm store.Permission, h func(*request) error) route {
 		return route{method: http.MethodPost, path: path, access: AccessRole, perm: perm, handler: h, retry: true}
 	}
+	tokens := func(method, path string, h func(*request) error) route {
+		return route{method: method, path: path, access: AccessRole, perm: store.PermTokenManage, handler: h, sessionOnly: true}
+	}
+	listTokens := tokens(http.MethodGet, "/api-tokens", a.listTokens)
+	listTokens.list = true
 	const network, node = "/networks/{net}", "/networks/{net}/nodes/{node}"
 	return []route{
 		login("/auth/login", a.login),
@@ -95,6 +100,13 @@ func (a *API) routes() []route {
 		role(http.MethodDelete, "/relays/{relay}", store.PermRelayManage, a.deleteRelay),
 
 		list("/audit-events", store.PermAuditRead, a.listAuditEvents),
+
+		// A token cannot manage tokens. The body of the POST holds a password, so
+		// it takes no Idempotency-Key, like POST /users.
+		listTokens,
+		tokens(http.MethodPost, "/api-tokens", a.createToken),
+		tokens(http.MethodGet, "/api-tokens/{token}", a.getToken),
+		tokens(http.MethodDelete, "/api-tokens/{token}", a.revokeToken),
 
 		role(http.MethodGet, "/health", store.PermSystemRead, a.health),
 	}

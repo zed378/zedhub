@@ -54,7 +54,7 @@ func TestAuditCatalog_UnknownActionRefused(t *testing.T) {
 // takes audit input needs no entry.
 func TestAuditCatalog_AllMutationsCovered(t *testing.T) {
 	reads := []string{
-		"Authorized", "Ping", "Close", "SchemaVersion", "CheckPolicy", "LatestOutboxCommitPos", "AuthenticateSession",
+		"Authorized", "Ping", "Close", "SchemaVersion", "CheckPolicy", "LatestOutboxCommitPos", "AuthenticateSession", "AuthenticateAPIToken",
 		"CountNetworkNodes", "FilterNodes",
 	}
 	// These write without an audit event, each for the reason beside it.
@@ -69,6 +69,8 @@ func TestAuditCatalog_AllMutationsCovered(t *testing.T) {
 		"PruneExpiredRelayRevocations", // The same.
 		"PruneSessions",                // The same.
 		"PruneReplays",                 // The same.
+		"PruneAPITokens",               // The same.
+		"TouchAPIToken",                // Time of the last use only (ADR-213).
 	}
 	// These build the event themselves, from facts that only the transaction knows.
 	internal := []string{"PublishPolicy", "ExpireNodes", "MaintainJoinRequests"}

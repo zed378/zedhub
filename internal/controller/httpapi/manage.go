@@ -29,7 +29,12 @@ const (
 // view returns the storage as this caller may use it. Handlers of AccessRole
 // routes must not use the repository in any other way.
 func (a *API) view(req *request, access store.Access) store.Repository {
-	access.SessionHash, access.Permission = req.token.Hash(), req.route.perm
+	access.Permission = req.route.perm
+	if req.apiToken != nil {
+		access.Token = req.apiToken
+	} else {
+		access.SessionHash = req.token.Hash()
+	}
 	return a.cfg.Repo.Authorized(access, a.cfg.Now)
 }
 

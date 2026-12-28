@@ -6,7 +6,7 @@ A self-hosted L3 mesh VPN under development. The design uses WireGuard for encry
 
 ## Intended capabilities
 
-This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Keys expire, and devices can find each other by name. The console, subnet routes, exit nodes and the Windows and macOS agents are Phase 4; they are not available yet.
+This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Scripts can use that API with scoped tokens. Keys expire, and devices can find each other by name. The console, subnet routes, exit nodes and the Windows and macOS agents are Phase 4; they are not available yet.
 
 - Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
 - Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.

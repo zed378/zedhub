@@ -38,6 +38,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
+> State on 2026-12-28 after round 94: P4-01 is DONE. The management API accepts scoped API tokens for scripts (ADR-213, migration 17, [record](../MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md)). The lab VM gate passed.
+
 > State on 2026-12-28, Phase 3 closed: the owner accepted the exit (ADR-212). Remaining items are in PG-57. The active phase is **P4, console, routing and platforms**.
 
 > State on 2026-12-28 after round 92: Administrators, auditors and owners can read and export the audit log in their scope through the management API, and events are removed after 365 days (ADR-210, [round 92 record](../MEMORY/records/2026-12-28-P3-10-round92-audit-api.md)). The lab VM gate passed. The [evidence map](../MEMORY/records/2026-12-28-phase-3-exit-evidence.md) lists what is covered and what is missing. Round 93 closed the largest gaps with tests only ([record](../MEMORY/records/2026-12-28-round93-phase-3-evidence-tests.md)).
@@ -78,9 +80,9 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 1 | 0 | 0 | 9 | — | P3-10 |
-| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 10 | 0 | 0 | 0 | — | P4-10 |
+| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 9 | 0 | 0 | 1 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **19** | **0** | **1** | **46** | **2** | |
+| **Total** | | **68** | **18** | **0** | **1** | **47** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -162,7 +164,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 
 | ID | Task | Size | Depends on | Waiting on | Status |
 |---|---|---|---|---|---|
-| P4-01 | Scoped management API tokens | — | P3-10 | SG-07, SG-15 | TODO |
+| P4-01 | Scoped management API tokens | — | P3-10 | — (SG-07, SG-15 decided by ADR-213) | DONE |
 | P4-02 | Embedded console foundation | — | P3-10 | PG-26 | TODO |
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — | TODO |
 | P4-04 | Approved subnet routes | — | P3-10 | PG-16 | TODO |

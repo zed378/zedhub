@@ -35,6 +35,9 @@ var (
 	errCredentials         = problem(http.StatusUnauthorized, "invalid-credentials", "Authentication failed", "The supplied credentials are invalid.")
 	errLoginStep           = problem(http.StatusUnauthorized, "login-expired", "Login expired", "Start the login again.")
 	errSession             = problem(http.StatusUnauthorized, "session-required", "Session required", "Log in to continue.")
+	errTokenInvalid        = problem(http.StatusUnauthorized, "token-invalid", "API token not valid", "The API token is not valid or has ended.")
+	errTwoCredentials      = problem(http.StatusBadRequest, "ambiguous-credentials", "Two credentials", "Send either the session cookie or an API token.")
+	errTokenLimit          = problem(http.StatusConflict, "token-limit", "Too many API tokens", "Revoke an API token first.")
 	errTOTPEnabled         = problem(http.StatusConflict, "totp-already-enabled", "Second factor already enabled", "This account already has a second factor.")
 	errPassword            = problem(http.StatusUnprocessableEntity, "password-policy", "Password not accepted", "Use 12 to 128 bytes without control characters.")
 	errLimited             = problem(http.StatusTooManyRequests, "rate-limited", "Too many requests", "Wait before you try again.")
@@ -102,6 +105,10 @@ func classify(err error) (*ProblemDetails, time.Duration) {
 		return errLoginStep, 0
 	case errors.Is(err, auth.ErrNoSession):
 		return errSession, 0
+	case errors.Is(err, auth.ErrAPIToken):
+		return errTokenInvalid, 0
+	case errors.Is(err, store.ErrAPITokenLimit):
+		return errTokenLimit, 0
 	case errors.Is(err, auth.ErrTOTPEnabled):
 		return errTOTPEnabled, 0
 	case errors.Is(err, password.ErrPolicy):
@@ -143,6 +150,9 @@ func writeError(w http.ResponseWriter, err error) *ProblemDetails {
 	p, wait := classify(err)
 	if wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	}
+	if p == errTokenInvalid {
+		w.Header().Set("WWW-Authenticate", bearerScheme)
 	}
 	writeProblem(w, *p)
 	return p

@@ -12,9 +12,9 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 )
 
-func loadUser(n uint32) (id store.ID) {
-	binary.BigEndian.PutUint32(id[:], n+1)
-	return id
+func loadUser(n uint32) (c caller) {
+	binary.BigEndian.PutUint32(c.id[:], n+1)
+	return c
 }
 
 func fuzzRequest(match, query string) *http.Request {
@@ -24,7 +24,7 @@ func fuzzRequest(match, query string) *http.Request {
 func TestAB04_RBACLoadAllowance(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	l := newLoadLimit(func() time.Time { return now })
-	spend := func(user store.ID, method string, want int) {
+	spend := func(user caller, method string, want int) {
 		t.Helper()
 		for i := range want {
 			leave, err := l.enter(user, method)
@@ -88,7 +88,7 @@ func TestAB04_RBACLoadCapacity(t *testing.T) {
 // two spellings and that a cursor is only accepted with its own signature.
 func FuzzRBACHeadersAndQuery(f *testing.F) {
 	a := &API{cursorKey: [32]byte{1}}
-	user := &store.Principal{User: store.User{UserID: loadUser(1)}}
+	user := &store.Principal{User: store.User{UserID: loadUser(1).id}}
 	f.Add(etag(store.Tag{1}), "limit=5&cursor=abc.def")
 	f.Add(`W/"x"`, "networkId=00000001-0000-0000-0000-000000000000&limit=0")
 	f.Add("*", "cursor=a&cursor=b;c")
@@ -113,4 +113,34 @@ func FuzzRBACHeadersAndQuery(f *testing.F) {
 			t.Fatal("a value changed while it was read")
 		}
 	})
+}
+
+// Scripts can take most places, but some stay for browsers.
+func TestAB04_TokensLeavePlaces(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	l := newLoadLimit(func() time.Time { return now })
+	script := func(n uint32) caller { c := loadUser(n); c.token = true; return c }
+	var leave func()
+	for i := range uint32(maxTokenParallel) {
+		var err error
+		if leave, err = l.enter(script(i), "GET"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := l.enter(script(1), "GET"); !errors.Is(err, errOverloaded) {
+		t.Fatalf("one script too many: %v", err)
+	}
+	for i := range uint32(maxParallel - maxTokenParallel) {
+		if _, err := l.enter(loadUser(1000+i), "GET"); err != nil {
+			t.Fatalf("browser %d: %v", i, err)
+		}
+	}
+	leave()
+	if _, err := l.enter(loadUser(2000), "GET"); err != nil {
+		t.Fatalf("a free place: %v", err)
+	}
+	// A script that finds no general place gives its own one back.
+	if _, err := l.enter(script(1), "GET"); !errors.Is(err, errOverloaded) || len(l.tokenSlots) != maxTokenParallel-1 {
+		t.Fatalf("a full controller: %v, %d token places taken", err, len(l.tokenSlots))
+	}
 }

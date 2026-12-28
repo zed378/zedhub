@@ -13,20 +13,45 @@ import (
 const (
 	readsPerMinute  = 120
 	writesPerMinute = 30
-	maxLoadUsers    = 8192
-	maxParallel     = 32
-	overloadWait    = time.Second
+	// tokenRequestsPerMinute is for each API token, reads and changes together (ADR-128).
+	tokenRequestsPerMinute = 600
+	maxLoadUsers           = 8192
+	maxParallel            = 32
+	// maxTokenParallel leaves places for browsers while scripts are busy.
+	maxTokenParallel = 24
+	overloadWait     = time.Second
 )
 
 // loadLimit bounds what signed-in callers can ask of the controller, so that
 // one account cannot starve the others or the agents (AB-04). All sessions of a
-// user share one allowance.
+// user share one allowance, and each API token has its own.
 type loadLimit struct {
-	now   func() time.Time
-	slots chan struct{}
+	now               func() time.Time
+	slots, tokenSlots chan struct{}
 
 	mu    sync.Mutex
 	users map[store.ID]*allowance
+}
+
+// caller is who pays for a request: a user, or one API token.
+type caller struct {
+	id    store.ID
+	token bool
+}
+
+func (req *request) caller() caller {
+	if req.apiToken != nil {
+		return caller{id: req.apiToken.ID, token: true}
+	}
+	return caller{id: req.principal.User.UserID}
+}
+
+// rates returns the allowance for reads and for changes each minute.
+func (c caller) rates() (reads, writes float64) {
+	if c.token {
+		return tokenRequestsPerMinute, 0
+	}
+	return readsPerMinute, writesPerMinute
 }
 
 type allowance struct {
@@ -35,28 +60,42 @@ type allowance struct {
 }
 
 func newLoadLimit(now func() time.Time) *loadLimit {
-	return &loadLimit{now: now, slots: make(chan struct{}, maxParallel), users: map[store.ID]*allowance{}}
+	return &loadLimit{now: now, slots: make(chan struct{}, maxParallel), tokenSlots: make(chan struct{}, maxTokenParallel), users: map[store.ID]*allowance{}}
 }
 
 // enter charges one request and takes a slot. The caller must call the returned
 // function when the request ends.
-func (l *loadLimit) enter(user store.ID, method string) (func(), error) {
-	if err := l.charge(user, method, 1); err != nil {
+func (l *loadLimit) enter(c caller, method string) (func(), error) {
+	if err := l.charge(c, method, 1); err != nil {
 		return nil, err
+	}
+	if c.token {
+		select {
+		case l.tokenSlots <- struct{}{}:
+		default:
+			return nil, errOverloaded
+		}
+	}
+	leave := func() {
+		if c.token {
+			<-l.tokenSlots
+		}
 	}
 	select {
 	case l.slots <- struct{}{}:
-		return func() { <-l.slots }, nil
+		return func() { <-l.slots; leave() }, nil
 	default:
+		leave()
 		return nil, errOverloaded
 	}
 }
 
-func (l *loadLimit) charge(user store.ID, method string, cost float64) error {
+func (l *loadLimit) charge(c caller, method string, cost float64) error {
+	reads, writes := c.rates()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	u := l.users[user]
+	u := l.users[c.id]
 	if u == nil {
 		if len(l.users) >= maxLoadUsers {
 			l.dropIdle(now)
@@ -65,17 +104,17 @@ func (l *loadLimit) charge(user store.ID, method string, cost float64) error {
 		if len(l.users) >= maxLoadUsers {
 			return errOverloaded
 		}
-		u = &allowance{reads: readsPerMinute, writes: writesPerMinute, last: now}
-		l.users[user] = u
+		u = &allowance{reads: reads, writes: writes, last: now}
+		l.users[c.id] = u
 	}
 	// A clock that goes back adds nothing.
 	minutes := max(now.Sub(u.last).Minutes(), 0)
-	u.reads = min(u.reads+minutes*readsPerMinute, readsPerMinute)
-	u.writes = min(u.writes+minutes*writesPerMinute, writesPerMinute)
+	u.reads = min(u.reads+minutes*reads, reads)
+	u.writes = min(u.writes+minutes*writes, writes)
 	u.last = now
-	left, rate := &u.reads, float64(readsPerMinute)
-	if method != http.MethodGet && method != http.MethodHead {
-		left, rate = &u.writes, writesPerMinute
+	left, rate := &u.reads, reads
+	if !c.token && method != http.MethodGet && method != http.MethodHead {
+		left, rate = &u.writes, writes
 	}
 	if *left < cost {
 		return &auth.LimitedError{RetryAfter: time.Duration((cost - *left) / rate * float64(time.Minute))}

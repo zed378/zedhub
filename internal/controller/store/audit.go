@@ -26,6 +26,8 @@ const (
 	AuditActionPolicyImport      = "policy.importEcho"
 	AuditActionAuditPrune        = "audit.prune"
 
+	// AuditKeyTokenID names the API token of a change in the metadata.
+	AuditKeyTokenID = "apiTokenId"
 	// AuditActorRetention removes audit events that reached their end.
 	AuditActorRetention = "system:retention"
 	// AuditRetentionSeconds is the one year of Q-10 (initial value).
@@ -110,6 +112,9 @@ var auditActions = map[string][]string{
 	AuditActionSessionLogout:       nil,
 	AuditActionSessionRevoke:       {"userId", "revokedCount"},
 
+	AuditActionTokenCreate: {"name", "scopes", "networkId", "expiresAt"},
+	AuditActionTokenRevoke: {"userId", "reason"},
+
 	AuditActionAuditPrune: {"deletedCount", "cutoffAt"},
 }
 
@@ -132,6 +137,10 @@ func AuditMetadata(action, raw string) map[string]any {
 		if v, ok := in[key]; ok && plainAuditValue(v) {
 			out[key] = v
 		}
+	}
+	// Any change can come from an API token (ADR-213).
+	if id, ok := in[AuditKeyTokenID].(string); ok && IsAuditAction(action) && len(id) <= maxAuditText {
+		out[AuditKeyTokenID] = id
 	}
 	// Any node change can carry what the policy now names in vain (ADR-197).
 	if w, ok := in["policyWarnings"].(map[string]any); ok && IsAuditAction(action) {

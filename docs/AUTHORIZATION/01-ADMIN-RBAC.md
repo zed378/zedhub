@@ -1,6 +1,6 @@
 # 01 — Admin RBAC
 
-**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, since P3-05 for policy, since round 87 (P3-08, ADR-205) for tags, node owners, node tagging, and forced expiry, since round 88 (verified on the lab VM) for join-request lookup/confirm, approval, and rejection, and since round 90 (P3-09, ADR-209; verified on the lab VM) for DNS settings (`owner` only) and per-network DNS (`network:read` and `network:update`). P3-10 adds audit queries and export (ADR-210). Routes and tokens follow with their tasks.
+**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, since P3-05 for policy, since round 87 (P3-08, ADR-205) for tags, node owners, node tagging, and forced expiry, since round 88 (verified on the lab VM) for join-request lookup/confirm, approval, and rejection, and since round 90 (P3-09, ADR-209; verified on the lab VM) for DNS settings (`owner` only) and per-network DNS (`network:read` and `network:update`). P3-10 adds audit queries and export (ADR-210). P4-01 adds API tokens (ADR-213). Subnet routes and exit nodes follow with their tasks.
 
 This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the accepted permission contract (ADR-026). Phase 3 introduces RBAC. Phase 1 controller administration uses host privileges (ADR-075). It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -69,7 +69,7 @@ Members are kept out of policy, routes, and other people's nodes because those r
 ### Rules that go with the table
 
 - **No escalation through grants.** A network-admin cannot grant network-admin or owner. The rows of the table are the limit: an owner can grant every role, a network-admin only network-auditor and member in the own network. The first role of a user in a network comes from an owner (ADR-198).
-- **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too (SG-15).
+- **No escalation through tokens.** An API token's scope is a subset of its creator's permissions at creation time, and it is re-checked on every request: if the creator loses a role, the token loses it too. A role granted later never reaches an existing token (ADR-213).
 - **Last owner.** The last owner binding cannot be removed or disabled. Owner transfer adds the new owner before removing the old one.
 - **Bootstrap (ADR-071, ADR-075).** `zedhub-controller admin bootstrap` records
   the one-time bootstrap in the `installation` table. Root then creates the first owner with
@@ -127,7 +127,7 @@ Route advertisements remain ineffective until admin approval under ADR-015. Narr
 
 ## Sessions, API tokens and local commands
 
-Cookie sessions exist (ADR-196); API tokens are planned for Phase 4. Exact token scope syntax, issuance limits, expiry and revocation details remain SG-15.
+Cookie sessions exist (ADR-196), and API tokens since P4-01 (ADR-213). A scope is a permission name of the table above. A token never has `token:manage`, `user:manage` or `role:grant`. A token for one network has no scope for objects outside networks and is never treated as an `owner` of the installation.
 
 A token must not become an alternative route around approved permission checks. Its scope is limited by the creator's permissions at issuance and on every request (ADR-026).
 

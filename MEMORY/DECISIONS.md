@@ -3891,3 +3891,43 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Close the partly covered requirements first.
 
 **Consequences**: The acceptance covers Linux agents and the controller in tests and in the lab on one VM. It is no release or production acceptance.
+
+## ADR-213 — API tokens: form, limits, scopes and lifecycle
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P4-01 (closes the API token part of SG-07 and SG-15, and the token limit of PG-25) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen it. |
+
+**Context**: Scripts need the management API without a browser. ADR-026 says that a token never has more rights than its maker, at creation and on every request. Form, scope names, lifetime, limits and revocation were open (SG-15). A stolen token must not give its holder a way to stay (AB-16).
+
+**Decision** (all numbers are initial values):
+
+1. **Form.** A token is `zhat_` and 43 base64url characters that hold 256 random bits. The controller stores only a SHA-256 hash of a fixed label and the token. The answer to the creation shows the token once.
+2. **Scopes.** A scope is a permission name of the RBAC table, for example `node:read`. A token names each scope; there is no wildcard. `token:manage`, `user:manage` and `role:grant` are never given to a token.
+3. **Network limit.** A token can be limited to one network. It then cannot have `network:create`, `relay:read`, `relay:manage` or `system:read`, because these belong to no network.
+4. **Rights.** The maker must hold every scope at creation. The token can use only the role bindings that its user had at that time. A later role never widens it. A lost role leaves it at once. Every request checks the scope, the network limit and the remaining roles, also inside the database transaction.
+5. **Lifetime.** 1 hour to 365 days, 90 days if nothing is given. Every token ends. A user has at most 20 tokens that have not ended.
+6. **Creation.** Only in a browser session, with the password again and a code if a second factor is enabled. The routes for tokens, the own account, login and the code of a new device (`/enrollments`) do not accept a token.
+7. **Revocation.** The user revokes own tokens, an `owner` revokes any. All tokens of a user end in the same transaction as a password change or reset, a second-factor change or reset, disabling or deleting the account, or an administrator ending its sessions. Deleting a network ends the tokens limited to it. A role change ends sessions but not tokens, because of point 4.
+8. **Use.** `Authorization: Bearer`. No `Origin` or CSRF check, because a browser never adds this header by itself. A request with both the session cookie and this header is refused with `400`. An ended, unknown or malformed token gets the same `401`.
+9. **Load.** 600 requests a minute for each token, reads and changes together. Tokens use at most 24 of the 32 parallel places, so that scripts cannot lock out browsers.
+10. **Traces.** Audit events of a token request hold `apiTokenId`; the actor stays the user. The time of the last use is written at most once an hour. An ended token stays for 30 days and is then deleted.
+
+**Alternatives considered**:
+
+- Tokens without an end: a forgotten one would work for years.
+- Comparing the time of a role binding with the time of the token: two changes in one second are ambiguous. The stored list of bindings is exact.
+- Ending tokens on every role change: a harmless new role would break running scripts.
+- Tokens that can make tokens: a thief could replace a revoked token with one nobody knows.
+- Service accounts without a person: more than the task needs. A separate user account does the same.
+
+**Consequences**:
+
+- A role that is removed and granted again does not come back to an old token. A new token is needed.
+- Changing the own password breaks the scripts of that person. This is intended: a password change is the usual answer to a theft.
+- A new permission in a later version is not in any old token.
+- Restoring a backup must revoke all tokens (P5-03, ADR-161). The database already accepts that reason.
+- Migration 17 adds two tables. An older controller refuses the new database.

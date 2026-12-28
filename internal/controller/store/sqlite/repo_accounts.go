@@ -397,7 +397,7 @@ func (s *Store) SetUserState(ctx context.Context, params store.SetUserStateParam
 				_, err = tx.ExecContext(ctx, `UPDATE users SET state = 'disabled', disabled_at = ? WHERE user_id = ?`, params.NowUnix, id)
 			}
 			if err == nil {
-				_, err = s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokeUserDisabled, params.NowUnix)
+				_, err = s.endUserAccessTx(ctx, tx, u.UserID, store.SessionRevokeUserDisabled, params.NowUnix, params.Audit)
 			}
 		case store.UserStateDeleted:
 			err = s.deleteUserTx(ctx, tx, u.UserID, params.NowUnix, params.Audit)
@@ -456,7 +456,7 @@ func (s *Store) deleteUserTx(ctx context.Context, tx *sql.Tx, userID store.ID, n
 	if err := ensureOtherOwnerTx(ctx, tx, userID); err != nil {
 		return err
 	}
-	if _, err := s.revokeUserSessionsTx(ctx, tx, userID, store.SessionRevokeUserDeleted, nowUnix); err != nil {
+	if _, err := s.endUserAccessTx(ctx, tx, userID, store.SessionRevokeUserDeleted, nowUnix, audit); err != nil {
 		return err
 	}
 	if err := s.auditLostRolesTx(ctx, tx, userID, audit); err != nil {
@@ -503,7 +503,7 @@ func (s *Store) SetPassword(ctx context.Context, params store.SetPasswordParams)
 		if _, err := tx.ExecContext(ctx, `DELETE FROM login_throttle WHERE user_id = ?`, u.UserID[:]); err != nil {
 			return err
 		}
-		if _, err := s.revokeUserSessionsTx(ctx, tx, u.UserID, store.SessionRevokePasswordChanged, params.NowUnix); err != nil {
+		if _, err := s.endUserAccessTx(ctx, tx, u.UserID, store.SessionRevokePasswordChanged, params.NowUnix, params.Audit); err != nil {
 			return err
 		}
 		if err := touchUserTx(ctx, tx, u.UserID, params.NowUnix); err != nil {

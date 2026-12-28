@@ -42,7 +42,7 @@ func printUserUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  disable <id|name>         Disable an account and revoke all sessions")
 	_, _ = fmt.Fprintln(w, "  enable <id|name>          Enable a disabled account")
 	_, _ = fmt.Fprintln(w, "  delete <id|name>          Permanently tombstone an account and revoke all sessions")
-	_, _ = fmt.Fprintln(w, "  revoke-sessions <id|name> End all active sessions for an account")
+	_, _ = fmt.Fprintln(w, "  revoke-sessions <id|name> End all sessions and API tokens of an account")
 }
 
 func runAdminUser(ctx context.Context, args []string, stdout io.Writer, opts Options) error {

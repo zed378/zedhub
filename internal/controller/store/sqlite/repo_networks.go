@@ -161,6 +161,10 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 			return err
 		}
 
+		if err := s.revokeNetworkAPITokensTx(ctx, tx, params.NetworkID, params.Audit); err != nil {
+			return err
+		}
+
 		// The policy history lives as long as the network (ADR-197).
 		for _, query := range []string{
 			`UPDATE networks SET policy_document_id = NULL WHERE network_id = ?`,

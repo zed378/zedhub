@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Phase 3 exit accepted
+
+- The owner accepted the Phase 3 exit (ADR-212). Phase 4 is active. Round 93 added tests only.
+
+Evidence: [Phase 3 exit evidence](records/2026-12-28-phase-3-exit-evidence.md), [round 93 record](records/2026-12-28-round93-phase-3-evidence-tests.md).
+
 ## 2026-12-28: Round 92, audit API, export and retention
 
 - Added `GET /api/v1/audit-events` with filters, pages and an NDJSON export, a catalog of audit actions with the metadata a reader may see, and the removal of events after 365 days (ADR-210).

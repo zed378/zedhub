@@ -1,6 +1,6 @@
 # 03 — Phase 3: Policy, Identity, and DNS
 
-**Status:** Active phase since 2026-12-27 (Phase 2 exit accepted, ADR-194); card states are in [PROGRESS](PROGRESS.md).
+**Status:** Closed. The product owner accepted the Phase 3 exit on 2026-12-28 (ADR-212). All cards are DONE except the optional P3-03; remaining work is in PG-57.
 
 This phase specifies work for administrator identity, receiving-agent authorization, node lifecycle enforcement, and internal DNS. The cards describe future work and required evidence; they do not report implemented capabilities. Task handling follows the [task conventions](00-TASK-CONVENTIONS.md), and phase order follows the [roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md).
 
@@ -135,7 +135,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | REVIEW (round 92: audit API, export and retention, ADR-210 and ADR-211; the Phase 3 exit waits for the product owner, [evidence map](../MEMORY/records/2026-12-28-phase-3-exit-evidence.md)) / controller, db, lab, docs |
+| Status / surface | DONE 2026-12-28 (round 92: audit API, export and retention, ADR-210 and ADR-211; exit accepted by ADR-212, [evidence map](../MEMORY/records/2026-12-28-phase-3-exit-evidence.md)) / controller, db, lab, docs |
 | Depends on | P3-01..P3-09; documented disposition for optional P3-03 |
 | Specification required | Yes — audit access and data exposure |
 | References | [Management API](../docs/API/01-MANAGEMENT-API.md), [observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) |

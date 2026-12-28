@@ -3874,3 +3874,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Refusing the policy: one old node would block a change for the whole network. Allowing all ports for old nodes: that would be wider access than the policy says (hard rule 4).
 
 **Consequences**: The console can show the notice in Phase 4. A node leaves the list with its first connection on protocol 1.2 or later. A node that never connected is on the list too, because its version is not known yet (ADR-203).
+
+## ADR-212 — Phase 3 exit accepted; Phase 4 starts
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P3-10 |
+| Decision maker | Product owner |
+
+**Context**: The [evidence map](records/2026-12-28-phase-3-exit-evidence.md) holds 72 requirements of AC-13 to AC-18: 53 covered, 18 partly covered, and one without evidence, which is OIDC. The owner saw these numbers and the main gaps before the decision.
+
+**Decision**: The Phase 3 exit is accepted. The cards P3-01, P3-02 and P3-04 to P3-10 are DONE. The gaps go to PG-57 and are no Phase 3 exit condition any more. P3-03 (OIDC) stays optional and TODO (Q-05). Phase 4 is the active phase.
+
+**Alternatives considered**: Close the partly covered requirements first.
+
+**Consequences**: The acceptance covers Linux agents and the controller in tests and in the lab on one VM. It is no release or production acceptance.

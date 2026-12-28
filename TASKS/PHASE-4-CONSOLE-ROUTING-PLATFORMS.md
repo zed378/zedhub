@@ -1,6 +1,6 @@
 # 04 — Phase 4: Console, Routing, and Platforms
 
-**Status:** Specified — baseline 2026-12-02; implementation has not started.
+**Status:** Active phase since 2026-12-28 (Phase 3 exit accepted, ADR-212); card states are in [PROGRESS](PROGRESS.md).
 
 This phase specifies the embedded administrative console, scoped API tokens, approved subnet and exit routing, Windows and macOS agents, operational telemetry, and distributable packages. Its compact task cards define future implementation and evidence obligations, following the [task conventions](00-TASK-CONVENTIONS.md) and [roadmap](../docs/PLAN/05-IMPLEMENTATION-ROADMAP.md).
 

@@ -1,6 +1,6 @@
 # 01 — Memory Index
 
-**Status:** Specified. Baseline dated 2026-12-02. Records through round 92 on 2026-12-28. Phase 1 exit was accepted on 2026-12-22 (ADR-163), Phase 2 exit on 2026-12-27 (ADR-194).
+**Status:** Specified. Baseline dated 2026-12-02. Records through round 93 on 2026-12-28. Phase 1 exit was accepted on 2026-12-22 (ADR-163), Phase 2 exit on 2026-12-27 (ADR-194), Phase 3 exit on 2026-12-28 (ADR-212).
 
 This index provides one entry per completed change record so a reader can find what changed, why it changed, and what evidence exists without confusing specification work with implementation.
 
@@ -10,7 +10,8 @@ This index provides one entry per completed change record so a reader can find w
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
 | 2026-12-28 | P3-10 | [Round 92 audit API](records/2026-12-28-P3-10-round92-audit-api.md) | `GET /audit-events`, NDJSON export, action catalog, retention of 365 days, `nodesWithoutPortFilter` (ADR-210, ADR-211). |
-| 2026-12-28 | P3-10 | [Phase 3 exit evidence](records/2026-12-28-phase-3-exit-evidence.md) | Map from AC-13 to AC-18 to tests and lab runs, with gaps. The exit itself waits for the product owner. |
+| 2026-12-28 | P3-10 | [Round 93 evidence tests](records/2026-12-28-round93-phase-3-evidence-tests.md) | Tests for the largest gaps of the evidence map. No product code changed. |
+| 2026-12-28 | P3-10 | [Phase 3 exit evidence](records/2026-12-28-phase-3-exit-evidence.md) | Map from AC-13 to AC-18 to tests and lab runs, with gaps. The owner accepted the exit (ADR-212). |
 | 2026-12-28 | P3-09 | [Rounds 90 and 91 internal DNS](records/2026-12-28-P3-09-internal-dns.md) | `dns_settings`/`network_dns` (migration 16), protocol `1.4`, envelope digest `v6`, loopback resolver, Linux `hostdns` with `dns-backup.state`, `zedhub ping <name>` (ADR-209). verified on the lab VM. |
 | 2026-12-28 | P3-08 | [Round 89 key change and reauth](records/2026-12-28-P3-08-round89-key-change-and-reauth.md) | `RotateNodeKeyRequest`/`RotateNodeKeyResponse`, `observedChallenge` forwarding fix, Linux `keys.next`/`keys.commit` staging, `EnrollRequest` re-auth, restart under one lock, `1.3` single expired peer removal, `zedhub up --rotate-key`/`--reauth` (ADR-208). verified on the lab VM. |
 | 2026-12-28 | P3-08 | [Round 88 login and approval](records/2026-12-28-P3-08-round88-login-and-approval.md) | Join requests (migration 15), protocol `1.3`, manual approval, interactive login routes/CLI, and `admin node pending|approve|reject` (ADR-205, ADR-206, ADR-207). Lab VM gate passed. |

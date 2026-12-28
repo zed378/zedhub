@@ -2,18 +2,18 @@
 
 A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where NAT traversal succeeds and self-hosted relays where it does not.
 
-> **Status: Phase 2, NAT traversal and relay, is complete in the lab; Phase 3, policy, identity and DNS, has started.** The Phase 2 exit was accepted by delegation of the owner (ADR-194). Linux agents connect through NAT, use a relay over TCP/TLS when no direct path works, and recover after a network change. This was tested in a NAT lab on one Linux VM, not on real networks. It is no production release. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
+> **Status: Phase 3, policy, identity and DNS, is complete in the lab; Phase 4, console, routing and platforms, has started.** The owner accepted the Phase 3 exit (ADR-212). Linux agents connect through NAT, use a relay over TCP/TLS when no direct path works, and recover after a network change. This was tested in a NAT lab on one Linux VM, not on real networks. It is no production release. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
 
 ## Intended capabilities
 
-This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies. DNS, key expiry and approval, and the audit API are the rest of Phase 3, and the console and routing features are Phase 4; they are not available yet.
+This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Keys expire, and devices can find each other by name. The console, subnet routes, exit nodes and the Windows and macOS agents are Phase 4; they are not available yet.
 
 - Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
 - Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.
 - Connects devices **directly** where possible: agents discover their public addresses through STUN, exchange candidates through the controller, and punch through NAT with authenticated probes. Router port mapping (UPnP-IGD, NAT-PMP, PCP) is used when the router offers it.
 - Falls back to a **self-hosted relay** when no direct path exists, for example between two symmetric NATs. Relays carry WireGuard ciphertext over UDP or over TLS on TCP 443, so they also work on networks that block UDP.
 - Applies a **default-deny policy**: a device is told about a peer only if it may talk to it, and the receiving agent filters every inbound packet.
-- Plans device **names** (`<name>.<network>.zedhub.internal`, ADR-134) through a resolver inside the agent in Phase 3.
+- Gives devices **names** (`<name>.<network>.zedhub.internal`, ADR-209) through a resolver inside the Linux agent. An administrator turns it on for each network.
 - Adds **subnet routers and exit nodes** in a later phase, each one active only after an administrator approves it.
 
 ## The rendezvous point
@@ -43,7 +43,7 @@ In the target system, member devices need no public IP. The controller and at le
 
 ## Planned full-system enrollment
 
-The sequence below describes the target system, including future console, interactive login and relay features. Today a separately running Linux daemon handles enrollment through the local CLI; the console and interactive login are not implemented.
+The sequence below describes the target system, including the future console. Today a separately running Linux daemon handles enrollment through the local CLI. Interactive login works, but its code is confirmed through the HTTP API until the console exists.
 
 1. An administrator creates a pre-auth key in the console or API, or the user signs in interactively through the controller's login page.
 2. `zedhub up` asks the running agent to enroll; the agent generates its keys locally and connects outbound to the controller over TLS on port 443.
@@ -55,14 +55,14 @@ Established tunnels are required to continue with the last netmap only within th
 
 ## Target components
 
-Roles and platforms below describe the intended system, not shipped platform support. Only the Linux userspace WireGuard backend is wired (ADR-118). The console and local DNS remain later-phase work.
+Roles and platforms below describe the intended system, not shipped platform support. Only the Linux userspace WireGuard backend is wired (ADR-118). The console remains later work, and local DNS works on Linux only.
 
 | Component | Binary | Runs on | Role |
 |---|---|---|---|
 | Controller | `zedhub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
 | Relay | `zedhub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
 | Agent | `zedhubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
-| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id\|overlay-address>` (`<peer>` name planned for Phase 3 DNS), `netcheck` through a local socket restricted to administrators and an explicitly configured operator group |
+| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id\|overlay-address\|name>`, `netcheck` through a local socket restricted to administrators and an explicitly configured operator group |
 | Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap, network, pre-auth key, node and grant administration |
 | Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
 
@@ -83,7 +83,7 @@ L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps,
 | Path | Contents | State |
 |---|---|---|
 | [`docs/`](docs/README.md) | The specification: plan, architecture, protocol, API, database, security, authorization, observability, console, DevOps, engineering, testing, performance | Specified |
-| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 3 active; see progress board |
+| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 4 active; see progress board |
 | [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
 | [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
 | `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, console placeholder, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`console/` and `pkg/` are placeholders); capability acceptance remains phase-gated |

@@ -31,6 +31,13 @@ service actions are open gap PG-23 in the [backlog](../../TASKS/BACKLOG.md).
 | DNS failure | `zedhub status` (`dnsState`, `dnsBaseDomain`), local loopback resolver (`127.0.0.55:53` default), split routes, upstream reachability; on plain `/etc/resolv.conf` hosts verify systemd drop-in `ReadWritePaths=/etc` | Do not redirect unrelated DNS through an untrusted resolver; do not overwrite an externally replaced `/etc/resolv.conf` |
 | Unexpected access | Policy revision, node identity, receiving filter, audit | Treat as a security incident |
 
+## Export and check audit events
+
+1. Sign in with `audit:read`. Use an owner account for global or deleted-network history. Choose a fixed UTC interval, for example `GET /api/v1/audit-events?format=ndjson&from=2026-12-26T00:00:00Z&to=2026-12-27T00:00:00Z`. `from` is inclusive and `to` exclusive. Add `networkId` for one network or `scope=global` for global events only. Omit `limit`.
+2. Save each `200 application/x-ndjson` response separately with restricted access. Parse each line as JSON. The last line is a control record. `{"end":true,"truncated":false}` completes the export, even if there were no events.
+3. For `{"end":true,"truncated":true,"nextCursor":"<opaque>"}`, keep the event lines and repeat the same request as the same user with `cursor` set to `nextCursor`. Repeat until `truncated` is `false`. Exclude control records when combining parts.
+4. If a line is invalid or the end record is missing, discard that part and retry from its starting cursor, even after `200`. Honor `Retry-After`. If a restart invalidates the cursor, start a fresh export for the same interval. Each batch checks current access and reads a fresh snapshot. See [audit events](../API/01-MANAGEMENT-API.md#audit-events) (ADR-210).
+
 ## Controller unavailable
 
 1. Determine whether failure is process health, host connectivity, TLS or database access.

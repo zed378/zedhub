@@ -169,7 +169,7 @@ in UTC; booleans are constrained integers. Never infer ordering from rowids.
 | `address_allocations` | `allocation_id` primary key; composite node/network FK with delete restriction; 4-byte IPv4 and 16-byte IPv6; unique `(network_id,ipv4)`, `(network_id,ipv6)` and `(network_id,node_id)`; allocation time | Unique constraints provide indexes |
 | `preauth_credentials` | `credential_id` primary key; network FK with delete restriction; version 1; 32-byte salt, lookup tag and verifier; boolean reusable, nonnegative use count; creation/expiry/consumption/revocation times and creator; unique `(network_id,credential_id)` | Unique `(network_id,lookup_tag)`; `(network_id,expires_at,revoked_at)` |
 | `enrollment_retry_bindings` | Primary key `(client_op_id,machine_pubkey)`; operation ID 1–128 bytes; 32-byte machine/node public keys; credential, network and node IDs; commit time; credential FK with delete restriction plus composite network/node and network/credential FKs | `(network_id,committed_at)` |
-| `audit_events` | `event_id` primary key; nullable network id without a foreign key since migration 3, so it survives network deletion (ADR-087); actor/action/target/outcome, valid JSON sanitized metadata and event time | `(network_id,occurred_at,event_id)`, `(occurred_at,event_id)` |
+| `audit_events` | `event_id` primary key; nullable network id without a foreign key since migration 3, so it survives network deletion (ADR-087); actor/action/target/outcome, valid JSON metadata and event time | `audit_events_network_time (network_id,occurred_at,event_id)`, `audit_events_time (occurred_at,event_id)` |
 | `netmap_outbox` | Positive `commit_pos INTEGER PRIMARY KEY AUTOINCREMENT`; network FK with delete restriction; nonnegative resulting policy revision, nullable 16-byte scoped node ID, change kind and commit time | `(network_id,commit_pos)` |
 | `echo_grants` (ADR-062) | 16-byte `grant_id` primary key; 16-byte network, source-node and destination-node IDs; creation time and creator; composite source and destination FKs to `(network_id,node_id)`; unique `(network_id,source_node_id,dest_node_id)`; `source_node_id <> dest_node_id` | Unique directed-pair constraint provides lookup index |
 | `history_epoch` (migration 6) | `singleton_key` primary key fixed at `1`, nonnegative integer `value` | None |
@@ -286,6 +286,14 @@ rely on in-memory notifications; rolled-back changes are invisible. Propagation
 may lag by the poll interval plus delivery; this is not a measured latency
 guarantee. Retention preserves rows needed by live sequencers.
 
+## Audit reads and writes (P3-10, ADR-210)
+
+P3-10 adds no migration or index. Migration 3 already provides the two time indexes above. `QueryAuditEvents` applies the caller's role bindings and filters in SQL before `ORDER BY` and `LIMIT`. It requests one extra matching row to decide whether to issue a cursor. Pages sort by `(occurred_at, event_id)` descending by default. `order=asc` and the internal `ListAuditEvents` wrapper use ascending order. Each export batch opens a new read transaction.
+
+`BenchmarkQueryAuditEvents` uses `100000` events across ten networks. The slowest query took `116 ms` on one developer laptop (ADR-210). This measurement is not a target or a bound on rows scanned.
+
+`AuditInput.Validate` rejects unknown actions. The API projects `metadata_json` through the [action catalog](../../MEMORY/specs/P3-10-audit-api-and-export.md#164-audit-action-catalog) on read. Existing events keep their original data. New `grant.revoke` events target the deleted grant ID. Initial `role.grant` events target the binding ID. Account deletion records one `role.revoke` per binding in its original scope with `reason: userDeleted`, in the same transaction as the global `user.delete`. `session.revoke` records `revokedCount`.
+
 ## Retention (ADR-061)
 
 Retain outbox rows for 30 days (`initial value`), but never prune by wall-clock
@@ -303,16 +311,25 @@ indefinitely and continue to block both automatic and static address reuse
 with at most 1000 total detail rows per transaction (`initial value`, ADR-141);
 remaining work continues on subsequent controller poll ticks. A failed pass is
 logged and retried after 1 s to 30 s (initial values) without stopping the
-controller (ADR-153). Maintenance uses the
-injected clock and does not delete or rewrite audit events or policy revisions.
+controller (ADR-153). Removed-node pruning uses the injected clock and does
+not delete or rewrite audit events or policy revisions.
 Retain identity-bound retry bindings for 30 days (`initial
 value`); after expiry the tuple is a new request and a consumed credential still
 cannot enroll another node. Keep revoked/expired credentials for audit; never
-purge credentials while retry bindings reference them. Audit rows are append-only
-in ordinary repository operations and kept for one year (`initial value`, Q-10),
-then pruned in bounded maintenance transactions that record the retention action
-without rewriting retained rows. Operational-log retention remains a separate
-30-day initial value. Referential integrity still applies to every prune.
+purge credentials while retry bindings reference them.
+
+Audit rows are append-only in ordinary operations. `PruneAuditEvents` deletes
+rows with `occurred_at < now - 365 days`, oldest first by `(occurred_at, event_id)`.
+It keeps rows at the cutoff. Maintenance requests one batch of at most `1000`
+rows per due pass. A full batch continues on the next pass. A short or empty
+batch defers the next check for `1 h` (Q-10, ADR-141, ADR-210, `initial values`).
+
+Only a nonempty batch inserts a global `audit.prune` event in the same
+transaction. The actor is `system:retention`, the target type `audit_events`,
+the target ID `NULL` and the outcome `success`. Metadata records `deletedCount`
+and `cutoffAt` (RFC 3339 UTC). A failed insert or commit rolls back the deletes.
+Operational logs have a separate `30 days` retention (`initial value`).
+Referential integrity still applies to every prune.
 
 ## Migration policy
 

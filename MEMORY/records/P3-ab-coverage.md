@@ -1,6 +1,6 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07, P3-08 (rounds 87, 88 and 89), and P3-09 (rounds 90 and 91, verified on the lab VM). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (verified on the lab VM for round 88 and round 89; P3-09 verified on the lab VM).
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07, P3-08 (rounds 87, 88 and 89), P3-09 (rounds 90 and 91, verified on the lab VM), and P3-10 (round 92). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (verified on the lab VM for round 88 and round 89; P3-09 verified on the lab VM).
 
 ## AB-01: enrollment credential and login-code misuse
 
@@ -26,6 +26,7 @@ Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3
 | Policies are bounded in size, depth, count and work, and few are checked at once | `TestAB04_PolicyParserBounds`, `FuzzPolicyDocument` ([policy](../../internal/controller/policy/policy_test.go)), `TestPolicyBodyLimits` and `TestAB04_PolicyCheckAdmission` ([httpapi](../../internal/controller/httpapi/policy_test.go)) |
 | Policy rules in a netmap are counted before they are decoded | `TestAB04_PolicyFilterWireBounds` ([controlproto](../../internal/controlproto/policy_test.go)), `FuzzDecodePolicyFilter` ([controlproto](../../internal/controlproto/parser_inventory_fuzz_test.go)) |
 | DNS config fields, queries, upstream answers, amplification, rate limits and cache are bounded and fuzzed | `TestAB04_DNSConfigBoundsBeforeDecode` ([controlproto](../../internal/controlproto/dns_test.go)), `TestAB04_DNSParserBounds`, `TestAB04_DNSNoAmplification`, `TestAB04_DNSRateLimitAndCacheBound`, `FuzzHandleQuery`, `FuzzUpstreamAnswer` ([agent dns](../../internal/agent/dns/dns_test.go)) |
+| Audit queries and exports are bounded | `TestAB04_AuditAPI_QueryBounds`, `TestAB04_AuditAPI_ExportLimits`, `FuzzAuditQuery` ([httpapi](../../internal/controller/httpapi/audit_test.go)) |
 
 
 ## AB-05: resource exhaustion
@@ -114,6 +115,8 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 | Tag routes, node filters, forced expiry, and host commands enforce network scope | `TestTagRoutes` ([httpapi](../../internal/controller/httpapi/tags_test.go)), `TestAB15AdminTagNetworkScope` ([admin](../../internal/controller/admin/admin_tag_test.go)) |
 | Join-request lookup/confirm, pending list, approve, reject, and host commands enforce role and network scope | `TestAB15_RBACRouteMatrix` and `TestAB15_RBACHiddenAndMissingLookEqual` ([httpapi](../../internal/controller/httpapi/manage_test.go)), `TestSQLite_JoinRequests_ListGuardAndMaintenance` ([store](../../internal/controller/store/sqlite/join_test.go)), `TestAdminJoin_NetworkSwitchPendingApproveReject` ([admin](../../internal/controller/admin/admin_join_test.go)) |
 | DNS settings (`owner` only) and network DNS routes enforce role and network scope | `TestAB15_NonOwnerCannotSetBaseDomain`, `TestAB15_DNSConfigCrossNetworkDenied` ([httpapi](../../internal/controller/httpapi/dnsroutes_test.go)), `TestAB15_DNSConfigStoreAccess` ([store](../../internal/controller/store/sqlite/dns_test.go)) |
+| Audit events stay inside the networks of the caller; deleted and foreign networks look the same | `TestAB15_AuditQueryScope` ([store](../../internal/controller/store/sqlite/audit_query_test.go)) |
+| A cursor works only for its caller and filter; an export ends when the role is lost | `TestAB15_AuditAPI_CursorIsBound`, `TestAB15_AuditAPI_ExportEndsWithTheRole` ([httpapi](../../internal/controller/httpapi/audit_test.go)) |
 
 ## AB-17: DNS hijacking, leakage and restore
 
@@ -138,6 +141,7 @@ Residual risk: a stolen session stays usable until it expires or is revoked (ADR
 | Login codes never appear in responses, errors, events, audit, pending files, or host CLI output; invalid pending text is rejected | `TestAB21_JoinRoutes_CodeNeverLeaked` ([httpapi](../../internal/controller/httpapi/joinroutes_test.go)), `TestPrepareLogin_PendingRestartAndEnrolled` ([enrollflow](../../internal/agent/enrollflow/login_test.go)), `TestAdminJoin_NetworkSwitchPendingApproveReject` ([admin](../../internal/controller/admin/admin_join_test.go)), `TestUpLogin_RejectsInvalidPendingNetworkText` ([cli](../../internal/cli/login_test.go)) |
 | Key rotation errors, configs, and pre-auth re-auth output never expose secrets or keys | `TestTransport_RotateNodeKeyRedactsErrorText` ([transport](../../internal/controller/transport/rotate_test.go)), `TestRotateConfig_FormattingRedacts` ([agent control](../../internal/agent/control/rotate_test.go)), `TestUpReauth_PreauthKeyTextAndJSONAndWipe` ([cli](../../internal/cli/reauth_test.go)) |
 | Host DNS errors return fixed categories without leaking domains, interfaces, addresses, or command output | `TestAB21_HostDNSErrorsAreFixed` ([hostdns](../../internal/agent/hostdns/hostdns_linux_test.go)) |
+| Only listed audit metadata is shown | `TestAB21_AuditMetadataProjection` ([store](../../internal/controller/store/audit_test.go)), `TestAB21_AuditAPI_HidesUnlistedMetadata` ([httpapi](../../internal/controller/httpapi/audit_test.go)) |
 
 ## AB-25: password and TOTP guessing
 

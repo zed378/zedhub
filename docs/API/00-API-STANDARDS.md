@@ -6,7 +6,7 @@ This document defines the shared conventions for Zedhub's management REST API. I
 
 ## Scope and transport
 
-The management API uses **/api/v1** on **zedhub-controller**. The controller returns `403` for every request under this path until accounts are configured (ADR-035, ADR-195). Requests and responses use JSON. The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
+The management API uses **/api/v1** on **zedhub-controller**. The controller returns `403` for every request under this path until accounts are configured (ADR-035, ADR-195). Requests and responses use JSON, except that [audit exports](./01-MANAGEMENT-API.md#audit-export) stream `application/x-ndjson` (ADR-210). The controller is the authority for management state and authorization. The console uses the same API and cannot perform privileged work through a separate server-only path.
 
 The REST API is separate from the agent control protocol. Agents use gRPC over TLS 1.3 on port 443 for node authentication and netmap streaming; REST conventions do not redefine that protocol. See [the control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
 
@@ -28,7 +28,7 @@ Credentials, session cookies, API tokens, password material, TOTP secrets, and p
 
 ### Pagination
 
-Collections use cursor pagination: `GET ...?limit=50&cursor=<opaque>`. The response is `{"items": [...], "nextCursor": "<opaque>"}`, where `nextCursor` is absent on the last page. `limit` defaults to 50 and is capped at 200 (initial values). Each collection states its sort order; the default is creation time, oldest first. A cursor is bound to the caller and the filter it was issued for; reusing it with another filter returns `400`. A restart of the controller also ends open listings with `400` (ADR-199); start again without a cursor.
+JSON collections use cursor pagination: `GET ...?limit=50&cursor=<opaque>`. The response is `{"items": [...], "nextCursor": "<opaque>"}`, where `nextCursor` is absent on the last page. `limit` defaults to 50 and is capped at 200 (initial values). Each collection states its sort order; the default is creation time, oldest first. Audit events default to newest first by `occurredAt`, then `eventId` (ADR-210). A cursor is bound to the caller and the filter it was issued for; reusing it with another filter returns `400`. A restart of the controller also ends open listings with `400` (ADR-199); start again without a cursor.
 
 ### Idempotency
 
@@ -38,7 +38,7 @@ Collections use cursor pagination: `GET ...?limit=50&cursor=<opaque>`. The respo
 
 Resources that administrators edit concurrently (networks, users, policy, relays, role bindings) have a strong `ETag`. A list of relays or role bindings carries it in the field `etag` of each item. Updates and deletions require `If-Match`: a missing header returns `428`, and a stale value returns `412`, after which the client must re-read before retrying. Authenticated responses carry `Cache-Control: no-store`, so no shared or browser cache keeps authorization-sensitive data.
 
-Under ADR-128 (PG-25, `initial value`), rate limits are configurable at `5` requests per minute per source address and account for login (Phase 3, `AB-14`, `AB-25`) and `600` requests per minute for API tokens (Phase 4, `AB-16`), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement. `POST /enrollments/lookup` and `POST /enrollments/confirm` share a separate `5` requests per minute per-account limit (`initial value`, ADR-206; no per-code attempt counter and no source-IP check yet). A signed-in user has `120` reads and `30` writes per minute over all sessions, and at most `32` such requests run at once (ADR-199, `initial value`). Over the allowance the answer is `429`, over the capacity `503`, both with `Retry-After`. The login limit is implemented with P3-01: per account, and per source address where that address is trusted (ADR-195).
+Under ADR-128 (PG-25, `initial value`), rate limits are configurable at `5` requests per minute per source address and account for login (Phase 3, `AB-14`, `AB-25`) and `600` requests per minute for API tokens (Phase 4, `AB-16`), and a deprecated API version stays supported for at least `6 months` (`initial value`) after announcement. `POST /enrollments/lookup` and `POST /enrollments/confirm` share a separate `5` requests per minute per-account limit (`initial value`, ADR-206; no per-code attempt counter and no source-IP check yet). A signed-in user has `120` reads and `30` writes per minute over all sessions, and at most `32` such requests run at once (ADR-199, `initial value`). An audit page costs one read and each NDJSON export request costs `20` reads (ADR-210, `initial value`). Over the allowance the answer is `429`, over the shared capacity `503`, both with `Retry-After`. The login limit is implemented with P3-01: per account, and per source address where that address is trusted (ADR-195).
 
 ## Client behavior
 
@@ -69,7 +69,7 @@ The management API covers these resource groups:
 | Routes | Review and administer subnet-route and exit-node advertisements |
 | Users and roles | Manage accounts, network roles, and assignments |
 | API tokens | Create, inspect metadata for, scope, and revoke API credentials |
-| Audit | Read authorized audit history |
+| Audit | Query or export authorized audit history |
 | Relays | Read and administer relay configuration and availability metadata |
 | Health | Expose operational health needed by an operator or deployment check |
 

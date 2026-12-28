@@ -22,7 +22,7 @@ The agent, controller, and relay must redact sensitive fields before logging. Lo
 
 Diagnostic output must not turn packet capture or verbose protocol payload logging into a routine operational path. Troubleshooting guidance may request bounded, redacted metadata only. Under ADR-125 (PG-29), there is no sensitive diagnostic mode. Under ADR-141, `diag.ScanForSecretPatterns` takes a `context.Context` with a caller-set `5 s` deadline (`initial value`); cancellation and read failures return a fixed error without diagnostic content. The caller owns the reader and must arrange for any in-flight read to unblock.
 
-Operational logs from `zedhubd` and `zedhub-controller` write to `stderr` as `slog` text using the fixed category fields defined below, with UTC timestamps from the host clock (ADR-125). Log rotation and retention belong to `journald` or the service manager, applying Q-10's `30 days` (`initial value`) retention policy for operational logs. The P3 audit export format is decided in Phase 3 (`P3`, ADR-125).
+Operational logs from `zedhubd` and `zedhub-controller` write to `stderr` as `slog` text using the fixed category fields defined below, with UTC timestamps from the host clock (ADR-125). Log rotation and retention belong to `journald` or the service manager, applying Q-10's `30 days` (`initial value`) retention policy for operational logs.
 
 ### Agent events (`zedhubd`)
 
@@ -72,8 +72,10 @@ configuration paths are included (AB-21).
 | `history_epoch` | `ADR-114` durable history-epoch reservation outcome during `serve.Run` (wired in `serve`). |
 | `listen` | Listener bind result, without an address or path (wired in `serve`). |
 | `shutdown` | Controller server/publisher teardown outcome at the end of `serve.Run` (wired in `serve`). |
-| `maintenance` | A failed removed-node pruning pass, or the first success after a failure (ADR-153, wired in `serve`). Ordinary passes and passes interrupted by shutdown are not logged. |
-| `api_login`, `api_auth_*`, `api_me_*` | A login, or a refused request to that REST route (ADR-195, ADR-196, wired in `serve`). `reason` is a fixed word such as `authenticated` or the problem type. At most `120` lines per minute (`initial value`), then one `api_events` line with `suppressed`. No user name, address or credential. A missing session is not logged. |
+| `maintenance` | A failed maintenance pass, including audit pruning, or the first success after a failure (ADR-153, ADR-210). Ordinary passes and passes interrupted by shutdown are not logged. |
+| `api_login`, `api_auth_*`, `api_me_*` | A login, or a refused request to that REST route (ADR-195, ADR-196, wired in `serve`). `reason` is a fixed word such as `authenticated` or the problem type. API events share a budget of `120` lines per minute (`initial value`); the last line is `api_events` with `suppressed`. No user name, address or credential. A missing session is not logged. |
+| `api_audit-events` | Refused audit request before streaming starts. `reason` is the problem type suffix, for example `invalid-query` or `rate-limited`. `session-required` is not logged. |
+| `api_audit_events_export` | The HTTP handler emits `audit_events_export`; `serve` adds `api_`. Both `outcome` and `reason` are `success` on a clean end, including truncation, or `failure` on an encoding, write or later batch error. No filters, cursor, event data or caller IDs (ADR-210). |
 | `auth_rejected`, `challenge_rejected` | Wired through `ObserveChallenge` in `serve` (reports the available error class and preserves the handler result). Enforcing-layer `Rejection` accepts exact reasons `rate`, `capacity`, `identity`, `proof` (unknown phases/reasons map to `unknown`), implemented on the sink and planned for production enforcing-layer wiring. |
 | `stream_open` | Planned production wiring (sink implemented): an actual admitted Connect stream, with `outcome=success`, `reason=none`; proof success or a subscription request alone is not stream admission. |
 | `stream_close` | Planned production wiring (sink implemented): one admitted stream's end; cancellation and EOF are success outcomes, other non-nil errors are failures. |
@@ -94,14 +96,17 @@ Per ADR-148 (amending ADR-144), the bounded stream-worker joiner starts as `Conn
 These events are separate from transactional administrative audit records.
 Under ADR-125 (PG-29), operational logs write `slog` text to `stderr` with UTC
 host-clock timestamps, rotation and retention belong to `journald` or the
-service manager, there is no sensitive diagnostic mode, and the audit export
-format is decided in Phase 3.
+service manager, and there is no sensitive diagnostic mode.
 
 ## Audit records
 
 The controller records administrative state changes in its audit store. Each record identifies the actor, action, target, time, and outcome, and is committed in the same transaction as the change. Audit records must not include secrets or private keys.
 
-The planned management API will authorize audit access by role. Phase 1 administration is restricted to the host OS administrator (ADR-035). Audit history is retained according to the installation policy; Q-10 tracks the proposed one-year audit retention initial value. A change to retention requires an owner decision. Audit-event pruning uses batches of at most `1000` deleted rows (`initial value`, ADR-141), each in a separate short transaction that also records its `audit.prune` event.
+`GET /api/v1/audit-events` returns JSON pages or streams NDJSON with `format=ndjson` (P3-10, ADR-210). Each page or batch requires `audit:read`. Owners can read global and deleted-network events. Network admins and auditors see only events recorded in their networks. Both formats use the same per-action metadata allow-list. Reading or exporting writes no audit row.
+
+Check the [final NDJSON line](../API/01-MANAGEMENT-API.md#audit-export) for completeness. A successful operational event can describe a truncated part. Resume with `nextCursor` until `truncated` is `false`. A missing end line means the download is incomplete, even after `200`.
+
+The controller prunes events strictly older than `365 days`, oldest first, up to `1000` rows per due maintenance pass. A full batch continues next pass. A short or empty batch schedules the next check in `1 h` (Q-10, ADR-141, ADR-210, `initial values`). Each nonempty batch commits a global `audit.prune` event with the deletions. Its actor is `system:retention`; metadata gives `deletedCount` and the UTC cutoff `cutoffAt`. A failed pass retries after `1 s` to `30 s` (ADR-153, `initial values`).
 
 ## Metrics
 
@@ -148,7 +153,7 @@ Under ADR-130 (PG-28), Zedhub ships metrics and alert rule examples in Phase 4 (
 
 Access to observability data is limited to authorized operators. Access controls and export configuration must not create a path for secrets or plaintext traffic to leave the self-hosted installation. The baseline does not mandate a vendor or hosted observability service.
 
-The operator selects storage and retention consistent with Q-10 (`1 year` audit events, `30 days` operational logs, `initial value`). Under ADR-125 (PG-29), agent and controller emit `slog` text to `stderr` with UTC timestamps from the host clock, rotation and retention belong to `journald` or the service manager, there is no sensitive diagnostic mode, and the audit export format is decided in Phase 3.
+Q-10 sets separate retention periods for audit events (`1 year`) and operational logs (`30 days`, both `initial value`). A retention change requires an owner decision. Restrict downloaded files to authorized readers and follow the [export runbook](../DEVOPS/03-RUNBOOKS.md#export-and-check-audit-events).
 
 Audit timestamps must not be interpreted as a total ordering across systems without a defined ordering mechanism.
 

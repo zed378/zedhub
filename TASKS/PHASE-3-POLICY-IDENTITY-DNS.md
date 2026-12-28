@@ -135,7 +135,7 @@ Every card starts at TODO. Dependencies within this phase are additional to the 
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, db, lab, docs |
+| Status / surface | REVIEW (round 92: audit API, export and retention, ADR-210 and ADR-211; the Phase 3 exit waits for the product owner, [evidence map](../MEMORY/records/2026-12-28-phase-3-exit-evidence.md)) / controller, db, lab, docs |
 | Depends on | P3-01..P3-09; documented disposition for optional P3-03 |
 | Specification required | Yes — audit access and data exposure |
 | References | [Management API](../docs/API/01-MANAGEMENT-API.md), [observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md) |

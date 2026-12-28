@@ -6,7 +6,7 @@ This document defines the resource scope of the controller's management REST API
 
 ## Contract boundary
 
-The planned management API uses **/api/v1**, JSON and RFC 9457 Problem Details errors. The controller returns `403` for all requests under **/api/v1** (ADR-035) until the operator configures accounts with `--totp-key-file` and `--public-origin` (ADR-195, ADR-196). Then the routes marked "implemented" below are served; every other route answers `404`. This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
+The management API uses **/api/v1**, JSON, NDJSON for audit exports, and RFC 9457 Problem Details errors. The controller returns `403` for all requests under **/api/v1** (ADR-035) until the operator configures accounts with `--totp-key-file` and `--public-origin` (ADR-195, ADR-196). Then the routes marked "implemented" below are served; every other route answers `404`. This API is not the gRPC agent control protocol, which authenticates nodes and distributes netmaps.
 
 Every console capability has an equivalent REST operation. Controller-side authorization is checked on every request. Network-scoped operations verify that the caller is authorized for the target network; object identifiers alone do not grant access.
 
@@ -24,7 +24,7 @@ The route catalog below fixes paths, methods, and the permission each route chec
 | Users | Manage local users and inspect applicable account state | Passwords and TOTP secrets are never returned by management reads |
 | Roles | Assign and inspect global or network-scoped roles | Permission checks follow the role and route-group matrix in the authorization specification |
 | API tokens | Issue and revoke API tokens and manage their documented scope and metadata | Token secrets are shown only at issuance; tokens are scoped and revocable |
-| Audit | Query authorized audit records for state-changing administration | Each state change and its audit record commit atomically |
+| Audit | Query or export authorized audit records for state-changing administration | Each state change and its audit record commit atomically |
 | Relays | Inspect relay inventory and administer the relay configuration exposed by the controller | Relay data does not include user traffic plaintext |
 | Health | Report controller and dependency health for operations and deployment checks | Health output excludes secrets and user traffic |
 
@@ -39,6 +39,12 @@ The API must not accept or return node private keys. The agent creates and retai
 ## Policy and routes
 
 Policy operations expose the per-network policy document and its validation and test-assertion results. Publishing policy causes the controller to compile a per-node view: each node receives only peers it may reach, and the receiving agent enforces its inbound packet filter. The API does not weaken default-deny behavior or move packet enforcement into the console.
+
+Successful `GET /networks/{net}/policy`, `PUT /networks/{net}/policy` and `POST /networks/{net}/policy/validate` responses include `nodesWithoutPortFilter` (PG-55, ADR-211). GET reports the current policy, PUT the published policy and validation the submitted candidate. The notice is separate from `warnings` and does not block publication.
+
+A compiled view needs protocol `1.2` for TCP, UDP or echo limited to one address family for a peer and direction. An older agent whose view needs the filter loses all peers, including ping, until upgraded (ADR-202). The controller skips oversized views in this check. It reports them in `warnings`.
+
+`nodeIds` lists the active nodes that get no peers for this reason, in ascending node ID order, and `count` is their number. A node counts as older until its first connection on protocol `1.2` or later (ADR-203). An older node whose own view does not need the filter is not listed. Without such nodes, and before the first publication, the value is `{"count":0,"nodeIds":[]}`. `nodeIds` is always an array.
 
 Subnet-router and exit-node advertisements are subject to administrator approval and ACL. The API must make approval state and the advertised prefixes clear to authorized administrators. It must not cause an unapproved route to be distributed or installed.
 
@@ -105,9 +111,9 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /networks/{net}/preauth-keys` | List pre-auth key metadata, including `tagIds` (never the secret) | `preauthkey:read` | P1 (implemented); P3 (`tagIds` implemented) |
 | `POST /networks/{net}/preauth-keys` | Create a key with optional immutable `tagIds`; the secret is returned once (`Idempotency-Key`) | `preauthkey:create` (+ `node:tag` when `tagIds` is non-empty) | P1 (implemented); P3 (`tagIds` implemented) |
 | `DELETE /networks/{net}/preauth-keys/{key}` | Revoke a key | `preauthkey:revoke` | P1 (implemented) |
-| `GET /networks/{net}/policy` | Current policy, revision (`ETag`) and warnings; before the first publication the echo grants written as a policy | `policy:read` | P3 (implemented) |
-| `POST /networks/{net}/policy/validate` | Validate a candidate policy and run its assertions without publishing | `policy:read` | P3 (implemented) |
-| `PUT /networks/{net}/policy` | Publish a new policy (`If-Match` the current revision). The first policy must repeat the echo grants of the network (ADR-201) | `policy:write` | P3 (implemented) |
+| `GET /networks/{net}/policy` | Current policy, revision (`ETag`), warnings and `nodesWithoutPortFilter`; before the first publication the echo grants written as a policy | `policy:read` | P3 (implemented) |
+| `POST /networks/{net}/policy/validate` | Validate a candidate, run its assertions and return `nodesWithoutPortFilter` without publishing | `policy:read` | P3 (implemented) |
+| `PUT /networks/{net}/policy` | Publish a policy (`If-Match` the current revision) and return it with `nodesWithoutPortFilter`. The first policy must repeat the echo grants of the network (ADR-201) | `policy:write` | P3 (implemented) |
 | `GET /networks/{net}/policy/revisions` | Policy history with author and time, sorted by revision | `policy:read` | P3 (implemented) |
 | `GET /networks/{net}/routes` | Advertised subnet and exit routes with approval state | `route:read` | P4 |
 | `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | Approve or withdraw approval of an advertised route | `route:approve` | P4 |
@@ -115,7 +121,7 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user (`If-Match`). The own password changes only under `/me/password`. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 (implemented) |
 | `GET /api-tokens`, `POST /api-tokens`, `DELETE /api-tokens/{token}` | List metadata, create (secret returned once), revoke | `token:manage` (own tokens: authenticated) | P4 |
-| `GET /audit-events` | Query audit events; filter by network, actor, action, time range | `audit:read` | P3 |
+| `GET /audit-events` | [Query or export audit events](#audit-events) by scope, actor, action, target and time | `audit:read` | P3 (implemented, ADR-210) |
 | `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries | `relay:read`, `relay:manage` | P2 (implemented) |
 | `GET /health` | Component health detail | `system:read` | P1 (implemented) |
 
@@ -135,6 +141,70 @@ Nodes do not use this API. Enrollment, key rotation, and netmap delivery go thro
 | `urn:zedhub:problem:network-name-not-dns-label` | `409` | Network name is not a DNS label | Enabling internal DNS on a network whose name is not a valid lower-case DNS label |
 
 Setting an owner on a tagged node (`store.ErrNodeTagged`), hitting a join-request capacity or replacement limit (`store.ErrJoinRequestLimit`), or reusing a blocked machine key (`store.ErrMachineKeyUsed`) maps to `urn:zedhub:problem:conflict` (`409`); no REST route sets `ownerUserId` (host command only, ADR-205).
+
+## Audit events
+
+`GET /api/v1/audit-events` requires a session and `audit:read` (P3-10, ADR-210). The controller checks both in each page or export batch. An `owner` sees global events and all networks, including deleted ones. A `network-admin` or `network-auditor` sees only rows recorded in networks where they hold either role. A `member` binding grants no audit access. See [audit requirements](../AUTHORIZATION/01-ADMIN-RBAC.md#audit-requirements).
+
+All parameters are optional. Send each at most once, with a nonempty value. Unknown parameters and invalid values return `400`. Filters combine with AND. UUIDs must be nonzero, lower-case and hyphenated.
+
+| Parameter | Values and effect |
+|---|---|
+| `networkId` | Exact network UUID. An owner can query a deleted network. Cannot be combined with `scope`. |
+| `scope` | `global` only. Selects events with `networkId: null` (owner only). Omit both scope parameters for all visible events. |
+| `actor` | Exact string, 1 to 128 printable ASCII bytes, for example `system:retention` or `user:<uuid>`. |
+| `action` | Exact name in the [audit action catalog](../../MEMORY/specs/P3-10-audit-api-and-export.md#164-audit-action-catalog), for example `node.disable`. No wildcards. |
+| `targetType` | Exact string, 1 to 128 printable ASCII bytes, for example `role_binding`. No fixed list of types. |
+| `targetId` | Exact target UUID. Either target filter can be used alone. |
+| `from`, `to` | RFC 3339 UTC, whole seconds ending in `Z`. `from` is inclusive, `to` exclusive. If both are present, `from` must precede `to`. No default or maximum time window. |
+| `order` | `desc` (default), newest first by `occurredAt` then `eventId`. `asc` reverses both fields. |
+| `format` | `json` (default) or `ndjson` for export. |
+| `limit` | JSON only. Positive decimal integer up to `2147483647`; default `50`, capped at `200` (`initial values`). |
+| `cursor` | Opaque `nextCursor` from the preceding page or truncated export. Keep the same user, path and filters, including `order` and `format` exactly as supplied. Only `limit` may change. After a controller restart, start again without a cursor. |
+
+`200 application/json` returns `items` (an array, empty if nothing matches) and `nextCursor` only if another page exists. There is no total. Both formats return the same event fields:
+
+| Field | Value |
+|---|---|
+| `eventId` | Event UUID |
+| `networkId` | Network UUID or `null` for a global event |
+| `actor`, `action` | Recorded actor and action strings |
+| `targetType`, `targetId` | Target type string and UUID, or `null` for the ID if the target has no 16-byte ID |
+| `outcome` | Recorded outcome string |
+| `metadata` | Object containing only allowed keys and values for the action. Malformed or non-object metadata gives `{}`. The API never returns raw `metadata_json`. |
+| `occurredAt` | RFC 3339 UTC timestamp in whole seconds ending in `Z` |
+
+### Audit export
+
+`GET /api/v1/audit-events?format=ndjson` returns `200`, `Content-Type: application/x-ndjson` and `Content-Disposition: attachment; filename="zedhub-audit-events.ndjson"`. Send the same filters as for JSON and omit `limit`. Each event occupies one line. The last line is a completion record, even for an empty export:
+
+| Last line | Client action |
+|---|---|
+| `{"end":true,"truncated":false}` | The export is complete. |
+| `{"end":true,"truncated":true,"nextCursor":"<opaque>"}` | Repeat the request with `cursor` set to `nextCursor`. Keep the other parameters. |
+| Missing or invalid end record | Treat this part as incomplete, even after `200`. Retry the same part. |
+
+The controller checks the `50000`-event and `8 s` limits after each batch of up to `200` events (`initial values`). If more rows remain at either limit it sends the truncated end record. Each batch uses a fresh read transaction. A stream error after `200` ends the body without a completion record. See the [export runbook](../DEVOPS/03-RUNBOOKS.md#export-and-check-audit-events).
+
+An export costs `20` of the user's `120` reads per minute across all sessions (six exports per minute if otherwise unused). At most `2` exports run at once per controller and `1` per user (`initial values`).
+
+### Audit problem types
+
+Before streaming starts, errors use `application/problem+json`. The same types apply to JSON pages.
+
+| Type | Status | Title | When returned |
+|---|---|---|---|
+| `urn:zedhub:problem:invalid-query` | `400` | Invalid query | Bad, unknown, empty or repeated parameter, incompatible filters, `limit` on export, or invalid or mismatched cursor |
+| `urn:zedhub:problem:idempotency-key-unsupported` | `400` | Idempotency-Key not supported | The request includes `Idempotency-Key` |
+| `urn:zedhub:problem:session-required` | `401` | Session required | Missing or invalid session, including expired or revoked sessions |
+| `urn:zedhub:problem:forbidden` | `403` | Not allowed | No `audit:read` anywhere, or a non-owner requests `scope=global` |
+| `urn:zedhub:problem:remote-management-disabled` | `403` | Remote management is disabled | Accounts are not configured |
+| `urn:zedhub:problem:not-found` | `404` | Not found | A scoped reader specifies a foreign, missing or deleted `networkId` |
+| `urn:zedhub:problem:method-not-allowed` | `405` | Method not allowed | Unsupported method on this path |
+| `urn:zedhub:problem:rate-limited` | `429` | Too many requests | Read allowance exhausted or export slots full (`Retry-After`) |
+| `urn:zedhub:problem:internal` | `500` | Internal error | Unexpected error, including storage failure |
+| `urn:zedhub:problem:overloaded` | `503` | Too much work | Shared API capacity exhausted (`Retry-After`) |
+| `urn:zedhub:problem:unavailable` | `503` | Temporarily unavailable | Store busy or request deadline exceeded (`Retry-After`) |
 
 ## Open contract details
 

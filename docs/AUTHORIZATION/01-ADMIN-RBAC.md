@@ -1,6 +1,6 @@
 # 01 — Admin RBAC
 
-**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, since P3-05 for policy, since round 87 (P3-08, ADR-205) for tags, node owners, node tagging, and forced expiry, since round 88 (verified on the lab VM) for join-request lookup/confirm, approval, and rejection, and since round 90 (P3-09, ADR-209; verified on the lab VM) for DNS settings (`owner` only) and per-network DNS (`network:read` and `network:update`). Audit queries, routes and tokens follow with their tasks.
+**Status:** Grants accepted by the product owner on 2026-12-02 (ADR-026). Enforced in the management API since P3-04 for networks, nodes, pre-auth keys, users, roles, relays and health, since P3-05 for policy, since round 87 (P3-08, ADR-205) for tags, node owners, node tagging, and forced expiry, since round 88 (verified on the lab VM) for join-request lookup/confirm, approval, and rejection, and since round 90 (P3-09, ADR-209; verified on the lab VM) for DNS settings (`owner` only) and per-network DNS (`network:read` and `network:update`). P3-10 adds audit queries and export (ADR-210). Routes and tokens follow with their tasks.
 
 This document specifies the boundary between management authentication and management authorization, catalogs the named roles, and records the accepted permission contract (ADR-026). Phase 3 introduces RBAC. Phase 1 controller administration uses host privileges (ADR-075). It does not grant network packet access; that is defined in [Network ACL Policy](02-NETWORK-ACL-POLICY.md).
 
@@ -59,7 +59,7 @@ See [Identity and Sessions](00-IDENTITY-AND-SESSIONS.md) for authentication and 
 | `role:read` | list bindings | Yes | Their network | Their network | No |
 | `role:grant` | grant and revoke bindings | Yes | network-auditor and member in their network | No | No |
 | `token:manage` | API tokens | Yes | Own | Own | Own |
-| `audit:read` | query audit events | Yes | Their network | Their network | No |
+| `audit:read` | query or export audit events | All events | Their network | Their network | No |
 | `relay:read` | read relay map | Yes | Yes | Yes | No |
 | `relay:manage` | change relay map | Yes | No | No | No |
 | `system:read` | component health detail | Yes | No | No | No |
@@ -139,6 +139,14 @@ records the host command as actor. The agent CLI talks to
 a restricted local socket and is not the controller's administrative CLI.
 
 ## Audit requirements
+
+`GET /api/v1/audit-events` checks `audit:read` for both [JSON pages and NDJSON exports](../API/01-MANAGEMENT-API.md#audit-events) (ADR-210). Each page or export batch checks the current session and roles in the transaction that reads the rows. A cursor grants no access.
+
+- An `owner` sees all rows, including global events (`network_id IS NULL`) and the retained history of deleted networks. `scope=global` selects only global events.
+- A `network-admin` or `network-auditor` sees the union of networks where they hold either role. SQL filters on the event's stored `network_id` before sorting and paging. An explicit foreign, missing or deleted `networkId` gives the same `404`. `scope=global` gives `403`.
+- `member` adds no network to that union. A caller with only member bindings or no roles gets `403` on a valid query. A missing or invalid session gives `401`.
+
+A shared user does not make global account, TOTP or session events visible in a network. A network reader sees the `role.grant` and `role.revoke` events for that network, including a revocation when the account is deleted. The `user.delete` event and owner bindings stay global.
 
 State-changing administrative operations and their audit events share a transaction. A failed audit write must not leave a committed administrative state change without its event.
 

@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-28: Round 92, audit API, export and retention
+
+- Added `GET /api/v1/audit-events` with filters, pages and an NDJSON export, a catalog of audit actions with the metadata a reader may see, and the removal of events after 365 days (ADR-210).
+- The policy routes name nodes that get no peer because they cannot filter ports (ADR-211, closes PG-55).
+- Deleting an account now writes `role.revoke` for each role that it loses.
+
+Evidence: [P3-10 record](records/2026-12-28-P3-10-round92-audit-api.md).
+
 ## 2026-12-28: Rounds 90 and 91, internal DNS and split DNS
 
 - Added `dns_settings` (singleton, default `zedhub.internal`, `owner` only) and `network_dns` (off by default, JSON `split_routes` up to `32`) in migration 16 (30 application tables total), protocol `1.4` (`DnsConfig`, `SplitDnsRoute`, `node_name`), and `EnvelopeDigest` domain `v6` outside `AuthorizationDigest` (ADR-209). Names and DNS changes emit `network.dns` and `node.renamed` without moving `policy_revision`.

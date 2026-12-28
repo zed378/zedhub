@@ -1265,3 +1265,44 @@ func FuzzUpstreamAnswer(f *testing.F) {
 		}
 	})
 }
+
+// Two networks with the same host name: each side answers its own node and
+// treats the other network like a missing name, forward and reverse.
+func TestAB12_DNSTwoNetworksStayApart(t *testing.T) {
+	type side struct {
+		server       *Server
+		network, ptr string
+		addr         netip.Addr
+	}
+	var sides []side
+	for _, n := range []struct{ network, prefix, addr, ptr string }{
+		{"red", "100.64.0.0/16", "100.64.0.2", "2.0.64.100.in-addr.arpa."},
+		{"blue", "100.65.0.0/16", "100.65.0.2", "2.0.65.100.in-addr.arpa."},
+	} {
+		s, addr := mustStartServer(t, Options{}), netip.MustParseAddr(n.addr)
+		s.Set(&Config{BaseDomain: "zedhub.internal", NetworkName: n.network, Overlay: []netip.Prefix{netip.MustParsePrefix(n.prefix)},
+			Hosts: []Host{{Name: "web", Addrs: []netip.Addr{addr}}}})
+		sides = append(sides, side{s, n.network, n.ptr, addr})
+	}
+	ask := func(s side, name string, kind dnsmessage.Type) []byte {
+		return exchangeUDPClient(t, s.server.Addr(), buildTestQuery(t, 1, name, kind, dnsmessage.ClassINET, true, 0))
+	}
+	for i, own := range sides {
+		other := sides[1-i]
+		got := unpackMsg(t, ask(own, "web."+own.network+".zedhub.internal.", dnsmessage.TypeA))
+		if len(got.Answers) != 1 {
+			t.Fatalf("%s: %d answers for the own node", own.network, len(got.Answers))
+		}
+		if a, ok := got.Answers[0].Body.(*dnsmessage.AResource); !ok || netip.AddrFrom4(a.A) != own.addr {
+			t.Fatalf("%s: own node answers %v", own.network, got.Answers[0].Body)
+		}
+		foreign := ask(own, "web."+other.network+".zedhub.internal.", dnsmessage.TypeA)
+		missing := ask(own, "web.none.zedhub.internal.", dnsmessage.TypeA)
+		if unpackMsg(t, foreign).RCode != dnsmessage.RCodeNameError || !bytes.Equal(stripIDAndQuestion(t, foreign), stripIDAndQuestion(t, missing)) {
+			t.Errorf("%s: the name of the other network differs from a missing one", own.network)
+		}
+		if ptr := unpackMsg(t, ask(own, other.ptr, dnsmessage.TypePTR)); len(ptr.Answers) != 0 {
+			t.Errorf("%s: the address of the other network has a name", own.network)
+		}
+	}
+}

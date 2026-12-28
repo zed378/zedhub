@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -357,4 +358,75 @@ func FuzzAuditQuery(f *testing.F) {
 			t.Fatalf("%q gave %+v", raw, q)
 		}
 	})
+}
+
+func TestAB15_AuditAPI_NeedsALiveSession(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("boss", ownerGrant)
+	owner, _, _ := f.enroll("boss")
+	netA := f.network(owner, "net-a", "100.64.0.0/16")
+	f.addUser("auditor", f.grant(store.RoleNetworkAuditor, netA))
+	idle, loggedOut, halfway := f.login("auditor"), f.login("auditor"), f.browser()
+	stolen := loggedOut.copy()
+	loggedOut.want(204, "POST", v1+"/auth/logout", `{}`)
+	f.now = f.now.Add(29 * time.Minute)
+	halfway.want(200, "POST", v1+"/auth/login", loginBody("boss", goodPass))
+	halfway.cookies["__Host-zedhub_session"] = halfway.cookies["__Host-zedhub_login"]
+	f.now = f.now.Add(time.Minute)
+	before := f.auditCount()
+	for name, b := range map[string]*browser{"no cookie": f.browser(), "idle too long": idle, "logged out": stolen, "password only": halfway} {
+		for _, query := range []string{"", "?format=ndjson", "?networkId=" + netA} {
+			if r := b.copy().plain("GET", auditPath+query, ""); r.status != 401 || r.body["items"] != nil {
+				t.Errorf("%s %q: %d", name, query, r.status)
+			}
+		}
+	}
+	if f.auditCount() != before {
+		t.Error("a refused request wrote an event")
+	}
+}
+
+// A user can have roles in two networks. The admin of one of them learns
+// nothing about the other and nothing about the account itself.
+func TestAB15_AuditAPI_SharedUser(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("boss", ownerGrant)
+	owner, _, _ := f.enroll("boss")
+	netA := f.network(owner, "net-a", "100.64.0.0/16")
+	netB := f.network(owner, "net-b", "100.65.0.0/16")
+	f.addUser("admin-a", f.grant(store.RoleNetworkAdmin, netA))
+	admin, _, _ := f.enroll("admin-a")
+	shared := f.addUser("shared", f.grant(store.RoleMember, netA), f.grant(store.RoleNetworkAuditor, netB)).String()
+	f.login("shared")
+
+	about := func(b *browser, query string) (grants, account int) {
+		t.Helper()
+		for _, e := range items(b.want(200, "GET", auditPath+"?limit=200"+query, "")) {
+			if b == admin && e["networkId"] != netA {
+				t.Errorf("the admin of A reads %v", e)
+			}
+			raw, _ := json.Marshal(e)
+			switch {
+			case !strings.Contains(string(raw), shared):
+			case e["targetType"] == "role_binding":
+				grants++
+			default:
+				account++
+			}
+		}
+		return grants, account
+	}
+	if grants, account := about(owner, ""); grants != 2 || account == 0 {
+		t.Fatalf("the owner reads %d grants and %d account events", grants, account)
+	}
+	if grants, account := about(admin, ""); grants != 1 || account != 0 {
+		t.Errorf("the admin of A reads %d grants and %d account events", grants, account)
+	}
+	admin.want(404, "GET", auditPath+"?networkId="+netB, "")
+	admin.want(403, "GET", auditPath+"?scope=global", "")
+
+	r := admin.want(200, "GET", auditPath+"?limit=200", "")
+	if _, ok := r.body["nextCursor"]; ok {
+		t.Error("the last page has a cursor")
+	}
 }

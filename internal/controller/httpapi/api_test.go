@@ -3,13 +3,18 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -545,5 +550,175 @@ func TestAB21_NoSecretInEventsAuditOrErrors(t *testing.T) {
 		if !seen {
 			t.Errorf("no audit event %s", action)
 		}
+	}
+}
+
+func (f *fixture) queryInt(query string) int64 {
+	f.t.Helper()
+	db, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	var n int64
+	if err := db.QueryRowContext(f.t.Context(), query).Scan(&n); err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+// The numbers are those of ADR-196, written down apart from the code.
+func TestAB14_SessionTokenAndExactLimits(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("alice")
+	b, other := f.login("alice"), f.login("alice")
+	cookie := b.cookies["__Host-zedhub_session"]
+	raw, err := base64.RawURLEncoding.DecodeString(cookie)
+	if err != nil || len(raw) != 32 || cookie == other.cookies["__Host-zedhub_session"] {
+		t.Fatalf("token of %d bytes, %v", len(raw), err)
+	}
+	mac := hmac.New(sha256.New, raw)
+	mac.Write([]byte("zedhub csrf v1"))
+	if b.csrf != base64.RawURLEncoding.EncodeToString(mac.Sum(nil)) || b.csrf == other.csrf {
+		t.Fatal("the CSRF token is not derived from the session token")
+	}
+	hash := sha256.Sum256(raw)
+	if n := f.queryInt(fmt.Sprintf(`SELECT COUNT(*) FROM sessions WHERE token_hash = x'%x'`, hash)); n != 1 {
+		t.Fatal("the database does not hold the SHA-256 of the token")
+	}
+	for _, suffix := range []string{"", "-wal"} {
+		file, err := os.ReadFile(f.path + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(file, raw) || bytes.Contains(file, []byte(cookie)) || bytes.Contains(file, []byte(b.csrf)) {
+			t.Fatal("a session secret is in the database")
+		}
+	}
+
+	seen := func() int64 {
+		return f.queryInt(fmt.Sprintf(`SELECT last_seen_at FROM sessions WHERE token_hash = x'%x'`, hash))
+	}
+	start := f.now
+	at := func(seconds int64, status int) {
+		t.Helper()
+		f.now = start.Add(time.Duration(seconds) * time.Second)
+		if r := b.plain("GET", "/api/v1/me", ""); r.status != status {
+			t.Fatalf("after %d s: %d, want %d", seconds, r.status, status)
+		}
+	}
+	at(59, 200)
+	if seen() != start.Unix() {
+		t.Fatal("a use within one minute was written")
+	}
+	at(60, 200)
+	if seen() != start.Unix()+60 {
+		t.Fatal("a use after one minute was not written")
+	}
+	at(60+1799, 200)
+	last := int64(60 + 1799)
+	for last+1799 < 43_199 {
+		last += 1799
+		at(last, 200)
+	}
+	at(43_199, 200)
+	at(43_200, 401)
+
+	f.now = start
+	b = f.login("alice")
+	at(1800, 401)
+}
+
+// wrongCode gives six digits that differ from the code of this moment.
+func (f *fixture) wrongCode(secret string) string {
+	code := []byte(f.codeFor(secret))
+	code[0] = '0' + (code[0]-'0'+5)%10
+	return `{"code":"` + string(code) + `"}`
+}
+
+func TestAB25_WrongCodesAreLimited(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("root-admin", ownerGrant)
+	_, secret, _ := f.enroll("root-admin")
+	right := func() string { return `{"code":"` + f.codeFor(secret) + `"}` }
+	password := func() *browser {
+		t.Helper()
+		b := f.browser()
+		b.want(200, "POST", "/api/v1/auth/login", loginBody("root-admin", goodPass))
+		return b
+	}
+
+	// The step after the password lives for five minutes.
+	f.now = f.now.Add(time.Hour)
+	b := password()
+	f.now = f.now.Add(5 * time.Minute)
+	b.want(401, "POST", "/api/v1/auth/totp", right())
+	b = password()
+	f.now = f.now.Add(5*time.Minute - time.Second)
+	b.want(200, "POST", "/api/v1/auth/totp", right())
+
+	// It takes five codes. The right one comes too late as the sixth.
+	f.now = f.now.Add(time.Hour)
+	b = password()
+	for range 5 {
+		f.now = f.now.Add(45 * time.Second)
+		b.want(401, "POST", "/api/v1/auth/totp", f.wrongCode(secret))
+	}
+	f.now = f.now.Add(45 * time.Second)
+	b.want(401, "POST", "/api/v1/auth/totp", right())
+
+	// The right password does not start the count again: ten wrong codes in a
+	// row lock the account for fifteen minutes.
+	for range 5 {
+		f.now = f.now.Add(time.Minute)
+		b = password()
+		b.want(401, "POST", "/api/v1/auth/totp", f.wrongCode(secret))
+	}
+	f.now = f.now.Add(14 * time.Minute)
+	f.browser().want(401, "POST", "/api/v1/auth/login", loginBody("root-admin", goodPass))
+	f.now = f.now.Add(time.Minute)
+	password().want(200, "POST", "/api/v1/auth/totp", right())
+}
+
+func TestAB25_NetworkAdminNeedsTheSecondFactor(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("boss", ownerGrant)
+	owner, _, _ := f.enroll("boss")
+	netA := f.network(owner, "net-a", "100.64.0.0/16")
+	f.addUser("admin-a", f.grant(store.RoleNetworkAdmin, netA))
+	b := f.browser()
+	if r := b.want(200, "POST", "/api/v1/auth/login", loginBody("admin-a", goodPass)); r.str("status") != "totp_enrollment_required" {
+		t.Fatalf("status = %q", r.str("status"))
+	}
+	if _, ok := b.cookies["__Host-zedhub_session"]; ok {
+		t.Fatal("a password alone gave a network admin a session")
+	}
+	b.cookies["__Host-zedhub_session"] = b.cookies["__Host-zedhub_login"]
+	b.want(401, "GET", "/api/v1/networks/"+netA, "")
+
+	// A member with a session from a password alone loses it with the new role.
+	id := f.addUser("member-a", f.grant(store.RoleMember, netA)).String()
+	member := f.login("member-a")
+	member.want(200, "GET", "/api/v1/networks/"+netA, "")
+	owner.want(201, "POST", "/api/v1/role-bindings", fmt.Sprintf(`{"userId":%q,"role":"network-admin","networkId":%q}`, id, netA))
+	member.want(401, "GET", "/api/v1/networks/"+netA, "")
+}
+
+// There are no API tokens yet. A bearer header opens nothing, not even with
+// the secret of a live session.
+func TestAB15_BearerHeaderIsNoSession(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("boss", ownerGrant)
+	owner, _, _ := f.enroll("boss")
+	before := f.auditCount()
+	b := f.browser()
+	b.csrf = owner.csrf
+	b.header.Set("Authorization", "Bearer "+owner.cookies["__Host-zedhub_session"])
+	b.want(401, "GET", "/api/v1/me", "")
+	b.want(401, "GET", "/api/v1/audit-events", "")
+	b.want(401, "GET", "/api/v1/networks", "")
+	b.want(401, "POST", "/api/v1/networks", `{"name":"net-a","ipv4Prefix":"100.64.0.0/16"}`)
+	if f.auditCount() != before {
+		t.Fatal("a refused request wrote an audit event")
 	}
 }

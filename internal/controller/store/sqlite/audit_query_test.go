@@ -488,3 +488,48 @@ func BenchmarkQueryAuditEvents(b *testing.B) {
 		})
 	}
 }
+
+// A pruning run that breaks off in its second batch keeps the first batch and
+// the event about it. The next run deletes the rest (ADR-141, ADR-211).
+func TestSQLite_AuditPruneKeepsFinishedBatches(t *testing.T) {
+	ctx, s := t.Context(), newAccountStore(t)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.RawDBForTesting().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
+		INSERT INTO audit_events SELECT randomblob(16), NULL, 'test', 'node.disable', 'node', NULL, 'success', '{}', ? FROM n`, t0-1)
+	exec(`CREATE TRIGGER second_batch BEFORE INSERT ON audit_events
+		WHEN NEW.action = 'audit.prune' AND EXISTS (SELECT 1 FROM audit_events WHERE action = 'audit.prune')
+		BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`)
+	prune := func() (int64, error) {
+		return s.PruneAuditEvents(ctx, store.PruneAuditParams{CutoffUnix: t0, Limit: 2500, Audit: store.AuditInput{
+			Actor: store.AuditActorRetention, Action: store.AuditActionAuditPrune, TargetType: "audit_events", Outcome: "success", OccurredAt: t0 + 1,
+		}})
+	}
+	check := func(old int, counts ...float64) {
+		t.Helper()
+		if n := countRows(t, s, `SELECT COUNT(*) FROM audit_events WHERE action = 'node.disable'`); int(n) != old {
+			t.Fatalf("%d old events are left, want %d", n, old)
+		}
+		got := []float64{}
+		for _, e := range walkAudit(t, s, store.AuditQuery{Action: store.AuditActionAuditPrune}) {
+			got = append(got, store.AuditMetadata(e.Action, e.MetadataJSON)["deletedCount"].(float64))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, counts) {
+			t.Fatalf("deletedCount = %v, want %v", got, counts)
+		}
+	}
+	if n, err := prune(); err == nil || n != 1000 {
+		t.Fatalf("broken run = %d, %v", n, err)
+	}
+	check(500, 1000)
+	exec(`DROP TRIGGER second_batch`)
+	if n, err := prune(); err != nil || n != 500 {
+		t.Fatalf("next run = %d, %v", n, err)
+	}
+	check(0, 500, 1000)
+}

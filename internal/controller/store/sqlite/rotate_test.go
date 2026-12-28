@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"errors"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -397,5 +400,44 @@ func TestRotateNodeKey_ConcurrentRotationsLeaveOneCurrentKey(t *testing.T) {
 		countRows(t, s, `SELECT COUNT(*) FROM netmap_outbox WHERE network_id = ?`, netID[:]) != outboxBefore+2 ||
 		countRows(t, s, `SELECT COUNT(*) FROM relay_revocations WHERE node_id = ?`, n.Node.NodeID[:]) != revocBefore+2 {
 		t.Fatal("concurrent rotations did not record two full changes")
+	}
+}
+
+// A key change that fails at any step leaves the old key, its revision and the
+// audit log as they were, also after a restart (AC-18, hard rule 8).
+func TestAB13_RotateNodeKey_FaultsLeaveNothing(t *testing.T) {
+	ctx := t.Context()
+	cfg := sqlite.Config{Path: filepath.Join(t.TempDir(), "rotate.db")}
+	s, err := sqlite.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	netID := addNetwork(t, s, "rotate-net", "100.64.90.0/24", "fd00:90::/48")
+	disco := newX25519Pub(t)
+	node := enrollRotatableNode(t, s, netID, "node-1", 1, &disco, t0)
+	next, nextDisco := newX25519Pub(t), newX25519Pub(t)
+	rotate := func() error {
+		_, err := s.RotateNodeKey(ctx, rotateParams(netID, node.Node.NodeID, node.Node.MachinePubKey, next, &nextDisco, t0+100))
+		return err
+	}
+	before := allRows(t, s)
+	for _, step := range []sqlite.FaultStep{sqlite.FaultRevisionBump, sqlite.FaultAuditInsert, sqlite.FaultOutboxInsert, sqlite.FaultCommit} {
+		s.SetFaultHookForTesting(step)
+		if err := rotate(); !errors.Is(err, store.ErrStorage) {
+			t.Fatalf("%s: error %v, want the injected one", step, err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if s, err = sqlite.Open(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(allRows(t, s), before) {
+			t.Fatalf("%s: rows changed", step)
+		}
+	}
+	if err := rotate(); err != nil {
+		t.Fatalf("without a failure: %v", err)
 	}
 }

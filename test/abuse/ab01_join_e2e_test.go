@@ -100,6 +100,7 @@ type joinE2EHarness struct {
 	clock    *joinE2EClock
 	pki      abPKI
 	origin   string
+	dbPath   string
 	cancel   context.CancelFunc
 	done     chan error
 	stopOnce sync.Once
@@ -153,6 +154,7 @@ func newJoinE2EHarness(t *testing.T) *joinE2EHarness {
 		clock:  clock,
 		pki:    pki,
 		origin: origin,
+		dbPath: dbPath,
 		done:   make(chan error, 1),
 	}
 

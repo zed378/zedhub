@@ -379,7 +379,7 @@ func TestRBACStrongTags(t *testing.T) {
 	}
 	// Two edits in one second: the second one must see the first.
 	r := b.want(200, "PATCH", path, `{"name":"renamed"}`)
-	if r.str("name") != "renamed" || r.header.Get("ETag") == tag || r.body["nodeKeyLifetimeS"] != float64(store.DefaultNodeKeyLifetimeSeconds) {
+	if r.str("name") != "renamed" || r.header.Get("ETag") == tag || r.body["nodeKeyLifetimeS"] != float64(15_552_000) {
 		t.Fatalf("update = %v", r.body)
 	}
 	b.want(412, "PATCH", path, `{"name":"again"}`)

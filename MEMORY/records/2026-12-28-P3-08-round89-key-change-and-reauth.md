@@ -26,16 +26,20 @@ Date: 2026-12-28. Decisions: ADR-205, ADR-206, ADR-207 and ADR-208, made by dele
 
 ## Verification
 
-There is no CI (ADR-025).
+Commit `821393f`, Go 1.27.5. There is no CI (ADR-025).
 
 | Check | Host | Result |
 |---|---|---|
-| `make check` | Lab VM, Linux amd64 | `RESULTS PENDING` |
-| `make test` with the race detector | Lab VM | `RESULTS PENDING` |
-| `make test-abuse` | Lab VM | `RESULTS PENDING` |
-| Overlay lab (`make test-lab`) | Lab VM | `RESULTS PENDING` |
-| `test/lab/join.sh` | Lab VM | `RESULTS PENDING` |
-| `FuzzDecodeRotateNodeKey` | Local / Lab VM | `RESULTS PENDING` |
+| `make check` | Lab VM, Linux amd64 | pass |
+| `make test` with the race detector, with `test/abuse` | Lab VM | pass |
+| Root tests of `test/abuse` and `internal/agent`, with `TestAB01_LoginEndToEnd` and `TestAB01_ApprovalEndToEnd` | Lab VM | pass |
+| Overlay lab (`make test-lab`) | Lab VM | pass |
+| `test/lab/join.sh` and `test/lab/acl.sh` | Lab VM | pass |
+| golangci-lint for Windows and Linux, staticcheck, gosec, `scripts/proto-check.sh`, tests of `internal` and `cmd` without the race detector | Windows laptop | pass |
+| `FuzzDecodeRotateNodeKey` 20 s | Windows laptop | pass |
+| gitleaks over the new commit | Windows laptop | pass |
+
+The lab covers a key change and a login again with a pre-auth key. The login again with a code (`--reauth --login`) is covered by tests only, not by a lab run.
 
 Existing tests in the repository for this round:
 

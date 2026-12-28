@@ -38,7 +38,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-27 after round 82: The controller has local accounts, TOTP and browser sessions (ADR-195, ADR-196). No management route uses them until P3-04, and they are off without `--totp-key-file` and `--public-origin` ([round 82 record](../MEMORY/records/2026-12-27-P3-01-P3-02-round82-accounts-and-sessions.md)). ADR-194 to ADR-198 were made by delegation; the owner can reopen them.
 
-> State on 2026-12-28 after round 89: Round 89 of P3-08 implemented key rotation (`RotateNodeKeyRequest`/`RotateNodeKeyResponse` on protocol `1.3`, no `ReauthRequest`, no operation ID), `observedChallenge.RotateNodeKey` forwarding fix, Linux `keys.next`/`keys.commit` staging and `AdoptNodeKey`, `EnrollRequest`-based `Preparer.Reauth`, restart under the same `agent.lock`, single expired peer removal on protocol `1.3`, `zedhub up --rotate-key` and `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab/join.sh` steps `step4a_rotate_a` and `step4b_reauth_a` (ADR-208, [round 89 record](../MEMORY/records/2026-12-28-P3-08-round89-key-change-and-reauth.md)). Verification: `RESULTS PENDING`.
+> State on 2026-12-28 after round 89: Round 89 of P3-08 implemented key rotation (`RotateNodeKeyRequest`/`RotateNodeKeyResponse` on protocol `1.3`, no `ReauthRequest`, no operation ID), `observedChallenge.RotateNodeKey` forwarding fix, Linux `keys.next`/`keys.commit` staging and `AdoptNodeKey`, `EnrollRequest`-based `Preparer.Reauth`, restart under the same `agent.lock`, single expired peer removal on protocol `1.3`, `zedhub up --rotate-key` and `zedhub up --reauth`, `zedhub status` expiry fields, and `test/lab/join.sh` steps `step4a_rotate_a` and `step4b_reauth_a` (ADR-208, [round 89 record](../MEMORY/records/2026-12-28-P3-08-round89-key-change-and-reauth.md)). Verification: local checks, the lab VM gate, `join.sh` and `acl.sh` passed.
 
 > State on 2026-12-28 after round 88: Round 88 of P3-08 implemented join requests (migration 15), manual approval (`require_approval`), interactive login with a short code on protocol `1.3`, `POST /api/v1/enrollments/lookup|confirm`, `POST .../approve|reject`, `GET .../nodes?state=pending`, `admin network update --require-approval`, `admin node pending|approve|reject`, `MaintainJoinRequests`, and `zedhub up --login` (ADR-205, ADR-206, [round 88 record](../MEMORY/records/2026-12-28-P3-08-round88-login-and-approval.md)). The console login page is planned for P4-02, so today a user confirms a code only through the REST routes. Verification: local checks, the lab VM gate and `test/lab/join.sh` passed.
 
@@ -146,7 +146,7 @@ Closed by ADR-194. Open rest work is in PG-53.
 | P3-05 | ACL policy parsing, validation, and assertions | L | P3-04 | — | DONE |
 | P3-06 | Per-node compilation and peer visibility | — | P3-05 | SG-14, SG-16 | DONE |
 | P3-07 | Receiving-agent packet filter | — | P3-06 | SG-13 | DONE |
-| P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01; rounds 87 and 88 implemented (both passed the lab VM gate); round 89 implemented (`RESULTS PENDING`; ADR-205 to ADR-208) | WIP |
+| P3-08 | Expiry, re-authentication, approval, and tags | — | P3-04, P3-06, P3-07 | SG-01; rounds 87, 88 and 89 passed the lab VM gate (ADR-205 to ADR-208) | DONE |
 | P3-09 | Internal DNS and split DNS | — | P3-06, P3-07, P3-08 | PG-17 | TODO |
 | P3-10 | Audit API and phase acceptance | — | P3-01 to P3-09 | — | TODO |
 

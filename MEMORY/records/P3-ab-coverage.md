@@ -1,6 +1,6 @@
 # Phase 3 abuse-case coverage map
 
-Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07 and P3-08 (rounds 87, 88 and 89). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (verified on the lab VM for round 88; round 89 `RESULTS PENDING`).
+Started for P3-01 and P3-02 on 2026-12-27, extended with P3-04, P3-05, P3-06, P3-07 and P3-08 (rounds 87, 88 and 89). It maps the test obligations of the [abuse catalog](../../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to the tests that cover them. It is a source map; the round records hold the executed results (verified on the lab VM for round 88; round 89 verified on the lab VM).
 
 ## AB-01: enrollment credential and login-code misuse
 

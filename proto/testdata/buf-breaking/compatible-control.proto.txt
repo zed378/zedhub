@@ -209,6 +209,22 @@ message PolicyFilter {
   repeated PolicyRule inbound_rules = 1;
   // The recipient may connect to the peer.
   repeated PolicyRule outbound_rules = 2;
+  // Protocol 1.5 only (ADR-214). The recipient is a subnet router and the peer
+  // may connect to these destinations behind it.
+  repeated RouteRule inbound_route_rules = 3;
+  // Protocol 1.5 only. The recipient may connect to these destinations behind
+  // the peer.
+  repeated RouteRule outbound_route_rules = 4;
+}
+// RouteRule permits new connections to a part of an approved subnet route. The
+// overlay address of the other side is the source.
+message RouteRule {
+  string peer_node_id = 1;
+  // Canonical, and inside one approved route of the router.
+  string destination_prefix = 2;
+  RuleProtocol protocol = 3;
+  // As PolicyRule.destination_ports.
+  repeated PortRange destination_ports = 4;
 }
 
 // RelayMap lists the enabled relays of the installation, sorted by relay_id.
@@ -287,6 +303,10 @@ message PeerView {
   repeated string candidates = 10;
   // Protocol 1.4 only. As SelfNode.node_name. A name gives no access.
   string node_name = 11;
+  // Protocol 1.5 only (ADR-214). Approved subnet routes of this peer that the
+  // recipient may use, in ascending order without an overlap. They are part of
+  // the WireGuard AllowedIPs, in addition to allowed_ips.
+  repeated string routes = 12;
 }
 
 // InboundEchoGrant describes one explicit source grant for echo traffic.
@@ -423,6 +443,16 @@ message PublishCandidatesRequest {
 message PublishCandidatesResponse {
   uint32 accepted_count = 1;
 }
+// SetAdvertisedRoutesRequest replaces the complete list of subnet routes that
+// the node offers (ADR-214). An empty list withdraws all. A route has no effect
+// before an administrator approves it.
+message SetAdvertisedRoutesRequest {
+  // Canonical, in ascending order without an overlap, at most 16.
+  repeated string prefixes = 1;
+}
+message SetAdvertisedRoutesResponse {
+  uint32 accepted_count = 1;
+}
 
 // ADR-067: only hello, then challenge request, then proof or ENROLL may
 // precede authorization. Empty/unknown-only and out-of-order payloads close it.
@@ -439,6 +469,7 @@ message AgentMessage {
     SetHomeRelayRequest set_home_relay = 9;
     PublishCandidatesRequest publish_candidates = 10;
     RotateNodeKeyRequest rotate_node_key = 11;
+    SetAdvertisedRoutesRequest set_advertised_routes = 12;
   }
 }
 
@@ -460,6 +491,7 @@ message ControllerMessage {
     PublishCandidatesResponse publish_candidates_response = 12;
     EnrollPending enroll_pending = 13;
     RotateNodeKeyResponse rotate_node_key_response = 14;
+    SetAdvertisedRoutesResponse set_advertised_routes_response = 15;
   }
 }
 

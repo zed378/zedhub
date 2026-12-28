@@ -336,6 +336,14 @@ func ValidateAgentMessageForVersion(msg *controlv1.AgentMessage, minor uint32) e
 			return fmt.Errorf("%w: nil rotate_node_key payload", ErrMalformedMessage)
 		}
 		return ValidateRotateNodeKeyRequest(p.RotateNodeKey)
+	case *controlv1.AgentMessage_SetAdvertisedRoutes:
+		if minor < SubnetRoutesMinor {
+			return fmt.Errorf("%w: set_advertised_routes needs protocol 1.5", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil set_advertised_routes payload", ErrMalformedMessage)
+		}
+		return ValidateSetAdvertisedRoutesRequest(p.SetAdvertisedRoutes)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -462,6 +470,14 @@ func ValidateControllerMessageForVersion(msg *controlv1.ControllerMessage, minor
 			return fmt.Errorf("%w: nil rotate_node_key_response payload", ErrMalformedMessage)
 		}
 		return ValidateRotateNodeKeyResponse(p.RotateNodeKeyResponse)
+	case *controlv1.ControllerMessage_SetAdvertisedRoutesResponse:
+		if minor < SubnetRoutesMinor {
+			return fmt.Errorf("%w: set_advertised_routes_response needs protocol 1.5", ErrMalformedMessage)
+		}
+		if p == nil {
+			return fmt.Errorf("%w: nil set_advertised_routes_response payload", ErrMalformedMessage)
+		}
+		return ValidateSetAdvertisedRoutesResponse(p.SetAdvertisedRoutesResponse)
 	default:
 		return fmt.Errorf("%w: empty or unknown payload", ErrMalformedMessage)
 	}
@@ -763,6 +779,9 @@ func validateNetmapSnapshotForVersion(snap *controlv1.NetmapSnapshot, networkID,
 	if err := ValidateDNSFields(snap.Self, snap.Peers, snap.DnsConfig, false, minor); err != nil {
 		return err
 	}
+	if err := ValidateRouteFields(snap.Peers, snap.PolicyFilter, true, minor); err != nil {
+		return err
+	}
 	if snap.PolicyFilter != nil {
 		return validateSnapshotPolicy(snap, recipientID)
 	}
@@ -812,6 +831,9 @@ func validateNetmapDeltaForVersion(delta *controlv1.NetmapDelta, networkID, reci
 		return err
 	}
 	if err := ValidateDNSFields(delta.SelfUpdate, delta.UpsertPeers, delta.DnsConfigUpdate, true, minor); err != nil {
+		return err
+	}
+	if err := ValidateRouteFields(delta.UpsertPeers, delta.PolicyFilterUpdate, false, minor); err != nil {
 		return err
 	}
 	if len(delta.RemovePeerIds) > MaxPeersPerView {
@@ -903,6 +925,17 @@ func ValidatePolicyFilter(f *controlv1.PolicyFilter, peerIDs map[string]struct{}
 			}
 		}
 	}
+	// A subnet router or its user can be visible through route rules alone.
+	for _, rules := range [][]*controlv1.RouteRule{f.InboundRouteRules, f.OutboundRouteRules} {
+		for _, rule := range rules {
+			if rule.GetPeerNodeId() == selfID {
+				return fmt.Errorf("%w: route rule peer cannot be self", ErrInvalidField)
+			}
+			if _, ok := peerIDs[rule.GetPeerNodeId()]; ok {
+				seen[rule.GetPeerNodeId()] = struct{}{}
+			}
+		}
+	}
 	if len(seen) != len(peerIDs) {
 		return fmt.Errorf("%w: peer without policy rule", ErrInvalidField)
 	}
@@ -919,11 +952,14 @@ func validatePolicyRule(rule *controlv1.PolicyRule, selfID string) error {
 	if rule.Family != controlv1.AddressFamily_ADDRESS_FAMILY_IPV4 && rule.Family != controlv1.AddressFamily_ADDRESS_FAMILY_IPV6 {
 		return fmt.Errorf("%w: invalid policy family", ErrInvalidField)
 	}
-	ports := rule.DestinationPorts
+	return validateRulePorts(rule.Protocol, rule.DestinationPorts)
+}
+
+func validateRulePorts(protocol controlv1.RuleProtocol, ports []*controlv1.PortRange) error {
 	if len(ports) > MaxPortRangesPerRule {
 		return fmt.Errorf("%w: too many policy port ranges", ErrCollectionLimit)
 	}
-	switch rule.Protocol {
+	switch protocol {
 	case controlv1.RuleProtocol_RULE_PROTOCOL_ECHO:
 		if len(ports) != 0 {
 			return fmt.Errorf("%w: echo rule has ports", ErrInvalidField)

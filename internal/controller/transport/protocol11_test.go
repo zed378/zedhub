@@ -285,7 +285,7 @@ func TestTransport_NegotiationTable(t *testing.T) {
 		{"agent_12_only", 2, 2, false, 2},
 		{"agent_13_only", 3, 3, false, 3},
 		{"agent_14_only", 4, 4, false, 4},
-		{"agent_15_only", 5, 5, true, 0},
+		{"agent_16_only", 6, 6, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/dnsconf"
 	"github.com/zed378/zedhub/internal/joincode"
+	"github.com/zed378/zedhub/internal/subnet"
 )
 
 type wireKind uint8
@@ -56,6 +57,9 @@ const (
 	kindRotateNodeKeyResponse
 	kindDnsConfig
 	kindSplitDnsRoute
+	kindRouteRule
+	kindSetAdvertisedRoutesRequest
+	kindSetAdvertisedRoutesResponse
 )
 
 type fieldRule struct {
@@ -85,6 +89,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		9:  {wireType: protowire.BytesType, maxBytes: 64, maxCount: 1, nested: kindSetHomeRelayRequest, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindPublishCandidatesRequest, minMinor: 1},
 		11: {wireType: protowire.BytesType, maxBytes: 128, maxCount: 1, nested: kindRotateNodeKeyRequest, minMinor: 3},
+		12: {wireType: protowire.BytesType, maxBytes: 1024, maxCount: 1, nested: kindSetAdvertisedRoutesRequest, minMinor: SubnetRoutesMinor},
 	},
 	kindControllerMessage: {
 		1:  {wireType: protowire.BytesType, maxBytes: 256, maxCount: 1, nested: kindVersionHelloResponse},
@@ -101,6 +106,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		12: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindPublishCandidatesResponse, minMinor: 1},
 		13: {wireType: protowire.BytesType, maxBytes: 512, maxCount: 1, nested: kindEnrollPending, minMinor: 3},
 		14: {wireType: protowire.BytesType, maxBytes: 2048, maxCount: 1, nested: kindRotateNodeKeyResponse, minMinor: 3},
+		15: {wireType: protowire.BytesType, maxBytes: 16, maxCount: 1, nested: kindSetAdvertisedRoutesResponse, minMinor: SubnetRoutesMinor},
 	},
 	kindVersionHelloRequest: {
 		1: {wireType: protowire.VarintType, maxCount: 1},
@@ -190,6 +196,20 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 	kindPolicyFilter: {
 		1: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule},
 		2: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindPolicyRule},
+		3: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindRouteRule, minMinor: SubnetRoutesMinor},
+		4: {wireType: protowire.BytesType, maxCount: MaxPolicyRulesPerDirection, nested: kindRouteRule, minMinor: SubnetRoutesMinor},
+	},
+	kindRouteRule: {
+		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
+		2: {wireType: protowire.BytesType, maxBytes: subnet.MaxPrefixBytes, maxCount: 1},
+		3: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxInt32},
+		4: {wireType: protowire.BytesType, maxCount: MaxPortRangesPerRule, nested: kindPortRange},
+	},
+	kindSetAdvertisedRoutesRequest: {
+		1: {wireType: protowire.BytesType, maxBytes: subnet.MaxPrefixBytes, maxCount: subnet.MaxPerNode},
+	},
+	kindSetAdvertisedRoutesResponse: {
+		1: {wireType: protowire.VarintType, maxCount: 1, maxVarint: math.MaxUint32},
 	},
 	kindPolicyRule: {
 		1: {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1},
@@ -285,6 +305,7 @@ var messageRules = map[wireKind]map[protowire.Number]fieldRule{
 		9:  {wireType: protowire.BytesType, maxBytes: CanonicalUUIDLength, maxCount: 1, minMinor: 1},
 		10: {wireType: protowire.BytesType, maxBytes: MaxEndpointStringBytes, maxCount: MaxCandidatesPerPeer, minMinor: 1},
 		11: {wireType: protowire.BytesType, maxBytes: dnsconf.MaxLabelBytes, maxCount: 1, minMinor: DNSMinor},
+		12: {wireType: protowire.BytesType, maxBytes: subnet.MaxPrefixBytes, maxCount: subnet.MaxPerNode, minMinor: SubnetRoutesMinor},
 	},
 	kindInboundEchoGrant: {
 		1: {wireType: protowire.BytesType, maxBytes: MaxGrantIDBytes, maxCount: 1},

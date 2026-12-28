@@ -20,6 +20,8 @@ const (
 	AuthorizationDigestDomain = "zedhub.netmap.v1/authorization-digest/v1"
 	// AuthorizationDigestDomainV2 binds a present policy, including deny-all (ADR-202).
 	AuthorizationDigestDomainV2 = "zedhub.netmap.v1/authorization-digest/v2"
+	// AuthorizationDigestDomainV3 adds subnet routes and their rules (ADR-214).
+	AuthorizationDigestDomainV3 = "zedhub.netmap.v1/authorization-digest/v3"
 	// EnvelopeDigestDomain is the exact ADR-088 domain prefix for EnvelopeDigest.
 	EnvelopeDigestDomain = "zedhub.netmap.v1/envelope-digest/v1"
 	// EnvelopeDigestDomainV2 is the P2-04 / ADR-167 domain prefix used when a RelayMap is present.
@@ -34,6 +36,8 @@ const (
 	EnvelopeDigestDomainV5 = "zedhub.netmap.v1/envelope-digest/v5"
 	// EnvelopeDigestDomainV6 binds names and the DNS configuration (ADR-209).
 	EnvelopeDigestDomainV6 = "zedhub.netmap.v1/envelope-digest/v6"
+	// EnvelopeDigestDomainV7 adds subnet routes and their rules (ADR-214).
+	EnvelopeDigestDomainV7 = "zedhub.netmap.v1/envelope-digest/v7"
 )
 
 // Presence flags of the optional peer fields in the v4 encoding.
@@ -124,6 +128,10 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 
+	if err := controlproto.ValidateRouteFields(snap.Peers, snap.PolicyFilter, true, minor); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
+	}
+
 	domain := AuthorizationDigestDomain
 	if f := snap.GetPolicyFilter(); f != nil {
 		if minor < 2 || len(snap.InboundGrants) != 0 {
@@ -137,6 +145,9 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		}
 		domain = AuthorizationDigestDomainV2
+		if controlproto.HasRoutes(snap.Peers, f) {
+			domain = AuthorizationDigestDomainV3
+		}
 	}
 	out := make([]byte, 0, 512)
 	out = append(out, domain...)
@@ -159,7 +170,12 @@ func authorizationPreimageForVersion(snap *controlv1.NetmapSnapshot, minor uint3
 		return nil, err
 	}
 	if snap.PolicyFilter != nil {
-		return appendPolicyFilter(out, snap.PolicyFilter)
+		if out, err = appendPolicyFilter(out, snap.PolicyFilter); err != nil {
+			return nil, err
+		}
+	}
+	if domain == AuthorizationDigestDomainV3 {
+		return appendRoutes(out, sortedPeers, snap.PolicyFilter)
 	}
 	return out, nil
 }
@@ -239,13 +255,16 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	if err := controlproto.ValidateDNSFields(self, sortedPeers, dns, env.GetDelta() != nil, minor); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
-	if filter != nil {
+	routed := controlproto.HasRoutes(sortedPeers, filter)
+	if filter != nil || routed {
 		if err := controlproto.ValidateNetmapEnvelopeForVersion(env, minor); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 		}
 	}
 	domain := EnvelopeDigestDomain
 	switch {
+	case routed:
+		domain = EnvelopeDigestDomainV7
 	case dns != nil || named(self, sortedPeers):
 		domain = EnvelopeDigestDomainV6
 	case filter != nil:
@@ -336,7 +355,8 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 	if err != nil {
 		return nil, err
 	}
-	if domain == EnvelopeDigestDomainV6 {
+	withDNS := domain == EnvelopeDigestDomainV6 || domain == EnvelopeDigestDomainV7
+	if withDNS {
 		out = append(out, boolByte(filter != nil))
 	}
 	if filter != nil {
@@ -344,10 +364,56 @@ func envelopePreimageForVersion(env *controlv1.NetmapEnvelope, minor uint32) ([]
 			return nil, err
 		}
 	}
-	if domain == EnvelopeDigestDomainV6 {
-		return appendDNS(out, self, sortedPeers, dns)
+	if withDNS {
+		if out, err = appendDNS(out, self, sortedPeers, dns); err != nil {
+			return nil, err
+		}
+	}
+	if routed {
+		return appendRoutes(out, sortedPeers, filter)
 	}
 	return out, nil
+}
+
+// appendRoutes writes one list for each peer, also an empty one, so that a route
+// cannot move to another peer.
+func appendRoutes(dst []byte, sorted []*controlv1.PeerView, f *controlv1.PolicyFilter) ([]byte, error) {
+	var err error
+	for _, p := range sorted {
+		if dst, err = appendList(dst, p.GetRoutes()); err != nil {
+			return nil, err
+		}
+	}
+	for _, rules := range [][]*controlv1.RouteRule{f.GetInboundRouteRules(), f.GetOutboundRouteRules()} {
+		if dst, err = appendCount(dst, len(rules)); err != nil {
+			return nil, err
+		}
+		for _, rule := range rules {
+			if dst, err = appendStr(dst, rule.PeerNodeId); err != nil {
+				return nil, err
+			}
+			if dst, err = appendStr(dst, rule.DestinationPrefix); err != nil {
+				return nil, err
+			}
+			dst = binary.BigEndian.AppendUint32(dst, uint32(rule.Protocol)) // #nosec G115 -- ValidateRouteFields accepts 1..3
+			if dst, err = appendPorts(dst, rule.DestinationPorts); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return dst, nil
+}
+
+func appendPorts(dst []byte, ports []*controlv1.PortRange) ([]byte, error) {
+	dst, err := appendCount(dst, len(ports))
+	if err != nil {
+		return nil, err
+	}
+	for _, port := range ports {
+		dst = binary.BigEndian.AppendUint32(dst, port.FromPort)
+		dst = binary.BigEndian.AppendUint32(dst, port.ToPort)
+	}
+	return dst, nil
 }
 
 func named(self *controlv1.SelfNode, peers []*controlv1.PeerView) bool {
@@ -407,7 +473,7 @@ func appendList(dst []byte, items []string) ([]byte, error) {
 func appendExtensions(dst []byte, domain string, sorted []*controlv1.PeerView, rm *controlv1.RelayMap) ([]byte, error) {
 	var err error
 	switch domain {
-	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5, EnvelopeDigestDomainV6:
+	case EnvelopeDigestDomainV4, EnvelopeDigestDomainV5, EnvelopeDigestDomainV6, EnvelopeDigestDomainV7:
 		dst, err = appendPeerOptionalFields(dst, sorted)
 	case EnvelopeDigestDomainV3:
 		dst, err = appendPeerDiscoKeys(dst, sorted)
@@ -441,13 +507,8 @@ func appendPolicyFilter(dst []byte, filter *controlv1.PolicyFilter) ([]byte, err
 			}
 			dst = binary.BigEndian.AppendUint32(dst, uint32(rule.Family))   // #nosec G115 -- ValidatePolicyFilter accepts 1..2
 			dst = binary.BigEndian.AppendUint32(dst, uint32(rule.Protocol)) // #nosec G115 -- ValidatePolicyFilter accepts 1..3
-			dst, err = appendCount(dst, len(rule.DestinationPorts))
-			if err != nil {
+			if dst, err = appendPorts(dst, rule.DestinationPorts); err != nil {
 				return nil, err
-			}
-			for _, port := range rule.DestinationPorts {
-				dst = binary.BigEndian.AppendUint32(dst, port.FromPort)
-				dst = binary.BigEndian.AppendUint32(dst, port.ToPort)
 			}
 		}
 	}

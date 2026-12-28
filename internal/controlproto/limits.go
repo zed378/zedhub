@@ -38,7 +38,7 @@ const (
 	SupportedProtocolMinor uint32 = 0
 	// Negotiable minor range for version-aware entry points (ADR-167, ADR-202).
 	MinSupportedProtocolMinor uint32 = 0
-	MaxSupportedProtocolMinor uint32 = 4
+	MaxSupportedProtocolMinor uint32 = 5
 
 	// Fixed cryptographic and identifier widths (ADR-040, ADR-054, ADR-062, ADR-072).
 	CanonicalUUIDLength     = 36

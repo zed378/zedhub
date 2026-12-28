@@ -3931,3 +3931,40 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - A new permission in a later version is not in any old token.
 - Restoring a backup must revoke all tokens (P5-03, ADR-161). The database already accepts that reason.
 - Migration 17 adds two tables. An older controller refuses the new database.
+
+## ADR-214 — Subnet routes: approval, conflicts, policy and packet filter
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-28 |
+| Status | Accepted |
+| Task | P4-04 (closes the subnet route part of PG-16; adds to ADR-202, ADR-203 and ADR-204) |
+| Decision maker | Coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen it. |
+
+**Context**: A subnet router lets devices of a network reach a LAN behind one node. The documents require approval by an administrator, an ACL rule and enforcement on the router (AB-18, hard rules 4 to 6). They leave open what happens with conflicts, changes, old agents, return traffic and ICMP errors (PG-16). The [specification](specs/P4-04-approved-subnet-routes.md) lists 16 open decisions with alternatives, `OD-P4-04-1` to `OD-P4-04-16`.
+
+**Decision** (numbers are initial values):
+
+1. **One router for each address (OD-1).** Approving a prefix that equals or overlaps an approved prefix of another node is refused with `409`. There is no failover.
+2. **Local network first (OD-2).** A client that is itself in a LAN overlapping the route does not install that route. It keeps its LAN and reports the conflict in `zedhub status`.
+3. **No address translation (OD-3).** The router forwards with the overlay address as the source. The LAN needs a route back to the overlay prefix through the router. Translation can follow with its own ADR.
+4. **Forwarding is set by the operator (OD-4).** The agent reads the kernel setting and reports when it is off. It never changes it.
+5. **An approval is for one node and one exact prefix (OD-5, OD-10).** Any change needs a new approval, also a narrower prefix or one that comes back after it was withdrawn. `disabled` and `expired` keep the approval without effect; `removed` ends it.
+6. **Policy (OD-6).** `cidr:` and `ip:` can select approved routes. Approval alone permits no packet, and a rule alone creates no route. The echo grants from before the first policy never cover routes.
+7. **Direction (OD-7).** Devices of the network open connections to the LAN, and replies come back. The LAN cannot open connections into the network. The router lets ICMP "packet too big" through for an active flow, because a LAN has a larger MTU than the tunnel. This changes ADR-204 point 7 for forwarded flows only.
+8. **Older agents (OD-8).** An agent below protocol 1.5 gets its view without routes and without the rules for them. All its other rules stay. The API names these nodes in `nodesWithoutSubnetRoutes`.
+9. **Limits (OD-9).** 16 advertised prefixes for a node, 64 approved for a network, 18 `AllowedIPs` for a peer, 256 forwarding rules for each direction.
+10. **Allowed prefixes (OD-11).** Any canonical unicast prefix, except default routes, and prefixes that overlap the overlay, loopback, link-local, multicast, unspecified, IPv4-in-IPv6 or broadcast addresses.
+11. **API (OD-12).** A route has a UUID. `approve` and `revoke` are actions with `Idempotency-Key`. `revoke` also rejects a route that was never approved.
+12. **Order of removal (OD-13).** Close the gate, replace the filter sets, narrow `AllowedIPs`, delete the kernel route, verify, open the gate.
+13. **Protocol (OD-14, OD-15).** Minor 1.5. The agent sends its complete list; the stored list stays when the stream ends. `PeerView.routes` is a field of its own, so that `allowed_ips` keeps its strict check. New digest domains are used only when a view holds routes. An advertisement that nobody approved changes no revision.
+14. **Kernel routes (OD-16).** They stay in the main table with the protocol number 99.
+
+**Alternatives considered**: The specification lists them for each decision. The draft recommended an empty view for older agents, as ADR-202 does for ports. There the reason is that an old agent would allow more than the policy says. Leaving out a route only takes access away, so the empty view would cut off old agents without a gain.
+
+**Consequences**:
+
+- Without a route back in the LAN, a subnet route does not work. The documentation must say this first.
+- A second router for the same LAN needs the first approval to be revoked. There is a gap in between.
+- An upgrade of an agent to 1.5 moves the policy revision once if the network has approved routes (as ADR-203).
+- The filter table changes. An agent refuses a table that a killed older version left behind (as ADR-204).

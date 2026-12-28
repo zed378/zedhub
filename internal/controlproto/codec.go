@@ -108,6 +108,8 @@ func policyWireKind(target any) (wireKind, bool) {
 		return kindPolicyFilter, true
 	case *controlv1.PolicyRule:
 		return kindPolicyRule, true
+	case *controlv1.RouteRule:
+		return kindRouteRule, true
 	case *controlv1.PortRange:
 		return kindPortRange, true
 	default:

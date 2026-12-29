@@ -17,7 +17,7 @@ type directionSets struct {
 	tcp4, tcp6, udp4, udp6 []ServicePermission
 }
 
-func (p *FilterPolicy) compileRules(view View, self peerAddrs, peers map[string]peerAddrs, advertised []netip.Prefix) error {
+func (p *FilterPolicy) compileRules(view View, self peerAddrs, peers map[string]peerAddrs, local LocalIdentity) error {
 	if len(view.Policy.Inbound) > controlproto.MaxPolicyRulesPerDirection || len(view.Policy.Outbound) > controlproto.MaxPolicyRulesPerDirection {
 		return ErrInvalidView
 	}
@@ -64,7 +64,10 @@ func (p *FilterPolicy) compileRules(view View, self peerAddrs, peers map[string]
 	if err := compile(view.Policy.Outbound, true, &out); err != nil {
 		return err
 	}
-	if err := p.compileRoutes(view, self, peers, advertised, outboundEcho); err != nil {
+	if err := p.compileRoutes(view, self, peers, local.AdvertisedRoutes, outboundEcho); err != nil {
+		return err
+	}
+	if err := p.compileExits(view.Policy, self, peers, local, outboundEcho); err != nil {
 		return err
 	}
 	for _, peer := range view.Peers {

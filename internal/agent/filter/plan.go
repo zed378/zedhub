@@ -189,6 +189,7 @@ func RenderCreateClosedTable(tableName, ifname string) (string, error) {
 `)
 	writeServiceSets(&b)
 	writeRouteSets(&b)
+	writeExitSets(&b)
 	b.WriteString(`  chain gate {
     iifname @gate_open return
     oifname @gate_open return
@@ -398,6 +399,9 @@ func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string,
 	for _, set := range routeSets(policy) {
 		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, set.name)
 	}
+	for _, name := range exitSetNames() {
+		fmt.Fprintf(&b, "flush set inet %s %s\n", tableName, name)
+	}
 
 	if err := writeAddrElements(&b, tableName, "self4", policy.Self4, true); err != nil {
 		return "", err
@@ -432,6 +436,9 @@ func RenderReplaceSets(tableName string, policy admission.FilterPolicy) (string,
 		if err := writeRouteElements(&b, tableName, set); err != nil {
 			return "", err
 		}
+	}
+	if err := writeExitElements(&b, tableName, policy); err != nil {
+		return "", err
 	}
 
 	return b.String(), nil

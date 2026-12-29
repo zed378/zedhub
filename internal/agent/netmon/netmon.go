@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/diag"
 )
 
@@ -547,8 +548,8 @@ func dialSourceAddr(ctx context.Context, remote netip.AddrPort) (netip.Addr, err
 		port = defaultProbePort
 	}
 	target := netip.AddrPortFrom(remote.Addr(), port)
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "udp", target.String())
+	// The question is which address the own connections use, not those of others.
+	conn, err := bypass.Dialer(0).DialContext(ctx, "udp", target.String())
 	if err != nil {
 		// Never wrap OS dial errors: they include addresses and ports (AB-21).
 		return netip.Addr{}, errSourceProbe

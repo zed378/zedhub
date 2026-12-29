@@ -45,7 +45,8 @@ func reportRestore(err error, events dnsEvents) {
 // receiver.
 type dnsApplier struct {
 	agentnetmap.ViewApplier
-	dns *dnsService
+	dns   *dnsService
+	exits *exitService
 }
 
 func (a dnsApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView) error {
@@ -53,10 +54,12 @@ func (a dnsApplier) ApplyView(ctx context.Context, c agentnetmap.CandidateView) 
 		return err
 	}
 	a.dns.setView(c.EffectiveView)
+	a.exits.setView(c.EffectiveView)
 	return nil
 }
 
 func (a dnsApplier) OnIntegrityError(ctx context.Context, err error) {
 	a.dns.clearNames()
+	a.exits.clearView()
 	a.ViewApplier.OnIntegrityError(ctx, err)
 }

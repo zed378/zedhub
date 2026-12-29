@@ -29,6 +29,8 @@ type nftManager struct {
 	refusalCloseErr       error
 	owned                 bool
 	unknown               bool
+	// natted: the NAT table exists or may exist.
+	natted bool
 	// proof is what the last operation of this manager read back. Every later
 	// operation takes it away first, so it never outlives a change attempt.
 	proof closedProof
@@ -147,7 +149,8 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 		if lErr != nil {
 			return lErr
 		}
-		if err := m.applyLocked(ctx, liveScript); err != nil {
+		// A run before this one may have left the NAT table of an exit node.
+		if err := m.applyLocked(ctx, liveScript+renderDeleteNAT(m.natTable())); err != nil {
 			return err
 		}
 		snap, exists, rErr := m.readbackLocked(ctx, append(stateSetNames(), "gate_open")...)
@@ -164,7 +167,13 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 	if err != nil {
 		return err
 	}
-	if err := m.applyLocked(ctx, script); err != nil {
+	// Without owned state a NAT table with this name is not ours: "create" then
+	// refuses the whole transaction.
+	leftover := renderDeleteNAT(m.natTable())
+	if !allowExistingOwned {
+		leftover = "create " + leftover
+	}
+	if err := m.applyLocked(ctx, script+leftover); err != nil {
 		return err
 	}
 	m.owned = true
@@ -291,7 +300,22 @@ func (m *nftManager) ReplaceSets(ctx context.Context, policy admission.FilterPol
 	if err != nil {
 		return err
 	}
-	return m.applyLocked(ctx, script)
+	switch {
+	case needsNAT(policy):
+		nat, err := renderNAT(m.natTable(), m.ifname, policy)
+		if err != nil {
+			return err
+		}
+		script += nat
+		m.natted = true
+	case m.natted:
+		script += renderDeleteNAT(m.natTable())
+	}
+	if err := m.applyLocked(ctx, script); err != nil {
+		return err
+	}
+	m.natted = needsNAT(policy)
+	return nil
 }
 
 // VerifyStaticSets reads back the table from the kernel and verifies exact
@@ -312,6 +336,9 @@ func (m *nftManager) VerifyStaticSets(ctx context.Context, policy admission.Filt
 		return nil, fmt.Errorf("%w: table inet %s absent", ErrReadbackMismatch, m.table)
 	}
 	if err := VerifyStaticSets(snap, policy, gateOpenIF); err != nil {
+		return nil, err
+	}
+	if err := m.verifyNATLocked(ctx, policy); err != nil {
 		return nil, err
 	}
 	if gateOpenIF == "" && m.owned && !m.unknown {
@@ -401,10 +428,13 @@ func (m *nftManager) DeleteTable(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if m.natted {
+		script += renderDeleteNAT(m.natTable())
+	}
 	if err := m.applyLocked(ctx, script); err != nil {
 		return err
 	}
-	m.owned = false
+	m.owned, m.natted = false, false
 	if _, exists, err := m.readbackLocked(ctx, "gate_open"); err != nil {
 		return err
 	} else if exists {

@@ -26,6 +26,11 @@ func routesAnswer(count uint32) *controlv1.ControllerMessage {
 // startRoutesClient mirrors startDiscoClient while configuring Routes.
 func startRoutesClient(t *testing.T, minor uint32, cfg *RoutesConfig, after func(controllerStream) error) <-chan error {
 	t.Helper()
+	return startOfferClient(t, minor, cfg, nil, after)
+}
+
+func startOfferClient(t *testing.T, minor uint32, cfg *RoutesConfig, exit *ExitConfig, after func(controllerStream) error) <-chan error {
+	t.Helper()
 	cert, pool := testSelfSignedServerCert(t, "127.0.0.1")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -64,7 +69,7 @@ func startRoutesClient(t *testing.T, minor uint32, cfg *RoutesConfig, after func
 
 	cli, err := NewClient(ClientConfig{
 		ControllerURL: "https://" + ln.Addr().String(), RootCAs: pool,
-		Authenticator: stubAuthOK{}, NetmapHandler: &captureNetmapHandler{}, Routes: cfg,
+		Authenticator: stubAuthOK{}, NetmapHandler: &captureNetmapHandler{}, Routes: cfg, Exit: exit,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -91,19 +96,19 @@ func TestClient_RoutesSentOnceOnProtocol15(t *testing.T) {
 		name     string
 		prefixes []string
 		accepted uint32
-		want     RoutesAnswer
+		want     OfferAnswer
 	}{
-		{"accepted", []string{"192.0.2.0/24", "2001:db8:50::/48"}, 2, RoutesAccepted},
-		{"refused", []string{"192.0.2.0/24"}, 0, RoutesRefused},
-		{"empty list", nil, 0, RoutesAccepted},
+		{"accepted", []string{"192.0.2.0/24", "2001:db8:50::/48"}, 2, OfferAccepted},
+		{"refused", []string{"192.0.2.0/24"}, 0, OfferRefused},
+		{"empty list", nil, 0, OfferAccepted},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			answers := make(chan RoutesAnswer, 2)
+			answers := make(chan OfferAnswer, 2)
 			requests := make(chan *controlv1.AgentMessage, 2)
 			done := startRoutesClient(t, 5, &RoutesConfig{
 				Prefixes: tc.prefixes,
-				OnAnswer: func(a RoutesAnswer) { answers <- a },
+				OnAnswer: func(a OfferAnswer) { answers <- a },
 			}, func(stream controllerStream) error {
 				msg, err := stream.Recv()
 				if err != nil {
@@ -176,20 +181,20 @@ func TestClient_RoutesViolationsEndStream(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			done := startRoutesClient(t, 5, tc.cfg, tc.after)
-			if err := receive(t, done, "stream to end"); !errors.Is(err, errUnexpectedRoutesMessage) {
-				t.Fatalf("stream ended with %v, want errUnexpectedRoutesMessage", err)
+			if err := receive(t, done, "stream to end"); !errors.Is(err, errUnexpectedOfferAnswer) {
+				t.Fatalf("stream ended with %v, want errUnexpectedOfferAnswer", err)
 			}
 		})
 	}
 }
 
 func TestClient_RoutesSilentOnProtocol14(t *testing.T) {
-	answers := make(chan RoutesAnswer, 1)
+	answers := make(chan OfferAnswer, 1)
 	requests := make(chan *controlv1.AgentMessage, 1)
 	ready := make(chan struct{})
 	startRoutesClient(t, 4, &RoutesConfig{
 		Prefixes: []string{"192.0.2.0/24"},
-		OnAnswer: func(a RoutesAnswer) { answers <- a },
+		OnAnswer: func(a OfferAnswer) { answers <- a },
 	}, func(stream controllerStream) error {
 		close(ready)
 		msg, err := stream.Recv()
@@ -199,8 +204,8 @@ func TestClient_RoutesSilentOnProtocol14(t *testing.T) {
 		return err
 	})
 	receive(t, ready, "snapshot")
-	if got := receive(t, answers, "unsupported answer"); got != RoutesUnsupported {
-		t.Fatalf("answer = %v, want RoutesUnsupported", got)
+	if got := receive(t, answers, "unsupported answer"); got != OfferUnsupported {
+		t.Fatalf("answer = %v, want OfferUnsupported", got)
 	}
 	select {
 	case msg := <-requests:

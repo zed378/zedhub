@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/diag"
 )
 
@@ -312,8 +313,7 @@ func dialHTTPConnect(ctx context.Context, cfg *ProxyConfig, targetAuthority stri
 		return nil, fmt.Errorf("%w: invalid target authority", ErrProxyConnectFailed)
 	}
 
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	rawConn, err := dialer.DialContext(ctx, "tcp", cfg.ProxyAddr)
+	rawConn, err := bypass.Dialer(10*time.Second).DialContext(ctx, "tcp", cfg.ProxyAddr)
 	if err != nil {
 		return nil, ErrProxyConnectFailed
 	}

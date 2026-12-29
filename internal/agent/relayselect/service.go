@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/stunclient"
 	"github.com/zed378/zedhub/internal/controlproto"
@@ -548,7 +549,7 @@ func makeTCPProbe(now func() time.Time) ProbeFunc {
 			return 0, err
 		}
 		port := strconv.Itoa(int(entry.TcpPort))
-		d := &net.Dialer{}
+		d := bypass.Dialer(0)
 		start := now()
 		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(entry.Hostname, port))
 		if err == nil {

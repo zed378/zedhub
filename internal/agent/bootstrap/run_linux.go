@@ -20,6 +20,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/discovery"
 	"github.com/zed378/zedhub/internal/agent/enrollflow"
 	"github.com/zed378/zedhub/internal/agent/filter"
+	"github.com/zed378/zedhub/internal/agent/hostdns"
 	"github.com/zed378/zedhub/internal/agent/hostlinux"
 	"github.com/zed378/zedhub/internal/agent/identity"
 	"github.com/zed378/zedhub/internal/agent/identityreset"
@@ -115,13 +116,29 @@ func (p *linuxProcess) Close(ctx context.Context) (result error) {
 func compose(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
 	events := NewEventLogger(opts.Stderr)
 	p := &linuxProcess{events: events}
+	restoreHostDNS(ctx, cfg, events)
+	// The choice of an exit comes before everything that can fail, so that its
+	// traffic is blocked also if the agent does not start (ADR-216).
+	store, err := state.OpenFileStore(cfg.StateDir)
+	if err != nil {
+		return p, ErrStartup
+	}
+	dp, err := hostlinux.NewDataplane(*cfg)
+	if err != nil {
+		return p, ErrStartup
+	}
+	p.dataplane = dp
+	hostNames := hostdns.New(hostdns.Options{StateDir: cfg.StateDir, Mode: hostdns.Mode(cfg.DNSMode)})
+	exits := newExitService(cfg, dp, store, hostNames.Upstreams, events)
+	if err := exits.start(ctx); err != nil {
+		return p, err
+	}
 	// ADR-162: a half-finished reset must not become a mixed or new identity.
 	if pending, err := identityreset.Pending(cfg.StateDir); err != nil {
 		return p, ErrStartup
 	} else if pending {
 		return p, ErrResetIncomplete
 	}
-	restoreHostDNS(ctx, cfg, events)
 	ids, err := identity.OpenFileStore(cfg.StateDir)
 	if err != nil {
 		return p, ErrStartup
@@ -159,10 +176,6 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	store, err := state.OpenFileStore(cfg.StateDir)
-	if err != nil {
-		return p, ErrStartup
-	}
 	p.rekey = &rekey{stateDir: cfg.StateDir, current: keyIdentity, events: events}
 	preparer, err := enrollflow.New(enrollflow.Config{ControllerURL: cfg.ControllerURL, ControllerID: cfg.ControllerID, RootCAs: roots, Proxy: proxy, Identity: keyIdentity, IdentityStore: ids, ProtectedRecord: store, Stager: p.rekey})
 	if err != nil {
@@ -173,11 +186,6 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	dp, err := hostlinux.NewDataplane(*cfg)
-	if err != nil {
-		return p, ErrStartup
-	}
-	p.dataplane = dp
 	events.Startup("dataplane", nil)
 	slot := &sessionSlot{events: events}
 	p.slot = slot
@@ -199,7 +207,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		}
 		boundConfig := *cfg
 		boundConfig.ControllerURL = origin
-		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, p.rekey.observed, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events),
+		s, err := newSession(ctx, &boundConfig, *r, keyIdentity, store, nft, dp, exits, p.rekey.observed, control.ClientConfig{ControllerURL: origin, RootCAs: roots, Proxy: proxy, StateObserver: events.Control, AttemptObserver: attemptLogger(events),
 			// Nodes enrolled before P2-02 register their disco key here (ADR-173).
 			Disco: &control.DiscoConfig{PublicKey: keyIdentity.PublicKeys().Disco}}, relayRoots, events)
 		if err != nil {
@@ -243,7 +251,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	p.managed = managed
-	diagnostics := &localViews{rekey: p.rekey, slot: slot, managed: managed, dataplane: dp}
+	diagnostics := &localViews{rekey: p.rekey, slot: slot, managed: managed, dataplane: dp, exits: exits}
 	probe, err := ping.NewAdapter(context.WithoutCancel(ctx), cfg.InterfaceName, diagnostics)
 	if err != nil {
 		return p, ErrStartup
@@ -260,7 +268,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe, Netchecker: diagnostics}); err != nil {
+	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe, Netchecker: diagnostics, Exits: exits}); err != nil {
 		return p, ErrStartup
 	}
 	return p, nil
@@ -372,6 +380,7 @@ type session struct {
 	roaming   *roaming
 	dns       *dnsService
 	subnets   *subnetService
+	exits     *exitService
 	recovered bool
 	tornDown  bool
 }
@@ -389,13 +398,13 @@ func (s *sessionSlot) cancelProbes() {
 	}
 }
 
-func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, onOtherSelfKey func([32]byte), transport control.ClientConfig, relayRoots *x509.CertPool, events *EventLogger) (*session, error) {
+func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, key *keys.Identity, store state.Store, nft filter.Manager, dp wg.Dataplane, exits *exitService, onOtherSelfKey func([32]byte), transport control.ClientConfig, relayRoots *x509.CertPool, events *EventLogger) (*session, error) {
 	local := admission.LocalIdentity{NetworkID: rec.NetworkID, NodeID: rec.NodeID, NodePublicKey: key.PublicKeys().Node, AdvertisedRoutes: cfg.AdvertiseRoutes}
 	private, err := key.WireGuardPrivateKey()
 	if err != nil {
 		return nil, ErrStartup
 	}
-	installer, err := install.NewInstaller(install.Config{Local: local, NodePrivateKey: private, ControllerOrigin: cfg.ControllerURL, ListenPort: int(cfg.ListenPort), Enrolled: true, Filter: nft, Dataplane: dp, StateStore: store})
+	installer, err := install.NewInstaller(install.Config{Local: local, NodePrivateKey: private, ControllerOrigin: cfg.ControllerURL, ListenPort: int(cfg.ListenPort), Enrolled: true, Filter: nft, Dataplane: dp, StateStore: store, LocalExit: exits.localExit})
 	if err != nil {
 		return nil, ErrStartup
 	}
@@ -421,9 +430,10 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 		return nil, err
 	}
 	applier := observedApplier{ViewApplier: installedApplier{installer: installer, views: views, machine: key.PublicKeys().Machine, local: local, managed: paths.prepare}, status: installer.Status, events: events}
-	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: dnsApplier{dns: names, ViewApplier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}}, OnOtherSelfKey: onOtherSelfKey, OnLeaseExpired: func() {
+	receiver, err := agentnetmap.NewReceiver(agentnetmap.ReceiverConfig{NetworkID: rec.NetworkID, NodeID: rec.NodeID, SelfNodePubKey: local.NodePublicKey, Applier: dnsApplier{dns: names, exits: exits, ViewApplier: discoveryApplier{ViewApplier: pathApplier{ViewApplier: discoApplier{ViewApplier: applier, disco: prober}, paths: paths}, overlay: overlay, notifier: viewNotifiers{finder, ports}}}, OnOtherSelfKey: onOtherSelfKey, OnLeaseExpired: func() {
 		views.Detach()
 		names.clearNames()
+		exits.clearView()
 		paths.clear()
 		prober.clearPeers()
 	}})
@@ -431,6 +441,7 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 		return nil, ErrStartup
 	}
 	maps.receiver = receiver
+	exits.bind(exitSession{reinstall: receiver.Reinstall, setResolvers: names.setExit, replaced: names.previousResolvers})
 	auth, err := control.NewMachineAuthenticator(control.MachineAuthenticatorConfig{Identity: key, ControllerID: cfg.ControllerID, NetworkID: rec.NetworkID, NodeID: rec.NodeID})
 	if err != nil {
 		return nil, ErrStartup
@@ -445,6 +456,7 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	transport.Paths = &control.PathsConfig{OnStream: paths.onStream}
 	subnets := newSubnetService(cfg.AdvertiseRoutes, dp, events)
 	transport.Routes = subnets.controlConfig()
+	transport.Exit = &exits.offer
 	client, err := control.NewClient(transport)
 	if err != nil {
 		return nil, ErrStartup
@@ -452,9 +464,9 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	hints.client.Store(client)
 	paths.client.Store(client)
 	roam := newRoaming(cfg.InterfaceName, events,
-		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged, names.networkChanged, subnets.networkChanged},
+		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged, names.networkChanged, exits.networkChanged, subnets.networkChanged},
 		[]func(affectedFunc){paths.manager.NetworkChanged, client.NetworkChanged})
-	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, dns: names, subnets: subnets, tornDown: true}, nil
+	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, dns: names, subnets: subnets, exits: exits, tornDown: true}, nil
 }
 
 type installerSlot struct{ *sessionSlot }
@@ -493,6 +505,7 @@ func (s installerSlot) CheckLease(ctx context.Context) (bool, error) {
 	if !ok || err != nil {
 		v.views.Detach()
 		v.dns.clearNames()
+		v.exits.clearView()
 	}
 	return ok, err
 }
@@ -551,7 +564,9 @@ func (s controlSlot) Run(ctx context.Context) error {
 				return runWithDiscovery(ctx, v.ports.Run, func(ctx context.Context) error {
 					return runWithDiscovery(ctx, v.dns.Run, func(ctx context.Context) error {
 						return runWithDiscovery(ctx, v.subnets.Run, func(ctx context.Context) error {
-							return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+							return runWithDiscovery(ctx, v.exits.Run, func(ctx context.Context) error {
+								return runWithDiscovery(ctx, v.roaming.Run, v.control.Run)
+							})
 						})
 					})
 				})
@@ -596,6 +611,7 @@ func (s netmapSlot) SeedRevisionFloor(floor uint64) error {
 func (s netmapSlot) Detach() {
 	if v := s.get(); v != nil {
 		v.views.Detach()
+		v.exits.clearView()
 		v.receiver.Detach()
 	}
 }
@@ -606,5 +622,6 @@ func (s netmapSlot) DetachContext(ctx context.Context) error {
 		return nil
 	}
 	v.views.Detach()
+	v.exits.clearView()
 	return v.receiver.DetachContext(ctx)
 }

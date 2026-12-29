@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/zed378/zedhub/internal/agent/bypass"
 )
 
 // udpServerPort is the port of PCP and NAT-PMP routers.
@@ -28,7 +30,7 @@ func udpPort(port uint16) uint16 {
 // udpExchange sends packet to the router until accept takes an answer of at most
 // limit bytes. The connected socket drops datagrams of other senders (AB-07).
 func udpExchange(ctx context.Context, r Request, port uint16, packet []byte, limit int, accept func([]byte) bool) error {
-	dialer := net.Dialer{LocalAddr: net.UDPAddrFromAddrPort(netip.AddrPortFrom(r.Source, 0))}
+	dialer := net.Dialer{Control: bypass.Control, LocalAddr: net.UDPAddrFromAddrPort(netip.AddrPortFrom(r.Source, 0))}
 	conn, err := dialer.DialContext(ctx, "udp4", netip.AddrPortFrom(r.Gateway, port).String())
 	if err != nil {
 		return udpFailure(ctx)

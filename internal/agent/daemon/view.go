@@ -112,7 +112,15 @@ func PolicyFromFilter(filter *controlv1.PolicyFilter) (*admission.PolicyRules, e
 	if err != nil {
 		return nil, err
 	}
-	return &admission.PolicyRules{Inbound: in, Outbound: out, InboundRoutes: routesIn, OutboundRoutes: routesOut}, nil
+	exitsIn, err := policyRules(filter.GetInboundExitRules())
+	if err != nil {
+		return nil, err
+	}
+	exitsOut, err := policyRules(filter.GetOutboundExitRules())
+	if err != nil {
+		return nil, err
+	}
+	return &admission.PolicyRules{Inbound: in, Outbound: out, InboundRoutes: routesIn, OutboundRoutes: routesOut, InboundExits: exitsIn, OutboundExits: exitsOut}, nil
 }
 
 func routeRules(rules []*controlv1.RouteRule) ([]admission.RouteRule, error) {

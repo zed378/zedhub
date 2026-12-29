@@ -142,6 +142,15 @@ func fixturePolicy() admission.FilterPolicy {
 	rp := func(src, first, last string, proto admission.RuleProtocol, from, to uint16) admission.RoutePermission {
 		return admission.RoutePermission{Src: a(src), First: a(first), Last: a(last), Protocol: proto, Ports: admission.PortRange{From: from, To: to}}
 	}
+	xp := func(src string, proto admission.RuleProtocol, from, to uint16) admission.ExitPermission {
+		return admission.ExitPermission{Src: a(src), Protocol: proto, Ports: admission.PortRange{From: from, To: to}}
+	}
+	pp := func(raw ...string) (out []netip.Prefix) {
+		for _, s := range raw {
+			out = append(out, netip.MustParsePrefix(s))
+		}
+		return out
+	}
 	return admission.FilterPolicy{
 		Self4: []netip.Addr{a("100.64.0.1")}, Self6: []netip.Addr{a("fd00:db8::1")},
 		Peer4: []netip.Addr{a("100.64.0.2"), a("100.64.0.3")}, Peer6: []netip.Addr{a("fd00:db8::2"), a("fd00:db8::3")},
@@ -178,6 +187,14 @@ func fixturePolicy() admission.FilterPolicy {
 			rp("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleUDP, 5000, 5100),
 			rp("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleEcho, 0, 0),
 		},
+		// It also is an exit node, and uses another one.
+		ExitIn4:   []admission.ExitPermission{xp("100.64.0.2", admission.RuleTCP, 9000, 9010), xp("100.64.0.3", admission.RuleEcho, 0, 0)},
+		ExitIn6:   []admission.ExitPermission{xp("fd00:db8::2", admission.RuleTCP, 9000, 9010), xp("fd00:db8::3", admission.RuleEcho, 0, 0)},
+		ExitOut4:  []admission.ExitPermission{xp("100.64.0.1", admission.RuleTCP, 9443, 9443), xp("100.64.0.1", admission.RuleUDP, 1, 65535)},
+		ExitOut6:  []admission.ExitPermission{xp("fd00:db8::1", admission.RuleTCP, 9443, 9443), xp("fd00:db8::1", admission.RuleUDP, 1, 65535)},
+		ExitDeny4: pp("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "168.63.129.16/32", "192.0.2.0/24", "198.51.100.0/24", "224.0.0.0/3"),
+		ExitDeny6: pp("::/3", "2001:db8:50::/64", "2001:db8:51::/64", "4000::/2", "8000::/1"),
+		NATSkip:   pp("198.51.100.0/24", "2001:db8:51::/64"),
 	}
 }
 

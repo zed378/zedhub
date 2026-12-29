@@ -68,6 +68,8 @@ func withoutExpiredPeers(full *controlv1.NetmapSnapshot, cutoffs map[string]peer
 		dueRule := func(rule *controlv1.PolicyRule) bool { return due[rule.GetPeerNodeId()] }
 		f.InboundRules = slices.DeleteFunc(f.InboundRules, dueRule)
 		f.OutboundRules = slices.DeleteFunc(f.OutboundRules, dueRule)
+		f.InboundExitRules = slices.DeleteFunc(f.InboundExitRules, dueRule)
+		f.OutboundExitRules = slices.DeleteFunc(f.OutboundExitRules, dueRule)
 		dueRoute := func(rule *controlv1.RouteRule) bool { return due[rule.GetPeerNodeId()] }
 		f.InboundRouteRules = slices.DeleteFunc(f.InboundRouteRules, dueRoute)
 		f.OutboundRouteRules = slices.DeleteFunc(f.OutboundRouteRules, dueRoute)
@@ -94,6 +96,25 @@ func (r *Receiver) peerExpiryDueLocked(monoNow time.Time) bool {
 		}
 	}
 	return false
+}
+
+// Reinstall installs the current view again after a local setting changed, such as
+// the selected exit. A view that cannot be installed ends, as in CheckLease.
+func (r *Receiver) Reinstall(ctx context.Context) error {
+	if err := r.applyMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer r.applyMu.Unlock()
+	monoNow := r.monoNow()
+	// Before 1.3 a view has no separate end, and those versions carry no exits.
+	if !r.hasInstalled || r.leaseExpired || r.baseDeadline.IsZero() || !r.peersAvailable || !monoNow.Before(r.baseDeadline) {
+		return nil
+	}
+	err := r.removeExpiredPeersLocked(ctx, monoNow)
+	if err != nil {
+		r.endViewLocked(ctx)
+	}
+	return err
 }
 
 // removeExpiredPeersLocked installs the same view again without the peers that

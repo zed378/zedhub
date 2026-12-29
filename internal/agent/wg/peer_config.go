@@ -51,6 +51,7 @@ func clonePeerSpecs(peers []admission.WireGuardPeer) []admission.WireGuardPeer {
 		out[i] = p
 		out[i].AllowedIPs = slices.Clone(p.AllowedIPs)
 		out[i].Routes = slices.Clone(p.Routes)
+		out[i].ExitRoutes = slices.Clone(p.ExitRoutes)
 		if p.Endpoint != nil {
 			ep := *p.Endpoint
 			out[i].Endpoint = &ep
@@ -202,7 +203,8 @@ func (s *peerPathState) planAndApply(
 	cfg := peerConfigWithManaged(remaining, resolved, pinnedEndpoints, prevManaged)
 	cfg.PrivateKey = extra.PrivateKey
 	cfg.ListenPort = extra.ListenPort
-	if cfg.PrivateKey != nil || cfg.ListenPort != nil || len(cfg.Peers) > 0 {
+	cfg.FirewallMark = extra.FirewallMark
+	if cfg.PrivateKey != nil || cfg.ListenPort != nil || cfg.FirewallMark != nil || len(cfg.Peers) > 0 {
 		if err := configure(cfg); err != nil {
 			// Retain newly registered keys in s.managed so the next Apply can
 			// clean them up if the failed configure outcome is unknown.

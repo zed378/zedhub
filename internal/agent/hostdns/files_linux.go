@@ -108,6 +108,9 @@ func validLoopbackListen(ap netip.AddrPort) bool {
 }
 
 func validRoutingDomain(s string) bool {
+	if s == "." {
+		return true
+	}
 	if len(s) == 0 || len(s) > maxDomainLen {
 		return false
 	}

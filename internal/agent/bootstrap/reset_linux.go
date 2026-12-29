@@ -8,12 +8,15 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/agentlock"
 	"github.com/zed378/zedhub/internal/agent/config"
+	"github.com/zed378/zedhub/internal/agent/hostlinux"
 	"github.com/zed378/zedhub/internal/agent/identityreset"
+	"github.com/zed378/zedhub/internal/agent/state"
+	"github.com/zed378/zedhub/internal/agent/wg"
 )
 
-// platformReset takes the same lock as the daemon, so a running agent keeps its
-// identity and the reset never races a key user (ADR-111, ADR-162).
-func platformReset(ctx context.Context, configPath string) error {
+// withStoppedAgent takes the same lock as the daemon, so f never races a running
+// agent (ADR-111).
+func withStoppedAgent(ctx context.Context, configPath string, f func(*config.Config) error) error {
 	if ctx == nil {
 		return ErrConfig
 	}
@@ -28,20 +31,47 @@ func platformReset(ctx context.Context, configPath string) error {
 	if err != nil {
 		return ErrLock
 	}
-	// A failed release does not undo the reset, and process exit frees the lock.
+	// A failed release does not undo the change, and process exit frees the lock.
 	defer func() { _ = lock.Release() }()
-	// Cancellation stops a reset before it begins; once begun it runs to the end.
+	// Cancellation stops a change before it begins; once begun it runs to the end.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	// The backup of the host resolver belongs to the old run (ADR-209).
 	restoreHostDNS(ctx, cfg, NewEventLogger(nil))
-	switch err := identityreset.Reset(cfg.StateDir); {
-	case err == nil:
+	return f(cfg)
+}
+
+func platformReset(ctx context.Context, configPath string) error {
+	return withStoppedAgent(ctx, configPath, func(cfg *config.Config) error {
+		switch err := identityreset.Reset(cfg.StateDir); {
+		case err == nil:
+			return nil
+		case errors.Is(err, identityreset.ErrIncomplete):
+			return ErrResetIncomplete
+		default:
+			return ErrResetRefused
+		}
+	})
+}
+
+// platformClearExit removes the routing first: if it fails, the choice stays and
+// the command can run again.
+func platformClearExit(ctx context.Context, configPath string) error {
+	return withStoppedAgent(ctx, configPath, func(cfg *config.Config) error {
+		store, err := state.OpenFileStore(cfg.StateDir)
+		if err != nil {
+			return ErrClearExit
+		}
+		dp, err := hostlinux.NewDataplane(*cfg)
+		if err != nil {
+			return ErrClearExit
+		}
+		defer func() { _ = dp.Close() }()
+		router, ok := dp.(exitRouter)
+		if !ok || router.SetExit(ctx, wg.ExitRouting{}) != nil || store.ClearExit() != nil {
+			return ErrClearExit
+		}
 		return nil
-	case errors.Is(err, identityreset.ErrIncomplete):
-		return ErrResetIncomplete
-	default:
-		return ErrResetRefused
-	}
+	})
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/zed378/zedhub/internal/subnet"
 )
 
-// The sets hold what this node reaches behind subnet routers (out) and what
+// The route sets hold what this node reaches behind subnet routers (out) and what
 // others reach behind this one (in). An element is source, destination range,
 // protocol and port range. Echo has no port, so its element covers every value
 // that the port field of a lookup can read from an ICMP header (ADR-214).
@@ -71,6 +71,14 @@ func writeRouteChains(b *strings.Builder, ifname string) {
 		fmt.Fprintf(b, "  chain %s {\n", chain)
 		for _, f := range families {
 			fmt.Fprintf(b, "    %[1]s %[2]s . %[1]s %[3]s . meta l4proto . th %[4]s @%[5]s%[6]s jump %[7]s\n", f.ip, src, dst, port, set, f.n, target)
+		}
+		// An exit permission covers every other destination, so what is not the
+		// internet is refused first (ADR-216).
+		for _, f := range families {
+			fmt.Fprintf(b, "    %s %s @exit_deny%s counter drop\n", f.ip, dst, f.n)
+		}
+		for _, f := range families {
+			fmt.Fprintf(b, "    %s %s . meta l4proto . th %s @%s%s jump %s\n", f.ip, src, port, strings.Replace(set, "route", "exit", 1), f.n, target)
 		}
 		b.WriteString("    counter drop\n  }\n")
 	}
@@ -160,13 +168,26 @@ func addRouteRules(addRule func(string, ...any), ifname string, fragment, option
 		accept("route_serve", append(echo(i, "echo-request"), match(">=", payload(f.icmp, "sequence"), 0))...)
 		accept("route_answer", append(echo(i, "echo-reply"), match(">=", payload(f.icmp, "sequence"), 0))...)
 	}
-	for _, f := range families {
-		forward := concat(payload(f.ip, "saddr"), payload(f.ip, "daddr"), meta("l4proto"), payload("th", "dport"))
-		back := concat(payload(f.ip, "daddr"), payload(f.ip, "saddr"), meta("l4proto"), payload("th", "sport"))
-		addRule("route_out", match("==", forward, "@route_out"+f.n), jump("route_open"))
-		addRule("route_in", match("==", back, "@route_out"+f.n), jump("route_reply"))
-		addRule("fwd_serve", match("==", forward, "@route_in"+f.n), jump("route_serve"))
-		addRule("fwd_answer", match("==", back, "@route_in"+f.n), jump("route_answer"))
+	for _, c := range []struct {
+		chain, target, direction string
+		reply                    bool
+	}{
+		{"route_out", "route_open", "_out", false}, {"route_in", "route_reply", "_out", true},
+		{"fwd_serve", "route_serve", "_in", false}, {"fwd_answer", "route_answer", "_in", true},
+	} {
+		local, remote, port := "saddr", "daddr", "dport"
+		if c.reply {
+			local, remote, port = "daddr", "saddr", "sport"
+		}
+		for _, f := range families {
+			addRule(c.chain, match("==", concat(payload(f.ip, local), payload(f.ip, remote), meta("l4proto"), payload("th", port)), "@route"+c.direction+f.n), jump(c.target))
+		}
+		for _, f := range families {
+			addRule(c.chain, append([]any{match("==", payload(f.ip, remote), "@exit_deny"+f.n)}, counted("drop")...)...)
+		}
+		for _, f := range families {
+			addRule(c.chain, match("==", concat(payload(f.ip, local), meta("l4proto"), payload("th", port)), "@exit"+c.direction+f.n), jump(c.target))
+		}
 	}
 	for _, chain := range []string{"route_open", "route_reply", "route_serve", "route_answer", "route_out", "route_in", "fwd_serve", "fwd_answer"} {
 		addRule(chain, counted("drop")...)

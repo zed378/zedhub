@@ -37,6 +37,9 @@ type TableSnapshot struct {
 	Services map[string][]admission.ServicePermission
 	// Routes holds the permissions through subnet routers by set name (ADR-214).
 	Routes map[string][]admission.RoutePermission
+	// Exits and ExitDeny hold the exit traffic by set name (ADR-216).
+	Exits    map[string][]admission.ExitPermission
+	ExitDeny map[string][]netip.Prefix
 	// FlowCount counts the entries of all flow sets.
 	FlowCount   int
 	Diagnostics Diagnostics
@@ -126,6 +129,12 @@ var expectedSets = map[string]int{
 	"route_in6":  subnet.MaxSegments,
 	"route_out4": subnet.MaxSegments,
 	"route_out6": subnet.MaxSegments,
+	"exit_in4":   admission.MaxExitPermissions,
+	"exit_in6":   admission.MaxExitPermissions,
+	"exit_out4":  admission.MaxExitPermissions,
+	"exit_out6":  admission.MaxExitPermissions,
+	"exit_deny4": admission.MaxExitDeny,
+	"exit_deny6": admission.MaxExitDeny,
 	"tcp_flow4":  FlowSetMaxEntries,
 	"tcp_flow6":  FlowSetMaxEntries,
 	"tcp_fin4":   FlowSetMaxEntries,
@@ -149,7 +158,7 @@ func staticSetNames() []string {
 	for _, s := range routeSets(admission.FilterPolicy{}) {
 		names = append(names, s.name)
 	}
-	return names
+	return append(names, exitSetNames()...)
 }
 
 // stateSetNames are the sets that packets of this node fill.
@@ -363,7 +372,7 @@ func (snap *TableSnapshot) fill(seenSets map[string]nftJSONSet) error {
 			return err
 		}
 	}
-	return nil
+	return snap.fillExits(seenSets)
 }
 
 // VerifyStaticSets checks that the kernel static sets equal expectedPolicy and
@@ -404,6 +413,9 @@ func VerifyStaticSets(snap *TableSnapshot, policy admission.FilterPolicy, gateOp
 		if !slices.Equal(snap.Routes[set.name], want) {
 			return fmt.Errorf("%w: static filter sets diverge from policy", ErrReadbackMismatch)
 		}
+	}
+	if !snap.exitsEqual(policy) {
+		return fmt.Errorf("%w: static filter sets diverge from policy", ErrReadbackMismatch)
 	}
 	return nil
 }

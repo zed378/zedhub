@@ -182,6 +182,7 @@ type localViews struct {
 	slot      *sessionSlot
 	managed   *agentruntime.Managed
 	dataplane hostDataplane
+	exits     *exitService
 }
 
 // peerPaths reads the path that the WireGuard bind uses, not what probes found
@@ -224,7 +225,9 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 		if err := ctx.Err(); err != nil {
 			return lifecycle.Status{}, err
 		}
-		return lifecycle.Status{State: "down", Addresses: []string{}, Peers: []lifecycle.StatusPeer{}}, nil
+		status := lifecycle.Status{State: "down", Addresses: []string{}, Peers: []lifecycle.StatusPeer{}}
+		v.exits.fill(&status)
+		return status, nil
 	}
 	status, err := a.Status(ctx)
 	if err == nil && v.rekey != nil {
@@ -234,6 +237,7 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 	if s := v.slot.get(); err == nil && s != nil {
 		status.DNSState, status.DNSBaseDomain = s.dns.status()
 		s.subnets.fill(&status)
+		v.exits.fill(&status)
 	}
 	return status, err
 }

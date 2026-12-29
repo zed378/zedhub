@@ -18,7 +18,7 @@ const (
 )
 
 // Config describes the listener and routing-only domains to install.
-// Domains must not carry a leading "~" or a trailing dot.
+// Domains must not carry a leading "~" or a trailing dot. "." covers every name.
 type Config struct {
 	Interface string
 	Listen    netip.AddrPort

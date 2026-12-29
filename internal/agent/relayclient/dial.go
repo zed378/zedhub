@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/relayproto"
@@ -73,8 +74,7 @@ func dialRelay(ctx context.Context, p dialParams) (*dialedConn, error) {
 	} else {
 		dialFn := p.dialer
 		if dialFn == nil {
-			d := &net.Dialer{Timeout: dialTimeout}
-			dialFn = d.DialContext
+			dialFn = bypass.Dialer(dialTimeout).DialContext
 		}
 		rawConn, err = dialDirect(dialCtx, dialFn, p.entry, port)
 		if err != nil {

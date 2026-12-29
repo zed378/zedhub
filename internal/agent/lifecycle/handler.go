@@ -71,12 +71,23 @@ type Netchecker interface {
 	Netcheck(context.Context) (localapi.NetcheckResult, error)
 }
 
+// ExitSelector changes the exit of this host. It is optional: without it the
+// platform cannot use exits (ADR-216).
+type ExitSelector interface {
+	ListExits() localapi.ExitResult
+	SelectExit(context.Context, localapi.ExitRequest) error
+	ClearExit(context.Context) error
+	// ExitChosen reports that traffic stays blocked while the overlay is down.
+	ExitChosen() bool
+}
+
 type Dependencies struct {
 	Runtime    Runtime
 	Status     StatusProvider
 	Peers      PeerDirectory
 	Pinger     Pinger
 	Netchecker Netchecker
+	Exits      ExitSelector
 }
 
 // Handler dispatches the local operations with no raw dependency error or
@@ -109,11 +120,21 @@ type Status struct {
 	// Subnet routes (ADR-214): what this node offers, whether the controller took
 	// the list, the families that the kernel does not forward, and the approved
 	// routes that overlap a network of this host.
-	AdvertisedRoutes []string     `json:"advertisedRoutes,omitempty"`
-	AdvertisedState  string       `json:"advertisedState,omitempty"`
-	ForwardingOff    []string     `json:"forwardingOff,omitempty"`
-	RouteConflicts   []string     `json:"routeConflicts,omitempty"`
-	Peers            []StatusPeer `json:"peers"`
+	AdvertisedRoutes []string `json:"advertisedRoutes,omitempty"`
+	AdvertisedState  string   `json:"advertisedState,omitempty"`
+	ForwardingOff    []string `json:"forwardingOff,omitempty"`
+	RouteConflicts   []string `json:"routeConflicts,omitempty"`
+	// Exit nodes (ADR-216): what this node offers, and the exit that its user
+	// selected. ExitState is empty without a choice.
+	ExitOffered         []string     `json:"exitOffered,omitempty"`
+	ExitOfferedState    string       `json:"exitOfferedState,omitempty"`
+	ExitForwardingOff   []string     `json:"exitForwardingOff,omitempty"`
+	ExitSelected        string       `json:"exitSelected,omitempty"`
+	ExitState           string       `json:"exitState,omitempty"`
+	ExitAllowLAN        bool         `json:"exitAllowLAN,omitempty"`
+	ExitBlockedFamilies []string     `json:"exitBlockedFamilies,omitempty"`
+	ExitDNS             []string     `json:"exitDNS,omitempty"`
+	Peers               []StatusPeer `json:"peers"`
 }
 
 type StatusPeer struct {
@@ -149,6 +170,8 @@ type upResult struct {
 
 type downResult struct {
 	State string `json:"state"`
+	// ExitSelected says that internet traffic stays blocked (ADR-216).
+	ExitSelected bool `json:"exitSelected,omitempty"`
 }
 
 type pingResult struct {
@@ -190,7 +213,7 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		if err := h.deps.Runtime.Down(ctx); err != nil || ctx.Err() != nil {
 			return operationFailure(ctx, err), nil
 		}
-		return success(downResult{State: "down"})
+		return success(downResult{State: "down", ExitSelected: h.deps.Exits != nil && h.deps.Exits.ExitChosen()})
 	case "status":
 		if err := decodePayload(req.Payload, &struct{}{}); err != nil {
 			return failure("INVALID_ARGUMENT"), nil
@@ -217,6 +240,8 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 			return failure("INVALID_ARGUMENT"), nil
 		}
 		return h.netcheck(ctx)
+	case "exit":
+		return h.exit(ctx, req.Payload)
 	default:
 		return failure("INVALID_ARGUMENT"), nil
 	}
@@ -411,6 +436,26 @@ func pingPath(before, after string) string {
 	}
 }
 
+func (h *Handler) exit(ctx context.Context, raw json.RawMessage) (localapi.Response, error) {
+	req, err := localapi.DecodeExitRequest(raw)
+	if err != nil {
+		return failure("INVALID_ARGUMENT"), nil
+	}
+	if h.deps.Exits == nil {
+		return failure("UNIMPLEMENTED"), nil
+	}
+	switch req.Action {
+	case localapi.ExitSet:
+		err = h.deps.Exits.SelectExit(ctx, req)
+	case localapi.ExitClear:
+		err = h.deps.Exits.ClearExit(ctx)
+	}
+	if err != nil {
+		return operationFailure(ctx, err), nil
+	}
+	return success(h.deps.Exits.ListExits())
+}
+
 // netcheck runs one check at a time, so that callers cannot multiply the probes
 // (AB-07).
 func (h *Handler) netcheck(ctx context.Context) (localapi.Response, error) {
@@ -528,7 +573,8 @@ func operationFailure(ctx context.Context, err error) localapi.Response {
 	if errors.As(err, &coded) {
 		// P1-11 section 9: only approved machine codes cross the socket boundary.
 		switch code := coded.LocalErrorCode(); code {
-		case "NOT_ENROLLED", "ENROLLMENT_FAILED", "CONTROLLER_UNREACHABLE", "PERMISSION_DENIED", "INVALID_ARGUMENT", "UNIMPLEMENTED", "PEER_NOT_FOUND", "POLICY_DENIED", "GATE_CLOSED", "TIMEOUT", "BUSY", "INTERNAL":
+		case "NOT_ENROLLED", "ENROLLMENT_FAILED", "CONTROLLER_UNREACHABLE", "PERMISSION_DENIED", "INVALID_ARGUMENT", "UNIMPLEMENTED", "PEER_NOT_FOUND", "POLICY_DENIED", "GATE_CLOSED", "TIMEOUT", "BUSY", "INTERNAL",
+			localapi.CodeExitOffered, localapi.CodeDNSRequired, localapi.CodeDNSNotManaged:
 			return failure(code)
 		}
 	}

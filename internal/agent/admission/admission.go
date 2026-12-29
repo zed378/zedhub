@@ -58,6 +58,20 @@ type LocalIdentity struct {
 	// AdvertisedRoutes are the prefixes that the configuration of this host offers.
 	// The node forwards nothing else, whatever the controller sends (AB-18).
 	AdvertisedRoutes []netip.Prefix
+	// Exit is what the host offers and uses as exit traffic (ADR-216).
+	Exit LocalExit
+}
+
+// LocalExit holds the choices of this host about exit nodes. The rules of the
+// controller have no effect beyond them (AB-18).
+type LocalExit struct {
+	// Selected is the node that the user chose as exit, or empty.
+	Selected string
+	// OfferIPv4 and OfferIPv6 are the families that this host serves as an exit.
+	OfferIPv4, OfferIPv6 bool
+	// OwnNetworks are the networks of the other links of an offering host. Exit
+	// traffic never enters them.
+	OwnNetworks []netip.Prefix
 }
 
 // SelfConfig holds the recipient node's own view fields.
@@ -150,6 +164,9 @@ type PolicyRules struct {
 	Outbound []PolicyRule
 	// What the peers reach behind this node, and what it reaches behind them.
 	InboundRoutes, OutboundRoutes []RouteRule
+	// What the peers reach through this exit node, and this node through others.
+	// Each destination is the internet, not the peer (ADR-216).
+	InboundExits, OutboundExits []PolicyRule
 }
 
 // RouteRule permits new connections through a subnet router. Destination lies
@@ -174,6 +191,14 @@ type RoutePermission struct {
 	First, Last netip.Addr
 	Protocol    RuleProtocol
 	Ports       PortRange
+}
+
+// ExitPermission allows Src to open connections to the internet through an exit
+// node. Ports is empty for echo.
+type ExitPermission struct {
+	Src      netip.Addr
+	Protocol RuleProtocol
+	Ports    PortRange
 }
 
 // AddressPair4 is an ordered (source, destination) IPv4 tuple in grant_in4 / grant_out4.
@@ -206,21 +231,32 @@ type FilterPolicy struct {
 	// Permissions through this router and through others (ADR-214), sorted by
 	// source, protocol, first address and first port.
 	RouteIn4, RouteIn6, RouteOut4, RouteOut6 []RoutePermission
+	// Permissions through this exit and through the selected one (ADR-216), sorted
+	// by source, protocol and first port. Without any, ExitDeny is empty.
+	ExitIn4, ExitIn6, ExitOut4, ExitOut6 []ExitPermission
+	// ExitDeny are the destinations that are not the internet, sorted and without
+	// overlaps.
+	ExitDeny4, ExitDeny6 []netip.Prefix
+	// NATSkip are the subnet routes of an exit node: they keep the source address.
+	NATSkip []netip.Prefix
 }
 
 // WireGuardPeer is the validated peer configuration applied via wgctrl (ADR-002, Hard rule 6).
 type WireGuardPeer struct {
-	NodeID      string
-	PublicKey   [32]byte
-	AllowedIPs  []netip.Prefix
-	Routes      []netip.Prefix // approved subnet routes, in addition to AllowedIPs
+	NodeID     string
+	PublicKey  [32]byte
+	AllowedIPs []netip.Prefix
+	Routes     []netip.Prefix // approved subnet routes, in addition to AllowedIPs
+	// ExitRoutes are the default routes of the exit that the user selected, for the
+	// address families that the policy allows (ADR-216). Empty for every other peer.
+	ExitRoutes  []netip.Prefix
 	Endpoint    *netip.AddrPort
 	PathManaged bool
 }
 
 // Prefixes returns everything that WireGuard accepts from the peer (hard rule 6).
 func (p WireGuardPeer) Prefixes() []netip.Prefix {
-	return slices.Concat(p.AllowedIPs, p.Routes)
+	return slices.Concat(p.AllowedIPs, p.Routes, p.ExitRoutes)
 }
 
 // ValidatedView is an immutable, pre-validated admission plan for the deny barrier.
@@ -413,8 +449,13 @@ func ValidateView(view View, local LocalIdentity) (*ValidatedView, error) {
 	}
 
 	if view.Policy != nil {
-		if err := policy.compileRules(view, peerAddrs{selfV4, selfV6}, seenPeerIDs, local.AdvertisedRoutes); err != nil {
+		if err := policy.compileRules(view, peerAddrs{selfV4, selfV6}, seenPeerIDs, local); err != nil {
 			return nil, err
+		}
+		for i := range wgPeers {
+			if wgPeers[i].NodeID == local.Exit.Selected {
+				wgPeers[i].ExitRoutes = policy.exitRoutes()
+			}
 		}
 	}
 
@@ -562,6 +603,9 @@ func sortPolicyAndPeers(p *FilterPolicy, peers []WireGuardPeer) {
 	for _, permissions := range [][]RoutePermission{p.RouteIn4, p.RouteIn6, p.RouteOut4, p.RouteOut6} {
 		slices.SortFunc(permissions, CompareRoutes)
 	}
+	for _, permissions := range [][]ExitPermission{p.ExitIn4, p.ExitIn6, p.ExitOut4, p.ExitOut6} {
+		slices.SortFunc(permissions, CompareExits)
+	}
 	slices.SortFunc(peers, func(a, b WireGuardPeer) int {
 		return cmp.Compare(a.NodeID, b.NodeID)
 	})
@@ -587,6 +631,7 @@ func cloneView(v View) View {
 		out.Policy = &PolicyRules{
 			Inbound: cloneRules(v.Policy.Inbound), Outbound: cloneRules(v.Policy.Outbound),
 			InboundRoutes: cloneRouteRules(v.Policy.InboundRoutes), OutboundRoutes: cloneRouteRules(v.Policy.OutboundRoutes),
+			InboundExits: cloneRules(v.Policy.InboundExits), OutboundExits: cloneRules(v.Policy.OutboundExits),
 		}
 	}
 	out.Self.Addresses = slices.Clone(v.Self.Addresses)

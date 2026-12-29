@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/diag"
 )
 
@@ -102,6 +103,7 @@ func upnpValidateRequest(r Request) bool {
 func upnpNewHTTPClient(source, gateway netip.Addr, port uint16, timeout time.Duration) (*http.Client, *http.Transport) {
 	dialAddr := net.JoinHostPort(gateway.String(), strconv.Itoa(int(port)))
 	dialer := &net.Dialer{
+		Control:   bypass.Control,
 		LocalAddr: &net.TCPAddr{IP: source.AsSlice(), Port: 0},
 		Timeout:   timeout,
 	}

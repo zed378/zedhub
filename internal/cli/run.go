@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -46,6 +48,9 @@ type command struct {
 	count                                       int
 	abandonPending, login                       bool
 	reauth, rotateKey                           bool
+	action                                      string
+	allowLAN                                    bool
+	dns                                         []netip.Addr
 }
 
 type pingPayload struct {
@@ -55,7 +60,16 @@ type pingPayload struct {
 	Family    string `json:"family"`
 }
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address|name>\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code confirmed through the management API of the controller (the console page does not exist yet)\n      --reauth requests new keys by login (default, or with --login) or with --preauth-key-file | --preauth-key-stdin\n      --rotate-key replaces the keys of an enrolled node without a new login or key\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+type exitPayload struct {
+	Action   string       `json:"action"`
+	Node     string       `json:"node,omitempty"`
+	AllowLAN bool         `json:"allow_lan,omitempty"`
+	DNS      []netip.Addr `json:"dns,omitempty"`
+}
+
+const maxExitDNS = 3
+
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address|name>\n  zedhub exit list | exit set <node-id|name> [--allow-lan] [--dns address[,address]] | exit clear\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code confirmed through the management API of the controller (the console page does not exist yet)\n      --reauth requests new keys by login (default, or with --login) or with --preauth-key-file | --preauth-key-stdin\n      --rotate-key replaces the keys of an enrolled node without a new login or key\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  exit set: send the internet traffic of this host through an exit node, which can read what applications do not encrypt\n      --allow-lan keeps the local network reachable\n      --dns names public resolvers to use through the exit node\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -71,11 +85,11 @@ func parseCommand(args []string) (command, error) {
 			return c, errors.New("use --preauth-key-file or --preauth-key-stdin; raw pre-auth key flags are forbidden")
 		}
 		switch name {
-		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending", "login", "reauth", "rotate-key":
+		case "json", "preauth-key-stdin", "ipv4", "ipv6", "abandon-pending", "login", "reauth", "rotate-key", "allow-lan":
 			if !has {
 				value = "true"
 			}
-		case "socket", "timeout", "controller", "network", "preauth-key-file", "count", "probe-timeout":
+		case "socket", "timeout", "controller", "network", "preauth-key-file", "count", "probe-timeout", "dns":
 			if !has {
 				if i+1 >= len(args) {
 					return c, ErrInvalidFlag
@@ -102,7 +116,7 @@ func parseCommand(args []string) (command, error) {
 	}
 	c.method = positionals[0]
 	switch c.method {
-	case "up", "down", "status", "ping", "netcheck":
+	case "up", "down", "status", "ping", "netcheck", "exit":
 	default:
 		return c, ErrInvalidFlag
 	}
@@ -126,9 +140,16 @@ func parseCommand(args []string) (command, error) {
 		fs.BoolVar(&c.ipv4, "ipv4", false, "")
 		fs.BoolVar(&c.ipv6, "ipv6", false, "")
 	}
+	dns := ""
+	if c.method == "exit" {
+		fs.BoolVar(&c.allowLAN, "allow-lan", false, "")
+		fs.StringVar(&dns, "dns", "", "")
+	}
 	if err := ParseFlagsQuietly(fs, options); err != nil {
 		return c, err
 	}
+	dnsSet := false
+	fs.Visit(func(f *flag.Flag) { dnsSet = dnsSet || f.Name == "dns" })
 	// ADR-107: omission uses enrolled identity; an explicit value must be canonical.
 	invalidNetwork := false
 	networkSet := false
@@ -186,7 +207,7 @@ func parseCommand(args []string) (command, error) {
 		if c.method == "up" {
 			c.timeout = 60 * time.Second // ADR-110 operation deadline, initial value.
 		}
-		if c.method == "ping" {
+		if c.method == "ping" || c.method == "exit" {
 			c.timeout = 60 * time.Second
 		}
 	}
@@ -213,10 +234,44 @@ func parseCommand(args []string) (command, error) {
 				c.family = "ipv6"
 			}
 		}
+	} else if c.method == "exit" {
+		return c, c.parseExit(positionals[1:], dns, dnsSet)
 	} else if len(positionals) != 1 {
 		return c, ErrInvalidFlag
 	}
 	return c, nil
+}
+
+func (c *command) parseExit(args []string, dns string, dnsSet bool) error {
+	if len(args) == 0 {
+		return ErrInvalidFlag
+	}
+	c.action = args[0]
+	switch c.action {
+	case "list", "clear":
+		if len(args) != 1 || c.allowLAN || dnsSet {
+			return ErrInvalidFlag
+		}
+		return nil
+	case "set":
+	default:
+		return ErrInvalidFlag
+	}
+	if len(args) != 2 || args[1] == "" || len(args[1]) > 256 || !utf8.ValidString(args[1]) {
+		return ErrInvalidFlag
+	}
+	c.target = args[1]
+	if !dnsSet {
+		return nil
+	}
+	for _, s := range strings.Split(dns, ",") {
+		a, err := netip.ParseAddr(s)
+		if err != nil || a.Zone() != "" || a.Is4In6() || slices.Contains(c.dns, a) || len(c.dns) == maxExitDNS {
+			return errors.New("--dns needs up to 3 different IP addresses, separated by commas")
+		}
+		c.dns = append(c.dns, a)
+	}
+	return nil
 }
 
 // Run executes only the local daemon protocol; networking authority stays in zedhubd (AB-20).
@@ -258,6 +313,9 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	if c.method == "ping" {
 		payload = pingPayload{Target: c.target, Count: c.count, TimeoutMS: int64(c.probeTimeout / time.Millisecond), Family: c.family}
 	}
+	if c.method == "exit" {
+		payload = exitPayload{Action: c.action, Node: c.target, AllowLAN: c.allowLAN, DNS: c.dns}
+	}
 	caller := r.Caller
 	if caller == nil {
 		caller = localclient.Client{}
@@ -265,6 +323,9 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	result, err := caller.Call(ctx, c.socket, c.method, payload)
 	if err != nil {
 		code, message := classify(err)
+		if c.method == "exit" && code == 6 {
+			message = "no such exit node is available to this node; see: zedhub exit list"
+		}
 		return r.failure(c.method, code, message)
 	}
 	return r.render(c, result)
@@ -519,7 +580,7 @@ func (r Runner) output(s string) int {
 	return 0
 }
 func (r Runner) failure(method string, code int, message string) int {
-	if method != "up" && method != "down" && method != "status" && method != "ping" && method != "netcheck" {
+	if method != "up" && method != "down" && method != "status" && method != "ping" && method != "netcheck" && method != "exit" {
 		method = "command"
 	}
 	line := fmt.Sprintf("zedhub %s: %s\n", method, diag.Redact(message))
@@ -549,6 +610,12 @@ func classify(err error) (int, string) {
 			return 6, "peer is not in your authorized peer list or has no active echo grant"
 		case "TIMEOUT":
 			return 7, "operation timed out"
+		case "EXIT_OFFERED":
+			return 2, "this node offers itself as an exit node and cannot use another one; remove advertiseExit from its configuration first"
+		case "DNS_REQUIRED":
+			return 2, "an exit node reaches public resolvers only; name one with --dns"
+		case "DNS_NOT_MANAGED":
+			return 2, "--dns has no effect, because dnsMode is \"none\" on this host; set the resolver of the host yourself"
 		case "BUSY":
 			return 8, "daemon is busy with another operation; try again" // ADR-152
 		case "GATE_CLOSED":

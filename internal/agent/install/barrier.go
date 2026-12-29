@@ -59,6 +59,9 @@ type Config struct {
 	Dataplane        wg.Dataplane
 	StateStore       state.Store
 	Clock            Clock
+	// LocalExit returns what this host does with exit nodes now. It is read for
+	// every view, because a person can change it while the agent runs (ADR-216).
+	LocalExit func(context.Context) (admission.LocalExit, error)
 }
 
 // Status summarizes the installer's safe non-secret state for diagnostics.
@@ -90,6 +93,7 @@ type Installer struct {
 	dataplane        wg.Dataplane
 	store            state.Store
 	clock            Clock
+	localExit        func(context.Context) (admission.LocalExit, error)
 
 	started         bool
 	isolationFailed bool
@@ -154,6 +158,7 @@ func NewInstaller(cfg Config) (*Installer, error) {
 		dataplane:        cfg.Dataplane,
 		store:            cfg.StateStore,
 		clock:            clk,
+		localExit:        cfg.LocalExit,
 	}, nil
 }
 
@@ -242,7 +247,15 @@ func (i *Installer) Apply(ctx context.Context, view admission.View, machinePubKe
 		return i.detachLocked(ctx, err)
 	}
 
-	validated, err := admission.ValidateView(view, i.local)
+	local := i.local
+	if i.localExit != nil {
+		exit, err := i.localExit(ctx)
+		if err != nil {
+			return i.detachLocked(ctx, err)
+		}
+		local.Exit = exit
+	}
+	validated, err := admission.ValidateView(view, local)
 	if err != nil {
 		return err
 	}

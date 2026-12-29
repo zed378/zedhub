@@ -49,6 +49,12 @@ func canonicalSet(table, name string, size int) jsonObject {
 		typ := addressType(name)
 		s["type"] = []string{typ, typ, "inet_proto", "inet_service"}
 		s["flags"] = []string{"interval"}
+	case isDenySet(name):
+		s["type"] = addressType(name)
+		s["flags"] = []string{"interval"}
+	case isExitSet(name):
+		s["type"] = []string{addressType(name), "inet_proto", "inet_service"}
+		s["flags"] = []string{"interval"}
 	case isFlowSet(name):
 		typ := addressType(name)
 		s["type"] = []string{typ, "inet_service", typ, "inet_service"}
@@ -415,6 +421,11 @@ func verifyCanonical(raw []byte, table, ifname string) error {
 		return err
 	}
 	objects, rules := canonicalObjects(table, ifname)
+	return compareListing(entries, objects, rules, ifname)
+}
+
+// compareListing requires exactly the planned objects and rules of one table.
+func compareListing(entries []any, objects map[string]jsonObject, rules map[string][]jsonObject, ifname string) error {
 	seen := map[string]bool{}
 	ruleIndex := map[string]int{}
 	hasMeta := false
@@ -516,6 +527,14 @@ func verifyElements(name string, elems []any, ifname string) error {
 	}
 	if isRouteSet(name) {
 		_, err := decodeRouteElements(name, elems)
+		return err
+	}
+	if isDenySet(name) {
+		_, err := decodeDenyElements(name, elems)
+		return err
+	}
+	if isExitSet(name) {
+		_, err := decodeExitElements(name, elems)
 		return err
 	}
 	seen := map[string]bool{}

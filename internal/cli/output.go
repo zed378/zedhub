@@ -61,6 +61,8 @@ type operationResult struct {
 	Addresses  []string       `json:"addresses,omitempty"`
 	Pending    *pendingResult `json:"pending,omitempty"`
 	Restarting bool           `json:"restarting,omitempty"`
+	// ExitSelected says after "down" that internet traffic stays blocked.
+	ExitSelected bool `json:"exitSelected,omitempty"`
 	// Lifecycle replies may carry the complete ADR-099 status projection.
 	ControllerConnected *bool        `json:"controllerConnected,omitempty"`
 	GateOpen            *bool        `json:"gateOpen,omitempty"`
@@ -75,6 +77,7 @@ type operationWire struct {
 	Addresses           []*string       `json:"addresses,omitempty"`
 	Pending             json.RawMessage `json:"pending,omitempty"`
 	Restarting          *bool           `json:"restarting,omitempty"`
+	ExitSelected        bool            `json:"exitSelected,omitempty"`
 	ControllerConnected *bool           `json:"controllerConnected,omitempty"`
 	GateOpen            *bool           `json:"gateOpen,omitempty"`
 	LeaseExpires        *int64          `json:"leaseExpires,omitempty"`
@@ -118,6 +121,14 @@ type statusResult struct {
 	AdvertisedState     string       `json:"advertisedState,omitempty"`
 	ForwardingOff       []string     `json:"forwardingOff,omitempty"`
 	RouteConflicts      []string     `json:"routeConflicts,omitempty"`
+	ExitOffered         []string     `json:"exitOffered,omitempty"`
+	ExitOfferedState    string       `json:"exitOfferedState,omitempty"`
+	ExitForwardingOff   []string     `json:"exitForwardingOff,omitempty"`
+	ExitSelected        string       `json:"exitSelected,omitempty"`
+	ExitState           string       `json:"exitState,omitempty"`
+	ExitAllowLAN        bool         `json:"exitAllowLAN,omitempty"`
+	ExitBlockedFamilies []string     `json:"exitBlockedFamilies,omitempty"`
+	ExitDNS             []string     `json:"exitDNS,omitempty"`
 	Peers               []peerResult `json:"peers"`
 }
 
@@ -139,6 +150,14 @@ type statusWire struct {
 	AdvertisedState     string       `json:"advertisedState,omitempty"`
 	ForwardingOff       []string     `json:"forwardingOff,omitempty"`
 	RouteConflicts      []string     `json:"routeConflicts,omitempty"`
+	ExitOffered         []string     `json:"exitOffered,omitempty"`
+	ExitOfferedState    string       `json:"exitOfferedState,omitempty"`
+	ExitForwardingOff   []string     `json:"exitForwardingOff,omitempty"`
+	ExitSelected        string       `json:"exitSelected,omitempty"`
+	ExitState           string       `json:"exitState,omitempty"`
+	ExitAllowLAN        bool         `json:"exitAllowLAN,omitempty"`
+	ExitBlockedFamilies []string     `json:"exitBlockedFamilies,omitempty"`
+	ExitDNS             []string     `json:"exitDNS,omitempty"`
 	Peers               *[]*peerWire `json:"peers"`
 }
 
@@ -252,6 +271,10 @@ func (r Runner) render(c command, b json.RawMessage) int {
 		return code
 	}
 
+	if c.method == "exit" {
+		return r.renderExit(c, b)
+	}
+
 	if c.method == "netcheck" {
 		n, ok := decodeNetcheck(b)
 		if !ok {
@@ -314,7 +337,11 @@ func (r Runner) renderOperation(c command, s operationResult) int {
 		return r.jsonOutput(s, code)
 	}
 	if c.method == "down" {
-		return r.output("Overlay is down (membership preserved)\n")
+		text := "Overlay is down (membership preserved)\n"
+		if s.ExitSelected {
+			text += "An exit node is selected, so internet traffic stays blocked. To send it directly, run: zedhub exit clear\n"
+		}
+		return r.output(text)
 	}
 	if rekeyed {
 		return r.output("New key accepted. The tunnel reconnects now.\n")
@@ -702,6 +729,7 @@ func decodeOperation(b json.RawMessage) (operationResult, bool) {
 		GateOpen:            wire.GateOpen,
 		LeaseExpires:        wire.LeaseExpires,
 		Peers:               peers,
+		ExitSelected:        wire.ExitSelected,
 	}
 	if wire.Restarting != nil {
 		res.Restarting = *wire.Restarting
@@ -729,7 +757,9 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 	}
 	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers,
 		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain,
-		AdvertisedRoutes: wire.AdvertisedRoutes, AdvertisedState: wire.AdvertisedState, ForwardingOff: wire.ForwardingOff, RouteConflicts: wire.RouteConflicts}
+		AdvertisedRoutes: wire.AdvertisedRoutes, AdvertisedState: wire.AdvertisedState, ForwardingOff: wire.ForwardingOff, RouteConflicts: wire.RouteConflicts,
+		ExitOffered: wire.ExitOffered, ExitOfferedState: wire.ExitOfferedState, ExitForwardingOff: wire.ExitForwardingOff,
+		ExitSelected: wire.ExitSelected, ExitState: wire.ExitState, ExitAllowLAN: wire.ExitAllowLAN, ExitBlockedFamilies: wire.ExitBlockedFamilies, ExitDNS: wire.ExitDNS}
 	if wire.Abandoning != nil {
 		s.Abandoning = *wire.Abandoning
 	}
@@ -752,7 +782,10 @@ func redactStatus(s statusResult) statusResult {
 	s.DNSState = safeText(s.DNSState)
 	s.DNSBaseDomain = safeText(s.DNSBaseDomain)
 	s.AdvertisedState = safeText(s.AdvertisedState)
-	for _, list := range [][]string{s.AdvertisedRoutes, s.ForwardingOff, s.RouteConflicts} {
+	s.ExitOfferedState = safeText(s.ExitOfferedState)
+	s.ExitSelected = safeText(s.ExitSelected)
+	s.ExitState = safeText(s.ExitState)
+	for _, list := range [][]string{s.AdvertisedRoutes, s.ForwardingOff, s.RouteConflicts, s.ExitOffered, s.ExitForwardingOff, s.ExitBlockedFamilies, s.ExitDNS} {
 		for i := range list {
 			list[i] = safeText(list[i])
 		}
@@ -770,14 +803,14 @@ func redactStatus(s statusResult) statusResult {
 }
 
 // offerText must not suggest that a route works: approval is up to an administrator.
-func offerText(state string) string {
+func offerText(state, approval, feature string) string {
 	switch state {
 	case "accepted":
-		return "the controller has the list; each route needs approval"
+		return "the controller has the list; " + approval
 	case "refused":
 		return "the controller refused the list"
 	case "unsupported":
-		return "the controller does not support subnet routes"
+		return "the controller does not support " + feature
 	default:
 		return "not sent yet"
 	}
@@ -802,13 +835,15 @@ func statusText(s statusResult) string {
 	if s.KeyChangePending {
 		text.WriteString("New keys wait for the controller to accept them.\n")
 	}
-	if s.DNSState != "" && s.DNSBaseDomain != "" {
+	if s.ExitState != "" && s.DNSState != "" && s.DNSBaseDomain == "" {
+		fmt.Fprintf(&text, "DNS through the exit node: %s\n", s.DNSState)
+	} else if s.DNSState != "" && s.DNSBaseDomain != "" {
 		fmt.Fprintf(&text, "Internal DNS: %s (%s)\n", s.DNSState, s.DNSBaseDomain)
 	} else if s.DNSState != "" {
 		fmt.Fprintf(&text, "Internal DNS: %s\n", s.DNSState)
 	}
 	if len(s.AdvertisedRoutes) != 0 {
-		fmt.Fprintf(&text, "Offered subnet routes: %s (%s)\n", strings.Join(s.AdvertisedRoutes, ", "), offerText(s.AdvertisedState))
+		fmt.Fprintf(&text, "Offered subnet routes: %s (%s)\n", strings.Join(s.AdvertisedRoutes, ", "), offerText(s.AdvertisedState, "each route needs approval", "subnet routes"))
 	}
 	if len(s.ForwardingOff) != 0 {
 		fmt.Fprintf(&text, "This host does not forward %s. Subnet routes need it: enable forwarding with sysctl.\n", strings.Join(s.ForwardingOff, " and "))
@@ -816,6 +851,7 @@ func statusText(s statusResult) string {
 	if len(s.RouteConflicts) != 0 {
 		fmt.Fprintf(&text, "Subnet routes not used, because this host is in the same network: %s\n", strings.Join(s.RouteConflicts, ", "))
 	}
+	writeExitStatus(&text, s)
 	fmt.Fprintf(&text, "Peers (%d visible):\n", len(s.Peers))
 	for _, peer := range s.Peers {
 		if peer.Path != "" {

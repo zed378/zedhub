@@ -42,6 +42,8 @@ func (h *fakeHostDNS) Restore(context.Context) error {
 
 func (h *fakeHostDNS) Previous() []netip.AddrPort { return nil }
 
+func (h *fakeHostDNS) Upstreams() []netip.AddrPort { return nil }
+
 func (h *fakeHostDNS) Refresh() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -295,7 +297,7 @@ func TestReverseZone(t *testing.T) {
 			t.Errorf("reverseZone(%s) = %q, want %q", prefix, got, want)
 		}
 	}
-	if d := routingDomains(&dns.Config{BaseDomain: "zedhub.internal"}); !slices.Equal(d, []string{"zedhub.internal"}) {
+	if d := routingDomains(&dns.Config{BaseDomain: "zedhub.internal"}, false); !slices.Equal(d, []string{"zedhub.internal"}) {
 		t.Errorf("domains %v", d)
 	}
 }

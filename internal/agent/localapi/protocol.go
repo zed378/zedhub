@@ -109,11 +109,21 @@ type StatusResult struct {
 	// Subnet routes (ADR-214): what this node offers, whether the controller took
 	// the list, the families that the kernel does not forward, and the approved
 	// routes that overlap a network of this host.
-	AdvertisedRoutes []string     `json:"advertisedRoutes,omitempty"`
-	AdvertisedState  string       `json:"advertisedState,omitempty"`
-	ForwardingOff    []string     `json:"forwardingOff,omitempty"`
-	RouteConflicts   []string     `json:"routeConflicts,omitempty"`
-	Peers            []PeerStatus `json:"peers"`
+	AdvertisedRoutes []string `json:"advertisedRoutes,omitempty"`
+	AdvertisedState  string   `json:"advertisedState,omitempty"`
+	ForwardingOff    []string `json:"forwardingOff,omitempty"`
+	RouteConflicts   []string `json:"routeConflicts,omitempty"`
+	// Exit nodes (ADR-216): what this node offers, and the exit that its user
+	// selected. ExitState is empty without a choice.
+	ExitOffered         []string     `json:"exitOffered,omitempty"`
+	ExitOfferedState    string       `json:"exitOfferedState,omitempty"`
+	ExitForwardingOff   []string     `json:"exitForwardingOff,omitempty"`
+	ExitSelected        string       `json:"exitSelected,omitempty"`
+	ExitState           string       `json:"exitState,omitempty"`
+	ExitAllowLAN        bool         `json:"exitAllowLAN,omitempty"`
+	ExitBlockedFamilies []string     `json:"exitBlockedFamilies,omitempty"`
+	ExitDNS             []string     `json:"exitDNS,omitempty"`
+	Peers               []PeerStatus `json:"peers"`
 }
 
 // PeerStatus contains only peers already present in the authorized netmap.
@@ -199,7 +209,7 @@ type NetcheckPortMapping struct {
 func (NetcheckResult) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
 func (NetcheckResult) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
-var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true}
+var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true, "exit": true}
 
 func ReadFrame(r io.Reader, max uint32) ([]byte, error) {
 	if max == 0 {
@@ -340,6 +350,9 @@ func ValidateRequest(req Request) error {
 		}
 	case "ping":
 		_, err := DecodePingRequest(req.Payload)
+		return err
+	case "exit":
+		_, err := DecodeExitRequest(req.Payload)
 		return err
 	}
 	return nil

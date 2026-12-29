@@ -229,6 +229,22 @@ func (m *Manager) Previous() []netip.AddrPort {
 	return slices.Clone(m.previous)
 }
 
+// Upstreams returns the resolvers of the host itself, also before Apply. It
+// changes nothing.
+func (m *Manager) Upstreams() []netip.AddrPort {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	path := m.resolvConfPath
+	if m.isResolvedSymlink() {
+		path = m.resolvedResolv
+	}
+	data, err := readRegularBounded(path, maxOriginalBytes, false, 0)
+	if err != nil || hasManagedMarker(data) {
+		return slices.Clone(m.previous)
+	}
+	return parsePreviousResolvers(data, m.cfg.Listen)
+}
+
 // Refresh re-reads the host's previous resolvers after a network change. It
 // returns ErrModified if another program replaced the managed resolv.conf.
 func (m *Manager) Refresh() error {

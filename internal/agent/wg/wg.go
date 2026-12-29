@@ -116,6 +116,13 @@ type ManagerConfig struct {
 	ListenPort    int
 }
 
+// ExitRouting is what the user chose about an exit node (ADR-216).
+type ExitRouting struct {
+	Selected bool
+	// AllowLAN keeps directly attached networks reachable outside the tunnel.
+	AllowLAN bool
+}
+
 // Dataplane is the WireGuard/link/address/route contract driven by the P1-09
 // deny barrier.
 type Dataplane interface {
@@ -171,7 +178,31 @@ func ValidateDeviceSpec(spec DeviceSpec) error {
 			addresses[p.Addr()] = true
 		}
 	}
+	if err := validateExitRoutes(spec.Peers); err != nil {
+		return err
+	}
 	return validateSubnetRoutes(spec.Peers, addresses)
+}
+
+// validateExitRoutes allows default routes for one peer alone, the exit that the
+// user selected (hard rule 6, AB-19).
+func validateExitRoutes(peers []admission.WireGuardPeer) error {
+	found := false
+	for _, peer := range peers {
+		if len(peer.ExitRoutes) == 0 {
+			continue
+		}
+		if found || len(peer.ExitRoutes) > len(subnet.Defaults) {
+			return fmt.Errorf("%w: more than one exit", ErrInvalidConfig)
+		}
+		found = true
+		for i, r := range peer.ExitRoutes {
+			if !slices.Contains(subnet.Defaults[:], r) || slices.Contains(peer.ExitRoutes[:i], r) {
+				return fmt.Errorf("%w: invalid exit route", ErrInvalidConfig)
+			}
+		}
+	}
+	return nil
 }
 
 // validateSubnetRoutes allows one peer for each address behind a subnet router.
@@ -214,6 +245,7 @@ func BuildDeviceSpec(priv PrivateKey, listenPort int, view *admission.ValidatedV
 	for i := range spec.Peers {
 		spec.Peers[i].AllowedIPs = slices.Clone(view.Peers[i].AllowedIPs)
 		spec.Peers[i].Routes = slices.Clone(view.Peers[i].Routes)
+		spec.Peers[i].ExitRoutes = slices.Clone(view.Peers[i].ExitRoutes)
 		if view.Peers[i].Endpoint != nil {
 			ep := *view.Peers[i].Endpoint
 			spec.Peers[i].Endpoint = &ep

@@ -39,6 +39,12 @@ const (
 	DNSModeNone     = "none"
 )
 
+// Address families of an exit offer.
+const (
+	FamilyIPv4 = "ipv4"
+	FamilyIPv6 = "ipv6"
+)
+
 var ErrInvalidConfig = errors.New("invalid agent configuration")
 
 // Config is the non-secret root-owned zedhubd configuration.
@@ -59,6 +65,9 @@ type Config struct {
 	// AdvertiseRoutes are the prefixes behind this node in ascending order. An
 	// administrator approves each one before it has an effect (ADR-214).
 	AdvertiseRoutes []netip.Prefix `json:"advertiseRoutes,omitempty"`
+	// AdvertiseExit offers this node as an exit for "ipv4", "ipv6" or both. An
+	// administrator approves each family before it has an effect (ADR-216).
+	AdvertiseExit []string `json:"advertiseExit,omitempty"`
 
 	rootCAs      *x509.CertPool
 	relayRootCAs *x509.CertPool
@@ -92,8 +101,9 @@ func Parse(data []byte) (*Config, error) {
 		DNSMode       json.RawMessage
 		DNSListen     json.RawMessage
 		Routes        json.RawMessage
+		Exit          json.RawMessage
 	}
-	seen := make(map[string]struct{}, 13)
+	seen := make(map[string]struct{}, 14)
 	for d.More() {
 		keyToken, err := d.Token()
 		if err != nil {
@@ -138,6 +148,8 @@ func Parse(data []byte) (*Config, error) {
 			raw.DNSListen = value
 		case "advertiseRoutes":
 			raw.Routes = value
+		case "advertiseExit":
+			raw.Exit = value
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -196,6 +208,9 @@ func Parse(data []byte) (*Config, error) {
 		return nil, ErrInvalidConfig
 	}
 	if cfg.AdvertiseRoutes, err = advertisedRoutes(raw.Routes); err != nil {
+		return nil, ErrInvalidConfig
+	}
+	if cfg.AdvertiseExit, err = advertisedExit(raw.Exit); err != nil {
 		return nil, ErrInvalidConfig
 	}
 	cfg.InterfaceName = DefaultInterfaceName
@@ -314,6 +329,28 @@ func advertisedRoutes(raw json.RawMessage) ([]netip.Prefix, error) {
 		out = append(out, p)
 	}
 	slices.SortFunc(out, subnet.Compare)
+	return out, nil
+}
+
+// OffersExit reports whether this node offers to be an exit for a family.
+func (c *Config) OffersExit(family string) bool { return slices.Contains(c.AdvertiseExit, family) }
+
+func advertisedExit(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var list []*string
+	if err := json.Unmarshal(raw, &list); err != nil || list == nil {
+		return nil, ErrInvalidConfig
+	}
+	var out []string
+	for _, s := range list {
+		if s == nil || *s != FamilyIPv4 && *s != FamilyIPv6 || slices.Contains(out, *s) {
+			return nil, ErrInvalidConfig
+		}
+		out = append(out, *s)
+	}
+	slices.Sort(out)
 	return out, nil
 }
 

@@ -842,13 +842,17 @@ func (r *Receiver) CheckLease(ctx context.Context) bool {
 	} else if monoNow.Before(r.monoDeadline) {
 		return true
 	}
+	r.endViewLocked(ctx)
+	return false
+}
+
+func (r *Receiver) endViewLocked(ctx context.Context) {
 	r.expireInstalledLocked()
 	r.applier.OnIntegrityError(ctx, ErrLeaseExpired)
 	r.updateStatusLocked()
 	if r.onLeaseExpired != nil {
 		r.onLeaseExpired()
 	}
-	return false
 }
 
 // RunLeaseMonitor periodically checks monotonic lease validity until ctx is canceled.

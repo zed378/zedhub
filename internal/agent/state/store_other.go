@@ -39,3 +39,12 @@ func (*FileStore) AdoptNodeKey(ExpectedBinding) error {
 func (*FileStore) Invalidate() error {
 	return ErrUnsupportedPlatform
 }
+
+// LoadExit returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) LoadExit() (*ExitChoice, error) { return nil, ErrUnsupportedPlatform }
+
+// SaveExit returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) SaveExit(ExitChoice) error { return ErrUnsupportedPlatform }
+
+// ClearExit returns ErrUnsupportedPlatform on non-Linux operating systems.
+func (*FileStore) ClearExit() error { return ErrUnsupportedPlatform }

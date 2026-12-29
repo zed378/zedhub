@@ -167,6 +167,10 @@ func (e *EventLogger) DNS(reason string, failed bool) { e.disco("dns", reason, f
 // Subnets reports the state of subnet routes without prefixes (ADR-214, AB-21).
 func (e *EventLogger) Subnets(reason string, failed bool) { e.disco("subnet_routes", reason, failed) }
 
+// Exits records what happens to the exit of this host. It never names the exit
+// (AB-21).
+func (e *EventLogger) Exits(reason string, failed bool) { e.disco("exit", reason, failed) }
+
 func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 	if e == nil {
 		return
@@ -195,6 +199,8 @@ func (e *EventLogger) disco(event, reason string, failed bool, attrs ...any) {
 		allowed = []string{"active", "disabled", "unavailable", "host_failed", "listen_failed", "modified_externally", "restore_failed", dns.ReasonUpstreamFailed, dns.ReasonUpstreamLoop, dns.ReasonMalformed, dns.ReasonRateLimited}
 	case "subnet_routes":
 		allowed = []string{offerAccepted, offerRefused, offerUnsupported, "refresh_failed", "conflict", "forwarding_off"}
+	case "exit":
+		allowed = []string{offerAccepted, offerRefused, offerUnsupported, "selected", "cleared", "revoked", "choice_unreadable", "routing_failed", "save_failed", "install_failed", "clear_failed", "refresh_failed", "forwarding_off"}
 	case "network":
 		allowed = []string{"changed", "monitor_degraded"}
 	default:

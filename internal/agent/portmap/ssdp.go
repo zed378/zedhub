@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/diag"
 )
 
@@ -167,11 +168,16 @@ func ssdpDiscover(ctx context.Context, r Request, search netip.AddrPort, retryDe
 	defer cancel()
 
 	// Unconnected UDP4 socket so answers can come from any port on Request.Gateway.
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: r.Source.AsSlice(), Port: 0})
+	listen := net.ListenConfig{Control: bypass.Control}
+	packets, err := listen.ListenPacket(sctx, "udp4", netip.AddrPortFrom(r.Source, 0).String())
 	if err != nil {
 		return ssdpLocation{}, ErrNotOffered
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = packets.Close() }()
+	conn, ok := packets.(*net.UDPConn)
+	if !ok {
+		return ssdpLocation{}, ErrNotOffered
+	}
 
 	// Join cancellation helper before closing conn so no goroutine survives.
 	done := make(chan struct{})

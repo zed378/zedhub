@@ -71,14 +71,18 @@ func (s *subnetService) controlConfig() *control.RoutesConfig {
 	return &control.RoutesConfig{Prefixes: prefixStrings(s.offered), OnAnswer: s.answered}
 }
 
-func (s *subnetService) answered(a control.RoutesAnswer) {
-	state := offerUnsupported
+func offerState(a control.OfferAnswer) string {
 	switch a {
-	case control.RoutesAccepted:
-		state = offerAccepted
-	case control.RoutesRefused:
-		state = offerRefused
+	case control.OfferAccepted:
+		return offerAccepted
+	case control.OfferRefused:
+		return offerRefused
 	}
+	return offerUnsupported
+}
+
+func (s *subnetService) answered(a control.OfferAnswer) {
+	state := offerState(a)
 	s.mu.Lock()
 	changed := s.state != state
 	s.state = state

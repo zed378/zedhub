@@ -36,6 +36,14 @@ func (*Manager) Teardown(context.Context) error { return ErrUnsupportedPlatform 
 // RefreshRoutes returns ErrUnsupportedPlatform.
 func (*Manager) RefreshRoutes(context.Context) error { return ErrUnsupportedPlatform }
 
+// SetExit returns ErrUnsupportedPlatform.
+func (*Manager) SetExit(context.Context, ExitRouting) error { return ErrUnsupportedPlatform }
+
+// LocalNetworks returns ErrUnsupportedPlatform.
+func (*Manager) LocalNetworks(context.Context) ([]netip.Prefix, error) {
+	return nil, ErrUnsupportedPlatform
+}
+
 // RouteConflicts returns nil because no route is installed outside Linux.
 func (*Manager) RouteConflicts() []netip.Prefix { return nil }
 

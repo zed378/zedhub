@@ -87,15 +87,15 @@ func TestSubnetServiceStatesAndEvents(t *testing.T) {
 	}
 
 	steps := []struct {
-		answer    control.RoutesAnswer
+		answer    control.OfferAnswer
 		wantState string
 		wantEv    []subnetEvent
 	}{
-		{control.RoutesAccepted, offerAccepted, []subnetEvent{{offerAccepted, false}}},
+		{control.OfferAccepted, offerAccepted, []subnetEvent{{offerAccepted, false}}},
 		// Repeating the same state emits no duplicate event.
-		{control.RoutesAccepted, offerAccepted, []subnetEvent{{offerAccepted, false}}},
-		{control.RoutesRefused, offerRefused, []subnetEvent{{offerAccepted, false}, {offerRefused, true}}},
-		{control.RoutesUnsupported, offerUnsupported, []subnetEvent{{offerAccepted, false}, {offerRefused, true}, {offerUnsupported, true}}},
+		{control.OfferAccepted, offerAccepted, []subnetEvent{{offerAccepted, false}}},
+		{control.OfferRefused, offerRefused, []subnetEvent{{offerAccepted, false}, {offerRefused, true}}},
+		{control.OfferUnsupported, offerUnsupported, []subnetEvent{{offerAccepted, false}, {offerRefused, true}, {offerUnsupported, true}}},
 	}
 	for _, step := range steps {
 		cfg.OnAnswer(step.answer)
@@ -160,7 +160,7 @@ func TestSubnetServiceStatusEmptyWithoutRoutes(t *testing.T) {
 	events := &fakeSubnetEvents{}
 	s := newSubnetService(nil, router, events)
 	s.forwarding = func(bool) bool { return false }
-	s.answered(control.RoutesRefused)
+	s.answered(control.OfferRefused)
 	var st lifecycle.Status
 	s.fill(&st)
 	if len(st.AdvertisedRoutes) != 0 || st.AdvertisedState != "" || len(st.ForwardingOff) != 0 || len(st.RouteConflicts) != 0 {

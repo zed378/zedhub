@@ -21,6 +21,8 @@ var (
 	ErrResetIncomplete = errors.New("agent bootstrap: identity reset incomplete")
 	// ErrResetRefused reports a reset that changed nothing (ADR-162).
 	ErrResetRefused = errors.New("agent bootstrap: identity reset refused")
+	// ErrClearExit reports that the traffic can still be blocked (ADR-216).
+	ErrClearExit = errors.New("agent bootstrap: clearing the exit failed")
 )
 
 // Options contains process inputs only; credentials enter through the local API.
@@ -71,6 +73,12 @@ func Run(ctx context.Context, opts Options) error { return platformRun(ctx, opts
 // next start creates a new node identity (ADR-162).
 func ResetIdentity(ctx context.Context, configPath string) error {
 	return platformReset(ctx, configPath)
+}
+
+// ClearExit ends the choice of an exit on a stopped agent and gives the host its
+// direct way to the internet back (ADR-216).
+func ClearExit(ctx context.Context, configPath string) error {
+	return platformClearExit(ctx, configPath)
 }
 
 func run(ctx context.Context, opts Options, d dependencies) (result error) {

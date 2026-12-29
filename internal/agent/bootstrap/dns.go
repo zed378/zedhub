@@ -37,6 +37,7 @@ type hostResolver interface {
 	Restore(context.Context) error
 	Previous() []netip.AddrPort
 	Refresh() error
+	Upstreams() []netip.AddrPort
 }
 
 type dnsEvents interface {
@@ -56,6 +57,9 @@ type dnsService struct {
 	wake   chan struct{}
 	// previous is a copy, because the host resolver holds its lock during commands.
 	previous atomic.Pointer[[]netip.AddrPort]
+	// exit holds the resolvers behind the selected exit. While it is set, every
+	// query of the host comes here, and none goes to the previous resolvers.
+	exit atomic.Pointer[[]netip.AddrPort]
 
 	mu      sync.Mutex
 	want    *dns.Config // nil while DNS is off for the network
@@ -95,6 +99,20 @@ func (s *dnsService) clearNames() {
 	if s.server != nil {
 		s.server.Set(&empty)
 	}
+}
+
+// setExit takes over the resolvers behind an exit; none ends it.
+func (s *dnsService) setExit(servers []netip.Addr) {
+	var next *[]netip.AddrPort
+	if len(servers) != 0 {
+		list := make([]netip.AddrPort, len(servers))
+		for i, a := range servers {
+			list[i] = netip.AddrPortFrom(a, 53)
+		}
+		next = &list
+	}
+	s.exit.Store(next)
+	s.networkChanged() // answers from the other resolvers are not valid here
 }
 
 func (s *dnsService) networkChanged() {
@@ -150,7 +168,8 @@ func (s *dnsService) reconcile(ctx context.Context) {
 	want, moved := s.want, s.moved
 	s.moved = false
 	s.mu.Unlock()
-	if want == nil {
+	exit := s.exit.Load() != nil
+	if want == nil && !exit {
 		s.turnOff(ctx)
 		return
 	}
@@ -167,7 +186,7 @@ func (s *dnsService) reconcile(ctx context.Context) {
 		s.report(dnsUnavailable, "modified_externally", true)
 		return
 	}
-	err := s.host.Apply(ctx, hostdns.Config{Interface: s.ifname, Listen: s.listen, Domains: routingDomains(want)})
+	err := s.host.Apply(ctx, hostdns.Config{Interface: s.ifname, Listen: s.listen, Domains: routingDomains(want, exit)})
 	s.storePrevious()
 	if !errors.Is(err, hostdns.ErrUnavailable) {
 		s.applied = true // also after a failure in the middle
@@ -187,13 +206,18 @@ func (s *dnsService) startServer() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.server != nil {
+		if s.want == nil {
+			s.server.Set(&dns.Config{}) // only an exit still needs the resolver
+		}
 		return nil
 	}
-	server, err := dns.New(dns.Options{Listen: s.listen, Previous: s.previousResolvers, Observe: func(reason string) { s.events.DNS(reason, true) }})
+	server, err := dns.New(dns.Options{Listen: s.listen, Previous: s.forwarders, Observe: func(reason string) { s.events.DNS(reason, true) }})
 	if err != nil {
 		return err
 	}
-	server.Set(s.want)
+	if s.want != nil {
+		server.Set(s.want)
+	}
 	if err := server.Start(); err != nil {
 		return err
 	}
@@ -213,6 +237,13 @@ func (s *dnsService) refresh(moved bool) {
 	if s.server != nil {
 		s.server.Flush()
 	}
+}
+
+func (s *dnsService) forwarders() []netip.AddrPort {
+	if p := s.exit.Load(); p != nil {
+		return *p
+	}
+	return s.previousResolvers()
 }
 
 func (s *dnsService) previousResolvers() []netip.AddrPort {
@@ -322,9 +353,17 @@ func dnsConfigOf(view *controlv1.NetmapSnapshot) *dns.Config {
 	return cfg
 }
 
-// routingDomains lists what the host must ask the agent for.
-func routingDomains(cfg *dns.Config) []string {
-	domains := []string{cfg.BaseDomain}
+// routingDomains lists what the host must ask the agent for. cfg is nil while DNS
+// is off for the network.
+func routingDomains(cfg *dns.Config, exit bool) []string {
+	var domains []string
+	if exit {
+		domains = append(domains, ".")
+	}
+	if cfg == nil {
+		return domains
+	}
+	domains = append(domains, cfg.BaseDomain)
 	for _, r := range cfg.Routes {
 		domains = append(domains, r.Domain)
 	}

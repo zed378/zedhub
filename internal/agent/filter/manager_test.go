@@ -59,6 +59,15 @@ func nftHelper(ctx context.Context, dir string, args []string, stdin io.Reader, 
 		_, _ = stderr.Write(bytes.Repeat([]byte("x"), 8193))
 		return 0
 	}
+	if len(args) == 5 && args[4] == "zhlab-smoke_nat" {
+		// The NAT table of fixturePolicy, unless a test stored another listing.
+		b, err := os.ReadFile(filepath.Join(dir, "nat"))
+		if err != nil {
+			return 2
+		}
+		_, _ = stdout.Write(b)
+		return 0
+	}
 	if len(args) > 0 && args[0] == "-j" {
 		b, err := os.ReadFile(state)
 		if errors.Is(err, os.ErrNotExist) {
@@ -235,7 +244,7 @@ func testNFTManager(t *testing.T, fixture string) (*nftManager, string) {
 func testNFTProcess(t *testing.T, fixture string) (*nftManager, string) {
 	t.Helper()
 	dir := t.TempDir()
-	for _, name := range []string{"closed", "open", "live"} {
+	for _, name := range []string{"closed", "open", "live", "nat"} {
 		if err := os.WriteFile(filepath.Join(dir, name), readFixture(t, name), 0600); err != nil {
 			t.Fatal(err)
 		}

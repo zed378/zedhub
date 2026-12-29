@@ -17,12 +17,8 @@ import (
 )
 
 const (
-	// zedhubRouteProtocol marks host routes installed by zedhubd in RT_TABLE_MAIN.
+	// zedhubRouteProtocol marks the routes and rules that zedhubd installs.
 	zedhubRouteProtocol uint8 = 99
-
-	// subnetRouteMetric lets every other route of the host to the same prefix win,
-	// also one that appears before the agent notices it (ADR-214, initial value).
-	subnetRouteMetric uint32 = 32000
 
 	netlinkIOTimeout = 5 * time.Second
 	// ADR-120, PG-35: initial values for one whole dump, not each multipart
@@ -150,7 +146,7 @@ func (c *netlinkClient) roundTrip(msgType, flags uint16, body []byte) (result []
 	}
 	defer func() {
 		var errno unix.Errno
-		if resultErr != nil && !errors.As(resultErr, &errno) && msgType != unix.RTM_GETLINK && msgType != unix.RTM_GETADDR && msgType != unix.RTM_GETROUTE {
+		if resultErr != nil && !errors.As(resultErr, &errno) && msgType != unix.RTM_GETLINK && msgType != unix.RTM_GETADDR && msgType != unix.RTM_GETROUTE && msgType != unix.RTM_GETRULE {
 			// P1-09: after sending, a failed receive cannot establish the
 			// mutation outcome. Require isolation before another apply.
 			c.uncertain = true
@@ -545,25 +541,50 @@ func (c *netlinkClient) deleteLink(ifindex int32) error {
 }
 
 func (c *netlinkClient) listAddrs(ifindex int32) ([]netip.Prefix, error) {
-	return c.dumpAddrs(ifindex, true)
-}
-
-// listOtherAddrs returns the addresses of all interfaces except ifindex.
-func (c *netlinkClient) listOtherAddrs(ifindex int32) ([]netip.Prefix, error) {
-	return c.dumpAddrs(ifindex, false)
-}
-
-func (c *netlinkClient) dumpAddrs(ifindex int32, own bool) ([]netip.Prefix, error) {
 	if ifindex <= 0 {
 		return nil, errors.New("netlink: invalid ifindex")
 	}
-	targetIdx := uint32(ifindex) // #nosec G115 -- validated > 0
+	all, err := c.dumpAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, a := range all {
+		if a.ifindex == ifindex {
+			out = append(out, a.prefix)
+		}
+	}
+	return out, nil
+}
+
+// listOtherAddrs returns the addresses of all interfaces except ifindex, which
+// is 0 without a link of the agent.
+func (c *netlinkClient) listOtherAddrs(ifindex int32) ([]netip.Prefix, error) {
+	all, err := c.dumpAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Prefix
+	for _, a := range all {
+		if a.ifindex != ifindex {
+			out = append(out, a.prefix)
+		}
+	}
+	return out, nil
+}
+
+type hostAddr struct {
+	ifindex int32
+	prefix  netip.Prefix // not masked
+}
+
+func (c *netlinkClient) dumpAddrs() ([]hostAddr, error) {
 	body := marshalIfAddrmsg(unix.IfAddrmsg{Family: unix.AF_UNSPEC})
 	msgs, err := c.roundTrip(unix.RTM_GETADDR, unix.NLM_F_REQUEST|unix.NLM_F_DUMP, body)
 	if err != nil {
 		return nil, err
 	}
-	var out []netip.Prefix
+	var out []hostAddr
 	for _, msg := range msgs {
 		if msg.hdr.Type != unix.RTM_NEWADDR {
 			continue
@@ -572,7 +593,7 @@ func (c *netlinkClient) dumpAddrs(ifindex int32, own bool) ([]netip.Prefix, erro
 		if err != nil {
 			return nil, err
 		}
-		if (ifa.Index == targetIdx) != own || ifa.Scope != unix.RT_SCOPE_UNIVERSE {
+		if ifa.Scope != unix.RT_SCOPE_UNIVERSE {
 			continue
 		}
 		attrs, err := parseAttrs(rest)
@@ -589,7 +610,7 @@ func (c *netlinkClient) dumpAddrs(ifindex int32, own bool) ([]netip.Prefix, erro
 			if addr.IsLinkLocalUnicast() {
 				continue
 			}
-			out = append(out, netip.PrefixFrom(addr, int(ifa.Prefixlen)))
+			out = append(out, hostAddr{int32(ifa.Index), netip.PrefixFrom(addr, int(ifa.Prefixlen))}) // #nosec G115 -- kernel ifindex fits int32
 		}
 	}
 	return out, nil
@@ -631,68 +652,108 @@ func (c *netlinkClient) changeAddr(msgType, flags uint16, ifindex int32, pfx net
 	return err
 }
 
-func (c *netlinkClient) listRoutes(ifindex int32) ([]netip.Prefix, error) {
-	if ifindex <= 0 {
-		return nil, errors.New("netlink: invalid ifindex")
-	}
-	targetIdx := uint32(ifindex) // #nosec G115 -- validated > 0
+// route is one route that the agent installs or finds on its own link.
+type route struct {
+	table  uint32
+	typ    uint8
+	oif    int32 // 0 for a blackhole
+	dst    netip.Prefix
+	metric uint32
+	src    netip.Addr // IPv4 only
+}
+
+type listedRoute struct {
+	route
+	protocol uint8
+}
+
+// dumpRoutes returns the unicast and blackhole routes of the main table and of
+// the tables of the agent.
+func (c *netlinkClient) dumpRoutes() ([]listedRoute, error) {
 	body := marshalRtMsg(unix.RtMsg{Family: unix.AF_UNSPEC})
 	msgs, err := c.roundTrip(unix.RTM_GETROUTE, unix.NLM_F_REQUEST|unix.NLM_F_DUMP, body)
 	if err != nil {
 		return nil, err
 	}
-	var out []netip.Prefix
+	var out []listedRoute
 	for _, msg := range msgs {
 		if msg.hdr.Type != unix.RTM_NEWROUTE {
 			continue
 		}
-		rtm, rest, err := parseRtMsg(msg.data)
+		r, ok, err := parseRoute(msg.data)
 		if err != nil {
 			return nil, err
 		}
-		if rtm.Table != unix.RT_TABLE_MAIN || rtm.Type != unix.RTN_UNICAST {
-			continue
+		if ok {
+			out = append(out, r)
 		}
-		attrs, err := parseAttrs(rest)
-		if err != nil {
-			return nil, err
-		}
-		var oif uint32
-		var hasOIF bool
-		var dstRaw []byte
-		for _, a := range attrs {
-			switch a.typ {
-			case unix.RTA_OIF:
-				if len(a.val) >= 4 {
-					oif = binary.NativeEndian.Uint32(a.val[:4])
-					hasOIF = true
-				}
-			case unix.RTA_DST:
-				dstRaw = a.val
+	}
+	return out, nil
+}
+
+func parseRoute(raw []byte) (listedRoute, bool, error) {
+	rtm, rest, err := parseRtMsg(raw)
+	if err != nil {
+		return listedRoute{}, false, err
+	}
+	if rtm.Type != unix.RTN_UNICAST && rtm.Type != unix.RTN_BLACKHOLE {
+		return listedRoute{}, false, nil
+	}
+	attrs, err := parseAttrs(rest)
+	if err != nil {
+		return listedRoute{}, false, err
+	}
+	r := listedRoute{route: route{table: uint32(rtm.Table), typ: rtm.Type}, protocol: rtm.Protocol}
+	var dst netip.Addr
+	switch rtm.Family {
+	case unix.AF_INET:
+		dst = netip.IPv4Unspecified()
+	case unix.AF_INET6:
+		dst = netip.IPv6Unspecified()
+	default:
+		return listedRoute{}, false, nil
+	}
+	for _, a := range attrs {
+		switch {
+		case a.typ == unix.RTA_TABLE && len(a.val) >= 4:
+			// The header has no room for a table number above 255.
+			r.table = binary.NativeEndian.Uint32(a.val)
+		case a.typ == unix.RTA_OIF && len(a.val) >= 4 && rtm.Type == unix.RTN_UNICAST:
+			r.oif = int32(binary.NativeEndian.Uint32(a.val)) // #nosec G115 -- kernel ifindex fits int32
+		case a.typ == unix.RTA_PRIORITY && len(a.val) >= 4:
+			r.metric = binary.NativeEndian.Uint32(a.val)
+		case a.typ == unix.RTA_DST:
+			if parsed, ok := netip.AddrFromSlice(a.val); ok {
+				dst = parsed
 			}
+		case a.typ == unix.RTA_PREFSRC && rtm.Family == unix.AF_INET:
+			r.src, _ = netip.AddrFromSlice(a.val)
 		}
-		if !hasOIF || oif != targetIdx {
-			continue
+	}
+	switch r.table {
+	case unix.RT_TABLE_MAIN, overlayTable, lanTable, exitTable:
+	default:
+		return listedRoute{}, false, nil
+	}
+	r.dst = netip.PrefixFrom(dst, int(rtm.Dst_len))
+	return r, true, nil
+}
+
+// listRoutes returns the routes to peers on the link. One in the main table is
+// not from this version of the agent and fails the verification.
+func (c *netlinkClient) listRoutes(ifindex int32) ([]route, error) {
+	if ifindex <= 0 {
+		return nil, errors.New("netlink: invalid ifindex")
+	}
+	all, err := c.dumpRoutes()
+	if err != nil {
+		return nil, err
+	}
+	var out []route
+	for _, r := range all {
+		if r.oif == ifindex && r.table != exitTable && r.table != lanTable && !isKernelAddressRoute(r.protocol, r.dst) {
+			out = append(out, r.route)
 		}
-		var dstAddr netip.Addr
-		if len(dstRaw) == 0 {
-			switch rtm.Family {
-			case unix.AF_INET:
-				dstAddr = netip.IPv4Unspecified()
-			case unix.AF_INET6:
-				dstAddr = netip.IPv6Unspecified()
-			}
-		} else if parsed, ok := netip.AddrFromSlice(dstRaw); ok {
-			dstAddr = parsed
-		}
-		if !dstAddr.IsValid() {
-			continue
-		}
-		dst := netip.PrefixFrom(dstAddr, int(rtm.Dst_len))
-		if isKernelAddressRoute(rtm.Protocol, dst) {
-			continue
-		}
-		out = append(out, dst)
 	}
 	return out, nil
 }
@@ -709,48 +770,155 @@ func isKernelAddressRoute(protocol uint8, dst netip.Prefix) bool {
 }
 
 func (c *netlinkClient) addRoute(ifindex int32, dst netip.Prefix) error {
-	return c.changeRoute(unix.RTM_NEWROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_REPLACE, ifindex, dst, 0)
+	return c.changeRoute(unix.RTM_NEWROUTE, unix.NLM_F_CREATE|unix.NLM_F_REPLACE, peerRoute(ifindex, dst))
 }
 
-// addSubnetRoute never replaces a route of the host.
-func (c *netlinkClient) addSubnetRoute(ifindex int32, dst netip.Prefix) error {
-	return c.changeRoute(unix.RTM_NEWROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_EXCL, ifindex, dst, subnetRouteMetric)
+func peerRoute(ifindex int32, dst netip.Prefix) route {
+	return route{table: overlayTable, typ: unix.RTN_UNICAST, oif: ifindex, dst: dst}
 }
 
-func (c *netlinkClient) delRoute(ifindex int32, dst netip.Prefix) error {
-	err := c.changeRoute(unix.RTM_DELROUTE, unix.NLM_F_REQUEST|unix.NLM_F_ACK, ifindex, dst, 0)
+func (c *netlinkClient) delRoute(r route) error {
+	err := c.changeRoute(unix.RTM_DELROUTE, 0, r)
 	if errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) {
 		return nil
 	}
 	return err
 }
 
-func (c *netlinkClient) changeRoute(msgType, flags uint16, ifindex int32, dst netip.Prefix, metric uint32) error {
-	if ifindex <= 0 || !dst.IsValid() {
+func (c *netlinkClient) changeRoute(msgType, flags uint16, r route) error {
+	if !r.dst.IsValid() || r.oif < 0 || (r.typ == unix.RTN_UNICAST) != (r.oif > 0) {
 		return errors.New("netlink: invalid route target")
 	}
-	addr := dst.Addr()
-	var family, scope uint8
+	addr := r.dst.Addr()
+	family, scope := uint8(unix.AF_INET6), uint8(unix.RT_SCOPE_UNIVERSE)
 	if addr.Is4() {
 		family = unix.AF_INET
-		scope = unix.RT_SCOPE_LINK
-	} else {
-		family = unix.AF_INET6
-		scope = unix.RT_SCOPE_UNIVERSE
+		if r.typ == unix.RTN_UNICAST {
+			scope = unix.RT_SCOPE_LINK
+		}
 	}
 	body := marshalRtMsg(unix.RtMsg{
 		Family:   family,
-		Dst_len:  uint8(dst.Bits()), // #nosec G115 -- CIDR bits <= 128
-		Table:    unix.RT_TABLE_MAIN,
+		Dst_len:  uint8(r.dst.Bits()), // #nosec G115 -- CIDR bits <= 128
 		Protocol: zedhubRouteProtocol,
 		Scope:    scope,
-		Type:     unix.RTN_UNICAST,
+		Type:     r.typ,
 	})
+	body = appendUint32Attr(body, unix.RTA_TABLE, r.table)
 	body = appendAttr(body, unix.RTA_DST, addr.AsSlice())
-	body = appendUint32Attr(body, unix.RTA_OIF, uint32(ifindex)) // #nosec G115 -- validated > 0
-	if metric != 0 {
-		body = appendUint32Attr(body, unix.RTA_PRIORITY, metric)
+	if r.oif > 0 {
+		body = appendUint32Attr(body, unix.RTA_OIF, uint32(r.oif)) // #nosec G115 -- checked above
 	}
-	_, err := c.roundTrip(msgType, flags, body)
+	if r.metric != 0 {
+		body = appendUint32Attr(body, unix.RTA_PRIORITY, r.metric)
+	}
+	if r.src.Is4() {
+		body = appendAttr(body, unix.RTA_PREFSRC, r.src.AsSlice())
+	}
+	_, err := c.roundTrip(msgType, flags|unix.NLM_F_REQUEST|unix.NLM_F_ACK, body)
+	return err
+}
+
+// rule is one policy routing rule of the agent.
+type rule struct {
+	v6       bool
+	priority uint32
+	mark     uint32 // compared under itself as the mask; 0 matches every packet
+	table    uint32
+	protocol uint8 // with dport: only this transport protocol and port
+	dport    uint16
+}
+
+// fibRuleHdrLen is the size of struct fib_rule_hdr.
+const fibRuleHdrLen = 12
+
+func (r rule) marshal() []byte {
+	body := make([]byte, fibRuleHdrLen)
+	body[0] = unix.AF_INET
+	if r.v6 {
+		body[0] = unix.AF_INET6
+	}
+	body[7] = unix.FR_ACT_TO_TBL
+	body = appendUint32Attr(body, unix.FRA_PRIORITY, r.priority)
+	body = appendUint32Attr(body, unix.FRA_TABLE, r.table)
+	body = appendAttr(body, unix.FRA_PROTOCOL, []byte{zedhubRouteProtocol})
+	if r.mark != 0 {
+		body = appendUint32Attr(body, unix.FRA_FWMARK, r.mark)
+		body = appendUint32Attr(body, unix.FRA_FWMASK, r.mark)
+	}
+	if r.dport != 0 {
+		body = appendAttr(body, unix.FRA_IP_PROTO, []byte{r.protocol})
+		var ports [4]byte
+		binary.NativeEndian.PutUint16(ports[:2], r.dport)
+		binary.NativeEndian.PutUint16(ports[2:], r.dport)
+		body = appendAttr(body, unix.FRA_DPORT_RANGE, ports[:])
+	}
+	return body
+}
+
+// parseRule returns false for a rule that the agent did not install.
+func parseRule(raw []byte) (rule, bool, error) {
+	if len(raw) < fibRuleHdrLen {
+		return rule{}, false, errors.New("netlink: truncated rule")
+	}
+	attrs, err := parseAttrs(raw[fibRuleHdrLen:])
+	if err != nil {
+		return rule{}, false, err
+	}
+	r := rule{v6: raw[0] == unix.AF_INET6, table: uint32(raw[4])}
+	own := false
+	for _, a := range attrs {
+		switch {
+		case a.typ == unix.FRA_PROTOCOL && len(a.val) >= 1:
+			own = a.val[0] == zedhubRouteProtocol
+		case a.typ == unix.FRA_PRIORITY && len(a.val) >= 4:
+			r.priority = binary.NativeEndian.Uint32(a.val)
+		case a.typ == unix.FRA_TABLE && len(a.val) >= 4:
+			r.table = binary.NativeEndian.Uint32(a.val)
+		case a.typ == unix.FRA_FWMARK && len(a.val) >= 4:
+			r.mark = binary.NativeEndian.Uint32(a.val)
+		case a.typ == unix.FRA_IP_PROTO && len(a.val) >= 1:
+			r.protocol = a.val[0]
+		case a.typ == unix.FRA_DPORT_RANGE && len(a.val) >= 4:
+			r.dport = binary.NativeEndian.Uint16(a.val)
+		}
+	}
+	return r, own && (raw[0] == unix.AF_INET || r.v6), nil
+}
+
+func (c *netlinkClient) listRules() ([]rule, error) {
+	msgs, err := c.roundTrip(unix.RTM_GETRULE, unix.NLM_F_REQUEST|unix.NLM_F_DUMP, make([]byte, fibRuleHdrLen))
+	if err != nil {
+		return nil, err
+	}
+	var out []rule
+	for _, msg := range msgs {
+		if msg.hdr.Type != unix.RTM_NEWRULE {
+			continue
+		}
+		r, own, err := parseRule(msg.data)
+		if err != nil {
+			return nil, err
+		}
+		if own {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (c *netlinkClient) addRule(r rule) error {
+	_, err := c.roundTrip(unix.RTM_NEWRULE, unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_EXCL, r.marshal())
+	if errors.Is(err, unix.EEXIST) {
+		return nil
+	}
+	return err
+}
+
+func (c *netlinkClient) delRule(r rule) error {
+	_, err := c.roundTrip(unix.RTM_DELRULE, unix.NLM_F_REQUEST|unix.NLM_F_ACK, r.marshal())
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
 	return err
 }

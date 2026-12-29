@@ -907,6 +907,47 @@ func TestPreviousResolvers(t *testing.T) {
 	}
 }
 
+// AB-17: an exit needs the real resolvers of the host before and after Apply,
+// and the catch-all domain.
+func TestUpstreamsAndCatchAll(t *testing.T) {
+	ctx, own := context.Background(), mustAddrPort(t, "127.0.0.55:53")
+	want := []netip.AddrPort{mustAddrPort(t, "192.0.2.53:53")}
+	check := func(m *Manager, when string) {
+		t.Helper()
+		if got := m.Upstreams(); !slices.Equal(got, want) {
+			t.Errorf("%s: Upstreams() = %v, want %v", when, got, want)
+		}
+	}
+	env, m := newTestEnv(t, ModeFile)
+	if got := m.Upstreams(); len(got) != 0 {
+		t.Errorf("Upstreams() without a file = %v", got)
+	}
+	if err := os.WriteFile(env.resolvPath, []byte("nameserver 192.0.2.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(m, "file before Apply")
+	if err := m.Apply(ctx, Config{Interface: "zedhub0", Listen: own, Domains: []string{"."}}); err != nil {
+		t.Fatal(err)
+	}
+	check(m, "file after Apply")
+
+	env, m = newTestEnv(t, ModeAuto)
+	if err := os.Symlink("/run/systemd/resolve/stub-resolv.conf", env.resolvPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.resolvedResolv, []byte("nameserver 192.0.2.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check(m, "resolved before Apply")
+	if err := m.Apply(ctx, Config{Interface: "zedhub0", Listen: own, Domains: []string{"zedhub.internal", "."}}); err != nil {
+		t.Fatal(err)
+	}
+	check(m, "resolved after Apply")
+	if got := env.calls[1].args; !slices.Equal(got, []string{"domain", "zedhub0", "~zedhub.internal", "~."}) {
+		t.Errorf("domain arguments %v", got)
+	}
+}
+
 func TestAB21_HostDNSErrorsAreFixed(t *testing.T) {
 	canaries := []string{
 		"secret-domain.example",

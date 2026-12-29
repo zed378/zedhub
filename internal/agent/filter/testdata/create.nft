@@ -152,6 +152,36 @@ table inet zhlab-smoke {
     flags interval
     size 2048
   }
+  set exit_in4 {
+    type ipv4_addr . inet_proto . inet_service
+    flags interval
+    size 6321
+  }
+  set exit_in6 {
+    type ipv6_addr . inet_proto . inet_service
+    flags interval
+    size 6321
+  }
+  set exit_out4 {
+    type ipv4_addr . inet_proto . inet_service
+    flags interval
+    size 6321
+  }
+  set exit_out6 {
+    type ipv6_addr . inet_proto . inet_service
+    flags interval
+    size 6321
+  }
+  set exit_deny4 {
+    type ipv4_addr
+    flags interval
+    size 512
+  }
+  set exit_deny6 {
+    type ipv6_addr
+    flags interval
+    size 512
+  }
   chain gate {
     iifname @gate_open return
     oifname @gate_open return
@@ -262,21 +292,37 @@ table inet zhlab-smoke {
   chain route_out {
     ip saddr . ip daddr . meta l4proto . th dport @route_out4 jump route_open
     ip6 saddr . ip6 daddr . meta l4proto . th dport @route_out6 jump route_open
+    ip daddr @exit_deny4 counter drop
+    ip6 daddr @exit_deny6 counter drop
+    ip saddr . meta l4proto . th dport @exit_out4 jump route_open
+    ip6 saddr . meta l4proto . th dport @exit_out6 jump route_open
     counter drop
   }
   chain route_in {
     ip daddr . ip saddr . meta l4proto . th sport @route_out4 jump route_reply
     ip6 daddr . ip6 saddr . meta l4proto . th sport @route_out6 jump route_reply
+    ip saddr @exit_deny4 counter drop
+    ip6 saddr @exit_deny6 counter drop
+    ip daddr . meta l4proto . th sport @exit_out4 jump route_reply
+    ip6 daddr . meta l4proto . th sport @exit_out6 jump route_reply
     counter drop
   }
   chain fwd_serve {
     ip saddr . ip daddr . meta l4proto . th dport @route_in4 jump route_serve
     ip6 saddr . ip6 daddr . meta l4proto . th dport @route_in6 jump route_serve
+    ip daddr @exit_deny4 counter drop
+    ip6 daddr @exit_deny6 counter drop
+    ip saddr . meta l4proto . th dport @exit_in4 jump route_serve
+    ip6 saddr . meta l4proto . th dport @exit_in6 jump route_serve
     counter drop
   }
   chain fwd_answer {
     ip daddr . ip saddr . meta l4proto . th sport @route_in4 jump route_answer
     ip6 daddr . ip6 saddr . meta l4proto . th sport @route_in6 jump route_answer
+    ip saddr @exit_deny4 counter drop
+    ip6 saddr @exit_deny6 counter drop
+    ip daddr . meta l4proto . th sport @exit_in4 jump route_answer
+    ip6 daddr . meta l4proto . th sport @exit_in6 jump route_answer
     counter drop
   }
   chain fwd_in {

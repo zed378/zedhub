@@ -97,3 +97,20 @@ func TestAB19_ParseAdvertiseRoutesRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestAB19_ParseAdvertiseExit(t *testing.T) {
+	const head = `{"controllerID":"controller.example","caFile":"/ca"`
+	for tail, want := range map[string][]string{
+		``: nil, `,"advertiseExit":[]`: nil, `,"advertiseExit":["ipv4"]`: {"ipv4"}, `,"advertiseExit":["ipv6","ipv4"]`: {"ipv4", "ipv6"},
+	} {
+		cfg, err := Parse([]byte(head + tail + "}"))
+		if err != nil || !slices.Equal(cfg.AdvertiseExit, want) || cfg.OffersExit("ipv6") != slices.Contains(want, "ipv6") {
+			t.Errorf("%s: %+v, %v", tail, cfg, err)
+		}
+	}
+	for _, value := range []string{`null`, `true`, `"ipv4"`, `[null]`, `["ipv4","ipv4"]`, `["0.0.0.0/0"]`, `["IPv4"]`} {
+		if cfg, err := Parse([]byte(head + `,"advertiseExit":` + value + "}")); err == nil || cfg != nil {
+			t.Errorf("accepted %s", value)
+		}
+	}
+}

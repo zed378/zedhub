@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/zed378/zedhub/internal/agent/admission"
-
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/agent/filter"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
@@ -45,6 +45,7 @@ type Manager struct {
 	// Routes of the last Apply. RefreshRoutes checks them again after a network change.
 	hostRoutes, subnetRoutes []netip.Prefix
 	conflicts                atomic.Pointer[[]netip.Prefix]
+	exit                     ExitRouting
 
 	// Userspace wireguard-go ownership (nil for BackendKernel).
 	tunDev     tun.Device
@@ -183,7 +184,7 @@ func (m *Manager) Close() error {
 	return errors.Join(errs...)
 }
 
-func (m *Manager) ensureClientsLocked() error {
+func (m *Manager) ensureNetlinkLocked() error {
 	if m.nl == nil {
 		nl, err := openNetlinkClient()
 		if err != nil {
@@ -192,6 +193,13 @@ func (m *Manager) ensureClientsLocked() error {
 		m.nl = nl
 	}
 	m.nl.ctx = m.ctx
+	return nil
+}
+
+func (m *Manager) ensureClientsLocked() error {
+	if err := m.ensureNetlinkLocked(); err != nil {
+		return err
+	}
 	if m.op.uncertain && m.op.settled() && m.wgClient != nil {
 		_ = m.wgClient.Close()
 		m.wgClient = nil
@@ -466,6 +474,10 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 	if (spec.ListenPort > 0 && dev.ListenPort != spec.ListenPort) || dev.ListenPort == 0 {
 		extraCfg.ListenPort = &spec.ListenPort
 	}
+	// Packets to peers must not enter the tunnel again (ADR-216).
+	if mark := bypass.Mark; dev.FirewallMark != mark {
+		extraCfg.FirewallMark = &mark
+	}
 	configure := func(cfg wgtypes.Config) error {
 		if err := m.wgConfigureLocked(cfg); err != nil {
 			return fmt.Errorf("wgctrl configure %s: %w", m.ifname, err)
@@ -485,30 +497,38 @@ func (m *Manager) Apply(ctx context.Context, spec DeviceSpec) error {
 		return fmt.Errorf("set link %s up: %w", m.ifname, err)
 	}
 	m.hostRoutes, m.subnetRoutes = desiredPeerRoutes(spec.Peers)
-	return m.reconcileRoutesLocked(info.Index)
+	if err := m.reconcileRoutesLocked(info.Index); err != nil {
+		return err
+	}
+	return m.reconcilePolicyLocked(info.Index)
 }
 
-// RefreshRoutes compares the installed subnet routes with the networks that the
-// host is in now (ADR-214 point 2).
+// RefreshRoutes compares the installed subnet and LAN routes with the networks
+// that the host is in now (ADR-214 point 2).
 func (m *Manager) RefreshRoutes(ctx context.Context) error {
 	if err := m.mu.lock(ctx); err != nil {
 		return err
 	}
 	defer m.mu.Unlock()
-	if len(m.subnetRoutes) == 0 {
+	if len(m.subnetRoutes) == 0 && !m.exit.Selected {
 		return nil
 	}
 	if err := m.beginLocked(ctx, false); err != nil {
 		return err
 	}
-	if err := m.ensureClientsLocked(); err != nil {
+	if err := m.ensureNetlinkLocked(); err != nil {
 		return err
 	}
-	info, err := m.nl.getLinkByName(m.ifname)
+	ifindex, err := m.activeLinkLocked()
 	if err != nil {
 		return fmt.Errorf("query link %s: %w", m.ifname, err)
 	}
-	return m.reconcileRoutesLocked(info.Index)
+	if ifindex > 0 {
+		if err := m.reconcileRoutesLocked(ifindex); err != nil {
+			return err
+		}
+	}
+	return m.reconcilePolicyLocked(ifindex)
 }
 
 // RouteConflicts returns the approved routes that are not installed because this
@@ -566,6 +586,9 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 	if spec.ListenPort > 0 && dev.ListenPort != spec.ListenPort {
 		return fmt.Errorf("%w: listen port mismatch", ErrVerificationMismatch)
 	}
+	if dev.FirewallMark != bypass.Mark {
+		return fmt.Errorf("%w: socket mark mismatch", ErrVerificationMismatch)
+	}
 	resolvedPeers, err := resolveManagedForVerify(mux, spec.Peers)
 	if err != nil {
 		return err
@@ -589,10 +612,11 @@ func (m *Manager) Verify(ctx context.Context, spec DeviceSpec) error {
 	hosts, subnets := desiredPeerRoutes(spec.Peers)
 	conflicts := m.RouteConflicts()
 	subnets = slices.DeleteFunc(subnets, func(p netip.Prefix) bool { return slices.Contains(conflicts, p) })
-	if !equalPrefixSets(actualRoutes, append(hosts, subnets...)) {
+	if !equalPrefixSets(destinations(actualRoutes), append(hosts, subnets...)) ||
+		slices.ContainsFunc(actualRoutes, func(r route) bool { return r.table != overlayTable }) {
 		return fmt.Errorf("%w: owned routes diverge from narrow peer AllowedIPs", ErrVerificationMismatch)
 	}
-	return nil
+	return m.verifyPolicyLocked(info.Index)
 }
 
 // Isolate brings the owned link down, clears WireGuard peers, and removes
@@ -697,8 +721,8 @@ func (m *Manager) isolateLinkLocked(info linkInfo) error {
 		errs = append(errs, fmt.Errorf("list routes: %w", rErr))
 	} else {
 		for _, rt := range routes {
-			if dErr := m.nl.delRoute(info.Index, rt); dErr != nil {
-				errs = append(errs, fmt.Errorf("delete route %v: %w", rt, dErr))
+			if dErr := m.nl.delRoute(rt); dErr != nil {
+				errs = append(errs, fmt.Errorf("delete route %v: %w", rt.dst, dErr))
 			}
 		}
 	}
@@ -710,6 +734,11 @@ func (m *Manager) isolateLinkLocked(info linkInfo) error {
 				errs = append(errs, fmt.Errorf("delete addr %v: %w", addr, dErr))
 			}
 		}
+	}
+
+	// The routing of a selected exit stays and blocks (ADR-216).
+	if err := m.reconcilePolicyLocked(0); err != nil {
+		errs = append(errs, err)
 	}
 
 	// Verify isolation took effect.
@@ -789,36 +818,46 @@ func (m *Manager) reconcileRoutesLocked(ifindex int32) error {
 		if err != nil {
 			return fmt.Errorf("list host networks: %w", err)
 		}
+		all, err := m.nl.dumpRoutes()
+		if err != nil {
+			return fmt.Errorf("list host routes: %w", err)
+		}
+		// The overlay table comes before the main table, so a route of the host to
+		// the same network or to a part of it must be respected here.
+		for _, r := range all {
+			if r.table == unix.RT_TABLE_MAIN && r.oif != ifindex && r.dst.Bits() > 0 &&
+				slices.ContainsFunc(subnets, func(s netip.Prefix) bool { return s.Bits() <= r.dst.Bits() && s.Contains(r.dst.Addr()) }) {
+				local = append(local, r.dst)
+			}
+		}
 		subnets, conflicts = splitLocalConflicts(subnets, local)
 	}
 	desiredSet := prefixSet(slices.Concat(m.hostRoutes, subnets))
-	currentSet := prefixSet(current)
-	for _, p := range current {
-		if _, keep := desiredSet[p]; !keep {
-			if err := m.nl.delRoute(ifindex, p); err != nil {
-				return fmt.Errorf("delete stale route %v: %w", p, err)
-			}
+	installed := make(map[netip.Prefix]bool)
+	for _, r := range current {
+		if _, keep := desiredSet[r.dst]; keep && r.table == overlayTable {
+			installed[r.dst] = true
+		} else if err := m.nl.delRoute(r); err != nil {
+			return fmt.Errorf("delete stale route %v: %w", r.dst, err)
 		}
 	}
-	for _, p := range m.hostRoutes {
-		if _, ok := currentSet[p]; !ok {
+	for p := range desiredSet {
+		if !installed[p] {
 			if err := m.nl.addRoute(ifindex, p); err != nil {
 				return fmt.Errorf("add route %v: %w", p, err)
 			}
 		}
 	}
-	for _, p := range subnets {
-		if _, ok := currentSet[p]; ok {
-			continue
-		}
-		if err := m.nl.addSubnetRoute(ifindex, p); errors.Is(err, unix.EEXIST) {
-			conflicts = append(conflicts, p)
-		} else if err != nil {
-			return fmt.Errorf("add subnet route %v: %w", p, err)
-		}
-	}
 	m.conflicts.Store(&conflicts)
 	return nil
+}
+
+func destinations(routes []route) []netip.Prefix {
+	out := make([]netip.Prefix, len(routes))
+	for i, r := range routes {
+		out[i] = r.dst
+	}
+	return out
 }
 
 func desiredPeerRoutes(peers []admission.WireGuardPeer) (hosts, subnets []netip.Prefix) {

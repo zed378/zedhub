@@ -179,7 +179,7 @@ func TestAB10_SingleSetReadback(t *testing.T) {
 	if _, err := parseAndVerifyStructureJSON(readFixture(t, "sets"), table, ifname); !errors.Is(err, ErrReadbackMismatch) {
 		t.Fatalf("a structure listing with elements passed: %v", err)
 	}
-	for name, elements := range map[string]int{"tcp_in4": 2, "tcp_out6": 1, "gate_open": 1} {
+	for name, elements := range map[string]int{"tcp_in4": 2, "tcp_out6": 1, "gate_open": 1, "exit_in4": 2, "exit_out6": 2, "exit_deny4": 7, "exit_deny6": 5} {
 		raw := readFixture(t, "set-"+name)
 		set, err := parseAndVerifySetJSON(raw, table, ifname, name)
 		if err != nil || len(set.Elem) != elements {
@@ -287,7 +287,11 @@ func TestAB11_ScriptsMatchTheReviewedText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, script := range map[string]string{"create.nft": create, "replace.nft": replace} {
+	nat, err := renderNAT("zhlab-smoke_nat", "zhlab-wg", fixturePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{"create.nft": create, "replace.nft": replace, "nat.nft": nat} {
 		path := filepath.Join("testdata", name)
 		if os.Getenv("ZEDHUB_UPDATE_GOLDEN") == "1" {
 			if err := os.WriteFile(path, []byte(script), 0600); err != nil {

@@ -22,5 +22,8 @@ func (*Manager) Restore(context.Context) error { return nil }
 // Previous returns nil outside Linux.
 func (*Manager) Previous() []netip.AddrPort { return nil }
 
+// Upstreams returns nil outside Linux.
+func (*Manager) Upstreams() []netip.AddrPort { return nil }
+
 // Refresh returns ErrUnavailable outside Linux.
 func (*Manager) Refresh() error { return ErrUnavailable }

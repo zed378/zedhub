@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"github.com/zed378/zedhub/internal/controlproto"
 	"github.com/zed378/zedhub/internal/diag"
 	controlv1 "github.com/zed378/zedhub/proto/gen/go/zedhub/control/v1"
@@ -162,7 +163,9 @@ type ClientConfig struct {
 	// Paths enables home relay and candidate publishing from protocol 1.1 on.
 	Paths *PathsConfig
 	// Routes offers the prefixes behind this node from protocol 1.5 on.
-	Routes        *RoutesConfig
+	Routes *RoutesConfig
+	// Exit offers this node as an exit from protocol 1.6 on.
+	Exit          *ExitConfig
 	StateObserver func(ClientStatus)
 	// AttemptObserver receives the already sanitized error that ended a connect
 	// attempt, for operator diagnostics. It never sees credentials (AB-21).
@@ -530,15 +533,17 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 	var tokenSession *relayTokenSession
 	var disco *discoSession
 	var paths *pathsSession
-	var routes *routesSession
+	var routes, exit *offerSession
 	var watchdog *silenceWatchdog
 	defer func() {
 		if watchdog != nil {
 			watchdog.stopAndWait()
 		}
-		if routes != nil {
-			cancelStream(streamCause)
-			<-routes.done
+		for _, offer := range []*offerSession{routes, exit} {
+			if offer != nil {
+				cancelStream(streamCause)
+				<-offer.done
+			}
 		}
 		if paths != nil {
 			c.clearPathsSession(paths)
@@ -614,7 +619,13 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 			continue
 		}
 		if resp := msg.GetSetAdvertisedRoutesResponse(); resp != nil {
-			if err := routes.handle(resp); err != nil {
+			if err := routes.handle(c.cfg.Routes != nil && int(resp.GetAcceptedCount()) == len(c.cfg.Routes.Prefixes)); err != nil {
+				return healthy, false, err
+			}
+			continue
+		}
+		if resp := msg.GetSetExitOfferResponse(); resp != nil {
+			if err := exit.handle(resp.GetAccepted()); err != nil {
 				return healthy, false, err
 			}
 			continue
@@ -650,11 +661,17 @@ func (c *Client) dialAndRunOnceAttempt(ctx context.Context) (healthy bool, reset
 				paths.notifyReady()
 			}
 			if c.cfg.Routes != nil && selectedVer.Minor >= controlproto.SubnetRoutesMinor {
-				routes = offerRoutes(*c.cfg.Routes, shared, cancelStream)
+				routes = sendOffer(c.cfg.Routes.message(), c.cfg.Routes.OnAnswer, shared, cancelStream)
+			}
+			if c.cfg.Exit != nil && selectedVer.Minor >= controlproto.ExitNodesMinor {
+				exit = sendOffer(c.cfg.Exit.message(), c.cfg.Exit.OnAnswer, shared, cancelStream)
 			}
 		}
 		if !subscriptionReady && c.cfg.Routes != nil && selectedVer.Minor < controlproto.SubnetRoutesMinor {
-			c.cfg.Routes.report(RoutesUnsupported)
+			reportOffer(c.cfg.Routes.OnAnswer, OfferUnsupported)
+		}
+		if !subscriptionReady && c.cfg.Exit != nil && selectedVer.Minor < controlproto.ExitNodesMinor {
+			reportOffer(c.cfg.Exit.OnAnswer, OfferUnsupported)
 		}
 		healthy = true
 		subscriptionReady = true
@@ -940,8 +957,7 @@ func (c *Client) dialGRPCClient(ctx context.Context, att *activeAttempt) (*grpc.
 				return nil, err
 			}
 		} else {
-			d := &net.Dialer{Timeout: c.cfg.DialTimeout}
-			conn, err = d.DialContext(dialCtx, "tcp", addr)
+			conn, err = bypass.Dialer(c.cfg.DialTimeout).DialContext(dialCtx, "tcp", addr)
 			if err != nil {
 				return nil, err
 			}

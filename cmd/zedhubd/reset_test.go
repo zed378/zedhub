@@ -46,7 +46,7 @@ func TestCommandResetIdentityCallsResetOnceAndNeverStarts(t *testing.T) {
 				}
 				return nil
 			}
-			code := runCommand(ctx, tc.args, &stdout, &stderr, start, reset)
+			code := runCommand(ctx, tc.args, &stdout, &stderr, start, reset, nil)
 			if code != 0 || resetCalls != 1 || stdout.String() != wantStdout || stderr.Len() != 0 {
 				t.Fatalf("code=%d resetCalls=%d stdout=%q stderr=%q", code, resetCalls, stdout.String(), stderr.String())
 			}
@@ -86,7 +86,7 @@ func TestAB21_CommandResetIdentityClassifiesErrorsWithoutLeaking(t *testing.T) {
 			reset := func(context.Context, string) error {
 				return errors.Join(tc.err, errors.New(marker))
 			}
-			code := runCommand(context.Background(), []string{"--reset-identity"}, &stdout, &stderr, start, reset)
+			code := runCommand(context.Background(), []string{"--reset-identity"}, &stdout, &stderr, start, reset, nil)
 			if code != 1 || stdout.Len() != 0 || stderr.String() != tc.want {
 				t.Fatalf("code=%d stdout=%q stderr=%q want=%q", code, stdout.String(), stderr.String(), tc.want)
 			}
@@ -118,7 +118,7 @@ func TestAB21_CommandResetIdentityRejectsInvalidUsage(t *testing.T) {
 				t.Fatal("invalid reset-identity invocation called reset")
 				return nil
 			}
-			code := runCommand(context.Background(), args, &stdout, &stderr, start, reset)
+			code := runCommand(context.Background(), args, &stdout, &stderr, start, reset, nil)
 			if code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
 				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 			}
@@ -151,7 +151,7 @@ func TestCommandResetIdentityFalseStartsDaemonNormally(t *testing.T) {
 				t.Fatal("--reset-identity=false called reset")
 				return nil
 			}
-			code := runCommand(context.Background(), args, &stdout, &stderr, start, reset)
+			code := runCommand(context.Background(), args, &stdout, &stderr, start, reset, nil)
 			if code != 0 || startCalls != 1 || stdout.Len() != 0 || stderr.Len() != 0 {
 				t.Fatalf("code=%d startCalls=%d stdout=%q stderr=%q", code, startCalls, stdout.String(), stderr.String())
 			}
@@ -169,7 +169,7 @@ func TestAB21_CommandDaemonStartErrResetIncompleteNamesFlag(t *testing.T) {
 		t.Fatal("daemon startup failure called reset")
 		return nil
 	}
-	code := runCommand(context.Background(), nil, &stdout, &stderr, start, reset)
+	code := runCommand(context.Background(), nil, &stdout, &stderr, start, reset, nil)
 	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--reset-identity") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}

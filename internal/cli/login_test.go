@@ -26,8 +26,8 @@ func TestUpLogin_FlagExclusionsAndUsage(t *testing.T) {
 	if code := r.Run(context.Background(), []string{"--help"}); code != 0 {
 		t.Fatalf("--help exit=%d", code)
 	}
-	if !strings.Contains(helpOut.String(), "--login") || !strings.Contains(helpOut.String(), "management API") {
-		t.Fatalf("usage missing --login or management API note: %q", helpOut.String())
+	if !strings.Contains(helpOut.String(), "--login") || !strings.Contains(helpOut.String(), "in the console") {
+		t.Fatalf("usage missing --login or the console: %q", helpOut.String())
 	}
 
 	for _, args := range [][]string{

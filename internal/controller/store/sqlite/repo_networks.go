@@ -165,12 +165,15 @@ func (s *Store) DeleteNetwork(ctx context.Context, params store.DeleteNetworkPar
 			return err
 		}
 
-		// The policy history lives as long as the network (ADR-197).
+		// The policy history lives as long as the network (ADR-197). No node ever
+		// joined, so no agent waits for the outbox rows and no key was used (ADR-217).
 		for _, query := range []string{
 			`UPDATE networks SET policy_document_id = NULL WHERE network_id = ?`,
 			`DELETE FROM policy_revisions WHERE network_id = ?`,
 			`DELETE FROM preauth_credential_tags WHERE network_id = ?`,
 			`DELETE FROM tags WHERE network_id = ?`,
+			`DELETE FROM preauth_credentials WHERE network_id = ?`,
+			`DELETE FROM netmap_outbox WHERE network_id = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, query, params.NetworkID[:]); err != nil {
 				return err

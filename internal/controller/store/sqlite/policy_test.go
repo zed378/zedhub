@@ -664,11 +664,6 @@ func TestPolicyNetworkDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	params := store.DeleteNetworkParams{NetworkID: net, Audit: auditOf(store.AuditActionNetworkDelete)}
-	// Agents may still have to read the event of the publication.
-	wantErr(t, "deletion before the event is pruned", s.DeleteNetwork(ctx, params), store.ErrForeignKey)
-	if _, err := s.PruneOutbox(ctx, store.PruneOutboxParams{CutoffUnix: t0 + 1}); err != nil {
-		t.Fatal(err)
-	}
 	s.SetFaultHookForTesting(sqlite.FaultAuditInsert)
 	if err := s.DeleteNetwork(ctx, params); err == nil {
 		t.Fatal("deletion without its audit event")

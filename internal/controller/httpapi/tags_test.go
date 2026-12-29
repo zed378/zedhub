@@ -112,3 +112,44 @@ func TestTagRoutes(t *testing.T) {
 	}
 	owner.want(409, "POST", path+"/enable", "")
 }
+
+// A network that no device ever joined can be deleted after any change to it.
+// Roles have to be revoked first, and other networks keep their rows (ADR-217).
+func TestDeleteUsedNetwork(t *testing.T) {
+	f := newFixture(t)
+	f.addUser("boss", ownerGrant)
+	owner, _, _ := f.enroll("boss")
+	prepare := func(name, prefix string) string {
+		at := v1 + "/networks/" + f.network(owner, name, prefix)
+		tag := owner.want(201, "POST", at+"/tags", `{"name":"web"}`)
+		owner.copy("If-Match", tag.header.Get("ETag")).want(200, "PATCH", at+"/tags/"+tag.str("tagId"), `{"name":"front"}`)
+		owner.want(201, "POST", at+"/preauth-keys", `{"expiresInSeconds":600,"tagIds":["`+tag.str("tagId")+`"]}`)
+		dns := owner.want(200, "GET", at+"/dns", "").header.Get("ETag")
+		owner.copy("If-Match", dns).want(200, "PUT", at+"/dns", `{"enabled":true,"splitRoutes":[]}`)
+		policy := owner.want(200, "GET", at+"/policy", "").header.Get("ETag")
+		owner.copy("If-Match", policy).want(200, "PUT", at+"/policy", `{"version":1,"groups":[],"allow":[],"tests":[]}`)
+		return at
+	}
+	at, other := prepare("net-a", "100.64.0.0/16"), prepare("net-b", "100.65.0.0/16")
+	id := strings.TrimPrefix(at, v1+"/networks/")
+	f.addUser("alice", f.grant(store.RoleMember, id))
+	remove := func(status int, at string) {
+		t.Helper()
+		etag := owner.want(200, "GET", at, "").header.Get("ETag")
+		owner.copy("If-Match", etag).want(status, "DELETE", at, "")
+	}
+	remove(409, at)
+	if items := owner.want(200, "GET", at+"/preauth-keys", "").body["items"].([]any); len(items) != 1 {
+		t.Fatalf("a refused deletion left %d keys", len(items))
+	}
+	binding := owner.want(200, "GET", v1+"/role-bindings?networkId="+id, "").body["items"].([]any)[0].(map[string]any)
+	owner.copy("If-Match", binding["etag"].(string)).want(204, "DELETE", v1+"/role-bindings/"+binding["bindingId"].(string), "")
+	remove(204, at)
+	owner.want(404, "GET", at, "")
+	if items := owner.want(200, "GET", other+"/preauth-keys", "").body["items"].([]any); len(items) != 1 {
+		t.Fatalf("the other network has %d keys", len(items))
+	}
+
+	f.node(owner, strings.TrimPrefix(other, v1+"/networks/"), "node-1", 1)
+	remove(409, other)
+}

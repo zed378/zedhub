@@ -28,6 +28,13 @@ const (
 // kernel. The node under test is a router for a LAN in a third namespace and a
 // client of a network behind another router.
 func TestAB03_AB11_AB18_NFTRoutePackets(t *testing.T) {
+	routeNamespaces(t, "r", routePacketCases)
+}
+
+// routeNamespaces runs the calling test once more in a namespace with a tunnel
+// to a peer and a link to a LAN, and there it calls cases.
+func routeNamespaces(t *testing.T, tag string, cases func(t *testing.T, ns, peer, lan string)) {
+	t.Helper()
 	if os.Getenv("ZEDHUB_TEST_NFT_PACKETS") != "1" {
 		t.Skip("set ZEDHUB_TEST_NFT_PACKETS=1 for root-only packet tests")
 	}
@@ -36,7 +43,7 @@ func TestAB03_AB11_AB18_NFTRoutePackets(t *testing.T) {
 	}
 	if ns := os.Getenv(routePacketChildEnv); ns != "" {
 		packetIdentity(t, ns)
-		routePacketCases(t, ns, os.Getenv(routePacketPeerEnv), os.Getenv(routePacketLanEnv))
+		cases(t, ns, os.Getenv(routePacketPeerEnv), os.Getenv(routePacketLanEnv))
 		return
 	}
 	for _, tool := range []string{"ip", "nft", "sysctl"} {
@@ -44,9 +51,9 @@ func TestAB03_AB11_AB18_NFTRoutePackets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	agent := fmt.Sprintf("zhlab-pktsvc-%d-ra", os.Getpid())
-	peer := fmt.Sprintf("zhlab-pktsvc-%d-rb", os.Getpid())
-	lan := fmt.Sprintf("zhlab-pktsvc-%d-rl", os.Getpid())
+	agent := fmt.Sprintf("zhlab-pktsvc-%d-%sa", os.Getpid(), tag)
+	peer := fmt.Sprintf("zhlab-pktsvc-%d-%sb", os.Getpid(), tag)
+	lan := fmt.Sprintf("zhlab-pktsvc-%d-%sl", os.Getpid(), tag)
 	for _, ns := range []string{agent, peer, lan} {
 		packetCommand(t, "ip", "netns", "add", ns)
 		t.Cleanup(func() {
@@ -91,6 +98,7 @@ func TestAB03_AB11_AB18_NFTRoutePackets(t *testing.T) {
 	for _, r := range [][2]string{
 		{"192.0.2.0/24", svcAgentIF}, {"2001:db8:50::/64", svcAgentIF},
 		{"203.0.113.0/24", routeLanIF}, {"2001:db8:113::/64", routeLanIF},
+		{"203.0.114.0/24", svcAgentIF}, {"2001:db8:114::/64", svcAgentIF},
 	} {
 		packetNS(t, agent, "ip", "route", "add", r[0], "dev", r[1])
 	}
@@ -99,6 +107,8 @@ func TestAB03_AB11_AB18_NFTRoutePackets(t *testing.T) {
 		{"198.51.100.10", routeLanIF}, {"198.51.100.200", routeLanIF},
 		{"fd00:db8::2", svcAgentIF}, {"fd00:db8::3", svcAgentIF}, {"2001:db8:50::10", svcAgentIF},
 		{"2001:db8:51::10", routeLanIF}, {"2001:db8:51::200", routeLanIF},
+		{"203.0.113.10", routeLanIF}, {"2001:db8:113::10", routeLanIF},
+		{"203.0.114.10", svcAgentIF}, {"2001:db8:114::10", svcAgentIF},
 	} {
 		packetNS(t, agent, "ip", "neigh", "replace", n[0], "lladdr", "02:00:00:00:00:02", "nud", "permanent", "dev", n[1])
 	}
@@ -111,7 +121,7 @@ func TestAB03_AB11_AB18_NFTRoutePackets(t *testing.T) {
 	defer cancel()
 	// #nosec G204 -- P4-04 test-only self re-execution inside owned zhlab- namespace.
 	cmd := exec.CommandContext(ctx, "ip", "netns", "exec", agent, executable,
-		"-test.run=^TestAB03_AB11_AB18_NFTRoutePackets$", "-test.v", "-test.timeout=55s")
+		"-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=55s")
 	cmd.Env = append(os.Environ(), routePacketChildEnv+"="+agent, routePacketPeerEnv+"="+peer, routePacketLanEnv+"="+lan)
 	out, err := cmd.CombinedOutput()
 	t.Logf("namespace route packet tests:\n%s", out)
@@ -136,7 +146,11 @@ func routePacketCases(t *testing.T, ns, peer, lan string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Exits have a test of their own: their NAT table makes the kernel put IPv4
+	// fragments together before the filter sees them.
 	policy := fixturePolicy()
+	policy.ExitIn4, policy.ExitIn6, policy.ExitOut4, policy.ExitOut6 = nil, nil, nil, nil
+	policy.ExitDeny4, policy.ExitDeny6, policy.NATSkip = nil, nil, nil
 	if err := m.EnsureClosedTable(ctx, false); err != nil {
 		t.Fatal(err)
 	}

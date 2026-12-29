@@ -14,7 +14,8 @@ import (
 // An exit node hides its clients behind its own address: no router on the
 // internet knows the addresses of the overlay. The rules live in a table of
 // their own, which exists only while a client may use this exit, because a NAT
-// chain makes the kernel track every connection of the host (ADR-216).
+// chain makes the kernel track every connection of the host (ADR-216). The kernel
+// translates no packet that it cannot track, so such a packet must not leave.
 
 const natTableSuffix = "_nat"
 
@@ -76,11 +77,18 @@ func renderNAT(natTable, ifname string, policy admission.FilterPolicy) (string, 
 	}
 	fmt.Fprintf(&b, `  chain post_nat {
     type nat hook postrouting priority 100; policy accept;
-    iifname != %q return
+    iifname != %[1]q return
     ip daddr @subnet_dst4 return
     ip6 daddr @subnet_dst6 return
     ip saddr @exit_src4 masquerade
     ip6 saddr @exit_src6 masquerade
+  }
+  chain fwd_nat {
+    type filter hook forward priority 0; policy accept;
+    iifname != %[1]q return
+    ip daddr @subnet_dst4 return
+    ip6 daddr @subnet_dst6 return
+    ct state invalid counter drop
   }
 }
 `, ifname)
@@ -107,6 +115,7 @@ func verifyNATListing(raw []byte, natTable, ifname string, policy admission.Filt
 	objects := map[string]jsonObject{
 		"table/" + natTable: {"family": "inet", "name": natTable},
 		"chain/post_nat":    {"family": "inet", "table": natTable, "name": "post_nat", "type": "nat", "hook": "postrouting", "prio": 100, "policy": "accept"},
+		"chain/fwd_nat":     {"family": "inet", "table": natTable, "name": "fwd_nat", "type": "filter", "hook": "forward", "prio": 0, "policy": "accept"},
 	}
 	want := make(map[string]natSet)
 	for _, s := range natSets(policy) {
@@ -131,17 +140,20 @@ func verifyNATListing(raw []byte, natTable, ifname string, policy admission.Filt
 		}
 		delete(obj, "elem")
 	}
-	var rules []jsonObject
-	addRule := func(expr ...any) {
-		rules = append(rules, jsonObject{"family": "inet", "table": natTable, "chain": "post_nat", "expr": expr})
+	rules := make(map[string][]jsonObject)
+	addRule := func(chain string, expr ...any) {
+		rules[chain] = append(rules[chain], jsonObject{"family": "inet", "table": natTable, "chain": chain, "expr": expr})
 	}
 	leave, hide := jsonObject{"return": nil}, jsonObject{"masquerade": nil}
-	addRule(match("!=", meta("iifname"), ifname), leave)
-	addRule(match("==", payload("ip", "daddr"), "@subnet_dst4"), leave)
-	addRule(match("==", payload("ip6", "daddr"), "@subnet_dst6"), leave)
-	addRule(match("==", payload("ip", "saddr"), "@exit_src4"), hide)
-	addRule(match("==", payload("ip6", "saddr"), "@exit_src6"), hide)
-	return compareListing(entries, objects, map[string][]jsonObject{"post_nat": rules}, ifname)
+	for _, chain := range []string{"post_nat", "fwd_nat"} {
+		addRule(chain, match("!=", meta("iifname"), ifname), leave)
+		addRule(chain, match("==", payload("ip", "daddr"), "@subnet_dst4"), leave)
+		addRule(chain, match("==", payload("ip6", "daddr"), "@subnet_dst6"), leave)
+	}
+	addRule("post_nat", match("==", payload("ip", "saddr"), "@exit_src4"), hide)
+	addRule("post_nat", match("==", payload("ip6", "saddr"), "@exit_src6"), hide)
+	addRule("fwd_nat", append([]any{match("in", jsonObject{"ct": jsonObject{"key": "state"}}, "invalid")}, counted("drop")...)...)
+	return compareListing(entries, objects, rules, ifname)
 }
 
 func (m *nftManager) natTable() string { return m.table + natTableSuffix }

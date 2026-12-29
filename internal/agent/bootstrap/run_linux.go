@@ -111,6 +111,19 @@ func (p *linuxProcess) Close(ctx context.Context) (result error) {
 	return nil
 }
 
+func startExits(ctx context.Context, cfg *config.Config, names *hostdns.Manager, events *EventLogger) (*state.FileStore, hostlinux.Dataplane, *exitService, error) {
+	store, err := state.OpenFileStore(cfg.StateDir)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	dp, err := hostlinux.NewDataplane(*cfg)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	exits := newExitService(cfg, dp, store, names.Upstreams, events)
+	return store, dp, exits, exits.start(ctx)
+}
+
 // compose runs only while agent.lock is held. For an enrolled node closed
 // recovery precedes Listen; enrollment creates no host attachment (ADR-108).
 func compose(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
@@ -119,25 +132,19 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	restoreHostDNS(ctx, cfg, events)
 	// The choice of an exit comes before everything that can fail, so that its
 	// traffic is blocked also if the agent does not start (ADR-216).
-	store, err := state.OpenFileStore(cfg.StateDir)
-	if err != nil {
-		return p, ErrStartup
-	}
-	dp, err := hostlinux.NewDataplane(*cfg)
-	if err != nil {
-		return p, ErrStartup
-	}
-	p.dataplane = dp
 	hostNames := hostdns.New(hostdns.Options{StateDir: cfg.StateDir, Mode: hostdns.Mode(cfg.DNSMode)})
-	exits := newExitService(cfg, dp, store, hostNames.Upstreams, events)
-	if err := exits.start(ctx); err != nil {
-		return p, err
+	store, dp, exits, exitErr := startExits(ctx, cfg, hostNames, events)
+	if dp != nil {
+		p.dataplane = dp
 	}
 	// ADR-162: a half-finished reset must not become a mixed or new identity.
 	if pending, err := identityreset.Pending(cfg.StateDir); err != nil {
 		return p, ErrStartup
 	} else if pending {
 		return p, ErrResetIncomplete
+	}
+	if exitErr != nil {
+		return p, ErrStartup
 	}
 	ids, err := identity.OpenFileStore(cfg.StateDir)
 	if err != nil {

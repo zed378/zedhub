@@ -28,6 +28,13 @@ table inet zhlab-smoke_nat {
     ip saddr @exit_src4 masquerade
     ip6 saddr @exit_src6 masquerade
   }
+  chain fwd_nat {
+    type filter hook forward priority 0; policy accept;
+    iifname != "zhlab-wg" return
+    ip daddr @subnet_dst4 return
+    ip6 daddr @subnet_dst6 return
+    ct state invalid counter drop
+  }
 }
 add element inet zhlab-smoke_nat exit_src4 { 100.64.0.2, 100.64.0.3 }
 add element inet zhlab-smoke_nat exit_src6 { fd00:db8::2, fd00:db8::3 }

@@ -44,6 +44,17 @@ func route(src, first, last string, protocol admission.RuleProtocol, from, to ui
 	return admission.RoutePermission{Src: a(src), First: a(first), Last: a(last), Protocol: protocol, Ports: admission.PortRange{From: from, To: to}}
 }
 
+func exitRule(src string, protocol admission.RuleProtocol, from, to uint16) admission.ExitPermission {
+	return admission.ExitPermission{Src: netip.MustParseAddr(src), Protocol: protocol, Ports: admission.PortRange{From: from, To: to}}
+}
+
+func prefixes(raw ...string) (out []netip.Prefix) {
+	for _, s := range raw {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}
+
 func filterTestPolicy() admission.FilterPolicy {
 	a := netip.MustParseAddr
 	return admission.FilterPolicy{
@@ -83,6 +94,13 @@ func filterTestPolicy() admission.FilterPolicy {
 			route("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleUDP, 5000, 5100),
 			route("fd00:db8::1", "2001:db8:50::10", "2001:db8:50::10", admission.RuleEcho, 0, 0),
 		},
+		ExitIn4:   []admission.ExitPermission{exitRule("100.64.0.2", admission.RuleTCP, 9000, 9010), exitRule("100.64.0.3", admission.RuleEcho, 0, 0)},
+		ExitIn6:   []admission.ExitPermission{exitRule("fd00:db8::2", admission.RuleTCP, 9000, 9010), exitRule("fd00:db8::3", admission.RuleEcho, 0, 0)},
+		ExitOut4:  []admission.ExitPermission{exitRule("100.64.0.1", admission.RuleTCP, 9443, 9443), exitRule("100.64.0.1", admission.RuleUDP, 1, 65535)},
+		ExitOut6:  []admission.ExitPermission{exitRule("fd00:db8::1", admission.RuleTCP, 9443, 9443), exitRule("fd00:db8::1", admission.RuleUDP, 1, 65535)},
+		ExitDeny4: prefixes("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "168.63.129.16/32", "192.0.2.0/24", "198.51.100.0/24", "224.0.0.0/3"),
+		ExitDeny6: prefixes("::/3", "2001:db8:50::/64", "2001:db8:51::/64", "4000::/2", "8000::/1"),
+		NATSkip:   prefixes("198.51.100.0/24", "2001:db8:51::/64"),
 	}
 }
 
@@ -282,7 +300,8 @@ func TestAB03_AB11_FilterPlanIPv4IPv6ParityAndFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, setName := range []string{"self4", "self6", "peer4", "peer6", "grant_in4", "grant_in6", "grant_out4", "grant_out6", "live4", "live6",
-		"tcp_in4", "tcp_in6", "tcp_out4", "tcp_out6", "udp_in4", "udp_in6", "udp_out4", "udp_out6", "route_in4", "route_in6", "route_out4", "route_out6"} {
+		"tcp_in4", "tcp_in6", "tcp_out4", "tcp_out6", "udp_in4", "udp_in6", "udp_out4", "udp_out6", "route_in4", "route_in6", "route_out4", "route_out6",
+		"exit_in4", "exit_in6", "exit_out4", "exit_out6", "exit_deny4", "exit_deny6"} {
 		if !strings.Contains(replaceScript, "flush set inet zhlab-ab "+setName+"\n") {
 			t.Fatalf("ReplaceSets omitted flush of %s", setName)
 		}
@@ -374,6 +393,11 @@ func TestAB10_AB11_FilterReadbackFailClosedAllBranches(t *testing.T) {
 	for name, mutate := range map[string]func(*admission.FilterPolicy){
 		"route_in4":  func(p *admission.FilterPolicy) { p.RouteIn4 = p.RouteIn4[1:] },
 		"route_out6": func(p *admission.FilterPolicy) { p.RouteOut6 = p.RouteOut6[1:] },
+		// AB-18: one missing refusal opens a private network behind the exit.
+		"exit_in4":   func(p *admission.FilterPolicy) { p.ExitIn4 = p.ExitIn4[1:] },
+		"exit_out6":  func(p *admission.FilterPolicy) { p.ExitOut6 = p.ExitOut6[1:] },
+		"exit_deny4": func(p *admission.FilterPolicy) { p.ExitDeny4 = p.ExitDeny4[1:] },
+		"exit_deny6": func(p *admission.FilterPolicy) { p.ExitDeny6 = p.ExitDeny6[1:] },
 		"self4":      func(p *admission.FilterPolicy) { p.Self4 = []netip.Addr{a("100.64.0.9")} },
 		"self6":      func(p *admission.FilterPolicy) { p.Self6 = []netip.Addr{a("fd00:db8::9")} },
 		"peer4":      func(p *admission.FilterPolicy) { p.Peer4 = append(p.Peer4, a("100.64.0.9")) },

@@ -885,6 +885,15 @@ run_s1_enroll() {
   return 0
 }
 
+# tunnel_routes NAMESPACE LINK prints what sends traffic into the tunnel, from every
+# table: the agent has its own tables (ADR-216). The local table belongs to the kernel.
+tunnel_routes() {
+  local v4 v6
+  v4=$(lab_ns_exec "$1" ip -4 route show table all dev "$2") || return 1
+  v6=$(lab_ns_exec "$1" ip -6 route show table all dev "$2") || return 1
+  printf '%s\n%s\n' "$v4" "$v6" | awk 'NF && !/ table local( |$)/'
+}
+
 run_s2_netmap_visibility() {
   lab_ns_exec "$SVC_NS" "$BIN_DIR/zedhub-controller" admin grant create \
     --db "$CTRL_DB_PATH" --network net1 --source "$NODE_A_ID" --dest "$NODE_B_ID" \
@@ -908,24 +917,21 @@ run_s2_netmap_visibility() {
 
   # Verify owned WireGuard links, narrow host routes (never default or subnet-wide), and agent-owned nftables tables.
   lab_ns_exec "$MEMBER_A_NS" ip link show dev zhlab-wga > "$OUTPUT_DIR/s2-link-a.txt"
-  lab_ns_exec "$MEMBER_A_NS" ip route show dev zhlab-wga > "$OUTPUT_DIR/s2-routes-a.txt"
-  lab_ns_exec "$MEMBER_A_NS" ip -6 route show dev zhlab-wga >> "$OUTPUT_DIR/s2-routes-a.txt"
+  tunnel_routes "$MEMBER_A_NS" zhlab-wga > "$OUTPUT_DIR/s2-routes-a.txt"
   grep -Eq '^100\.64\.10\.' "$OUTPUT_DIR/s2-routes-a.txt" || lab_die "S2 Node A missing peer host route"
   awk '!/^fe80::\/64 / && ($1 == "default" || $1 ~ /\//) {bad=1} END {exit bad}' "$OUTPUT_DIR/s2-routes-a.txt" || \
     lab_die "S2 Node A installed wide route (Hard rule 6)"
   lab_ns_exec "$MEMBER_A_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s2-nft-a.txt"
 
   lab_ns_exec "$REACHABLE_B_NS" ip link show dev zhlab-wgb > "$OUTPUT_DIR/s2-link-b.txt"
-  lab_ns_exec "$REACHABLE_B_NS" ip route show dev zhlab-wgb > "$OUTPUT_DIR/s2-routes-b.txt"
-  lab_ns_exec "$REACHABLE_B_NS" ip -6 route show dev zhlab-wgb >> "$OUTPUT_DIR/s2-routes-b.txt"
+  tunnel_routes "$REACHABLE_B_NS" zhlab-wgb > "$OUTPUT_DIR/s2-routes-b.txt"
   grep -Eq '^100\.64\.10\.' "$OUTPUT_DIR/s2-routes-b.txt" || lab_die "S2 Node B missing peer host route"
   awk '!/^fe80::\/64 / && ($1 == "default" || $1 ~ /\//) {bad=1} END {exit bad}' "$OUTPUT_DIR/s2-routes-b.txt" || \
     lab_die "S2 Node B installed wide route (Hard rule 6)"
   lab_ns_exec "$REACHABLE_B_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s2-nft-b.txt"
 
   lab_ns_exec "$MEMBER_C_NS" ip link show dev zhlab-wgc > "$OUTPUT_DIR/s2-link-c.txt"
-  lab_ns_exec "$MEMBER_C_NS" ip route show dev zhlab-wgc > "$OUTPUT_DIR/s2-routes-c.txt"
-  lab_ns_exec "$MEMBER_C_NS" ip -6 route show dev zhlab-wgc >> "$OUTPUT_DIR/s2-routes-c.txt"
+  tunnel_routes "$MEMBER_C_NS" zhlab-wgc > "$OUTPUT_DIR/s2-routes-c.txt"
   awk '!/proto kernel/ {bad=1} END {exit bad}' "$OUTPUT_DIR/s2-routes-c.txt" || \
     lab_die "S2 Node C unexpectedly installed peer routes (AB-12)"
   lab_ns_exec "$MEMBER_C_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s2-nft-c.txt"

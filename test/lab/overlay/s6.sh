@@ -424,14 +424,12 @@ run_s6_controller_restart() {
   lab_grep_absent -F "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-a.json" || lab_die "S6 A leaked Node C after restart (AB-12)"
   lab_grep_absent -F "$NODE_C_ID" "$OUTPUT_DIR/s6-reconnect-status-b.json" || lab_die "S6 B leaked Node C after restart (AB-12)"
 
-  lab_ns_exec "$MEMBER_A_NS" ip route show dev zhlab-wga > "$OUTPUT_DIR/s6-post-routes-a.txt"
-  lab_ns_exec "$MEMBER_A_NS" ip -6 route show dev zhlab-wga >> "$OUTPUT_DIR/s6-post-routes-a.txt"
+  tunnel_routes "$MEMBER_A_NS" zhlab-wga > "$OUTPUT_DIR/s6-post-routes-a.txt"
   awk '!/^fe80::\/64 / && ($1 == "default" || $1 ~ /\//) {bad=1} END {exit bad}' "$OUTPUT_DIR/s6-post-routes-a.txt" || \
     lab_die "S6 Node A installed wide route after restart (Hard rule 6)"
   lab_ns_exec "$MEMBER_A_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s6-post-nft-a.txt"
 
-  lab_ns_exec "$REACHABLE_B_NS" ip route show dev zhlab-wgb > "$OUTPUT_DIR/s6-post-routes-b.txt"
-  lab_ns_exec "$REACHABLE_B_NS" ip -6 route show dev zhlab-wgb >> "$OUTPUT_DIR/s6-post-routes-b.txt"
+  tunnel_routes "$REACHABLE_B_NS" zhlab-wgb > "$OUTPUT_DIR/s6-post-routes-b.txt"
   awk '!/^fe80::\/64 / && ($1 == "default" || $1 ~ /\//) {bad=1} END {exit bad}' "$OUTPUT_DIR/s6-post-routes-b.txt" || \
     lab_die "S6 Node B installed wide route after restart (Hard rule 6)"
   lab_ns_exec "$REACHABLE_B_NS" nft list table inet zedhub_filter > "$OUTPUT_DIR/s6-post-nft-b.txt"

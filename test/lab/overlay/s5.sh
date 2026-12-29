@@ -203,8 +203,7 @@ run_s5_revocation() {
   s5_wait_connected_view "$REACHABLE_B_NS" "$SOCK_B" "$OUTPUT_DIR/s5-revoke-status-b.json" absent "\"nodeID\":\"$NODE_A_ID\"" "S5 B drops A on grant revoke"
   grep -Fq '"peers":[]' "$OUTPUT_DIR/s5-revoke-status-b.json" || lab_die "S5 B peers not empty after grant revoke (AB-12)"
 
-  lab_ns_exec "$MEMBER_A_NS" ip route show dev zhlab-wga > "$OUTPUT_DIR/s5-revoke-routes-a.txt"
-  lab_ns_exec "$MEMBER_A_NS" ip -6 route show dev zhlab-wga >> "$OUTPUT_DIR/s5-revoke-routes-a.txt"
+  tunnel_routes "$MEMBER_A_NS" zhlab-wga > "$OUTPUT_DIR/s5-revoke-routes-a.txt"
   awk '!/^fe80::\/64 / && !/proto kernel/ {bad=1} END {exit bad}' "$OUTPUT_DIR/s5-revoke-routes-a.txt" || \
     lab_die "S5 A retained peer route after grant revoke"
   wait_for_nft_sets_empty "$MEMBER_A_NS" "S5 grant revoke A" live4 live6 peer4 peer6 grant_out4 grant_out6

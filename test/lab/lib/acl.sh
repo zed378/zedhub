@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Traffic and counter helpers of test/lab/acl.sh and test/lab/subnet.sh.
+# Helpers of test/lab/acl.sh, test/lab/subnet.sh and test/lab/exit.sh.
 # Sourced after relay.sh.
 
 PEER="$SCRIPT_DIR/lib/aclpeer.py"
@@ -69,4 +69,39 @@ wait_tcp() {
     sleep 0.2
   done
   return 1
+}
+
+# set_config FILE [KEY JSON]... changes keys of an agent configuration.
+set_config() {
+  python3 - "$@" <<'PY'
+import json, sys
+with open(sys.argv[1], "r+") as f:
+    config = json.load(f)
+    for key, value in zip(sys.argv[2::2], sys.argv[3::2]):
+        config[key] = json.loads(value)
+    f.seek(0)
+    f.truncate()
+    json.dump(config, f)
+PY
+}
+
+# start_agent NAME [KEY JSON]... starts agent A, B or C again, with these keys
+# changed in its configuration.
+start_agent() {
+  local name=$1 ns=MEMBER_$1_NS sock=SOCK_$1 cfg=CFG_$1 pid=DAEMON_$1_PID low=${1,,}
+  shift
+  set_config "${!cfg}" "$@"
+  lab_ns_spawn "${!ns}" "$BIN_DIR/zedhubd" --config "${!cfg}" --socket "${!sock}" >> "$OUTPUT_DIR/zedhubd-$low.log" 2>&1 &
+  printf -v "$pid" '%s' "$!"
+  relay_wait_for_socket "${!sock}" "${!pid}" 10 "member-$low"
+}
+
+# verdict NAME PASS-TEXT records the step from PROBLEMS.
+verdict() {
+  if [[ -z "$PROBLEMS" ]]; then
+    relay_record "$1" PASS "$2"
+  else
+    relay_record "$1" FAIL "problems:${PROBLEMS}"
+  fi
+  check_budget "$1"
 }

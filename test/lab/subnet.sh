@@ -81,40 +81,20 @@ publish() {
   lab_ns_exec "$SVC_NS" "$BIN_DIR/labinject" -mode=publish-policy -db="$CTRL_DB_PATH" -network="$NETWORK_ID" -policy-file="$file"
 }
 
-# start_agent NAME [PREFIXES] starts agent A, B or C again, with this JSON list
-# of offered prefixes if it is given.
-start_agent() {
-  local name=$1 ns=MEMBER_$1_NS sock=SOCK_$1 cfg=CFG_$1 pid=DAEMON_$1_PID low=${1,,}
-  if (($# > 1)); then
-    python3 - "${!cfg}" "$2" <<'PY'
-import json, sys
-with open(sys.argv[1], "r+") as f:
-    config = json.load(f)
-    config["advertiseRoutes"] = json.loads(sys.argv[2])
-    f.seek(0)
-    f.truncate()
-    json.dump(config, f)
-PY
-  fi
-  lab_ns_spawn "${!ns}" "$BIN_DIR/zedhubd" --config "${!cfg}" --socket "${!sock}" >> "$OUTPUT_DIR/zedhubd-$low.log" 2>&1 &
-  printf -v "$pid" '%s' "$!"
-  relay_wait_for_socket "${!sock}" "${!pid}" 10 "member-$low"
-}
-
 # offer NAME PREFIXES restarts an agent and waits until the controller has its list.
 offer() {
   local ns=MEMBER_$1_NS sock=SOCK_$1 pid=DAEMON_$1_PID low=${1,,}
   relay_stop_pid "${!pid}" 10 || true
-  start_agent "$1" "$2"
+  start_agent "$1" advertiseRoutes "$2"
   relay_wait_for_status "${!ns}" "${!sock}" "${!pid}" "$OUTPUT_DIR/status-offer-$low.json" present '"advertisedState":"accepted"' 30 "offer of $low"
 }
 
 # route_of_a PREFIX prints the kernel route of A.
 route_of_a() {
   if [[ $1 == *:* ]]; then
-    lab_ns_exec "$MEMBER_A_NS" ip -6 route show "$1" proto 99
+    lab_ns_exec "$MEMBER_A_NS" ip -6 route show table 5185 "$1" proto 99
   else
-    lab_ns_exec "$MEMBER_A_NS" ip route show "$1" proto 99
+    lab_ns_exec "$MEMBER_A_NS" ip route show table 5185 "$1" proto 99
   fi
 }
 
@@ -137,16 +117,6 @@ lan_packets() {
 import json, sys
 print(sum(e["counter"]["packets"] for o in json.load(sys.stdin)["nftables"]
           for e in o.get("rule", {}).get("expr", []) if "counter" in e))'
-}
-
-# verdict NAME PASS-TEXT records the step from PROBLEMS.
-verdict() {
-  if [[ -z "$PROBLEMS" ]]; then
-    relay_record "$1" PASS "$2"
-  else
-    relay_record "$1" FAIL "problems:${PROBLEMS}"
-  fi
-  check_budget "$1"
 }
 
 # The filter of the LAN host drops nothing. It counts what comes from the overlay.

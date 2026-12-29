@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
 	fs := flag.NewFlagSet("labinject", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 
-	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, fault-controller, init-db, publish-policy, or subnet-route")
+	mode := fs.String("mode", "", "send-tun, send-egress, observe, nft-status, fault-controller, init-db, publish-policy, subnet-route, or exit-route")
 	ifname := fs.String("ifname", "", "zhlab- interface name")
 	table := fs.String("table", filter.DefaultTableName, "nftables inet table name")
 	srcStr := fs.String("src", "", "source IPv4/IPv6 address")
@@ -124,8 +124,8 @@ func run(ctx context.Context, args []string, out, diag io.Writer) (err error) {
 	case "publish-policy":
 		return publishPolicy(ctx, *dbPath, *networkID, *policyPath)
 
-	case "subnet-route":
-		return subnetRoute(ctx, *dbPath, *networkID, *routeAction, *routeNode, *routePrefix, out)
+	case "subnet-route", "exit-route":
+		return subnetRoute(ctx, *mode == "exit-route", *dbPath, *networkID, *routeAction, *routeNode, *routePrefix, out)
 
 	case "fault-controller":
 		return runFaultController(ctx, FaultControllerConfig{

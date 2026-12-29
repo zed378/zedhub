@@ -35,23 +35,26 @@ def serve_tcp(family, port):
         threading.Thread(target=echo_tcp, args=(conn, port), daemon=True).start()
 
 
-def serve_udp(family, port):
+def serve_udp(address, port):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
     s = socket.socket(family, socket.SOCK_DGRAM)
     if family == socket.AF_INET6:
         s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-    s.bind(("", port))
+    s.bind((address, port))
     while True:
         data, peer = s.recvfrom(65536)
         note(f"arrived udp {port}")
         s.sendto(data, peer)
 
 
-def serve(tcp_ports, udp_ports):
+def serve(tcp_ports, udp_ports, udp_addresses="0.0.0.0,::"):
+    """Name the UDP addresses if the kernel would answer from another one."""
     for family in (socket.AF_INET, socket.AF_INET6):
         for port in tcp_ports.split(","):
             threading.Thread(target=serve_tcp, args=(family, int(port)), daemon=True).start()
+    for address in udp_addresses.split(","):
         for port in udp_ports.split(","):
-            threading.Thread(target=serve_udp, args=(family, int(port)), daemon=True).start()
+            threading.Thread(target=serve_udp, args=(address, int(port)), daemon=True).start()
     time.sleep(0.3)
     note("ready")
     threading.Event().wait()

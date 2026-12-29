@@ -11,10 +11,11 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 )
 
-// subnetRoute runs the same store calls as the management API, without the
+// subnetRoute approves and revokes subnet routes, and with exits the prefixes of
+// exit nodes. It runs the same store calls as the management API, without the
 // account and session that the API needs. The administrator ID is synthetic.
 // It prints "node prefix state" for each route, or "conflict" for a refusal.
-func subnetRoute(ctx context.Context, dbPath, network, action, node, prefix string, out io.Writer) (err error) {
+func subnetRoute(ctx context.Context, exits bool, dbPath, network, action, node, prefix string, out io.Writer) (err error) {
 	if dbPath == "" {
 		return errors.New("subnet-route requires -db")
 	}
@@ -27,11 +28,15 @@ func subnetRoute(ctx context.Context, dbPath, network, action, node, prefix stri
 		return err
 	}
 	defer func() { err = errors.Join(err, repo.Close()) }()
-	page, err := repo.ListSubnetRoutes(ctx, networkID, store.SubnetRouteFilter{}, store.PageRequest{Limit: 100})
+	list, approve, revoke, kind := repo.ListSubnetRoutes, repo.ApproveSubnetRoute, repo.RevokeSubnetRoute, "route"
+	if exits {
+		list, approve, revoke, kind = repo.ListExits, repo.ApproveExit, repo.RevokeExit, "exit"
+	}
+	page, err := list(ctx, networkID, store.SubnetRouteFilter{}, store.PageRequest{Limit: 100})
 	if err != nil {
 		return err
 	}
-	run := repo.ApproveSubnetRoute
+	run := approve
 	switch action {
 	case "list":
 		for _, r := range page.Items {
@@ -42,7 +47,7 @@ func subnetRoute(ctx context.Context, dbPath, network, action, node, prefix stri
 		return nil
 	case "approve":
 	case "revoke":
-		run = repo.RevokeSubnetRoute
+		run = revoke
 	default:
 		return errors.New("invalid -action")
 	}
@@ -56,7 +61,7 @@ func subnetRoute(ctx context.Context, dbPath, network, action, node, prefix stri
 		}
 		done, err := run(ctx, store.SubnetRouteActionParams{
 			NetworkID: networkID, RouteID: r.RouteID, ActorID: userID, NowUnix: time.Now().Unix(),
-			Audit: store.AuditInput{Actor: "lab", Action: "route." + action, TargetType: "subnet_route", TargetID: &r.RouteID, Outcome: "success",
+			Audit: store.AuditInput{Actor: "lab", Action: kind + "." + action, TargetType: map[bool]string{false: "subnet_route", true: "exit_route"}[exits], TargetID: &r.RouteID, Outcome: "success",
 				MetadataJSON: "{}", OccurredAt: time.Now().Unix()},
 		})
 		if errors.Is(err, store.ErrSubnetRouteConflict) {

@@ -4,9 +4,7 @@ package keys
 
 import (
 	"bytes"
-	"crypto/ecdh"
 	"crypto/rand"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -18,18 +16,6 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/filelock"
 	"golang.org/x/sys/unix"
-)
-
-const (
-	maxKeyFileBytes = 64 << 10
-	machineFile     = "machine.key"
-	nodeFile        = "node.key"
-	discoFile       = "disco.key"
-	nextKeysFile    = "keys.next"
-	commitKeysFile  = "keys.commit"
-	nodeRecordSize  = 8 + 32 + 32 + 8 + 8
-	discoRecordSize = 8 + 32 + 32
-	stagedKeysSize  = nodeRecordSize + discoRecordSize
 )
 
 // LoadOrCreate loads the sole persisted identity or creates one in a new,
@@ -134,36 +120,6 @@ func createIdentityLocked(dirFD int) (*Identity, error) {
 		}
 	}
 	return identity, nil
-}
-
-func (i *Identity) records() ([]byte, []byte, []byte, error) {
-	if i.privateMaterial() == nil || len(i.privateMaterial().machinePrivate) != 64 {
-		return nil, nil, nil, errors.New("invalid identity")
-	}
-	nodeKey, err := ecdh.X25519().NewPrivateKey(i.privateMaterial().nodePrivate[:])
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	discoKey, err := ecdh.X25519().NewPrivateKey(i.privateMaterial().discoPrivate[:])
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	machine := append(makeHeader(roleMachine), i.privateMaterial().machinePrivate...)
-	node := make([]byte, 8+32+32+8+8)
-	copy(node, makeHeader(roleNode))
-	copy(node[8:40], i.privateMaterial().nodePrivate[:])
-	copy(node[40:72], nodeKey.PublicKey().Bytes())
-	created, expires := i.createdAt.UnixNano(), i.expiresAt.UnixNano()
-	if created < 0 || expires <= created {
-		return nil, nil, nil, errors.New("invalid node key validity metadata")
-	}
-	binary.BigEndian.PutUint64(node[72:80], uint64(created))
-	binary.BigEndian.PutUint64(node[80:88], uint64(expires))
-	disco := make([]byte, 8+32+32)
-	copy(disco, makeHeader(roleDisco))
-	copy(disco[8:40], i.privateMaterial().discoPrivate[:])
-	copy(disco[40:72], discoKey.PublicKey().Bytes())
-	return machine, node, disco, nil
 }
 
 func openStateDirectory(path string) (int, error) {

@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package localclient
 
@@ -8,6 +8,9 @@ import (
 	"net"
 )
 
-var ErrUnsupported = errors.New("local agent transport is supported only on Linux in Phase 1")
+// DefaultSocket keeps the Linux name, although nothing answers there.
+const DefaultSocket = "/run/zedhub/agent.sock"
+
+var ErrUnsupported = errors.New("local agent transport is not supported on this operating system")
 
 func dialLocal(context.Context, string, string) (net.Conn, error) { return nil, ErrUnsupported }

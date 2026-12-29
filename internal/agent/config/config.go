@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -19,8 +20,7 @@ import (
 
 const (
 	// ADR-097 bounds configuration parsing to 4 KiB (AB-04).
-	maxConfigBytes  = 4 << 10
-	DefaultStateDir = "/var/lib/zedhub/agent"
+	maxConfigBytes = 4 << 10
 	// DefaultListenPort is the ADR-097 UDP bind port when omitted.
 	DefaultListenPort = 51820
 	// DefaultInterfaceName is the managed Linux tunnel name (ADR-104).
@@ -355,7 +355,8 @@ func advertisedExit(raw json.RawMessage) ([]string, error) {
 }
 
 func validAbsolutePath(s string) bool {
-	return strings.HasPrefix(s, "/") && !strings.ContainsAny(s, "\r\n\t")
+	// Windows gets both forms here. Loading then refuses a path without a drive.
+	return (strings.HasPrefix(s, "/") || filepath.IsAbs(s)) && !strings.ContainsAny(s, "\r\n\t")
 }
 
 func validGroup(s string) bool {

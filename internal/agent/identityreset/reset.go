@@ -10,7 +10,7 @@ import "errors"
 const MarkerFileName = "identity-reset.pending"
 
 var (
-	// ErrUnsupported reports a platform without Linux state storage.
+	// ErrUnsupported reports a platform without state storage.
 	ErrUnsupported = errors.New("identity reset: unsupported operating system")
 	// ErrUnsafe reports an entry that the reset must not remove. Nothing was changed.
 	ErrUnsafe = errors.New("identity reset: unexpected entry in state directory")

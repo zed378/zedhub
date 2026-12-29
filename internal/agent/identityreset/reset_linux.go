@@ -7,30 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/zed378/zedhub/internal/agent/filelock"
-	"github.com/zed378/zedhub/internal/agent/identity"
 	"golang.org/x/sys/unix"
 )
-
-// maxEntries bounds the directory scan (initial value). The agent itself keeps
-// fewer than ten files here.
-const maxEntries = 4096
-
-// identityFiles lists the enrollment before the rotation files and active keys.
-// Only the marker protects an interrupted reset; a filesystem may reorder
-// removals between two syncs.
-var identityFiles = []string{
-	identity.FileName, identity.PendingFileName,
-	"install.state", "install-state.hmac.key",
-	"keys.next", "keys.commit",
-	"machine.key", "node.key", "disco.key",
-}
-
-// tempPrefixes name interrupted atomic writes. A key temporary can hold a
-// complete private key, so it must not outlive the reset (ADR-038).
-var tempPrefixes = []string{".zedhub-key-", ".identity-", ".install-state-", ".zedhub-dns-"}
 
 type operations struct {
 	unlink func(dir int, name string) error
@@ -152,18 +132,6 @@ func findTargets(dir int) ([]string, error) {
 		}
 	}
 	return targets, nil
-}
-
-func isTemporary(name string) bool {
-	if !strings.HasSuffix(name, ".tmp") {
-		return false
-	}
-	for _, prefix := range tempPrefixes {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // checkEntry refuses links, directories and foreign files (AB-20). A second

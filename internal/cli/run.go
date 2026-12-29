@@ -595,7 +595,7 @@ func classify(err error) (int, string) {
 	if errors.As(err, &remote) {
 		switch remote.Code {
 		case "PERMISSION_DENIED":
-			return 3, "permission denied accessing local agent socket (requires root or configured operator group)"
+			return 3, permissionText
 		case "INVALID_ARGUMENT", "UNIMPLEMENTED":
 			return 2, "daemon rejected an invalid or unsupported operation"
 		case "NOT_ENROLLED":
@@ -632,7 +632,7 @@ func classify(err error) (int, string) {
 		return 7, "operation timed out"
 	}
 	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
-		return 3, "permission denied accessing local agent socket (requires root or configured operator group)"
+		return 3, permissionText
 	}
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
 		return 4, "zedhubd is not reachable at the local agent socket (is zedhubd running?)"

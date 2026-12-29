@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
-
-	"github.com/zed378/zedhub/internal/agent/cafile"
 )
 
 func loadFile(path string) (*Config, error) {
@@ -24,19 +22,8 @@ func loadFile(path string) (*Config, error) {
 	if err := verifyReferencedFiles(cfg); err != nil {
 		return nil, ErrInvalidConfig
 	}
-	// ADR-102 requires complete content validation, not just safe metadata.
-	// Retain this exact bundle for bootstrap rather than reopening its path.
-	cfg.rootCAs, err = cafile.Load(cfg.CAFile)
-	if err != nil {
+	if loadTrust(cfg) != nil {
 		return nil, ErrInvalidConfig
-	}
-	// ADR-177: a configured relay bundle must load; there is no fallback to the
-	// system roots.
-	if cfg.RelayCAFile != "" {
-		cfg.relayRootCAs, err = cafile.Load(cfg.RelayCAFile)
-		if err != nil {
-			return nil, ErrInvalidConfig
-		}
 	}
 	return cfg, nil
 }

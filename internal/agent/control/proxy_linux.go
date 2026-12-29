@@ -4,7 +4,6 @@ package control
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,33 +17,9 @@ func LoadProxyConfig(configPath, credsPath string) (*ProxyConfig, error) {
 }
 
 func loadProxyConfigForUID(configPath, credsPath string, expectedUID uint32) (*ProxyConfig, error) {
-	cfgBytes, err := readVerifiedFile(configPath, expectedUID, maxProxyConfigBytes, false)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidProxyConfig, err)
-	}
-	defer clear(cfgBytes)
-	parsed, err := parseProxyFile(cfgBytes)
-	if err != nil {
-		return nil, ErrInvalidProxyConfig
-	}
-	// Keep the existing argument callable, but never let it override JSON (ADR-093).
-	if credsPath != "" && credsPath != parsed.credentialsFile {
-		return nil, ErrInvalidProxyConfig
-	}
-	credsPath = parsed.credentialsFile
-	var creds *ProxyCredentials
-	if credsPath != "" {
-		credBytes, err := readVerifiedFile(credsPath, expectedUID, maxProxyCredsBytes, true)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidProxyConfig, err)
-		}
-		defer clear(credBytes)
-		creds, err = ParseProxyCredentials(credBytes)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return ParseProxyConfig(cfgBytes, creds)
+	return loadProxyFiles(configPath, credsPath, func(path string, limit int64, private bool) ([]byte, error) {
+		return readVerifiedFile(path, expectedUID, limit, private)
+	})
 }
 
 func readVerifiedFile(path string, expectedUID uint32, maxBytes int64, exact0600 bool) ([]byte, error) {

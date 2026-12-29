@@ -144,7 +144,7 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 		message string
 	}{
 		{"INVALID_ARGUMENT", 2, "daemon rejected an invalid or unsupported operation"},
-		{"PERMISSION_DENIED", 3, "permission denied accessing local agent socket (requires root or configured operator group)"},
+		{"PERMISSION_DENIED", 3, cli.PermissionText},
 		{"NOT_ENROLLED", 5, "node is not enrolled; provide a pre-auth key via --preauth-key-file or --preauth-key-stdin"},
 		{"ENROLLMENT_FAILED", 5, "enrollment rejected by controller (invalid, expired, revoked, or already consumed pre-auth key)"},
 		{"CONTROLLER_UNREACHABLE", 4, "controller is unreachable; check the daemon controller configuration"},

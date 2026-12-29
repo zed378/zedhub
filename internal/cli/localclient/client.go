@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	DefaultSocket    = "/run/zedhub/agent.sock"
 	MaxRequestBytes  = 64 << 10 // Initial value, P1-11 section 09.
 	MaxResponseBytes = 1 << 20  // Initial value, P1-11 section 09.
 )

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/zed378/zedhub/internal/agent/bootstrap"
+	"github.com/zed378/zedhub/internal/agent/config"
 )
 
 const version = "dev"
@@ -20,9 +21,8 @@ type bootstrapRunner func(context.Context, string, string, io.Writer) error
 // resetRunner removes the identity of a stopped agent (ADR-162).
 type resetRunner func(context.Context, string) error
 
-// defaultConfigPath is the root-owned configuration location used when --config is
-// omitted (ADR-112).
-const defaultConfigPath = "/etc/zedhub/agent.json"
+// defaultConfigPath is used when --config is omitted (ADR-112).
+var defaultConfigPath = config.DefaultPath
 
 func runWithSignals(args []string, stdout, stderr io.Writer, start bootstrapRunner) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

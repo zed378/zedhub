@@ -3,7 +3,7 @@ package agentlock
 
 import (
 	"errors"
-	"os"
+	"io"
 	"sync"
 )
 
@@ -25,7 +25,7 @@ var (
 // it only after teardown and socket close, never on overlay down (ADR-111).
 type Lock struct {
 	mu   sync.Mutex
-	file *os.File
+	file io.Closer
 }
 
 // Release is idempotent and safe for concurrent callers. It leaves agent.lock

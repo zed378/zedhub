@@ -7,7 +7,6 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -218,40 +217,6 @@ func NextStaged(path string) (staged bool, resultErr error) {
 		return false, errors.New("key storage: staged key check failed")
 	}
 	return staged, nil
-}
-
-func generateNextIdentity(current *Identity) (*Identity, error) {
-	nodePrivate, nodePublic, err := generateX25519()
-	if err != nil {
-		return nil, errors.New("key storage: generate node identity failed")
-	}
-	discoPrivate, discoPublic, err := generateX25519()
-	if err != nil {
-		return nil, errors.New("key storage: generate disco identity failed")
-	}
-	now := time.Now().UTC()
-	machinePrivate := append(ed25519.PrivateKey(nil), current.privateMaterial().machinePrivate...)
-	material := &identityMaterial{
-		machinePrivate: machinePrivate,
-		nodePrivate:    nodePrivate,
-		discoPrivate:   discoPrivate,
-	}
-	next := &Identity{
-		material:  &material,
-		createdAt: now,
-		expiresAt: now.Add(nodeKeyLifetime),
-	}
-	copy(next.public.Machine[:], machinePrivate[ed25519.SeedSize:])
-	next.public.Node = nodePublic
-	next.public.Disco = discoPublic
-	return next, nil
-}
-
-func parseStagedRecords(machineRecord, data []byte) (*Identity, error) {
-	if len(data) != stagedKeysSize {
-		return nil, errors.New("invalid staged key record size")
-	}
-	return identityFromRecords(machineRecord, data[:nodeRecordSize], data[nodeRecordSize:])
 }
 
 func finishCommitAt(dirFD int, machineRecord []byte) error {

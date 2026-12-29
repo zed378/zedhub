@@ -25,8 +25,8 @@ func TestCLILocalErrorExitContract(t *testing.T) {
 		exit    int
 		message string
 	}{
-		{"access", syscall.EACCES, 3, "permission denied accessing local agent socket (requires root or configured operator group)"},
-		{"permission", syscall.EPERM, 3, "permission denied accessing local agent socket (requires root or configured operator group)"},
+		{"access", syscall.EACCES, 3, permissionText},
+		{"permission", syscall.EPERM, 3, permissionText},
 		{"missing-socket", syscall.ENOENT, 4, "zedhubd is not reachable at the local agent socket (is zedhubd running?)"},
 		{"refused", syscall.ECONNREFUSED, 4, "zedhubd is not reachable at the local agent socket (is zedhubd running?)"},
 		{"cancelled", context.Canceled, 7, "operation timed out or was cancelled"},

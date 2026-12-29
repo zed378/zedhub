@@ -1,13 +1,16 @@
 <script lang="ts">
 	import Title from '#lib/components/Title.svelte';
 	import '../app.css';
-	import { goto, onNavigate } from '$app/navigation';
+	import { afterNavigate, goto, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import type { Snippet } from 'svelte';
 	import { ApiError } from '#lib/api.ts';
 	import { takeFocus } from '#lib/components/heading.ts';
 	import { i18n, matchLocale } from '#lib/i18n/index.svelte.ts';
+	import type { Key } from '#lib/i18n/en.ts';
+	import { outcome } from '#lib/outcome.svelte.ts';
+	import { can, canSomewhere } from '#lib/rights.ts';
 	import { session } from '#lib/session.svelte.ts';
 
 	let { children }: { children: Snippet } = $props();
@@ -17,14 +20,32 @@
 
 	// Only these pages can follow a sign-in, so an address cannot send a person
 	// to another site.
-	const pages = ['/', '/device'];
+	const pages = /^\/((device|networks|users|tokens|audit|relays|system)(\/[0-9a-z-]+)*)?$/;
 	let next = '/';
 	let signingOut = $state(false);
 	let signOutFailed = $state(false);
+	let menu = $state(false);
 
 	const path = $derived(page.url.pathname);
 	const atLogin = $derived(path === '/login');
 	const known = $derived(page.status === 200);
+
+	const areas = $derived.by(() => {
+		const { user } = session;
+		const any = (user?.roles.length ?? 0) > 0;
+		const list: [string, Key, boolean][] = [
+			['/networks', 'nav.networks', any],
+			['/users', 'nav.users', canSomewhere(user, 'user:read')],
+			['/audit', 'nav.audit', canSomewhere(user, 'audit:read')],
+			['/relays', 'nav.relays', can(user, 'relay:read')],
+			['/system', 'nav.system', can(user, 'system:read')],
+			['/tokens', 'nav.tokens', can(user, 'token:manage')],
+			['/device', 'nav.device', true],
+			['/', 'nav.account', true]
+		];
+		return list.filter(([, , show]) => show);
+	});
+	const here = (area: string) => path === area || (area !== '/' && path.startsWith(`${area}/`));
 
 	onMount(() => {
 		const stop = session.start();
@@ -35,6 +56,17 @@
 	onNavigate(() => {
 		session.refused = null;
 		signOutFailed = false;
+		menu = false;
+		outcome.clear();
+	});
+
+	// The result shows at the top, so the focus goes there too. A new page takes
+	// the focus to its own heading first.
+	const showResult = (node: HTMLElement) => {
+		void tick().then(() => takeFocus(node));
+	};
+	afterNavigate(() => {
+		if (outcome.said) document.getElementById('outcome')?.focus();
 	});
 
 	$effect(() => {
@@ -44,7 +76,7 @@
 	$effect(() => {
 		if (!known) return;
 		if (session.phase === 'signedOut' && !atLogin) {
-			next = pages.includes(path) ? path : '/';
+			next = pages.test(path) ? path : '/';
 			void goto('/login', { replaceState: true });
 		} else if (session.phase === 'signedIn' && atLogin) {
 			const target = next;
@@ -86,9 +118,13 @@
 		{/if}
 	</div>
 	{#if session.user && !atLogin}
-		<nav aria-label={t('nav.label')}>
-			<a href="/" aria-current={path === '/' ? 'page' : undefined}>{t('nav.account')}</a>
-			<a href="/device" aria-current={path === '/device' ? 'page' : undefined}>{t('nav.device')}</a>
+		<button class="menu" type="button" aria-expanded={menu} aria-controls="areas" onclick={() => (menu = !menu)}
+			>{t('nav.menu')}</button
+		>
+		<nav id="areas" class={{ open: menu }} aria-label={t('nav.label')}>
+			{#each areas as [area, name] (area)}
+				<a href={area} aria-current={path === area ? 'page' : here(area) ? 'true' : undefined}>{t(name)}</a>
+			{/each}
 		</nav>
 	{/if}
 </header>
@@ -100,6 +136,11 @@
 			<p class="notice problem">{t(`error.${session.refused}`)}</p>
 		{/if}
 	</div>
+	{#if outcome.said && session.user}
+		{#key outcome.said}
+			<p class="notice" id="outcome" {@attach showResult}>{t(outcome.said.key, outcome.said.values)}</p>
+		{/key}
+	{/if}
 
 	{#if !known}
 		{@render children()}
@@ -160,13 +201,15 @@
 	}
 
 	nav {
-		display: flex;
+		display: none;
 		flex-basis: 100%;
-		gap: 0.25rem;
+	}
+
+	nav.open {
+		display: block;
 	}
 
 	nav a {
-		flex: auto;
 		display: flex;
 		align-items: center;
 		min-height: 2.75rem;
@@ -195,23 +238,27 @@
 		padding: clamp(1.25rem, 4vw, 2.5rem) clamp(1rem, 4vw, 2.5rem) 4rem;
 	}
 
-	main:focus {
+	main:focus,
+	#outcome:focus {
 		outline: none;
 	}
 
 	@media (min-width: 44rem) {
-		nav {
-			flex-basis: auto;
-			order: 1;
+		.menu {
+			display: none;
+		}
+
+		nav,
+		nav.open {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0 0.25rem;
+			margin-inline: -0.75rem;
 		}
 
 		nav a {
 			flex: none;
 			padding-inline: 0.75rem;
-		}
-
-		.tools {
-			order: 2;
 		}
 	}
 </style>

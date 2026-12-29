@@ -5,6 +5,7 @@ import type { SignedIn, User } from './types.ts';
 /** One minute less than the idle limit of the controller (ADR-196, ADR-215). */
 export const hideAfterMs = 29 * 60 * 1000;
 
+export type Notice = 'ended' | 'signedOut' | 'passwordChanged';
 export type Phase = 'loading' | 'signedOut' | 'signedIn' | 'hidden' | 'offline';
 
 /**
@@ -15,7 +16,7 @@ export class Session {
 	phase = $state<Phase>('loading');
 	user = $state.raw<User | null>(null);
 	/** Why the sign-in page shows. */
-	notice = $state<'ended' | 'signedOut' | null>(null);
+	notice = $state<Notice | null>(null);
 	/** A refused action whose page went away with it. */
 	refused = $state<Failure | null>(null);
 	/** Grows when the account or its rights change, so that old views go away. */
@@ -83,7 +84,7 @@ export class Session {
 	}
 
 	/** Forgets the account in this tab. */
-	end(notice: 'ended' | 'signedOut' | null): void {
+	end(notice: Notice | null): void {
 		this.#checks++;
 		this.#clear();
 		this.notice = notice;
@@ -130,6 +131,12 @@ export class Session {
 			if (!(err instanceof ApiError && err.failure === 'session-required')) throw err;
 		}
 		this.end('signedOut');
+		this.#tabs?.postMessage(null);
+	}
+
+	/** The controller ended every session of the account with the old password. */
+	passwordChanged(): void {
+		this.end('passwordChanged');
 		this.#tabs?.postMessage(null);
 	}
 

@@ -1,8 +1,8 @@
 # Web console
 
 The console is a SvelteKit app that the controller serves from its own address
-([ADR-018](../MEMORY/DECISIONS.md), ADR-215). It uses only the REST API. So far it has
-sign-in, the second factor, the account page and the confirmation of a device.
+([ADR-018](../MEMORY/DECISIONS.md), ADR-215, ADR-217). It uses only the REST API and has a
+page for everything that the API can do.
 
 ## Build and test
 
@@ -26,6 +26,9 @@ The build is not committed. After `make console`, build the controller as usual.
 - Never store account data or secrets in the browser, and never put them in an address.
 - Do not poll. A request in the background keeps a session alive.
 - Every text is in `src/lib/i18n/en.ts` and `id.ts`. The tests compare the two.
+- A new API route, right, token scope or audit action needs its place in the console.
+  `src/lib/contract.test.ts` reads the Go source and fails without it.
+- Hide a control that the role does not allow, but never rely on that. The controller decides.
 - Colors are in `src/app.css`, the reasons in [DESIGN.md](DESIGN.md).
 
 The requirements are in the [console specification](../docs/FRONTEND/00-CONSOLE.md).

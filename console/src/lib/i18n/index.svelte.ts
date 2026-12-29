@@ -45,6 +45,17 @@ class I18n {
 		}).format(minutes ? Math.ceil(seconds / 60) : seconds);
 	};
 
+	/** A time span in days, or in hours if it is short. */
+	duration = (seconds: number): string => {
+		const days = seconds >= 172_800;
+		return new Intl.NumberFormat(this.locale, {
+			style: 'unit',
+			unit: days ? 'day' : 'hour',
+			unitDisplay: 'long',
+			maximumFractionDigits: 1
+		}).format(seconds / (days ? 86_400 : 3_600));
+	};
+
 	/** Explains a failure without any text from the controller. */
 	error = (err: ApiError): string => {
 		switch (err.failure) {
@@ -62,6 +73,9 @@ class I18n {
 			case 'totp-already-enabled':
 			case 'fingerprint-mismatch':
 				return this.t('error.conflict');
+			case 'idempotency-mismatch':
+			case 'invalid-query':
+				return this.t('error.unexpected');
 			default:
 				return this.t(`error.${err.failure}`);
 		}

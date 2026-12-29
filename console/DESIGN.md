@@ -1,12 +1,11 @@
 # Console design
 
-**Status:** draft. The owner delegated the choices of P4-02 (ADR-215) and has not seen this direction yet. The owner can replace any of it.
+**Status:** approved by the owner on 2026-12-29 (ADR-217).
 
 ## Who uses it and for what
 
 Two groups use the console. Most people open it once per device, with a code in
-one hand and a terminal in the other. Administrators come back for longer work
-from P4-03 on. The most important moment is the comparison of a device
+one hand and a terminal in the other. Administrators come back for longer work. The most important moment is the comparison of a device
 fingerprint, because a wrong confirmation lets a stranger into the network.
 
 ## Direction
@@ -34,5 +33,19 @@ of every pair in both themes: 4.5 to 1 for text, 3 to 1 for borders and focus.
 ## Layout
 
 One column with a reading width up to 64 rem, then two columns on the account
-page. Forms stay 26 rem wide. Every control is at least 44 px high. The narrowest
+page. Forms stay 26 rem wide, and the steps of the administration pages 40 rem. Every control is at least 44 px high. The narrowest
 supported width is 360 px.
+
+## Administration pages
+
+- **Rows, not tables.** An entry has its name, then pairs of label and value that
+  wrap. The same markup works at 360 px and on a wide screen.
+- **Steps, not dialogs.** A change opens a framed step below its button. It names
+  the target and the effect and gets the focus. Only the button that sends the
+  change has the accent. Cancel returns the focus.
+- **Results** stand at the top of the page and get the focus.
+- **Areas of a network** are links in one line. On a phone they show only on the
+  first page of the network, so that the content comes first on the others. The
+  main navigation is behind the button "Menu" there.
+- **IDs and technical names** such as token scopes and audit actions stay as the
+  API writes them, in the monospace font.

@@ -20,9 +20,11 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,17 +119,7 @@ func run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	// The controller takes an address, not a listener, so its port has to be
-	// known before it starts.
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
-	}
-	addr := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		return err
-	}
-	_, port, err := net.SplitHostPort(addr)
+	addr, port, err := freeAddr()
 	if err != nil {
 		return err
 	}
@@ -193,6 +185,9 @@ type command struct {
 	SameMachineAs string   `json:"sameMachineAs"`
 	UserID        string   `json:"userId"`
 	RequestID     string   `json:"requestId"`
+	NodeID        string   `json:"nodeId"`
+	Prefixes      []string `json:"prefixes"`
+	Exit          bool     `json:"exit"`
 	Markers       []string `json:"markers"`
 }
 
@@ -226,6 +221,8 @@ func (l *lab) do(ctx context.Context, c command) (any, error) {
 		return struct{}{}, l.dropRoles(ctx, c.UserID)
 	case "request":
 		return l.request(ctx, c)
+	case "offer":
+		return struct{}{}, l.offer(ctx, c)
 	case "leaks":
 		return l.leaks(ctx, c.Markers)
 	default:
@@ -351,6 +348,32 @@ func (l *lab) request(ctx context.Context, c command) (any, error) {
 	return out, nil
 }
 
+// offer sets what a device advertises, as the control protocol would do.
+func (l *lab) offer(ctx context.Context, c command) error {
+	node, err := store.ParseID(c.NodeID)
+	if err != nil {
+		return err
+	}
+	net, ok := l.nets[c.Network]
+	if !ok {
+		return fmt.Errorf("unknown network")
+	}
+	prefixes := make([]netip.Prefix, 0, len(c.Prefixes))
+	for _, p := range c.Prefixes {
+		prefix, err := netip.ParsePrefix(p)
+		if err != nil {
+			return err
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	if n, err := l.repo.SetAdvertisedRoutes(ctx, net, node, prefixes, l.now().Unix()); err != nil {
+		return err
+	} else if n != len(prefixes) {
+		return fmt.Errorf("a prefix was not accepted")
+	}
+	return l.repo.SetExitOffer(ctx, net, node, c.Exit, false, l.now().Unix())
+}
+
 // leaks returns the positions of the markers that appear in the operational log
 // or in an audit event. It never returns the text around them (AB-21).
 func (l *lab) leaks(ctx context.Context, markers []string) (any, error) {
@@ -394,4 +417,24 @@ func certificate() (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
+}
+
+// freeAddr finds a port before the controller starts, because the controller
+// takes an address and not a listener. The range is below the one from which
+// the system gives ports to other programs, so that none takes it in between.
+func freeAddr() (addr, port string, err error) {
+	for range 20 {
+		n, err := rand.Int(rand.Reader, big.NewInt(12_000))
+		if err != nil {
+			return "", "", err
+		}
+		port = strconv.FormatInt(20_000+n.Int64(), 10)
+		addr = net.JoinHostPort("127.0.0.1", port)
+		probe, err := net.Listen("tcp", addr)
+		if err != nil {
+			continue
+		}
+		return addr, port, probe.Close()
+	}
+	return "", "", errors.New("no free port")
 }

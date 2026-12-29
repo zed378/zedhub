@@ -44,40 +44,63 @@ export class ShapeError extends Error {
 	}
 }
 
-type Fields = Record<string, unknown>;
+export type Fields = Record<string, unknown>;
 
-function fields(v: unknown): Fields {
+export function fields(v: unknown): Fields {
 	if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new ShapeError();
 	return v as Fields;
 }
 
-function text(o: Fields, key: string, empty = false): string {
+export function text(o: Fields, key: string, empty = false): string {
 	const v = o[key];
 	if (typeof v !== 'string' || (!empty && v === '')) throw new ShapeError();
 	return v;
 }
 
-function flag(o: Fields, key: string): boolean {
+export function flag(o: Fields, key: string): boolean {
 	const v = o[key];
 	if (typeof v !== 'boolean') throw new ShapeError();
 	return v;
 }
 
-function count(o: Fields, key: string): number {
+export function count(o: Fields, key: string): number {
 	const v = o[key];
 	if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new ShapeError();
 	return v;
 }
 
-function time(o: Fields, key: string): Date {
+export function time(o: Fields, key: string): Date {
 	const v = new Date(text(o, key));
 	if (Number.isNaN(v.getTime())) throw new ShapeError();
 	return v;
 }
 
-function list(v: unknown): unknown[] {
+export function list(v: unknown): unknown[] {
 	if (!Array.isArray(v)) throw new ShapeError();
 	return v;
+}
+
+/** An ID goes into addresses and requests, so only its exact form is taken. */
+export function id(o: Fields, key: string): string {
+	const v = text(o, key);
+	if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v)) throw new ShapeError();
+	return v;
+}
+
+export function texts(o: Fields, key: string): string[] {
+	return list(o[key]).map((item) => text({ item }, 'item'));
+}
+
+/** Reads a value that the controller may leave out or send as null. */
+export function maybe<T>(o: Fields, key: string, read: (o: Fields, key: string) => T): T | null {
+	return o[key] === undefined || o[key] === null ? null : read(o, key);
+}
+
+/** Refuses a word that this console has no text for. */
+export function oneOf<T extends string>(o: Fields, key: string, words: readonly T[]): T {
+	const word = words.find((w) => w === o[key]);
+	if (word === undefined) throw new ShapeError();
+	return word;
 }
 
 function readUser(v: unknown): User {

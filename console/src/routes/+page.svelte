@@ -1,10 +1,14 @@
 <script lang="ts">
 	import Title from '#lib/components/Title.svelte';
+	import Own from './Own.svelte';
 	import { i18n } from '#lib/i18n/index.svelte.ts';
+	import { Loaded } from '#lib/loaded.svelte.ts';
+	import { nameOf, networkNames } from '#lib/names.ts';
 	import { session } from '#lib/session.svelte.ts';
 
 	const { t } = i18n;
 	const user = $derived(session.user);
+	const networks = new Loaded(async () => (session.user?.roles.length ? networkNames() : new Map()));
 </script>
 
 <Title text={t('account.title')} />
@@ -44,7 +48,7 @@
 							<span class="quiet"
 								>{role.networkId === undefined
 									? t('account.everywhere')
-									: t('account.network', { id: role.networkId })}</span
+									: t('account.network', { id: nameOf(networks.value, role.networkId) })}</span
 							>
 						</li>
 					{/each}
@@ -52,6 +56,7 @@
 			{/if}
 		</section>
 	</div>
+	<Own {user} />
 {/if}
 
 <style>
@@ -73,6 +78,10 @@
 			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 			gap: 3rem;
 			margin-top: 1.5rem;
+		}
+
+		.columns section {
+			margin-top: 0;
 		}
 	}
 </style>

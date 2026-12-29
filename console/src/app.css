@@ -277,3 +277,117 @@ input[aria-invalid='true'] {
 #app > .off-screen-link:focus {
 	top: 0.5rem;
 }
+
+select,
+textarea {
+	display: block;
+	width: 100%;
+	min-height: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: var(--plate);
+	color: var(--ink);
+	font: inherit;
+}
+
+textarea {
+	font-family: var(--mono);
+	font-size: 0.95rem;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+select[aria-invalid='true'],
+textarea[aria-invalid='true'] {
+	border: 2px solid var(--danger);
+}
+
+main section {
+	margin-top: 2.5rem;
+}
+
+/* A step that changes something, opened below the thing it changes. */
+.action {
+	max-width: 40rem;
+	margin: 1.25rem 0;
+	padding: 1.25rem;
+	border: 1px solid var(--ink);
+	border-radius: 4px;
+	background: var(--plate);
+}
+
+.action > :last-child {
+	margin-bottom: 0;
+}
+
+.rows {
+	margin: 0 0 1.25rem;
+	padding: 0;
+	border-bottom: 1px solid var(--line);
+	list-style: none;
+}
+
+.rows > li {
+	padding: 0.9rem 0;
+	border-top: 1px solid var(--line);
+}
+
+.rows .row {
+	margin: 0 0 0.35rem;
+	font-size: 1.05rem;
+	line-height: 1.4;
+}
+
+.rows .row a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 1.75rem;
+}
+
+.rows .actions {
+	margin-top: 0.75rem;
+}
+
+/* Label and value side by side, as many as fit. */
+.pairs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 2rem;
+	margin: 0;
+}
+
+.pairs > div {
+	min-width: 8rem;
+}
+
+.pairs dt {
+	color: var(--quiet);
+	font-size: 0.9rem;
+}
+
+.pairs dd {
+	margin: 0;
+}
+
+.filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 1.25rem;
+	align-items: end;
+}
+
+.filters .field {
+	flex: 1 1 11rem;
+	max-width: 18rem;
+}
+
+.crumbs {
+	margin: 0 0 0.25rem;
+}
+
+.crumbs a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+}

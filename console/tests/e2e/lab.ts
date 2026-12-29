@@ -37,6 +37,10 @@ export class Lab {
 	request = (network: string, requestId: string): Promise<{ state: string; node: boolean }> =>
 		this.#do({ op: 'request', network, requestId });
 
+	/** Sets what an active device offers to pass on. */
+	offer = (network: string, nodeId: string, prefixes: string[], exit = false): Promise<unknown> =>
+		this.#do({ op: 'offer', network, nodeId, prefixes, exit });
+
 	/** Fails if a secret is in the log or the audit events. Never prints it. */
 	async noLeaks(markers: string[]): Promise<void> {
 		const { found, bytes } = await this.#do<{ found: number[]; bytes: number }>({ op: 'leaks', markers });
@@ -68,22 +72,25 @@ function listens(port: number): Promise<boolean> {
 // Refused requests, and a remark of WebKit on a feature that the page does not use.
 const expected = /status of (4|5)\d\d|net::ERR|NetworkError|Failed to load resource|not cross-origin isolated/;
 
+async function start() {
+	const root = fileURLToPath(new URL('../../..', import.meta.url));
+	const server = spawn(binary(root), { stdio: ['pipe', 'pipe', 'inherit'] });
+	const ended = new Promise<never>((_, reject) => server.once('exit', () => reject(new Error('the test controller ended early'))));
+	ended.catch(() => undefined);
+	const line = new Promise<string>((resolve) => createInterface({ input: server.stdout }).once('line', resolve));
+	const { origin, control } = JSON.parse(await Promise.race([line, ended])) as { origin: string; control: string };
+	const ready = expect.poll(() => listens(Number(new URL(origin).port)), { timeout: 10_000 }).toBe(true);
+	await Promise.race([ready, ended]);
+	return { server, origin, control };
+}
+
 type Fixtures = { lab: Lab; clean: void };
 
 export const test = base.extend<Fixtures>({
 	// Each test gets its own controller, because some of them move its clock.
 	lab: async ({}, use) => {
-		const root = fileURLToPath(new URL('../../..', import.meta.url));
-		const server = spawn(binary(root), { stdio: ['pipe', 'pipe', 'inherit'] });
-		const line = await new Promise<string>((resolve, reject) => {
-			createInterface({ input: server.stdout }).once('line', resolve);
-			server.once('exit', () => reject(new Error('the test controller ended early')));
-		});
-		const { origin, control } = JSON.parse(line) as { origin: string; control: string };
-		await expect
-			.poll(async () => fetch(control, { method: 'POST', body: '{"op":"now"}' }).then((r) => r.ok), { timeout: 10_000 })
-			.toBe(true);
-		await expect.poll(() => listens(Number(new URL(origin).port)), { timeout: 10_000 }).toBe(true);
+		// Another program can take the free port before the controller does.
+		const { server, origin, control } = await start().catch(start);
 		await use(new Lab(origin, control));
 		// Closing stdin lets the server remove its folder.
 		const ended = new Promise((resolve) => server.once('exit', resolve));
@@ -136,6 +143,33 @@ export async function setUp(page: Page, lab: Lab, who: Account): Promise<{ secre
 	return { secret, used, codes };
 }
 
+/** Signs in and passes the first setup of the second factor. */
+export async function enter(page: Page, lab: Lab, who: Account): Promise<{ secret: string; used: string; codes: string[] }> {
+	const secrets = await setUp(page, lab, who);
+	await page.getByLabel('I have saved these codes').check();
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await heading(page, 'Your account');
+	return secrets;
+}
+
+/** Lets the owner of a device confirm it, as after zedhub up --login. */
+export async function confirmDevice(page: Page, device: Device): Promise<void> {
+	await page.goto('/device');
+	await page.locator('#device-code').fill(device.code);
+	await page.locator('button[type=submit]').click();
+	await page.locator('#match').check();
+	await page.locator('button[type=submit]').click();
+	await expect(page.locator('#match')).toHaveCount(0);
+	await expect(page.locator('dl.facts')).toBeVisible();
+}
+
+/** Opens another browser for another person. */
+export async function other(page: Page): Promise<Page> {
+	const context = await page.context().browser()?.newContext({ ignoreHTTPSErrors: true, locale: 'en-GB', baseURL: new URL(page.url()).origin });
+	if (!context) throw new Error('no browser');
+	return context.newPage();
+}
+
 export async function heading(page: Page, name: string | RegExp): Promise<void> {
 	await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
@@ -150,7 +184,7 @@ export function alert(page: Page): Locator {
  * or only the body. Playwright's own fetch speaks HTTP/1.1, which the controller
  * does not serve.
  */
-export async function loseReply(page: Page, route: Route, part: 'all' | 'body'): Promise<void> {
+export async function loseReply(page: Page, route: Route, part: 'all' | 'body', status = 200): Promise<void> {
 	const request = route.request();
 	const url = new URL(request.url());
 	// WebKit leaves the cookies out of the headers it reports.
@@ -163,10 +197,10 @@ export async function loseReply(page: Page, route: Route, part: 'all' | 'body'):
 		const [reply] = (await once(stream, 'response')) as [Record<string, string | string[] | undefined>];
 		stream.resume();
 		await once(stream, 'end');
-		expect(reply[':status'], 'the controller did the work').toBe(200);
+		expect(reply[':status'], 'the controller did the work').toBe(status);
 		if (part === 'all') return await route.abort();
 		const cookies = [reply['set-cookie'] ?? []].flat().join('\n');
-		await route.fulfill({ status: 200, headers: { 'content-type': 'application/json', 'set-cookie': cookies }, body: '{' });
+		await route.fulfill({ status, headers: { 'content-type': 'application/json', 'set-cookie': cookies }, body: '{' });
 	} finally {
 		client.close();
 	}

@@ -3,13 +3,15 @@
 	import { onDestroy } from 'svelte';
 	import { api, ApiError } from '#lib/api.ts';
 	import type { LoginResult, SignedIn } from '#lib/types.ts';
+	import Codes from '#lib/components/Codes.svelte';
 	import Field from '#lib/components/Field.svelte';
+	import SetupKey from '#lib/components/SetupKey.svelte';
 	import Submit from '#lib/components/Submit.svelte';
-	import Tick from '#lib/components/Tick.svelte';
 	import { takeFocus } from '#lib/components/heading.ts';
 	import { i18n } from '#lib/i18n/index.svelte.ts';
 	import type { Key } from '#lib/i18n/en.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import type { Notice } from '#lib/session.svelte.ts';
 
 	type Step = 'password' | 'code' | 'recovery' | 'setup' | 'key' | 'saved' | 'lost';
 
@@ -19,21 +21,19 @@
 	let step = $state<Step>('password');
 	let busy = $state(false);
 	let problem = $state('');
-	let missing = $state<Partial<Record<'username' | 'password' | 'code' | 'saved', Key>>>({});
+	let missing = $state<Partial<Record<'username' | 'password' | 'code', Key>>>({});
 
 	let username = $state('');
 	let password = $state('');
 	let code = $state('');
 	let secret = $state('');
 	let codes = $state.raw<string[]>([]);
-	let saved = $state(false);
 	let done: SignedIn | undefined;
 	let gone = false;
 
 	function forget() {
 		password = code = secret = '';
 		codes = [];
-		saved = false;
 		done = undefined;
 	}
 
@@ -164,18 +164,17 @@
 		}
 	}
 
-	function finish(e: SubmitEvent) {
-		e.preventDefault();
-		missing = saved ? {} : { saved: 'saved.need' };
-		if (missing.saved) return focus('saved');
-		enter();
-	}
-
 	function enter() {
 		const result = done;
 		forget();
 		if (result) session.adopt(result);
 	}
+
+	const notices: Record<Notice, Key> = {
+		ended: 'login.ended',
+		signedOut: 'login.signedOut',
+		passwordChanged: 'own.passwordDone'
+	};
 
 	const titles: Record<Step, Key> = {
 		password: 'login.title',
@@ -200,7 +199,7 @@
 
 {#if step === 'password'}
 	{#if session.notice && !problem}
-		<p class="notice" role="status">{t(session.notice === 'ended' ? 'login.ended' : 'login.signedOut')}</p>
+		<p class="notice" role="status">{t(notices[session.notice])}</p>
 	{/if}
 	<form class="form" method="post" onsubmit={signIn} novalidate>
 		<Field
@@ -274,12 +273,7 @@
 	</div>
 {:else if step === 'key'}
 	<p>{t('setup.keyText')}</p>
-	<dl class="facts">
-		<dt>{t('setup.key')}</dt>
-		<dd class="key code-text">{(secret.match(/.{1,4}/g) ?? []).join(' ')}</dd>
-		<dt>{t('setup.settings')}</dt>
-		<dd>{t('setup.settingsValue')}</dd>
-	</dl>
+	<SetupKey {secret} />
 	<form class="form" method="post" onsubmit={sendCode} novalidate>
 		<Field
 			id="code"
@@ -297,34 +291,8 @@
 		</div>
 	</form>
 {:else if step === 'saved'}
-	<p>{t('saved.text')}</p>
-	<ul class="codes code-text" aria-label={t('saved.list')}>
-		{#each codes as c (c)}<li>{c}</li>{/each}
-	</ul>
-	<form class="form" method="post" onsubmit={finish} novalidate>
-		<Tick id="saved" label={t('saved.check')} bind:checked={saved} error={missing.saved && t(missing.saved)} />
-		<Submit busy={false} label={t('saved.continue')} busyLabel={t('saved.continue')} />
-	</form>
+	<Codes {codes} ondone={enter} />
 {:else}
 	<p>{t('saved.lostText')}</p>
 	<button class="act" type="button" onclick={enter}>{t('saved.continue')}</button>
 {/if}
-
-<style>
-	.key {
-		font-size: 1.2rem;
-	}
-
-	.codes {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-		gap: 0.5rem 2rem;
-		max-width: 34rem;
-		margin: 0 0 1.25rem;
-		padding: 1rem 1.25rem;
-		border: 1px solid var(--line);
-		border-radius: 4px;
-		background: var(--plate);
-		list-style: none;
-	}
-</style>

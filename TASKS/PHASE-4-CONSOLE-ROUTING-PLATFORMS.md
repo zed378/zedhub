@@ -50,7 +50,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / console, controller |
+| Status / surface | DONE 2026-12-29 (round 98, ADR-217, [record](../MEMORY/records/2026-12-29-P4-03-round98-console-administration.md)) / console, controller |
 | Depends on | P4-01, P4-02; routing screens depend on P4-04/P4-05 |
 | Specification required | Yes — administrative actions and authorization mapping |
 | References | [Console](../docs/FRONTEND/00-CONSOLE.md), [management API](../docs/API/01-MANAGEMENT-API.md), [admin RBAC](../docs/AUTHORIZATION/01-ADMIN-RBAC.md) |

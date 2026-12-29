@@ -205,7 +205,7 @@ Migration 14 also adds two SQLite triggers that enforce owner-or-tags mutual exc
 - `node_tags_no_owner` (`BEFORE INSERT ON node_tags`): aborts if the target node has `owner_user_id IS NOT NULL`.
 - `nodes_owner_no_tags` (`BEFORE UPDATE OF owner_user_id ON nodes`): aborts if the new `owner_user_id IS NOT NULL` and the node has any row in `node_tags`.
 
-`DeleteTag` refuses deletion while a tag appears in `node_tags` or on a usable pre-auth key (unrevoked, unexpired, and reusable or unconsumed). `DeleteNetwork` deletes `preauth_credential_tags` and `tags` when deleting an empty network. Soft-deleting a user (`deleteUserTx`) disables that user's `active` nodes (with `node_disabled` relay revocations) and sets `owner_user_id = NULL` on all nodes owned by that user in the same transaction. Ended `subnet_routes` rows (`withdrawn` and `revoked`) are trimmed to `64` per node (`initial value`) on route updates, revocations (keeping the just-revoked row), and node removal.
+`DeleteTag` refuses deletion while a tag appears in `node_tags` or on a usable pre-auth key (unrevoked, unexpired, and reusable or unconsumed). `DeleteNetwork` deletes `preauth_credential_tags`, `tags`, `preauth_credentials` and `netmap_outbox` rows of a network without node history (ADR-217). Role bindings still block it. Soft-deleting a user (`deleteUserTx`) disables that user's `active` nodes (with `node_disabled` relay revocations) and sets `owner_user_id = NULL` on all nodes owned by that user in the same transaction. Ended `subnet_routes` rows (`withdrawn` and `revoked`) are trimmed to `64` per node (`initial value`) on route updates, revocations (keeping the just-revoked row), and node removal.
 
 `policy_revision` has unsigned application semantics but SQLite INTEGER is
 signed: reject an increment at `2^63-1` before any mutation. Outbox positions
@@ -304,7 +304,7 @@ Retain outbox rows for 30 days (`initial value`), but never prune by wall-clock
 age alone while a live in-process sequencer may still refer to the position.
 Bounded maintenance transactions may prune only after confirming no active
 subscriber requires those rows. Otherwise defer pruning and alert on disk
-growth. Pruning never changes policy revisions or reuses commit positions.
+growth. `PruneOutbox` implements this, but nothing calls it yet (PG-61). Pruning never changes policy revisions or reuses commit positions.
 
 Prune removed-node detail strictly older than 90 days (`initial value`, ADR-142),
 keeping detail at the cutoff or younger. Migration 7 backfills

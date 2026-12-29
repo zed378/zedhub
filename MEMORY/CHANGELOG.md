@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-29: Round 98, console administration
+
+- The console covers the whole management API: networks, devices, approvals, pre-auth keys, tags, policy, routes, exits, DNS, users, roles, API tokens, audit events, relays and the own account (ADR-217). Each role sees only what it may use.
+- A network that no device ever joined can be deleted after changes to its tags, DNS or policy, and with unused keys. Before, the controller refused this for good. Roles in the network must be revoked first.
+- `zedhub up --login` tells the user to confirm the code in the console.
+
+Evidence: [round 98 record](records/2026-12-29-P4-03-round98-console-administration.md).
+
 ## 2026-12-29: Round 97, exit nodes
 
 - A Linux device can send its internet traffic through another one: `zedhub exit list`, `exit set` and `exit clear` (ADR-216, protocol 1.6). It needs an approval, a policy rule with `exit:<node-id>` in a version 2 document, and the choice of the user.

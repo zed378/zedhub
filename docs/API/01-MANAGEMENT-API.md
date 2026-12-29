@@ -96,7 +96,7 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `POST /networks` | Create a network (supports `requireApproval`) | `network:create` | P1 (implemented); P3 (`requireApproval`, R88) |
 | `GET /networks/{net}` | Read a network | `network:read` | P1 (implemented) |
 | `PATCH /networks/{net}` | Update name, IPv4 prefix, `requireApproval`, and node-key lifetime (`If-Match`) | `network:update` | P1 (implemented); P3 (`requireApproval`, R88) |
-| `DELETE /networks/{net}` | Delete an empty network (`If-Match`) | `network:delete` | P1 (implemented) |
+| `DELETE /networks/{net}` | Delete a network that no node ever joined and where nobody has a role, with its keys, tags and policy history (`If-Match`; `409` otherwise; ADR-078, ADR-217) | `network:delete` | P1 (implemented) |
 | `GET /dns/settings` | Read installation `baseDomain` and `updatedAt` (`ETag`) | `owner` only (`403` for other roles) | P3 (implemented, R90; verified on the lab VM) |
 | `PUT /dns/settings` | Update installation `baseDomain` (`If-Match`; refuses overlap with any stored split route, including disabled networks) | `owner` only (`403` for other roles) | P3 (implemented, R90; verified on the lab VM) |
 | `GET /networks/{net}/dns` | Read network DNS `enabled`, `baseDomain`, `networkDomain`, `splitRoutes`, and `updatedAt` (`ETag`); off by default | `network:read` (includes `member`) | P3 (implemented, R90; verified on the lab VM) |

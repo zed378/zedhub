@@ -4039,3 +4039,34 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - Someone who works on a remote host over its public address can lock themselves out with `exit set`.
 - A host with strict reverse path filtering needs a sysctl that the agent does not set.
 - Linux only. Windows and macOS follow with P4-06 and P4-07.
+
+## ADR-217 — Console administration
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-29 |
+| Status | Accepted |
+| Task | P4-03 (adds to ADR-078, ADR-087 and ADR-215; closes PG-26) |
+| Decision maker | Point 1: product owner. The rest: coordinator, by delegation of the product owner on 2026-12-27 (as ADR-194). The owner can reopen it. |
+
+**Context**: P4-03 brings every management capability into the console. The documents set the safety rules but not the interaction. The [specification](specs/P4-03-console-administration.md) has the full matrix.
+
+**Decision**:
+
+1. **Design.** The owner approved the [console design](../console/DESIGN.md) of P4-02 as the basis for all pages.
+2. **Confirmation.** Every change opens a step on the same page that names the target and the effect. There are no dialogs, and nobody has to type a name.
+3. **Results.** A page reports a success only after the controller confirmed it. After a lost answer it says that the result is unknown and loads the state again. A repeated creation uses the same idempotency key.
+4. **Rights.** The console holds a copy of the RBAC table to leave out controls and requests that would be refused. A test compares it with the Go source. The controller still decides.
+5. **Passwords for others.** The console makes the first password and every reset password, and shows it once. An administrator cannot choose one.
+6. **Policy.** The editor is a text field with the JSON document. Every publication is checked first and names the version that the person started from. The text of the person survives a conflict.
+7. **No polling.** Lists load on request. Polling would keep sessions alive (ADR-215).
+8. **Deleting a network.** A network that no device ever joined can be deleted together with its pre-auth keys and outbox rows. Roles in it must be revoked first. ADR-078 still protects every network with node history.
+9. **Online state.** The API does not say whether a device is connected, so the console does not show it (PG-60).
+
+**Alternatives considered**: Modal dialogs: they need focus traps and cover what the person has to compare. A graphical policy editor: large, and it would need its own rules for documents that it cannot show. For point 8, waiting for the outbox to be pruned: nothing prunes it today (PG-61), and no agent of such a network exists that could read it.
+
+**Consequences**:
+
+- Editing a policy needs knowledge of its format. The page lists the IDs and marks the line of an error.
+- A change by somebody else shows only after loading again.
+- A new API route, right, token scope or audit action breaks a console test until the console knows it.

@@ -42,6 +42,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-29 after round 97: P4-05 is DONE for Linux. A device can send its internet traffic through an approved exit node, and the traffic is blocked when that exit is gone (ADR-216, protocol 1.6, migration 19, [record](../MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md)). The agent now keeps its own connections out of the tunnel, which closes PG-58. Verified in the NAT lab only. Next are the administration screens (P4-03).
 
+> State on 2026-12-29 after round 98: P4-03 is DONE. The console has a page for every management capability of the API, and a test compares the two (ADR-217, [record](../MEMORY/records/2026-12-29-P4-03-round98-console-administration.md)). The owner approved the design. A network that no device ever joined can now be deleted after changes to it. No screen reader and no released browser was used yet (PG-59). Next is P4-06.
+
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.
 
 > State on 2026-12-28 after round 94: P4-01 is DONE. The management API accepts scoped API tokens for scripts (ADR-213, migration 17, [record](../MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md)). The lab VM gate passed.
@@ -172,7 +174,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 |---|---|---|---|---|---|
 | P4-01 | Scoped management API tokens | — | P3-10 | — (SG-07, SG-15 decided by ADR-213) | DONE |
 | P4-02 | Embedded console foundation | — | P3-10 | — (PG-26 decided by ADR-215); rest work PG-59 | DONE |
-| P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — | TODO |
+| P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — (decided by ADR-217); rest work PG-59, PG-60 | DONE |
 | P4-04 | Approved subnet routes | — | P3-10 | — (routes of PG-16 decided by ADR-214); rest work PG-58 | DONE (Linux) |
 | P4-05 | Approved exit nodes | — | P4-04 | — (decided by ADR-216) | DONE |
 | P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |

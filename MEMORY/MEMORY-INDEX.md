@@ -9,6 +9,7 @@ This index provides one entry per completed change record so a reader can find w
 | Date | Task | Record | Outcome |
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
+| 2026-12-29 | P4-06 | [Round 99 Windows filter and storage](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md) | Packet filter, protected files and named pipe of the Windows agent, which does not start yet (ADR-218). |
 | 2026-12-29 | P4-03 | [Round 98 console administration](records/2026-12-29-P4-03-round98-console-administration.md) | Console pages for the whole management API; unused networks can be deleted (ADR-217). |
 | 2026-12-29 | P4-05 | [Round 97 exit nodes](records/2026-12-29-P4-05-round97-exit-nodes.md) | Internet traffic through an approved exit, blocked when it fails; own traffic of the agent outside the tunnel (ADR-216). |
 | 2026-12-28 | P4-02 | [Round 96 console foundation](records/2026-12-28-P4-02-round96-console-foundation.md) | Web console for sign-in, second factor and device confirmation; auditors cannot confirm devices (ADR-215). |

@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-29: Round 99, first parts of the Windows agent
+
+- `zedhubd` still refuses to start on Windows. The packet filter, the protected storage of keys and state, and the local pipe exist and are tested (ADR-218). The network adapter, routes, DNS and the service follow.
+- Nothing changes on Linux.
+
+Evidence: [round 99 record](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md).
+
 ## 2026-12-29: Round 98, console administration
 
 - The console covers the whole management API: networks, devices, approvals, pre-auth keys, tags, policy, routes, exits, DNS, users, roles, API tokens, audit events, relays and the own account (ADR-217). Each role sees only what it may use.

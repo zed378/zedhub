@@ -4070,3 +4070,28 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 - Editing a policy needs knowledge of its format. The page lists the IDs and marks the line of an error.
 - A change by somebody else shows only after loading again.
 - A new API route, right, token scope or audit action breaks a console test until the console knows it.
+
+## ADR-218 — Windows agent: filter in the process, protected files, named pipe
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-29 |
+| Status | Accepted |
+| Task | P4-06 (SG-06, SG-10, PG-15, PG-30) |
+| Decision maker | Orchestrator, by delegation of the product owner; the owner can reopen every point |
+
+**Context**: ADR-016 and ADR-133 require a Windows agent with Wintun. The storage of keys (SG-10), the local transport and the restoration of the host (SG-06), and the receiving filter on a system without nftables were open.
+
+**Decision**:
+
+1. **Filter.** The agent filters in its own process, between Wintun and wireguard-go, with the rules, limits and lifetimes of the nftables table (ADR-055, ADR-204). It drops everything until a verified policy opens the gate, and it does not forward packets.
+2. **Files.** Keys and state are files in `%ProgramData%\Zedhub\agent` that only SYSTEM and Administrators can open, with inheritance off. The agent checks owner, access list, type and links on the open handle and fails closed. It does not use DPAPI.
+3. **Local control.** A named pipe under `\\.\pipe\ProtectedPrefix\Administrators\` admits SYSTEM, elevated administrators and the configured operator group, and rejects remote clients. The client checks the owner of the pipe. An operator can use the pipe but cannot serve it.
+4. **Service.** `zedhubd` runs as a service under LocalSystem and installs or removes itself on an explicit command.
+5. **Driver.** `wintun.dll` is loaded only from the folder of the program and only if its SHA-256 is the one built into the program. The repository does not contain it.
+6. **DNS.** One rule in the Name Resolution Policy Table sends the internal and split zones to `127.0.0.55:53`. No adapter's DNS server changes.
+7. **Limits.** A Windows agent uses approved subnet routes, but it offers no routes or exits and does not use an exit (PG-62). The tested versions are Windows 10 22H2 and Windows 11 on amd64.
+
+**Alternatives considered**: Windows Filtering Platform for the policy (enforced outside the process, but it needs a second translation of every rule and leaves persistent objects); Windows Defender Firewall rules (other software changes them); DPAPI with the machine key (every administrator can use it, so it adds nothing to the access list); a loopback TCP port for local control (reachable by every local user).
+
+**Consequences**: The filter ends with the process, and so does the adapter, so no open path is left behind. The Windows firewall still applies on top. The agent cannot be called working before the platform runs of the specification pass on a Windows test machine.

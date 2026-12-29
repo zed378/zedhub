@@ -17,7 +17,7 @@ func newDataplane(cfg wg.ManagerConfig) (Dataplane, error) {
 	return m, nil
 }
 
-func newFilter(cfg filter.Config) (filter.Manager, error) {
+func newFilter(cfg filter.Config, _ Dataplane) (filter.Manager, error) {
 	m, err := filter.NewManager(cfg)
 	if err != nil {
 		return nil, err

@@ -45,7 +45,7 @@ func TestAB10_PlatformStubsRefuseOperations(t *testing.T) {
 			return err
 		}, hostlinux.ErrUnsupportedPlatform},
 		{"host_filter", func() error {
-			_, err := hostlinux.NewFilter(config.Config{InterfaceName: "zhlab-wg", ListenPort: 51820})
+			_, err := hostlinux.NewFilter(config.Config{InterfaceName: "zhlab-wg", ListenPort: 51820}, nil)
 			return err
 		}, hostlinux.ErrUnsupportedPlatform},
 		{"identity_open", func() error { _, err := identity.OpenFileStore("unused"); return err }, identity.ErrUnsupportedPlatform},

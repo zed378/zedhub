@@ -184,6 +184,9 @@ func (f *Filter) outbound(p *packet, now time.Duration) bool {
 	if _, ok := f.rules.self[p.src]; !ok {
 		return false
 	}
+	if p.protocol == admission.RuleUDP && p.sport == f.ownPort && f.ownPort != 0 {
+		return false
+	}
 	if _, ok := f.rules.peer[p.dst]; !ok {
 		return f.rules.routed(p.src, p.dst, p.protocol, p.dport) && f.opens(p, now)
 	}

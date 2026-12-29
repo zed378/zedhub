@@ -1,8 +1,8 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package bypass
 
 import "syscall"
 
-// Control does nothing: exit nodes are supported on Linux only.
+// Control does nothing: a tunnel exists on Linux and Windows only.
 func Control(string, string, syscall.RawConn) error { return nil }

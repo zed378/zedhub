@@ -24,7 +24,7 @@ func TestAB10_ConstructorsDeferHostIO(t *testing.T) {
 	if err := dp.Close(); err != nil {
 		t.Fatal(err)
 	}
-	f, err := NewFilter(cfg)
+	f, err := NewFilter(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestAB10_AB12_RefusedVersionPreservesCloseOnlySeam(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
-	f, err := NewFilter(config.Config{InterfaceName: "zhlab-wg", ListenPort: 51820})
+	f, err := NewFilter(config.Config{InterfaceName: "zhlab-wg", ListenPort: 51820}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

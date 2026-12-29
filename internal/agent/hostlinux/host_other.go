@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package hostlinux
 
@@ -11,6 +11,6 @@ func newDataplane(wg.ManagerConfig) (Dataplane, error) {
 	return nil, ErrUnsupportedPlatform
 }
 
-func newFilter(filter.Config) (filter.Manager, error) {
+func newFilter(filter.Config, Dataplane) (filter.Manager, error) {
 	return nil, ErrUnsupportedPlatform
 }

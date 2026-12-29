@@ -189,7 +189,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	p.rekey.preparer = preparer
-	nft, err := hostlinux.NewFilter(*cfg)
+	nft, err := hostlinux.NewFilter(*cfg, dp)
 	if err != nil {
 		return p, ErrStartup
 	}

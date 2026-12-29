@@ -528,3 +528,17 @@ func FuzzAB17_Packet(f *testing.F) {
 		}
 	})
 }
+
+// AB-06: a probe through the tunnel would confirm a path that runs inside itself.
+func TestAB06_OwnPortStaysOutside(t *testing.T) {
+	for _, fam := range families {
+		f, _ := newFilter(t, testPolicy())
+		f.ownPort = 51820
+		run(t, f, []step{
+			{"own port to a peer", true, udpPacket(fam.self, 51820, fam.server, 5000), false},
+			{"own port behind a router", true, udpPacket(fam.self, 51820, fam.behind, 5000), false},
+			{"another port", true, udpPacket(fam.self, 51821, fam.server, 5000), true},
+			{"TCP from the same number", true, tcpPacket(fam.self, 51820, fam.server, 22, flagSYN), true},
+		})
+	}
+}

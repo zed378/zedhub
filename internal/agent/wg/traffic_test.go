@@ -216,7 +216,7 @@ func TestAB21_TrafficSocketSizeLimit(t *testing.T) {
 }
 
 func TestTrafficUnsupportedPlatform(t *testing.T) {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
 		t.Skip("linux implements Traffic")
 	}
 	var m Manager

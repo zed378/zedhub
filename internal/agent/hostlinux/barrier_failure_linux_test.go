@@ -106,7 +106,7 @@ case "$body" in
 esac
 case "$body" in *'flush set inet zedhub_filter self4'*) touch installed;; esac
 `), 0700)
-	f, err := newFilter(filter.Config{TableName: "zedhub_filter", InterfaceName: "zhlab-wg", NFTBinary: filepath.Join(dir, "nft")})
+	f, err := newFilter(filter.Config{TableName: "zedhub_filter", InterfaceName: "zhlab-wg", NFTBinary: filepath.Join(dir, "nft")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

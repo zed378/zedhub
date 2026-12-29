@@ -27,6 +27,9 @@ type Config struct {
 	// Clock is a monotonic time that also advances while the computer sleeps. A
 	// clock that stops would keep the gate open after the lease ended (AB-13).
 	Clock func() time.Duration
+	// OwnPort is the UDP port of the agent itself. Nothing from it may enter the
+	// tunnel: a probe that did would confirm a path that runs inside itself.
+	OwnPort uint16
 }
 
 // Stats counts packets since the filter was made.
@@ -37,8 +40,9 @@ type Stats struct {
 // Filter holds one policy, its gate and the connections that this node opened.
 // A new filter drops everything.
 type Filter struct {
-	ifname string
-	clock  func() time.Duration
+	ifname  string
+	clock   func() time.Duration
+	ownPort uint16
 
 	mu     sync.Mutex
 	exists bool
@@ -63,7 +67,7 @@ func New(cfg Config) (*Filter, error) {
 	if cfg.Clock == nil {
 		return nil, errors.New("pktfilter: clock is required")
 	}
-	f := &Filter{ifname: cfg.InterfaceName, clock: cfg.Clock}
+	f := &Filter{ifname: cfg.InterfaceName, clock: cfg.Clock, ownPort: cfg.OwnPort}
 	for i := range 2 {
 		f.echo[i] = newTable[echoKey](filter.LiveSetMaxEntriesPerFamily)
 		f.tcp[i] = newTable[flowKey](filter.FlowSetMaxEntries)

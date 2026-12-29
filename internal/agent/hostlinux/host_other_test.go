@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package hostlinux
 
@@ -14,7 +14,7 @@ func TestUnsupportedPlatform(t *testing.T) {
 	if dp, err := NewDataplane(cfg); dp != nil || !errors.Is(err, ErrUnsupportedPlatform) {
 		t.Fatalf("dataplane = %v, %v", dp, err)
 	}
-	if f, err := NewFilter(cfg); f != nil || !errors.Is(err, ErrUnsupportedPlatform) {
+	if f, err := NewFilter(cfg, nil); f != nil || !errors.Is(err, ErrUnsupportedPlatform) {
 		t.Fatalf("filter = %v, %v", f, err)
 	}
 }

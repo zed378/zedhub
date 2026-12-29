@@ -16,6 +16,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/admission"
 	"github.com/zed378/zedhub/internal/diag"
 	"github.com/zed378/zedhub/internal/subnet"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 const (
@@ -114,6 +115,9 @@ type ManagerConfig struct {
 	InterfaceName string
 	Backend       Backend
 	ListenPort    int
+	// Wrap puts the packet filter in front of the adapter. Windows requires it,
+	// because no filter of the system stands there (ADR-218).
+	Wrap func(tun.Device) tun.Device
 }
 
 // ExitRouting is what the user chose about an exit node (ADR-216).

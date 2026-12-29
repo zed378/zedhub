@@ -34,6 +34,14 @@ description = "Password, session cookie, or TOTP secret assignment"
 regex = '''(?i)\b(?:password|passwd|session[_-]?cookie|cookie|totp[_-]?secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{12,}["']?'''
 keywords = ["password", "passwd", "cookie", "totp"]
 
+# Two console expressions name a password without holding one (P4-03). Only
+# these exact expressions pass; a literal value in the same files is reported.
+[[rules.allowlists]]
+description = "Console expressions that pass a password on"
+condition = "AND"
+paths = ['''(^|[\\/])console[\\/]src[\\/].*\.(ts|svelte)$''']
+regexes = ['''^password(: proof\.password| = makePassword)$''']
+
 [[rules]]
 id = "zedhub-bearer-credential"
 description = "Bearer authorization credential"

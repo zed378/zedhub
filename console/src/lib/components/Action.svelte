@@ -19,6 +19,8 @@
 		/** Marks wrong fields and gives the ID of the first one. */
 		check?: () => string | undefined;
 		ondone: (out: T) => void;
+		/** The answer has a secret that the controller never shows again. */
+		once?: boolean;
 		oncancel?: () => void;
 		/** Reads the object again, because it is not what the person saw. */
 		onstale?: () => unknown;
@@ -27,10 +29,10 @@
 		children?: Snippet;
 	};
 
-	let { title, text, label, run, check, ondone, oncancel, onstale, onfail, explain = {}, children }: Props = $props();
+	let { title, text, label, run, check, ondone, once = false, oncancel, onstale, onfail, explain = {}, children }: Props = $props();
 	const { t } = i18n;
 
-	const opener = document.activeElement;
+	const focused = document.activeElement;
 	let busy = $state(false);
 	let problem = $state('');
 	let gone = false;
@@ -63,9 +65,12 @@
 		busy = true;
 		try {
 			const out = await session.run(async (csrf) => ({ answer: await run(csrf) }));
-			if (out && !gone) ondone(out.answer);
+			// The person opened another step before the answer came. That step stays,
+			// unless a secret would be lost, but the page needs the new state.
+			if (out && gone && !once) onstale?.();
+			else if (out) ondone(out.answer);
 		} catch (err) {
-			if (gone) return;
+			if (gone) return void onstale?.();
 			const failure = err instanceof ApiError ? err : new ApiError('unexpected');
 			const key = explain[failure.failure] ?? usual[failure.failure];
 			problem = key ? t(key) : i18n.error(failure);
@@ -77,6 +82,10 @@
 	}
 
 	function cancel() {
+		// Safari does not focus a button that is clicked, so the button that is
+		// marked as open counts.
+		const open = '[aria-expanded=true]';
+		const opener = focused?.matches(open) ? focused : (document.querySelector(`main ${open}`) ?? focused);
 		oncancel?.();
 		if (opener instanceof HTMLElement) void tick().then(() => opener.focus());
 	}

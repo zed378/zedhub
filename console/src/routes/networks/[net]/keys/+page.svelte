@@ -82,6 +82,7 @@
 		run={create}
 		{check}
 		ondone={(out) => created(out.secret)}
+		once
 		oncancel={() => (open = undefined)}
 		onstale={list.load}
 	>

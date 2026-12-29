@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test, vi } from 'vitest';
 import { api } from './api.ts';
@@ -93,7 +93,9 @@ test('hides controls by the same table that the controller checks (AB-15)', () =
 });
 
 test('offers every audit action of the controller', () => {
-	const names = new Set(between(go('store/audit.go'), 'var auditActions = map[string][]string{\n', '\n}\n').match(/^\tAuditAction\w+(?=:)/gm));
-	expect(names.size).toBe(auditActions.length);
-	expect([...auditActions]).toEqual([...new Set(auditActions)].sort());
+	const names = between(go('store/audit.go'), 'var auditActions = map[string][]string{\n', '\n}\n').match(/^\tAuditAction\w+(?=:)/gm)?.map((n) => n.trim());
+	const folder = fileURLToPath(new URL('../../../internal/controller/store', import.meta.url));
+	const source = readdirSync(folder).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map((f) => go(`store/${f}`)).join('\n');
+	const texts = new Map([...source.matchAll(/^\t(AuditAction\w+)\s+= "([^"]+)"/gm)].map((m) => [m[1], m[2]]));
+	expect([...auditActions]).toEqual(names?.map((n) => texts.get(n)).sort());
 });

@@ -9,6 +9,8 @@ export default defineConfig({
 	workers: 4,
 	retries: 0,
 	timeout: 60_000,
+	// Four browsers and their controllers share the machine.
+	expect: { timeout: 10_000 },
 	reporter: [['list']],
 	use: { ignoreHTTPSErrors: true, trace: 'off', video: 'off', screenshot: 'off', locale: 'en-GB' },
 	projects: [

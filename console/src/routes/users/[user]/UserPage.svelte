@@ -171,6 +171,7 @@
 					label={t(`user.${what}Yes`)}
 					run={(csrf) => run(csrf, what, from.etag)}
 					ondone={() => done(what, from.value.username)}
+					once={what === 'reset'}
 					oncancel={() => (act = undefined)}
 					onstale={user.load}
 				>

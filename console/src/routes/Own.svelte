@@ -137,6 +137,7 @@
 			run={(csrf) => api.newRecoveryCodes(csrf, proof)}
 			check={() => checkProof(true)}
 			ondone={save}
+			once
 			oncancel={cancel}
 			explain={{ 'invalid-credentials': 'proof.wrong', 'no-reply': 'own.codesUnclear' }}
 		>
@@ -170,6 +171,7 @@
 				signedIn = result;
 				save(result.recoveryCodes);
 			}}
+			once
 			oncancel={cancel}
 			explain={{ 'invalid-credentials': 'code.wrong', 'no-reply': 'own.factorUnclear' }}
 		>

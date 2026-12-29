@@ -65,6 +65,7 @@
 		text={t('user.addText')}
 		label={t('user.create')}
 		run={create}
+		once
 		{check}
 		ondone={(user) => {
 			username = user.username;

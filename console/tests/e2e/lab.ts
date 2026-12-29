@@ -69,8 +69,9 @@ function listens(port: number): Promise<boolean> {
 	});
 }
 
-// Refused requests, and a remark of WebKit on a feature that the page does not use.
-const expected = /status of (4|5)\d\d|net::ERR|NetworkError|Failed to load resource|not cross-origin isolated/;
+// Refused requests, and two remarks of WebKit: on a feature that the page does not
+// use, and on a slow computer that takes seconds to run a file it loaded early.
+const expected = /status of (4|5)\d\d|net::ERR|NetworkError|Failed to load resource|not cross-origin isolated|was preloaded using link preload but not used within a few seconds/;
 
 async function start() {
 	const root = fileURLToPath(new URL('../../..', import.meta.url));

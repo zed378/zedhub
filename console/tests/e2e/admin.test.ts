@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { alert, confirmDevice, enter, expect, heading, loseReply, other, signIn, signOut, test } from './lab.ts';
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
@@ -313,7 +313,14 @@ test('an owner makes, disables and deletes a user (AB-14)', async ({ page, lab }
 	await button(page, 'Revoke this role').click();
 	await said(page, 'The role was revoked.');
 	await button(page, 'Reset the password').click();
+	// A step that is opened before the answer comes must not swallow the password.
+	const slow = async (route: Route) => {
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		await route.continue();
+	};
+	await page.route('**/users/*', slow, { times: 1 });
 	await button(page, 'Make a new password').click();
+	await button(page, 'Change the name').click();
 	const reset = await page.locator('dd.secret').innerText();
 	expect(reset).not.toBe(password);
 	await page.getByLabel('I have saved it').check();

@@ -87,6 +87,7 @@
 		title={t('token.add')}
 		label={t('token.create')}
 		run={create}
+		once
 		{check}
 		ondone={(out) => {
 			proof = { password: '', code: '' };

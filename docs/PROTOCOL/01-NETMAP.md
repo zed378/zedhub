@@ -159,6 +159,20 @@ ADR-214 adds approved subnet routes and route rules to snapshots and deltas on p
 - An agent on protocol `1.0` to `1.4` receives no `PeerView.routes`, no route rules, and no peer visible only because of a route. All other peers and rules stay. Affected active nodes are reported in [`nodesWithoutSubnetRoutes`](../API/01-MANAGEMENT-API.md#policy-and-routes).
 - When a node switches between `< 1.5` and `>= 1.5` while the network has approved routes, the controller raises `policy_revision` before sending the snapshot, using `nodes.netmap_routes` (ADR-203, ADR-214).
 
+### Exit nodes (protocol 1.6)
+
+ADR-216 adds exit rules on protocol `1.6` only (`controlproto.ExitNodesMinor = 6`). Exit nodes work on Linux agents only. Verified in the NAT lab only.
+
+| Message | Fields (`number: type name`) | Semantics |
+|---|---|---|
+| `PolicyFilter` | `5: repeated PolicyRule inbound_exit_rules` | The recipient is an approved exit, and `peer_node_id` may open connections to the internet through it. |
+| `PolicyFilter` | `6: repeated PolicyRule outbound_exit_rules` | `peer_node_id` is an approved exit that the recipient may use, if its user selects it. |
+
+- The rules have the form, order and limits of `inbound_rules` and `outbound_rules`. They open no overlay address.
+- A default route never appears in `PeerView.allowed_ips` or `PeerView.routes`. The agent adds it only for the selected exit, and only for a family that has a rule.
+- With an exit rule, `AuthorizationDigest` uses the domain `zedhub.netmap.v1/authorization-digest/v4` and `EnvelopeDigest` uses `zedhub.netmap.v1/envelope-digest/v8`. Without one, the earlier domains stay.
+- An older agent receives no exit rules and no peer that it would see only because of one. `nodes.netmap_exits` works like `nodes.netmap_routes`. Affected nodes are reported in [`nodesWithoutExitNodes`](../API/01-MANAGEMENT-API.md#policy-and-routes).
+
 A snapshot describes a complete authorized view at a defined state.
 A delta describes changes relative to an identified preceding state.
 Deltas need explicit additions, replacements, and removals.

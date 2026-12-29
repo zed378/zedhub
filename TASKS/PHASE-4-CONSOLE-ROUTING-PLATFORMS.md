@@ -74,7 +74,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, agent, cli, protocol, lab |
+| Status / surface | DONE 2026-12-29 for Linux (ADR-216, [specification](../MEMORY/specs/P4-05-approved-exit-nodes.md), [record](../MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md)) / controller, agent, cli, protocol, lab |
 | Depends on | P4-04 |
 | Specification required | Yes — default-route approval, selection, and failure handling |
 | References | [Addressing and routing](../docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md), [reliability](../docs/ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md), [threat actors](../docs/SECURITY/01-THREAT-ACTORS.md) |

@@ -4,6 +4,16 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-29: Round 97, exit nodes
+
+- A Linux device can send its internet traffic through another one: `zedhub exit list`, `exit set` and `exit clear` (ADR-216, protocol 1.6). It needs an approval, a policy rule with `exit:<node-id>` in a version 2 document, and the choice of the user.
+- While an exit is selected, internet traffic never leaves directly. This holds when the exit fails, after `zedhub down` and after a crash. `zedhubd --clear-exit` ends it when the agent does not start.
+- The routes of peers and subnets moved from the main table to table 5185. A static route of the host to the same prefix no longer wins over a subnet route.
+- A subnet route that covers the address of the controller or a relay no longer cuts the client off (PG-58).
+- The controller applies migration 19 at the next start.
+
+Evidence: [round 97 record](records/2026-12-29-P4-05-round97-exit-nodes.md).
+
 ## 2026-12-28: Round 96, console foundation
 
 - The controller serves a web console at its own address when accounts are configured. People sign in, set up the second factor, and confirm a device that shows a login code (ADR-215). Administration screens follow with P4-03.

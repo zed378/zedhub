@@ -130,7 +130,7 @@ At scoped `pre_frag`/`out_frag` priority `-450`, drop IPv4 whenever `(frag_off &
 Subnet routes work on Linux agents only (`ADR-214`). Verified in the NAT lab only.
 
 - **`AllowedIPs`:** `PeerView.allowed_ips` keeps only `/32` and `/128` host addresses. Approved routes arrive in `PeerView.routes` (max `16` per peer, `initial value`). WireGuard peer `AllowedIPs` is the union of `allowed_ips` and `routes` (at most `18`, `initial value`). Both `admission` and `wg.ValidateDeviceSpec` reject overlapping routes across peers and any route overlapping an overlay address.
-- **Kernel routes:** The Linux agent installs approved subnet routes into `RT_TABLE_MAIN` with protocol `99` (`zedhubRouteProtocol`) and metric `32000` (`subnetRouteMetric`, `initial value`), using `NLM_F_CREATE | NLM_F_EXCL` so it never replaces an existing host route. Because of metric `32000`, every other host route to the same prefix wins, even before the agent detects a new network.
+- **Kernel routes:** Since round 97 the Linux agent installs the routes of peers and subnets into its own table `5185` (ADR-216, see [policy routing](#policy-routing-and-exit-nodes-linux-only)). The main table stays as it was. Static routes of the host to the same prefix no longer win; a directly attached network still does, through the conflict check below.
 - **Local network conflicts:** Before installing subnet routes, `reconcileRoutesLocked` reads global-scope addresses on all other interfaces (excluding link-local). If an approved route overlaps a local network prefix, the agent skips installing that kernel route and lists it in `routeConflicts` in `zedhub status`. WireGuard `AllowedIPs` stay complete. On network changes and every `1 min` (`routesCheckInterval`, `initial value`), `RefreshRoutes` rechecks conflicts.
 - **Route sets and chains:** The `inet zedhub_filter` table adds four interval sets (`route_in4`, `route_in6`, `route_out4`, `route_out6`), each with type `addr . addr . inet_proto . inet_service` and size `2048` (`subnet.MaxSegments`, `initial value`). Each element holds `(source, destination range, protocol, port range)`. Overlapping rules are flattened before installation; echo uses port range `0-65535`.
   - On the **client**: `out_filter` jumps to `route_out` for packets from `@self4`/`@self6`, which matches `@route_out4`/`@route_out6` and jumps to `route_open` (tracks TCP/UDP flows in `tcp_flow*`/`udp_flow*` or echo requests in `live*`). `in_filter` jumps to `route_in` for packets to `@self4`/`@self6`, which matches the reversed tuple in `@route_out4`/`@route_out6` and jumps to `route_reply` (accepts only replies matching an open flow or live echo request; TCP `SYN` without `ACK` is rejected).
@@ -140,6 +140,30 @@ Subnet routes work on Linux agents only (`ADR-214`). Verified in the NAT lab onl
   - Because the table layout changed, a new agent refuses a stale table left by a killed older agent (same as ADR-204).
 - **No ICMP errors:** All ICMP errors stay dropped inside the tunnel (`ADR-204`, `ADR-214`). When a packet from the LAN is too big for the `1280`-byte tunnel MTU (`initial value`), the router's kernel answers back into the LAN outside the tunnel. A LAN packet without the don't-fragment bit that exceeds the tunnel MTU is lost because the client drops fragments.
 - **Removal order:** Route removal uses the five-step deny barrier below: close `gate_open`, replace static sets (including `route_in*`/`route_out*`), narrow WireGuard `AllowedIPs` and delete removed kernel routes, verify readback, then reopen `gate_open`.
+
+### Policy routing and exit nodes (Linux only)
+
+ADR-216. Verified in the NAT lab only. All numbers are `initial value`.
+
+The agent owns the following rules and the tables with the same numbers, in both address families:
+
+| Priority | Match | Goes to | Present |
+|---|---|---|---|
+| `5180` | socket mark `0x80000` | main table | with the tunnel, or while an exit is selected |
+| `5185` | all | overlay addresses and subnet routes | with the tunnel |
+| `5190` | port 53 over UDP or TCP | the exit table | while an exit is selected with `--allow-lan` |
+| `5195` | all | directly attached networks | while an exit is selected with `--allow-lan` |
+| `5200` | all | the exit table | while an exit is selected |
+
+- **Own traffic:** the sockets of the agent to the controller, the relays, the proxy, STUN servers, the port-mapping router and other peers carry the mark. No route of a peer can pull them into the tunnel (PG-58).
+- **Fail closed:** the exit table has a default route through the tunnel and, behind it, a last route that drops everything. The rules and the last route stay when the tunnel, the agent or the exit is gone. For IPv6 the last route is a blackhole. For IPv4 it is `default dev lo metric 32700`, because the kernel would refuse received packets under loose reverse path filtering without a unicast route to their sender.
+- **`AllowedIPs`:** only the selected exit gets `0.0.0.0/0` or `::/0`, and only for a family that the policy allows. The filter drops the other family.
+- **Client filter:** `exit_out4` and `exit_out6` hold protocol and ports. Before them, `exit_deny4` and `exit_deny6` drop every destination that is not the internet. Connections keep state on the client, as for subnet routes.
+- **Exit filter:** `exit_in4` and `exit_in6` hold the clients that the policy allows. The same deny sets also contain the networks of the exit itself and are read again every minute and after a network change. For IPv6 everything outside `2000::/3` is refused.
+- **Address translation:** the table `zedhub_filter_nat` exists only while a client may use this exit. It translates exactly those client addresses and leaves approved subnet routes alone. It also drops packets that the kernel cannot track, because these would leave with an overlay address.
+- **Fragments:** an exit reassembles IPv4 fragments from the internet before its filter sees them. Fragments inside the tunnel stay dropped.
+
+A host with strict reverse path filtering (`rp_filter=1`) drops the answers of the marked sockets. Set `rp_filter=2` there. The agent does not change it.
 
 ### Five-step deny barrier (ADR-055/057)
 

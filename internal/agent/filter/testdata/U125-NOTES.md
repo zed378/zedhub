@@ -55,3 +55,11 @@ plan with subnet routes, inside an owned `zhlab-` namespace. The policy now also
 holds route permissions as a prefix, an address range and a single address.
 `set-route_in4.json` and `set-route_out6.json` are new. The model in
 `canonical.go` matched these captures without a change.
+
+## Round 97 capture (ADR-216)
+
+On 2026-12-28 the lab VM (nftables 1.1.6) produced all fixtures again from the
+plan with exit nodes, inside an owned `zhlab-` namespace. The four `set-exit_*`
+files and `nat.json` are new. `nat.json` is the listing of the NAT table and was
+captured again on 2026-12-29 with the chain `fwd_nat`. The model in
+`canonical.go` matched these captures without a change.

@@ -113,7 +113,7 @@ A subnet route prefix must be a canonical masked IPv4 (`1..32`) or IPv6 (`1..128
 | IPv4 special ranges | Overlaps `0.0.0.0/8` (unspecified), `127.0.0.0/8` (loopback), `169.254.0.0/16` (link-local), or `224.0.0.0/3` (multicast, reserved, and broadcast `255.255.255.255/32`) |
 | IPv6 special ranges | Overlaps `::/127` (unspecified and loopback), `::ffff:0:0/96` (IPv4-mapped IPv6), `fe80::/10` (link-local), or `ff00::/8` (multicast) |
 
-A route that covers the address of the controller or of a relay can send the agent's own traffic into its tunnel (`PG-58`).
+A route may cover the address of the controller or of a relay. The agent keeps its own connections out of the tunnel ([policy routing](04-DATA-PLANE-WIREGUARD.md#policy-routing-and-exit-nodes-linux-only), ADR-216).
 
 Client local-network conflicts and packet-filter behavior are in [data plane](04-DATA-PLANE-WIREGUARD.md#subnet-route-data-plane-protocol-15-linux-only).
 
@@ -136,7 +136,7 @@ All numbers below are `initial value`:
 - **Address translation:** No SNAT or masquerade on the router.
 - **Connections from the LAN:** Only overlay devices open connections to the LAN, and replies return. LAN hosts cannot open connections to overlay devices.
 - **Router's own addresses:** The router's own LAN addresses are not reachable through its subnet route. Use its overlay addresses instead. Tunnel-to-tunnel forwarding through a router is dropped.
-- **Exit nodes:** `0.0.0.0/0` and `::/0` belong to P4-05.
+- **Exit nodes:** `0.0.0.0/0` and `::/0` are no subnet routes. See [exit nodes](#exit-nodes--phase-4).
 - **Non-Linux agents:** Windows and macOS do not support subnet routes in P4-04.
 - **Discovery and dynamic routing:** No automatic LAN discovery, no implicit approval, no BGP/OSPF, and no L2 bridging.
 
@@ -146,7 +146,39 @@ A node may advertise 0.0.0.0/0 and ::/0 as an exit node. Admin approval and ACL 
 
 An exit node is an endpoint for forwarded traffic and can observe traffic beyond the overlay tunnel according to the application's encryption. The claim that controller and relays cannot read user traffic does not extend to an exit node's onward traffic.
 
-User selection of an exit node, failover behavior, DNS interaction, local-LAN exceptions, and IPv4/IPv6 behavior when only one default route works remain PG-16. A failure must not introduce plaintext or unauthenticated overlay fallback.
+ADR-216 decides selection, failure, DNS, the local network and address families. It is implemented for Linux agents and verified in the NAT lab only. All numbers are `initial value`.
+
+### Set up an exit node
+
+1. On the exit, turn on forwarding for the families it offers: `net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`. The agent does not change this. It reports a missing setting in `zedhub status`.
+2. Add `"advertiseExit": ["ipv4", "ipv6"]` (or one of them) to its `agent.json` and restart the agent. A node that offers itself cannot use another exit.
+3. An administrator approves each family under [`/networks/{net}/exits`](../API/01-MANAGEMENT-API.md#exit-nodes).
+4. The policy needs a rule with the destination [`exit:<node-id>`](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md#exit-node-selector-p4-05-adr-216). Allow port 53 too, or names do not resolve.
+5. On the client, `zedhub exit list` shows the exits, and `zedhub exit set <node-id|name>` selects one.
+
+### Behavior on the client
+
+| Situation | What happens |
+|---|---|
+| No exit selected | Internet traffic leaves directly. An approval or a rule changes nothing |
+| The exit has no path, or stops | Blocked. Traffic resumes by itself when the exit is back. No other exit is chosen |
+| The approval or the rule ends | Blocked, open connections end. The user must select an exit again, also after a new approval |
+| The exit or the policy does not carry one family | That family is blocked and shown in the status |
+| `zedhub down`, a stop or a crash of the agent | Blocked. `zedhub down` says so |
+| `zedhub exit clear` | Direct traffic again |
+| The agent does not start | `zedhubd --clear-exit` as root ends the block |
+
+- **Local network:** blocked, unless the user chose `--allow-lan`. This opens only directly attached networks, and never DNS servers in them.
+- **DNS:** see [DNS](08-DNS.md#dns-with-an-exit-node).
+- **Remote hosts:** `exit set` cuts connections to the public address of the host. Use an overlay address to manage it.
+- **Boot:** between the boot and the start of the agent nothing is blocked.
+
+### Limits of exit nodes
+
+- At most `16` approved exit nodes in a network and `3` resolvers on a client.
+- The exit refuses private, link-local, metadata, multicast and overlay addresses and its own networks.
+- ICMP errors do not reach the client, so a service that relies on them can stall.
+- No failover and no automatic choice. Linux only until P4-06 and P4-07.
 
 ## Verification obligations
 
@@ -162,6 +194,6 @@ Routing tests belong to the [test strategy](../TESTING/00-TEST-STRATEGY.md) and 
 
 ## Plan gap and decisions
 
-ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. ADR-214 closes the subnet-route part of PG-16 (verified on the lab VM). Exit-node selection, failure, and DNS semantics remain open in the [backlog](../../TASKS/BACKLOG.md).
+ADR-031, ADR-077, ADR-078 and ADR-079 settle P1 allocation: explicit admin-selected IPv4 prefix in /16 through /26, reserved network/broadcast addresses and no gateway reservation, random ULA /48, lowest-free IPv6 /128 from host offset 0x10000, no P1 address reuse, and frozen prefixes/nondeletable networks after any node record. Overlap with a local interface prefix produces a warning without host-route changes. ADR-214 closes the subnet-route part of PG-16 and ADR-216 the exit-node part (both verified on the lab VM).
 
 ADR-009 defines addressing, ADR-010 defines tenancy, ADR-013 defines ACL enforcement, and ADR-015 places subnet routers and exit nodes in Phase 4. See [decisions](../../MEMORY/DECISIONS.md).

@@ -361,6 +361,29 @@ not run it beside another agent lab. For IPv4 and IPv6 it checks (ADR-214):
 
 A run takes about three minutes.
 
+## Exit nodes (P4-05)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/exit.sh --output /tmp/zhlab-exit-evidence
+```
+
+`test/lab/exit.sh` uses the setup of `test/lab/acl.sh`. A is the client, B an exit for
+IPv4 and IPv6, and C an exit for IPv4 only. A web and DNS host in its own namespace
+stands for the internet. A runs with its own copy of `/etc`, so the resolver of the
+host stays untouched. `ZHLAB_BIN_DIR` must also hold `labinject`. Do not run it beside
+another agent lab. It checks (ADR-216):
+
+1. An offer, an approval without a rule, and a rule without a choice carry nothing (AB-19, AB-11).
+2. Over a relay and over the direct path, TCP, UDP, ping and DNS leave through B with its address, and nothing leaves beside the tunnel. The relays see ciphertext only (AB-09).
+3. B drops private, metadata, overlay and own addresses (AB-18). A drops forged packets from B (AB-03).
+4. The local network opens only with `--allow-lan`.
+5. A family without an exit, and a stopped exit, block the traffic. No other exit is used.
+6. A connects to its controller again while a subnet route covers the address of the controller (PG-58).
+7. A revocation ends connections, and a killed or stopped agent stays blocked until the choice is cleared (AB-13, AB-10).
+8. The rules, routes and resolver of the host are the same as before.
+
+A run takes about two minutes.
+
 ## Approval and expiry (P3-08)
 
 ```bash

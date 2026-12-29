@@ -40,6 +40,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-28 after round 96: P4-02 is DONE. The controller serves a web console for sign-in, the second factor and the confirmation of a device (ADR-215, [record](../MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md)). Administration screens follow with P4-03. PG-59 lists the checks that need other browsers, a screen reader or the owner.
 
+> State on 2026-12-29 after round 97: P4-05 is DONE for Linux. A device can send its internet traffic through an approved exit node, and the traffic is blocked when that exit is gone (ADR-216, protocol 1.6, migration 19, [record](../MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md)). The agent now keeps its own connections out of the tunnel, which closes PG-58. Verified in the NAT lab only. Next are the administration screens (P4-03).
+
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.
 
 > State on 2026-12-28 after round 94: P4-01 is DONE. The management API accepts scoped API tokens for scripts (ADR-213, migration 17, [record](../MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md)). The lab VM gate passed.
@@ -84,9 +86,9 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 1 | 0 | 0 | 9 | — | P3-10 |
-| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 7 | 0 | 0 | 3 | — | P4-10 |
+| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 6 | 0 | 0 | 4 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **17** | **0** | **1** | **48** | **2** | |
+| **Total** | | **68** | **16** | **0** | **1** | **49** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -172,7 +174,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-02 | Embedded console foundation | — | P3-10 | — (PG-26 decided by ADR-215); rest work PG-59 | DONE |
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — | TODO |
 | P4-04 | Approved subnet routes | — | P3-10 | — (routes of PG-16 decided by ADR-214); rest work PG-58 | DONE (Linux) |
-| P4-05 | Approved exit nodes | — | P4-04 | PG-16 | TODO |
+| P4-05 | Approved exit nodes | — | P4-04 | — (decided by ADR-216) | DONE |
 | P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
 | P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
 | P4-08 | Metrics, logs, and alerts | — | P3-10 | PG-23 | TODO |

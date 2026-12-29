@@ -658,6 +658,16 @@ The protocol, policy and store are smaller than sections 09, 15 and 16 propose. 
 - `exit:` is a destination only.
 - `exit_routes` has no `family` column, because the prefix says it. The column of `nodes` is `netmap_exits`. Audit metadata holds `nodeId` and `prefix`.
 
+The agent differs in these points:
+
+- **Tables:** `5180`, `5185`, `5190`, `5195` and `5200` ([data plane](../../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md#policy-routing-and-exit-nodes-linux-only)), not `51820` and `51821`, whose priorities would come after the main table. The routes of peers moved there too, so a static host route to the same prefix no longer wins.
+- **IPv4 block:** a route to `lo` with a high metric, not a blackhole. With a blackhole and loose reverse path filtering the kernel drops what the agent receives from the internet.
+- **Port 53** never goes to the local network while an exit is selected, also with `--allow-lan`.
+- **NAT table:** its name is `zedhub_filter_nat`. It also drops packets that connection tracking cannot follow (`ct state invalid`), because the kernel does not translate them and they would leave with an overlay address.
+- **Refused destinations** for IPv6 are everything outside `2000::/3`, not a list of ranges.
+- **`exit.state`** has no HMAC. Whoever can write it is root. An unreadable file blocks the traffic. It stores the resolvers of the choice, because the next network can have others.
+- A node that offers itself as an exit cannot select one.
+
 ### Decisions (ADR-216)
 
 The coordinator took the recommended option of every row, with these additions:

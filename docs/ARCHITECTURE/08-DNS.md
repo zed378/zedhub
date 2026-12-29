@@ -59,6 +59,16 @@ Network administrators can configure up to `32` split DNS routes per network, ea
 
 Split DNS must be considered with subnet and exit routing. A DNS server reachable only through an approved subnet route may become unavailable when that route or router is unavailable.
 
+### DNS with an exit node
+
+While an exit is selected (ADR-216, Linux only, verified in the NAT lab only), every other query goes through the exit or fails:
+
+- If all resolvers of the host are public addresses, the agent uses them through the exit. If not, `zedhub exit set` needs `--dns` with one to three public resolvers. A loopback stub counts as not public.
+- Split DNS servers in the local network are not reachable, also with `--allow-lan`. Servers behind a subnet router stay reachable.
+- The agent looks up only the names of the controller, the relays and the proxy outside the tunnel, at the previous resolvers of the host.
+- With `"dnsMode": "none"` the agent changes nothing, and queries to a resolver in the local network fail.
+- The policy must allow port 53 through the exit.
+
 Upstream DNS transport is **plain DNS over UDP and TCP** (retrying truncated UDP answers over TCP). DNS traffic that leaves the overlay is not encrypted outside the overlay unless the operator points to an encrypted local stub or an overlay peer.
 
 ## Host integration and lifecycle

@@ -48,7 +48,11 @@ A compiled view needs protocol `1.2` for TCP, UDP or echo limited to one address
 
 The same three policy responses also include `nodesWithoutSubnetRoutes` (ADR-214), using the same `{"count": N, "nodeIds": [...]}` shape. It lists the active nodes with `netmap_routes = 0` (protocol older than `1.5`) whose own compiled view contains at least one inbound or outbound route rule (skipping oversized views). Those nodes keep their overlay peers and rules; only subnet routes and route rules are omitted until they connect on protocol `1.5`.
 
-Subnet-router and exit-node advertisements are subject to administrator approval and ACL. The API must make approval state and the advertised prefixes clear to authorized administrators. It must not cause an unapproved route to be distributed or installed. See [Subnet routes](#subnet-routes) below.
+They also include `nodesWithoutExitNodes` (ADR-216) in the same shape. It lists the active nodes on a protocol older than `1.6` whose own compiled view contains an exit rule. Those nodes keep everything else and see no exit node.
+
+A policy document of `version: 2` can use `exit:<node-id>` as a destination. Version 1 stays valid and refuses that selector. See [exit node selectors](../AUTHORIZATION/02-NETWORK-ACL-POLICY.md#exit-node-selector-p4-05-adr-216).
+
+Subnet-router and exit-node advertisements are subject to administrator approval and ACL. The API must make approval state and the advertised prefixes clear to authorized administrators. It must not cause an unapproved route to be distributed or installed. See [Subnet routes](#subnet-routes) and [Exit nodes](#exit-nodes) below.
 
 ## Data visibility
 
@@ -120,6 +124,9 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /networks/{net}/routes` | [List subnet routes](#subnet-routes); filters `state`, `nodeId` | `route:read` | P4 (implemented, ADR-214) |
 | `GET /networks/{net}/routes/{route}` | [Read one subnet route](#subnet-routes) | `route:read` | P4 (implemented, ADR-214) |
 | `POST /networks/{net}/routes/{route}/approve`, `.../revoke` | [Approve an advertised route or revoke an advertised/approved route](#subnet-routes) (`Idempotency-Key`; empty body) | `route:approve` | P4 (implemented, ADR-214) |
+| `GET /networks/{net}/exits` | [List exit nodes](#exit-nodes); filters `state`, `nodeId` | `route:read` | P4 (implemented, ADR-216) |
+| `GET /networks/{net}/exits/{exit}` | [Read one exit](#exit-nodes) | `route:read` | P4 (implemented, ADR-216) |
+| `POST /networks/{net}/exits/{exit}/approve`, `.../revoke` | [Approve or revoke one address family of an exit node](#exit-nodes) (`Idempotency-Key`; empty body) | `route:approve` | P4 (implemented, ADR-216) |
 | `GET /users`, `POST /users` | List or create local users | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /users/{user}`, `PATCH /users/{user}`, `DELETE /users/{user}` | Read, update (name, disable, reset password), delete a user (`If-Match`). The own password changes only under `/me/password`. A lost TOTP factor is reset only on the controller host (ADR-195) | `user:read`, `user:manage` | P3 (implemented) |
 | `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 (implemented) |
@@ -188,6 +195,17 @@ Audit actions (target type `subnet_route`, target ID `routeId`; allowed metadata
 - `route.approve`: written when approving a route.
 - `route.revoke`: written when revoking an `approved` or `advertised` route.
 - `route.withdraw`: written when a node drops an `approved` route from its offered list (actor `node:<nodeId>`). Unapproved advertisements, withdrawals of unapproved routes, and withdrawals on node removal write no `route.withdraw` event.
+
+## Exit nodes
+
+Exit nodes work on Linux agents only (`ADR-216`). Verified in the NAT lab only. Setup and limits are in [addressing and routing](../ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md#exit-nodes--phase-4).
+
+The four endpoints under `/networks/{net}/exits` work like those of [subnet routes](#subnet-routes): the same permissions, filters, paging, states, transitions and `Idempotency-Key`. The differences are:
+
+- An object has `exitId` instead of `routeId`. Its `prefix` is always `0.0.0.0/0` or `::/0`, so a node that offers both families has two objects, and each needs its own approval.
+- At most `16` nodes of a network can be approved exits at the same time (`initial value`). One more returns `409` (`route-limit`).
+- The audit actions are `exit.approve`, `exit.revoke` and `exit.withdraw` (the node took back an approved offer), with the target type `exit_route`.
+- No response says which node uses which exit. That choice never reaches the controller.
 
 ## API tokens
 

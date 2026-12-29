@@ -1,6 +1,6 @@
 # 02 — Network ACL Policy
 
-**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204, ADR-205, ADR-206). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Since round 87 (P3-08), `user:`, `group:`, and `tag:` selectors match real node owners and tags. Since P4-04 (ADR-214), `cidr:` and `ip:` destination selectors may match approved subnet routes outside the overlay prefix (Linux agents only; verified in the NAT lab only). Baseline: 2026-12-02.
+**Status:** Specified (ADR-029, ADR-043, ADR-131, ADR-197, ADR-201, ADR-202, ADR-204, ADR-205, ADR-206). The controller checks, stores and publishes policies since P3-05 and compiles them for each node since P3-06. Linux agents enforce ping, TCP and UDP rules since P3-07, verified in the lab only. Since round 87 (P3-08), `user:`, `group:`, and `tag:` selectors match real node owners and tags. Since P4-04 (ADR-214), `cidr:` and `ip:` destination selectors may match approved subnet routes outside the overlay prefix (Linux agents only; verified in the NAT lab only). Since P4-05 (ADR-216), `exit:` allows the internet through an exit node. Baseline: 2026-12-02.
 
 This document specifies the required semantics of Zedhub's per-network ACL policy, its per-node compilation and receiving-agent enforcement. Under ADR-131 and ADR-197 the policy is a versioned JSON document with explicit allow rules only, while [Admin RBAC](01-ADMIN-RBAC.md) controls who may change policy.
 
@@ -80,6 +80,18 @@ Subnet routes work on Linux agents only. Verified in the NAT lab only.
 - A destination `cidr:` or `ip:` outside the overlay that does not overlap any currently `approved` route of an active node fails with `emptyMatch` on submission. After a route is withdrawn or revoked, `Apply` tolerates the selector and reports `emptyMatch` as a warning.
 - Both admin route approval and an explicit allow rule are required. Approval alone allows zero packets, and a rule alone creates no route. Legacy echo grants (before the first published policy) never cover subnet routes.
 - Policy `tests` also check destinations behind subnet routers.
+
+### Exit node selector (P4-05, ADR-216)
+
+- `exit:<node-id>` names the internet behind one approved exit node, not the node itself. It needs a document with `"version": 2`.
+- It is a destination only, also in `tests`. As a source it is refused.
+- It never covers overlay addresses, subnet routes, private addresses or the networks of the exit. No other selector covers the internet, and `0.0.0.0/0` and `::/0` stay refused.
+- A rule applies to the families that are approved for the exit. Without an approval it fails with `emptyMatch` on submission. After a revocation the document stays in force and reports a warning.
+- Approval, rule and the choice on the client are all needed (AB-19).
+
+~~~json
+{"sources": ["group:staff"], "destinations": ["exit:33333333-3333-4333-8333-333333333333"], "protocol": "tcp", "destinationPorts": [53, 80, 443]}
+~~~
 
 ## Compilation requirements
 

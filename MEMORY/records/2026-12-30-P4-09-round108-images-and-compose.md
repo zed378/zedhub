@@ -22,4 +22,4 @@ Abuse cases: AB-20 (modes, owners, Compose settings), AB-21 (scan of the layer),
 
 - `docker load`, `docker compose config` and a start with an engine. This needs a decision of the owner, because Docker on the lab VM serves other projects.
 - The arm64 images were inspected only.
-- The programs report the version `dev` (PG-64).
+- The programs of this round report the version `dev`; [round 109](2026-12-30-P4-09-round109-program-version.md) changes that (PG-64).

@@ -14,7 +14,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/config"
 )
 
-const version = "dev"
+var version = "dev" // set by scripts/build-all.sh (PG-64)
 
 type bootstrapRunner func(context.Context, string, string, io.Writer) error
 

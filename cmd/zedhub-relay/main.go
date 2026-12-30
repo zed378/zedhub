@@ -32,7 +32,7 @@ const (
 	exitUsage = 2
 )
 
-var version = "dev"
+var version = "dev" // set by scripts/build-all.sh (PG-64)
 
 type relayIdentity interface {
 	PublicKeyBase64() string

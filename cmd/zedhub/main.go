@@ -10,7 +10,7 @@ import (
 	"github.com/zed378/zedhub/internal/cli"
 )
 
-const version = "dev"
+var version = "dev" // set by scripts/build-all.sh (PG-64)
 
 func main() {
 	os.Exit(runMain())

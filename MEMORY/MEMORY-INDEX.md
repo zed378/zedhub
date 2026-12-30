@@ -10,6 +10,7 @@ This index provides one entry per completed change record so a reader can find w
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
 | 2026-12-29 | P4-06 | [Round 99 Windows filter and storage](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md) | Packet filter, protected files and named pipe of the Windows agent, which does not start yet (ADR-218). |
+| 2026-12-30 | P4-09 | [Round 109 program version](records/2026-12-30-P4-09-round109-program-version.md) | Programs report the version of their package; packaging refuses a difference (PG-64). |
 | 2026-12-30 | P4-09 | [Round 108 images and Compose](records/2026-12-30-P4-09-round108-images-and-compose.md) | Images of controller and relay with Compose files; programs run without an engine, no engine test yet (ADR-222). |
 | 2026-12-30 | P4-09 | [Round 106 Linux packages](records/2026-12-30-P4-09-round106-linux-packages.md) | deb, rpm and tar files with service units, inspected but never installed (ADR-222). |
 | 2026-12-30 | P4-07 | [Round 107 macOS tunnel](records/2026-12-30-P4-07-round107-macos-tunnel.md) | Tunnel, DNS files and service for macOS; compiled, never run on a Mac (ADR-223). |

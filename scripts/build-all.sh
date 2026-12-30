@@ -52,7 +52,9 @@ fi
 output_dir=${BUILD_DIR:-dist}
 mkdir -p "$output_dir"
 manifest="$output_dir/build-manifest.txt"
-printf 'status=incomplete\n%s\nflags=-trimpath -buildvcs=false\nCGO_ENABLED=0\n' "$go_version" > "$manifest"
+version=$(bash scripts/build-version.sh)
+version_flag=-ldflags=-X=main.version=$version
+printf 'status=incomplete\n%s\nflags=-trimpath -buildvcs=false %s\nCGO_ENABLED=0\n' "$go_version" "$version_flag" > "$manifest"
 # ADR-222: a clean tag may label only binaries built from that same clean source.
 source_commit=unknown
 source_dirty=unknown
@@ -74,12 +76,12 @@ build() {
     local target="$output_dir/$os-$arch${arm:+v$arm}/$component$suffix"
     mkdir -p "$(dirname "$target")"
     printf 'BUILD %s %s/%s%s (CGO_ENABLED=0)\n' "$component" "$os" "$arch" "${arm:+v$arm}"
-    if CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOARM="$arm" go build -trimpath -buildvcs=false -o "$target" "./cmd/$component"; then
+    if CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOARM="$arm" go build -trimpath -buildvcs=false "$version_flag" -o "$target" "./cmd/$component"; then
         printf 'PASS compilation: %s\n' "$target"
         digest=$("${hash_command[@]}" < "$target")
         digest=${digest%% *}
-        printf 'artifact=%s GOOS=%s GOARCH=%s GOARM=%s CGO_ENABLED=0 flags=-trimpath,-buildvcs=false sha256=%s\n' \
-            "$target" "$os" "$arch" "${arm:-unset}" "$digest" >> "$manifest"
+        printf 'artifact=%s GOOS=%s GOARCH=%s GOARM=%s CGO_ENABLED=0 flags=-trimpath,-buildvcs=false,%s sha256=%s\n' \
+            "$target" "$os" "$arch" "${arm:-unset}" "$version_flag" "$digest" >> "$manifest"
         if [[ $os == linux && ( $component == zedhub-controller || $component == zedhub-relay ) ]]; then
             static_artifacts+=("$target")
         fi

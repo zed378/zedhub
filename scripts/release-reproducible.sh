@@ -59,13 +59,15 @@ if [[ ${1:-} == --verify-build ]]; then
     )
   fi
 
+  version=$(bash scripts/build-version.sh)
+  version_flag=-ldflags=-X=main.version=$version
   workdir=$(mktemp -d)
   trap 'rm -rf "$workdir"' EXIT
   report_tmp="$workdir/report.txt"
   {
     printf 'source_revision=%s\n' "$revision"
     printf 'toolchain=%s\n' "$go_version"
-    printf 'flags=-trimpath -buildvcs=false\n'
+    printf 'flags=-trimpath -buildvcs=false %s\n' "$version_flag"
     printf 'cgo_enabled=0\n'
   } > "$report_tmp"
 
@@ -88,9 +90,9 @@ if [[ ${1:-} == --verify-build ]]; then
     mkdir -p "$(dirname "$out_a")" "$(dirname "$out_b")"
 
     CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOOS="$os" GOARCH="$arch" GOARM="$arm" \
-      "$go_bin" build -trimpath -buildvcs=false -o "$out_a" "./cmd/$component"
+      "$go_bin" build -trimpath -buildvcs=false "$version_flag" -o "$out_a" "./cmd/$component"
     CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOOS="$os" GOARCH="$arch" GOARM="$arm" \
-      "$go_bin" build -trimpath -buildvcs=false -o "$out_b" "./cmd/$component"
+      "$go_bin" build -trimpath -buildvcs=false "$version_flag" -o "$out_b" "./cmd/$component"
 
     sha_a=$(hash_file "$out_a")
     sha_b=$(hash_file "$out_b")

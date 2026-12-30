@@ -7,8 +7,9 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 ## 2026-12-30: Round 108, images and Compose
 
 - `make packages` also writes images of the controller and the relay, and `deploy/compose/` has a file for each (ADR-222). No container engine has run them yet.
+- Programs of `make build-all` report the version of their package instead of `dev` (PG-64).
 
-Evidence: [round 108 record](records/2026-12-30-P4-09-round108-images-and-compose.md).
+Evidence: [round 108 record](records/2026-12-30-P4-09-round108-images-and-compose.md), [round 109 record](records/2026-12-30-P4-09-round109-program-version.md).
 
 ## 2026-12-30: Round 107, macOS agent
 

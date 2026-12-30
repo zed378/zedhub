@@ -148,7 +148,7 @@ func command(dir, executable string, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func verifyManifest(input string) (map[string]string, error) {
+func verifyManifest(input, version string) (map[string]string, error) {
 	b, err := readFile(filepath.Join(input, "build-manifest.txt"))
 	if err != nil {
 		return nil, err
@@ -195,8 +195,8 @@ func verifyManifest(input string) (map[string]string, error) {
 		if fields["GOARCH"] == "arm" {
 			platform += "v" + fields["GOARM"]
 		}
-		if path.Base(path.Dir(name)) != platform || fields["CGO_ENABLED"] != "0" || fields["flags"] != "-trimpath,-buildvcs=false" {
-			return nil, errors.New("build manifest target or flags mismatch")
+		if path.Base(path.Dir(name)) != platform || fields["CGO_ENABLED"] != "0" || fields["flags"] != "-trimpath,-buildvcs=false,-ldflags=-X=main.version="+version {
+			return nil, errors.New("build manifest target, flags or version mismatch; rebuild the binaries")
 		}
 		key := platform + "/" + path.Base(name)
 		if _, exists := files[key]; exists {
@@ -484,6 +484,9 @@ func stage(work, name, arch, version string, epoch time.Time, files map[string]s
 				return cfg, fmt.Errorf("binary target mismatch for %s", c.Dst)
 			}
 			b, err = readFile(file)
+			if err == nil && !bytes.Contains(b, []byte(version)) {
+				err = fmt.Errorf("%s does not hold the package version (PG-64)", c.Dst)
+			}
 			if err == nil && name == "zedhub-controller" && !strings.HasPrefix(version, "0.0.0~dev.") {
 				err = requireConsole(b)
 			}
@@ -650,11 +653,11 @@ func build(input, output, nfpm string) error {
 	if info.GoVersion != pinnedGo {
 		return fmt.Errorf("nfpm must be built with %s; found %s", pinnedGo, info.GoVersion)
 	}
-	files, err := verifyManifest(input)
+	version, revision, epoch, err := sourceVersion(input)
 	if err != nil {
 		return err
 	}
-	version, revision, epoch, err := sourceVersion(input)
+	files, err := verifyManifest(input, version)
 	if err != nil {
 		return err
 	}

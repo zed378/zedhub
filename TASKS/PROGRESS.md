@@ -56,7 +56,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-30 after round 107: P4-07 stays IN PROGRESS. The macOS agent has all its parts and `zedhubd` no longer refuses to start there, but it has never run on a Mac ([record 107](../MEMORY/records/2026-12-30-P4-07-round107-macos-tunnel.md)). M-01 to M-10 need a Mac from the owner, as W-01 to W-08 need a Windows machine. Next: images and Compose files (P4-09).
 
-> State on 2026-12-30 after round 108: P4-09 stays IN PROGRESS. Images of the controller and the relay and their Compose files exist ([record 108](../MEMORY/records/2026-12-30-P4-09-round108-images-and-compose.md)). The installation tests and a run with a container engine wait for a decision of the owner. Next: the version that installed programs report (PG-64).
+> State on 2026-12-30 after round 108: P4-09 stays IN PROGRESS. Images of the controller and the relay and their Compose files exist ([record 108](../MEMORY/records/2026-12-30-P4-09-round108-images-and-compose.md)). The installation tests and a run with a container engine wait for a decision of the owner. Programs of `make build-all` now report the version of their package (PG-64, [record 109](../MEMORY/records/2026-12-30-P4-09-round109-program-version.md)).
 
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 

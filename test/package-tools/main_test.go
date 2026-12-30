@@ -25,18 +25,21 @@ func TestAB23_BuildManifestRejectsChangedBinary(t *testing.T) {
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	manifest := fmt.Sprintf("status=incomplete\nartifact=dist/linux-amd64/zedhub GOOS=linux GOARCH=amd64 GOARM=unset CGO_ENABLED=0 flags=-trimpath,-buildvcs=false sha256=%x\nstatus=complete\n", sha256.Sum256(data))
+	manifest := fmt.Sprintf("status=incomplete\nartifact=dist/linux-amd64/zedhub GOOS=linux GOARCH=amd64 GOARM=unset CGO_ENABLED=0 flags=-trimpath,-buildvcs=false,-ldflags=-X=main.version=0.0.0~dev.1 sha256=%x\nstatus=complete\n", sha256.Sum256(data))
 	if err := os.WriteFile(filepath.Join(dir, "build-manifest.txt"), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyManifest(dir); err != nil {
+	if _, err := verifyManifest(dir, "0.0.0~dev.1"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := verifyManifest(dir, "1.0.0"); err == nil {
+		t.Fatal("programs of another version accepted")
 	}
 	data[0] ^= 1
 	if err := os.WriteFile(file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := verifyManifest(dir); err == nil {
+	if _, err := verifyManifest(dir, "0.0.0~dev.1"); err == nil {
 		t.Fatal("changed binary accepted")
 	}
 }
@@ -76,7 +79,7 @@ func TestManifestRejectsIncompleteDuplicateAndTraversal(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "build-manifest.txt"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := verifyManifest(dir); err == nil {
+		if _, err := verifyManifest(dir, "0.0.0~dev.1"); err == nil {
 			t.Errorf("accepted %q", text)
 		}
 	}

@@ -72,7 +72,8 @@ name starts with `localhost/`.
 No trusted signed release exists yet (SG-09). Development artifacts are
 `0.0.0~dev.<full-commit>` unless HEAD has exactly one `vX.Y.Z` tag and both
 the recorded build source and packaging checkout are clean. `build-all.sh`
-records `source_commit` and `source_dirty`; a different commit is rejected.
+records `source_commit`, `source_dirty` and the version that
+`build-version.sh` puts into every program (PG-64); a different version or commit is rejected.
 Older manifests without source metadata are development-only. Multiple
 release tags fail rather than picking one silently. A tagged controller
 also needs the complete console assets in the binary, not just a built

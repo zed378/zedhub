@@ -14,7 +14,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/serve"
 )
 
-var version = "dev"
+var version = "dev" // set by scripts/build-all.sh (PG-64)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

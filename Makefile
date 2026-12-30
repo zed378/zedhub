@@ -5,7 +5,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-.PHONY: setup check test test-lab test-abuse build-all console console-check
+.PHONY: setup check test test-lab test-abuse build-all wintun console console-check
 setup:
 	bash scripts/setup.sh
 
@@ -39,3 +39,7 @@ console-check:
 
 build-all:
 	bash scripts/build-all.sh
+
+# Separate from build-all, which needs no network (ADR-220).
+wintun:
+	bash scripts/wintun.sh

@@ -39,18 +39,27 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	// AB-21: flag errors may contain arbitrary argument values.
 	flags.SetOutput(io.Discard)
 	var configPath, socketPath string
-	var showVersion, showHelp, resetIdentity, endExit bool
+	var showVersion, showHelp, resetIdentity, endExit, install, uninstall bool
 	flags.StringVar(&configPath, "config", defaultConfigPath, "agent configuration path (ADR-112)")
 	flags.StringVar(&socketPath, "socket", "", "local control socket path")
 	flags.BoolVar(&resetIdentity, "reset-identity", false, "remove this node's identity and keys, then exit (ADR-162)")
 	flags.BoolVar(&endExit, "clear-exit", false, "stop using the selected exit node, then exit (ADR-216)")
+	flags.BoolVar(&install, "install-service", false, "install the Windows service, then exit (ADR-218)")
+	flags.BoolVar(&uninstall, "uninstall-service", false, "stop and remove the Windows service, then exit (ADR-218)")
 	flags.BoolVar(&showVersion, "version", false, "show version")
 	flags.BoolVar(&showHelp, "help", false, "show help")
 	flags.BoolVar(&showHelp, "h", false, "show help")
-	invalid := flags.Parse(args) != nil || flags.NArg() != 0 || resetIdentity && endExit
+	invalid := flags.Parse(args) != nil || flags.NArg() != 0
+	actions := 0
+	for _, chosen := range []bool{resetIdentity, endExit, install, uninstall} {
+		if chosen {
+			actions++
+		}
+	}
+	invalid = invalid || actions > 1
 	flags.Visit(func(f *flag.Flag) {
-		// These never open a socket, so naming one is a mistaken command.
-		if f.Name == "socket" && (resetIdentity || endExit) {
+		// These do not use the option, so naming it is a mistaken command.
+		if f.Name == "socket" && actions > 0 || f.Name == "config" && uninstall {
 			invalid = true
 		}
 		if (f.Name == "config" || f.Name == "socket") && f.Value.String() == "" {
@@ -64,7 +73,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, st
 		return 2
 	}
 	if showHelp {
-		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--config path] [--socket path]\n       zedhubd --reset-identity [--config path]   remove this node's identity and keys (daemon stopped)\n       zedhubd --clear-exit [--config path]       stop using the selected exit node (daemon stopped)\n       zedhubd [--version|-version|--help]"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--config path] [--socket path]\n       zedhubd --reset-identity [--config path]   remove this node's identity and keys (daemon stopped)\n       zedhubd --clear-exit [--config path]       stop using the selected exit node (daemon stopped)\n       zedhubd --install-service [--config path]  install the Windows service (elevated prompt)\n       zedhubd --uninstall-service                stop and remove the Windows service (elevated prompt)\n       zedhubd [--version|-version|--help]"); err != nil {
 			return 1
 		}
 		return 0
@@ -80,6 +89,12 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	}
 	if endExit {
 		return runClearExit(ctx, configPath, stdout, stderr, clearExit)
+	}
+	if install {
+		return runInstall(ctx, configPath, stdout, stderr)
+	}
+	if uninstall {
+		return runUninstall(ctx, stdout, stderr)
 	}
 	if err := start(ctx, configPath, socketPath, stderr); err != nil {
 		// ADR-098: bootstrap owns cleanup. Never hide a joined cleanup failure

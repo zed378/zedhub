@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	os.Exit(runProcess(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runMain())
 }
 
 func run(args []string, out io.Writer) int {

@@ -226,3 +226,46 @@ func TestReadOutsideTheFolder(t *testing.T) {
 		t.Fatalf("file that users may change: %v", err)
 	}
 }
+
+func TestAB20_CheckProgram(t *testing.T) {
+	const users = "*S-1-5-32-545"
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, dir, file string)
+		ok     bool
+	}{
+		"private":          {func(*testing.T, string, string) {}, true},
+		"readable by all":  {func(t *testing.T, dir, file string) { icacls(t, dir, "/grant", users+":(OI)(CI)(RX)") }, true},
+		"file for writing": {func(t *testing.T, _, file string) { icacls(t, file, "/grant", users+":(W)") }, false},
+		"new files beside": {func(t *testing.T, dir, _ string) { icacls(t, dir, "/grant", users+":(WD)") }, false},
+		"new files above":  {func(t *testing.T, dir, _ string) { icacls(t, filepath.Dir(dir), "/grant", users+":(WD)") }, true},
+		"parent replaced":  {func(t *testing.T, dir, _ string) { icacls(t, filepath.Dir(dir), "/grant", users+":(DC)") }, false},
+		"second name": {func(t *testing.T, dir, file string) {
+			if err := os.Link(file, filepath.Join(dir, "link")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"missing": {func(t *testing.T, _, file string) {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr, d, path := openTest(t)
+			if err := errors.Join(d.Write(".t-", "zedhubd.exe", []byte("program"), false), d.Close()); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(path, "zedhubd.exe")
+			tc.change(t, path, file)
+			if err := tr.CheckProgram(file); (err == nil) != tc.ok || err != nil && !errors.Is(err, ErrUnsafe) {
+				t.Fatalf("check: %v", err)
+			}
+		})
+	}
+	tr, _, path := openTest(t)
+	for _, p := range []string{"", "zedhubd.exe", path, `\\server\share\zedhubd.exe`} {
+		if err := tr.CheckProgram(p); !errors.Is(err, ErrUnsafe) {
+			t.Errorf("path %q: %v", p, err)
+		}
+	}
+}

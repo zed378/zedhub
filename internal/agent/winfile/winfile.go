@@ -42,6 +42,8 @@ const (
 	// takeoverAccess lets a user replace the object or what is in it.
 	takeoverAccess = fileDeleteChild | windows.DELETE | windows.WRITE_DAC | windows.WRITE_OWNER | windows.GENERIC_WRITE | windows.GENERIC_ALL
 
+	allAccess = windows.ACCESS_MASK(^uint32(0))
+
 	fileDeleteChild = 0x40
 )
 
@@ -122,7 +124,7 @@ func check(h windows.Handle, owners, users []*windows.SID, denied windows.ACCESS
 		default:
 			return ErrUnsafe
 		}
-		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 && denied == takeoverAccess {
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 && denied != allAccess {
 			continue // It gives rights on what is created below, not on this folder.
 		}
 		// #nosec G103 -- the SID starts at SidStart, as the Windows API defines.
@@ -217,7 +219,7 @@ func (d *Dir) hold(path string, private bool) error {
 		return ErrUnsafe
 	}
 	if private {
-		return check(h, d.trust.users, d.trust.users, windows.ACCESS_MASK(^uint32(0)), true)
+		return check(h, d.trust.users, d.trust.users, allAccess, true)
 	}
 	return check(h, d.trust.owners, d.trust.owners, takeoverAccess, false)
 }
@@ -248,7 +250,7 @@ func (d *Dir) verifyFile(h windows.Handle) (size int64, err error) {
 	if err != nil || info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 || info.NumberOfLinks != 1 {
 		return 0, ErrUnsafe
 	}
-	return int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow), check(h, d.trust.users, d.trust.users, windows.ACCESS_MASK(^uint32(0)), false)
+	return int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow), check(h, d.trust.users, d.trust.users, allAccess, false)
 }
 
 // Read returns a private file of at most limit bytes. The error matches
@@ -502,23 +504,55 @@ func (t *Trust) ReadShared(path string, limit int64) ([]byte, error) {
 // ReadPrivate returns a file that nobody else may read or change, outside the
 // folder of the agent.
 func (t *Trust) ReadPrivate(path string, limit int64) ([]byte, error) {
-	return t.readFile(path, limit, windows.ACCESS_MASK(^uint32(0)))
+	return t.readFile(path, limit, allAccess)
 }
 
-func (t *Trust) readFile(path string, limit int64, denied windows.ACCESS_MASK) (_ []byte, err error) {
+// holdParents opens and checks every folder above a file, its own folder first.
+func (t *Trust) holdParents(path string) (*Dir, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || len(filepath.VolumeName(path)) != 2 || strings.Contains(path[2:], ":") {
 		return nil, ErrUnsafe
 	}
 	d := &Dir{path: filepath.Dir(path), trust: t}
-	defer func() { err = errors.Join(err, d.Close()) }()
 	for parent := d.path; ; parent = filepath.Dir(parent) {
 		if d.hold(parent, false) != nil {
-			return nil, ErrUnsafe
+			return nil, errors.Join(ErrUnsafe, d.Close())
 		}
 		if parent == filepath.Dir(parent) {
-			break
+			return d, nil
 		}
 	}
+}
+
+// CheckProgram accepts a program that only trusted accounts can change, as a
+// service of SYSTEM needs. Its folder must be closed to others too, because
+// Windows loads libraries from there.
+func (t *Trust) CheckProgram(path string) (err error) {
+	d, err := t.holdParents(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	if err := check(d.held[0], t.owners, t.owners, changeAccess, false); err != nil {
+		return err
+	}
+	h, err := open(path, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ, windows.OPEN_EXISTING, 0, nil)
+	if err != nil {
+		return ErrUnsafe
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	info, err := information(h)
+	if err != nil || info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 || info.NumberOfLinks != 1 {
+		return ErrUnsafe
+	}
+	return check(h, t.owners, t.owners, changeAccess, false)
+}
+
+func (t *Trust) readFile(path string, limit int64, denied windows.ACCESS_MASK) (_ []byte, err error) {
+	d, err := t.holdParents(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
 	h, err := open(path, windows.GENERIC_READ, windows.FILE_SHARE_READ, windows.OPEN_EXISTING, 0, nil)
 	if err != nil {
 		return nil, ErrUnsafe
@@ -595,6 +629,15 @@ func ReadPrivate(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	return t.ReadPrivate(path, limit)
+}
+
+// CheckProgram checks a program with the accounts that System trusts.
+func CheckProgram(path string) error {
+	t, err := current()
+	if err != nil {
+		return err
+	}
+	return t.CheckProgram(path)
 }
 
 // ReadOwn reads a file that nobody but the caller, SYSTEM and Administrators may

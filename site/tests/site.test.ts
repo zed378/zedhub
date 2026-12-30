@@ -21,7 +21,8 @@ test('every claim is known and allowed now', async ({ page }) => {
 				ids: [...s.querySelectorAll('[data-claim]')].flatMap((e) => (e.getAttribute('data-claim') ?? '').split(' ')),
 				bare: [...s.querySelectorAll('p, li, figure')]
 					.filter((e) => !e.closest('[data-claim], .note, .actions') && !e.querySelector('a, [data-claim]'))
-					.map((e) => e.textContent)
+					.map((e) => e.textContent?.trim())
+					.filter(Boolean) // a drawing alone has no text
 			}))
 		);
 		for (const { ids, bare } of sections) {
@@ -36,8 +37,6 @@ test('every claim is known and allowed now', async ({ page }) => {
 });
 
 test('both languages say the same', async ({ page }) => {
-	// Otherwise a section can be marked visible on one page and not yet on the other.
-	await page.emulateMedia({ reducedMotion: 'reduce' });
 	const facts = async (path: string) => {
 		await page.goto(path);
 		return page.evaluate(() => ({
@@ -110,12 +109,12 @@ for (const lang of languages) {
 		page.on('console', (m) => messages.push(m.text()));
 		page.on('pageerror', (e) => messages.push(e.message));
 		const reply = await page.goto(pages[lang]);
-		await page.locator('.access img').scrollIntoViewIfNeeded();
-		await expect.poll(() => page.locator('.access img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+		for (const img of await page.locator('main img').all()) await img.scrollIntoViewIfNeeded();
+		await expect.poll(() => page.locator('.shot-card img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
 		expect(reply?.headers()['content-security-policy']).toContain("default-src 'none'");
 		expect(requests.filter((u) => !u.startsWith(`${baseURL}/`))).toEqual([]);
 		// Only some engines report the request for the tab icon.
-		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, two local scripts and one picture').toBe(5);
+		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, two local scripts, console screenshot and four illustrations').toBe(9);
 		expect(messages).toEqual([]);
 		expect(await context.cookies()).toEqual([]);
 		await expect(page.locator('script:not([src]), [style], [onclick]')).toHaveCount(0);
@@ -139,7 +138,7 @@ for (const lang of languages) {
 		}
 		// WebKit leaves links out of the Tab order by default, and this build offers no way to change it.
 		// There only the table region is reached, and the order of the links stays unchecked.
-		const buttons = await page.locator('button, select').count();
+		const buttons = await page.locator('button').count();
 		const stops = browserName === 'webkit' ? 1 + buttons : links.length + buttons + 1;
 		const seen: string[] = [];
 		for (let i = 0; i < stops; i++) {
@@ -162,20 +161,13 @@ for (const lang of languages) {
 		await page.goto(pages[lang]);
 		await page.locator('[data-theme-toggle]').click();
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-		await expect.poll(() => page.locator('.access img').evaluate((i: HTMLImageElement) => (i.loading = 'eager') && i.currentSrc)).toContain('-dark.png');
+		await expect.poll(() => page.locator('.shot-card img').evaluate((i: HTMLImageElement) => (i.loading = 'eager') && i.currentSrc)).toContain('-dark.png');
 		await page.locator('[data-path-btn="relay"]').click();
 		await expect(page.locator('[data-topology]')).toHaveAttribute('data-path', 'relay');
 		await page.locator('[data-status-filter="lab"]').click();
-		await expect(page.locator('.states li:not([hidden])')).toHaveCount(2);
-		const [first, second] = [page.locator('.nat-select').first(), page.locator('.nat-select').last()];
-		const readout = page.locator('[data-nat-readout]');
-		await expect(readout).toHaveAttribute('data-state', 'direct');
-		await first.selectOption('Port-restricted');
-		await second.selectOption('Symmetric');
-		await expect(readout).toHaveAttribute('data-state', 'relay');
-		await expect(readout).toHaveText(/\S/);
-		await expect(page.locator('td[data-selected]')).toHaveCount(1);
-		await expect(page.locator('tbody tr:nth-child(3) td:nth-child(5)')).toHaveAttribute('data-selected', 'true');
+		await expect(page.locator('.status-list li:not([hidden])')).toHaveCount(2);
+		await page.locator('#connections tbody td.via').first().click();
+		await expect(page.locator('[data-nat-readout]')).toHaveAttribute('data-state', 'relay');
 	});
 
 	for (const scheme of ['light', 'dark'] as const)
@@ -222,7 +214,7 @@ test('the picture has the size that the page reserves', async ({ page }) => {
 		for (const colorScheme of ['light', 'dark'] as const) {
 			await page.emulateMedia({ colorScheme });
 			await page.goto(pages[lang]);
-			const img = page.locator('.access img');
+			const img = page.locator('.shot-card img');
 			await img.scrollIntoViewIfNeeded();
 			await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
 			const { ratio, real } = await img.evaluate((i: HTMLImageElement) => ({ ratio: i.width / i.height, real: i.naturalWidth / i.naturalHeight }));
@@ -233,6 +225,6 @@ test('the picture has the size that the page reserves', async ({ page }) => {
 test('an unknown path gives the error page', async ({ page }) => {
 	const reply = await page.goto('/nothing/here');
 	expect(reply?.status()).toBe(404);
-	await page.getByRole('link', { name: 'Buka halaman awal' }).click();
+	await page.getByRole('link', { name: 'Buka simulator' }).click();
 	await expect(page.locator('html')).toHaveAttribute('lang', 'id');
 });

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" width="1280" height="720" role="img" aria-label="Direct and relay encrypted mesh tunnel diagram">
+  <defs>
+    <pattern id="hm-hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="10" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.32" />
+    </pattern>
+    <style>
+      .bg { fill: #f4f2ea; }
+      .ink { color: #1c2620; stroke: #1c2620; }
+      .ink-fill { fill: #1c2620; }
+      .muted { stroke: #7b877e; }
+      .muted-fill { fill: #7b877e; }
+      .plate { fill: #ffffff; stroke: #1c2620; }
+      .accent { stroke: #14573f; }
+      .accent-fill { fill: #14573f; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #1e2621; }
+        .ink { color: #e9ece4; stroke: #e9ece4; }
+        .ink-fill { fill: #e9ece4; }
+        .muted { stroke: #7f8d83; }
+        .muted-fill { fill: #7f8d83; }
+        .plate { fill: #141a16; stroke: #e9ece4; }
+        .accent { stroke: #8fd3b1; }
+        .accent-fill { fill: #8fd3b1; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" width="800" height="450" />
+
+  <!-- Encrypted hatched tunnel band -->
+  <rect class="ink" x="180" y="182" width="440" height="58" fill="url(#hm-hatch)" stroke-width="1.5" />
+
+  <!-- Secondary dashed relay arc -->
+  <path class="muted" d="M 180 258 C 280 342, 330 342, 372 342" fill="none" stroke-width="2" stroke-dasharray="6 5" />
+  <path class="muted" d="M 428 342 C 470 342, 520 342, 620 258" fill="none" stroke-width="2" stroke-dasharray="6 5" />
+
+  <!-- Left router barrier -->
+  <rect class="muted-fill" x="234" y="96" width="16" height="86" fill-opacity="0.22" />
+  <rect class="muted" x="234" y="96" width="16" height="86" fill="none" stroke-width="1.5" />
+  <rect class="muted-fill" x="234" y="240" width="16" height="104" fill-opacity="0.22" />
+  <rect class="muted" x="234" y="240" width="16" height="104" fill="none" stroke-width="1.5" />
+  <path class="ink" d="M 250 96 L 262 110 L 262 172 L 250 182" fill="none" stroke-width="1.5" />
+  <path class="ink" d="M 250 240 L 262 252 L 262 332 L 250 344" fill="none" stroke-width="1.5" />
+
+  <!-- Right router barrier -->
+  <rect class="muted-fill" x="550" y="96" width="16" height="86" fill-opacity="0.22" />
+  <rect class="muted" x="550" y="96" width="16" height="86" fill="none" stroke-width="1.5" />
+  <rect class="muted-fill" x="550" y="240" width="16" height="104" fill-opacity="0.22" />
+  <rect class="muted" x="550" y="240" width="16" height="104" fill="none" stroke-width="1.5" />
+  <path class="ink" d="M 550 96 L 538 110 L 538 172 L 550 182" fill="none" stroke-width="1.5" />
+  <path class="ink" d="M 550 240 L 538 252 L 538 332 L 550 344" fill="none" stroke-width="1.5" />
+
+  <!-- Active direct path line -->
+  <line class="accent" x1="184" y1="211" x2="616" y2="211" stroke-width="3.5" />
+  <circle class="accent-fill" cx="184" cy="211" r="6" />
+  <circle class="accent-fill" cx="616" cy="211" r="6" />
+
+  <!-- Neutral relay cube -->
+  <g transform="translate(400 342)">
+    <polygon class="plate" points="0,-24 22,-12 22,12 0,24 -22,12 -22,-12" stroke-width="1.75" />
+    <polyline class="ink" points="-22,-12 0,0 22,-12" fill="none" stroke-width="1.5" />
+    <line class="ink" x1="0" y1="0" x2="0" y2="24" stroke-width="1.5" />
+  </g>
+
+  <!-- Laptop (left) -->
+  <g transform="translate(64 156)">
+    <rect class="plate" x="14" y="0" width="102" height="72" rx="4" stroke-width="3" />
+    <rect class="bg" x="22" y="8" width="86" height="56" rx="1" />
+    <rect class="ink-fill" x="0" y="76" width="130" height="8" rx="2" />
+    <rect class="bg" x="52" y="78" width="26" height="3" rx="1" />
+  </g>
+
+  <!-- Linux server rack (right) -->
+  <g transform="translate(622 128)">
+    <rect class="ink-fill" width="114" height="162" rx="5" />
+    <rect class="bg" x="12" y="14" width="90" height="22" rx="2" />
+    <rect class="bg" x="12" y="42" width="90" height="22" rx="2" />
+    <rect class="bg" x="12" y="70" width="90" height="22" rx="2" />
+    <rect class="bg" x="12" y="98" width="90" height="22" rx="2" />
+    <rect class="bg" x="12" y="126" width="90" height="22" rx="2" />
+    <g class="muted-fill">
+      <rect x="20" y="23" width="38" height="4" rx="1" />
+      <rect x="20" y="51" width="38" height="4" rx="1" />
+      <rect x="20" y="79" width="38" height="4" rx="1" />
+      <rect x="20" y="107" width="38" height="4" rx="1" />
+      <rect x="20" y="135" width="38" height="4" rx="1" />
+    </g>
+    <g class="accent-fill">
+      <circle cx="90" cy="25" r="3" />
+      <circle cx="90" cy="53" r="3" />
+      <circle cx="90" cy="81" r="3" />
+      <circle cx="90" cy="109" r="3" />
+      <circle cx="90" cy="137" r="3" />
+    </g>
+  </g>
+</svg>

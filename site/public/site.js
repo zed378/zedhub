@@ -1,77 +1,144 @@
 (() => {
-	// 1. Interactive topology path switcher (direct vs relay).
-	const topoCard = document.querySelector('[data-topology]');
-	const pathBtns = [...document.querySelectorAll('[data-path-btn]')];
-	const pathNote = document.querySelector('[data-path-note]');
+	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-	if (topoCard && pathBtns.length > 0) {
-		const setPath = (mode) => {
-			topoCard.dataset.path = mode;
-			for (const btn of pathBtns) {
-				btn.setAttribute('aria-pressed', String(btn.dataset.pathBtn === mode));
-			}
-			if (pathNote) {
-				const text = mode === 'relay' ? pathNote.dataset.noteRelay : pathNote.dataset.noteDirect;
-				if (text) pathNote.textContent = text;
-			}
-		};
+	// Theme switching is handled by theme.js (loaded before paint).
+
+	// Interactive topology simulator (scenarios, direct/relay switch, packet trace).
+	const stage = document.querySelector('[data-topology]');
+	const scenarioBtns = [...document.querySelectorAll('[data-scenario]')];
+	const modeBtns = [...document.querySelectorAll('[data-path-btn]')];
+	const traceBtn = document.querySelector('[data-trace-btn]');
+	const readout = document.querySelector('[data-sim-readout]');
+	let timers = [];
+
+	const stopTrace = () => {
+		for (const id of timers) window.clearTimeout(id);
+		timers = [];
+		if (stage) delete stage.dataset.tracing;
+		if (traceBtn) {
+			traceBtn.disabled = false;
+			if (traceBtn.dataset.idle) traceBtn.textContent = traceBtn.dataset.idle;
+		}
+	};
+
+	const setPath = (mode) => {
+		if (!stage) return;
+		stopTrace();
+		stage.dataset.path = mode;
+		for (const btn of modeBtns) {
+			btn.setAttribute('aria-pressed', String(btn.dataset.pathBtn === mode));
+		}
+		if (readout) {
+			const text = mode === 'relay' ? readout.dataset.relay : readout.dataset.direct;
+			if (text) readout.textContent = text;
+		}
+	};
+
+	if (stage) {
 		setPath('direct');
-		for (const btn of pathBtns) {
+
+		for (const btn of scenarioBtns) {
 			btn.addEventListener('click', () => {
-				const mode = btn.dataset.pathBtn;
-				if (mode) setPath(mode);
+				for (const other of scenarioBtns) {
+					other.setAttribute('aria-pressed', String(other === btn));
+				}
+				const mode = btn.dataset.mode === 'relay' ? 'relay' : 'direct';
+				setPath(mode);
+			});
+		}
+
+		for (const btn of modeBtns) {
+			btn.addEventListener('click', () => {
+				const mode = btn.dataset.pathBtn === 'relay' ? 'relay' : 'direct';
+				setPath(mode);
+			});
+		}
+
+		if (traceBtn && readout) {
+			traceBtn.addEventListener('click', () => {
+				const mode = stage.dataset.path === 'relay' ? 'relay' : 'direct';
+				stopTrace();
+				void stage.offsetWidth;
+				stage.dataset.tracing = mode;
+				traceBtn.disabled = true;
+				if (traceBtn.dataset.busy) traceBtn.textContent = traceBtn.dataset.busy;
+				if (readout.dataset.origin) readout.textContent = readout.dataset.origin;
+
+				const tMid = reduced.matches ? 250 : 600;
+				const tEnd = reduced.matches ? 550 : mode === 'relay' ? 1750 : 1500;
+				const tDone = reduced.matches ? 850 : mode === 'relay' ? 2350 : 2050;
+
+				timers.push(
+					window.setTimeout(() => {
+						const mid = mode === 'relay' ? readout.dataset.midRelay : readout.dataset.midDirect;
+						if (mid) readout.textContent = mid;
+					}, tMid),
+					window.setTimeout(() => {
+						if (readout.dataset.dest) readout.textContent = readout.dataset.dest;
+					}, tEnd),
+					window.setTimeout(() => {
+						stopTrace();
+					}, tDone)
+				);
 			});
 		}
 	}
 
-	// 2. Implementation status filter.
-	const filterBtns = [...document.querySelectorAll('[data-status-filter]')];
-	const statusItems = [...document.querySelectorAll('.states li[data-kind]')];
+	// 5x5 NAT matrix inspector.
+	const natTable = document.querySelector('#connections table');
+	const natBar = document.querySelector('[data-nat-readout]');
 
-	if (filterBtns.length > 0 && statusItems.length > 0) {
-		const setFilter = (kind) => {
+	if (natTable && natBar) {
+		const cols = [...natTable.querySelectorAll('thead th')]
+			.slice(1)
+			.map((th) => th.querySelector('.vh')?.textContent?.trim() ?? '');
+		const cells = [...natTable.querySelectorAll('tbody td')];
+
+		const inspect = (cell, lock) => {
+			const row = cell.closest('tr');
+			if (!row) return;
+			const rowName = row.querySelector('th')?.textContent?.replace(/^\d+\s*/, '').trim() ?? '';
+			const colIndex = [...row.children].indexOf(cell) - 1;
+			const colName = cols[colIndex] ?? '';
+			const isRelay = cell.classList.contains('via');
+			const sep = natBar.dataset.sep ?? ' + ';
+			const label = isRelay ? (natBar.dataset.relay ?? 'relay') : (natBar.dataset.direct ?? 'direct');
+			natBar.textContent = `${rowName}${sep}${colName}: ${label}`;
+			natBar.dataset.state = isRelay ? 'relay' : 'direct';
+
+			if (lock) {
+				for (const c of cells) c.removeAttribute('data-selected');
+				cell.setAttribute('data-selected', 'true');
+			}
+		};
+
+		for (const cell of cells) {
+			cell.addEventListener('mouseenter', () => inspect(cell, false));
+			cell.addEventListener('click', () => inspect(cell, true));
+		}
+	}
+
+	// Status filter.
+	const filterBtns = [...document.querySelectorAll('[data-status-filter]')];
+	const items = [...document.querySelectorAll('.status-list li[data-kind]')];
+
+	if (filterBtns.length > 0 && items.length > 0) {
+		const applyFilter = (kind) => {
 			for (const btn of filterBtns) {
 				btn.setAttribute('aria-pressed', String(btn.dataset.statusFilter === kind));
 			}
-			for (const item of statusItems) {
-				const match = kind === 'all' || item.dataset.kind === kind;
-				item.hidden = !match;
+			for (const item of items) {
+				item.hidden = !(kind === 'all' || item.dataset.kind === kind);
 			}
 		};
 		for (const btn of filterBtns) {
 			btn.addEventListener('click', () => {
-				const kind = btn.dataset.statusFilter;
-				if (kind) setFilter(kind);
+				if (btn.dataset.statusFilter) applyFilter(btn.dataset.statusFilter);
 			});
 		}
 	}
 
-	// 3. NAT pair picker. It reads its choices and results from the table, so the two cannot disagree.
-	const natTable = document.querySelector('#connections table');
-	const natPicker = document.querySelector('[data-nat-picker]');
-
-	if (natTable && natPicker) {
-		const names = [...natTable.querySelectorAll('thead th')].slice(1).map((th) => th.querySelector('.vh').textContent);
-		const rows = [...natTable.querySelectorAll('tbody tr')].map((row) => [...row.querySelectorAll('td')]);
-		const [first, second] = natPicker.querySelectorAll('select');
-		const readout = natPicker.querySelector('[data-nat-readout]');
-
-		const show = () => {
-			for (const cell of rows.flat()) cell.removeAttribute('data-selected');
-			const cell = rows[first.selectedIndex][second.selectedIndex];
-			cell.setAttribute('data-selected', 'true');
-			readout.dataset.state = cell.classList.contains('via') ? 'relay' : 'direct';
-			readout.textContent = readout.dataset[readout.dataset.state];
-		};
-		for (const select of [first, second]) {
-			for (const name of names) select.add(new Option(name));
-			select.addEventListener('change', show);
-		}
-		natPicker.hidden = false;
-		show();
-	}
-
-	// 4. CLI command copy feedback.
+	// Copy CLI command.
 	for (const btn of document.querySelectorAll('[data-copy]')) {
 		btn.addEventListener('click', async () => {
 			const value = btn.dataset.copy;
@@ -90,31 +157,5 @@
 				delete btn.dataset.copied;
 			}, 1800);
 		});
-	}
-
-	// 5. Active navigation state.
-	const navLinks = [...document.querySelectorAll('.top nav a[href^="#"]')];
-	const sections = navLinks
-		.map((a) => {
-			const id = a.getAttribute('href')?.slice(1);
-			return id ? document.getElementById(id) : null;
-		})
-		.filter(Boolean);
-
-	if ('IntersectionObserver' in window && sections.length > 0) {
-		const navIo = new IntersectionObserver(
-			(entries) => {
-				for (const entry of entries) {
-					if (!entry.isIntersecting) continue;
-					const id = `#${entry.target.id}`;
-					for (const link of navLinks) {
-						if (link.getAttribute('href') === id) link.setAttribute('aria-current', 'location');
-						else link.removeAttribute('aria-current');
-					}
-				}
-			},
-			{ rootMargin: '-35% 0px -55% 0px' }
-		);
-		for (const sec of sections) navIo.observe(sec);
 	}
 })();

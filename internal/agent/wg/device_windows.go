@@ -42,7 +42,8 @@ type hostNetwork interface {
 
 // Manager runs wireguard-go on a Wintun adapter and owns its addresses and
 // routes (ADR-218). WireGuard is configured inside the process, so there is no
-// control pipe that another program could use.
+// control pipe that another program could use. It has no SetExit, and the agent
+// refuses every exit command because of that (PG-62).
 type Manager struct {
 	mu     operationMutex
 	ifname string
@@ -369,23 +370,6 @@ func (m *Manager) Teardown(ctx context.Context) error {
 	m.wgDev, m.luid = nil, 0
 	bypass.SetTunnel(0)
 	return nil
-}
-
-// SetExit accepts only that no exit is selected (PG-62).
-func (*Manager) SetExit(_ context.Context, e ExitRouting) error {
-	if e.Selected {
-		return ErrUnsupportedPlatform
-	}
-	return nil
-}
-
-// LocalNetworks returns the networks of the other connected adapters.
-func (m *Manager) LocalNetworks(ctx context.Context) ([]netip.Prefix, error) {
-	if err := m.lock(ctx); err != nil {
-		return nil, err
-	}
-	defer m.mu.Unlock()
-	return m.host.others(m.luid, nil)
 }
 
 // PeerHandshakes returns the time of the last handshake of each peer.

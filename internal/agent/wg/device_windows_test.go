@@ -297,11 +297,10 @@ func TestAB18_WindowsSubnetRouteConflict(t *testing.T) {
 func TestWindowsRefusesExit(t *testing.T) {
 	m, _, _ := newFakeManager(t)
 	ctx, spec := context.Background(), windowsSpec(t)
-	if err := m.SetExit(ctx, ExitRouting{Selected: true}); !errors.Is(err, ErrUnsupportedPlatform) {
-		t.Fatalf("SetExit = %v", err)
-	}
-	if err := m.SetExit(ctx, ExitRouting{}); err != nil {
-		t.Fatal(err)
+	if _, ok := any(m).(interface {
+		SetExit(context.Context, ExitRouting) error
+	}); ok {
+		t.Fatal("the agent would offer exits on Windows")
 	}
 	if err := m.EnsureDevice(ctx, false); err != nil {
 		t.Fatal(err)

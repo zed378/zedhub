@@ -143,7 +143,7 @@ func TestAB10_RunReturnsErrResetIncompleteAndReleasesLock(t *testing.T) {
 		},
 		compose: func(context.Context, *config.Config, Options) (process, error) {
 			events = append(events, "compose")
-			return &linuxProcess{events: NewEventLogger(io.Discard)}, ErrResetIncomplete
+			return &agentProcess{events: NewEventLogger(io.Discard)}, ErrResetIncomplete
 		},
 	}
 	err := run(context.Background(), Options{Stderr: io.Discard}, d)
@@ -156,7 +156,7 @@ func TestAB10_RunReturnsErrResetIncompleteAndReleasesLock(t *testing.T) {
 }
 
 // ADR-162: when compose itself hits the real marker file, run preserves
-// ErrResetIncomplete and releases the lock after linuxProcess.Close.
+// ErrResetIncomplete and releases the lock after agentProcess.Close.
 func TestAB10_RunWithRealComposePreservesErrResetIncompleteAndReleasesLock(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("state storage requires root (ADR-038)")

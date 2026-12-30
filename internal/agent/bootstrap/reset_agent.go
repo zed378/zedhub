@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || windows
 
 package bootstrap
 
@@ -69,7 +69,10 @@ func platformClearExit(ctx context.Context, configPath string) error {
 		}
 		defer func() { _ = dp.Close() }()
 		router, ok := dp.(exitRouter)
-		if !ok || router.SetExit(ctx, wg.ExitRouting{}) != nil || store.ClearExit() != nil {
+		if !ok {
+			return ErrUnsupported // PG-62
+		}
+		if router.SetExit(ctx, wg.ExitRouting{}) != nil || store.ClearExit() != nil {
 			return ErrClearExit
 		}
 		return nil

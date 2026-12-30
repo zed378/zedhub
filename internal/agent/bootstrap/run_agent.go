@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || windows
 
 package bootstrap
 
@@ -67,7 +67,7 @@ func platformRun(ctx context.Context, opts Options) error {
 	})
 }
 
-type linuxProcess struct {
+type agentProcess struct {
 	supervisor *daemon.Supervisor
 	socket     *localapi.Server
 	managed    *agentruntime.Managed
@@ -78,15 +78,15 @@ type linuxProcess struct {
 	rekey      *rekey
 }
 
-func (p *linuxProcess) RestartWanted() bool { return p.rekey != nil && p.rekey.RestartWanted() }
+func (p *agentProcess) RestartWanted() bool { return p.rekey != nil && p.rekey.RestartWanted() }
 
-func (p *linuxProcess) Run(ctx context.Context) error {
+func (p *agentProcess) Run(ctx context.Context) error {
 	err := p.rekey.run(ctx, p.supervisor.Run)
 	p.events.Startup("supervisor", err)
 	p.runFailed = errors.Is(err, daemon.ErrSupervisorShutdown)
 	return err
 }
-func (p *linuxProcess) Close(ctx context.Context) (result error) {
+func (p *agentProcess) Close(ctx context.Context) (result error) {
 	defer func() { p.events.Startup("shutdown", result) }()
 	if p.runFailed {
 		return ErrShutdown
@@ -128,7 +128,7 @@ func startExits(ctx context.Context, cfg *config.Config, names *hostdns.Manager,
 // recovery precedes Listen; enrollment creates no host attachment (ADR-108).
 func compose(ctx context.Context, cfg *config.Config, opts Options) (process, error) {
 	events := NewEventLogger(opts.Stderr)
-	p := &linuxProcess{events: events}
+	p := &agentProcess{events: events}
 	restoreHostDNS(ctx, cfg, events)
 	// The choice of an exit comes before everything that can fail, so that its
 	// traffic is blocked also if the agent does not start (ADR-216).

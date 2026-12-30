@@ -1,9 +1,4 @@
 (() => {
-	const root = document.documentElement;
-	root.classList.add('js');
-
-	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
 	// 1. Interactive topology path switcher (direct vs relay).
 	const topoCard = document.querySelector('[data-topology]');
 	const pathBtns = [...document.querySelectorAll('[data-path-btn]')];
@@ -51,37 +46,29 @@
 		}
 	}
 
-	// 3. Interactive 5x5 NAT matrix pair inspector.
+	// 3. NAT pair picker. It reads its choices and results from the table, so the two cannot disagree.
 	const natTable = document.querySelector('#connections table');
-	const natReadout = document.querySelector('[data-nat-readout]');
+	const natPicker = document.querySelector('[data-nat-picker]');
 
-	if (natTable && natReadout) {
-		const colNames = [...natTable.querySelectorAll('thead th')].slice(1).map((th) => th.querySelector('.vh')?.textContent?.trim() ?? '');
-		const cells = [...natTable.querySelectorAll('tbody td')];
+	if (natTable && natPicker) {
+		const names = [...natTable.querySelectorAll('thead th')].slice(1).map((th) => th.querySelector('.vh').textContent);
+		const rows = [...natTable.querySelectorAll('tbody tr')].map((row) => [...row.querySelectorAll('td')]);
+		const [first, second] = natPicker.querySelectorAll('select');
+		const readout = natPicker.querySelector('[data-nat-readout]');
 
-		const inspectCell = (cell, lock) => {
-			const row = cell.closest('tr');
-			if (!row) return;
-			const rowName = row.querySelector('th')?.textContent?.replace(/^\d+\s*/, '').trim() ?? '';
-			const colIndex = [...row.children].indexOf(cell) - 1;
-			const colName = colNames[colIndex] ?? '';
-			const result = cell.textContent?.trim() ?? '';
-			const isRelay = cell.classList.contains('via');
-			const sep = natReadout.dataset.sep ?? ' + ';
-			const label = isRelay ? (natReadout.dataset.relay ?? result) : (natReadout.dataset.direct ?? result);
-			natReadout.textContent = `${rowName}${sep}${colName}: ${label}`;
-			natReadout.dataset.state = isRelay ? 'relay' : 'direct';
-
-			if (lock) {
-				for (const c of cells) c.removeAttribute('data-selected');
-				cell.setAttribute('data-selected', 'true');
-			}
+		const show = () => {
+			for (const cell of rows.flat()) cell.removeAttribute('data-selected');
+			const cell = rows[first.selectedIndex][second.selectedIndex];
+			cell.setAttribute('data-selected', 'true');
+			readout.dataset.state = cell.classList.contains('via') ? 'relay' : 'direct';
+			readout.textContent = readout.dataset[readout.dataset.state];
 		};
-
-		for (const cell of cells) {
-			cell.addEventListener('mouseenter', () => inspectCell(cell, false));
-			cell.addEventListener('click', () => inspectCell(cell, true));
+		for (const select of [first, second]) {
+			for (const name of names) select.add(new Option(name));
+			select.addEventListener('change', show);
 		}
+		natPicker.hidden = false;
+		show();
 	}
 
 	// 4. CLI command copy feedback.
@@ -105,25 +92,7 @@
 		});
 	}
 
-	// 5. Scroll-triggered reveal & active navigation state.
-	const revealEls = [...document.querySelectorAll('[data-reveal]')];
-	if (reducedMotion.matches || !('IntersectionObserver' in window)) {
-		for (const el of revealEls) el.classList.add('is-visible');
-	} else {
-		const io = new IntersectionObserver(
-			(entries) => {
-				for (const entry of entries) {
-					if (entry.isIntersecting) {
-						entry.target.classList.add('is-visible');
-						io.unobserve(entry.target);
-					}
-				}
-			},
-			{ threshold: 0.08, rootMargin: '0px 0px -24px 0px' }
-		);
-		for (const el of revealEls) io.observe(el);
-	}
-
+	// 5. Active navigation state.
 	const navLinks = [...document.querySelectorAll('.top nav a[href^="#"]')];
 	const sections = navLinks
 		.map((a) => {

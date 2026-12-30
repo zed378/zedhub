@@ -10,11 +10,14 @@ Dials (antislop): energy 3, rhythm 3, motion 2.
 |---|---|
 | Color tokens of `console/src/app.css` | The page and the product look like one thing; derived surface and tint tokens use `color-mix` |
 | Accent only on primary actions, active toggles, links and focus | In the console, green marks an active step. Diagrams use ink and accent for the active path |
-| System fonts, monospace only for commands, commit IDs and telemetry labels | No extra network font request; monospace signals exact CLI/commit artifacts |
-| Radius 4 px on buttons, toggles and structured cards; square diagram frames | Matches console geometry while keeping the topology plate printed-label sharp |
+| System fonts, monospace only for commands, commit IDs and program names | No extra network font request; monospace signals exact CLI/commit artifacts |
+| Radius 4 px on controls and boxes; square diagram frames | Matches console geometry while keeping the topology plate printed-label sharp |
 | The lockup of `icon/` in the header, the tile in the tab | The owner's mark (ADR-225). Two devices and the server between them, as in the diagram |
-| Self-hosted vanilla JS (`site.js`, `script-src 'self'`) | Zero cookies and zero external requests; enables interactive path switcher, NAT pair inspector, status filter, command copy, theme switch, and scroll reveal |
-| Bounded micro-animations (`motion 2`) | Scroll-reveal entrance, active path flow, and tactile hover/press states guide attention; all non-essential motion stops under `prefers-reduced-motion: reduce` |
+| Self-hosted vanilla JS (`site.js`, `script-src 'self'`) | Zero cookies and zero external requests; enables the path switcher, NAT pair picker, status filter, command copy and theme switch |
+| Motion only as an answer (`motion 2`) | The relay path runs for a moment after someone selects it, and controls react to hover and press. Sections do not fade in, and nothing that cannot be clicked moves under the pointer. All of it stops under `prefers-reduced-motion: reduce` |
+| No shadows, no colored side stripes, no status dots | Nothing on the page floats, and none of these would mark a state. Rules and spacing separate the parts |
+| The release status stands below the lead, not above the headline | It answers the question that follows the lead. Above the headline it looked like a badge |
+| Boxes only around the diagram, the command and the picture | They hold an object. Text sections use a rule above or below their headings |
 | Light or dark by system setting with working theme toggle | Respects OS preference by default and lets visitors inspect both themes without leaving the page |
 | The limits have the strongest contrast on the page | People should not miss them |
 
@@ -22,7 +25,7 @@ Dials (antislop): energy 3, rhythm 3, motion 2.
 
 **Plate:** two inline SVGs with the same facts, one wide and one tall. Only one is displayed, so a screen reader meets one. All words are real text. Interactive buttons toggle direct vs relay path emphasis.
 
-**Chart:** a real table. Each cell holds its word; the inverted color only repeats it. Clicking or hovering a cell updates the pair inspector readout. On a narrow phone the table scrolls inside its own region.
+**Chart:** a real table. Each cell holds its word; the inverted color only repeats it. Two native select fields pick a pair, name its result in a sentence and frame its cell, so a keyboard and a touch screen work as well as a mouse. The cells themselves are not controls. On a narrow phone the table scrolls inside its own region.
 
 **Documentation pages** (`docs.css`): the same tokens and type, but no figures, no motion and one text column of at most 46rem. The sidebar shows all pages, the right column the sections of this one. Below 62rem the sidebar becomes a menu. Without scripts every page stays readable and the menu is open.
 

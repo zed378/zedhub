@@ -47,22 +47,22 @@
 
   <main id="main">
     <section class="wrap opening" id="top">
-      <div class="hero-copy" data-reveal>
-        <p class="hero-status" data-claim="C-20 C-21"><span class="status-dot" aria-hidden="true"></span><strong>Belum dirilis.</strong> Zedhub berjalan di Linux di lab uji. Zedhub belum pernah dipakai di lingkungan produksi, dan belum ada yang bisa diunduh.</p>
+      <div class="hero-copy">
         <h1>Jaringan WireGuard untuk perangkat Anda, di server Anda sendiri</h1>
         <p class="lead" data-claim="C-01 C-02 C-03 C-04 C-07 C-08">Zedhub memberi perangkat Linux di balik router rumah atau NAT operator sebuah jaringan pribadi. Dua perangkat terhubung langsung jika router mereka mengizinkan. Jika tidak, relay di server Anda meneruskan paket yang isinya tidak bisa dibaca relay itu.</p>
+        <p class="hero-status" data-claim="C-20 C-21"><strong>Belum dirilis.</strong> Zedhub berjalan di Linux di lab uji. Zedhub belum pernah dipakai di lingkungan produksi, dan belum ada yang bisa diunduh.</p>
         <div class="actions">
           <a class="button" href="https://github.com/zed378/zedhub">Lihat kode sumber</a>
           <a class="secondary-link" href="#status">Lihat apa saja yang sudah diuji</a>
         </div>
       </div>
 
-      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08" data-reveal>
+      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08">
         <div class="topo-toolbar" role="group" aria-label="Periksa jalur koneksi">
           <button type="button" class="topo-btn" data-path-btn="direct" aria-pressed="true">Jalur langsung</button>
           <button type="button" class="topo-btn" data-path-btn="relay" aria-pressed="false">Jalur relay</button>
         </div>
-        <p class="topo-note" data-path-note data-note-direct="Jalur langsung: WireGuard peer-to-peer saat kedua router mengizinkan (7,2 detik p95 di lab)." data-note-relay="Jalur relay: cadangan terenkripsi lewat server Anda saat router memblokir UDP langsung.">Jalur langsung: WireGuard peer-to-peer saat kedua router mengizinkan (7,2 detik p95 di lab).</p>
+        <p class="topo-note" data-path-note data-note-direct="Kedua perangkat saling mengirim paket tanpa perantara. Relay tidak membawa satu pun." data-note-relay="Setiap koneksi dimulai di sini, jadi koneksi sudah berfungsi sebelum jalur langsung ditemukan.">Kedua perangkat saling mengirim paket tanpa perantara. Relay tidak membawa satu pun.</p>
         <svg class="plate plate-wide" viewBox="0 0 640 392" role="img" aria-labelledby="pw-t pw-d">
           <title id="pw-t">Dua jalur antara dua perangkat</title>
           <desc id="pw-d">Sebuah pesan terbaca di laptop Anda dan di server Anda di kantor. Di jalur langsung antara keduanya, pesan itu terenkripsi. Di jalur relay pesan itu juga terenkripsi, termasuk di dalam relay.</desc>
@@ -99,7 +99,7 @@
       </figure>
     </section>
 
-    <section class="wrap" id="status" data-reveal>
+    <section class="wrap" id="status">
       <div class="section-head">
         <h2>Apa yang sudah berjalan, dan yang belum</h2>
         <div class="filter-bar" role="group" aria-label="Saring status implementasi">
@@ -143,14 +143,16 @@
       <p class="note">Lab berupa satu mesin Linux dengan router simulasi. Daftar ini diperiksa pada <time datetime="2026-12-30">30 Desember 2026</time> terhadap komit <code>098cad4</code>.</p>
     </section>
 
-    <section class="wrap" id="connections" data-reveal>
+    <section class="wrap" id="connections">
       <h2>Router mana yang membutuhkan relay</h2>
       <div class="pair">
         <div>
           <p data-claim="C-05">Lab menempatkan setiap perangkat di balik salah satu dari lima jenis NAT dan mencoba setiap pasangan ke dua arah. Semua 25 terhubung: 20 langsung dan 5 lewat relay.</p>
           <p data-claim="C-04 C-06">Di antara 20 pasangan langsung, 95% mendapatkan jalur langsungnya dalam 7,2 detik. Targetnya 10 detik. Sebelum itu relay yang membawa lalu lintasnya.</p>
-          <div class="nat-inspector" data-claim="C-05" aria-live="polite">
-            <p class="nat-readout" data-nat-readout data-sep=" + " data-direct="jalur langsung (di lab)" data-relay="jalur relay (cadangan)">Arahkan atau klik sel di matriks untuk melihat hasil pasangan NAT.</p>
+          <div class="nat-picker" data-nat-picker hidden data-claim="C-05">
+            <label>NAT perangkat pertama <select class="nat-select" autocomplete="off"></select></label>
+            <label>NAT perangkat kedua <select class="nat-select" autocomplete="off"></select></label>
+            <p class="nat-readout" data-nat-readout aria-live="polite" data-direct="Di lab, pasangan ini terhubung langsung." data-relay="Di lab, pasangan ini tetap memakai relay."></p>
           </div>
           <p class="note" data-claim="C-27">Diukur pada <time datetime="2026-12-27">27 Desember 2026</time> pada komit <code>be7d487</code>, di satu VM Linux. Router sungguhan dapat berperilaku berbeda dan belum diuji. Di perangkat Linux Anda sendiri, <code>zedhub netcheck</code> mengukur apa yang dapat dijangkaunya.</p>
         </div>
@@ -173,15 +175,15 @@
       </div>
     </section>
 
-    <section class="wrap" id="parts" data-reveal>
+    <section class="wrap" id="parts">
       <h2>Apa yang Anda jalankan sendiri</h2>
       <div class="parts">
-        <div class="part-card">
+        <div>
           <h3>Di server yang dapat dijangkau setiap perangkat</h3>
           <p data-claim="C-02"><code>zedhub-controller</code> menyimpan jaringan, kunci publik dan aturan, serta menyajikan konsol web.</p>
           <p data-claim="C-07 C-08"><code>zedhub-relay</code> membantu perangkat saling menemukan dan meneruskan paket terenkripsi saat jalur langsung tidak berhasil. Relay membutuhkan alamat publik.</p>
         </div>
-        <div class="part-card">
+        <div>
           <h3>Di setiap perangkat</h3>
           <p data-claim="C-09 C-10"><code>zedhubd</code> membuat kunci privat, menyimpannya di perangkat, dan menyaring paket masuk.</p>
           <p data-claim="C-27"><code>zedhub</code> adalah perintah yang Anda pakai untuk bergabung dan memeriksa koneksi.</p>
@@ -194,7 +196,7 @@
       <p data-claim="C-02 C-25">Perangkat Anda tidak membutuhkan alamat publik dan tidak memerlukan penerusan port. Controller dan sedikitnya satu relay harus dapat dijangkau dari semuanya. Tidak ada layanan Zedhub yang dikelola pihak lain.</p>
     </section>
 
-    <section class="wrap access" id="access" data-reveal>
+    <section class="wrap access" id="access">
       <div>
         <h2>Perangkat baru tidak dapat menjangkau apa pun sampai Anda mengizinkannya</h2>
         <p data-claim="C-10 C-11">Anda menulis aturan yang menentukan perangkat mana boleh menjangkau perangkat mana, dan di port mana saja. Perangkat penerima memeriksa setiap paket terhadap aturan itu. Controller hanya memberi tahu perangkat tentang perangkat lain yang berbagi aturan dengannya.</p>
@@ -209,7 +211,7 @@
       </figure>
     </section>
 
-    <section class="band" id="limits" data-reveal>
+    <section class="band" id="limits">
       <div class="wrap">
         <h2>Apa yang tidak dilindungi Zedhub</h2>
         <ul class="limits">
@@ -234,7 +236,7 @@
       </div>
     </section>
 
-    <section class="wrap" id="source" data-reveal>
+    <section class="wrap" id="source">
       <h2>Periksa sendiri</h2>
       <p data-claim="C-24">Kode, keputusan desain, dan catatan pengujiannya terbuka dengan lisensi Apache-2.0.</p>
       <div class="actions">

@@ -427,8 +427,12 @@ pre {
 	font-size: 0.9em;
 }
 
+/* A command moves to the next line as a whole. A break after "--" would make an option look wrong. */
 :not(pre) > code {
-	padding: 0.1em 0.3em;
+	display: inline-block;
+	max-width: 100%;
+	padding: 0 0.3em;
+	line-height: 1.45;
 	border-radius: 3px;
 	background: color-mix(in srgb, var(--line) 16%, transparent);
 }

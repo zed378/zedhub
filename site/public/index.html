@@ -47,22 +47,22 @@
 
   <main id="main">
     <section class="wrap opening" id="top">
-      <div class="hero-copy" data-reveal>
-        <p class="hero-status" data-claim="C-20 C-21"><span class="status-dot" aria-hidden="true"></span><strong>Not released yet.</strong> Zedhub runs on Linux in a test lab. It has not been used in production, and there is nothing to download.</p>
+      <div class="hero-copy">
         <h1>A WireGuard network for your devices, on your own server</h1>
         <p class="lead" data-claim="C-01 C-02 C-03 C-04 C-07 C-08">Zedhub gives Linux devices behind home routers or carrier NAT a private network. Two devices talk directly when their routers allow it. When they do not, a relay on your server passes on packets it cannot read.</p>
+        <p class="hero-status" data-claim="C-20 C-21"><strong>Not released yet.</strong> Zedhub runs on Linux in a test lab. It has not been used in production, and there is nothing to download.</p>
         <div class="actions">
           <a class="button" href="https://github.com/zed378/zedhub">View the source code</a>
           <a class="secondary-link" href="#status">See what has been tested</a>
         </div>
       </div>
 
-      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08" data-reveal>
+      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08">
         <div class="topo-toolbar" role="group" aria-label="Inspect connection path">
           <button type="button" class="topo-btn" data-path-btn="direct" aria-pressed="true">Direct path</button>
           <button type="button" class="topo-btn" data-path-btn="relay" aria-pressed="false">Relay path</button>
         </div>
-        <p class="topo-note" data-path-note data-note-direct="Direct path: peer-to-peer WireGuard once both routers allow it (7.2 s p95 in lab)." data-note-relay="Relay path: encrypted fallback through your server when routers block direct UDP.">Direct path: peer-to-peer WireGuard once both routers allow it (7.2 s p95 in lab).</p>
+        <p class="topo-note" data-path-note data-note-direct="The devices send packets straight to each other. The relay carries none of them." data-note-relay="Every connection starts here, so it works before a direct path is found.">The devices send packets straight to each other. The relay carries none of them.</p>
         <svg class="plate plate-wide" viewBox="0 0 640 392" role="img" aria-labelledby="pw-t pw-d">
           <title id="pw-t">Two paths between two devices</title>
           <desc id="pw-d">A message is readable on your laptop and on your server at the office. On the direct path between them it is encrypted. On the relay path it is encrypted too, also inside the relay.</desc>
@@ -99,7 +99,7 @@
       </figure>
     </section>
 
-    <section class="wrap" id="status" data-reveal>
+    <section class="wrap" id="status">
       <div class="section-head">
         <h2>What works, and what does not yet</h2>
         <div class="filter-bar" role="group" aria-label="Filter implementation status">
@@ -143,14 +143,16 @@
       <p class="note">The lab is one Linux machine with simulated routers. We checked this list on <time datetime="2026-12-30">30 December 2026</time> against commit <code>098cad4</code>.</p>
     </section>
 
-    <section class="wrap" id="connections" data-reveal>
+    <section class="wrap" id="connections">
       <h2>Which routers need the relay</h2>
       <div class="pair">
         <div>
           <p data-claim="C-05">The lab puts each device behind one of five kinds of NAT and tries every combination in both directions. All 25 connected: 20 directly and 5 through the relay.</p>
           <p data-claim="C-04 C-06">Among the 20 direct pairs, 95% had their direct path within 7.2 seconds. The target is 10 seconds. Until then the relay carries the traffic.</p>
-          <div class="nat-inspector" data-claim="C-05" aria-live="polite">
-            <p class="nat-readout" data-nat-readout data-sep=" + " data-direct="direct path (in lab)" data-relay="relay path (fallback)">Hover or click any cell in the matrix to inspect a NAT pair.</p>
+          <div class="nat-picker" data-nat-picker hidden data-claim="C-05">
+            <label>NAT of the first device <select class="nat-select" autocomplete="off"></select></label>
+            <label>NAT of the second device <select class="nat-select" autocomplete="off"></select></label>
+            <p class="nat-readout" data-nat-readout aria-live="polite" data-direct="In the lab, this pair connects directly." data-relay="In the lab, this pair stays on the relay."></p>
           </div>
           <p class="note" data-claim="C-27">Measured on <time datetime="2026-12-27">27 December 2026</time> at commit <code>be7d487</code>, on one Linux VM. Real routers can behave differently, and we have not tested them yet. On your own Linux device, <code>zedhub netcheck</code> measures what it can reach.</p>
         </div>
@@ -173,15 +175,15 @@
       </div>
     </section>
 
-    <section class="wrap" id="parts" data-reveal>
+    <section class="wrap" id="parts">
       <h2>What you run yourself</h2>
       <div class="parts">
-        <div class="part-card">
+        <div>
           <h3>On a server that every device can reach</h3>
           <p data-claim="C-02"><code>zedhub-controller</code> keeps the networks, public keys and rules, and serves the web console.</p>
           <p data-claim="C-07 C-08"><code>zedhub-relay</code> helps devices find each other and passes on encrypted packets when no direct path works. It needs a public address.</p>
         </div>
-        <div class="part-card">
+        <div>
           <h3>On each device</h3>
           <p data-claim="C-09 C-10"><code>zedhubd</code> makes the private keys, keeps them on the device and filters incoming packets.</p>
           <p data-claim="C-27"><code>zedhub</code> is the command you use to join and to check a connection.</p>
@@ -194,7 +196,7 @@
       <p data-claim="C-02 C-25">Your devices need no public address and no port forwarding. The controller and at least one relay must be reachable from all of them. There is no hosted Zedhub service.</p>
     </section>
 
-    <section class="wrap access" id="access" data-reveal>
+    <section class="wrap access" id="access">
       <div>
         <h2>A new device reaches nothing until you allow it</h2>
         <p data-claim="C-10 C-11">You write rules that say which device may reach which other device, and on which ports. The receiving device checks every packet against them. The controller tells a device only about devices that share a rule with it.</p>
@@ -209,7 +211,7 @@
       </figure>
     </section>
 
-    <section class="band" id="limits" data-reveal>
+    <section class="band" id="limits">
       <div class="wrap">
         <h2>What Zedhub does not protect you from</h2>
         <ul class="limits">
@@ -234,7 +236,7 @@
       </div>
     </section>
 
-    <section class="wrap" id="source" data-reveal>
+    <section class="wrap" id="source">
       <h2>Check it yourself</h2>
       <p data-claim="C-24">The code, the decisions and the test records are public under the Apache-2.0 license.</p>
       <div class="actions">

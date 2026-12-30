@@ -13,6 +13,16 @@ Date: 2026-12-30. Decision: ADR-228. Verification status: tested in three browse
 3. Escape closed the search results and opened them again.
 4. Landing page: the status box and the header were wider than a small window at 200% text, and the dark picture stayed after a change to the light theme.
 
+## Design review of the same day
+
+A review of the landing page and the documentation pages found and fixed these faults. The reasons for the new choices are in [`site/DESIGN.md`](../../site/DESIGN.md).
+
+1. The NAT pair inspector worked only with a mouse. Two select fields replace it, and they read their results from the table.
+2. The header did not cover the full width of the window, so it looked like a loose bar above the dark section.
+3. The notes in the diagram called the relay a fallback, although every connection starts on it. One of them also used "p95" without an explanation.
+4. Shadows, colored side stripes, a status dot, the fade-in of every section and movement of parts that nobody can click are gone. They marked nothing.
+5. In the documentation, an option could break after its `--`. A command now moves to the next line as a whole. In a narrow table column on a phone a long command can still break there.
+
 ## Verification
 
 | Check | Result |

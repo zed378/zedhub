@@ -139,7 +139,7 @@ for (const lang of languages) {
 		}
 		// WebKit leaves links out of the Tab order by default, and this build offers no way to change it.
 		// There only the table region is reached, and the order of the links stays unchecked.
-		const buttons = await page.locator('button').count();
+		const buttons = await page.locator('button, select').count();
 		const stops = browserName === 'webkit' ? 1 + buttons : links.length + buttons + 1;
 		const seen: string[] = [];
 		for (let i = 0; i < stops; i++) {
@@ -167,8 +167,15 @@ for (const lang of languages) {
 		await expect(page.locator('[data-topology]')).toHaveAttribute('data-path', 'relay');
 		await page.locator('[data-status-filter="lab"]').click();
 		await expect(page.locator('.states li:not([hidden])')).toHaveCount(2);
-		await page.locator('#connections tbody td.via').first().click();
-		await expect(page.locator('[data-nat-readout]')).toHaveAttribute('data-state', 'relay');
+		const [first, second] = [page.locator('.nat-select').first(), page.locator('.nat-select').last()];
+		const readout = page.locator('[data-nat-readout]');
+		await expect(readout).toHaveAttribute('data-state', 'direct');
+		await first.selectOption('Port-restricted');
+		await second.selectOption('Symmetric');
+		await expect(readout).toHaveAttribute('data-state', 'relay');
+		await expect(readout).toHaveText(/\S/);
+		await expect(page.locator('td[data-selected]')).toHaveCount(1);
+		await expect(page.locator('tbody tr:nth-child(3) td:nth-child(5)')).toHaveAttribute('data-selected', 'true');
 	});
 
 	for (const scheme of ['light', 'dark'] as const)

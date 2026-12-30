@@ -24,7 +24,7 @@ A change that makes a `NOW` claim false updates this table and both pages in the
 | C-10 | A device reaches nothing until a rule allows it; the receiver checks every packet | Phase 3 evidence, AC-15; ADR-204 | NOW, Linux |
 | C-11 | The controller tells a device only about devices that share a rule with it | AC-15; ADR-029 (a one-way rule shows both ends to each other) | NOW |
 | C-12 | Rules cover ping, TCP and UDP | Round 86 record | NOW, Linux |
-| C-13 | Devices find each other by name | Rounds 90 and 91, ADR-209; `systemd-resolved` not tested on a real host (PG-56) | NOW, Linux lab, optional feature |
+| C-13 | Devices find each other by name | Rounds 90 and 91, ADR-209; `systemd-resolved` tested in containers, not on a real host (PG-56) | NOW, Linux lab, optional feature |
 | C-14 | Subnet routes and exit nodes work after an administrator approves them | Rounds 95 and 97, ADR-214, ADR-216 | NOW, Linux lab |
 | C-15 | An exit node can read what applications do not encrypt | Round 97 limits | NOW, required with C-14 |
 | C-16 | The console covers every management function of the API | Round 98 record, `contract.test.ts` | NOW |

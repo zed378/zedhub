@@ -292,10 +292,11 @@ func eventErrorDetail(err error) string {
 		err  error
 		name string
 	}{
+		// First: a refused version also joins the error of the close command.
+		{filter.ErrUnsupportedNFTVersion, "nft_version"},
 		{filter.ErrTransactionUnknownOutcome, "nft_outcome_unknown"},
 		{filter.ErrTransactionFailed, "nft_command_failed"},
 		{filter.ErrReadbackMismatch, "nft_readback"},
-		{filter.ErrUnsupportedNFTVersion, "nft_version"},
 		{filter.ErrNFTVersionProbeFailed, "nft_version_probe"},
 		{wg.ErrOutcomeUnknown, "wg_outcome_unknown"},
 		{wg.ErrVerificationMismatch, "wg_verification"},

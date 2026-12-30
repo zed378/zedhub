@@ -86,7 +86,7 @@ For the browser tests, first run `make console`, then `npx playwright install ch
 
 ## Try it in the lab
 
-The shortest way to see an overlay run is the lab script. Use a Linux VM that you can throw away. It needs root, Go, Python 3, iproute2, `strace` and `nftables` 1.1.6, the only version that the Linux agent accepts.
+The shortest way to see an overlay run is the lab script. Use a Linux VM that you can throw away. It needs root, Go, Python 3, iproute2, `strace` and `nftables` 1.1.3 or 1.1.6, the only versions that the Linux agent accepts.
 
 ```bash
 sudo bash test/lab/overlay/run.sh
@@ -94,7 +94,7 @@ sudo bash test/lab/overlay/run.sh
 
 The script builds the programs and starts a controller and several agents in separate network namespaces with synthetic keys. It enrolls the agents, sends traffic between them, and removes the namespaces at the end. If `sudo` does not find Go, add its folder to the `PATH` of root. The [overlay lab guide](test/lab/overlay/README.md) explains the scenarios, and the [NAT lab guide](test/lab/README.md) covers relays, DNS, subnet routes and exit nodes.
 
-The [Linux installation guide](docs/DEVOPS/05-LINUX-INSTALLATION.md) covers packages that you build yourself with `make packages`. Their installation is tested in containers of Debian 13, Ubuntu 24.04 and Fedora 43 only. To set up a host without them, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
+The [Linux installation guide](docs/DEVOPS/05-LINUX-INSTALLATION.md) covers packages that you build yourself with `make packages`. Their installation is tested in containers of Debian 13, Ubuntu 26.04 and Fedora 43 only. The agent does not support Ubuntu 24.04, whose `nftables` is too old. To set up a host without them, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
 
 ```bash
 sudo ./bin/zedhub up --controller https://controller.example.invalid \

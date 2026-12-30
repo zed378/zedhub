@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 111, the agent from its package
+
+- The Linux agent now also accepts nftables 1.1.3 (Debian 13, Fedora 43). Before, a packaged agent worked on neither. Version 1.0.9 of Ubuntu 24.04 stays refused, and the package says so at installation (ADR-227, PG-65).
+- The agent package requires `nftables`, and on Debian and Ubuntu also `netbase`. A refused nftables version is now reported as such.
+- Enrollment and internal DNS with the real `systemd-resolved` are tested in containers (PG-56).
+
+Evidence: [round 111 record](records/2026-12-30-P4-09-round111-agent-from-packages.md).
+
 ## 2026-12-30: Round 110, installation tests and the landing page online
 
 - Packages and images are tested in containers (`test/packages/install`). Fixed: the rpm could not be installed on Fedora, `systemctl reload` stopped a relay that serves STUN only, and it failed on a Debian without `/bin/kill`.

@@ -168,7 +168,7 @@ s4_run_e_subtests() {
 
   "$BIN_DIR/labtls" -mode=tls -cert="$s4e_cert" -key="$s4e_key" -ip="$s4e_ip" -dns="$CTRL_ID"
 
-  # E1: Refused nftables version (!= 1.1.6, ADR-106): pre-existing open gate must
+  # E1: Refused nftables version (ADR-106, ADR-227): pre-existing open gate must
   # be closed by at most one close-only command, leaving unrelated tables intact.
   local ver_dir="$OUTPUT_DIR/s4e-ver"
   local ver_db="$ver_dir/ctrl.db"

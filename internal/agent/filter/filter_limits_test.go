@@ -15,7 +15,7 @@ import (
 // nftables 1.1.6 version line of exactly maxNFTVersionOutputBytes and rejects
 // one byte more (ADR-100, AB-04).
 func TestAB04_LimitNFTVersionOutputByteBoundary(t *testing.T) {
-	const prefix = "nftables v" + supportedNFTVersion + " ("
+	const prefix = "nftables v1.1.6 ("
 	const suffix = ")\n"
 	atLimit := []byte(prefix + strings.Repeat("a", maxNFTVersionOutputBytes-len(prefix)-len(suffix)) + suffix)
 	if len(atLimit) != maxNFTVersionOutputBytes {

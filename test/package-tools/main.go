@@ -68,7 +68,10 @@ type packageConfig struct {
 	Contents        []content         `yaml:"contents"`
 	Scripts         map[string]string `yaml:"scripts"`
 	Deb             map[string]string `yaml:"deb"`
-	RPM             map[string]string `yaml:"rpm"`
+	Overrides       map[string]struct {
+		Depends []string `yaml:"depends"`
+	} `yaml:"overrides,omitempty"`
+	RPM map[string]string `yaml:"rpm"`
 }
 
 type layout struct {

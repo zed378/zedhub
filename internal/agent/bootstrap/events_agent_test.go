@@ -94,6 +94,7 @@ func TestAB21_ApplyEventDetails(t *testing.T) {
 		{"nft failed", "nft_command_failed", "failure", filter.ErrTransactionFailed},
 		{"nft readback", "nft_readback", "failure", filter.ErrReadbackMismatch},
 		{"nft version", "nft_version", "failure", filter.ErrUnsupportedNFTVersion},
+		{"refused version, close failed", "nft_version", "filter_unavailable", errors.Join(install.ErrFilterUnavailable, filter.ErrUnsupportedNFTVersion, filter.ErrTransactionFailed)},
 		{"nft probe", "nft_version_probe", "failure", filter.ErrNFTVersionProbeFailed},
 		{"wg unknown", "wg_outcome_unknown", "failure", wg.ErrOutcomeUnknown},
 		{"wg verification", "wg_verification", "failure", wg.ErrVerificationMismatch},

@@ -4283,3 +4283,26 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: a container with nginx (one more image to update for a handful of files); files served by the controller (refused in ADR-224); removing `noindex` at once (the list of ADR-224 is not complete).
 
 **Consequences**: The lab VM is not built for a public service. If it is off, the page is off.
+
+## ADR-227 — nftables 1.1.3 is supported, 1.0.9 is not
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-09 (PG-31, PG-56, PG-65) |
+| Decision maker | Orchestrator, by delegation, within the procedure of ADR-100. The owner can reopen it |
+
+**Context**: ADR-100 accepts nftables 1.1.6 only and lets further versions in one at a time with captured fixtures. The first run of the packaged agent in containers showed what that means: Debian 13 and Fedora 43 have 1.1.3 and Ubuntu 24.04 has 1.0.9, so the agent refused to work on all three. Round 110 had missed it, because it checked only that the service was running.
+
+**Decision**:
+
+1. nftables 1.1.3 is supported. Its listings equal those of 1.1.6 apart from the version, and all packet tests of the filter pass with the `nft` of Debian 13.
+2. nftables 1.0.9 stays refused. It writes three expressions differently, which could be modelled, but `nft -t` of that version still reads the elements of every set. With two of the four flow sets full, one listing of the table took 879 ms instead of 23 ms on the lab VM. A peer with permission could fill the sets and delay policy updates (ADR-204).
+3. The list stays closed. The agent refuses 1.1.4, 1.1.5 and every version after 1.1.6 until they have their own captures.
+4. The packages require `nftables` 1.1.3 or later, so that Ubuntu 24.04 refuses the agent at installation instead of at run time. The deb also requires `netbase`: without `/etc/protocols`, `nft` does not know the name `ipv6-icmp`.
+5. A refused version is reported as `nft_version`, also when the close command of ADR-106 fails after it.
+
+**Alternatives considered**: accept every version from 1.1.3 on (a listing that changes would close the gate after an ordinary system update, without a test that warns us); support 1.0.9 with the slower listing (point 2); ship our own `nft` (one more program to update for security faults).
+
+**Consequences**: The agent runs on Debian 13, Fedora 43 and Ubuntu 26.04. An update of nftables to an unlisted version closes the gate at the next start. PG-65 follows both limits.

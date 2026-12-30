@@ -82,7 +82,7 @@ func canonicalSet(table, name string, size int) jsonObject {
 	return s
 }
 
-// canonicalObjects models the ADR-055/056/204 plan as listed by nftables 1.1.6:
+// canonicalObjects models the ADR-055/056/204 plan as listed by nftables 1.1.3 and 1.1.6:
 // implicit protocol dependencies replace redundant explicit nfproto predicates.
 // This is constructed independently of the untrusted readback and its fixtures.
 func canonicalObjects(table, ifname string) (map[string]jsonObject, map[string][]jsonObject) {
@@ -333,12 +333,12 @@ func decodeListing(raw []byte) ([]any, error) {
 	return entries, nil
 }
 
-// validMetainfo requires the exact nftables version and JSON schema v1
-// (ADR-100, Hard rule 16).
+// validMetainfo requires a supported nftables version and JSON schema v1
+// (ADR-100, ADR-227, Hard rule 16).
 func validMetainfo(obj jsonObject) bool {
 	ver, okV := obj["version"].(string)
 	rel, okR := obj["release_name"].(string)
-	return len(obj) == 3 && okV && ver == supportedNFTVersion && okR && rel != "" && canonicalEqual(obj["json_schema_version"], 1)
+	return len(obj) == 3 && okV && isSupportedNFTVersion(ver) && okR && rel != "" && canonicalEqual(obj["json_schema_version"], 1)
 }
 
 // verifySetObject checks a listed set, without its handle, against the plan.

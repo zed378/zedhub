@@ -240,6 +240,51 @@ fixtures/keys, and `zhlab-` namespaces while verifying root links and the
 stateless nftables hash are unchanged. The script requires root on Linux with
 `ip`, `nft`, `go`, `curl`, `openssl`, `python3`, `tcpdump`, `tc`, `ss`, and `ping`.
 
+## CONNECT-only egress and a co-hosted relay (PG-53(a))
+
+This script has not run yet. The coordinator will run it on the Linux lab VM
+and update this sentence with the result.
+
+```bash
+sudo bash test/lab/proxy.sh --output /tmp/zhlab-proxy-evidence
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/proxy.sh --output /tmp/zhlab-proxy-prebuilt
+```
+
+Use an empty output directory. The script needs root, Bash, `ip`, `nft`,
+`sysctl`, `openssl`, Python 3 with TLS 1.3, `tcpdump`, `ping` (iputils), `curl`
+and `stdbuf`. Supply the same four binaries as `relay.sh` or have Go and its
+module cache ready for an offline build.
+
+The controller (`198.18.4.1:443`) and relay (`198.18.4.1:8443`) share a
+`zhlab-` server namespace. A's router forwards only TCP to the Python CONNECT
+proxy (`198.18.31.2:3128`) in its own namespace. The proxy requires Basic
+authentication and allows only those two targets. B uses ordinary NAT. Both
+agents have port mapping and host DNS integration turned off.
+
+1. Without `proxyFile`, A's enrollment attempt hits the router's drop rule.
+   No packet crosses the uplink and the controller has no enrolled node.
+2. With `proxyFile`, A enrolls with the same key and connects. The proxy log
+   must show successful CONNECT requests for both ports.
+3. Both agents initiate overlay pings. The relay's forwarded byte count must
+   increase and A must report `path: relay` for B.
+4. A nonempty capture on the far side of A's firewall must show only TCP to
+   the proxy. UDP probes on the inside of the firewall are allowed.
+5. Stopping the proxy must break control and pings without a direct service
+   dial. After restart, `recovered_ms` measures time to the first reply with
+   both agents still running (120 s lab limit).
+6. A proxy that terminates TLS presents a certificate for the correct IP from
+   a different CA. A must send a certificate alert and report a TLS error.
+7. A running ping must receive replies before, during and after a controller
+   restart with the relay still running. The longest interval between replies
+   must fit the 60 s failover limit from `relay.sh`.
+8. Restarting the relay must leave control connected. A must open a new relay
+   tunnel and receive ping replies again.
+
+`result.txt` records each `PASS` or `FAIL` and the timings. Proxy logs contain
+only targets and results. The two captures stop at the transport ports so they
+exclude Basic credentials. The exit trap stops the run's processes and removes
+its namespaces, database, agent state, keys and throwaway CAs.
+
 ## Alert exercise (P4-08)
 
 ```bash

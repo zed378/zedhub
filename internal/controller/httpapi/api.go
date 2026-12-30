@@ -77,7 +77,9 @@ type Config struct {
 	Observer Observer
 	// Meter is optional.
 	Meter Meter
-	Now   func() time.Time
+	// Presence is optional. Without it the state of every connection is unknown.
+	Presence Presence
+	Now      func() time.Time
 }
 
 // API serves /api/v1.
@@ -136,6 +138,9 @@ func New(cfg Config) (*API, error) {
 	}
 	if cfg.Meter == nil {
 		cfg.Meter = noMeter{}
+	}
+	if cfg.Presence == nil {
+		cfg.Presence = noPresence{}
 	}
 	joinLimit, err := loginlimit.New(cfg.Now)
 	if err != nil {

@@ -223,6 +223,9 @@ type nodeView struct {
 	IPv6         string  `json:"ipv6"`
 	KeyExpiresAt string  `json:"keyExpiresAt"`
 	CreatedAt    string  `json:"createdAt"`
+	// Connected is about the control stream, not about tunnels between nodes.
+	Connected  bool    `json:"connected"`
+	LastSeenAt *string `json:"lastSeenAt"`
 	// Null for a node without an owner, which includes every node with tags.
 	OwnerUserID   *string  `json:"ownerUserId"`
 	TagIDs        []string `json:"tagIds"`
@@ -231,7 +234,7 @@ type nodeView struct {
 	DiscoPubKey   string   `json:"discoPubKey,omitempty"`
 }
 
-func viewNode(n *store.NodeRecord) nodeView {
+func (a *API) viewNode(n *store.NodeRecord) nodeView {
 	v := nodeView{
 		NodeID: n.Node.NodeID.String(), NetworkID: n.Node.NetworkID.String(), Name: n.Node.Name, State: string(n.Node.State),
 		IPv4: netip.AddrFrom4(n.Allocation.IPv4).String(), IPv6: netip.AddrFrom16(n.Allocation.IPv6).String(),
@@ -245,12 +248,17 @@ func viewNode(n *store.NodeRecord) nodeView {
 		id := n.Node.OwnerUserID.String()
 		v.OwnerUserID = &id
 	}
+	connected, seen := a.cfg.Presence.Node(n.Node.NodeID)
+	if connected {
+		seen = a.cfg.Now()
+	}
+	v.Connected, v.LastSeenAt = connected, seenAt(seen)
 	return v
 }
 
 // writeNode adds the public keys, which lists leave out.
-func writeNode(req *request, n *store.NodeRecord) error {
-	v := viewNode(n)
+func (a *API) writeNode(req *request, n *store.NodeRecord) error {
+	v := a.viewNode(n)
 	v.MachinePubKey = base64.StdEncoding.EncodeToString(n.Node.MachinePubKey[:])
 	v.NodePubKey = base64.StdEncoding.EncodeToString(n.ActiveKey.NodePubKey[:])
 	if k := n.ActiveKey.DiscoPubKey; k != nil {
@@ -280,7 +288,7 @@ func (a *API) listNodes(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeList(a, req, q, page, viewNode)
+	return writeList(a, req, q, page, a.viewNode)
 }
 
 // nodeAccess names the node of the path under its network.
@@ -305,7 +313,7 @@ func (a *API) getNode(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeNode(req, n)
+	return a.writeNode(req, n)
 }
 
 // updateNode changes the name or the tags. The two need different rights and
@@ -346,7 +354,7 @@ func (a *API) updateNode(req *request) error {
 			return err
 		}
 	}
-	return writeNode(req, n)
+	return a.writeNode(req, n)
 }
 
 func (a *API) moveNode(req *request, to store.NodeState, action string) (*store.NodeRecord, error) {
@@ -376,7 +384,7 @@ func (a *API) disableNode(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeNode(req, n)
+	return a.writeNode(req, n)
 }
 
 func (a *API) enableNode(req *request) error {
@@ -384,7 +392,7 @@ func (a *API) enableNode(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeNode(req, n)
+	return a.writeNode(req, n)
 }
 
 func (a *API) expireNode(req *request) error {
@@ -392,7 +400,7 @@ func (a *API) expireNode(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeNode(req, n)
+	return a.writeNode(req, n)
 }
 
 func (a *API) removeNode(req *request) error {

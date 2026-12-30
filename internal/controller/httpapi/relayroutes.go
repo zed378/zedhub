@@ -20,18 +20,21 @@ type relayView struct {
 	IPv6Addr       string `json:"ipv6Addr,omitempty"`
 	IdentityPubKey string `json:"identityPubKey"`
 	Enabled        bool   `json:"enabled"`
-	CreatedAt      string `json:"createdAt,omitempty"`
-	UpdatedAt      string `json:"updatedAt,omitempty"`
-	ETag           string `json:"etag,omitempty"`
+	// LastFetchedAt is the last time the relay read its state from this process.
+	LastFetchedAt *string `json:"lastFetchedAt"`
+	CreatedAt     string  `json:"createdAt,omitempty"`
+	UpdatedAt     string  `json:"updatedAt,omitempty"`
+	ETag          string  `json:"etag,omitempty"`
 }
 
-func viewRelay(r *store.Relay, full bool) relayView {
+func (a *API) viewRelay(r *store.Relay, full bool) relayView {
 	v := relayView{
 		RelayID: r.RelayID.String(), Name: r.Name, Hostname: r.Hostname, TLSServerName: r.TLSServerName,
 		TCPPort: r.TCPPort, UDPSTUNPort: r.UDPSTUNPort, Enabled: r.Enabled,
 		// The form of the host command, so that an operator can compare the two.
 		IdentityPubKey: base64.RawURLEncoding.EncodeToString(r.IdentityPubKey[:]),
 	}
+	v.LastFetchedAt = seenAt(a.cfg.Presence.RelayFetched(r.RelayID))
 	if r.IPv4Addr != nil {
 		v.IPv4Addr = netip.AddrFrom4(*r.IPv4Addr).String()
 	}
@@ -44,9 +47,9 @@ func viewRelay(r *store.Relay, full bool) relayView {
 	return v
 }
 
-func writeRelay(req *request, status int, r *store.Relay) error {
+func (a *API) writeRelay(req *request, status int, r *store.Relay) error {
 	req.w.Header().Set("ETag", etag(r.Tag()))
-	writeJSON(req.w, status, viewRelay(r, true))
+	writeJSON(req.w, status, a.viewRelay(r, true))
 	return nil
 }
 
@@ -123,7 +126,7 @@ func (a *API) listRelays(req *request) error {
 		return err
 	}
 	full := req.principal.IsOwner()
-	return writeList(a, req, q, page, func(r *store.Relay) relayView { return viewRelay(r, full) })
+	return writeList(a, req, q, page, func(r *store.Relay) relayView { return a.viewRelay(r, full) })
 }
 
 func (a *API) createRelay(req *request) error {
@@ -154,7 +157,7 @@ func (a *API) createRelay(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeRelay(req, http.StatusCreated, out)
+	return a.writeRelay(req, http.StatusCreated, out)
 }
 
 // readRelay treats a removed relay as missing.
@@ -198,7 +201,7 @@ func (a *API) updateRelay(req *request) error {
 	ctx, repo := req.r.Context(), a.view(req, store.Access{RelayID: &r.RelayID, IfMatch: tag})
 	if in.Enabled.Set {
 		if in.Enabled.V == r.Enabled {
-			return writeRelay(req, http.StatusOK, r)
+			return a.writeRelay(req, http.StatusOK, r)
 		}
 		change, action := repo.DisableRelay, store.AuditActionRelayDisable
 		if in.Enabled.V {
@@ -208,14 +211,14 @@ func (a *API) updateRelay(req *request) error {
 		if err != nil {
 			return err
 		}
-		return writeRelay(req, http.StatusOK, out)
+		return a.writeRelay(req, http.StatusOK, out)
 	}
 	next := *r
 	if err := in.apply(&next); err != nil {
 		return err
 	}
 	if next.SameSettings(r) {
-		return writeRelay(req, http.StatusOK, r)
+		return a.writeRelay(req, http.StatusOK, r)
 	}
 	out, err := repo.UpdateRelay(ctx, store.UpdateRelayParams{
 		RelayID: r.RelayID, Expected: r, Name: next.Name, Hostname: next.Hostname, TLSServerName: next.TLSServerName,
@@ -229,7 +232,7 @@ func (a *API) updateRelay(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeRelay(req, http.StatusOK, out)
+	return a.writeRelay(req, http.StatusOK, out)
 }
 
 func (a *API) deleteRelay(req *request) error {

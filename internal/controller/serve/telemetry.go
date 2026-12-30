@@ -161,6 +161,12 @@ func (t *telemetry) relayFetched(id store.ID) {
 	t.fetched[id] = t.now()
 }
 
+func (t *telemetry) relayFetchedAt(id store.ID) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.fetched[id]
+}
+
 type relayLister interface {
 	ListEnabledRelays(ctx context.Context) (*store.RelayMapView, error)
 }
@@ -199,19 +205,15 @@ func (t *telemetry) countRelays(relays []store.Relay) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now, stale := t.now(), 0
-	enabled := make(map[store.ID]time.Time, len(relays))
 	for _, r := range relays {
 		last, seen := t.fetched[r.RelayID]
-		if seen {
-			enabled[r.RelayID] = last
-		} else {
+		if !seen {
 			last = t.started // Nobody could fetch before the controller ran.
 		}
 		if now.Sub(last) > relayStaleAfter {
 			stale++
 		}
 	}
-	t.fetched = enabled // Forgets relays that were removed or disabled.
 	_ = t.reg.Set(metricRelays, reason("stale"), float64(stale))
 	_ = t.reg.Set(metricRelays, reason("current"), float64(len(relays)-stale))
 }

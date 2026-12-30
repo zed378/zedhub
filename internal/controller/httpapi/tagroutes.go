@@ -84,7 +84,7 @@ func (a *API) setNodeTags(req *request, at store.Access, raw []string) error {
 	if err != nil {
 		return err
 	}
-	return writeNode(req, n)
+	return a.writeNode(req, n)
 }
 
 // listTags is not paged: a network has at most store.MaxTagsPerNetwork tags.

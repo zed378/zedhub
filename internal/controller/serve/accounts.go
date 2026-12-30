@@ -23,7 +23,7 @@ type AccountsConfig struct {
 	PublicOrigin string
 }
 
-func newManagementAPI(cfg Config, events *EventLogger, now func() time.Time) (http.Handler, error) {
+func newManagementAPI(cfg Config, events *EventLogger, seen httpapi.Presence, now func() time.Time) (http.Handler, error) {
 	invalid := func(what string) error {
 		return fmt.Errorf("%w: %s", store.ErrInvalidInput, what)
 	}
@@ -52,7 +52,7 @@ func newManagementAPI(cfg Config, events *EventLogger, now func() time.Time) (ht
 		return nil, invalid("account service")
 	}
 	api, err := httpapi.New(httpapi.Config{
-		Auth: service, Repo: cfg.Repo, Pepper: cfg.Pepper, PublicOrigin: cfg.Accounts.PublicOrigin, SourceIP: transport.TrustedSourceIP, Observer: events, Meter: events.meter, Now: now,
+		Auth: service, Repo: cfg.Repo, Pepper: cfg.Pepper, PublicOrigin: cfg.Accounts.PublicOrigin, SourceIP: transport.TrustedSourceIP, Observer: events, Meter: events.meter, Presence: seen, Now: now,
 	})
 	if err != nil {
 		return nil, invalid("management API")

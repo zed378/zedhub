@@ -274,7 +274,7 @@ func (a *API) approveJoinRequest(req *request) error {
 				nodeID = *jr.NodeID
 			}
 			if n, nErr := a.view(req, plain).GetNode(req.r.Context(), netID, nodeID); nErr == nil {
-				return writeNode(req, n)
+				return a.writeNode(req, n)
 			}
 		}
 		writeJSON(req.w, http.StatusOK, viewClosedJoinRequest(jr))
@@ -283,7 +283,7 @@ func (a *API) approveJoinRequest(req *request) error {
 	if err != nil {
 		return err
 	}
-	return writeNode(req, res.Node)
+	return a.writeNode(req, res.Node)
 }
 
 func (a *API) rejectJoinRequest(req *request) error {

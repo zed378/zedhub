@@ -86,6 +86,8 @@ type fixture struct {
 	seen   bytes.Buffer // every response, for the secret scan
 	// limited keeps the load limits on.
 	limited bool
+	// presence stays nil in most tests.
+	presence httpapi.Presence
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -118,7 +120,7 @@ func (f *fixture) start() {
 		f.t.Fatal(err)
 	}
 	api, err := httpapi.New(httpapi.Config{
-		Auth: service, Repo: f.db, Pepper: pepper.FromBytes([pepper.Size]byte{7}), PublicOrigin: origin, Observer: f.events, Now: clock,
+		Auth: service, Repo: f.db, Pepper: pepper.FromBytes([pepper.Size]byte{7}), PublicOrigin: origin, Observer: f.events, Now: clock, Presence: f.presence,
 		SourceIP: func(context.Context) (netip.Addr, bool) { return f.source, f.source.IsValid() },
 	})
 	if err != nil {

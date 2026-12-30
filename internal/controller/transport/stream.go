@@ -115,6 +115,7 @@ type StreamRegistry struct {
 	maxStreams int
 	active     int
 	byNode     map[string]activeNodeStream
+	seen       map[string]time.Time
 	admission  *AdmissionController
 }
 
@@ -132,6 +133,7 @@ func NewStreamRegistry(maxStreams int, admission *AdmissionController) *StreamRe
 	return &StreamRegistry{
 		maxStreams: maxStreams,
 		byNode:     make(map[string]activeNodeStream),
+		seen:       make(map[string]time.Time),
 		admission:  admission,
 	}
 }
@@ -182,7 +184,7 @@ func (r *StreamRegistry) bindNode(nodeID string, streamID uint64, cancel context
 		once.Do(func() {
 			r.mu.Lock()
 			if cur, ok := r.byNode[nodeID]; ok && cur.streamID == streamID {
-				delete(r.byNode, nodeID)
+				r.unbindLocked(nodeID)
 			}
 			r.mu.Unlock()
 		})
@@ -194,7 +196,7 @@ func (r *StreamRegistry) RevokeNodeStream(nodeID string) bool {
 	r.mu.Lock()
 	entry, ok := r.byNode[nodeID]
 	if ok {
-		delete(r.byNode, nodeID)
+		r.unbindLocked(nodeID)
 	}
 	r.mu.Unlock()
 	if ok && entry.cancel != nil {
@@ -209,7 +211,7 @@ func (r *StreamRegistry) RevokeStream(nodeID string, streamID uint64) bool {
 	r.mu.Lock()
 	entry, ok := r.byNode[nodeID]
 	if ok && entry.streamID == streamID {
-		delete(r.byNode, nodeID)
+		r.unbindLocked(nodeID)
 	} else {
 		ok = false
 	}
@@ -226,7 +228,7 @@ func (r *StreamRegistry) RevokeAll() {
 	cancels := make([]context.CancelFunc, 0, len(r.byNode))
 	for k, v := range r.byNode {
 		cancels = append(cancels, v.cancel)
-		delete(r.byNode, k)
+		r.unbindLocked(k)
 	}
 	r.mu.Unlock()
 	for _, cancel := range cancels {

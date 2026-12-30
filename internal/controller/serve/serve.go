@@ -114,6 +114,8 @@ func Run(ctx context.Context, cfg Config) error {
 	if alloc == nil {
 		alloc = ipam.AllocateLowestFree
 	}
+	adm := transport.NewAdmissionController(nil)
+	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
 	restHandler := cfg.RESTHandler
 	if restHandler == nil {
 		restHandler = httpapi.NewHandler()
@@ -124,7 +126,7 @@ func Run(ctx context.Context, cfg Config) error {
 		// A broken console must not stop the control service (ADR-215).
 		events.Console(err)
 		consoleHandler = page
-		api, err := newManagementAPI(cfg, events, now)
+		api, err := newManagementAPI(cfg, events, presence{reg, meter}, now)
 		if err != nil {
 			events.Start(err)
 			return err
@@ -210,8 +212,6 @@ func Run(ctx context.Context, cfg Config) error {
 		tokenIssuer = issuer
 	}
 
-	adm := transport.NewAdmissionController(nil)
-	reg := transport.NewStreamRegistry(controlproto.MaxControllerStreams, adm)
 	hub, err := NewNetmapHub(ctx, netmap.HubConfig{
 		Repo:     cfg.Repo,
 		Registry: reg,

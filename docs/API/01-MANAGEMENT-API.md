@@ -101,8 +101,8 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `PUT /dns/settings` | Update installation `baseDomain` (`If-Match`; refuses overlap with any stored split route, including disabled networks) | `owner` only (`403` for other roles) | P3 (implemented, R90; verified on the lab VM) |
 | `GET /networks/{net}/dns` | Read network DNS `enabled`, `baseDomain`, `networkDomain`, `splitRoutes`, and `updatedAt` (`ETag`); off by default | `network:read` (includes `member`) | P3 (implemented, R90; verified on the lab VM) |
 | `PUT /networks/{net}/dns` | Replace `enabled` and `splitRoutes` (single document, `If-Match`; no per-route endpoint) | `network:update` | P3 (implemented, R90; verified on the lab VM) |
-| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`, or `pending`), `tag` (UUID), and `user` (UUID), bound to the cursor. `state=pending` lists `awaiting_approval` join requests (`requestId`, no `nodeId`, separate cursor; `tag`/`user` return `400`). Node items include `ownerUserId`, `tagIds`, and `dnsLabel` (`string` or `null`) | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds`, R87; `state=pending`, R88; `dnsLabel`, R90) |
-| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, `ownerUserId` (`string` or `null`), `tagIds`, `dnsLabel` (`string` or `null`), last seen, advertised routes (last seen and routes follow) | `node:read` | P1 (implemented); P3 (`ownerUserId`, `tagIds` implemented; `dnsLabel`, R90) |
+| `GET /networks/{net}/nodes` | List nodes; filters `state` (`active`, `disabled`, `expired`, `removed`, or `pending`), `tag` (UUID), and `user` (UUID), bound to the cursor. `state=pending` lists `awaiting_approval` join requests (`requestId`, no `nodeId`, separate cursor; `tag`/`user` return `400`). Node items include `ownerUserId`, `tagIds`, `dnsLabel` (`string` or `null`), and the [connection state](#connection-state) | `node:read` | P1 (implemented); P3 (filters, `ownerUserId`, `tagIds`, R87; `state=pending`, R88; `dnsLabel`, R90) |
+| `GET /networks/{net}/nodes/{node}` | Read a node: addresses, public keys, state, `ownerUserId` (`string` or `null`), `tagIds`, `dnsLabel` (`string` or `null`), and the [connection state](#connection-state). Its routes have their own list | `node:read` | P1 (implemented); P3 (`ownerUserId`, `tagIds` implemented; `dnsLabel`, R90) |
 | `PATCH /networks/{net}/nodes/{node}` | Rename, or replace `tagIds` (exactly one field per request, neither `null`; no `If-Match` or `Idempotency-Key`; setting any tag clears `ownerUserId`) | `node:update` (rename), `node:tag` (tags) | P1 (rename implemented); P3 (tags implemented) |
 | `POST /networks/{net}/nodes/{node}/approve` | Approve an `awaiting_approval` join request (`{node}` is `requestId`; optional `{"tagIds":[...]}`; `Idempotency-Key`) | `node:approve` (+ `node:tag` if `tagIds` non-empty) | P3 (implemented, R88; verified on the lab VM) |
 | `POST /networks/{net}/nodes/{node}/reject` | Reject an open join request (`{node}` is `requestId`; empty body; `Idempotency-Key`) | `node:approve` | P3 (implemented, R88; verified on the lab VM) |
@@ -132,12 +132,24 @@ Remote management exists since P3-04 and only with configured accounts. Without 
 | `GET /role-bindings`, `POST /role-bindings`, `DELETE /role-bindings/{binding}` | List, grant, revoke role bindings | `role:read`, `role:grant` | P3 (implemented) |
 | `GET /api-tokens`, `POST /api-tokens`, `GET /api-tokens/{token}`, `DELETE /api-tokens/{token}` | [List metadata, create (secret returned once), read, revoke](#api-tokens). Browser session only | `token:manage` (own tokens; an `owner` lists and revokes all) | P4 (implemented, ADR-213) |
 | `GET /audit-events` | [Query or export audit events](#audit-events) by scope, actor, action, target and time | `audit:read` | P3 (implemented, ADR-210) |
-| `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries | `relay:read`, `relay:manage` | P2 (implemented) |
+| `GET /relays`, `POST /relays`, `PATCH /relays/{relay}`, `DELETE /relays/{relay}` | Relay map entries, with `lastFetchedAt` in the [connection state](#connection-state) | `relay:read`, `relay:manage` | P2 (implemented) |
 | `GET /health` | Component health detail | `system:read` | P1 (implemented) |
 
 Outside `/api/v1`, `GET /healthz` returns `200` with `{"status":"ok"}`, or `503` when the controller is not ready, and needs no authentication, so load balancers and container health checks can use it. It discloses nothing beyond liveness.
 
 Nodes do not use this API. Enrollment, key rotation, and netmap delivery go through the [control protocol](../PROTOCOL/00-CONTROL-PROTOCOL.md).
+
+### Connection state
+
+These fields come from the memory of the controller process (ADR-221). Nothing is stored, so after a restart they are unknown until the device or relay connects again. They help with diagnosis and are no audit evidence.
+
+| Object | Field | Meaning |
+|---|---|---|
+| Node | `connected` | `true` while the node has a control stream. It says nothing about tunnels between nodes. A node that lost its network can stay `true` until the stream times out |
+| Node | `lastSeenAt` | RFC 3339 UTC time or `null`. The current time while connected, otherwise the end of the last stream |
+| Relay | `lastFetchedAt` | RFC 3339 UTC time or `null`. The last time the relay fetched its state |
+
+Join requests have none of these fields.
 
 ### Tag, expiry and join-request problem types
 

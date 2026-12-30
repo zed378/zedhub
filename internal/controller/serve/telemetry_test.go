@@ -138,8 +138,8 @@ func TestRelayAge(t *testing.T) {
 	step(hostObservationsInterval, "1", "1")
 	repo.relays = repo.relays[:1]
 	step(hostObservationsInterval, "0", "1")
-	if len(m.fetched) != 1 {
-		t.Fatalf("a removed relay is still remembered: %d", len(m.fetched))
+	if m.relayFetchedAt(b.RelayID).IsZero() {
+		t.Fatal("the last contact of a disabled relay is lost")
 	}
 	calls := repo.calls
 	step(time.Second, "0", "1")

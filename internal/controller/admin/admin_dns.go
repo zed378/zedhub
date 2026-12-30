@@ -120,7 +120,7 @@ func runAdminDNS(ctx context.Context, args []string, stdout io.Writer, opts Opti
 func runDNSGet(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	fs := flag.NewFlagSet("admin dns get", flag.ContinueOnError)
 	var cmd networkCommand
-	if err := cmd.parse(fs, args, false); err != nil {
+	if err := cmd.parse(fs, args, false, stdout); err != nil {
 		return err
 	}
 	s, network, err := cmd.open(ctx, opts.HostGuard)
@@ -146,7 +146,7 @@ func runDNSSet(ctx context.Context, args []string, stdout io.Writer, opts Option
 	fs.BoolVar(&disable, "disable", false, "Disable internal DNS for the network")
 	fs.BoolVar(&clearRoutes, "clear-routes", false, "Clear all split DNS routes for the network")
 	fs.Var(&routes, "route", "Split DNS route in domain=server[,server...] form (replaces the list; repeatable)")
-	if err := cmd.parse(fs, args, false); err != nil {
+	if err := cmd.parse(fs, args, false, stdout); err != nil {
 		return err
 	}
 	visited := visitedFlags(fs)
@@ -235,7 +235,7 @@ func runDNSGetBaseDomain(ctx context.Context, args []string, stdout io.Writer, o
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -261,7 +261,7 @@ func runDNSSetBaseDomain(ctx context.Context, args []string, stdout io.Writer, o
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.StringVar(&domain, "domain", "", "Installation DNS base domain (required)")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

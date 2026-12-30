@@ -19,14 +19,14 @@ type networkCommand struct {
 	dbPath, pepperPath, network, target string
 }
 
-func (c *networkCommand) parse(fs *flag.FlagSet, args []string, needsTarget bool) error {
+func (c *networkCommand) parse(fs *flag.FlagSet, args []string, needsTarget bool, stdout io.Writer) error {
 	fs.StringVar(&c.dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&c.pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.StringVar(&c.network, "network", "", "Target network UUID or name (required)")
 	if needsTarget {
 		c.target, args = extractLeadingTarget(args)
 	}
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if needsTarget && c.target == "" {
@@ -84,7 +84,7 @@ func runAdminTag(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	default:
 		return fmt.Errorf("%w: unknown tag subcommand", cli.ErrInvalidFlag)
 	}
-	if err := cmd.parse(fs, args[1:], op != "list"); err != nil {
+	if err := cmd.parse(fs, args[1:], op != "list", stdout); err != nil {
 		return err
 	}
 	if op == "create" {
@@ -229,7 +229,7 @@ func runNodeIdentity(ctx context.Context, args []string, stdout io.Writer, opts 
 	} else {
 		fs.StringVar(&value, "user", "", "Username or user ID (required)")
 	}
-	if err := cmd.parse(fs, args[1:], true); err != nil {
+	if err := cmd.parse(fs, args[1:], true, stdout); err != nil {
 		return err
 	}
 	if op == "tag" && !visitedFlags(fs)["tags"] {

@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 113, command help and audit tests
+
+- Every command of `zedhub-controller admin` explains its options with `--help`, and `zedhub <command> --help` prints the usage.
+- Tests prove that relay, join and DNS changes store nothing when their audit event fails, and that an audit export continues without a gap at its limits (PG-57 (c) and (d)).
+- A draft maps the exit gate of Phase 4 to its evidence.
+
+Evidence: [round 113 record](records/2026-12-30-P4-10-round113-help-and-phase-3-tests.md).
+
 ## 2026-12-30: Documentation pages on the site
 
 - The site has 14 documentation pages in English and Indonesian, with a sidebar and a search (ADR-228). They describe what the code does now. Tests compare both languages and look up options, settings and routes in the source.

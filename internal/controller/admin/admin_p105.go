@@ -46,7 +46,7 @@ func runPreAuthKeyCreate(ctx context.Context, args []string, stdout io.Writer, o
 	fs.BoolVar(&reusable, "reusable", false, "Allow multiple enrollments before expiry")
 	fs.StringVar(&expiryStr, "expiry", "24h", "Pre-auth key lifetime (mandatory, <= 24h in P1)")
 	fs.StringVar(&tags, "tags", "", "Comma-separated tag IDs or names")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -178,7 +178,7 @@ func runPreAuthKeyList(ctx context.Context, args []string, stdout io.Writer, opt
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum keys per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -244,7 +244,7 @@ func runPreAuthKeyRevoke(ctx context.Context, args []string, stdout io.Writer, o
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -365,7 +365,7 @@ func runNodeList(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum nodes per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -427,7 +427,7 @@ func runNodeList(ctx context.Context, args []string, stdout io.Writer, opts Opti
 func runNodeGet(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	var cmd networkCommand
 	fs := flag.NewFlagSet("admin node get", flag.ContinueOnError)
-	if err := cmd.parse(fs, args, true); err != nil {
+	if err := cmd.parse(fs, args, true, stdout); err != nil {
 		return err
 	}
 	nodeID, err := store.ParseID(cmd.target)
@@ -484,7 +484,7 @@ func runNodeRename(ctx context.Context, args []string, stdout io.Writer, opts Op
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.StringVar(&newName, "name", "", "New node name (required)")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -559,7 +559,7 @@ func runNodeSetEndpoint(ctx context.Context, args []string, stdout io.Writer, op
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.StringVar(&endpoint, "endpoint", "", "Numeric UDP endpoint ip:port or [ipv6]:port")
 	fs.BoolVar(&clearEndpoint, "clear", false, "Clear the node endpoint")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -638,7 +638,7 @@ func runNodeSetEndpoint(ctx context.Context, args []string, stdout io.Writer, op
 func runNodeStateTransition(ctx context.Context, args []string, stdout io.Writer, opts Options, toState store.NodeState, auditAction, cmdLabel string) error {
 	var cmd networkCommand
 	fs := flag.NewFlagSet(cmdLabel, flag.ContinueOnError)
-	if err := cmd.parse(fs, args, true); err != nil {
+	if err := cmd.parse(fs, args, true, stdout); err != nil {
 		return err
 	}
 	nodeID, err := store.ParseID(cmd.target)

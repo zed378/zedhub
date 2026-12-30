@@ -285,13 +285,12 @@ func (r Runner) Run(ctx context.Context, args []string) int {
 	if r.Stdin == nil {
 		r.Stdin = strings.NewReader("")
 	}
-	if len(args) == 0 {
+	help := func(arg string) bool { return arg == "--help" || arg == "-h" || arg == "-help" }
+	if len(args) == 0 || slices.ContainsFunc(args, help) {
 		return r.output(usage)
 	}
 	if len(args) == 1 {
 		switch args[0] {
-		case "--help", "-h", "-help":
-			return r.output(usage)
 		case "--version", "-version":
 			v := r.Version
 			if v == "" {

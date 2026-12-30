@@ -81,10 +81,7 @@ func runRelayKeyStatus(ctx context.Context, args []string, stdout io.Writer, opt
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&keyDirPath, "relay-key-dir", DefaultRelayKeyDir, "Root-only relay signing key directory outside the DB directory")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayKeyUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -123,10 +120,7 @@ func runRelayKeyGenerate(ctx context.Context, args []string, stdout, stderr io.W
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&keyDirPath, "relay-key-dir", DefaultRelayKeyDir, "Root-only relay signing key directory outside the DB directory")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayKeyUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -203,10 +197,7 @@ func runRelayKeyRotate(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&keyDirPath, "relay-key-dir", DefaultRelayKeyDir, "Root-only relay signing key directory outside the DB directory")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayKeyUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -303,10 +294,7 @@ func runRelayKeyRetire(ctx context.Context, args []string, stdout, stderr io.Wri
 	fs.StringVar(&keyIDStr, "key-id", "", "Canonical lowercase 16-hex relay signing key_id to retire")
 	fs.BoolVar(&compromised, "compromised", false, "Mark key compromised (zero overlap; creates immediate replacement when retiring active key)")
 	fs.BoolVar(&forceNoSigning, "force-no-signing", false, "Allow retiring the sole active signing key without --compromised")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayKeyUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

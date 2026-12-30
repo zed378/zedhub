@@ -38,6 +38,7 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 	}
 	type mutation func(*sqlite.Store) error
 	audit := []sqlite.FaultStep{sqlite.FaultAuditInsert, sqlite.FaultCommit}
+	feed := []sqlite.FaultStep{sqlite.FaultRevisionBump, sqlite.FaultAuditInsert, sqlite.FaultCommit}
 	policy := []sqlite.FaultStep{sqlite.FaultRevisionBump, sqlite.FaultAuditInsert, sqlite.FaultOutboxInsert, sqlite.FaultCommit}
 	run := func(name string, steps []sqlite.FaultStep, prepare func(*testing.T, *sqlite.Store) mutation) {
 		t.Run(name, func(t *testing.T) {
@@ -53,7 +54,7 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 			s := open(t)
 			defer func() { _ = s.Close() }()
 			apply := prepare(t, s)
-			before := enrollmentState(t, s)
+			before := allRows(t, s)
 			for _, step := range steps {
 				if !t.Run(string(step), func(t *testing.T) {
 					s.SetFaultHookForTesting(step)
@@ -64,8 +65,8 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 						t.Fatal(err)
 					}
 					s = open(t)
-					if !reflect.DeepEqual(before, enrollmentState(t, s)) {
-						t.Error("application rows changed after rollback and reopen")
+					if !reflect.DeepEqual(before, allRows(t, s)) {
+						t.Error("database rows changed after rollback and reopen")
 					}
 				}) {
 					return
@@ -73,6 +74,9 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 			}
 			if err := apply(s); err != nil {
 				t.Fatalf("without injection: %v", err)
+			}
+			if reflect.DeepEqual(before["audit_events"], allRows(t, s)["audit_events"]) {
+				t.Error("no audit event written without injection")
 			}
 		})
 	}
@@ -183,6 +187,219 @@ func TestSQLite_AuditFaultMatrixAfterReopen(t *testing.T) {
 			_, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
 				NetworkID: network, NodeID: id, ToState: store.NodeStateDisabled, NowUnix: now + 2,
 				Audit: testAudit("node.disable", "node", &id, now+2),
+			})
+			return err
+		}
+	})
+	run("TransitionNodeStateExpired", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		id := node(t, s, "expiring", 1)
+		return func(s *sqlite.Store) error {
+			_, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+				NetworkID: network, NodeID: id, ToState: store.NodeStateExpired, NowUnix: now + 2,
+				Audit: testAudit(store.AuditActionNodeExpire, "node", &id, now+2),
+			})
+			return err
+		}
+	})
+	run("TransitionNodeStateRemoved", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		id := node(t, s, "removing", 1)
+		return func(s *sqlite.Store) error {
+			_, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+				NetworkID: network, NodeID: id, ToState: store.NodeStateRemoved, NowUnix: now + 2,
+				Audit: testAudit(store.AuditActionNodeRemove, "node", &id, now+2),
+			})
+			return err
+		}
+	})
+	addRelay := func(t *testing.T, s *sqlite.Store, id store.ID, name string, ip4 [4]byte) *store.Relay {
+		t.Helper()
+		r, err := s.AddRelay(ctx, store.CreateRelayParams{
+			RelayID: id, Name: name, Hostname: name + ".zhlab.test", TLSServerName: name + ".zhlab.test",
+			TCPPort: store.DefaultRelayTCPPort, UDPSTUNPort: store.DefaultRelayUDPSTUNPort,
+			IPv4Addr: &ip4, IdentityPubKey: randBytes32(t), NowUnix: now,
+			Audit: testAudit(store.AuditActionRelayAdd, "relay", &id, now),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	run("AddRelay", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		relayID, pub := mustID(t), randBytes32(t)
+		ip4 := [4]byte{198, 51, 100, 10}
+		return func(s *sqlite.Store) error {
+			_, err := s.AddRelay(ctx, store.CreateRelayParams{
+				RelayID: relayID, Name: "relay-add", Hostname: "relay-add.zhlab.test", TLSServerName: "relay-add.zhlab.test",
+				TCPPort: store.DefaultRelayTCPPort, UDPSTUNPort: store.DefaultRelayUDPSTUNPort,
+				IPv4Addr: &ip4, IdentityPubKey: pub, NowUnix: now + 1,
+				Audit: testAudit(store.AuditActionRelayAdd, "relay", &relayID, now+1),
+			})
+			return err
+		}
+	})
+	run("UpdateRelay", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		relayID := mustID(t)
+		current := addRelay(t, s, relayID, "relay-upd", [4]byte{198, 51, 100, 11})
+		return func(s *sqlite.Store) error {
+			_, err := s.UpdateRelay(ctx, store.UpdateRelayParams{
+				RelayID: relayID, Expected: current, Name: "relay-upd-new",
+				Hostname: "relay-upd-new.zhlab.test", TLSServerName: "relay-upd-new.zhlab.test",
+				TCPPort: 8443, UDPSTUNPort: store.DefaultRelayUDPSTUNPort, IdentityPubKey: current.IdentityPubKey,
+				NowUnix: now + 1, Audit: testAudit(store.AuditActionRelayUpdate, "relay", &relayID, now+1),
+			})
+			return err
+		}
+	})
+	run("DisableRelay", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		relayID := mustID(t)
+		addRelay(t, s, relayID, "relay-dis", [4]byte{198, 51, 100, 12})
+		return func(s *sqlite.Store) error {
+			_, err := s.DisableRelay(ctx, store.RelayStateParams{
+				RelayID: relayID, NowUnix: now + 1,
+				Audit: testAudit(store.AuditActionRelayDisable, "relay", &relayID, now+1),
+			})
+			return err
+		}
+	})
+	run("EnableRelay", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		relayID := mustID(t)
+		addRelay(t, s, relayID, "relay-en", [4]byte{198, 51, 100, 13})
+		if _, err := s.DisableRelay(ctx, store.RelayStateParams{
+			RelayID: relayID, NowUnix: now + 1,
+			Audit: testAudit(store.AuditActionRelayDisable, "relay", &relayID, now+1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return func(s *sqlite.Store) error {
+			_, err := s.EnableRelay(ctx, store.RelayStateParams{
+				RelayID: relayID, NowUnix: now + 2,
+				Audit: testAudit(store.AuditActionRelayEnable, "relay", &relayID, now+2),
+			})
+			return err
+		}
+	})
+	run("RemoveRelay", policy, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		relayID := mustID(t)
+		addRelay(t, s, relayID, "relay-rem", [4]byte{198, 51, 100, 14})
+		return func(s *sqlite.Store) error {
+			_, err := s.RemoveRelay(ctx, store.RelayStateParams{
+				RelayID: relayID, NowUnix: now + 1,
+				Audit: testAudit(store.AuditActionRelayRemove, "relay", &relayID, now+1),
+			})
+			return err
+		}
+	})
+	run("GenerateRelaySigningKey", feed, func(t *testing.T, _ *sqlite.Store) mutation {
+		kid, pub := randSigningKeyID(t), randBytes32(t)
+		return func(s *sqlite.Store) error {
+			_, err := s.GenerateRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+				KeyID: kid, PublicKey: pub, CreatedAt: now, ActivateAt: now,
+				Audit: testAudit(store.AuditActionRelayKeyGenerate, "relay_signing_key", nil, now),
+			})
+			return err
+		}
+	})
+	run("InsertPendingRelaySigningKey", feed, func(t *testing.T, s *sqlite.Store) mutation {
+		k1 := randSigningKeyID(t)
+		if _, err := s.GenerateRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+			KeyID: k1, PublicKey: randBytes32(t), CreatedAt: now, ActivateAt: now,
+			Audit: testAudit(store.AuditActionRelayKeyGenerate, "relay_signing_key", nil, now),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		kid, pub := randSigningKeyID(t), randBytes32(t)
+		return func(s *sqlite.Store) error {
+			_, err := s.InsertPendingRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+				KeyID: kid, PublicKey: pub, CreatedAt: now + 10, ActivateAt: now + 10 + store.RelayKeyActivateLeadSeconds,
+				Audit: testAudit(store.AuditActionRelayKeyRotate, "relay_signing_key", nil, now+10),
+			})
+			return err
+		}
+	})
+	run("RotateRelaySigningKey", feed, func(t *testing.T, s *sqlite.Store) mutation {
+		k1 := randSigningKeyID(t)
+		if _, err := s.GenerateRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+			KeyID: k1, PublicKey: randBytes32(t), CreatedAt: now, ActivateAt: now,
+			Audit: testAudit(store.AuditActionRelayKeyGenerate, "relay_signing_key", nil, now),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		kid, pub := randSigningKeyID(t), randBytes32(t)
+		return func(s *sqlite.Store) error {
+			_, err := s.RotateRelaySigningKey(ctx, store.RotateRelaySigningKeyParams{
+				KeyID: kid, PublicKey: pub, CreatedAt: now + 10, ActivateAt: now + 10 + store.RelayKeyActivateLeadSeconds,
+				ExpectedPreviousKeyID: k1, Audit: testAudit(store.AuditActionRelayKeyRotate, "relay_signing_key", nil, now+10),
+			})
+			return err
+		}
+	})
+	for _, compromised := range []bool{false, true} {
+		name := "RetireRelaySigningKey"
+		if compromised {
+			name = "RetireRelaySigningKeyCompromised"
+		}
+		run(name, feed, func(t *testing.T, s *sqlite.Store) mutation {
+			k1 := randSigningKeyID(t)
+			if _, err := s.GenerateRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+				KeyID: k1, PublicKey: randBytes32(t), CreatedAt: now, ActivateAt: now,
+				Audit: testAudit(store.AuditActionRelayKeyGenerate, "relay_signing_key", nil, now),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return func(s *sqlite.Store) error {
+				_, err := s.RetireRelaySigningKey(ctx, store.RetireRelaySigningKeyParams{
+					KeyID: k1, NowUnix: now + 10, Compromised: compromised,
+					Audit: testAudit(store.AuditActionRelayKeyRetire, "relay_signing_key", nil, now+10),
+				})
+				return err
+			}
+		})
+	}
+	run("RetireAndReplaceRelaySigningKey", feed, func(t *testing.T, s *sqlite.Store) mutation {
+		k1 := randSigningKeyID(t)
+		if _, err := s.GenerateRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+			KeyID: k1, PublicKey: randBytes32(t), CreatedAt: now, ActivateAt: now,
+			Audit: testAudit(store.AuditActionRelayKeyGenerate, "relay_signing_key", nil, now),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		replID, replPub := randSigningKeyID(t), randBytes32(t)
+		return func(s *sqlite.Store) error {
+			_, err := s.RetireAndReplaceRelaySigningKey(ctx, store.RetireAndReplaceRelaySigningKeyParams{
+				KeyID: k1, NowUnix: now + 10, Compromised: true,
+				Replacement: &store.CreateRelaySigningKeyParams{
+					KeyID: replID, PublicKey: replPub, CreatedAt: now + 10, ActivateAt: now + 10,
+					Audit: testAudit(store.AuditActionRelayKeyRetire, "relay_signing_key", nil, now+10),
+				},
+				Audit: testAudit(store.AuditActionRelayKeyRetire, "relay_signing_key", nil, now+10),
+			})
+			return err
+		}
+	})
+	run("RetireAndReplaceRelaySigningKeyPending", feed, func(t *testing.T, s *sqlite.Store) mutation {
+		_, pending := seedActiveAndPendingKey(t, s, now)
+		return func(s *sqlite.Store) error {
+			_, err := s.RetireAndReplaceRelaySigningKey(ctx, store.RetireAndReplaceRelaySigningKeyParams{
+				KeyID: pending, NowUnix: now + 20,
+				Audit: testAudit(store.AuditActionRelayKeyRetire, "relay_signing_key", nil, now+20),
+			})
+			return err
+		}
+	})
+	run("RevokeRelayTokensForNode", feed, func(t *testing.T, s *sqlite.Store) mutation {
+		withNetwork(t, s)
+		id := node(t, s, "relay-target", 1)
+		return func(s *sqlite.Store) error {
+			_, err := s.RevokeRelayTokensForNode(ctx, store.RevokeRelayTokensParams{
+				NodeID: id, NowUnix: now + 2,
+				Audit: testAudit(store.AuditActionRelayTokenRevoke, "relay_revocation", nil, now+2),
 			})
 			return err
 		}

@@ -364,15 +364,23 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  user revoke-sessions  End all sessions and API tokens of an account")
 }
 
+// parseFlags prints the options of one command when --help asks for them.
+func parseFlags(fs *flag.FlagSet, args []string, stdout io.Writer) error {
+	err := cli.ParseFlagsQuietly(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		_, _ = fmt.Fprintf(stdout, "Usage of %s %s:\n", commandName, fs.Name())
+		fs.SetOutput(stdout)
+		fs.PrintDefaults()
+	}
+	return err
+}
+
 func runAdminBootstrap(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	fs := flag.NewFlagSet("admin bootstrap", flag.ContinueOnError)
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printAdminUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -449,7 +457,7 @@ func runNetworkCreate(ctx context.Context, args []string, stdout io.Writer, opts
 	fs.StringVar(&ipv4Prefix, "ipv4-prefix", "", "Explicit IPv4 CIDR prefix (/16 to /26)")
 	fs.StringVar(&keyExpiryStr, "key-expiry", "180d", "Node key lifetime (e.g. 180d or 4320h)")
 	fs.BoolVar(&requireApproval, "require-approval", false, "Require manual approval for new devices")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -545,7 +553,7 @@ func runNetworkList(ctx context.Context, args []string, stdout io.Writer, opts O
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum networks per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -590,7 +598,7 @@ func runNetworkGet(ctx context.Context, args []string, stdout io.Writer, opts Op
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -650,7 +658,7 @@ func runNetworkUpdate(ctx context.Context, args []string, stdout io.Writer, opts
 	fs.StringVar(&newIPv4, "ipv4-prefix", "", "Updated IPv4 CIDR prefix (only when network has no node history)")
 	fs.StringVar(&newExpiryStr, "key-expiry", "", "Updated node key lifetime")
 	fs.BoolVar(&requireApproval, "require-approval", false, "Require manual approval for new devices (true or false)")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -771,7 +779,7 @@ func runNetworkDelete(ctx context.Context, args []string, stdout io.Writer, opts
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -855,7 +863,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	fs.StringVar(&totpKeyPath, "totp-key-file", "", "Path to 32-byte root-only key that encrypts TOTP secrets; needs --public-origin")
 	fs.StringVar(&publicOrigin, "public-origin", "", "Origin of the management API, https://host[:port]; when empty, remote management is off")
 	fs.StringVar(&metricsListen, "metrics-listen", "", "Loopback address and port for GET /metrics; when empty, no metrics are served")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

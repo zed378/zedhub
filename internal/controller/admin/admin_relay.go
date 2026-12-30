@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -77,10 +76,7 @@ func runRelayAdd(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	fs.StringVar(&identityKey, "identity-key", "", "Unpadded base64url Ed25519 relay identity public key (32 bytes)")
 	fs.StringVar(&ipv4Str, "ipv4", "", "Optional canonical IPv4 literal")
 	fs.StringVar(&ipv6Str, "ipv6", "", "Optional canonical IPv6 literal")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -183,10 +179,7 @@ func runRelayList(ctx context.Context, args []string, stdout io.Writer, opts Opt
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum relays per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
 	fs.BoolVar(&includeRemoved, "include-removed", false, "Include permanently removed relay tombstones")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -229,10 +222,7 @@ func runRelayGet(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -281,10 +271,7 @@ func runRelayUpdate(ctx context.Context, args []string, stdout io.Writer, opts O
 	fs.StringVar(&ipv6Str, "ipv6", "", "Updated canonical IPv6 literal (non-empty)")
 	fs.BoolVar(&clearIPv4, "clear-ipv4", false, "Clear the relay IPv4 address")
 	fs.BoolVar(&clearIPv6, "clear-ipv6", false, "Clear the relay IPv6 address")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -473,10 +460,7 @@ func runRelayStateTransition(ctx context.Context, args []string, stdout io.Write
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -556,10 +540,7 @@ func runRelayRevokeAdd(ctx context.Context, args []string, stdout io.Writer, opt
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.StringVar(&nodeStr, "node", "", "Target node canonical UUID (node stays active; new tokens allowed)")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayRevokeUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -619,10 +600,7 @@ func runRelayRevokeList(ctx context.Context, args []string, stdout io.Writer, op
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum revocations per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printRelayRevokeUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

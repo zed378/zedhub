@@ -64,6 +64,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-30 after round 112: two nodes from packages connect directly and through a relay from a package, in containers ([record 112](../MEMORY/records/2026-12-30-P4-09-round112-two-nodes-from-packages.md)). P4-09 stays IN PROGRESS: ARM, real hosts and the Compose files with the host network are open, and MSI and pkg wait for P4-06 and P4-07. The site has documentation pages in two languages (P4-11, ADR-228, [record](../MEMORY/records/2026-12-30-P4-11-documentation-pages.md)).
 
+> State on 2026-12-30 after round 113: every admin command explains its options, and PG-57 (c) and (d) are closed ([record 113](../MEMORY/records/2026-12-30-P4-10-round113-help-and-phase-3-tests.md)). The evidence for the exit of Phase 4 exists as a [draft](../MEMORY/records/draft-phase-4-exit-evidence.md). P4-10 stays TODO, because it needs the Windows and macOS runs.
+
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.

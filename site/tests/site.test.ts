@@ -36,6 +36,8 @@ test('every claim is known and allowed now', async ({ page }) => {
 });
 
 test('both languages say the same', async ({ page }) => {
+	// Otherwise a section can be marked visible on one page and not yet on the other.
+	await page.emulateMedia({ reducedMotion: 'reduce' });
 	const facts = async (path: string) => {
 		await page.goto(path);
 		return page.evaluate(() => ({

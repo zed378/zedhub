@@ -86,10 +86,7 @@ func runUserCreateOwner(ctx context.Context, args []string, stdout io.Writer, op
 	fs.StringVar(&displayName, "display-name", "", "Optional display name (<= 128 characters)")
 	fs.StringVar(&passwordFile, "password-file", "", "Path to root-owned 0600 regular file containing the password (<= 1024 bytes)")
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "Read password from stdin (<= 1024 bytes)")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -194,10 +191,7 @@ func runUserCreate(ctx context.Context, args []string, stdout io.Writer, opts Op
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "Read password from stdin (<= 1024 bytes)")
 	fs.StringVar(&roleStr, "role", "", "Optional role: owner|network-admin|network-auditor|member")
 	fs.StringVar(&networkTarget, "network", "", "Network UUID or name (required for non-owner roles, forbidden for owner)")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -313,10 +307,7 @@ func runUserList(ctx context.Context, args []string, stdout io.Writer, opts Opti
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum accounts per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -359,10 +350,7 @@ func runUserResetPassword(ctx context.Context, args []string, stdout io.Writer, 
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
 	fs.StringVar(&passwordFile, "password-file", "", "Path to root-owned 0600 regular file containing the password (<= 1024 bytes)")
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "Read password from stdin (<= 1024 bytes)")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -438,10 +426,7 @@ func runUserResetTOTP(ctx context.Context, args []string, stdout io.Writer, opts
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -499,10 +484,7 @@ func runUserUnlock(ctx context.Context, args []string, stdout io.Writer, opts Op
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -557,10 +539,7 @@ func runUserSetState(ctx context.Context, args []string, stdout io.Writer, opts 
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {
@@ -623,10 +602,7 @@ func runUserRevokeSessions(ctx context.Context, args []string, stdout io.Writer,
 	var dbPath, pepperPath string
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
 	fs.StringVar(&pepperPath, "pepper-file", "", "Optional path to 32-byte pepper file to validate")
-	if err := cli.ParseFlagsQuietly(fs, remaining); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUserUsage(stdout)
-		}
+	if err := parseFlags(fs, remaining, stdout); err != nil {
 		return err
 	}
 	if target == "" {

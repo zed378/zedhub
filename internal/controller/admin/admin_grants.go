@@ -38,7 +38,7 @@ func runGrantCreate(ctx context.Context, args []string, stdout io.Writer, opts O
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.StringVar(&sourceStr, "source", "", "Initiator node canonical UUID (required)")
 	fs.StringVar(&destStr, "dest", "", "Responder node canonical UUID (required)")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -132,7 +132,7 @@ func runGrantList(ctx context.Context, args []string, stdout io.Writer, opts Opt
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum grants per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
@@ -186,7 +186,7 @@ func runGrantRevoke(ctx context.Context, args []string, stdout io.Writer, opts O
 	fs.StringVar(&networkTarget, "network", "", "Target network UUID or name (required)")
 	fs.StringVar(&sourceStr, "source", "", "Initiator node canonical UUID (required)")
 	fs.StringVar(&destStr, "dest", "", "Responder node canonical UUID (required)")
-	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
+	if err := parseFlags(fs, args, stdout); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {

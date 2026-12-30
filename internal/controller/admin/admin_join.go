@@ -20,7 +20,7 @@ func runNodePending(ctx context.Context, args []string, stdout io.Writer, opts O
 	fs := flag.NewFlagSet("admin node pending", flag.ContinueOnError)
 	fs.IntVar(&limit, "limit", store.DefaultPageLimit, "Maximum requests per page (1..200)")
 	fs.StringVar(&cursor, "cursor", "", "Opaque pagination cursor")
-	if err := cmd.parse(fs, args, false); err != nil {
+	if err := cmd.parse(fs, args, false, stdout); err != nil {
 		return err
 	}
 	if limit < 1 || limit > store.MaxPageLimit {
@@ -71,7 +71,7 @@ func runNodeApprove(ctx context.Context, args []string, stdout io.Writer, opts O
 	var tags string
 	fs := flag.NewFlagSet("admin node approve", flag.ContinueOnError)
 	fs.StringVar(&tags, "tags", "", "Comma-separated tag IDs or names")
-	if err := cmd.parse(fs, args, true); err != nil {
+	if err := cmd.parse(fs, args, true, stdout); err != nil {
 		return err
 	}
 	if visitedFlags(fs)["tags"] && strings.TrimSpace(tags) == "" {
@@ -129,7 +129,7 @@ func runNodeApprove(ctx context.Context, args []string, stdout io.Writer, opts O
 func runNodeReject(ctx context.Context, args []string, stdout io.Writer, opts Options) error {
 	var cmd networkCommand
 	fs := flag.NewFlagSet("admin node reject", flag.ContinueOnError)
-	if err := cmd.parse(fs, args, true); err != nil {
+	if err := cmd.parse(fs, args, true, stdout); err != nil {
 		return err
 	}
 	reqID, err := store.ParseID(cmd.target)

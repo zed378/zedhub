@@ -2,7 +2,9 @@ package sqlite_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/zed378/zedhub/internal/controller/store"
@@ -150,32 +152,110 @@ func TestSQLite_DNSRouteLimitNoPartial(t *testing.T) {
 }
 
 func TestSQLite_DNSConfigAuditAtomicRollback(t *testing.T) {
-	ctx, p := context.Background(), newPolicyNet(t)
-	if _, err := putDNS(p.s, p.net, true); err != nil {
-		t.Fatal(err)
+	ctx := context.Background()
+	withOutbox := []sqlite.FaultStep{sqlite.FaultAuditInsert, sqlite.FaultOutboxInsert, sqlite.FaultCommit}
+	noOutbox := []sqlite.FaultStep{sqlite.FaultAuditInsert, sqlite.FaultCommit}
+	cases := []struct {
+		name  string
+		on    bool
+		steps []sqlite.FaultStep
+		apply func(*policyNet) error
+	}{
+		{
+			name:  "PutNetworkDNS_OnToOffWithRoute",
+			on:    true,
+			steps: withOutbox,
+			apply: func(p *policyNet) error {
+				_, err := putDNS(p.s, p.net, false, dnsconf.Route{Domain: "corp.example", Servers: []string{"10.0.0.1"}})
+				return err
+			},
+		},
+		{
+			name:  "PutNetworkDNS_OffToOffWithRoute",
+			on:    false,
+			steps: noOutbox,
+			apply: func(p *policyNet) error {
+				_, err := putDNS(p.s, p.net, false, dnsconf.Route{Domain: "corp.example", Servers: []string{"10.0.0.1"}})
+				return err
+			},
+		},
+		{
+			name:  "PutNetworkDNS_OffToOn",
+			on:    false,
+			steps: withOutbox,
+			apply: func(p *policyNet) error {
+				_, err := putDNS(p.s, p.net, true, dnsconf.Route{Domain: "corp.example", Servers: []string{"10.0.0.1"}})
+				return err
+			},
+		},
+		{
+			name:  "UpdateDNSSettings",
+			on:    true,
+			steps: withOutbox,
+			apply: func(p *policyNet) error {
+				return setBase(p.s, "vpn.example")
+			},
+		},
+		{
+			name:  "UpdateNetwork_RenameWithDNSOn",
+			on:    true,
+			steps: withOutbox,
+			apply: func(p *policyNet) error {
+				n, err := p.s.GetNetwork(ctx, p.net)
+				if err != nil {
+					return err
+				}
+				_, err = p.s.UpdateNetwork(ctx, store.UpdateNetworkParams{
+					NetworkID: p.net, Name: "office", IPv4Prefix: n.IPv4Prefix,
+					NodeKeyLifetimeS: n.NodeKeyLifetimeS, NowUnix: t0 + 6,
+					Audit: dnsAudit(store.AuditActionNetworkUpdate),
+				})
+				return err
+			},
+		},
+		{
+			name:  "RenameNode_WithDNSOn",
+			on:    true,
+			steps: withOutbox,
+			apply: func(p *policyNet) error {
+				_, err := p.s.RenameNode(ctx, store.RenameNodeParams{
+					NetworkID: p.net, NodeID: p.b, Name: "b2", NowUnix: t0 + 7,
+					Audit: dnsAudit(store.AuditActionNodeRename),
+				})
+				return err
+			},
+		},
 	}
-	pos, err := p.s.LatestOutboxCommitPos(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range []sqlite.FaultStep{sqlite.FaultAuditInsert, sqlite.FaultOutboxInsert, sqlite.FaultCommit} {
-		p.s.SetFaultHookForTesting(step)
-		if _, err := putDNS(p.s, p.net, false, dnsconf.Route{Domain: "corp.example", Servers: []string{"10.0.0.1"}}); err == nil {
-			t.Errorf("%s: the change of the network was kept", step)
-		}
-		if setBase(p.s, "vpn.example") == nil {
-			t.Errorf("%s: the change of the base domain was kept", step)
-		}
-		if _, err := p.s.RenameNode(ctx, store.RenameNodeParams{NetworkID: p.net, NodeID: p.b, Name: "b2", NowUnix: t0 + 7, Audit: dnsAudit("node.rename")}); err == nil {
-			t.Errorf("%s: the rename was kept", step)
-		}
-	}
-	p.s.SetFaultHookForTesting("")
-	if d, err := p.s.GetNetworkDNS(ctx, p.net); err != nil || !d.Enabled || len(d.SplitRoutes) != 0 || d.BaseDomain != dnsconf.DefaultBaseDomain {
-		t.Fatalf("after the faults: %+v, %v", d, err)
-	}
-	if got := p.events(&pos); got != "" {
-		t.Fatalf("events %q", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPolicyNet(t)
+			if tc.on {
+				if _, err := putDNS(p.s, p.net, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := allRows(t, p.s)
+			for _, step := range tc.steps {
+				if !t.Run(string(step), func(t *testing.T) {
+					p.s.SetFaultHookForTesting(step)
+					if err := tc.apply(p); !errors.Is(err, store.ErrStorage) {
+						t.Errorf("expected injected storage failure, got %v", err)
+					}
+					p.reopen()
+					if !reflect.DeepEqual(allRows(t, p.s), before) {
+						t.Error("database rows changed after rollback and reopen")
+					}
+				}) {
+					return
+				}
+			}
+			if err := tc.apply(p); err != nil {
+				t.Fatalf("without injection: %v", err)
+			}
+			if reflect.DeepEqual(allRows(t, p.s)["audit_events"], before["audit_events"]) {
+				t.Error("no audit event written without injection")
+			}
+		})
 	}
 }
 

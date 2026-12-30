@@ -887,7 +887,7 @@ func TestSQLite_JoinRequests_FaultMatrixAfterReopen(t *testing.T) {
 			defer func() { _ = s.Close() }()
 			netID := addApprovalNetwork(t, s, "fault-net", "100.64.80.0/24", "fd00:80::/48", true)
 			apply := prepare(t, s, netID)
-			before := dumpJoinState(t, s)
+			before := allRows(t, s)
 			for _, step := range steps {
 				if !t.Run(string(step), func(t *testing.T) {
 					s.SetFaultHookForTesting(step)
@@ -898,7 +898,7 @@ func TestSQLite_JoinRequests_FaultMatrixAfterReopen(t *testing.T) {
 						t.Fatal(err)
 					}
 					s = open(t)
-					if dumpJoinState(t, s) != before {
+					if !reflect.DeepEqual(allRows(t, s), before) {
 						t.Errorf("state changed after rollback and reopen at %s", step)
 					}
 				}) {
@@ -907,6 +907,9 @@ func TestSQLite_JoinRequests_FaultMatrixAfterReopen(t *testing.T) {
 			}
 			if err := apply(s); err != nil {
 				t.Fatalf("without injection: %v", err)
+			}
+			if reflect.DeepEqual(allRows(t, s)["audit_events"], before["audit_events"]) {
+				t.Error("no audit event written without injection")
 			}
 		})
 	}
@@ -977,9 +980,187 @@ func TestSQLite_JoinRequests_FaultMatrixAfterReopen(t *testing.T) {
 			return err
 		}
 	})
+	run("ReplaceJoinCode", basic, func(t *testing.T, s *sqlite.Store, netID store.ID) mutation {
+		m, n := randBytes32(t), randBytes32(t)
+		if _, err := createJoin(ctx, s, makeJoinParams(t, netID, "f-rep", m, n, randBytes32(t), t0)); err != nil {
+			t.Fatal(err)
+		}
+		p := makeJoinParams(t, netID, "f-rep", m, n, randBytes32(t), t0+store.JoinReplaceIntervalSeconds)
+		return func(s *sqlite.Store) error {
+			_, err := createJoin(ctx, s, p)
+			return err
+		}
+	})
+	run("SupersedeJoinRequest", []sqlite.FaultStep{sqlite.FaultJoinClose, sqlite.FaultAuditInsert, sqlite.FaultCommit}, func(t *testing.T, s *sqlite.Store, netID store.ID) mutation {
+		m, n := randBytes32(t), randBytes32(t)
+		if _, err := createJoin(ctx, s, makeJoinParams(t, netID, "f-sup-1", m, n, randBytes32(t), t0)); err != nil {
+			t.Fatal(err)
+		}
+		p := makeJoinParams(t, netID, "f-sup-2", m, n, randBytes32(t), t0+store.JoinReplaceIntervalSeconds)
+		return func(s *sqlite.Store) error {
+			_, err := createJoin(ctx, s, p)
+			return err
+		}
+	})
+	run("ConfirmToEnroll", approval, func(t *testing.T, s *sqlite.Store, _ store.ID) mutation {
+		openNet := addApprovalNetwork(t, s, "open-fault", "100.64.81.0/24", "fd00:81::/48", false)
+		alice := addUser(t, s, "alice", memberOf(openNet))
+		m, n, c := randBytes32(t), randBytes32(t), randBytes32(t)
+		jr, err := createJoin(ctx, s, makeJoinParams(t, openNet, "f-enroll", m, n, c, t0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func(s *sqlite.Store) error {
+			_, err := s.ConfirmJoinRequest(ctx, store.ConfirmJoinRequestParams{
+				CodeHMAC: c, MachinePubKey: m, UserID: alice, AllocateIPs: ipam.AllocateLowestFree,
+				NowUnix: t0 + 1, Audit: testAudit(store.AuditActionJoinConfirm, "join_request", &jr.RequestID, t0+1),
+			})
+			return err
+		}
+	})
+	run("ConfirmReauth", []sqlite.FaultStep{sqlite.FaultJoinClose, sqlite.FaultRevisionBump, sqlite.FaultAuditInsert, sqlite.FaultOutboxInsert, sqlite.FaultCommit}, func(t *testing.T, s *sqlite.Store, netID store.ID) mutation {
+		alice := addUser(t, s, "alice", memberOf(netID))
+		m, n, c0 := randBytes32(t), randBytes32(t), randBytes32(t)
+		jr0, err := createJoin(ctx, s, makeJoinParams(t, netID, "f-re-orig", m, n, c0, t0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ConfirmJoinRequest(ctx, store.ConfirmJoinRequestParams{
+			CodeHMAC: c0, MachinePubKey: m, UserID: alice, AllocateIPs: ipam.AllocateLowestFree,
+			NowUnix: t0 + 1, Audit: testAudit(store.AuditActionJoinConfirm, "join_request", &jr0.RequestID, t0+1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		created, err := s.ApproveJoinRequest(ctx, store.ApproveJoinRequestParams{
+			NetworkID: netID, RequestID: jr0.RequestID, AllocateIPs: ipam.AllocateLowestFree,
+			NowUnix: t0 + 2, Audit: testAudit(store.AuditActionJoinApprove, "join_request", &jr0.RequestID, t0+2),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+			NetworkID: netID, NodeID: created.Node.Node.NodeID, ToState: store.NodeStateExpired, NowUnix: t0 + 3,
+			Audit: testAudit(store.AuditActionNodeExpire, "node", &created.Node.Node.NodeID, t0+3),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		cRe := randBytes32(t)
+		reJR, err := createJoin(ctx, s, makeJoinParams(t, netID, "f-re-1", m, randBytes32(t), cRe, t0+4))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func(s *sqlite.Store) error {
+			_, err := s.ConfirmJoinRequest(ctx, store.ConfirmJoinRequestParams{
+				CodeHMAC: cRe, MachinePubKey: m, UserID: alice, AllocateIPs: ipam.AllocateLowestFree,
+				NowUnix: t0 + 5, Audit: testAudit(store.AuditActionNodeReauth, "join_request", &reJR.RequestID, t0+5),
+			})
+			return err
+		}
+	})
+	run("ApproveEnrollPreAuth", approval, func(t *testing.T, s *sqlite.Store, netID store.ID) mutation {
+		tagID := mustID(t)
+		if _, err := s.CreateTag(ctx, store.CreateTagParams{TagID: tagID, NetworkID: netID, Name: "srv", NowUnix: t0, Audit: testAudit(store.AuditActionTagCreate, "tag", &tagID, t0)}); err != nil {
+			t.Fatal(err)
+		}
+		_, tok, err := createTaggedCredential(t, s, netID, t0, tagID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := makeNodeNameEnrollmentParams(t, netID, tok, "pa-app", 1, t0+1)
+		params.AllowPending = true
+		res, err := s.EnrollNode(ctx, params)
+		if err != nil || res.Pending == nil {
+			t.Fatalf("enroll pending: %+v, %v", res, err)
+		}
+		return func(s *sqlite.Store) error {
+			_, err := s.ApproveJoinRequest(ctx, store.ApproveJoinRequestParams{
+				NetworkID: netID, RequestID: res.Pending.RequestID, AllocateIPs: ipam.AllocateLowestFree,
+				NowUnix: t0 + 2, Audit: testAudit(store.AuditActionJoinApprove, "join_request", &res.Pending.RequestID, t0+2),
+			})
+			return err
+		}
+	})
+	run("EnrollPending", basic, func(t *testing.T, s *sqlite.Store, netID store.ID) mutation {
+		tagID := mustID(t)
+		if _, err := s.CreateTag(ctx, store.CreateTagParams{TagID: tagID, NetworkID: netID, Name: "pend", NowUnix: t0, Audit: testAudit(store.AuditActionTagCreate, "tag", &tagID, t0)}); err != nil {
+			t.Fatal(err)
+		}
+		_, tok, err := createTaggedCredential(t, s, netID, t0, tagID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := makeNodeNameEnrollmentParams(t, netID, tok, "pend-1", 1, t0+1)
+		params.AllowPending = true
+		return func(s *sqlite.Store) error {
+			_, err := s.EnrollNode(ctx, params)
+			return err
+		}
+	})
+	run("EnrollReauth", []sqlite.FaultStep{sqlite.FaultRevisionBump, sqlite.FaultAuditInsert, sqlite.FaultOutboxInsert, sqlite.FaultCommit}, func(t *testing.T, s *sqlite.Store, _ store.ID) mutation {
+		openNet := addApprovalNetwork(t, s, "reauth-fault", "100.64.82.0/24", "fd00:82::/48", false)
+		tagID := mustID(t)
+		if _, err := s.CreateTag(ctx, store.CreateTagParams{TagID: tagID, NetworkID: openNet, Name: "db", NowUnix: t0, Audit: testAudit(store.AuditActionTagCreate, "tag", &tagID, t0)}); err != nil {
+			t.Fatal(err)
+		}
+		_, tok1, err := createTaggedCredential(t, s, openNet, t0, tagID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := makeNodeNameEnrollmentParams(t, openNet, tok1, "db-1", 1, t0+1)
+		made, err := s.EnrollNode(ctx, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+			NetworkID: openNet, NodeID: made.Node.Node.NodeID, ToState: store.NodeStateExpired, NowUnix: t0 + 2,
+			Audit: testAudit(store.AuditActionNodeExpire, "node", &made.Node.Node.NodeID, t0+2),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, tok2, err := createTaggedCredential(t, s, openNet, t0, tagID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		renew := makeNodeNameEnrollmentParams(t, openNet, tok2, "db-1", 2, t0+3)
+		renew.MachinePubKey, renew.AllowPending = first.MachinePubKey, true
+		return func(s *sqlite.Store) error {
+			_, err := s.EnrollNode(ctx, renew)
+			return err
+		}
+	})
+	run("DeleteNetworkWithOpenJoin", []sqlite.FaultStep{sqlite.FaultJoinClose, sqlite.FaultAuditInsert, sqlite.FaultCommit}, func(t *testing.T, s *sqlite.Store, _ store.ID) mutation {
+		emptyNet := addApprovalNetwork(t, s, "empty-fault", "100.64.83.0/24", "fd00:83::/48", false)
+		if _, err := createJoin(ctx, s, makeJoinParams(t, emptyNet, "f-del-net", randBytes32(t), randBytes32(t), randBytes32(t), t0)); err != nil {
+			t.Fatal(err)
+		}
+		return func(s *sqlite.Store) error {
+			return s.DeleteNetwork(ctx, store.DeleteNetworkParams{
+				NetworkID: emptyNet, Audit: testAudit(store.AuditActionNetworkDelete, "network", &emptyNet, t0+5),
+			})
+		}
+	})
+	run("DeleteUserWithOpenJoin", []sqlite.FaultStep{sqlite.FaultJoinClose, sqlite.FaultAuditInsert, sqlite.FaultCommit}, func(t *testing.T, s *sqlite.Store, netID store.ID) mutation {
+		alice := addUser(t, s, "alice", memberOf(netID))
+		m, n, c := randBytes32(t), randBytes32(t), randBytes32(t)
+		jr, err := createJoin(ctx, s, makeJoinParams(t, netID, "f-del-user", m, n, c, t0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ConfirmJoinRequest(ctx, store.ConfirmJoinRequestParams{
+			CodeHMAC: c, MachinePubKey: m, UserID: alice, AllocateIPs: ipam.AllocateLowestFree,
+			NowUnix: t0 + 1, Audit: testAudit(store.AuditActionJoinConfirm, "join_request", &jr.RequestID, t0+1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return func(s *sqlite.Store) error {
+			_, err := s.SetUserState(ctx, store.SetUserStateParams{
+				UserID: alice, State: store.UserStateDeleted, NowUnix: t0 + 2,
+				Audit: testAudit(store.AuditActionUserDelete, "user", &alice, t0+2),
+			})
+			return err
+		}
+	})
 }
-
-var _ = reflect.DeepEqual
 
 func TestAB15_JoinRequests_AuditorCannotConfirm(t *testing.T) {
 	ctx, s := context.Background(), newAccountStore(t)

@@ -65,6 +65,33 @@ func TestSiteAnswers(t *testing.T) {
 	}
 }
 
+// A browser may keep a style for hours, so a changed file needs a new address.
+func TestAssetsHaveTheirHashInTheAddress(t *testing.T) {
+	s, err := load(embedded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamped := regexp.MustCompile(`(?:href|src)="[^"]*?([\w-]+\.(?:css|js))(?:\?v=([0-9a-f]{12}))?"`)
+	for url, p := range s.pages {
+		if p.mediaType != contentTypes[".html"] {
+			continue
+		}
+		found := stamped.FindAllStringSubmatch(string(p.data), -1)
+		if len(found) < 2 {
+			t.Errorf("%s names %d styles and scripts", url, len(found))
+		}
+		for _, m := range found {
+			known := false
+			for name, file := range s.pages {
+				known = known || strings.HasSuffix(name, "/"+m[1]) && m[2] != "" && strings.HasPrefix(file.etag, `"`+m[2])
+			}
+			if !known {
+				t.Errorf("%s: %s has the wrong hash", url, m[0])
+			}
+		}
+	}
+}
+
 func TestSiteListensOnLoopbackOnly(t *testing.T) {
 	for _, listen := range []string{"0.0.0.0:0", "[::]:0", "192.0.2.1:80", ":80", "localhost:80", ""} {
 		if err := run(t.Context(), listen); err == nil {
@@ -105,6 +132,7 @@ func TestDocLinksResolve(t *testing.T) {
 				continue
 			}
 			target, anchor, _ := strings.Cut(strings.TrimPrefix(m[1], "https://zedhub.zedth.my.id"), "#")
+			target, _, _ = strings.Cut(target, "?")
 			if target == "" {
 				target = url
 			}

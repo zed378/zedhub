@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -96,7 +97,39 @@ func load(files fs.FS) (*site, error) {
 	if s.pages["/"].data == nil || s.pages["/404.html"].data == nil {
 		return nil, errors.New("a required page is missing")
 	}
+	if err := s.stamp(); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+var assets = regexp.MustCompile(`(href|src)="([^":?]+\.(?:css|js))"`)
+
+// stamp puts a hash of the content into the address of every style and script.
+// The proxy makes browsers keep those files for hours, longer than our headers
+// ask for, so a new page would otherwise appear with the old styles.
+func (s *site) stamp() error {
+	var missing error
+	for url, p := range s.pages {
+		if p.mediaType != contentTypes[".html"] {
+			continue
+		}
+		data := assets.ReplaceAllFunc(p.data, func(match []byte) []byte {
+			m := assets.FindSubmatch(match)
+			target := string(m[2])
+			if !strings.HasPrefix(target, "/") {
+				target = path.Join(url[:strings.LastIndex(url, "/")+1], target)
+			}
+			file, ok := s.pages[target]
+			if !ok {
+				missing = fmt.Errorf("%s names the missing file %s", url, target)
+				return match
+			}
+			return fmt.Appendf(nil, `%s="%s?v=%s"`, m[1], m[2], file.etag[1:13])
+		})
+		s.add(url, p.mediaType, data)
+	}
+	return missing
 }
 
 func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {

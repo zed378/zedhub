@@ -53,6 +53,17 @@ output_dir=${BUILD_DIR:-dist}
 mkdir -p "$output_dir"
 manifest="$output_dir/build-manifest.txt"
 printf 'status=incomplete\n%s\nflags=-trimpath -buildvcs=false\nCGO_ENABLED=0\n' "$go_version" > "$manifest"
+# ADR-222: a clean tag may label only binaries built from that same clean source.
+source_commit=unknown
+source_dirty=unknown
+if command -v git >/dev/null && source_commit=$(git rev-parse --verify HEAD 2>/dev/null); then
+    source_status=$(git status --porcelain --untracked-files=normal)
+    source_dirty=no
+    [[ -z $source_status ]] || source_dirty=yes
+else
+    source_commit=unknown
+fi
+printf 'source_commit=%s\nsource_dirty=%s\n' "$source_commit" "$source_dirty" >> "$manifest"
 go_flags=$(go env GOFLAGS) || { echo 'build-all: cannot determine GOFLAGS' >&2; exit 1; }
 printf 'GOFLAGS=%q\n' "$go_flags" >> "$manifest"
 failed=0
@@ -65,7 +76,7 @@ build() {
     printf 'BUILD %s %s/%s%s (CGO_ENABLED=0)\n' "$component" "$os" "$arch" "${arm:+v$arm}"
     if CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOARM="$arm" go build -trimpath -buildvcs=false -o "$target" "./cmd/$component"; then
         printf 'PASS compilation: %s\n' "$target"
-        digest=$("${hash_command[@]}" "$target")
+        digest=$("${hash_command[@]}" < "$target")
         digest=${digest%% *}
         printf 'artifact=%s GOOS=%s GOARCH=%s GOARM=%s CGO_ENABLED=0 flags=-trimpath,-buildvcs=false sha256=%s\n' \
             "$target" "$os" "$arch" "${arm:-unset}" "$digest" >> "$manifest"
@@ -99,6 +110,14 @@ if [[ ${#static_artifacts[@]} -gt 0 ]]; then
         printf 'static_check=failed\n' >> "$manifest"
     else
         printf 'static_check=passed artifacts=%s\n' "${#static_artifacts[@]}" >> "$manifest"
+    fi
+fi
+if [[ $source_commit != unknown ]]; then
+    final_commit=$(git rev-parse --verify HEAD)
+    final_status=$(git status --porcelain --untracked-files=normal)
+    if [[ $final_commit != "$source_commit" || $final_status != "$source_status" ]]; then
+        printf 'source_check=changed\n' >> "$manifest"
+        failed=1
     fi
 fi
 if [[ $failed == 0 ]]; then

@@ -1,0 +1,5 @@
+# ADR-222: archive modes do not depend on umask, NTFS or the checkout's modes.
+directory_mode: 0755
+document_mode: 0644
+owner: root
+group: root

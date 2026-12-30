@@ -44,7 +44,7 @@ Today an operator builds the programs from source and writes the service files b
 |---|---|
 | First installation | Files are in place, the service is neither enabled nor started. The package prints the next step |
 | Upgrade | A running service restarts once. A stopped or disabled service stays so |
-| Removal | The service stops and is disabled. Configuration, keys and state stay |
+| Removal | The service stops and is disabled. Configuration, keys and state stay. RPM renames a changed `controller.env` to `.rpmsave` and removes an unchanged one, as it does for every package |
 | Purge (deb) | Removes configuration files of the package. Keys, databases and certificates stay, and the package names the folder |
 | Failed start after an upgrade | The package installation succeeds; the service state shows the failure. The previous package can be installed again |
 | Downgrade | Allowed for the agent and the relay. The controller refuses a newer database by itself |

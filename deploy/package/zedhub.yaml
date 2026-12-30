@@ -1,0 +1,33 @@
+name: zedhub
+arch: amd64
+platform: linux
+version: 0.0.0
+version_schema: none
+release: "1"
+section: net
+priority: optional
+maintainer: Zedhub contributors
+vendor: Zedhub
+homepage: https://github.com/zed378/zedhub
+description: Zedhub node agent and local command
+license: Apache-2.0
+disable_globbing: true
+contents:
+  - src: stage/usr/bin/zedhubd
+    dst: /usr/bin/zedhubd
+    file_info: {mode: 0755, owner: root, group: root}
+  - src: stage/usr/bin/zedhub
+    dst: /usr/bin/zedhub
+    file_info: {mode: 0755, owner: root, group: root}
+  - src: stage/usr/lib/systemd/system/zedhubd.service
+    dst: /usr/lib/systemd/system/zedhubd.service
+    file_info: {mode: 0644, owner: root, group: root}
+scripts:
+  postinstall: scripts/postinstall.sh
+  preremove: scripts/preremove.sh
+  postremove: scripts/postremove.sh
+deb:
+  compression: gzip
+rpm:
+  compression: gzip
+  group: Applications/Internet

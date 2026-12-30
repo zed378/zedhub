@@ -5,7 +5,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-.PHONY: setup check test test-lab test-abuse build-all wintun console console-check site-check
+.PHONY: setup check test test-lab test-abuse build-all packages wintun console console-check site-check
 setup:
 	bash scripts/setup.sh
 
@@ -42,6 +42,12 @@ site-check:
 
 build-all:
 	bash scripts/build-all.sh
+
+# Needs nfpm from setup. The second line inspects what the first one built (ADR-222).
+packages: build-all
+	rm -rf dist/packages
+	bash scripts/package.sh dist dist/packages
+	ZEDHUB_BUILD_DIR="$(CURDIR)/dist" ZEDHUB_PACKAGE_DIR="$(CURDIR)/dist/packages" go test -count=1 ./test/packages ./test/package-tools
 
 # Separate from build-all, which needs no network (ADR-220).
 wintun:

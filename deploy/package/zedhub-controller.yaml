@@ -1,0 +1,34 @@
+name: zedhub-controller
+arch: amd64
+platform: linux
+version: 0.0.0
+version_schema: none
+release: "1"
+section: net
+priority: optional
+maintainer: Zedhub contributors
+vendor: Zedhub
+homepage: https://github.com/zed378/zedhub
+description: Zedhub self-hosted network controller
+license: Apache-2.0
+disable_globbing: true
+contents:
+  - src: stage/usr/bin/zedhub-controller
+    dst: /usr/bin/zedhub-controller
+    file_info: {mode: 0755, owner: root, group: root}
+  - src: stage/usr/lib/systemd/system/zedhub-controller.service
+    dst: /usr/lib/systemd/system/zedhub-controller.service
+    file_info: {mode: 0644, owner: root, group: root}
+  - src: stage/etc/zedhub/controller.env
+    dst: /etc/zedhub/controller.env
+    type: config|noreplace
+    file_info: {mode: 0600, owner: root, group: root}
+scripts:
+  postinstall: scripts/postinstall.sh
+  preremove: scripts/preremove.sh
+  postremove: scripts/postremove.sh
+deb:
+  compression: gzip
+rpm:
+  compression: gzip
+  group: Applications/Internet

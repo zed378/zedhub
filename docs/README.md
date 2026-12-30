@@ -57,6 +57,7 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`DEVOPS/02-BACKUP-AND-RESTORE.md`](DEVOPS/02-BACKUP-AND-RESTORE.md) | Backup and restore requirements |
 | [`DEVOPS/03-RUNBOOKS.md`](DEVOPS/03-RUNBOOKS.md) | Operator runbooks |
 | [`DEVOPS/04-WINDOWS-AGENT.md`](DEVOPS/04-WINDOWS-AGENT.md) | Installing and removing the Windows agent (not verified on a test machine yet) |
+| [`DEVOPS/05-LINUX-INSTALLATION.md`](DEVOPS/05-LINUX-INSTALLATION.md) | Linux deb, rpm and tarball setup, backup before upgrade, removal and purge (installation tests open; no signed release yet) |
 | [`TESTING/00-TEST-STRATEGY.md`](TESTING/00-TEST-STRATEGY.md) | Test layers and release verification |
 | [`TESTING/01-NAT-LAB.md`](TESTING/01-NAT-LAB.md) | Linux network-namespace NAT lab design |
 

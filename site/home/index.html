@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="{{.Lang}}">
-<head>
+<head data-claim="C-01 C-02 C-03 C-04 C-20">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{t "Zedhub: a self-hosted WireGuard mesh network" "Zedhub: jaringan mesh WireGuard di server sendiri"}}</title>
@@ -29,288 +29,470 @@
 </head>
 <body>
   <a class="skip" href="#main">{{t "Skip to content" "Langsung ke isi"}}</a>
-
   <header class="top">
-    <div class="wrap top-row">
+    <div class="wrap masthead">
       <a class="brand" href="{{.URL}}"><svg viewBox="10 10 196.74 44" role="img" aria-label="Zedhub">
         <path fill="currentColor" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z" />
         <circle class="hub" cx="32" cy="32" r="9" />
         </svg></a>
-      <button type="button" class="control menu-button" data-menu aria-expanded="false" aria-controls="menu" hidden>Menu</button>
+      <button type="button" class="control" data-menu aria-expanded="false" aria-controls="menu" hidden>Menu</button>
       <div class="menu" id="menu">
         <nav aria-label="{{t "Main" "Utama"}}">
           <a href="#product">{{t "Product" "Produk"}}</a>
           <a href="#paths">{{t "How it works" "Cara kerja"}}</a>
+          <a href="#evidence">{{t "Lab results" "Hasil uji"}}</a>
           <a href="#security">{{t "Security" "Keamanan"}}</a>
           <a href="#status">{{t "Project status" "Status proyek"}}</a>
           <a href="{{.Docs}}">{{t "Documentation" "Dokumentasi"}}</a>
           <a href="https://github.com/zed378/zedhub">GitHub</a>
         </nav>
-        <div class="settings">
-          <button type="button" class="control" data-theme-toggle aria-pressed="false" data-label-dark="{{t "Dark" "Gelap"}}" data-label-light="{{t "Light" "Terang"}}" hidden>{{t "Dark" "Gelap"}}</button>
-          <a class="control lang" href="{{.OtherURL}}" lang="{{t "id" "en"}}" hreflang="{{t "id" "en"}}">{{t "Bahasa Indonesia" "English"}}</a>
+        <div id="preferences" tabindex="-1">
+          <button type="button" data-theme-toggle aria-pressed="false" data-label-dark="{{t "Dark theme" "Tema gelap"}}" data-label-light="{{t "Dark theme" "Tema gelap"}}" hidden>{{t "Dark theme" "Tema gelap"}}</button>
+          <a class="lang" href="{{.OtherURL}}" lang="{{t "id" "en"}}" hreflang="{{t "id" "en"}}">{{t "Bahasa Indonesia" "English"}}</a>
         </div>
       </div>
     </div>
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="hero wrap" id="top">
-      <p class="kind" data-claim="C-02">{{t "Self-hosted mesh network" "Jaringan mesh di server sendiri"}}</p>
-      <h1><span>{{t "Your network." "Jaringan Anda."}}</span> <span>{{t "Your rules." "Aturan Anda."}}</span> <span>{{t "Your infrastructure." "Infrastruktur Anda."}}</span></h1>
-      <div class="hero-copy">
-        <p class="lead" data-claim="C-01 C-02 C-04">{{t "Connect private devices over WireGuard. Go direct when the network allows it. Use a relay you operate when it doesn't." "Hubungkan perangkat pribadi lewat WireGuard. Langsung bila jaringan mengizinkan. Lewat relay milik Anda bila tidak."}}</p>
-        <p class="actions"><a class="button" href="#paths">{{t "Explore the architecture" "Lihat arsitekturnya"}}</a> <a class="control" href="{{.Docs}}">{{t "Read the documentation" "Baca dokumentasi"}}</a></p>
-        <p class="release" data-claim="C-03 C-20 C-21">{{t "Pre-release. You build it from source. The evidence comes from a Linux lab, and nobody runs it in production yet." "Pra-rilis. Anda membangunnya dari kode sumber. Buktinya berasal dari lab Linux, dan belum ada yang memakainya di produksi."}}</p>
+    <section class="wrap opening" id="top">
+      <div class="intro" data-claim="C-01 C-02 C-03 C-04 C-10">
+        <p class="label">{{t "Self-hosted mesh network" "Jaringan mesh di server sendiri"}}</p>
+        <h1><span>{{t "Your network." "Jaringan Anda."}}</span> <span>{{t "Your rules." "Aturan Anda."}}</span> <span>{{t "Your infrastructure." "Infrastruktur Anda."}}</span></h1>
+        <p class="lead">{{t "Zedhub connects your devices over WireGuard. You run the controller and relay. In the Linux lab, encrypted traffic starts on the relay and goes direct once a test packet gets a reply." "Zedhub menghubungkan perangkat Anda lewat WireGuard. Anda mengelola controller dan relay sendiri. Di lab Linux, paket terenkripsi mula-mula lewat relay. Begitu paket uji mendapat balasan, lalu lintas beralih ke jalur langsung."}}</p>
+        <p class="actions"><a class="button" href="#programs">{{t "Explore the architecture" "Lihat arsitektur"}}</a> <a href="{{.Docs}}">{{t "Read the documentation" "Baca dokumentasi"}}</a></p>
+        <p class="release" data-claim="C-20 C-21">{{t "Pre-release. Build from source. No production use yet." "Prarilis. Kompilasi dari kode sumber. Belum dipakai di produksi."}}</p>
       </div>
 
-      <figure class="topology" data-topology data-path="direct" data-claim="C-03 C-04 C-07 C-08 C-22">
-        <svg class="plate plate-wide" viewBox="0 0 1200 420" role="img" aria-labelledby="tw-t tw-d">
-          <title id="tw-t">{{t "Two paths between two devices" "Dua jalur antara dua perangkat"}}</title>
-          <desc id="tw-d">{{t "A laptop at home and a server at the office each sit behind a router. A direct path joins them. A second path goes around through your relay. The controller sends keys and rules to both devices and carries no traffic between them." "Laptop di rumah dan server di kantor masing-masing berada di balik router. Satu jalur langsung menghubungkan keduanya. Jalur kedua memutar lewat relay Anda. Controller mengirim kunci dan aturan ke kedua perangkat dan tidak membawa lalu lintas di antara keduanya."}}</desc>
-          <path class="wall" d="M366 20V400M834 20V400"/>
-          <path class="signal" d="M132 160V56H1068V160"/>
-          <path class="path relay" d="M132 260V364H1068V260"/>
-          <path class="path direct" d="M240 210H960"/>
-          <path class="packet" data-route="relay" pathLength="100" d="M132 260V364H1068V260"/>
-          <path class="packet" data-route="direct" pathLength="100" d="M240 210H960"/>
-          <g class="blocked"><rect x="818" y="194" width="32" height="32"/><path d="M826 202L842 218M842 202L826 218"/></g>
-          <rect class="box" x="24" y="160" width="216" height="100"/><text class="name" x="44" y="205">Laptop</text><text x="44" y="232">{{t "at home" "di rumah"}}</text>
-          <rect class="box" x="960" y="160" width="216" height="100"/><text class="name" x="980" y="205">Server</text><text x="980" y="232">{{t "at the office" "di kantor"}}</text>
-          <rect class="box own" x="458" y="20" width="284" height="72"/><text class="name" x="478" y="52">Controller</text><text x="478" y="76">{{t "sends keys and rules" "mengirim kunci dan aturan"}}</text>
-          <rect class="box own" x="458" y="328" width="284" height="72"/><text class="name" x="478" y="360">Relay</text><text x="478" y="384">{{t "passes on encrypted packets" "meneruskan paket terenkripsi"}}</text>
-          <text x="378" y="140">{{t "home router" "router rumah"}}</text><text x="822" y="140" text-anchor="end">{{t "office router" "router kantor"}}</text>
-          <text class="tag" x="600" y="196" text-anchor="middle">{{t "direct path" "jalur langsung"}}</text>
-          <text class="tag" x="156" y="352">{{t "relay path" "jalur relay"}}</text>
+      <figure class="model" data-topology data-path="direct" data-claim="C-01 C-02 C-03 C-04 C-22">
+        <svg class="plate plate-wide" viewBox="0 0 660 404" role="img" aria-labelledby="wide-title wide-desc">
+          <title id="wide-title">{{t "WireGuard paths in the Linux lab" "Jalur WireGuard di lab Linux"}}</title>
+          <desc id="wide-desc">{{t "The controller decides membership. The laptop and server first exchange encrypted packets through the relay. They switch to the straight line between them if a direct test succeeds." "Controller menentukan keanggotaan. Laptop dan server mula-mula saling mengirim paket terenkripsi lewat relay. Jika uji koneksi langsung berhasil, keduanya beralih ke jalur lurus di tengah."}}</desc>
+          <defs>
+            <pattern id="grid" patternUnits="userSpaceOnUse" x="26" y="20" width="76" height="38">
+              <path class="guide" d="M0 0L76 38M0 38L76 0"/>
+            </pattern>
+            <pattern id="fins" patternUnits="userSpaceOnUse" width="4" height="4">
+              <path class="etch" d="M1 0V4"/>
+            </pattern>
+            <g id="rack" class="machine">
+              <path class="shell" d="M-68 0V-18L0-52 68-18V0L0 34Z"/>
+              <path class="face" d="M-68-18L0 16 68-18V0L0 34-68 0Z"/>
+              <path class="ink" d="M0 16L68-18V0L0 34Z"/>
+              <g transform="matrix(1 .5 0 1 -68 -18)">
+                <path class="ink" d="M5 5H14V13H5ZM17 5H26V13H17ZM29 5H38V13H29Z"/>
+                <path class="grooves" d="M46 4H63V14H46Z"/>
+              </g>
+              <path class="seam" d="M6 21L62-7M6 26L62-2"/>
+              <g transform="matrix(1 -.5 1 .5 -54 -18)">
+                <rect class="etch" width="54" height="54"/>
+                <path class="etch" d="M6 8H48M6 13H48M6 18H48M6 23H48M6 28H48M6 33H48M6 38H48M6 43H48"/>
+              </g>
+            </g>
+            <g id="controller-unit">
+              <use href="#rack"/>
+              <use href="#rack" y="-23"/>
+            </g>
+            <g id="notebook" class="machine">
+              <path class="face" d="M-71-2L-7-34 71 5V11L7 43-71 4Z"/>
+              <path class="shell" d="M-71-2L-7-34 71 5 7 37Z"/>
+              <path class="ink" d="M7 37L71 5V11L7 43Z"/>
+              <g transform="matrix(1 -.5 1 .5 -56 0)">
+                <path class="ink" d="M0 0H52V34H0Z"/>
+                <path class="seam" d="M0 7H52M0 14H52M0 21H52M0 28H52M8 0V34M15 0V28M22 0V28M29 0V28M36 0V28M44 0V34"/>
+                <rect class="etch" x="16" y="40" width="20" height="15"/>
+              </g>
+              <path class="shell" d="M-71-2L-76-4-86-71-22-103-17-101-7-34Z"/>
+              <path class="ink" d="M-71-2L-81-69-17-101-7-34Z"/>
+              <path class="face" d="M-66-11L-74-65-22-91-14-37Z"/>
+              <path class="etch" d="M-71-2L-7-34M-66 4L-48 13M-40 17L-32 21"/>
+            </g>
+            <g id="host" class="machine">
+              <path class="shell" d="M-54 0V-68L0-95 54-68V0L0 27Z"/>
+              <path class="face" d="M-54-68L0-41V27L-54 0Z"/>
+              <path class="grooves" d="M0-41L54-68V0L0 27Z"/>
+              <g transform="matrix(1 .5 0 1 -54 -68)">
+                <path class="ink" d="M5 7H49V18H5ZM5 22H49V33H5ZM5 37H49V48H5Z"/>
+                <path class="seam" d="M9 12H35M9 27H35M9 42H35"/>
+                <path class="etch" d="M6 56H34M6 60H34M40 55H48V61H40Z"/>
+              </g>
+              <path class="etch" d="M-39-68L0-87 39-68 0-49Z"/>
+            </g>
+            <g id="break"><path class="gap" d="M-17 0H17"/><path class="cut" d="M-9-9L9 9M-9 9L9-9"/></g>
+            <g id="jack"><path class="socket" d="M-5-5H5V5H-5Z"/></g>
+          </defs>
+          <path class="plane" d="M26 210L330 58 634 210 330 362Z"/>
+          <path class="guide" d="M26 210H634M330 58V362"/>
+          <path class="control-wire" d="M102 210L330 96 558 210"/>
+          <path class="wire via-relay" d="M102 210L330 324 558 210"/>
+          <path class="wire straight" d="M102 210H558"/>
+          <path class="packet" data-route="relay" pathLength="100" d="M102 210L330 324 558 210"/>
+          <path class="packet" data-route="direct" pathLength="100" d="M102 210H558"/>
+          <use href="#jack" x="182" y="210"/><use href="#jack" x="496" y="210"/>
+          <use href="#break" class="blocked" x="330" y="210"/>
+          <use href="#controller-unit" x="330" y="96"/>
+          <use href="#notebook" x="102" y="210"/>
+          <use href="#host" x="558" y="210"/>
+          <use href="#rack" x="330" y="324"/>
+          <path class="leader" d="M393 43H430M102 264V282M558 249V282M267 359H230"/>
+          <text class="part" x="442" y="49">Controller</text>
+          <text x="442" y="72">{{t "membership" "keanggotaan"}}</text>
+          <text class="part end" x="218" y="365">Relay</text>
+          <text class="end" x="218" y="388">{{t "first packets" "paket awal"}}</text>
+          <g class="center">
+            <text class="part" x="102" y="307">Laptop</text><text x="102" y="330">Linux / NAT</text>
+            <text class="part" x="558" y="307">Server</text><text x="558" y="330">Linux / NAT</text>
+            <text class="part" x="330" y="187">WireGuard</text>
+            <text class="unblocked" x="330" y="243">{{t "direct" "langsung"}}</text>
+            <text class="blocked" x="330" y="243">{{t "blocked" "terhalang"}}</text>
+          </g>
         </svg>
-        <svg class="plate plate-tall" viewBox="0 0 360 520" role="img" aria-labelledby="tt-t tt-d">
-          <title id="tt-t">{{t "Two paths between two devices" "Dua jalur antara dua perangkat"}}</title>
-          <desc id="tt-d">{{t "A laptop at home and a server at the office each sit behind a router. A direct path joins them. A second path goes around through your relay. The controller sends keys and rules to both devices and carries no traffic between them." "Laptop di rumah dan server di kantor masing-masing berada di balik router. Satu jalur langsung menghubungkan keduanya. Jalur kedua memutar lewat relay Anda. Controller mengirim kunci dan aturan ke kedua perangkat dan tidak membawa lalu lintas di antara keduanya."}}</desc>
-          <path class="wall" d="M12 142H348M12 378H348"/>
-          <path class="signal" d="M260 46H302V474H260"/>
-          <path class="path relay" d="M100 46H58V474H100"/>
-          <path class="path direct" d="M180 80V440"/>
-          <path class="packet" data-route="relay" pathLength="100" d="M100 46H58V474H100"/>
-          <path class="packet" data-route="direct" pathLength="100" d="M180 80V440"/>
-          <g class="blocked"><rect x="166" y="364" width="28" height="28"/><path d="M173 371L187 385M187 371L173 385"/></g>
-          <rect class="box" x="100" y="12" width="160" height="68"/><text class="name" x="114" y="43">Laptop</text><text x="114" y="64">{{t "at home" "di rumah"}}</text>
-          <rect class="box" x="100" y="440" width="160" height="68"/><text class="name" x="114" y="471">Server</text><text x="114" y="492">{{t "at the office" "di kantor"}}</text>
-          <rect class="box own" x="12" y="226" width="96" height="68"/><text class="name" x="24" y="257">Relay</text><text x="24" y="278">{{t "encrypted" "terenkripsi"}}</text>
-          <rect class="box own" x="236" y="226" width="112" height="68"/><text class="name" x="248" y="257">Controller</text><text x="248" y="278">{{t "keys, rules" "kunci, aturan"}}</text>
-          <text x="70" y="132">{{t "home router" "router rumah"}}</text><text x="70" y="398">{{t "office router" "router kantor"}}</text>
-          <text class="tag" x="190" y="196">{{t "direct" "langsung"}}</text>
-          <text class="tag" x="68" y="196">relay</text>
+        <svg class="plate plate-compact" viewBox="0 0 304 336" role="img" aria-labelledby="small-title small-desc">
+          <title id="small-title">{{t "WireGuard paths in the Linux lab" "Jalur WireGuard di lab Linux"}}</title>
+          <desc id="small-desc">{{t "The controller decides membership. The laptop and server use the relay below them first. The middle line is the direct path they test." "Controller menentukan keanggotaan. Laptop dan server mula-mula memakai relay di bawah. Garis tengah menunjukkan jalur langsung yang mereka uji."}}</desc>
+          <path class="plane" d="M10 166L152 24 294 166 152 308Z"/>
+          <path class="control-wire" d="M49 166L152 63 255 166"/>
+          <path class="wire via-relay" d="M49 166L152 269 255 166"/>
+          <path class="wire straight" d="M49 166H255"/>
+          <path class="packet" data-route="relay" pathLength="100" d="M49 166L152 269 255 166"/>
+          <path class="packet" data-route="direct" pathLength="100" d="M49 166H255"/>
+          <use href="#jack" x="98" y="166"/><use href="#jack" x="218" y="166"/>
+          <use href="#break" class="blocked" x="152" y="166"/>
+          <use href="#controller-unit" transform="translate(152 63) scale(.57)"/>
+          <use href="#notebook" transform="translate(49 166) scale(.55)"/>
+          <use href="#host" transform="translate(255 166) scale(.55)"/>
+          <use href="#rack" transform="translate(152 269) scale(.57)"/>
+          <g class="center">
+            <text class="part" x="152" y="16">Controller</text>
+            <text class="part" x="49" y="217">Laptop</text><text x="49" y="236">NAT</text>
+            <text class="part" x="255" y="217">Server</text><text x="255" y="236">NAT</text>
+            <text class="part" x="152" y="146">WireGuard</text>
+            <text class="unblocked" x="152" y="195">{{t "direct" "langsung"}}</text>
+            <text class="blocked" x="152" y="195">{{t "blocked" "terhalang"}}</text>
+            <text class="part" x="152" y="309">Relay</text><text x="152" y="329">{{t "first packets" "paket awal"}}</text>
+          </g>
         </svg>
         <figcaption>
-          <div class="switch" role="group" aria-label="{{t "What the routers do" "Yang dilakukan router"}}" data-switch hidden>
-            <button type="button" class="control" data-show="direct" aria-pressed="true">{{t "Routers allow a direct path" "Router mengizinkan jalur langsung"}}</button>
-            <button type="button" class="control" data-show="relay" aria-pressed="false">{{t "Routers block it" "Router menghalanginya"}}</button>
+          <div class="key label">
+            <span>{{t "Linux lab model" "Model lab Linux"}}</span>
+            <span class="key-control">{{t "Control" "Kontrol"}}</span>
+            <span class="key-data">{{t "Active path" "Jalur aktif"}}</span>
           </div>
-          <div class="reading" aria-live="polite">
-            <p data-when="direct"><strong>{{t "Direct path in use." "Jalur langsung dipakai."}}</strong> {{t "The first packets go through your relay, so the devices can talk at once. When the routers let a direct path open, traffic moves to it." "Paket pertama lewat relay Anda, sehingga perangkat langsung bisa berkomunikasi. Begitu router membiarkan jalur langsung terbuka, lalu lintas pindah ke sana."}}</p>
-            <p data-when="relay"><strong>{{t "Relay path in use." "Jalur relay dipakai."}}</strong> {{t "These routers let no direct path open, so traffic stays on your relay. It is still encrypted from device to device. The relay sees addresses, sizes and times." "Router ini tidak membiarkan jalur langsung terbuka, jadi lalu lintas tetap di relay Anda. Isinya tetap terenkripsi dari perangkat ke perangkat. Relay melihat alamat, ukuran dan waktu."}}</p>
+          <div class="selector">
+            <div data-switch role="group" aria-label="{{t "Show a packet path" "Tampilkan jalur paket"}}" hidden>
+              <button type="button" data-show="direct" aria-pressed="true">{{t "Direct" "Langsung"}}</button>
+              <button type="button" data-show="relay" aria-pressed="false">Relay</button>
+            </div>
+            <div aria-live="polite" aria-atomic="true">
+              <p data-when="direct">{{t "If the test packet gets a reply, the laptop sends the next packet directly to the server." "Jika paket uji mendapat balasan, laptop mengirim paket berikutnya langsung ke server."}}</p>
+              <p data-when="relay">{{t "If the routers block the direct path, encrypted packets stay on your relay." "Jika router menghalangi jalur langsung, paket terenkripsi tetap lewat relay Anda."}}</p>
+            </div>
           </div>
-          <p class="note">{{t "This is a model of the behavior seen in the lab. No live network is behind it." "Ini model dari perilaku di lab. Tidak ada jaringan sungguhan di baliknya."}}</p>
         </figcaption>
       </figure>
     </section>
 
-    <section class="wrap story" id="product">
-      <h2>{{t "One private network. Multiple paths." "Satu jaringan pribadi. Beberapa jalur."}}</h2>
-      <ol class="steps">
-        <li data-step="enroll" data-claim="C-09 C-10 C-22">
-          <h3>{{t "Enroll" "Mendaftar"}}</h3>
-          <p>{{t "A device makes its own keys and joins with a one-time key or with a code that you confirm in the console. The private keys never leave the device. The controller answers with the members and the rules that concern this device." "Perangkat membuat kuncinya sendiri dan bergabung dengan kunci sekali pakai atau kode yang Anda konfirmasi di konsol. Kunci privat tidak pernah meninggalkan perangkat. Controller membalas dengan anggota dan aturan yang menyangkut perangkat ini."}}</p>
-        </li>
-        <li data-step="connect" data-claim="C-04 C-36">
-          <h3>{{t "Connect" "Terhubung"}}</h3>
-          <p>{{t "Traffic starts on the relay. Meanwhile both devices exchange the addresses where they might be reachable and send test packets. When a test gets an answer, traffic moves to the direct path." "Lalu lintas mulai di relay. Sementara itu kedua perangkat bertukar alamat tempat mereka mungkin bisa dicapai dan mengirim paket uji. Begitu ada jawaban, lalu lintas pindah ke jalur langsung."}}</p>
-        </li>
-        <li data-step="fallback" data-claim="C-04 C-37">
-          <h3>{{t "Fall back" "Kembali"}}</h3>
-          <p>{{t "A direct path can close, for example after a change of network. Traffic then goes back to the relay while the devices look again. If no path works, the connection fails. It never continues in plain text." "Jalur langsung bisa tertutup, misalnya setelah berganti jaringan. Lalu lintas kembali ke relay sementara perangkat mencari lagi. Bila tidak ada jalur yang bekerja, koneksi gagal. Koneksi tidak pernah berlanjut sebagai teks biasa."}}</p>
-        </li>
-      </ol>
-      <div class="story-plate">
-        <svg class="sequence" viewBox="0 0 360 500" role="img" aria-labelledby="sq-t sq-d" data-sequence>
-          <title id="sq-t">{{t "Messages between the laptop, controller, relay and server" "Pesan antara laptop, controller, relay dan server"}}</title>
-          <desc id="sq-d">{{t "Enroll: the laptop sends its public key to the controller and receives members and rules. Connect: traffic goes through the relay to the server, the devices test a direct path, and traffic moves to it. Fall back: when the direct path closes, traffic goes through the relay again." "Mendaftar: laptop mengirim kunci publiknya ke controller dan menerima anggota serta aturan. Terhubung: lalu lintas lewat relay ke server, perangkat menguji jalur langsung, lalu lalu lintas pindah ke sana. Kembali: saat jalur langsung tertutup, lalu lintas kembali lewat relay."}}</desc>
-          <defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z"/></marker></defs>
-          <g class="stage" data-step="enroll"><rect class="lane" x="1" y="40" width="358" height="124"/>
-            <path class="arrow" marker-end="url(#tip)" d="M45 88H135"/><text x="54" y="80">{{t "public key" "kunci publik"}}</text>
-            <path class="arrow" marker-end="url(#tip)" d="M135 138H45"/><text x="54" y="130">{{t "rules" "aturan"}}</text></g>
-          <g class="stage" data-step="connect"><rect class="lane" x="1" y="172" width="358" height="190"/>
-            <path class="arrow" marker-end="url(#tip)" d="M45 220H225"/><path class="arrow" marker-end="url(#tip)" d="M225 220H315"/><text x="54" y="212">{{t "encrypted traffic" "lalu lintas terenkripsi"}}</text>
-            <path class="arrow probe" marker-start="url(#tip)" marker-end="url(#tip)" d="M45 276H315"/><text x="54" y="268">{{t "test packets" "paket uji"}}</text>
-            <path class="arrow main" marker-end="url(#tip)" d="M45 332H315"/><text x="54" y="324">{{t "traffic on the direct path" "lalu lintas di jalur langsung"}}</text></g>
-          <g class="stage" data-step="fallback"><rect class="lane" x="1" y="370" width="358" height="116"/>
-            <path class="arrow probe" d="M45 412H180"/><path class="arrow" d="M174 406L186 418M186 406L174 418"/><text x="54" y="404">{{t "path closes" "jalur tertutup"}}</text>
-            <path class="arrow" marker-end="url(#tip)" d="M45 462H225"/><path class="arrow" marker-end="url(#tip)" d="M225 462H315"/><text x="54" y="454">{{t "back to the relay" "kembali ke relay"}}</text></g>
-          <path class="life" d="M45 34V494M135 34V494M225 34V494M315 34V494"/>
-          <g class="heads"><text x="45" y="20">Laptop</text><text x="135" y="20">Controller</text><text x="225" y="20">Relay</text><text x="315" y="20">Server</text></g>
+    <section class="wrap chapter journey" id="product" data-claim="C-01 C-03 C-04">
+      <div class="story">
+        <p class="label">{{t "Connection sequence / Linux lab" "Urutan koneksi / Lab Linux"}}</p>
+        <h2>{{t "One private network. Multiple paths." "Satu jaringan pribadi. Beberapa jalur."}}</h2>
+        <ol class="steps">
+          <li data-step="join" data-claim="C-09 C-11 C-22">
+            <h3>{{t "Enroll" "Daftarkan perangkat"}}</h3>
+            <p>{{t "Each device creates its own keys. Only the public keys go to the controller. The private keys stay on the device. The controller decides who can join and which devices can see each other." "Tiap perangkat membuat kuncinya sendiri. Hanya kunci publik yang dikirim ke controller. Kunci privat tetap di perangkat. Controller menentukan siapa yang boleh bergabung dan perangkat mana yang bisa saling melihat."}}</p>
+          </li>
+          <li data-step="connect" data-claim="C-04 C-36">
+            <h3>{{t "Connect" "Hubungkan"}}</h3>
+            <p>{{t "The first packets travel through your relay. Meanwhile, the laptop and server try to reach each other at the addresses they found. A reply lets them switch to a direct path." "Paket pertama lewat relay Anda. Sementara itu, laptop dan server mencoba saling menjangkau lewat alamat yang mereka temukan. Begitu ada balasan, keduanya beralih ke jalur langsung."}}</p>
+          </li>
+          <li data-step="return" data-claim="C-37">
+            <h3>{{t "Return to the relay" "Kembali ke relay"}}</h3>
+            <p>{{t "If the direct path breaks, traffic returns to the relay. If neither path works, the connection stops. The devices never send the packets unencrypted." "Jika jalur langsung terputus, lalu lintas kembali lewat relay. Jika kedua jalur terputus, koneksi berhenti. Perangkat tidak pernah mengirim paket tanpa enkripsi."}}</p>
+          </li>
+        </ol>
+      </div>
+      <figure class="sequence" data-claim="C-01 C-04 C-09 C-11 C-22 C-37">
+        <svg viewBox="0 0 352 388" role="img" aria-labelledby="sequence-title sequence-desc" data-sequence>
+          <title id="sequence-title">{{t "One connection over time" "Tahapan satu koneksi"}}</title>
+          <desc id="sequence-desc">{{t "Read down from enrollment with the controller to a switch from relay to direct, then back to the relay when the direct path breaks." "Baca dari atas: pendaftaran ke controller, perpindahan dari relay ke jalur langsung, lalu kembali ke relay saat jalur langsung putus."}}</desc>
+          <path class="guide" d="M42 36V366M310 36V366M176 36V366"/>
+          <g class="center">
+            <text class="part" x="42" y="22">Laptop</text><text class="part" x="310" y="22">Server</text>
+            <g data-step="join">
+              <path class="index" d="M6 54H16M6 54V126H16M336 54H346V126H336"/>
+              <path class="control-wire" d="M42 108L176 68 310 108"/>
+              <use href="#jack" x="42" y="108"/><use href="#jack" x="310" y="108"/>
+              <use href="#controller-unit" transform="translate(176 78) scale(.47)"/>
+              <text x="81" y="69">{{t "public keys" "kunci publik"}}</text>
+              <text x="271" y="69">{{t "rules" "aturan"}}</text>
+              <text x="176" y="119">Controller</text>
+            </g>
+            <g data-step="connect">
+              <path class="index" d="M16 150H6V256H16M336 150H346V256H336"/>
+              <path class="via-relay wire" d="M42 177L176 240 310 177"/>
+              <path class="straight wire" d="M42 177H310"/>
+              <use href="#jack" x="42" y="177"/><use href="#jack" x="310" y="177"/>
+              <text x="176" y="164">{{t "direct after reply" "langsung jika dibalas"}}</text>
+              <use href="#rack" transform="translate(176 238) scale(.47)"/>
+              <text x="176" y="205">{{t "Relay first" "Relay dulu"}}</text>
+            </g>
+            <g data-step="return">
+              <path class="index" d="M16 278H6V378H16M336 278H346V378H336"/>
+              <path class="interrupted" d="M42 300H310"/>
+              <use href="#break" x="176" y="300"/>
+              <path class="via-relay wire" d="M42 300L176 363 310 300"/>
+              <use href="#jack" x="42" y="300"/><use href="#jack" x="310" y="300"/>
+              <use href="#rack" transform="translate(176 360) scale(.47)"/>
+              <text x="176" y="328">{{t "Relay again" "Relay lagi"}}</text>
+            </g>
+          </g>
         </svg>
+      </figure>
+    </section>
+
+    <section class="paths chapter" id="paths" data-claim="C-01 C-03 C-04 C-36 C-37">
+      <div class="wrap path-layout">
+        <div class="discovery" data-claim="C-03 C-04 C-25 C-36">
+          <p class="label">{{t "NAT traversal / Linux lab" "Koneksi di balik NAT / Lab Linux"}}</p>
+          <h2>{{t "The shortest path is preferred." "Jalur terpendek diutamakan."}}</h2>
+          <p>{{t "A router using NAT can change a device’s address and port. To find a direct path, devices try their local addresses, the addresses the relay sees and any ports the routers offer." "Router yang memakai NAT bisa mengubah alamat dan port perangkat. Untuk mencari jalur langsung, perangkat mencoba alamat lokal, alamat yang terlihat oleh relay, dan port yang ditawarkan router."}}</p>
+          <p>{{t "Devices need no public address or port forwarding. Each must reach the controller and at least one relay." "Perangkat tidak memerlukan alamat publik atau penerusan port. Tiap perangkat harus bisa menjangkau controller dan setidaknya satu relay."}}</p>
+        </div>
+        <div class="alternatives">
+          <div data-claim="C-01 C-04 C-07 C-08">
+            <svg viewBox="0 0 284 98" aria-hidden="true">
+              <path class="wire via-relay" d="M22 20L142 80 262 20"/>
+              <use href="#jack" x="22" y="20"/><use href="#jack" x="262" y="20"/>
+              <use href="#rack" transform="translate(142 76) scale(.55)"/>
+              <text class="center" x="142" y="30">Relay</text>
+              <text x="7" y="72">Laptop</text><text class="end" x="277" y="72">Server</text>
+            </svg>
+            <h3>{{t "Through the relay" "Lewat relay"}}</h3>
+            <p>{{t "Traffic starts here. The relay operator sees addresses, packet sizes, timing and which devices talk, but cannot read the contents." "Lalu lintas dimulai di sini. Pengelola relay melihat alamat, ukuran paket, waktu pengiriman, dan pasangan perangkat yang berkomunikasi, tetapi tidak bisa membaca isi paket."}}</p>
+          </div>
+          <div data-claim="C-01 C-04 C-37">
+            <svg viewBox="0 0 284 98" aria-hidden="true">
+              <path class="wire straight" d="M22 20H262"/>
+              <use href="#jack" x="22" y="20"/><use href="#jack" x="262" y="20"/>
+              <text class="center" x="142" y="52">WireGuard</text>
+              <text x="7" y="72">Laptop</text><text class="end" x="277" y="72">Server</text>
+            </svg>
+            <h3>{{t "Direct" "Langsung"}}</h3>
+            <p>{{t "Once the test succeeds, the devices send WireGuard packets to each other without the relay. They use it again if the path closes." "Setelah uji berhasil, kedua perangkat saling mengirim paket WireGuard tanpa melewati relay. Jika jalur ini terputus, keduanya kembali memakai relay."}}</p>
+          </div>
+          <p class="common" data-claim="C-01 C-10">{{t "On both paths, WireGuard encrypts the packet and the receiving Linux device checks it against its rules." "Di kedua jalur, WireGuard mengenkripsi paket dan perangkat Linux penerima memeriksanya sesuai aturan akses."}}</p>
+        </div>
       </div>
     </section>
 
-    <section class="wrap" id="paths">
-      <div class="heading">
-        <h2>{{t "The shortest path is preferred." "Jalur terpendek diutamakan."}}</h2>
-        <p data-claim="C-25 C-36">{{t "Each device collects its own addresses, the address that the relay sees, and a port from the router when the router offers one. It needs no public address of its own and no port forwarding. It must be able to reach the controller and one relay." "Setiap perangkat mengumpulkan alamatnya sendiri, alamat yang dilihat relay, dan port dari router bila router menyediakannya. Perangkat tidak perlu alamat publik sendiri atau port forwarding. Perangkat harus bisa mencapai controller dan satu relay."}}</p>
-      </div>
-      <div class="compare" data-claim="C-01 C-04 C-07 C-08 C-37">
-        <div class="lane-direct">
-          <h3>{{t "Direct" "Langsung"}}</h3>
-          <dl>
-            <div><dt>{{t "Route" "Rute"}}</dt><dd>{{t "Laptop, two routers, server" "Laptop, dua router, server"}}</dd></div>
-            <div><dt>{{t "Used" "Dipakai"}}</dt><dd>{{t "As soon as a test packet gets an answer" "Begitu paket uji mendapat jawaban"}}</dd></div>
-            <div><dt>{{t "Who can read the content" "Yang bisa membaca isinya"}}</dt><dd>{{t "The two devices" "Kedua perangkat"}}</dd></div>
-            <div><dt>{{t "What others see" "Yang dilihat pihak lain"}}</dt><dd>{{t "Internet providers see addresses, sizes and times" "Penyedia internet melihat alamat, ukuran dan waktu"}}</dd></div>
-            <div><dt>{{t "When it stops" "Saat terputus"}}</dt><dd>{{t "Traffic goes back to the relay" "Lalu lintas kembali ke relay"}}</dd></div>
-          </dl>
+    <section class="lab band chapter" id="evidence" data-claim="C-05 C-06">
+      <div class="wrap bench">
+        <div class="record" data-claim="C-05 C-06">
+          <p class="label"><time datetime="2026-12-27">{{t "27 December 2026" "27 Desember 2026"}}</time> / commit <code>be7d487</code></p>
+          <h2>{{t "Measured in a lab. Disclosed with context." "Hasil uji lab beserta kondisi pengujiannya."}}</h2>
+          <p>{{t "We tested all 25 ordered pairs of five NAT types. Every pair connected on one Linux VM with simulated routers. Real routers can behave differently." "Kami menguji lima jenis NAT dalam semua kombinasi dan urutan. Seluruh 25 pasangan terhubung di satu VM Linux dengan router simulasi. Hasilnya bisa berbeda pada router sungguhan."}}</p>
+          <div class="timing">
+            <p>{{t "Time to a direct path in the lab, 20 pairs" "Waktu hingga terhubung langsung di lab, 20 pasangan"}}</p>
+            <p><strong>{{t "7.2 s" "7,2 dtk"}}</strong> p95 <span>{{t "target 10 s" "target 10 dtk"}}</span></p>
+          </div>
+          <p class="actions"><a href="{{.Docs}}evidence/">{{t "Inspect the test records" "Periksa catatan pengujian"}}</a></p>
         </div>
-        <div class="lane-relay">
-          <h3>Relay</h3>
-          <dl>
-            <div><dt>{{t "Route" "Rute"}}</dt><dd>{{t "Laptop, your relay, server" "Laptop, relay Anda, server"}}</dd></div>
-            <div><dt>{{t "Used" "Dipakai"}}</dt><dd>{{t "At the start, and as long as no direct path works" "Di awal, dan selama tidak ada jalur langsung"}}</dd></div>
-            <div><dt>{{t "Who can read the content" "Yang bisa membaca isinya"}}</dt><dd>{{t "The two devices" "Kedua perangkat"}}</dd></div>
-            <div><dt>{{t "What others see" "Yang dilihat pihak lain"}}</dt><dd>{{t "The relay also sees which two devices talk" "Relay juga melihat dua perangkat mana yang berkomunikasi"}}</dd></div>
-            <div><dt>{{t "When it stops" "Saat terputus"}}</dt><dd>{{t "The connection fails unless a direct path works" "Koneksi gagal kecuali ada jalur langsung"}}</dd></div>
-          </dl>
-        </div>
-      </div>
-    </section>
-
-    <section class="evidence" id="evidence">
-      <div class="wrap">
-        <div class="heading">
-          <h2>{{t "Measured in a lab. Disclosed with context." "Diukur di lab. Disampaikan beserta konteksnya."}}</h2>
-          <p data-claim="C-05">{{t "We connected two devices behind every pair of five router types. All 25 pairs connected. The routers were simulated on one Linux VM, so real routers can behave differently." "Kami menghubungkan dua perangkat di balik setiap pasangan dari lima jenis router. Semua 25 pasangan terhubung. Router disimulasikan di satu VM Linux, jadi router sungguhan bisa berperilaku lain."}}</p>
-        </div>
-        <dl class="figures" data-claim="C-05 C-06">
-          <div><dt>{{t "Direct" "Langsung"}}</dt><dd>20</dd></div>
-          <div><dt>{{t "Through the relay" "Lewat relay"}}</dt><dd>5</dd></div>
-          <div><dt>{{t "Until traffic is direct, p95" "Sampai lalu lintas langsung, p95"}}</dt><dd>{{t "7.2 s" "7,2 dtk"}} <small>{{t "target 10 s" "target 10 dtk"}}</small></dd></div>
-          <div><dt>{{t "Measured" "Diukur"}}</dt><dd class="small"><time datetime="2026-12-27">{{t "27 December 2026" "27 Desember 2026"}}</time><br>commit <code>be7d487</code></dd></div>
-        </dl>
-        <div class="matrix">
+        <div class="matrix" data-claim="C-05">
+          <div class="outcomes">
+            <span><svg viewBox="0 0 34 18" aria-hidden="true"><path id="direct-key" d="M1 9H33"/></svg>{{t "20 direct" "20 langsung"}}</span>
+            <span><svg viewBox="0 0 34 18" aria-hidden="true"><path id="relay-key" d="M1 5L17 13 33 5"/></svg>{{t "5 via relay" "5 lewat relay"}}</span>
+          </div>
           <div class="scroll" role="region" aria-labelledby="nat-caption" tabindex="0">
             <table data-matrix>
-              <caption id="nat-caption">{{t "Path for each pair of router types" "Jalur untuk setiap pasangan jenis router"}}</caption>
-              <thead><tr><td></td>{{range .Nat}}<th scope="col">{{.Name}}</th>{{end}}</tr></thead>
+              <caption id="nat-caption">{{t "NAT types: first device by row, second by column" "Jenis NAT: baris untuk perangkat pertama, kolom untuk perangkat kedua"}}</caption>
+              <thead>
+                <tr><td></td>{{range .Nat}}
+                  <th scope="col" aria-label="{{.Name}}"><span class="axis">{{.Number}}</span><span class="router">{{.Name}}</span></th>{{end}}
+                </tr>
+              </thead>
               <tbody>{{range .Nat}}
-                <tr><th scope="row">{{.Name}}</th>{{range .Cells}}<td data-why="{{.Why}}"{{if .Relay}} class="via"{{end}}>{{.Label}}</td>{{end}}</tr>{{end}}
+                <tr>
+                  <th scope="row" aria-label="{{.Name}}"><span class="axis">{{.Number}}</span><span class="router">{{.Name}}</span></th>{{range .Cells}}
+                  <td data-why="{{.Why}}"{{if .Relay}} class="via"{{end}}><svg viewBox="0 0 34 18" aria-hidden="true"><use href="{{if .Relay}}#relay-key{{else}}#direct-key{{end}}"/></svg><span>{{.Label}}</span></td>{{end}}
+                </tr>{{end}}
               </tbody>
             </table>
           </div>
-          <div class="reading why" data-why-panel aria-live="polite" data-claim="C-05">
-            <h3 data-pair>{{t "Why some pairs need the relay" "Mengapa beberapa pasangan perlu relay"}}</h3>
-            <p data-for="open"><strong>{{t "Direct." "Langsung."}}</strong> {{t "Both routers use the same outside port for every destination. Each device can learn the address of the other, and both open the way by sending first." "Kedua router memakai port luar yang sama untuk setiap tujuan. Setiap perangkat bisa mengetahui alamat lawannya, dan keduanya membuka jalan dengan mengirim lebih dulu."}}</p>
-            <p data-for="new-port"><strong>{{t "Direct." "Langsung."}}</strong> {{t "The symmetric router uses a new port for every destination. The other router does not insist on a certain port, so the packets still get in." "Router simetris memakai port baru untuk setiap tujuan. Router lawannya tidak menuntut port tertentu, jadi paketnya tetap masuk."}}</p>
-            <p data-for="exact-port"><strong>Relay.</strong> {{t "A symmetric router uses a new port for every destination, and the router on the other side accepts only the exact port that it knows. Zedhub does not guess ports, so this pair stays on the relay." "Router simetris memakai port baru untuk setiap tujuan, dan router di sisi lain hanya menerima port persis yang dikenalnya. Zedhub tidak menebak port, jadi pasangan ini tetap di relay."}}</p>
+          <ol class="axis-names">{{range .Nat}}<li>{{.Name}}</li>{{end}}</ol>
+          <p class="hint" id="matrix-keys" hidden>{{t "Choose a pair or move between cells with the arrow keys." "Pilih pasangan atau gunakan tombol panah untuk berpindah sel."}}</p>
+          <div class="reason" id="pair-explanation" aria-live="polite" aria-atomic="true" data-why-panel>
+            <h3 data-pair>{{t "Why the paths differ" "Mengapa jalurnya berbeda"}}</h3>
+            <p data-for="open"><strong>{{t "Direct." "Langsung."}}</strong> {{t "Each router keeps the same external port across destinations. When both devices send a test packet, the replies come from the expected ports." "Tiap router memakai port eksternal yang sama untuk semua tujuan. Saat kedua perangkat mengirim paket uji, balasan datang dari port yang sesuai."}}</p>
+            <p data-for="new-port"><strong>{{t "Direct." "Langsung."}}</strong> {{t "The symmetric router picks a new port for each destination. The other router accepts a packet from that new port, so the devices can connect directly." "Router simetris memilih port baru untuk tiap tujuan. Router di sisi lain menerima paket dari port baru itu sehingga kedua perangkat bisa terhubung langsung."}}</p>
+            <p data-for="exact-port"><strong>Relay.</strong> {{t "The symmetric router changes ports for each destination. The other side only accepts packets from the exact port it sent to. Zedhub does not guess ports, so traffic stays on the relay." "Router simetris mengganti port untuk tiap tujuan. Sisi lain hanya menerima paket dari port yang tadi dituju. Zedhub tidak menebak port, jadi lalu lintas tetap lewat relay."}}</p>
           </div>
         </div>
-        <p class="actions"><a href="{{.Docs}}evidence/">{{t "Inspect the test records" "Periksa catatan pengujiannya"}}</a></p>
       </div>
     </section>
 
-    <section class="wrap" id="access">
-      <h2>{{t "A device does not get access by default." "Perangkat tidak mendapat akses secara bawaan."}}</h2>
-      <ol class="gates" data-claim="C-10 C-11 C-12">
-        <li><h3>{{t "Device" "Perangkat"}}</h3><p>{{t "It asks to join. You can require an approval for every device." "Perangkat meminta bergabung. Anda bisa mewajibkan persetujuan untuk setiap perangkat."}}</p></li>
-        <li><h3>{{t "Network membership" "Keanggotaan jaringan"}}</h3><p>{{t "It belongs to one network and gets its addresses there." "Perangkat menjadi anggota satu jaringan dan mendapat alamat di sana."}}</p></li>
-        <li><h3>{{t "Peer visibility" "Perangkat yang terlihat"}}</h3><p>{{t "It hears only about devices that share a rule with it." "Perangkat hanya tahu tentang perangkat yang punya aturan bersamanya."}}</p></li>
-        <li><h3>{{t "Packet rule" "Aturan paket"}}</h3><p>{{t "The receiving Linux device checks every packet: ping, TCP ports, UDP ports." "Perangkat Linux penerima memeriksa setiap paket: ping, port TCP, port UDP."}}</p></li>
-        <li class="verdict"><h3>{{t "Allow or deny" "Izinkan atau tolak"}}</h3><p>{{t "A matching rule lets the packet in. Everything else is dropped." "Paket masuk bila ada aturan yang cocok. Selain itu dibuang."}}</p></li>
-      </ol>
-      <div class="approve">
-        <figure data-claim="C-16 C-17">
+    <section class="wrap chapter access" id="access" data-claim="C-10 C-11 C-12">
+      <p class="label">{{t "Access rules / Linux lab" "Aturan akses / Lab Linux"}}</p>
+      <h2>{{t "A device does not get access by default." "Perangkat tidak otomatis mendapat akses."}}</h2>
+      <div class="policy">
+        <svg class="filter" viewBox="0 0 288 358" role="img" aria-labelledby="filter-title filter-desc" data-claim="C-10 C-11 C-12 C-22">
+          <title id="filter-title">{{t "From enrollment to the packet check" "Dari pendaftaran hingga pemeriksaan paket"}}</title>
+          <desc id="filter-desc">{{t "A device joins the network. Rules determine which peers it sees. At the receiving device, each packet is either allowed by a rule or dropped." "Perangkat bergabung ke jaringan. Aturan menentukan perangkat lain yang bisa dilihatnya. Di perangkat penerima, tiap paket diizinkan jika sesuai aturan atau dibuang jika tidak."}}</desc>
+          <use href="#notebook" transform="translate(49 62) scale(.52)"/>
+          <path class="control-wire" d="M49 86V197"/>
+          <path class="wire" d="M49 197V255"/>
+          <path class="wire straight" d="M49 255V308"/>
+          <path class="reject" d="M49 255L151 306H229"/>
+          <use href="#jack" x="49" y="121"/><use href="#jack" x="49" y="188"/>
+          <path class="socket" d="M49 238L66 255 49 272 32 255Z"/>
+          <path class="straight wire" d="M35 297L49 311 63 297"/>
+          <path class="cut" d="M220 297L238 315M220 315L238 297"/>
+          <text class="part" x="106" y="52">{{t "Device" "Perangkat"}}</text>
+          <text class="part" x="79" y="126">{{t "Membership" "Keanggotaan"}}</text>
+          <text class="part" x="79" y="193">{{t "Visible peers" "Peer yang terlihat"}}</text>
+          <text class="part" x="79" y="260">{{t "Packet rule" "Aturan paket"}}</text>
+          <text class="center part" x="49" y="344">{{t "Allow" "Izinkan"}}</text>
+          <text class="center part" x="229" y="344">{{t "Drop" "Buang"}}</text>
+        </svg>
+        <div class="checks">
+          <div data-claim="C-11 C-22">
+            <h3>{{t "Who can join" "Siapa yang bisa bergabung"}}</h3>
+            <p>{{t "The controller decides who joins. If you require approval, a new device waits for an administrator to accept it." "Controller menentukan siapa yang boleh bergabung. Jika Anda mewajibkan persetujuan, perangkat baru harus menunggu persetujuan administrator."}}</p>
+            <p>{{t "The controller only shows devices that share a rule. Even a one-way rule makes both devices visible to each other." "Controller hanya menampilkan perangkat yang terhubung oleh aturan yang sama. Meski aturannya satu arah, kedua perangkat tetap saling melihat."}}</p>
+          </div>
+          <div data-claim="C-10 C-12">
+            <h3>{{t "What gets through" "Paket yang boleh masuk"}}</h3>
+            <p>{{t "The receiving Linux device checks every packet. A rule must allow ping, the TCP port or the UDP port. Otherwise the device drops the packet." "Perangkat Linux penerima memeriksa tiap paket. Harus ada aturan yang mengizinkan ping, port TCP, atau port UDP yang dituju. Jika tidak, perangkat membuang paket itu."}}</p>
+          </div>
+          <div data-claim="C-14 C-15">
+            <h3>{{t "Who approves routes" "Persetujuan rute"}}</h3>
+            <p>{{t "In the Linux lab, subnet routes and exit nodes require administrator approval. An exit node can read anything the application sends without encryption." "Di lab Linux, rute subnet dan exit node perlu persetujuan administrator. Exit node bisa membaca apa pun yang dikirim aplikasi tanpa enkripsi."}}</p>
+          </div>
+          <p class="actions"><a href="{{.Docs}}access-rules/">{{t "Write an access rule" "Tulis aturan akses"}}</a></p>
+        </div>
+        <figure class="console" data-claim="C-16 C-17 C-22">
           <picture>
             <source data-dark srcset="/img/console-{{.Lang}}-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-            <img src="/img/console-{{.Lang}}-light.png" width="440" height="412" loading="lazy" decoding="async" alt="{{t "Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." "Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok berisi empat karakter."}}">
+            <img src="/img/console-{{.Lang}}-light.png" width="440" height="412" loading="lazy" decoding="async" alt="{{t "The console asks “Is this your device?” and shows a fingerprint in eight groups for comparison." "Konsol menanyakan “Apakah ini perangkat Anda?” dan menampilkan sidik jari dalam delapan kelompok untuk dicocokkan."}}">
           </picture>
-          <figcaption>{{t "The web console asks you to compare the fingerprint before a device joins. The device in the picture is invented. Automated browsers test the console; no person has used it with a screen reader yet." "Konsol web meminta Anda membandingkan sidik jari sebelum perangkat bergabung. Perangkat di gambar ini rekaan. Peramban otomatis menguji konsol; belum ada orang yang memakainya dengan pembaca layar."}}</figcaption>
+          <figcaption>{{t "When you sign in, match the fingerprint in the console to the one on your device before you confirm. This example uses a test device. Console tests used automated browsers only, without a screen reader or a released browser." "Saat masuk, cocokkan sidik jari di konsol dengan yang ada di perangkat Anda sebelum mengonfirmasi. Contoh ini memakai perangkat uji. Konsol baru diuji dengan peramban otomatis, belum dengan pembaca layar atau peramban versi rilis."}}</figcaption>
         </figure>
-        <div data-claim="C-14 C-15">
-          <h3>{{t "Routes need two approvals" "Rute perlu dua persetujuan"}}</h3>
-          <p>{{t "A Linux device can offer the network behind it, or offer to be an exit to the internet. Nothing changes until an administrator approves the offer and a rule allows its use." "Perangkat Linux bisa menawarkan jaringan di belakangnya, atau menjadi jalan keluar ke internet. Tidak ada yang berubah sampai administrator menyetujui tawaran itu dan sebuah aturan mengizinkan pemakaiannya."}}</p>
-          <p>{{t "An exit node can read whatever an application sends without encryption of its own. Choose one that you trust." "Exit node bisa membaca apa pun yang dikirim aplikasi tanpa enkripsi sendiri. Pilih yang Anda percayai."}}</p>
-          <p><a href="{{.Docs}}access-rules/">{{t "How access rules are written" "Cara menulis aturan akses"}}</a></p>
-        </div>
       </div>
     </section>
 
-    <section class="band" id="security">
-      <div class="wrap trust">
-        <div class="trust-head">
-          <h2>{{t "Private does not mean invisible." "Pribadi tidak berarti tak terlihat."}}</h2>
-          <p data-claim="C-07 C-08 C-15 C-22 C-23">{{t "Each part of the system sees something. This is what a person who controls that part can see and do." "Setiap bagian sistem melihat sesuatu. Inilah yang bisa dilihat dan dilakukan orang yang menguasai bagian itu."}}</p>
+    <section class="chapter security" id="security" data-claim="C-01 C-07 C-08 C-15 C-22 C-23">
+      <div class="wrap">
+        <p class="label">{{t "Trust boundaries" "Batas kepercayaan"}}</p>
+        <h2>{{t "Private does not mean invisible." "Privat bukan berarti tak terlihat."}}</h2>
+        <div class="boundary">
+          <figure class="cutaway" data-claim="C-01 C-07 C-08 C-09 C-15 C-22 C-23">
+            <svg viewBox="0 0 336 408" role="img" aria-labelledby="zones-title zones-desc" data-zones>
+              <title id="zones-title">{{t "What each part can see" "Apa yang terlihat di tiap bagian"}}</title>
+              <desc id="zones-desc">{{t "The private keys stay on the device. The controller sees public keys. A proxy that ends TLS sees console passwords. The relay sees metadata. The exit node sees anything the application leaves unencrypted." "Kunci privat tetap di perangkat. Controller melihat kunci publik. Proksi yang mengakhiri TLS melihat kata sandi konsol. Relay melihat metadata. Exit node melihat data yang tidak dienkripsi aplikasi."}}</desc>
+              <path class="control-wire" d="M168 57L80 101V118M80 142V193M80 267V327"/>
+              <path class="wire via-relay" d="M168 57L256 101V118M256 142V193M256 267V327"/>
+              <path class="guide" d="M8 150H328M8 275H328"/>
+              <g class="center">
+                <text x="80" y="135">{{t "Control" "Kontrol"}}</text><text x="256" y="135">WireGuard</text>
+                <g data-zone="endpoint">
+                  <path class="index" d="M106 5H94V112H106M230 5H242V112H230"/>
+                  <use href="#notebook" transform="translate(168 48) scale(.41)"/>
+                  <text class="part" x="168" y="85">{{t "Device" "Perangkat"}}</text>
+                  <text x="168" y="105">{{t "private keys" "kunci privat"}}</text>
+                </g>
+                <g data-zone="controller">
+                  <path class="index" d="M18 285H6V398H18M142 285H154V398H142"/>
+                  <use href="#controller-unit" transform="translate(80 327) scale(.55)"/>
+                  <text class="part" x="80" y="367">Controller</text>
+                  <text x="80" y="389">{{t "public keys" "kunci publik"}}</text>
+                </g>
+                <g data-zone="proxy">
+                  <path class="index" d="M18 160H6V266H18M142 160H154V266H142"/>
+                  <g class="machine">
+                    <path class="shell" d="M42 202V189L80 170 118 189V202L80 221Z"/>
+                    <path class="face" d="M42 189L80 208 118 189V202L80 221 42 202Z"/>
+                    <path class="grooves" d="M80 208L118 189V202L80 221Z"/>
+                    <path class="etch" d="M59 190L80 179 101 190 80 201Z"/>
+                  </g>
+                  <text class="part" x="80" y="239">{{t "TLS proxy" "Proksi TLS"}}</text>
+                  <text x="80" y="259">{{t "passwords" "kata sandi"}}</text>
+                </g>
+                <g data-zone="relay">
+                  <path class="index" d="M194 160H182V266H194M318 160H330V266H318"/>
+                  <use href="#rack" transform="translate(256 200) scale(.59)"/>
+                  <text class="part" x="256" y="239">Relay</text>
+                  <text x="256" y="259">metadata</text>
+                </g>
+                <g data-zone="exit">
+                  <path class="index" d="M194 285H182V398H194M318 285H330V398H318"/>
+                  <use href="#host" transform="translate(256 333) scale(.5)"/>
+                  <text class="part" x="256" y="367">Exit node</text>
+                  <text x="256" y="389">{{t "plaintext" "tanpa enkripsi"}}</text>
+                </g>
+              </g>
+            </svg>
+            <figcaption>{{t "What each part sees. On the left, an optional proxy ends TLS. On the right, the exit node can read what the application leaves unencrypted." "Apa yang terlihat di tiap bagian. Di kiri, proksi opsional mengakhiri TLS. Di kanan, exit node bisa membaca data yang tidak dienkripsi aplikasi."}}</figcaption>
+          </figure>
+          <div class="register">
+            <article id="zone-endpoint" data-zone="endpoint" data-claim="C-01 C-09 C-10">
+              <h3>{{t "Device" "Perangkat"}}</h3>
+              <dl>
+                <dt>{{t "Sees" "Bisa melihat"}}</dt><dd>{{t "Its private keys and its traffic before WireGuard encryption." "Kunci privatnya sendiri dan lalu lintasnya sebelum dienkripsi oleh WireGuard."}}</dd>
+                <dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "What it sends and which packets it accepts." "Data yang dikirim dan paket yang diterima."}}</dd>
+                <dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "The contents of packets between other devices." "Isi paket yang dikirim antarperangkat lain."}}</dd>
+                <dt>{{t "Protect it" "Pengamanan"}}</dt><dd>{{t "Restrict root access. Remove a lost device from the network." "Batasi akses root. Keluarkan perangkat yang hilang dari jaringan."}}</dd>
+              </dl>
+            </article>
+            <article id="zone-controller" data-zone="controller" data-claim="C-01 C-09 C-11 C-22 C-29">
+              <h3>Controller</h3>
+              <dl>
+                <dt>{{t "Sees" "Bisa melihat"}}</dt><dd>{{t "Members, public keys, addresses and rules." "Anggota, kunci publik, alamat, dan aturan."}}</dd>
+                <dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Membership and rules. Whoever takes over the controller can add a device." "Keanggotaan dan aturan. Siapa pun yang mengambil alih controller bisa menambahkan perangkat."}}</dd>
+                <dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Device private keys or the contents of WireGuard packets." "Kunci privat perangkat atau isi paket WireGuard."}}</dd>
+                <dt>{{t "Protect it" "Pengamanan"}}</dt><dd>{{t "Restrict administrator access. A network lock is proposed, not built." "Batasi akses administrator. Network lock baru diusulkan, belum dibuat."}}</dd>
+              </dl>
+            </article>
+            <article id="zone-proxy" data-zone="proxy" data-claim="C-01 C-09 C-23">
+              <h3>{{t "TLS proxy" "Proksi TLS"}}</h3>
+              <dl>
+                <dt>{{t "Sees" "Bisa melihat"}}</dt><dd>{{t "Control traffic and console passwords if it terminates TLS in front of the controller." "Lalu lintas kontrol dan kata sandi konsol jika proksi mengakhiri koneksi TLS di depan controller."}}</dd>
+                <dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Messages to and from the controller." "Pesan dari dan ke controller."}}</dd>
+                <dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Device private keys or WireGuard packet contents." "Kunci privat perangkat atau isi paket WireGuard."}}</dd>
+                <dt>{{t "Protect it" "Pengamanan"}}</dt><dd>{{t "Terminate TLS on your own server if you cannot trust the proxy operator." "Akhiri koneksi TLS di server sendiri jika Anda tidak memercayai pengelola proksi."}}</dd>
+              </dl>
+            </article>
+            <article id="zone-relay" data-zone="relay" data-claim="C-01 C-02 C-07 C-08">
+              <h3>Relay</h3>
+              <dl>
+                <dt>{{t "Sees" "Bisa melihat"}}</dt><dd>{{t "Addresses, packet sizes, timing and which devices communicate." "Alamat, ukuran paket, waktu pengiriman, dan pasangan perangkat yang berkomunikasi."}}</dd>
+                <dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Delivery. It can delay or drop packets." "Pengiriman paket. Relay bisa menunda atau membuang paket."}}</dd>
+                <dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "The contents of the packets it forwards." "Isi paket yang diteruskannya."}}</dd>
+                <dt>{{t "Protect it" "Pengamanan"}}</dt><dd>{{t "Run your own relay and restrict access to its server." "Kelola relay sendiri dan batasi akses ke servernya."}}</dd>
+              </dl>
+            </article>
+            <article id="zone-exit" data-zone="exit" data-claim="C-14 C-15">
+              <h3>Exit node</h3>
+              <dl>
+                <dt>{{t "Sees" "Bisa melihat"}}</dt><dd>{{t "Internet traffic routed through it, including anything the application leaves unencrypted." "Lalu lintas internet yang melewatinya, termasuk data yang tidak dienkripsi aplikasi."}}</dd>
+                <dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Unencrypted application traffic." "Lalu lintas aplikasi yang tidak terenkripsi."}}</dd>
+                <dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Content the application encrypts end to end." "Isi pesan yang dienkripsi aplikasi dari ujung ke ujung."}}</dd>
+                <dt>{{t "Protect it" "Pengamanan"}}</dt><dd>{{t "Approve only exit nodes you control. In the Linux lab an administrator must approve each one." "Setujui hanya exit node yang Anda kendalikan. Di lab Linux, tiap exit node perlu persetujuan administrator."}}</dd>
+              </dl>
+            </article>
+          </div>
         </div>
-        <div class="trust-plate">
-          <svg class="zones" viewBox="0 0 360 430" role="img" aria-labelledby="tz-t tz-d" data-zones>
-            <title id="tz-t">{{t "Where content is readable" "Di mana isi bisa dibaca"}}</title>
-            <desc id="tz-d">{{t "Content is readable on the devices and, for internet traffic, on the exit node. The relay carries it encrypted. The controller is reached through a TLS proxy and carries no content." "Isi bisa dibaca di perangkat dan, untuk lalu lintas internet, di exit node. Relay membawanya dalam keadaan terenkripsi. Controller dicapai lewat proksi TLS dan tidak membawa isi."}}</desc>
-            <path class="signal" d="M180 66V108M130 131H64V196M230 131H296V196"/>
-            <path class="path" d="M116 219H244M64 242V311H130M230 311H296V242"/>
-            <path class="clear" d="M322 242V376"/>
-            <g class="zone" data-zone="controller"><rect x="118" y="16" width="124" height="50"/><text x="180" y="46">Controller</text></g>
-            <g class="zone" data-zone="proxy"><rect x="118" y="108" width="124" height="46"/><text x="180" y="136">{{t "TLS proxy" "Proksi TLS"}}</text></g>
-            <g class="zone reads" data-zone="endpoint"><rect x="12" y="196" width="104" height="46"/><text x="64" y="224">{{t "Device" "Perangkat"}}</text></g>
-            <g class="zone reads" data-zone="exit"><rect x="244" y="196" width="104" height="46"/><text x="296" y="224">Exit node</text></g>
-            <g class="zone" data-zone="relay"><rect x="130" y="288" width="100" height="46"/><text x="180" y="316">Relay</text></g>
-            <text x="312" y="396" text-anchor="middle">Internet</text>
-            <g class="key"><rect class="full" x="12" y="366" width="14" height="14"/><text x="34" y="378">{{t "can read content" "bisa membaca isi"}}</text><rect x="12" y="392" width="14" height="14"/><text x="34" y="404">{{t "cannot read content" "tidak bisa membaca isi"}}</text></g>
-          </svg>
-        </div>
-        <div class="trust-list">
-          <article id="zone-endpoint" data-zone="endpoint" data-claim="C-09">
-            <h3>{{t "Your device" "Perangkat Anda"}}</h3>
-            <dl><div><dt>{{t "Sees" "Melihat"}}</dt><dd>{{t "Its own traffic in plain text, and its private keys" "Lalu lintasnya sendiri sebagai teks biasa, dan kunci privatnya"}}</dd></div>
-            <div><dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "What it sends and accepts" "Apa yang dikirim dan diterimanya"}}</dd></div>
-            <div><dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Traffic between other devices" "Lalu lintas antara perangkat lain"}}</dd></div>
-            <div><dt>{{t "Protect it" "Lindungi"}}</dt><dd>{{t "Keep root to yourself. Remove a lost device in the console" "Batasi akses root. Hapus perangkat yang hilang di konsol"}}</dd></div></dl>
-          </article>
-          <article id="zone-controller" data-zone="controller" data-claim="C-22">
-            <h3>Controller</h3>
-            <dl><div><dt>{{t "Sees" "Melihat"}}</dt><dd>{{t "Accounts, devices, public keys, addresses and rules" "Akun, perangkat, kunci publik, alamat dan aturan"}}</dd></div>
-            <div><dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Membership and rules. Whoever takes it over can add a device of their own" "Keanggotaan dan aturan. Siapa pun yang menguasainya bisa menambah perangkatnya sendiri"}}</dd></div>
-            <div><dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Traffic between your devices, or their private keys" "Lalu lintas antara perangkat Anda, atau kunci privatnya"}}</dd></div>
-            <div><dt>{{t "Protect it" "Lindungi"}}</dt><dd>{{t "Run it on a server you trust, use the second factor, read the audit log" "Jalankan di server yang Anda percayai, pakai faktor kedua, baca log audit"}}</dd></div></dl>
-          </article>
-          <article id="zone-proxy" data-zone="proxy" data-claim="C-23">
-            <h3>{{t "TLS proxy in front of the controller" "Proksi TLS di depan controller"}}</h3>
-            <dl><div><dt>{{t "Sees" "Melihat"}}</dt><dd>{{t "Everything between devices, browsers and controller, console passwords included" "Semua yang lewat antara perangkat, peramban dan controller, termasuk kata sandi konsol"}}</dd></div>
-            <div><dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Those messages" "Pesan-pesan itu"}}</dd></div>
-            <div><dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Traffic between your devices" "Lalu lintas antara perangkat Anda"}}</dd></div>
-            <div><dt>{{t "Protect it" "Lindungi"}}</dt><dd>{{t "A tunnel service such as Cloudflare is such a proxy. End TLS on your own server if you do not want to trust one" "Layanan tunnel seperti Cloudflare adalah proksi semacam itu. Akhiri TLS di server sendiri bila tidak ingin memercayainya"}}</dd></div></dl>
-          </article>
-          <article id="zone-relay" data-zone="relay" data-claim="C-07 C-08">
-            <h3>Relay</h3>
-            <dl><div><dt>{{t "Sees" "Melihat"}}</dt><dd>{{t "Addresses, packet sizes, times, and which two devices talk" "Alamat, ukuran paket, waktu, dan dua perangkat mana yang berkomunikasi"}}</dd></div>
-            <div><dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "It can drop or delay packets. A changed packet is refused by the receiver" "Relay bisa membuang atau menunda paket. Paket yang diubah ditolak penerima"}}</dd></div>
-            <div><dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "The content" "Isinya"}}</dd></div>
-            <div><dt>{{t "Protect it" "Lindungi"}}</dt><dd>{{t "Operate it yourself on a separate server" "Operasikan sendiri di server terpisah"}}</dd></div></dl>
-          </article>
-          <article id="zone-exit" data-zone="exit" data-claim="C-14 C-15">
-            <h3>Exit node</h3>
-            <dl><div><dt>{{t "Sees" "Melihat"}}</dt><dd>{{t "The internet traffic of the devices that use it" "Lalu lintas internet perangkat yang memakainya"}}</dd></div>
-            <div><dt>{{t "Can change" "Bisa mengubah"}}</dt><dd>{{t "Whatever an application sends unencrypted" "Apa pun yang dikirim aplikasi tanpa enkripsi"}}</dd></div>
-            <div><dt>{{t "Cannot read" "Tidak bisa membaca"}}</dt><dd>{{t "Pages and apps that use HTTPS" "Halaman dan aplikasi yang memakai HTTPS"}}</dd></div>
-            <div><dt>{{t "Protect it" "Lindungi"}}</dt><dd>{{t "Approve only devices that you control" "Setujui hanya perangkat yang Anda kendalikan"}}</dd></div></dl>
-          </article>
-        </div>
-        <div class="trust-foot" data-claim="C-26 C-29">
-          <p>{{t "No outside party has reviewed the code yet. A protection against a stolen controller, the network lock, is proposed and not built." "Belum ada pihak luar yang meninjau kodenya. Perlindungan terhadap controller yang dikuasai orang lain, network lock, baru diusulkan dan belum dibuat."}}</p>
-          <p><a href="{{.Docs}}security/">{{t "Read the threat model" "Baca model ancamannya"}}</a></p>
-        </div>
+        <p class="actions"><a href="{{.Docs}}security/">{{t "Read the threat model" "Baca model ancaman"}}</a></p>
       </div>
     </section>
 
-    <section class="wrap" id="status">
-      <div class="heading">
-        <h2>{{t "Know exactly what is ready." "Ketahui persis apa yang sudah siap."}}</h2>
-        <p data-claim="C-20 C-21">{{t "No part is marked as verified yet, because nothing has run outside the lab for this list. There is no release and no download." "Belum ada bagian yang berstatus terverifikasi, karena belum ada yang dijalankan di luar lab untuk daftar ini. Belum ada rilis dan belum ada unduhan."}}</p>
+    <section class="wrap chapter status" id="status" data-claim="C-20 C-21">
+      <div class="readiness">
+        <div>
+          <p class="label">{{t "Project status" "Status proyek"}} / <time datetime="{{.Checked}}">{{.CheckedText}}</time></p>
+          <h2>{{t "Know exactly what is ready." "Lihat apa saja yang sudah siap."}}</h2>
+        </div>
+        <p data-claim="C-03 C-18 C-19 C-20 C-21">{{t "No platform has been verified outside the lab. There is no release or download. Nobody has used Zedhub in production." "Belum ada platform yang terverifikasi di luar lab. Belum ada rilis atau unduhan. Zedhub belum pernah dipakai di produksi."}}</p>
       </div>
+      <p class="scope" data-claim="C-13 C-14 C-15">{{t "In the Linux lab, you can turn on device lookup by name. Subnet routes and exit nodes need administrator approval. An exit node can read data the application does not encrypt." "Di lab Linux, Anda bisa mengaktifkan pencarian perangkat berdasarkan nama. Rute subnet dan exit node perlu persetujuan administrator. Exit node bisa membaca data yang tidak dienkripsi aplikasi."}}</p>
       <ul class="ledger">{{range .Status}}
         <li data-claim="{{.Claims}}">
           <h3>{{.Name}}</h3>
@@ -319,54 +501,70 @@
           <p class="proof"><a href="https://github.com/zed378/zedhub/blob/main/{{.Evidence}}">{{t "Evidence" "Bukti"}}<span class="vh">: {{.Name}}</span></a> <span>{{t "Checked" "Diperiksa"}} <time datetime="{{$.Checked}}">{{$.CheckedText}}</time></span></p>
         </li>{{end}}
       </ul>
-      <p class="actions"><a href="{{.Docs}}status/">{{t "What each state means" "Arti setiap status"}}</a></p>
+      <p class="actions"><a href="{{.Docs}}status/">{{t "How to read these states" "Arti tiap status"}}</a></p>
     </section>
 
-    <section class="wrap" id="programs">
-      <div class="heading">
-        <h2>{{t "Four programs. Infrastructure you operate." "Empat program. Infrastruktur yang Anda operasikan."}}</h2>
-        <p data-claim="C-02 C-38">{{t "No hosted Zedhub service exists. You need two servers for a start: one for the controller and one with a public address for the relay. Devices need Linux with systemd and nftables 1.1.3 or 1.1.6." "Tidak ada layanan Zedhub yang dikelola pihak lain. Untuk mulai, Anda perlu dua server: satu untuk controller dan satu dengan alamat publik untuk relay. Perangkat perlu Linux dengan systemd dan nftables 1.1.3 atau 1.1.6."}}</p>
+    <section class="wrap chapter architecture" id="programs" data-claim="C-02 C-38">
+      <div class="requirements" data-claim="C-02 C-38">
+        <p class="label">{{t "Self-hosted architecture" "Arsitektur di server sendiri"}}</p>
+        <h2>{{t "Four programs. Infrastructure you operate." "Empat program. Infrastruktur yang Anda kelola sendiri."}}</h2>
+        <p>{{t "There is no hosted Zedhub service. You run the controller and relay yourself. The relay needs a public address. Devices need Linux with systemd and nftables 1.1.3 or 1.1.6." "Zedhub tidak menyediakan layanan terkelola. Anda menjalankan controller dan relay sendiri. Relay memerlukan alamat publik. Perangkat memerlukan Linux dengan systemd dan nftables 1.1.3 atau 1.1.6."}}</p>
+        <p class="actions"><a href="{{.Docs}}self-hosting/">{{t "Set up the servers" "Siapkan server"}}</a> <a href="{{.Docs}}quickstart/">{{t "Test two devices" "Uji dua perangkat"}}</a></p>
       </div>
-      <div class="deploy" data-claim="C-02 C-09 C-10 C-16 C-17">
-        <div class="site-block">
-          <h3>{{t "On your servers" "Di server Anda"}}</h3>
-          <dl>
-            <div><dt><code>zedhub-controller</code></dt><dd>{{t "Keeps networks, public keys and rules. Serves the API and the console, which is tested by automated browsers only." "Menyimpan jaringan, kunci publik dan aturan. Menyajikan API dan konsol, yang baru diuji oleh peramban otomatis."}}</dd></div>
-            <div><dt><code>zedhub-relay</code></dt><dd>{{t "Tells devices their outside address and passes on encrypted packets." "Memberi tahu perangkat alamat luarnya dan meneruskan paket terenkripsi."}}</dd></div>
-          </dl>
-        </div>
-        <p class="link" aria-hidden="true"><span>{{t "outbound connections only" "hanya koneksi keluar"}}</span></p>
-        <div class="site-block">
-          <h3>{{t "On every device" "Di setiap perangkat"}}</h3>
-          <dl>
-            <div><dt><code>zedhubd</code></dt><dd>{{t "Makes the keys, runs the WireGuard tunnel and filters incoming packets." "Membuat kunci, menjalankan tunnel WireGuard dan menyaring paket masuk."}}</dd></div>
-            <div><dt><code>zedhub</code></dt><dd>{{t "The command that you type to join, look at the state and test a connection." "Perintah yang Anda ketik untuk bergabung, melihat keadaan dan menguji koneksi."}}</dd></div>
-          </dl>
-        </div>
+      <div class="installation" data-claim="C-01 C-02 C-09 C-10 C-11 C-22 C-27 C-36 C-38">
+        <svg viewBox="0 0 324 239" role="img" aria-labelledby="install-title install-desc">
+          <title id="install-title">{{t "Where the programs run" "Tempat tiap program berjalan"}}</title>
+          <desc id="install-desc">{{t "The agent and command run on the device. The agent connects to the controller and relay on your servers." "Agen dan perintah berjalan di perangkat. Agen terhubung ke controller dan relay di server Anda."}}</desc>
+          <path class="control-wire" d="M80 66V122L162 163"/>
+          <path class="wire via-relay" d="M244 66V122L162 163"/>
+          <use href="#controller-unit" transform="translate(80 65) scale(.64)"/>
+          <use href="#rack" transform="translate(244 65) scale(.64)"/>
+          <use href="#notebook" transform="translate(162 183) scale(.6)"/>
+          <g class="center">
+            <text x="80" y="109">zedhub-controller</text><text x="244" y="109">zedhub-relay</text>
+            <text x="162" y="232">zedhubd + zedhub</text>
+          </g>
+        </svg>
+        <dl>
+          <dt><code>zedhub-controller</code></dt><dd>{{t "Decides membership and tells each device which peers it can see." "Menentukan keanggotaan dan memberi tahu tiap perangkat siapa saja yang bisa dilihatnya."}}</dd>
+          <dt><code>zedhub-relay</code></dt><dd>{{t "In the Linux lab, it tells devices their external addresses and forwards encrypted packets." "Di lab Linux, relay memberi tahu perangkat alamat eksternalnya dan meneruskan paket terenkripsi."}}</dd>
+          <dt><code>zedhubd</code></dt><dd>{{t "Creates the device keys, runs WireGuard and checks incoming packets on Linux." "Membuat kunci perangkat, menjalankan WireGuard, dan memeriksa paket masuk di Linux."}}</dd>
+          <dt><code>zedhub</code></dt><dd>{{t "The command-line tool. On Linux, run" "Alat baris perintah. Di Linux, jalankan"}} <code>zedhub netcheck</code> {{t "to check what the device can reach." "untuk memeriksa tujuan yang bisa dijangkau perangkat."}}</dd>
+        </dl>
       </div>
-      <p class="actions"><a href="{{.Docs}}self-hosting/">{{t "Set up your own servers" "Siapkan server Anda sendiri"}}</a></p>
     </section>
 
-    <section class="close" id="start">
+    <section class="chapter closing" id="start" data-claim="C-02 C-20 C-21">
       <div class="wrap">
         <h2>{{t "Build your own private network." "Bangun jaringan pribadi Anda sendiri."}}</h2>
-        <p data-claim="C-20 C-21">{{t "Pre-release. Review platform requirements and known limitations before deployment." "Pra-rilis. Periksa syarat platform dan batasan yang diketahui sebelum memasangnya."}}</p>
-        <p class="actions"><a class="button" href="{{.Docs}}">{{t "Read the documentation" "Baca dokumentasi"}}</a> <a class="control" href="https://github.com/zed378/zedhub">{{t "Explore the source" "Lihat kode sumber"}}</a></p>
+        <div>
+          <p>{{t "Pre-release. Review platform requirements and known limitations before deployment." "Prarilis. Periksa persyaratan platform dan batasan yang diketahui sebelum memasang Zedhub."}}</p>
+          <p class="actions"><a class="button" href="{{.Docs}}">{{t "Read the documentation" "Baca dokumentasi"}}</a> <a href="https://github.com/zed378/zedhub">{{t "Explore the source" "Lihat kode sumber"}}</a></p>
+        </div>
       </div>
     </section>
   </main>
-
   <footer class="foot">
-    <div class="wrap foot-row">
-      <nav aria-label="{{t "Footer" "Kaki halaman"}}">
+    <div class="wrap colophon">
+      <p data-claim="C-24">Zedhub<br><a href="https://github.com/zed378/zedhub/blob/main/LICENSE">{{t "Apache-2.0 license" "Lisensi Apache-2.0"}}</a></p>
+      <nav aria-label="{{t "Product" "Produk"}}">
+        <a href="#product">{{t "Product" "Produk"}}</a>
+        <a href="#evidence">{{t "Lab results" "Hasil uji"}}</a>
+        <a href="#access">{{t "Access rules" "Aturan akses"}}</a>
+        <a href="#security">{{t "Trust boundaries" "Batas kepercayaan"}}</a>
+      </nav>
+      <nav aria-label="{{t "Reference" "Referensi"}}">
         <a href="{{.Docs}}">{{t "Documentation" "Dokumentasi"}}</a>
         <a href="{{.Docs}}security/">{{t "Threat model" "Model ancaman"}}</a>
-        <a href="{{.Docs}}evidence/">{{t "Test evidence" "Bukti pengujian"}}</a>
         <a href="https://github.com/zed378/zedhub/blob/main/TASKS/PROGRESS.md">{{t "Progress log" "Catatan kemajuan"}}</a>
-        <a href="https://github.com/zed378/zedhub/issues">{{t "Issues" "Laporan masalah"}}</a>
         <a href="https://github.com/zed378/zedhub/security/advisories/new">{{t "Report a vulnerability" "Laporkan kerentanan"}}</a>
       </nav>
-      <p data-claim="C-24">{{t "Apache-2.0 license." "Lisensi Apache-2.0."}} {{t "Status checked on" "Status diperiksa pada"}} <time datetime="{{.Checked}}">{{.CheckedText}}</time>.</p>
+      <nav aria-label="{{t "Project and settings" "Proyek dan pengaturan"}}">
+        <a href="https://github.com/zed378/zedhub">GitHub</a>
+        <a href="https://github.com/zed378/zedhub/issues">{{t "Issues" "Laporan masalah"}}</a>
+        <a href="{{.OtherURL}}" lang="{{t "id" "en"}}" hreflang="{{t "id" "en"}}">{{t "Bahasa Indonesia" "English"}}</a>
+        <a href="#preferences" data-preferences hidden>{{t "Theme settings" "Pengaturan tema"}}</a>
+      </nav>
     </div>
   </footer>
 </body>

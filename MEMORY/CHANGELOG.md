@@ -14,6 +14,7 @@ Evidence: [round 113 record](records/2026-12-30-P4-10-round113-help-and-phase-3-
 
 ## 2026-12-30: Documentation pages on the site
 
+- The start page of the site is new (ADR-229): path diagram, NAT table with reasons, trust boundaries and a list of product states from one file. The documentation has two more pages, "Project status" and "Test evidence".
 - The site has 14 documentation pages in English and Indonesian, with a sidebar and a search (ADR-228). They describe what the code does now. Tests compare both languages and look up options, settings and routes in the source.
 - Landing page: a link to the documentation, a theme that the browser remembers, and fixes for small windows with large text.
 

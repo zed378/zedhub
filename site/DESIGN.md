@@ -1,27 +1,28 @@
-# Landing page design
+# Design of the site
 
-**Status:** redesigned from scratch on 2026-12-30 in the **Visual Story / Interactive First** direction chosen by the owner.
+**Direction:** "Private Infrastructure", chosen by the owner on 2026-12-30 (ADR-229). Industrial product catalogue, network diagram and editorial page, with little decoration. It replaces the interactive first screen of the same day.
 
-**Reader:** a person who runs Linux servers for a small group and has devices behind home routers or carrier NAT. The first screen is the interactive topology simulator itself; text stays minimal and supports the visual story below.
+**Reader:** a person who runs Linux servers for a small group and has devices behind home routers or carrier NAT. After the first two sections this person can say what Zedhub does, and after the seventh what is not ready.
 
-Dials (antislop): energy 3, rhythm 3, motion 2.
+Dials (antislop): energy 2, rhythm 3, motion 2.
 
 | Decision | Reason |
 |---|---|
-| Full-viewport interactive topology stage on arrival | Lets visitors immediately test real NAT scenarios, switch Direct vs Relay, and trace packet encryption boundaries before reading paragraphs |
-| Minimal single-line header | Keeps focus on the interactive stage while giving one-click access to Matrix, Access, Status, Limits, Docs, theme, and language |
-| Exact palette tokens of `console/src/app.css` | Matches the product UI in both light and dark modes with verified WCAG AA contrast |
-| Scenario chips grounded in lab data (`C-05`) | Home + Office resolves direct; Symmetric + CGNAT and Symmetric + Symmetric fall back to relay |
-| Trimmed section copy and reordered story | Matrix follows the simulator directly, then the real console screenshot, compact status ledger, four-program dock, and dark limits wall |
-| Bounded packet trace animation (`motion 2`) | One cycle per click, synchronized with a live status readout; stops under `prefers-reduced-motion: reduce` |
-| Self-hosted `site.js` (`script-src 'self'`) | Zero cookies and zero external requests |
+| Own colors in `public/tokens.css`, no longer those of the console | The owner gave the palette. Warm grey and one burnt orange separate the public site from the tool. The mark keeps its green, because `icon/` fixes it |
+| Dark and light are equal and follow the system | The owner asked for both. A button changes the choice |
+| Orange marks the main action, the relay path and the chosen item; green marks the direct path | Each color has one meaning, and a word or a shape always says the same |
+| Geist for text, IBM Plex Mono for labels, measured values and commands | Two families, from the owner's list. Both are served from the site ([licenses](THIRD_PARTY_ASSETS.md)) |
+| Corners of 4 px and 6 px, thin lines, no shadows, no icons | The diagrams are the pictures of this product |
+| Every section has its own form: headline with diagram, steps beside a sequence, two columns, table with explanation, gates in a row, dark band with zones, list of states | The content differs, so a row of equal cards would hide it |
 
-**Motif:** diagonal hatch marks encrypted data in transit (and inside the relay); plaintext appears only inside endpoint devices.
+**Diagrams:** inline SVG with a title and a description. The first has a wide and a tall version, and only one is shown, so its words stay readable on a phone. The others are drawn 360 units wide for the same reason. A path that is in use is thick; one that is not is thin.
 
-**Plate:** two inline SVGs with the same facts, one wide and one tall. Only one is displayed at a time so a screen reader meets one.
+**Motion:** packets move only after a click on the two buttons below the first diagram, once. Scrolling marks the step or the zone beside the text. With reduced motion nothing moves, and the text says the same. There are no entrance animations.
 
-**Chart:** a real HTML table. Each cell holds its word; hover highlights row and column and updates the readout.
+**Without scripts** the page shows every explanation and the open menu.
 
-**Documentation pages** (`docs.css`): the same tokens and type, but no figures, no motion and one text column of at most 46rem. The sidebar shows all pages, the right column the sections of this one. Below 62rem the sidebar becomes a menu. Without scripts every page stays readable and the menu is open.
+**Status and lab result:** `content/status.json` and `content/nat.json` feed the start page and the documentation. No text repeats a state by hand.
 
-Targets: WCAG 2.2 AA, controls at least 44 px high, no sideways scroll from 320 px. No conformance is claimed before a person has tested the page with a screen reader.
+**Documentation pages** (`docs.css`) use the same tokens and fonts, without figures or motion, in one text column of at most 46rem. The sidebar shows all pages, the right column the sections of this one. Below 62rem the sidebar becomes a menu.
+
+Targets: WCAG 2.2 AA, controls at least 44 px high, no sideways scroll of the page from 320 px, also with text at 200%. LCP at most 2.5 s, INP at most 200 ms, CLS at most 0.1. No conformance is claimed before a person has tested the page with a screen reader.

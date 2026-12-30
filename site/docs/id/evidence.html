@@ -1,0 +1,58 @@
+<!-- source: docs/TESTING/01-NAT-LAB.md -->
+<h1>Bukti pengujian</h1>
+<p class="lead">Cara jalur antarperangkat diuji, apa hasilnya, dan apa yang tidak bisa ditunjukkan lab.</p>
+
+<h2 id="method">Metode</h2>
+<p>Lab berjalan di satu VM Linux. Setiap perangkat, router dan server berada di network namespace sendiri, sehingga kernel memisahkannya seperti komputer di jaringan berbeda. Router-nya adalah penyaring paket Linux yang bertindak seperti lima jenis NAT yang umum.</p>
+<p>Sebuah skrip menghubungkan dua perangkat di balik setiap pasangan jenis router secara berurutan, lalu menunggu sampai lalu lintas langsung atau tetap di relay. Skrip gagal bila sebuah pasangan memakai jalur lain dari yang diharapkan.</p>
+
+<h2 id="types">Lima jenis router</h2>
+<div class="table" role="region" aria-labelledby="types">
+<table>
+  <thead><tr><th scope="col">Jenis</th><th scope="col">Paket yang dibiarkan masuk</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Full cone</th><td>Dari siapa pun, setelah perangkat pernah mengirim sesuatu</td></tr>
+    <tr><th scope="row">Restricted cone</th><td>Dari alamat yang pernah dikirimi perangkat</td></tr>
+    <tr><th scope="row">Port-restricted</th><td>Dari alamat dan port persis yang pernah dikirimi perangkat</td></tr>
+    <tr><th scope="row">Symmetric</th><td>Seperti port-restricted, dan memakai port luar baru untuk setiap tujuan</td></tr>
+    <tr><th scope="row">CGNAT</th><td>Dua router berurutan: port-restricted di rumah dan restricted cone di penyedia, yang berbagi alamatnya di antara pelanggan</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="result">Hasil setiap pasangan</h2>
+<p>27 Desember 2026, commit <code>be7d487</code>: 25 dari 25 pasangan terhubung, 20 langsung dan 5 lewat relay. Router simetris perlu relay bila sisi lain hanya menerima port persis, karena Zedhub tidak menebak port.</p>
+<div class="table pairs" role="region" aria-labelledby="result">
+<table>
+  <thead><tr><th scope="col">Jenis router</th>{{range .Nat}}<th scope="col">{{.Name}}</th>{{end}}</tr></thead>
+  <tbody>
+{{range .Nat}}    <tr><th scope="row">{{.Name}}</th>{{range .Cells}}<td{{if .Relay}} class="via"{{end}}>{{.Label}}</td>{{end}}</tr>
+{{end}}  </tbody>
+</table>
+</div>
+
+<h2 id="times">Waktu terukur</h2>
+<div class="table" role="region" aria-labelledby="times">
+<table>
+  <thead><tr><th scope="col">Pengukuran</th><th scope="col">Hasil</th><th scope="col">Target</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Sampai lalu lintas langsung, 20 pasangan</th><td>7.2 dtk di p95</td><td>10 dtk</td></tr>
+    <tr><th scope="row">Lalu lintas aman pertama, 10 sampel</th><td>41 md di p95</td><td>1 dtk</td></tr>
+    <tr><th scope="row">Pindah dari langsung ke relay, 5 sampel</th><td>10.3 dtk sampai 10.5 dtk</td><td>12 dtk</td></tr>
+    <tr><th scope="row">Alamat atau router baru, langsung lagi</th><td>9.8 dtk dan 11.1 dtk</td><td>45 dtk</td></tr>
+    <tr><th scope="row">Tambahan waktu pulang pergi lewat relay, 1200 byte</th><td>0.5 md di p95</td><td>5 md</td></tr>
+  </tbody>
+</table>
+</div>
+<p>p95 berarti 95 dari 100 nilai berada di angka itu atau di bawahnya. Semua program berbagi satu komputer, jadi waktunya tidak memuat jarak sungguhan. Tabel ini memakai titik sebagai tanda desimal.</p>
+
+<h2 id="limits">Yang tidak ditunjukkan</h2>
+<ul>
+  <li>Tidak ada router, penyedia atau jaringan seluler sungguhan yang ikut.</li>
+  <li>Tidak ada perangkat yang menjalankan Windows atau macOS.</li>
+  <li>Tidak ada koneksi yang lewat proksi HTTP.</li>
+  <li>Mesin itu mengerjakan hal lain pada waktu yang sama.</li>
+</ul>
+
+<h2 id="repeat">Periksa sendiri</h2>
+<p><a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md">Catatan pengujian ini</a> juga memuat percobaan yang gagal sebelumnya. Skripnya <a href="https://github.com/zed378/zedhub/blob/main/test/lab/matrix.sh">matrix.sh</a>, dan <a href="https://github.com/zed378/zedhub/blob/main/test/lab/README.md">catatan lab</a> menjelaskan kebutuhannya. Pakai mesin yang boleh rusak, karena lab memerlukan root.</p>

@@ -1,0 +1,58 @@
+<!-- source: docs/TESTING/01-NAT-LAB.md -->
+<h1>Test evidence</h1>
+<p class="lead">How the paths between devices were tested, what came out, and what the lab cannot show.</p>
+
+<h2 id="method">Method</h2>
+<p>The lab runs on one Linux VM. Each device, each router and each server lives in its own network namespace, so the kernel separates them like computers on different networks. The routers are Linux packet filters that act like five common types of NAT.</p>
+<p>A script connects two devices behind every ordered pair of router types and waits until traffic is direct or stays on the relay. It fails when a pair takes another path than expected.</p>
+
+<h2 id="types">The five router types</h2>
+<div class="table" role="region" aria-labelledby="types">
+<table>
+  <thead><tr><th scope="col">Type</th><th scope="col">Which packets it lets in</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Full cone</th><td>From anybody, once the device has sent something</td></tr>
+    <tr><th scope="row">Restricted cone</th><td>From addresses that the device has sent to</td></tr>
+    <tr><th scope="row">Port-restricted</th><td>From the exact address and port that the device has sent to</td></tr>
+    <tr><th scope="row">Symmetric</th><td>Like port-restricted, and it uses a new outside port for every destination</td></tr>
+    <tr><th scope="row">CGNAT</th><td>Two routers in a row: a port-restricted one at home and a restricted cone at the provider, which shares its address between customers</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="result">Result for each pair</h2>
+<p>27 December 2026, commit <code>be7d487</code>: 25 of 25 pairs connected, 20 directly and 5 through the relay. A symmetric router needs the relay when the other side accepts only an exact port, because Zedhub does not guess ports.</p>
+<div class="table pairs" role="region" aria-labelledby="result">
+<table>
+  <thead><tr><th scope="col">Router types</th>{{range .Nat}}<th scope="col">{{.Name}}</th>{{end}}</tr></thead>
+  <tbody>
+{{range .Nat}}    <tr><th scope="row">{{.Name}}</th>{{range .Cells}}<td{{if .Relay}} class="via"{{end}}>{{.Label}}</td>{{end}}</tr>
+{{end}}  </tbody>
+</table>
+</div>
+
+<h2 id="times">Measured times</h2>
+<div class="table" role="region" aria-labelledby="times">
+<table>
+  <thead><tr><th scope="col">Measurement</th><th scope="col">Result</th><th scope="col">Target</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Until traffic is direct, 20 pairs</th><td>7.2 s at p95</td><td>10 s</td></tr>
+    <tr><th scope="row">First secure traffic, 10 samples</th><td>41 ms at p95</td><td>1 s</td></tr>
+    <tr><th scope="row">Change from direct to relay, 5 samples</th><td>10.3 s to 10.5 s</td><td>12 s</td></tr>
+    <tr><th scope="row">New address or router, direct again</th><td>9.8 s and 11.1 s</td><td>45 s</td></tr>
+    <tr><th scope="row">Extra round trip through the relay, 1200 bytes</th><td>0.5 ms at p95</td><td>5 ms</td></tr>
+  </tbody>
+</table>
+</div>
+<p>p95 means that 95 of 100 values are at or below it. All programs shared one computer, so the times contain no real distance.</p>
+
+<h2 id="limits">What this does not show</h2>
+<ul>
+  <li>No real router, provider or mobile network took part.</li>
+  <li>No device ran Windows or macOS.</li>
+  <li>No connection went through an HTTP proxy.</li>
+  <li>The machine did other work at the same time.</li>
+</ul>
+
+<h2 id="repeat">Check it yourself</h2>
+<p>The <a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md">record of this run</a> lists the failed runs before it too. The script is <a href="https://github.com/zed378/zedhub/blob/main/test/lab/matrix.sh">matrix.sh</a>, and the <a href="https://github.com/zed378/zedhub/blob/main/test/lab/README.md">lab notes</a> explain what it needs. Use a machine that you can throw away, because the lab needs root.</p>

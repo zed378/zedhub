@@ -22,17 +22,18 @@ import (
 	"time"
 )
 
-//go:embed public docs headers.example
+//go:embed public docs home content headers.example
 var embedded embed.FS
 
 // The list is fixed, because a type from the host's tables could differ.
 var contentTypes = map[string]string{
-	".html": "text/html; charset=utf-8",
-	".css":  "text/css; charset=utf-8",
-	".js":   "text/javascript; charset=utf-8",
-	".png":  "image/png",
-	".svg":  "image/svg+xml",
-	".txt":  "text/plain; charset=utf-8",
+	".html":  "text/html; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".png":   "image/png",
+	".svg":   "image/svg+xml",
+	".txt":   "text/plain; charset=utf-8",
+	".woff2": "font/woff2",
 }
 
 type page struct {
@@ -82,6 +83,13 @@ func load(files fs.FS) (*site, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	home, err := loadHome(files)
+	if err != nil {
+		return nil, err
+	}
+	for url, data := range home {
+		s.add(url, contentTypes[".html"], data)
 	}
 	docs, err := loadDocs(files)
 	if err != nil {

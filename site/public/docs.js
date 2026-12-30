@@ -42,6 +42,7 @@
 	};
 	reach();
 	addEventListener('resize', reach);
+	document.fonts.ready.then(reach); // the late font changes the width of a line
 
 	const links = new Map([...document.querySelectorAll('.sections a')].map((a) => [a.hash.slice(1), a]));
 	const seen = new IntersectionObserver(

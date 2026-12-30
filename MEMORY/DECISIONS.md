@@ -4329,3 +4329,26 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: publish `docs/` as it is (states plans as facts); a site generator (one more set of packages to review); pages written by hand with a copied frame (28 copies that drift apart).
 
 **Consequences**: A change to a command, an option, a setting or a route updates the page in both languages in the same change.
+
+## ADR-229 — New design of the site, with one source for the state of the product
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted; replaces the design points of ADR-224 |
+| Task | P4-11 |
+| Decision maker | Product owner for the direction, palette, page order and fonts, through a design brief; orchestrator, by delegation, for points 1 to 5. The owner can reopen every point |
+
+**Context**: The owner asked for a site that shows the engineering evidence and the trust boundaries without the look of a template. The state of each platform stood in several texts, which can drift apart.
+
+**Decision**:
+
+1. The site has its own colors in `site/public/tokens.css`. They no longer have to equal those of the console. The mark stays as in ADR-225. Some values of the brief are darker or lighter here, so that text reaches a contrast of 4.5 and controls 3.
+2. The fonts are Geist and IBM Plex Mono, served from the site. `site/THIRD_PARTY_ASSETS.md` lists every asset of other people with its license.
+3. `site/content/status.json` and `site/content/nat.json` are the only source for the state and the lab result. The states are verified, lab tested, built but unverified, in progress, planned and out of scope. A build is no evidence for the first two.
+4. The site stays plain HTML from one Go program. It does not move into the SvelteKit console.
+5. `noindex` stays, so there is no sitemap yet.
+
+**Alternatives considered**: Share the tokens with the console (the console would change its look without a request). SvelteKit for the site (a build step and more packages, for a page with one small script). An icon library and a 3D scene (nothing on the page needs them).
+
+**Consequences**: The console and the site look different until somebody aligns them. A change of a platform state edits one file, and both languages follow.

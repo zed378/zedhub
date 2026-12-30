@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
-const slugs = ['', 'quickstart/', 'self-hosting/', 'concepts/', 'access-rules/', 'security/', 'devices/', 'dns/', 'routing/', 'console/', 'operations/', 'cli/', 'configuration/', 'api/'];
+const slugs = ['', 'quickstart/', 'self-hosting/', 'concepts/', 'access-rules/', 'security/', 'devices/', 'dns/', 'routing/', 'console/', 'operations/', 'cli/', 'configuration/', 'api/', 'status/', 'evidence/'];
 const languages = { en: { home: '/docs/', word: 'nftables', none: 'Nothing found' }, id: { home: '/id/docs/', word: 'nftables', none: 'Tidak ada hasil' } } as const;
 
 for (const [lang, { home, word, none }] of Object.entries(languages)) {

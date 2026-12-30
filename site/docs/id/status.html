@@ -1,0 +1,49 @@
+<!-- source: TASKS/PROGRESS.md -->
+<h1>Status proyek</h1>
+<p class="lead">Apa yang sudah diuji, apa yang baru ditulis, dan apa yang belum ada.</p>
+
+<h2 id="parts">Bagian produk</h2>
+<p>Diperiksa pada <time datetime="{{.Checked}}">{{.CheckedText}}</time>. Build yang berhasil tidak dihitung sebagai dukungan: bagian yang baru bisa dibangun diberi tanda belum diverifikasi.</p>
+<div class="table" role="region" aria-labelledby="parts">
+<table>
+  <thead><tr><th scope="col">Bagian</th><th scope="col">Status</th><th scope="col">Catatan</th><th scope="col">Bukti</th></tr></thead>
+  <tbody>
+{{range .Status}}    <tr><th scope="row">{{.Name}}</th><td><span class="state" data-state="{{.State}}">{{.Label}}</span></td><td>{{.Text}}</td><td><a href="https://github.com/zed378/zedhub/blob/main/{{.Evidence}}">Catatan<span class="vh">: {{.Name}}</span></a></td></tr>
+{{end}}
+  </tbody>
+</table>
+</div>
+
+<h2 id="states">Arti setiap status</h2>
+<div class="table" role="region" aria-labelledby="states">
+<table>
+  <thead><tr><th scope="col">Status</th><th scope="col">Arti</th></tr></thead>
+  <tbody>
+{{range .States}}    <tr><th scope="row"><span class="state" data-state="{{.State}}">{{.Label}}</span></th><td>{{.Means}}</td></tr>
+{{end}}
+  </tbody>
+</table>
+</div>
+
+<h2 id="platforms">Tempat berjalannya</h2>
+<div class="table" role="region" aria-labelledby="platforms">
+<table>
+  <thead><tr><th scope="col">Program</th><th scope="col">Sistem</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>zedhubd</code> dan <code>zedhub</code></th><td>Linux di amd64, arm64 dan armv7, dengan systemd dan <code>nftables</code> 1.1.3 atau 1.1.6. Baru diuji di amd64.</td></tr>
+    <tr><th scope="row"><code>zedhub-controller</code></th><td>Linux di amd64 dan arm64. Baru diuji di amd64.</td></tr>
+    <tr><th scope="row"><code>zedhub-relay</code></th><td>Linux di amd64 dan arm64. Baru diuji di amd64.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Ubuntu 24.04 memakai <code>nftables</code> yang lebih lama, dan agen menolak berjalan di sana.</p>
+
+<h2 id="release">Sebelum rilis pertama</h2>
+<p>Hal-hal ini masih terbuka:</p>
+<ul>
+  <li>Unduhan bertanda tangan. Saat ini Anda membangun programnya sendiri, seperti di <a href="{{.DocsHome}}quickstart/">Mulai cepat</a>.</li>
+  <li>Pencadangan dan pemulihan controller yang sudah diuji.</li>
+  <li>Tinjauan oleh orang di luar proyek.</li>
+  <li>Pengujian dengan router sungguhan, dan di komputer Windows dan Mac.</li>
+</ul>
+<p><a href="https://github.com/zed378/zedhub/blob/main/TASKS/PROGRESS.md">Catatan kemajuan</a> memuat setiap pekerjaan.</p>

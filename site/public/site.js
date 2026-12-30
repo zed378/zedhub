@@ -1,161 +1,110 @@
-(() => {
-	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+// Every text is in the page. Without this file the page shows all explanations at once.
+document.documentElement.classList.add('js');
 
-	// Theme switching is handled by theme.js (loaded before paint).
+const all = (selector, within = document) => [...within.querySelectorAll(selector)];
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-	// Interactive topology simulator (scenarios, direct/relay switch, packet trace).
-	const stage = document.querySelector('[data-topology]');
-	const scenarioBtns = [...document.querySelectorAll('[data-scenario]')];
-	const modeBtns = [...document.querySelectorAll('[data-path-btn]')];
-	const traceBtn = document.querySelector('[data-trace-btn]');
-	const readout = document.querySelector('[data-sim-readout]');
-	let timers = [];
+const menuButton = document.querySelector('[data-menu]');
+const menu = document.querySelector('#menu');
+const openMenu = (open) => {
+	menu.classList.toggle('open', open);
+	menuButton.setAttribute('aria-expanded', String(open));
+};
+menuButton.hidden = false;
+menuButton.addEventListener('click', () => openMenu(!menu.classList.contains('open')));
+menu.addEventListener('click', (event) => event.target.closest('a') && openMenu(false));
+document.addEventListener('keydown', (event) => {
+	if (event.key !== 'Escape' || !menu.classList.contains('open')) return;
+	openMenu(false);
+	menuButton.focus();
+});
 
-	const stopTrace = () => {
-		for (const id of timers) window.clearTimeout(id);
-		timers = [];
-		if (stage) delete stage.dataset.tracing;
-		if (traceBtn) {
-			traceBtn.disabled = false;
-			if (traceBtn.dataset.idle) traceBtn.textContent = traceBtn.dataset.idle;
-		}
+const topology = document.querySelector('[data-topology]');
+const showPath = (path) => {
+	topology.dataset.path = path;
+	for (const button of all('[data-show]', topology)) button.setAttribute('aria-pressed', String(button.dataset.show === path));
+	for (const text of all('[data-when]', topology)) text.hidden = text.dataset.when !== path;
+};
+let running = [];
+/** One packet takes the relay. When the routers allow it, the next one goes direct. */
+const send = (path) => {
+	for (const animation of running) animation.cancel();
+	running = [];
+	if (calm.matches) return;
+	const travel = (route, delay) => {
+		for (const line of all(`[data-route="${route}"]`, topology))
+			running.push(line.animate([{ opacity: 1, strokeDashoffset: 0 }, { opacity: 1, strokeDashoffset: -97.5 }], { duration: 1300, delay, easing: 'ease-in-out' }));
 	};
+	travel('relay', 0);
+	if (path === 'direct') travel('direct', 1400);
+};
+document.querySelector('[data-switch]').hidden = false;
+showPath('direct');
+for (const button of all('[data-show]', topology))
+	button.addEventListener('click', () => {
+		showPath(button.dataset.show);
+		send(button.dataset.show);
+	});
 
-	const setPath = (mode) => {
-		if (!stage) return;
-		stopTrace();
-		stage.dataset.path = mode;
-		for (const btn of modeBtns) {
-			btn.setAttribute('aria-pressed', String(btn.dataset.pathBtn === mode));
-		}
-		if (readout) {
-			const text = mode === 'relay' ? readout.dataset.relay : readout.dataset.direct;
-			if (text) readout.textContent = text;
-		}
-	};
+/** Tells `mark` which of the elements crosses the middle of the window. */
+const follow = (elements, mark) => {
+	const watcher = new IntersectionObserver((entries) => entries.filter((e) => e.isIntersecting).forEach((e) => mark(e.target)), { rootMargin: '-45% 0px -54% 0px' });
+	for (const element of elements) watcher.observe(element);
+};
+const light = (selector, key) => (target) => {
+	for (const part of all(selector)) part.classList.toggle('now', part.dataset[key] === target.dataset[key]);
+};
+follow(all('.steps [data-step]'), light('[data-sequence] [data-step]', 'step'));
+follow(all('.trust-list [data-zone]'), light('[data-zones] [data-zone]', 'zone'));
 
-	if (stage) {
-		setPath('direct');
-
-		for (const btn of scenarioBtns) {
-			btn.addEventListener('click', () => {
-				for (const other of scenarioBtns) {
-					other.setAttribute('aria-pressed', String(other === btn));
-				}
-				const mode = btn.dataset.mode === 'relay' ? 'relay' : 'direct';
-				setPath(mode);
-			});
-		}
-
-		for (const btn of modeBtns) {
-			btn.addEventListener('click', () => {
-				const mode = btn.dataset.pathBtn === 'relay' ? 'relay' : 'direct';
-				setPath(mode);
-			});
-		}
-
-		if (traceBtn && readout) {
-			traceBtn.addEventListener('click', () => {
-				const mode = stage.dataset.path === 'relay' ? 'relay' : 'direct';
-				stopTrace();
-				void stage.offsetWidth;
-				stage.dataset.tracing = mode;
-				traceBtn.disabled = true;
-				if (traceBtn.dataset.busy) traceBtn.textContent = traceBtn.dataset.busy;
-				if (readout.dataset.origin) readout.textContent = readout.dataset.origin;
-
-				const tMid = reduced.matches ? 250 : 600;
-				const tEnd = reduced.matches ? 550 : mode === 'relay' ? 1750 : 1500;
-				const tDone = reduced.matches ? 850 : mode === 'relay' ? 2350 : 2050;
-
-				timers.push(
-					window.setTimeout(() => {
-						const mid = mode === 'relay' ? readout.dataset.midRelay : readout.dataset.midDirect;
-						if (mid) readout.textContent = mid;
-					}, tMid),
-					window.setTimeout(() => {
-						if (readout.dataset.dest) readout.textContent = readout.dataset.dest;
-					}, tEnd),
-					window.setTimeout(() => {
-						stopTrace();
-					}, tDone)
-				);
-			});
-		}
+const places = all('.menu nav a[href^="#"]');
+follow(all('main > section'), (section) => {
+	for (const link of places) {
+		if (link.hash === `#${section.id}`) link.setAttribute('aria-current', 'location');
+		else link.removeAttribute('aria-current');
 	}
+});
 
-	// 5x5 NAT matrix inspector.
-	const natTable = document.querySelector('#connections table');
-	const natBar = document.querySelector('[data-nat-readout]');
-
-	if (natTable && natBar) {
-		const cols = [...natTable.querySelectorAll('thead th')]
-			.slice(1)
-			.map((th) => th.querySelector('.vh')?.textContent?.trim() ?? '');
-		const cells = [...natTable.querySelectorAll('tbody td')];
-
-		const inspect = (cell, lock) => {
-			const row = cell.closest('tr');
-			if (!row) return;
-			const rowName = row.querySelector('th')?.textContent?.replace(/^\d+\s*/, '').trim() ?? '';
-			const colIndex = [...row.children].indexOf(cell) - 1;
-			const colName = cols[colIndex] ?? '';
-			const isRelay = cell.classList.contains('via');
-			const sep = natBar.dataset.sep ?? ' + ';
-			const label = isRelay ? (natBar.dataset.relay ?? 'relay') : (natBar.dataset.direct ?? 'direct');
-			natBar.textContent = `${rowName}${sep}${colName}: ${label}`;
-			natBar.dataset.state = isRelay ? 'relay' : 'direct';
-
-			if (lock) {
-				for (const c of cells) c.removeAttribute('data-selected');
-				cell.setAttribute('data-selected', 'true');
-			}
-		};
-
-		for (const cell of cells) {
-			cell.addEventListener('mouseenter', () => inspect(cell, false));
-			cell.addEventListener('click', () => inspect(cell, true));
-		}
+const matrix = document.querySelector('[data-matrix]');
+const panel = document.querySelector('[data-why-panel]');
+const title = panel.querySelector('[data-pair]');
+const columns = all('thead th', matrix).map((th) => th.textContent);
+const cells = all('tbody tr', matrix).map((row) =>
+	all('td', row).map((td, c) => {
+		const button = document.createElement('button');
+		const pair = `${row.querySelector('th').textContent} + ${columns[c]}`;
+		button.type = 'button';
+		button.tabIndex = -1;
+		button.textContent = td.textContent;
+		button.setAttribute('aria-label', `${pair}: ${td.textContent}`);
+		button.setAttribute('aria-pressed', 'false');
+		button.addEventListener('click', () => choose(button, pair, td.dataset.why));
+		td.replaceChildren(button);
+		return button;
+	})
+);
+const explain = (why) => {
+	for (const text of all('[data-for]', panel)) text.hidden = text.dataset.for !== why;
+};
+function choose(button, pair, why) {
+	for (const other of cells.flat()) {
+		other.setAttribute('aria-pressed', String(other === button));
+		other.tabIndex = other === button ? 0 : -1;
 	}
-
-	// Status filter.
-	const filterBtns = [...document.querySelectorAll('[data-status-filter]')];
-	const items = [...document.querySelectorAll('.status-list li[data-kind]')];
-
-	if (filterBtns.length > 0 && items.length > 0) {
-		const applyFilter = (kind) => {
-			for (const btn of filterBtns) {
-				btn.setAttribute('aria-pressed', String(btn.dataset.statusFilter === kind));
-			}
-			for (const item of items) {
-				item.hidden = !(kind === 'all' || item.dataset.kind === kind);
-			}
-		};
-		for (const btn of filterBtns) {
-			btn.addEventListener('click', () => {
-				if (btn.dataset.statusFilter) applyFilter(btn.dataset.statusFilter);
-			});
-		}
-	}
-
-	// Copy CLI command.
-	for (const btn of document.querySelectorAll('[data-copy]')) {
-		btn.addEventListener('click', async () => {
-			const value = btn.dataset.copy;
-			if (!value) return;
-			const original = btn.dataset.labelDefault ?? btn.textContent;
-			btn.dataset.labelDefault = original ?? '';
-			try {
-				await navigator.clipboard?.writeText(value);
-				btn.textContent = btn.dataset.labelCopied ?? 'Copied';
-				btn.dataset.copied = 'true';
-			} catch {
-				btn.textContent = value;
-			}
-			window.setTimeout(() => {
-				btn.textContent = original;
-				delete btn.dataset.copied;
-			}, 1800);
-		});
-	}
-})();
+	title.textContent = pair;
+	explain(why);
+}
+// Symmetric with CGNAT, a pair that needs the relay.
+cells[3][4].click();
+// The arrow keys move within the table, so that it is one stop for the Tab key and not 25.
+matrix.addEventListener('keydown', (event) => {
+	const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key];
+	const row = cells.findIndex((r) => r.includes(event.target));
+	if (!step || row < 0) return;
+	event.preventDefault();
+	const next = cells[row + step[0]]?.[cells[row].indexOf(event.target) + step[1]];
+	if (!next) return;
+	event.target.tabIndex = -1;
+	next.tabIndex = 0;
+	next.focus();
+});

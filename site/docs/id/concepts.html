@@ -27,7 +27,7 @@
   <li>Jika sebuah paket uji dijawab, lalu lintas pindah ke jalur langsung. Jika jalur itu berhenti bekerja, lalu lintas kembali ke relay.</li>
 </ol>
 <p>WireGuard mengenkripsi lalu lintas di kedua jalur, dan relay tidak memiliki kuncinya. Jika tidak ada jalur yang bekerja, koneksi gagal. Koneksi tidak pernah beralih ke teks polos.</p>
-<p>Di lab, semua 25 pasangan berurutan dari lima jenis NAT terhubung: 20 langsung dan 5 lewat relay. Dua NAT simetris selalu memerlukan relay. <a href="{{.Home}}#connections">Hasil tiap pasangan</a> ada di halaman awal. Router sungguhan bisa berperilaku lain, dan kami belum mengujinya.</p>
+<p>Di lab, semua 25 pasangan berurutan dari lima jenis NAT terhubung: 20 langsung dan 5 lewat relay. Dua NAT simetris selalu memerlukan relay. Lihat <a href="{{.DocsHome}}evidence/">hasil tiap pasangan</a>. Router sungguhan bisa berperilaku lain, dan kami belum mengujinya.</p>
 
 <h2 id="rules">Aturan menentukan siapa melihat siapa</h2>
 <p>Aturan mengizinkan sebuah sumber menjangkau tujuan dengan ping, di port TCP, atau di port UDP. Selebihnya ditolak. Controller mengubah aturan menjadi daftar tersendiri untuk tiap perangkat. Perangkat hanya diberi tahu tentang perangkat yang memiliki aturan bersama dengannya, dan ia memeriksa setiap paket yang tiba dengan daftarnya sendiri. Selengkapnya di <a href="{{.DocsHome}}access-rules/">Aturan akses</a>.</p>

@@ -1,0 +1,61 @@
+{
+	"checked": "2026-12-30",
+	"states": [
+		{ "id": "verified", "en": "Verified", "idn": "Terverifikasi", "enMeans": "Tested on the stated platform outside the lab.", "idnMeans": "Diuji di platform yang disebut, di luar lab." },
+		{ "id": "lab-tested", "en": "Lab tested", "idn": "Diuji di lab", "enMeans": "Tested in a controlled lab, in containers or by automated browsers. Not a production deployment.", "idnMeans": "Diuji di lab terkendali, di kontainer, atau oleh peramban otomatis. Bukan pemakaian produksi." },
+		{ "id": "built-unverified", "en": "Built, unverified", "idn": "Dibuat, belum diverifikasi", "enMeans": "The code exists and builds, but has not run on the target platform.", "idnMeans": "Kodenya ada dan bisa dibangun, tetapi belum pernah berjalan di platform tujuannya." },
+		{ "id": "in-progress", "en": "In progress", "idn": "Sedang dikerjakan", "enMeans": "The implementation is incomplete.", "idnMeans": "Implementasinya belum lengkap." },
+		{ "id": "planned", "en": "Planned", "idn": "Direncanakan", "enMeans": "Not implemented or not done.", "idnMeans": "Belum dibuat atau belum dilakukan." },
+		{ "id": "out-of-scope", "en": "Out of scope", "idn": "Di luar cakupan", "enMeans": "Not a goal of the product.", "idnMeans": "Bukan tujuan produk ini." }
+	],
+	"items": [
+		{
+			"state": "lab-tested", "claims": "C-03 C-12 C-13 C-14 C-15", "evidence": "MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md",
+			"en": "Linux agent and command", "idn": "Agen dan perintah Linux",
+			"enText": "Direct and relayed connections, rules for ping, TCP and UDP, device names, subnet routes and exit nodes. Simulated routers on one machine, no real networks.",
+			"idnText": "Koneksi langsung dan lewat relay, aturan untuk ping, TCP dan UDP, nama perangkat, rute subnet dan exit node. Router simulasi di satu mesin, bukan jaringan sungguhan."
+		},
+		{
+			"state": "lab-tested", "claims": "C-16 C-17", "evidence": "MEMORY/records/2026-12-29-P4-03-round98-console-administration.md",
+			"en": "Web console", "idn": "Konsol web",
+			"enText": "Covers every management function of the API. Checked by automated browsers, not with a screen reader or a released browser.",
+			"idnText": "Mencakup semua fungsi pengelolaan di API. Diperiksa oleh peramban otomatis, bukan dengan pembaca layar atau peramban rilis."
+		},
+		{
+			"state": "lab-tested", "claims": "C-35", "evidence": "MEMORY/records/2026-12-30-P4-09-round112-two-nodes-from-packages.md",
+			"en": "Linux packages and images", "idn": "Paket dan image Linux",
+			"enText": "Test artifacts that you build yourself. Installed in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43. Not tested on ARM or on a real host.",
+			"idnText": "Artefak uji yang Anda bangun sendiri. Dipasang di kontainer amd64 Debian 13, Ubuntu 26.04 dan Fedora 43. Belum diuji di ARM atau di mesin sungguhan."
+		},
+		{
+			"state": "built-unverified", "claims": "C-18", "evidence": "MEMORY/records/2026-12-30-P4-06-round101-windows-service.md",
+			"en": "Windows agent", "idn": "Agen Windows",
+			"enText": "Has not carried traffic on a real computer.",
+			"idnText": "Belum pernah membawa lalu lintas di komputer sungguhan."
+		},
+		{
+			"state": "built-unverified", "claims": "C-19", "evidence": "MEMORY/records/2026-12-30-P4-07-round107-macos-tunnel.md",
+			"en": "macOS agent", "idn": "Agen macOS",
+			"enText": "Has never run on a Mac.",
+			"idnText": "Belum pernah berjalan di Mac."
+		},
+		{
+			"state": "planned", "claims": "C-20", "evidence": "TASKS/PROGRESS.md",
+			"en": "Signed release", "idn": "Rilis bertanda tangan",
+			"enText": "There is no download. The project rules require a signature on every release.",
+			"idnText": "Belum ada unduhan. Aturan proyek mewajibkan tanda tangan pada setiap rilis."
+		},
+		{
+			"state": "planned", "claims": "C-26", "evidence": "TASKS/PROGRESS.md",
+			"en": "Outside security review", "idn": "Tinjauan keamanan pihak luar",
+			"enText": "Nobody outside the project has reviewed the code. A review is planned before version 1.0.",
+			"idnText": "Belum ada pihak luar yang meninjau kodenya. Tinjauan direncanakan sebelum versi 1.0."
+		},
+		{
+			"state": "out-of-scope", "claims": "C-28", "evidence": "docs/PLAN/01-PRODUCT-SCOPE.md",
+			"en": "Phone apps, Ethernet bridging, clients of other VPNs", "idn": "Aplikasi ponsel, bridging Ethernet, klien VPN lain",
+			"enText": "Zedhub does not offer these.",
+			"idnText": "Zedhub tidak menyediakannya."
+		}
+	]
+}

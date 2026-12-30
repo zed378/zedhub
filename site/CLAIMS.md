@@ -48,6 +48,10 @@ The documentation pages have no IDs. Each names its source document, and `go tes
 | C-32 | Signed, reproducible downloads with a verifying updater | ADR-023, ADR-132, SG-09 open | RELEASE: P5-08 |
 | C-33 | Tested backup and restore | P5-03 TODO | RELEASE: P5-03 |
 | C-34 | Reviewed by an outside party | P5-07 TODO | RELEASE: report exists and may be cited |
+| C-35 | Packages and images that you build yourself were installed in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43 | Rounds 110 to 112; not on ARM, not on a real host | NOW, with these limits |
+| C-36 | Devices look for a path with their own addresses, the address that the relay sees, and a port from the router | Rounds 76 to 78, ADR-188 | NOW, Linux lab |
+| C-37 | A lost direct path goes back to the relay; without any path the connection fails and never continues in plain text | Rounds 77, 79 and 81, ADR-185; hard rule 3 of `AGENTS.md` | NOW, Linux lab |
+| C-38 | Devices need Linux with systemd and nftables 1.1.3 or 1.1.6; the relay needs a public address | Round 111, ADR-227, PG-65; `docs/ARCHITECTURE/06` | NOW |
 | C-40 | "Works behind any NAT", "always direct", "zero configuration" | Round 81 used no real routers; HTTP proxy never run in the lab (PG-53) | NEVER |
 | C-41 | "Military-grade", "unhackable", "zero trust", certifications | None | NEVER |
 | C-42 | Relay over UDP | Deferred, ADR-168 and PG-50 | NEVER until built |

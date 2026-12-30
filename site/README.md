@@ -1,13 +1,14 @@
 # Landing page and documentation
 
-A static page in English (`public/index.html`) and Indonesian (`public/id/index.html`), and 14 documentation pages in both languages below `/docs/` and `/id/docs/` (ADR-228). There is no build step, and no page loads anything from another site. It is online at <https://zedhub.zedth.my.id> (ADR-226). The pages still carry `noindex`, and `robots.txt` refuses crawlers, because the list below is not complete.
+A start page and 16 documentation pages in English and Indonesian (ADR-228, ADR-229). The documentation is below `/docs/` and `/id/docs/`. `main.go` builds all pages at start from `home/`, `docs/` and `content/`. There is no build step, and no page loads anything from another site. It is online at <https://zedhub.zedth.my.id> (ADR-226). The pages still carry `noindex`, and `robots.txt` refuses crawlers, because the list below is not complete.
 
 ## Change it
 
-1. Edit both languages in the same change. The tests compare their structure, claims, numbers and links.
-2. A new statement needs an entry in [`CLAIMS.md`](CLAIMS.md). The direction is in [`DESIGN.md`](DESIGN.md).
-3. Look at it: `npm ci`, then `npm run serve` in this folder (it needs Go), and open `http://127.0.0.1:4187/`.
-4. Run `make site-check`. The browsers are those of the console tests (`npx playwright install chromium firefox webkit`).
+1. The text of the start page is in `home/index.html`, with both languages next to each other: `{{t "English" "Indonesia"}}`.
+2. The state of each part is in `content/status.json`, the lab result in `content/nat.json`. The start page and the documentation read both. Set `checked` only after you compared every entry with its evidence. A successful build is no reason for a better state.
+3. A new statement needs an entry in [`CLAIMS.md`](CLAIMS.md). The direction is in [`DESIGN.md`](DESIGN.md). A file from somebody else needs a row in [`THIRD_PARTY_ASSETS.md`](THIRD_PARTY_ASSETS.md).
+4. Look at it: `npm ci`, then `npm run serve` in this folder (it needs Go), and open `http://127.0.0.1:4187/`.
+5. Run `make site-check`. The browsers are those of the console tests (`npx playwright install chromium firefox webkit`).
 
 `npm run social` draws `public/img/social.png` from the diagram of the English page. The console pictures show the real confirmation page of a test controller with an invented device.
 
@@ -27,7 +28,7 @@ The owner decides about each launch. Before that:
 - [x] `README.md` of the repository agrees with the page.
 - [x] The owner named the domain and the host.
 - [ ] The owner approved both texts and the pictures.
-- [x] Every `NOW` row of `CLAIMS.md` was checked again, and the date and the commit below the status list are those of that check.
+- [x] Every `NOW` row of `CLAIMS.md` was checked again, and the date in `content/status.json` is that of the check.
 - [x] `make site-check` passed.
 - [ ] A screen reader, a real phone and a native Indonesian reader were used, and the record names them.
 - [x] The pages have `canonical`, `hreflang` and Open Graph tags with the real domain.

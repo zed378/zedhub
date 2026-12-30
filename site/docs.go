@@ -21,6 +21,7 @@ var docGroups = []struct {
 	{"Concepts", "Konsep", []string{"concepts", "access-rules", "security"}},
 	{"Guides", "Panduan", []string{"devices", "dns", "routing", "console", "operations"}},
 	{"Reference", "Referensi", []string{"cli", "configuration", "api"}},
+	{"Project", "Proyek", []string{"status", "evidence"}},
 }
 
 // Each language has the same pages below its own folder.
@@ -53,6 +54,7 @@ type docPage struct {
 	Sections                         []docLink
 	Previous, Next                   *docLink
 	body                             string
+	*facts
 }
 
 type docEntry struct {
@@ -120,6 +122,10 @@ func loadDocs(files fs.FS) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		known, err := loadFacts(files, lang.code)
+		if err != nil {
+			return nil, err
+		}
 		var pages []*docPage
 		for _, g := range docGroups {
 			for _, slug := range g.pages {
@@ -130,6 +136,7 @@ func loadDocs(files fs.FS) (map[string][]byte, error) {
 				url := docURL(slug)
 				p.Lang, p.URL, p.OtherURL, p.EnURL, p.IDURL = lang.code, lang.prefix+url, docLanguages[1-i].prefix+url, url, "/id"+url
 				p.Home, p.DocsHome, p.SearchURL = lang.prefix+"/", lang.prefix+"/docs/", lang.prefix+"/docs/search.js"
+				p.facts = known
 				pages = append(pages, p)
 			}
 		}
@@ -172,7 +179,13 @@ func loadDocs(files fs.FS) (map[string][]byte, error) {
 			if err := page.ExecuteTemplate(&b, "layout.html", p); err != nil {
 				return nil, err
 			}
-			out[p.URL] = b.Bytes()
+			out[p.URL] = bytes.Clone(b.Bytes())
+			// The search reads the finished text, because a page can show lists from site/content.
+			b.Reset()
+			if err := page.ExecuteTemplate(&b, "body", p); err != nil {
+				return nil, err
+			}
+			p.body = b.String()
 			index = append(index, docIndex(p)...)
 		}
 		data, err := json.Marshal(index)

@@ -65,6 +65,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 > State on 2026-12-30 after round 112: two nodes from packages connect directly and through a relay from a package, in containers ([record 112](../MEMORY/records/2026-12-30-P4-09-round112-two-nodes-from-packages.md)). P4-09 stays IN PROGRESS: ARM, real hosts and the Compose files with the host network are open, and MSI and pkg wait for P4-06 and P4-07. The site has documentation pages in two languages (P4-11, ADR-228, [record](../MEMORY/records/2026-12-30-P4-11-documentation-pages.md)).
 
 > State on 2026-12-30 after round 113: every admin command explains its options, and PG-57 (c) and (d) are closed ([record 113](../MEMORY/records/2026-12-30-P4-10-round113-help-and-phase-3-tests.md)). The evidence for the exit of Phase 4 exists as a [draft](../MEMORY/records/draft-phase-4-exit-evidence.md). P4-10 stays TODO, because it needs the Windows and macOS runs.
+>
+> State on 2026-12-30, site: the start page follows the design brief of the owner, and the documentation has pages for the project status and the test evidence (P4-11, ADR-229, [record](../MEMORY/records/2026-12-30-P4-11-site-revamp.md)). P4-11 stays IN PROGRESS, because the checks by hand are open (PG-63).
 
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 

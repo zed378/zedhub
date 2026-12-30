@@ -142,7 +142,7 @@ func TestDocLinksResolve(t *testing.T) {
 			}
 		}
 	}
-	if pages != 28 {
+	if pages != 32 {
 		t.Errorf("%d documentation pages", pages)
 	}
 }

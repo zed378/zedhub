@@ -27,7 +27,7 @@
   <li>When a test packet gets an answer, traffic moves to the direct path. If that path stops working, traffic goes back to the relay.</li>
 </ol>
 <p>WireGuard encrypts the traffic on both paths, and the relay has no key for it. If no path works, the connection fails. It never falls back to plain text.</p>
-<p>In the lab, all 25 ordered pairs of five NAT types connected: 20 directly and 5 through the relay. Two symmetric NATs always need the relay. <a href="{{.Home}}#connections">The result for each pair</a> is on the start page. Real routers can behave differently, and we have not tested them.</p>
+<p>In the lab, all 25 ordered pairs of five NAT types connected: 20 directly and 5 through the relay. Two symmetric NATs always need the relay. See <a href="{{.DocsHome}}evidence/">the result for each pair</a>. Real routers can behave differently, and we have not tested them.</p>
 
 <h2 id="rules">Rules decide who sees whom</h2>
 <p>Rules allow a source to reach a destination with ping, on TCP ports or on UDP ports. Everything else is denied. The controller turns the rules into a separate list for each device. A device hears only about devices that share a rule with it, and it checks every packet that arrives against its own list. More in <a href="{{.DocsHome}}access-rules/">Access rules</a>.</p>

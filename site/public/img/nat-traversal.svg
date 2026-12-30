@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="1024" height="768" role="img" aria-label="NAT traversal connecting two endpoints across layered router barriers">
+  <defs>
+    <style>
+      .bg { fill: #f4f2ea; }
+      .ink { stroke: #1c2620; }
+      .plate { fill: #ffffff; stroke: #1c2620; }
+      .muted { stroke: #7b877e; }
+      .accent { stroke: #14573f; }
+      .accent-fill { fill: #14573f; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #1e2621; }
+        .ink { stroke: #e9ece4; }
+        .plate { fill: #141a16; stroke: #e9ece4; }
+        .muted { stroke: #7f8d83; }
+        .accent { stroke: #8fd3b1; }
+        .accent-fill { fill: #8fd3b1; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" width="640" height="480" />
+
+  <!-- Dotted probe arcs sweeping around NAT barriers -->
+  <path class="muted" d="M 104 206 C 104 68, 304 68, 320 226" fill="none" stroke-width="1.75" stroke-dasharray="4 5" />
+  <path class="muted" d="M 104 274 C 104 412, 304 412, 320 254" fill="none" stroke-width="1.75" stroke-dasharray="4 5" />
+  <path class="muted" d="M 536 206 C 536 68, 336 68, 320 226" fill="none" stroke-width="1.75" stroke-dasharray="4 5" />
+  <path class="muted" d="M 536 274 C 536 412, 336 412, 320 254" fill="none" stroke-width="1.75" stroke-dasharray="4 5" />
+
+  <!-- Layered NAT barrier walls (left) -->
+  <rect class="plate" x="184" y="152" width="18" height="74" stroke-width="2" />
+  <rect class="plate" x="184" y="254" width="18" height="74" stroke-width="2" />
+  <path class="plate" d="M 232 118 L 252 118 L 252 140 L 266 150 L 266 226 L 232 226 Z" stroke-width="2" />
+  <path class="plate" d="M 232 254 L 266 254 L 266 330 L 252 340 L 252 362 L 232 362 Z" stroke-width="2" />
+
+  <!-- Layered NAT barrier walls (right) -->
+  <rect class="plate" x="438" y="152" width="18" height="74" stroke-width="2" />
+  <rect class="plate" x="438" y="254" width="18" height="74" stroke-width="2" />
+  <path class="plate" d="M 408 118 L 388 118 L 388 140 L 374 150 L 374 226 L 408 226 Z" stroke-width="2" />
+  <path class="plate" d="M 408 254 L 374 254 L 374 330 L 388 340 L 388 362 L 408 362 Z" stroke-width="2" />
+
+  <!-- Locked direct connection line -->
+  <line class="accent" x1="142" y1="240" x2="498" y2="240" stroke-width="3" />
+  <circle class="plate" cx="320" cy="240" r="14" stroke-width="2" />
+  <circle class="accent-fill" cx="320" cy="240" r="5" />
+
+  <!-- Left endpoint -->
+  <g transform="translate(56 208)">
+    <rect class="plate" width="84" height="58" rx="4" stroke-width="2.5" />
+    <rect class="bg" x="8" y="8" width="68" height="42" rx="1" />
+    <line class="ink" x1="42" y1="58" x2="42" y2="68" stroke-width="2.5" />
+    <line class="ink" x1="24" y1="68" x2="60" y2="68" stroke-width="2.5" />
+  </g>
+
+  <!-- Right endpoint -->
+  <g transform="translate(500 208)">
+    <rect class="plate" width="84" height="58" rx="4" stroke-width="2.5" />
+    <rect class="bg" x="8" y="8" width="68" height="42" rx="1" />
+    <line class="ink" x1="42" y1="58" x2="42" y2="68" stroke-width="2.5" />
+    <line class="ink" x1="24" y1="68" x2="60" y2="68" stroke-width="2.5" />
+  </g>
+</svg>

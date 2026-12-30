@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="1024" height="768" role="img" aria-label="Default-deny packet filtering gate">
+  <defs>
+    <style>
+      .bg { fill: #f4f2ea; }
+      .ink-fill { fill: #1c2620; }
+      .ink-stroke { stroke: #1c2620; }
+      .muted-fill { fill: #7b877e; }
+      .muted-stroke { stroke: #7b877e; }
+      .accent-fill { fill: #14573f; }
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #1e2621; }
+        .ink-fill { fill: #e9ece4; }
+        .ink-stroke { stroke: #e9ece4; }
+        .muted-fill { fill: #7f8d83; }
+        .muted-stroke { stroke: #7f8d83; }
+        .accent-fill { fill: #8fd3b1; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" width="640" height="480" />
+
+  <!-- Solid default-deny vertical barrier wall -->
+  <rect class="ink-fill" x="296" y="72" width="44" height="154" />
+  <rect class="ink-fill" x="296" y="254" width="44" height="154" />
+
+  <!-- Subtle guide line for allowed aperture -->
+  <line class="muted-stroke" x1="88" y1="240" x2="328" y2="240" stroke-width="1.25" />
+
+  <!-- Unmatched shapes stopped outside (top lane) -->
+  <g class="muted-fill">
+    <polygon points="118,138 134,166 102,166" />
+    <circle cx="158" cy="152" r="13" />
+    <rect x="184" y="132" width="12" height="40" />
+    <polygon points="224,136 240,152 224,168 208,152" />
+    <polygon points="262,138 278,166 246,166" />
+    <rect x="282" y="132" width="14" height="40" fill-opacity="0.55" />
+  </g>
+
+  <!-- Unmatched shapes stopped outside (bottom lane) -->
+  <g class="muted-fill">
+    <polygon points="118,314 134,342 102,342" />
+    <circle cx="158" cy="328" r="13" />
+    <rect x="184" y="308" width="12" height="40" />
+    <polygon points="224,312 240,328 224,344 208,328" />
+    <circle cx="262" cy="328" r="13" />
+    <rect x="282" y="308" width="14" height="40" fill-opacity="0.55" />
+  </g>
+
+  <!-- Allowed matching emerald packets passing through aperture -->
+  <rect class="accent-fill" x="336" y="232" width="36" height="16" rx="1" />
+  <rect class="accent-fill" x="412" y="232" width="36" height="16" rx="1" />
+
+  <!-- Protected device frame (right) -->
+  <path class="ink-stroke" d="M 402 222 L 402 192 L 548 192 L 548 288 L 402 288 L 402 258" fill="none" stroke-width="2.5" />
+  <path class="ink-stroke" d="M 408 222 L 408 198 L 542 198 L 542 282 L 408 282 L 408 258" fill="none" stroke-width="1.5" />
+</svg>

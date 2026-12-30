@@ -1,15 +1,13 @@
 (() => {
 	const root = document.documentElement;
-	root.classList.add('js');
+	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-	// 1. Theme toggle (respects system preference by default, no cookies).
+	// Theme toggle (no cookies, respects OS preference by default).
 	const themeBtn = document.querySelector('[data-theme-toggle]');
-	const accessImg = document.querySelector('.access picture img');
+	const shotImg = document.querySelector('.shot-card picture img');
 	const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
-	const applyTheme = (theme) => {
+	const setTheme = (theme) => {
 		root.dataset.theme = theme;
 		if (themeBtn) {
 			const isDark = theme === 'dark';
@@ -17,87 +15,120 @@
 			const label = isDark ? themeBtn.dataset.labelLight : themeBtn.dataset.labelDark;
 			if (label) themeBtn.textContent = label;
 		}
-		if (accessImg && accessImg.dataset.light && accessImg.dataset.dark) {
-			accessImg.src = theme === 'dark' ? accessImg.dataset.dark : accessImg.dataset.light;
+		if (shotImg && shotImg.dataset.light && shotImg.dataset.dark) {
+			shotImg.src = theme === 'dark' ? shotImg.dataset.dark : shotImg.dataset.light;
 		}
 	};
 
-	const initialTheme = darkQuery.matches ? 'dark' : 'light';
-	applyTheme(initialTheme);
-
+	setTheme(darkQuery.matches ? 'dark' : 'light');
 	if (themeBtn) {
 		themeBtn.addEventListener('click', () => {
-			applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+			setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
 		});
 	}
 
-	// 2. Interactive topology path switcher (direct vs relay).
-	const topoCard = document.querySelector('[data-topology]');
-	const pathBtns = [...document.querySelectorAll('[data-path-btn]')];
-	const pathNote = document.querySelector('[data-path-note]');
+	// Interactive topology simulator (scenarios, direct/relay switch, packet trace).
+	const stage = document.querySelector('[data-topology]');
+	const scenarioBtns = [...document.querySelectorAll('[data-scenario]')];
+	const modeBtns = [...document.querySelectorAll('[data-path-btn]')];
+	const traceBtn = document.querySelector('[data-trace-btn]');
+	const readout = document.querySelector('[data-sim-readout]');
+	let timers = [];
 
-	if (topoCard && pathBtns.length > 0) {
-		const setPath = (mode) => {
-			topoCard.dataset.path = mode;
-			for (const btn of pathBtns) {
-				btn.setAttribute('aria-pressed', String(btn.dataset.pathBtn === mode));
-			}
-			if (pathNote) {
-				const text = mode === 'relay' ? pathNote.dataset.noteRelay : pathNote.dataset.noteDirect;
-				if (text) pathNote.textContent = text;
-			}
-		};
+	const stopTrace = () => {
+		for (const id of timers) window.clearTimeout(id);
+		timers = [];
+		if (stage) delete stage.dataset.tracing;
+		if (traceBtn) {
+			traceBtn.disabled = false;
+			if (traceBtn.dataset.idle) traceBtn.textContent = traceBtn.dataset.idle;
+		}
+	};
+
+	const setPath = (mode) => {
+		if (!stage) return;
+		stopTrace();
+		stage.dataset.path = mode;
+		for (const btn of modeBtns) {
+			btn.setAttribute('aria-pressed', String(btn.dataset.pathBtn === mode));
+		}
+		if (readout) {
+			const text = mode === 'relay' ? readout.dataset.relay : readout.dataset.direct;
+			if (text) readout.textContent = text;
+		}
+	};
+
+	if (stage) {
 		setPath('direct');
-		for (const btn of pathBtns) {
+
+		for (const btn of scenarioBtns) {
 			btn.addEventListener('click', () => {
-				const mode = btn.dataset.pathBtn;
-				if (mode) setPath(mode);
+				for (const other of scenarioBtns) {
+					other.setAttribute('aria-pressed', String(other === btn));
+				}
+				const mode = btn.dataset.mode === 'relay' ? 'relay' : 'direct';
+				setPath(mode);
+			});
+		}
+
+		for (const btn of modeBtns) {
+			btn.addEventListener('click', () => {
+				const mode = btn.dataset.pathBtn === 'relay' ? 'relay' : 'direct';
+				setPath(mode);
+			});
+		}
+
+		if (traceBtn && readout) {
+			traceBtn.addEventListener('click', () => {
+				const mode = stage.dataset.path === 'relay' ? 'relay' : 'direct';
+				stopTrace();
+				void stage.offsetWidth;
+				stage.dataset.tracing = mode;
+				traceBtn.disabled = true;
+				if (traceBtn.dataset.busy) traceBtn.textContent = traceBtn.dataset.busy;
+				if (readout.dataset.origin) readout.textContent = readout.dataset.origin;
+
+				const tMid = reduced.matches ? 250 : 600;
+				const tEnd = reduced.matches ? 550 : mode === 'relay' ? 1750 : 1500;
+				const tDone = reduced.matches ? 850 : mode === 'relay' ? 2350 : 2050;
+
+				timers.push(
+					window.setTimeout(() => {
+						const mid = mode === 'relay' ? readout.dataset.midRelay : readout.dataset.midDirect;
+						if (mid) readout.textContent = mid;
+					}, tMid),
+					window.setTimeout(() => {
+						if (readout.dataset.dest) readout.textContent = readout.dataset.dest;
+					}, tEnd),
+					window.setTimeout(() => {
+						stopTrace();
+					}, tDone)
+				);
 			});
 		}
 	}
 
-	// 3. Implementation status filter.
-	const filterBtns = [...document.querySelectorAll('[data-status-filter]')];
-	const statusItems = [...document.querySelectorAll('.states li[data-kind]')];
-
-	if (filterBtns.length > 0 && statusItems.length > 0) {
-		const setFilter = (kind) => {
-			for (const btn of filterBtns) {
-				btn.setAttribute('aria-pressed', String(btn.dataset.statusFilter === kind));
-			}
-			for (const item of statusItems) {
-				const match = kind === 'all' || item.dataset.kind === kind;
-				item.hidden = !match;
-			}
-		};
-		for (const btn of filterBtns) {
-			btn.addEventListener('click', () => {
-				const kind = btn.dataset.statusFilter;
-				if (kind) setFilter(kind);
-			});
-		}
-	}
-
-	// 4. Interactive 5x5 NAT matrix pair inspector.
+	// 5x5 NAT matrix inspector.
 	const natTable = document.querySelector('#connections table');
-	const natReadout = document.querySelector('[data-nat-readout]');
+	const natBar = document.querySelector('[data-nat-readout]');
 
-	if (natTable && natReadout) {
-		const colNames = [...natTable.querySelectorAll('thead th')].slice(1).map((th) => th.querySelector('.vh')?.textContent?.trim() ?? '');
+	if (natTable && natBar) {
+		const cols = [...natTable.querySelectorAll('thead th')]
+			.slice(1)
+			.map((th) => th.querySelector('.vh')?.textContent?.trim() ?? '');
 		const cells = [...natTable.querySelectorAll('tbody td')];
 
-		const inspectCell = (cell, lock) => {
+		const inspect = (cell, lock) => {
 			const row = cell.closest('tr');
 			if (!row) return;
 			const rowName = row.querySelector('th')?.textContent?.replace(/^\d+\s*/, '').trim() ?? '';
 			const colIndex = [...row.children].indexOf(cell) - 1;
-			const colName = colNames[colIndex] ?? '';
-			const result = cell.textContent?.trim() ?? '';
+			const colName = cols[colIndex] ?? '';
 			const isRelay = cell.classList.contains('via');
-			const sep = natReadout.dataset.sep ?? ' + ';
-			const label = isRelay ? (natReadout.dataset.relay ?? result) : (natReadout.dataset.direct ?? result);
-			natReadout.textContent = `${rowName}${sep}${colName}: ${label}`;
-			natReadout.dataset.state = isRelay ? 'relay' : 'direct';
+			const sep = natBar.dataset.sep ?? ' + ';
+			const label = isRelay ? (natBar.dataset.relay ?? 'relay') : (natBar.dataset.direct ?? 'direct');
+			natBar.textContent = `${rowName}${sep}${colName}: ${label}`;
+			natBar.dataset.state = isRelay ? 'relay' : 'direct';
 
 			if (lock) {
 				for (const c of cells) c.removeAttribute('data-selected');
@@ -106,12 +137,32 @@
 		};
 
 		for (const cell of cells) {
-			cell.addEventListener('mouseenter', () => inspectCell(cell, false));
-			cell.addEventListener('click', () => inspectCell(cell, true));
+			cell.addEventListener('mouseenter', () => inspect(cell, false));
+			cell.addEventListener('click', () => inspect(cell, true));
 		}
 	}
 
-	// 5. CLI command copy feedback.
+	// Status filter.
+	const filterBtns = [...document.querySelectorAll('[data-status-filter]')];
+	const items = [...document.querySelectorAll('.status-list li[data-kind]')];
+
+	if (filterBtns.length > 0 && items.length > 0) {
+		const applyFilter = (kind) => {
+			for (const btn of filterBtns) {
+				btn.setAttribute('aria-pressed', String(btn.dataset.statusFilter === kind));
+			}
+			for (const item of items) {
+				item.hidden = !(kind === 'all' || item.dataset.kind === kind);
+			}
+		};
+		for (const btn of filterBtns) {
+			btn.addEventListener('click', () => {
+				if (btn.dataset.statusFilter) applyFilter(btn.dataset.statusFilter);
+			});
+		}
+	}
+
+	// Copy CLI command.
 	for (const btn of document.querySelectorAll('[data-copy]')) {
 		btn.addEventListener('click', async () => {
 			const value = btn.dataset.copy;
@@ -130,49 +181,5 @@
 				delete btn.dataset.copied;
 			}, 1800);
 		});
-	}
-
-	// 6. Scroll-triggered reveal & active navigation state.
-	const revealEls = [...document.querySelectorAll('[data-reveal]')];
-	if (reducedMotion.matches || !('IntersectionObserver' in window)) {
-		for (const el of revealEls) el.classList.add('is-visible');
-	} else {
-		const io = new IntersectionObserver(
-			(entries) => {
-				for (const entry of entries) {
-					if (entry.isIntersecting) {
-						entry.target.classList.add('is-visible');
-						io.unobserve(entry.target);
-					}
-				}
-			},
-			{ threshold: 0.08, rootMargin: '0px 0px -24px 0px' }
-		);
-		for (const el of revealEls) io.observe(el);
-	}
-
-	const navLinks = [...document.querySelectorAll('.top nav a[href^="#"]')];
-	const sections = navLinks
-		.map((a) => {
-			const id = a.getAttribute('href')?.slice(1);
-			return id ? document.getElementById(id) : null;
-		})
-		.filter(Boolean);
-
-	if ('IntersectionObserver' in window && sections.length > 0) {
-		const navIo = new IntersectionObserver(
-			(entries) => {
-				for (const entry of entries) {
-					if (!entry.isIntersecting) continue;
-					const id = `#${entry.target.id}`;
-					for (const link of navLinks) {
-						if (link.getAttribute('href') === id) link.setAttribute('aria-current', 'location');
-						else link.removeAttribute('aria-current');
-					}
-				}
-			},
-			{ rootMargin: '-35% 0px -55% 0px' }
-		);
-		for (const sec of sections) navIo.observe(sec);
 	}
 })();

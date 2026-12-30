@@ -112,7 +112,7 @@ for (const lang of languages) {
 		expect(reply?.headers()['content-security-policy']).toContain("default-src 'none'");
 		expect(requests.filter((u) => !u.startsWith(`${baseURL}/`))).toEqual([]);
 		// Only some engines report the request for the tab icon.
-		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, local script and one picture').toBe(4);
+		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, local script, console screenshot and four illustrations').toBe(8);
 		expect(messages).toEqual([]);
 		expect(await context.cookies()).toEqual([]);
 		await expect(page.locator('script:not([src]), [style], [onclick]')).toHaveCount(0);

@@ -26,136 +26,127 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="wrap top">
-    <p class="brand"><svg viewBox="10 10 196.74 44" role="img" aria-label="Zedhub">
-      <path fill="currentColor" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z" />
-      <circle class="hub" cx="32" cy="32" r="9" />
-    </svg></p>
-    <nav aria-label="Sections">
-      <a href="#status">Status</a>
-      <a href="#connections">Connections</a>
-      <a href="#parts">Components</a>
-      <a href="#limits">Limits</a>
-    </nav>
-    <div class="header-controls">
-      <button type="button" class="theme-btn" data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
-      <a class="lang" href="id/" lang="id" hreflang="id">Bahasa Indonesia</a>
+
+  <header class="topbar">
+    <div class="shell topbar-row">
+      <p class="brand"><svg viewBox="10 10 196.74 44" role="img" aria-label="Zedhub">
+        <path fill="currentColor" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z" />
+        <circle class="hub" cx="32" cy="32" r="9" />
+      </svg></p>
+      <nav aria-label="Sections">
+        <a href="#connections">Matrix</a>
+        <a href="#access">Access</a>
+        <a href="#status">Status</a>
+        <a href="#limits">Limits</a>
+        <a href="docs/">Docs</a>
+      </nav>
+      <div class="topbar-actions">
+        <button type="button" class="pill-btn" data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
+        <a class="lang" href="id/" lang="id" hreflang="id">Indonesia</a>
+      </div>
     </div>
   </header>
 
   <main id="main">
-    <section class="wrap opening" id="top">
-      <div class="hero-copy" data-reveal>
-        <p class="hero-status" data-claim="C-20 C-21"><span class="status-dot" aria-hidden="true"></span><strong>Not released yet.</strong> Zedhub runs on Linux in a test lab. It has not been used in production, and there is nothing to download.</p>
-        <h1>A WireGuard network for your devices, on your own server</h1>
-        <p class="lead" data-claim="C-01 C-02 C-03 C-04 C-07 C-08">Zedhub gives Linux devices behind home routers or carrier NAT a private network. Two devices talk directly when their routers allow it. When they do not, a relay on your server passes on packets it cannot read.</p>
-        <div class="actions">
-          <a class="button" href="https://github.com/zed378/zedhub">View the source code</a>
-          <a class="secondary-link" href="#status">See what has been tested</a>
+    <section class="stage-section" id="top">
+      <div class="shell stage-wrap">
+        <div class="stage-head">
+          <h1>A WireGuard network on your own server.</h1>
+          <p class="stage-tag" data-claim="C-01 C-02 C-03 C-20 C-21">Not released yet: Linux lab only, no download, no hosted service.</p>
         </div>
-      </div>
 
-      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-07 C-08" data-reveal>
-        <div class="topo-toolbar" role="group" aria-label="Inspect connection path">
-          <button type="button" class="topo-btn" data-path-btn="direct" aria-pressed="true">Direct path</button>
-          <button type="button" class="topo-btn" data-path-btn="relay" aria-pressed="false">Relay path</button>
-        </div>
-        <p class="topo-note" data-path-note data-note-direct="Direct path: peer-to-peer WireGuard once both routers allow it (7.2 s p95 in lab)." data-note-relay="Relay path: encrypted fallback through your server when routers block direct UDP.">Direct path: peer-to-peer WireGuard once both routers allow it (7.2 s p95 in lab).</p>
-        <svg class="plate plate-wide" viewBox="0 0 640 392" role="img" aria-labelledby="pw-t pw-d">
-          <title id="pw-t">Two paths between two devices</title>
-          <desc id="pw-d">A message is readable on your laptop and on your server at the office. On the direct path between them it is encrypted. On the relay path it is encrypted too, also inside the relay.</desc>
-          <defs><pattern id="pw-h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="hatch" d="M2 0V8"/></pattern></defs>
-          <path class="pipe direct" fill="url(#pw-h)" d="M150 105V178H490V105H462V150H178V105Z"/>
-          <path class="pipe relay" fill="url(#pw-h)" d="M36 105V318H604V105H576V290H64V105Z"/>
-          <path class="box" d="M1 1H231V105H1ZM409 1H639V105H409Z"/>
-          <path class="box frame" d="M215 246H425V336H215Z"/>
-          <path class="tag" d="M266 151H374V177H266ZM266 291H374V317H266Z"/>
-          <text class="name" x="18" y="32">Your laptop</text><text class="msg" x="18" y="60">“Backup finished”</text><text class="quiet" x="18" y="86">Readable here</text>
-          <text class="name" x="426" y="32">Your server at the office</text><text class="msg" x="426" y="60">“Backup finished”</text><text class="quiet" x="426" y="86">Readable here</text>
-          <text text-anchor="middle" x="320" y="169">Encrypted</text><text text-anchor="middle" x="320" y="309">Encrypted</text>
-          <text class="name" text-anchor="middle" x="320" y="273">Your relay</text>
-          <text text-anchor="middle"><tspan x="320" y="204">Direct path, when both routers allow it</tspan></text>
-          <text text-anchor="middle"><tspan x="320" y="362">Relay path, used first and whenever no direct path works</tspan></text>
-        </svg>
-        <svg class="plate plate-tall" viewBox="0 0 328 500" role="img" aria-labelledby="pt-t pt-d">
-          <title id="pt-t">Two paths between two devices</title>
-          <desc id="pt-d">A message is readable on your laptop and on your server at the office. On the direct path between them it is encrypted. On the relay path it is encrypted too, also inside the relay.</desc>
-          <defs><pattern id="pt-h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="hatch" d="M2 0V8"/></pattern></defs>
-          <path class="pipe direct" fill="url(#pt-h)" d="M40 91H68V409H40Z"/>
-          <path class="pipe relay" fill="url(#pt-h)" d="M240 91H268V409H240Z"/>
-          <path class="box" d="M1 1H327V91H1ZM1 409H327V499H1Z"/>
-          <path class="box frame" d="M182 190H326V316H182Z"/>
-          <path class="tag" d="M6 236H102V262H6ZM206 256H302V282H206ZM206 200H302V226H206Z"/>
-          <text class="name" x="16" y="28">Your laptop</text><text class="msg" x="16" y="53">“Backup finished”</text><text class="quiet" x="16" y="77">Readable here</text>
-          <text class="name" x="16" y="436">Your server at the office</text><text class="msg" x="16" y="461">“Backup finished”</text><text class="quiet" x="16" y="485">Readable here</text>
-          <text text-anchor="middle" x="54" y="254">Encrypted</text><text text-anchor="middle" x="254" y="274">Encrypted</text>
-          <text class="name" text-anchor="middle" x="254" y="218">Your relay</text>
-          <text text-anchor="start"><tspan x="78" y="124">Direct path, when</tspan><tspan x="78" y="144">both routers</tspan><tspan x="78" y="164">allow it</tspan></text>
-          <text text-anchor="end"><tspan x="230" y="338">Relay path, used</tspan><tspan x="230" y="358">first and whenever</tspan><tspan x="230" y="378">no direct path</tspan><tspan x="230" y="398">works</tspan></text>
-        </svg>
-        <figcaption>Your relay sees addresses, packet sizes, times and which devices are paired. It cannot read the content.</figcaption>
-      </figure>
-    </section>
-
-    <section class="wrap" id="status" data-reveal>
-      <div class="section-head">
-        <h2>What works, and what does not yet</h2>
-        <div class="filter-bar" role="group" aria-label="Filter implementation status">
-          <button type="button" class="filter-btn" data-status-filter="all" aria-pressed="true">All</button>
-          <button type="button" class="filter-btn" data-status-filter="lab" aria-pressed="false">Tested in lab</button>
-          <button type="button" class="filter-btn" data-status-filter="pending" aria-pressed="false">Not verified yet</button>
-        </div>
-      </div>
-      <ul class="states">
-        <li data-kind="lab" data-claim="C-03 C-12 C-13 C-14 C-15">
-          <h3>Linux devices</h3>
-          <p class="state state-lab">Tested in a lab</p>
-          <p>Direct and relayed connections, rules for ping, TCP and UDP, device names, routes to a local network, and exit nodes.</p>
-        </li>
-        <li data-kind="lab" data-claim="C-16 C-17">
-          <h3>Web console</h3>
-          <p class="state state-lab">Tested by automated browsers</p>
-          <p>It covers every management function of the API. Nobody has checked it with a screen reader or a released browser yet.</p>
-        </li>
-        <li data-kind="pending" data-claim="C-18">
-          <h3>Windows</h3>
-          <p class="state state-pending">Written, not verified</p>
-          <p>The agent has not carried traffic on a real computer.</p>
-        </li>
-        <li data-kind="pending" data-claim="C-19">
-          <h3>macOS</h3>
-          <p class="state state-pending">Written, not verified</p>
-          <p>The agent has never run on a Mac.</p>
-        </li>
-        <li data-kind="pending" data-claim="C-20">
-          <h3>Downloads</h3>
-          <p class="state state-pending">None</p>
-          <p>The project rules require a signature on every release.</p>
-        </li>
-        <li data-kind="pending" data-claim="C-26">
-          <h3>Outside security review</h3>
-          <p class="state state-pending">Not done</p>
-          <p>It is planned before version 1.0.</p>
-        </li>
-      </ul>
-      <p class="note">The lab is one Linux machine with simulated routers. We checked this list on <time datetime="2026-12-30">30 December 2026</time> against commit <code>098cad4</code>.</p>
-    </section>
-
-    <section class="wrap" id="connections" data-reveal>
-      <h2>Which routers need the relay</h2>
-      <div class="pair">
-        <div>
-          <p data-claim="C-05">The lab puts each device behind one of five kinds of NAT and tries every combination in both directions. All 25 connected: 20 directly and 5 through the relay.</p>
-          <p data-claim="C-04 C-06">Among the 20 direct pairs, 95% had their direct path within 7.2 seconds. The target is 10 seconds. Until then the relay carries the traffic.</p>
-          <div class="nat-inspector" aria-live="polite">
-            <p class="nat-readout" data-nat-readout data-sep=" + " data-direct="direct path (in lab)" data-relay="relay path (fallback)">Hover or click any cell in the matrix to inspect a NAT pair.</p>
+        <figure class="sim-stage" data-topology data-path="direct" data-claim="C-04 C-07 C-08">
+          <div class="sim-controls">
+            <div class="sim-group" role="group" aria-label="Pick router scenario">
+              <button type="button" class="sim-chip" data-scenario="home-office" data-mode="direct" aria-pressed="true">Home + Office</button>
+              <button type="button" class="sim-chip" data-scenario="mobile" data-mode="relay" aria-pressed="false">Symmetric + CGNAT</button>
+              <button type="button" class="sim-chip" data-scenario="strict" data-mode="relay" aria-pressed="false">Symmetric + Symmetric</button>
+            </div>
+            <div class="sim-group" role="group" aria-label="Switch path">
+              <button type="button" class="mode-btn" data-path-btn="direct" aria-pressed="true">Direct</button>
+              <button type="button" class="mode-btn" data-path-btn="relay" aria-pressed="false">Relay</button>
+              <button type="button" class="trace-btn" data-trace-btn data-idle="Trace packet" data-busy="Tracing...">Trace packet</button>
+            </div>
           </div>
-          <p class="note" data-claim="C-27">Measured on <time datetime="2026-12-27">27 December 2026</time> at commit <code>be7d487</code>, on one Linux VM. Real routers can behave differently, and we have not tested them yet. On your own Linux device, <code>zedhub netcheck</code> measures what it can reach.</p>
+
+          <div class="sim-readout" role="status" aria-live="polite" data-sim-readout data-direct="Direct WireGuard path: 7.2 s p95 in lab. Encrypted end to end." data-relay="Relay fallback: encrypted through your server. Metadata stays visible." data-origin="Laptop: plaintext message created." data-mid-direct="Wire: encrypted. Routers forward bytes they cannot read." data-mid-relay="Relay: encrypted. Operator sees addresses, sizes, times and pair." data-dest="Office server: decrypted and readable.">Direct WireGuard path: 7.2 s p95 in lab. Encrypted end to end.</div>
+
+          <div class="sim-canvas">
+            <svg class="plate plate-wide" viewBox="0 0 640 392" role="img" aria-labelledby="pw-t pw-d">
+              <title id="pw-t">Two paths between two devices</title>
+              <desc id="pw-d">A message is readable on your laptop and on your server at the office. On the direct path between them it is encrypted. On the relay path it is encrypted too, also inside the relay.</desc>
+              <defs><pattern id="pw-h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="hatch" d="M2 0V8"/></pattern></defs>
+              <path class="pipe direct" fill="url(#pw-h)" d="M150 105V178H490V105H462V150H178V105Z"/>
+              <path class="pipe relay" fill="url(#pw-h)" d="M36 105V318H604V105H576V290H64V105Z"/>
+              <path class="box" d="M1 1H231V105H1ZM409 1H639V105H409Z"/>
+              <path class="box svg-frame" d="M215 246H425V336H215Z"/>
+              <path class="tag" d="M266 151H374V177H266ZM266 291H374V317H266Z"/>
+              <circle class="pulse-dot dot-direct" cx="164" cy="164" r="9" aria-hidden="true" />
+              <circle class="pulse-dot dot-relay" cx="50" cy="304" r="9" aria-hidden="true" />
+              <text class="name" x="18" y="32">Your laptop</text><text class="msg" x="18" y="60">“Backup finished”</text><text class="quiet" x="18" y="86">Readable here</text>
+              <text class="name" x="426" y="32">Your server at the office</text><text class="msg" x="426" y="60">“Backup finished”</text><text class="quiet" x="426" y="86">Readable here</text>
+              <text text-anchor="middle" x="320" y="169">Encrypted</text><text text-anchor="middle" x="320" y="309">Encrypted</text>
+              <text class="name" text-anchor="middle" x="320" y="273">Your relay</text>
+              <text text-anchor="middle"><tspan x="320" y="204">Direct path, when both routers allow it</tspan></text>
+              <text text-anchor="middle"><tspan x="320" y="362">Relay path, used first and whenever no direct path works</tspan></text>
+            </svg>
+            <svg class="plate plate-tall" viewBox="0 0 328 500" role="img" aria-labelledby="pt-t pt-d">
+              <title id="pt-t">Two paths between two devices</title>
+              <desc id="pt-d">A message is readable on your laptop and on your server at the office. On the direct path between them it is encrypted. On the relay path it is encrypted too, also inside the relay.</desc>
+              <defs><pattern id="pt-h" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="hatch" d="M2 0V8"/></pattern></defs>
+              <path class="pipe direct" fill="url(#pt-h)" d="M40 91H68V409H40Z"/>
+              <path class="pipe relay" fill="url(#pt-h)" d="M240 91H268V409H240Z"/>
+              <path class="box" d="M1 1H327V91H1ZM1 409H327V499H1Z"/>
+              <path class="box svg-frame" d="M182 190H326V316H182Z"/>
+              <path class="tag" d="M6 236H102V262H6ZM206 256H302V282H206ZM206 200H302V226H206Z"/>
+              <text class="name" x="16" y="28">Your laptop</text><text class="msg" x="16" y="53">“Backup finished”</text><text class="quiet" x="16" y="77">Readable here</text>
+              <text class="name" x="16" y="436">Your server at the office</text><text class="msg" x="16" y="461">“Backup finished”</text><text class="quiet" x="16" y="485">Readable here</text>
+              <text text-anchor="middle" x="54" y="254">Encrypted</text><text text-anchor="middle" x="254" y="274">Encrypted</text>
+              <text class="name" text-anchor="middle" x="254" y="218">Your relay</text>
+              <text text-anchor="start"><tspan x="78" y="124">Direct path, when</tspan><tspan x="78" y="144">both routers</tspan><tspan x="78" y="164">allow it</tspan></text>
+              <text text-anchor="end"><tspan x="230" y="338">Relay path, used</tspan><tspan x="230" y="358">first and whenever</tspan><tspan x="230" y="378">no direct path</tspan><tspan x="230" y="398">works</tspan></text>
+            </svg>
+          </div>
+          <figcaption class="sim-cap">Your relay sees addresses, packet sizes, times and which devices are paired. It cannot read the content.</figcaption>
+        </figure>
+
+        <div class="stage-dock">
+          <div class="actions">
+            <a class="cta-main" href="https://github.com/zed378/zedhub">View source code</a>
+            <a class="cta-sub" href="#connections">Explore 5x5 NAT matrix</a>
+          </div>
+          <p class="note" data-claim="C-05 C-06">Lab result: 25/25 pairs connected (20 direct, 5 relay). 7.2 s p95 direct upgrade vs 10 s target.</p>
         </div>
-        <div>
-          <div class="scroll" role="region" aria-label="Lab result table" tabindex="0" data-claim="C-05">
+      </div>
+    </section>
+
+    <section class="chapter illus-hero-band" aria-label="Architecture overview illustration">
+      <div class="shell illus-hero-grid">
+        <div class="illus-hero-copy">
+          <h2>Direct when possible, encrypted always</h2>
+          <p data-claim="C-01 C-04 C-07 C-08">Traffic stays encrypted in a diagonal-hatched WireGuard tunnel between devices behind routers, falling back to your relay when direct UDP is blocked.</p>
+        </div>
+        <figure class="illus-frame">
+          <img src="img/hero-mesh.svg" width="1280" height="720" fetchpriority="high" decoding="async" alt="Flat architectural diagram showing a laptop and a Linux server behind router barriers connected directly by an encrypted hatched tunnel with a dashed relay fallback below.">
+        </figure>
+      </div>
+    </section>
+
+    <section class="chapter matrix-chapter" id="connections">
+      <div class="shell">
+        <div class="chapter-head illus-head">
+          <div>
+            <h2>25 router pairs tested in the lab</h2>
+            <p data-claim="C-04 C-05 C-06">20 connected directly (95% within 7.2 s, target 10 s). 5 fell back to the relay.</p>
+          </div>
+          <figure class="illus-spot">
+            <img src="img/nat-traversal.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Two endpoints separated by layered NAT barriers with dotted probe arcs meeting into a direct green tunnel.">
+          </figure>
+        </div>
+        <div class="nat-bar" data-nat-readout data-sep=" + " data-direct="direct path (in lab)" data-relay="relay path (fallback)" aria-live="polite">Click any pair below to inspect it.</div>
+        <div class="scroll" role="region" aria-label="Lab result table" tabindex="0" data-claim="C-05">
           <table>
-            <caption><span>Lab result for each pair of NAT types. The columns use the numbers of the rows.</span></caption>
+            <caption><span>Lab result for each pair of NAT types. Columns use row numbers.</span></caption>
             <thead><tr><th scope="col"><span class="vh">First device</span></th><th scope="col"><span aria-hidden="true">1</span><span class="vh">Full cone</span></th><th scope="col"><span aria-hidden="true">2</span><span class="vh">Restricted cone</span></th><th scope="col"><span aria-hidden="true">3</span><span class="vh">Port-restricted</span></th><th scope="col"><span aria-hidden="true">4</span><span class="vh">Symmetric</span></th><th scope="col"><span aria-hidden="true">5</span><span class="vh">CGNAT</span></th></tr></thead>
             <tbody>
               <tr><th scope="row"><span aria-hidden="true">1 </span>Full cone</th><td>direct</td><td>direct</td><td>direct</td><td>direct</td><td>direct</td></tr>
@@ -165,86 +156,104 @@
               <tr><th scope="row"><span aria-hidden="true">5 </span>CGNAT</th><td>direct</td><td>direct</td><td>direct</td><td class="via">relay</td><td>direct</td></tr>
             </tbody>
           </table>
+        </div>
+        <p class="note" data-claim="C-27">Measured <time datetime="2026-12-27">27 December 2026</time> at commit <code>be7d487</code> on one Linux VM. Real routers may differ. Check yours with <code>zedhub netcheck</code>.</p>
+      </div>
+    </section>
+
+    <section class="chapter access-chapter" id="access">
+      <div class="shell access-stage">
+        <figure class="shot-card">
+          <picture>
+            <source srcset="img/console-en-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
+            <img src="img/console-en-light.png" data-light="img/console-en-light.png" data-dark="img/console-en-dark.png" width="440" height="412" alt="Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." loading="lazy" decoding="async">
+          </picture>
+          <figcaption>The console asks you to compare the fingerprint before a device joins. The device in this picture is invented.</figcaption>
+        </figure>
+        <div class="access-brief">
+          <h2>Blocked until you allow it</h2>
+          <p data-claim="C-10 C-11">Every incoming packet is checked against your rules on the receiving device. Peers only learn about devices that share a rule.</p>
+          <p data-claim="C-14 C-15">Local subnet routes and exit nodes need administrator approval and a matching rule.</p>
+          <figure class="illus-spot illus-access">
+            <img src="img/firewall-gate.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Minimalist drafting gate showing unmatched grey packet shapes stopped at the wall while two allowed green packets pass into the device.">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="status">
+      <div class="shell">
+        <div class="chapter-head status-head">
+          <h2>Current state</h2>
+          <div class="filter-strip" role="group" aria-label="Filter status">
+            <button type="button" class="filter-chip" data-status-filter="all" aria-pressed="true">All</button>
+            <button type="button" class="filter-chip" data-status-filter="lab" aria-pressed="false">Lab</button>
+            <button type="button" class="filter-chip" data-status-filter="pending" aria-pressed="false">Pending</button>
           </div>
-          <p class="note">CGNAT here means a port-restricted home router behind a restricted-cone router of the provider.</p>
         </div>
-      </div>
-    </section>
-
-    <section class="wrap" id="parts" data-reveal>
-      <h2>What you run yourself</h2>
-      <div class="parts">
-        <div class="part-card">
-          <h3>On a server that every device can reach</h3>
-          <p data-claim="C-02"><code>zedhub-controller</code> keeps the networks, public keys and rules, and serves the web console.</p>
-          <p data-claim="C-07 C-08"><code>zedhub-relay</code> helps devices find each other and passes on encrypted packets when no direct path works. It needs a public address.</p>
-        </div>
-        <div class="part-card">
-          <h3>On each device</h3>
-          <p data-claim="C-09 C-10"><code>zedhubd</code> makes the private keys, keeps them on the device and filters incoming packets.</p>
-          <p data-claim="C-27"><code>zedhub</code> is the command you use to join and to check a connection.</p>
-          <div class="cmd-bar">
-            <code>zedhub netcheck</code>
-            <button type="button" class="copy-btn" data-copy="zedhub netcheck" data-label-copied="Copied">Copy command</button>
-          </div>
-        </div>
-      </div>
-      <p data-claim="C-02 C-25">Your devices need no public address and no port forwarding. The controller and at least one relay must be reachable from all of them. There is no hosted Zedhub service.</p>
-    </section>
-
-    <section class="wrap access" id="access" data-reveal>
-      <div>
-        <h2>A new device reaches nothing until you allow it</h2>
-        <p data-claim="C-10 C-11">You write rules that say which device may reach which other device, and on which ports. The receiving device checks every packet against them. The controller tells a device only about devices that share a rule with it.</p>
-        <p data-claim="C-14 C-15">A route to a local network or an exit to the internet starts working only after an administrator approves it and a rule allows it.</p>
-      </div>
-      <figure>
-        <picture>
-          <source srcset="img/console-en-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-          <img src="img/console-en-light.png" data-light="img/console-en-light.png" data-dark="img/console-en-dark.png" width="440" height="412" alt="Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." loading="lazy" decoding="async">
-        </picture>
-        <figcaption>The console asks you to compare the fingerprint before a device joins. The device in this picture is invented.</figcaption>
-      </figure>
-    </section>
-
-    <section class="band" id="limits" data-reveal>
-      <div class="wrap">
-        <h2>What Zedhub does not protect you from</h2>
-        <ul class="limits">
-          <li data-claim="C-22 C-29">
-            <h3>A stolen controller</h3>
-            <p>The controller decides who belongs to the network. Whoever takes it over can add a device of their own. A lock against this is proposed, not built.</p>
-          </li>
-          <li data-claim="C-08">
-            <h3>A curious relay operator</h3>
-            <p>The content stays encrypted, but the operator sees addresses, packet sizes, times and which devices are paired.</p>
-          </li>
-          <li data-claim="C-15">
-            <h3>Your exit node</h3>
-            <p>It can read everything that your applications do not encrypt themselves.</p>
-          </li>
-          <li data-claim="C-23">
-            <h3>A proxy in front of the controller</h3>
-            <p>If another company ends TLS there, it can read and change control traffic and read console passwords. Private keys stay on your devices.</p>
-          </li>
+        <ul class="status-list">
+          <li data-kind="lab" data-claim="C-03 C-12 C-13 C-14 C-15"><h3>Linux</h3><p class="st-lab">Lab tested</p><p>Direct/relay, ping/TCP/UDP rules, names, subnet routes, exit nodes.</p></li>
+          <li data-kind="lab" data-claim="C-16 C-17"><h3>Web console</h3><p class="st-lab">Automated browser tests</p><p>Full API coverage. No screen-reader or released-browser check yet.</p></li>
+          <li data-kind="pending" data-claim="C-18"><h3>Windows</h3><p class="st-wait">Unverified</p><p>Not tested carrying real traffic.</p></li>
+          <li data-kind="pending" data-claim="C-19"><h3>macOS</h3><p class="st-wait">Unverified</p><p>Never run on a Mac.</p></li>
+          <li data-kind="pending" data-claim="C-20"><h3>Downloads</h3><p class="st-wait">None</p><p>Releases require signatures.</p></li>
+          <li data-kind="pending" data-claim="C-26"><h3>Security review</h3><p class="st-wait">Not done</p><p>Planned before 1.0.</p></li>
         </ul>
-        <p data-claim="C-28">Zedhub has no phone apps, does not bridge Ethernet, and does not work with the clients of other VPN products.</p>
+        <p class="note">Checked <time datetime="2026-12-30">30 December 2026</time> against commit <code>098cad4</code>.</p>
       </div>
     </section>
 
-    <section class="wrap" id="source" data-reveal>
-      <h2>Check it yourself</h2>
-      <p data-claim="C-24">The code, the decisions and the test records are public under the Apache-2.0 license.</p>
-      <div class="actions">
-        <a class="button" href="https://github.com/zed378/zedhub">View the source code</a>
-        <a class="secondary-link" href="https://github.com/zed378/zedhub/issues">Report a problem</a>
+    <section class="chapter parts-chapter" id="parts">
+      <div class="shell">
+        <div class="parts-visual-row">
+          <div class="parts-intro">
+            <h2>Four small programs you run yourself</h2>
+            <p class="note" data-claim="C-02 C-25">No public IP or port forwarding needed on devices. Controller and one relay must be reachable. No hosted service.</p>
+          </div>
+          <figure class="illus-spot illus-relay">
+            <img src="img/relay-blind.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Side elevation of a relay server chamber forwarding sealed hatched packets straight through without opening them.">
+          </figure>
+        </div>
+        <div class="parts-dock">
+          <div class="prog" data-claim="C-02"><h3><code>zedhub-controller</code></h3><p>Networks, public keys, rules, console.</p></div>
+          <div class="prog" data-claim="C-07 C-08"><h3><code>zedhub-relay</code></h3><p>Discovery and encrypted fallback.</p></div>
+          <div class="prog" data-claim="C-09 C-10"><h3><code>zedhubd</code></h3><p>Local private keys and packet filter.</p></div>
+          <div class="prog" data-claim="C-27"><h3><code>zedhub</code></h3><p>CLI to join and check reachability.</p><button type="button" class="copy-chip" data-copy="zedhub netcheck" data-label-copied="Copied">Copy: netcheck</button></div>
+        </div>
       </div>
-      <p>Found a security problem? <a href="https://github.com/zed378/zedhub/security/advisories/new">Report it privately on GitHub</a>, not in the public list.</p>
+    </section>
+
+    <section class="limits-wall" id="limits">
+      <div class="shell">
+        <h2>Not protected from</h2>
+        <ul class="limits-row">
+          <li data-claim="C-22 C-29"><h3>Taken controller</h3><p>Can add a device. Lock is proposed, not built.</p></li>
+          <li data-claim="C-08"><h3>Relay metadata</h3><p>Addresses, sizes, times and device pairs remain visible.</p></li>
+          <li data-claim="C-15"><h3>Exit node</h3><p>Reads traffic your apps do not encrypt.</p></li>
+          <li data-claim="C-23"><h3>TLS proxy</h3><p>Sees control traffic and console passwords. Private keys stay local.</p></li>
+        </ul>
+        <p class="note wall-note" data-claim="C-28">No phone apps, no Ethernet bridging, no other VPN clients.</p>
+      </div>
+    </section>
+
+    <section class="close-band" id="source">
+      <div class="shell close-row">
+        <div>
+          <h2>Inspect the code</h2>
+          <p data-claim="C-24">Apache-2.0 source, decisions and lab records.</p>
+        </div>
+        <div class="actions">
+          <a class="cta-main" href="https://github.com/zed378/zedhub">View source code</a>
+          <a class="cta-sub" href="https://github.com/zed378/zedhub/issues">Issues</a>
+          <a class="cta-sub" href="https://github.com/zed378/zedhub/security/advisories/new">Security report</a>
+          <a class="cta-sub" href="docs/">Docs</a>
+        </div>
+      </div>
     </section>
   </main>
 
-  <footer class="wrap">
-    <p class="note" data-claim="C-24">Apache-2.0 license. This page sets no cookies, runs no external scripts and loads nothing from other sites.</p>
+  <footer class="shell foot">
+    <p class="note" data-claim="C-24">Apache-2.0. No cookies, no external scripts, no third-party requests.</p>
   </footer>
 </body>
 </html>

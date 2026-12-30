@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLI &amp; Web Console | Zedhub</title>
+  <meta name="description" content="Reference for zedhub CLI commands and the embedded web console.">
+  <meta name="robots" content="noindex">
+  <link rel="canonical" href="https://zedhub.zedth.my.id/docs/cli/">
+  <link rel="alternate" hreflang="en" href="https://zedhub.zedth.my.id/docs/cli/">
+  <link rel="alternate" hreflang="id" href="https://zedhub.zedth.my.id/id/docs/cli/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/docs/docs.css">
+  <script src="/docs/docs.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to main content</a>
+  <header class="doc-nav">
+    <div class="doc-nav-inner">
+      <div class="doc-nav-left">
+        <button type="button" class="sidebar-toggle" data-sidebar-toggle aria-expanded="false" aria-controls="doc-sidebar" aria-label="Toggle documentation navigation">Menu</button>
+        <a class="brand-link" href="/"><svg viewBox="10 10 196.74 44" role="img" aria-label="Zedhub"><path fill="currentColor" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z" /><circle class="hub" cx="32" cy="32" r="9" /></svg></a>
+        <nav class="nav-links" aria-label="Main">
+          <a href="/docs/" aria-current="page">Docs</a>
+          <a href="/">Landing</a>
+          <a href="https://github.com/zed378/zedhub">GitHub</a>
+        </nav>
+      </div>
+      <div class="doc-nav-right">
+        <div class="search-wrap">
+          <input type="search" class="search-input" data-doc-search placeholder="Search docs (/)" aria-label="Search documentation">
+          <div class="search-results" data-doc-results hidden></div>
+        </div>
+        <button type="button" class="nav-btn" data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
+        <a class="nav-btn" href="/id/docs/cli/" lang="id" hreflang="id">ID</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="doc-layout">
+    <aside id="doc-sidebar" class="doc-sidebar" data-sidebar aria-label="Documentation sidebar">
+      <div class="sidebar-group">
+        <p class="sidebar-title">Getting Started</p>
+        <ul class="sidebar-list">
+          <li><a href="/docs/">Overview</a></li>
+          <li><a href="/docs/quickstart/">Quickstart</a></li>
+        </ul>
+      </div>
+      <div class="sidebar-group">
+        <p class="sidebar-title">Core Architecture</p>
+        <ul class="sidebar-list">
+          <li><a href="/docs/concepts/">Concepts &amp; NAT Lab</a></li>
+          <li><a href="/docs/cli/" aria-current="page">CLI &amp; Web Console</a></li>
+        </ul>
+      </div>
+      <div class="sidebar-group">
+        <p class="sidebar-title">Control &amp; Security</p>
+        <ul class="sidebar-list">
+          <li><a href="/docs/api/">Management API &amp; ACL</a></li>
+          <li><a href="/docs/security/">Security Boundaries</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <main id="main" class="doc-main">
+      <nav class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="/">Home</a>
+        <span aria-hidden="true">/</span>
+        <a href="/docs/">Docs</a>
+        <span aria-hidden="true">/</span>
+        <span>CLI &amp; Web Console</span>
+      </nav>
+
+      <article class="doc-article">
+        <h1>CLI &amp; Web Console</h1>
+        <p>The <code>zedhub</code> CLI talks to the local daemon <code>zerohubd</code> over a restricted local control socket. It never bypasses daemon authorization or reads private keys directly.</p>
+
+        <h2 id="cli-commands">CLI commands</h2>
+        <div class="doc-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>zedhub up</code></td>
+                <td>Enroll or bring the node online (supports <code>--login</code>, <code>--rotate-key</code>, <code>--reauth</code>).</td>
+              </tr>
+              <tr>
+                <td><code>zedhub down</code></td>
+                <td>Disconnect from the overlay and restore host DNS state.</td>
+              </tr>
+              <tr>
+                <td><code>zedhub status</code></td>
+                <td>Display node identity, control stream state, peer paths, and DNS resolver status.</td>
+              </tr>
+              <tr>
+                <td><code>zedhub ping &lt;name&gt;</code></td>
+                <td>Test reachability to an authorized peer by its internal DNS name (Linux lab).</td>
+              </tr>
+              <tr>
+                <td><code>zedhub netcheck</code></td>
+                <td>Measure STUN reachability, NAT mapping behavior, and relay RTT.</td>
+              </tr>
+              <tr>
+                <td><code>zedhub exit</code></td>
+                <td>Select or clear an admin-approved exit node (Linux lab).</td>
+              </tr>
+              <tr>
+                <td><code>zedhub metrics</code></td>
+                <td>Inspect live connection state and Prometheus metrics.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="web-console">Embedded web console</h2>
+        <p data-claim="C-16 C-17">The controller embeds a SvelteKit static SPA covering sign-in, TOTP second factor, device confirmation, networks, nodes, pre-auth keys, users, roles, relays, policies, subnet routes, exit nodes, API tokens, and audit events. Every console action maps to a management REST API endpoint (no console-only shortcuts). Automated Playwright and contract tests verify parity; no screen-reader audit has been run yet.</p>
+
+        <nav class="doc-pagination" aria-label="Docs pages">
+          <a class="page-link prev" href="/docs/concepts/">
+            <span>Previous</span>
+            <strong>Concepts &amp; NAT Lab</strong>
+          </a>
+          <a class="page-link next" href="/docs/api/">
+            <span>Next</span>
+            <strong>Management API &amp; ACL</strong>
+          </a>
+        </nav>
+      </article>
+    </main>
+
+    <aside class="doc-toc" aria-label="On this page">
+      <div class="toc-box">
+        <p class="toc-title">On this page</p>
+        <ul class="toc-list" data-toc></ul>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="doc-footer">
+    <div class="doc-footer-inner">
+      <div>Apache-2.0 license. Self-hosted documentation, no cookies or external scripts.</div>
+      <div><a href="/">Landing page</a> · <a href="https://github.com/zed378/zedhub">GitHub</a> · <a href="https://github.com/zed378/zedhub/security/advisories/new">Security advisories</a></div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -61,10 +61,11 @@ test('the chart shows the lab result', async ({ page }) => {
 	}
 });
 
-test('the colors are those of the console and have enough contrast', () => {
+for (const sheet of ['site.css', 'docs.css'])
+	test(`${sheet}: the colors are those of the console and have enough contrast`, () => {
 	const themes = (css: string) =>
 		[...css.matchAll(/:root \{([^}]*)\}/g)].map((m) => Object.fromEntries([...(m[1] ?? '').matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((v) => [v[1], v[2]]))) as Record<string, string>[];
-	const site = themes(read('../public/site.css'));
+	const site = themes(read(`../public/${sheet}`));
 	const console = themes(read('../../console/src/app.css'));
 	const luminance = (hex: string) =>
 		[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * ([0.2126, 0.7152, 0.0722][i] ?? 0), 0);
@@ -112,11 +113,11 @@ for (const lang of languages) {
 		expect(reply?.headers()['content-security-policy']).toContain("default-src 'none'");
 		expect(requests.filter((u) => !u.startsWith(`${baseURL}/`))).toEqual([]);
 		// Only some engines report the request for the tab icon.
-		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, local script and one picture').toBe(4);
+		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, two local scripts and one picture').toBe(5);
 		expect(messages).toEqual([]);
 		expect(await context.cookies()).toEqual([]);
 		await expect(page.locator('script:not([src]), [style], [onclick]')).toHaveCount(0);
-		await expect(page.locator('script[src]')).toHaveCount(1);
+		await expect(page.locator('script[src]')).toHaveCount(2);
 		await expect(page.locator('meta[name=robots]')).toHaveAttribute('content', 'noindex');
 		await expect(page.locator('html')).toHaveAttribute('lang', lang);
 		const own = `https://zedhub.zedth.my.id${pages[lang]}`;
@@ -159,6 +160,7 @@ for (const lang of languages) {
 		await page.goto(pages[lang]);
 		await page.locator('[data-theme-toggle]').click();
 		await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+		await expect.poll(() => page.locator('.access img').evaluate((i: HTMLImageElement) => (i.loading = 'eager') && i.currentSrc)).toContain('-dark.png');
 		await page.locator('[data-path-btn="relay"]').click();
 		await expect(page.locator('[data-topology]')).toHaveAttribute('data-path', 'relay');
 		await page.locator('[data-status-filter="lab"]').click();
@@ -169,7 +171,8 @@ for (const lang of languages) {
 
 	for (const scheme of ['light', 'dark'] as const)
 		test(`${lang}: axe finds nothing in ${scheme}`, async ({ page }) => {
-			await page.emulateMedia({ colorScheme: scheme });
+			// A section that is still fading in has too little contrast.
+			await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
 			for (const width of [360, 1280]) {
 				await page.setViewportSize({ width, height: 800 });
 				await page.goto(pages[lang]);

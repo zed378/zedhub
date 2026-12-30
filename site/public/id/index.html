@@ -22,6 +22,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../site.css">
+  <script src="../theme.js"></script>
   <script src="../site.js" defer></script>
 </head>
 <body>
@@ -36,9 +37,10 @@
       <a href="#connections">Koneksi</a>
       <a href="#parts">Komponen</a>
       <a href="#limits">Batasan</a>
+      <a href="docs/">Dokumentasi</a>
     </nav>
     <div class="header-controls">
-      <button type="button" class="theme-btn" data-theme-toggle aria-pressed="false" data-label-dark="Gelap" data-label-light="Terang">Gelap</button>
+      <button type="button" class="theme-btn" hidden data-theme-toggle aria-pressed="false" data-label-dark="Gelap" data-label-light="Terang">Gelap</button>
       <a class="lang" href="../" lang="en" hreflang="en">English</a>
     </div>
   </header>
@@ -55,7 +57,7 @@
         </div>
       </div>
 
-      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-07 C-08" data-reveal>
+      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08" data-reveal>
         <div class="topo-toolbar" role="group" aria-label="Periksa jalur koneksi">
           <button type="button" class="topo-btn" data-path-btn="direct" aria-pressed="true">Jalur langsung</button>
           <button type="button" class="topo-btn" data-path-btn="relay" aria-pressed="false">Jalur relay</button>
@@ -110,7 +112,7 @@
         <li data-kind="lab" data-claim="C-03 C-12 C-13 C-14 C-15">
           <h3>Perangkat Linux</h3>
           <p class="state state-lab">Diuji di lab</p>
-          <p>Koneksi langsung dan lewat relay, aturan untuk ping, TCP dan UDP, nama perangkat, rute ke jaringan lokal, dan simpul keluar.</p>
+          <p>Koneksi langsung dan lewat relay, aturan untuk ping, TCP dan UDP, nama perangkat, rute ke jaringan lokal, dan exit node.</p>
         </li>
         <li data-kind="lab" data-claim="C-16 C-17">
           <h3>Konsol web</h3>
@@ -147,7 +149,7 @@
         <div>
           <p data-claim="C-05">Lab menempatkan setiap perangkat di balik salah satu dari lima jenis NAT dan mencoba setiap pasangan ke dua arah. Semua 25 terhubung: 20 langsung dan 5 lewat relay.</p>
           <p data-claim="C-04 C-06">Di antara 20 pasangan langsung, 95% mendapatkan jalur langsungnya dalam 7,2 detik. Targetnya 10 detik. Sebelum itu relay yang membawa lalu lintasnya.</p>
-          <div class="nat-inspector" aria-live="polite">
+          <div class="nat-inspector" data-claim="C-05" aria-live="polite">
             <p class="nat-readout" data-nat-readout data-sep=" + " data-direct="jalur langsung (di lab)" data-relay="jalur relay (cadangan)">Arahkan atau klik sel di matriks untuk melihat hasil pasangan NAT.</p>
           </div>
           <p class="note" data-claim="C-27">Diukur pada <time datetime="2026-12-27">27 Desember 2026</time> pada komit <code>be7d487</code>, di satu VM Linux. Router sungguhan dapat berperilaku berbeda dan belum diuji. Di perangkat Linux Anda sendiri, <code>zedhub netcheck</code> mengukur apa yang dapat dijangkaunya.</p>
@@ -189,19 +191,19 @@
           </div>
         </div>
       </div>
-      <p data-claim="C-02 C-25">Perangkat Anda tidak membutuhkan alamat publik dan tidak memerlukan penerusan port. Pengendali dan sedikitnya satu relay harus dapat dijangkau dari semuanya. Tidak ada layanan Zedhub yang dikelola pihak lain.</p>
+      <p data-claim="C-02 C-25">Perangkat Anda tidak membutuhkan alamat publik dan tidak memerlukan penerusan port. Controller dan sedikitnya satu relay harus dapat dijangkau dari semuanya. Tidak ada layanan Zedhub yang dikelola pihak lain.</p>
     </section>
 
     <section class="wrap access" id="access" data-reveal>
       <div>
         <h2>Perangkat baru tidak dapat menjangkau apa pun sampai Anda mengizinkannya</h2>
-        <p data-claim="C-10 C-11">Anda menulis aturan yang menentukan perangkat mana boleh menjangkau perangkat mana, dan di port mana saja. Perangkat penerima memeriksa setiap paket terhadap aturan itu. Pengendali hanya memberi tahu perangkat tentang perangkat lain yang berbagi aturan dengannya.</p>
+        <p data-claim="C-10 C-11">Anda menulis aturan yang menentukan perangkat mana boleh menjangkau perangkat mana, dan di port mana saja. Perangkat penerima memeriksa setiap paket terhadap aturan itu. Controller hanya memberi tahu perangkat tentang perangkat lain yang berbagi aturan dengannya.</p>
         <p data-claim="C-14 C-15">Rute ke jaringan lokal atau jalur keluar ke internet baru bekerja setelah administrator menyetujuinya dan sebuah aturan mengizinkannya.</p>
       </div>
       <figure>
         <picture>
-          <source srcset="../img/console-id-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-          <img src="../img/console-id-light.png" data-light="../img/console-id-light.png" data-dark="../img/console-id-dark.png" width="440" height="412" alt="Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok empat karakter." loading="lazy" decoding="async">
+          <source data-dark srcset="../img/console-id-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
+          <img src="../img/console-id-light.png" width="440" height="412" alt="Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok empat karakter." loading="lazy" decoding="async">
         </picture>
         <figcaption>Konsol meminta Anda membandingkan sidik jari sebelum perangkat bergabung. Perangkat di gambar ini buatan.</figcaption>
       </figure>
@@ -212,20 +214,20 @@
         <h2>Apa yang tidak dilindungi Zedhub</h2>
         <ul class="limits">
           <li data-claim="C-22 C-29">
-            <h3>Pengendali yang direbut</h3>
-            <p>Pengendali menentukan siapa yang menjadi anggota jaringan. Siapa pun yang menguasainya dapat menambahkan perangkatnya sendiri. Kunci pengaman untuk ini masih diusulkan, belum dibangun.</p>
+            <h3>Controller yang direbut</h3>
+            <p>Controller menentukan siapa yang menjadi anggota jaringan. Siapa pun yang menguasainya dapat menambahkan perangkatnya sendiri. Kunci pengaman untuk ini masih diusulkan, belum dibangun.</p>
           </li>
           <li data-claim="C-08">
             <h3>Operator relay yang ingin tahu</h3>
             <p>Isinya tetap terenkripsi, tetapi operator melihat alamat, ukuran paket, waktu, dan perangkat mana yang berpasangan.</p>
           </li>
           <li data-claim="C-15">
-            <h3>Simpul keluar Anda</h3>
-            <p>Simpul keluar dapat membaca semua yang tidak dienkripsi oleh aplikasi Anda sendiri.</p>
+            <h3>Exit node Anda</h3>
+            <p>Exit node dapat membaca semua yang tidak dienkripsi oleh aplikasi Anda sendiri.</p>
           </li>
           <li data-claim="C-23">
-            <h3>Proxy di depan pengendali</h3>
-            <p>Jika pihak lain menghentikan TLS di sana, mereka dapat membaca dan mengubah lalu lintas kendali serta membaca kata sandi konsol. Kunci privat tetap di perangkat Anda.</p>
+            <h3>Proksi di depan controller</h3>
+            <p>Jika pihak lain menghentikan TLS di sana, mereka dapat membaca dan mengubah lalu lintas kontrol serta membaca kata sandi konsol. Kunci privat tetap di perangkat Anda.</p>
           </li>
         </ul>
         <p data-claim="C-28">Zedhub tidak memiliki aplikasi ponsel, tidak menjembatani Ethernet, dan tidak bekerja dengan klien produk VPN lain.</p>
@@ -244,7 +246,7 @@
   </main>
 
   <footer class="wrap">
-    <p class="note" data-claim="C-24">Lisensi Apache-2.0. Halaman ini tidak menaruh kuki, tidak menjalankan skrip eksternal, dan tidak memuat apa pun dari situs lain.</p>
+    <p class="note" data-claim="C-24">Lisensi Apache-2.0. Halaman ini tidak menaruh kuki dan tidak memuat apa pun dari situs lain. Peramban Anda menyimpan pilihan terang atau gelap.</p>
   </footer>
 </body>
 </html>

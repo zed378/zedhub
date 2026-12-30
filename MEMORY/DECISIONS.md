@@ -4306,3 +4306,26 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: accept every version from 1.1.3 on (a listing that changes would close the gate after an ordinary system update, without a test that warns us); support 1.0.9 with the slower listing (point 2); ship our own `nft` (one more program to update for security faults).
 
 **Consequences**: The agent runs on Debian 13, Fedora 43 and Ubuntu 26.04. An update of nftables to an unlisted version closes the gate at the next start. PG-65 follows both limits.
+
+## ADR-228 — Documentation pages on the site
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-11 |
+| Decision maker | Product owner for the pages and their place in `site/`; orchestrator, by delegation, for points 1 to 5. The owner can reopen every point |
+
+**Context**: `docs/` is the specification for people who build Zedhub. It states targets next to finished work, so it does not answer how to run the program today. The owner asked for documentation pages as part of the site.
+
+**Decision**:
+
+1. The pages are at `/docs/` and `/id/docs/`, in the same program and with the same headers as the landing page. They stay at `noindex` as long as it does.
+2. They describe only what the code does now (hard rule 19). `docs/` stays the specification, and the pages link to it.
+3. The Go program builds the frame, the sidebar and the search index at start, with the standard library. There is no site generator and no build step.
+4. Scripts are allowed if they come from the site itself. This replaces the point of ADR-224 that the page has none. The theme choice is kept in the storage of the browser. There are no cookies.
+5. Tests compare both languages and look up options, settings and routes in the source. The commands of the quickstart are those of a test with packages in containers.
+
+**Alternatives considered**: publish `docs/` as it is (states plans as facts); a site generator (one more set of packages to review); pages written by hand with a copied frame (28 copies that drift apart).
+
+**Consequences**: A change to a command, an option, a setting or a route updates the page in both languages in the same change.

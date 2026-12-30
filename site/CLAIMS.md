@@ -10,6 +10,8 @@ The tests refuse an unknown ID and every claim that is not `NOW` (ADR-224).
 A change that makes a `NOW` claim false updates this table and both pages in the same change.
 "Round n" means the record of that round in [`MEMORY/records`](../MEMORY/records/).
 
+The documentation pages have no IDs. Each names its source document, and `go test ./site` checks commands, options, settings and routes against the code. The words that are `NEVER` here stay out of them too.
+
 | ID | Statement | Evidence | Status |
 |---|---|---|---|
 | C-01 | WireGuard encrypts traffic between devices | `docs/ARCHITECTURE/00`; AC-06 lab runs, `MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md` | NOW |

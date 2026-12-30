@@ -9,7 +9,7 @@
     "npm": ">=12.0.0 <13"
   },
   "scripts": {
-    "serve": "node tests/server.ts",
+    "serve": "go run .",
     "social": "node tests/social.ts",
     "test": "playwright test"
   },

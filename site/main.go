@@ -1,4 +1,4 @@
-// Command site serves the landing page on loopback, behind a proxy that ends TLS (ADR-226).
+// Command site serves the landing page and the documentation on loopback, behind a proxy that ends TLS (ADR-226).
 package main
 
 import (
@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-//go:embed public headers.example
+//go:embed public docs headers.example
 var embedded embed.FS
 
 // The list is fixed, because a type from the host's tables could differ.
@@ -43,6 +43,10 @@ type page struct {
 type site struct {
 	pages   map[string]page
 	headers [][2]string
+}
+
+func (s *site) add(url, mediaType string, data []byte) {
+	s.pages[url] = page{data: data, mediaType: mediaType, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(data))}
 }
 
 func load(files fs.FS) (*site, error) {
@@ -72,11 +76,22 @@ func load(files fs.FS) (*site, error) {
 		if folder, ok := strings.CutSuffix(url, "index.html"); ok {
 			url = folder
 		}
-		s.pages[url] = page{data: data, mediaType: mediaType, etag: fmt.Sprintf(`"%x"`, sha256.Sum256(data))}
+		s.add(url, mediaType, data)
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	docs, err := loadDocs(files)
+	if err != nil {
+		return nil, err
+	}
+	for url, data := range docs {
+		mediaType := contentTypes[".html"]
+		if path.Ext(url) == ".js" {
+			mediaType = contentTypes[".js"]
+		}
+		s.add(url, mediaType, data)
 	}
 	if s.pages["/"].data == nil || s.pages["/404.html"].data == nil {
 		return nil, errors.New("a required page is missing")

@@ -1,0 +1,61 @@
+<!-- source: docs/API/01-MANAGEMENT-API.md -->
+<h1>Management API</h1>
+<p class="lead">A REST API for everything that the console does. It is off until you turn on accounts.</p>
+
+<h2 id="basics">Basics</h2>
+<ul>
+  <li>All paths start with <code>/api/v1</code>. Requests and answers are JSON.</li>
+  <li>Errors follow RFC 9457. The field <code>type</code> names the kind of error, for example <code>urn:zedhub:problem:rate-limited</code>.</li>
+  <li>A list returns <code>items</code> and, if there is more, <code>nextCursor</code>. Send that value as <code>cursor</code> for the next part.</li>
+  <li>Changes to a network, tag, policy, DNS setting, user or relay need the header <code>If-Match</code> with the <code>ETag</code> that you read. If somebody else was faster, your request fails instead of overwriting their change.</li>
+  <li>Something that you may not see gives 404. Something that you see but may not change gives 403, and so does a list that your role does not allow, such as <code>/audit-events</code>.</li>
+</ul>
+
+<h2 id="tokens">Tokens for scripts</h2>
+<p>Create a token in the console under API tokens. You choose its scopes, optionally one network, and its lifetime from one hour to one year. The default is 90 days. The console shows the token once.</p>
+<ul>
+  <li>A token can never do more than the person who made it. If that person loses a role, the token loses it too.</li>
+  <li>Tokens cannot manage users, roles or other tokens.</li>
+  <li>A token may send 600 requests per minute.</li>
+</ul>
+
+<h2 id="examples">Examples</h2>
+<p>These read the token from a file, so it does not appear in the list of processes. The file holds one line: <code>Authorization: Bearer</code>, a space and the token.</p>
+<pre><code>curl --cacert controller-ca.crt --header @token.txt \
+  https://controller.example.org/api/v1/networks</code></pre>
+<p>Devices of a network whose key has expired:</p>
+<pre><code>curl --cacert controller-ca.crt --header @token.txt \
+  'https://controller.example.org/api/v1/networks/NETWORK_ID/nodes?state=expired'</code></pre>
+<p>Export the audit log. The export is complete only if the last line says <code>"end":true</code> and <code>"truncated":false</code>. If it says <code>"truncated":true</code>, repeat the request with the same filters and the <code>nextCursor</code> of that line. Without such a line the export broke off.</p>
+<pre><code>curl --cacert controller-ca.crt --header @token.txt --output audit.ndjson \
+  'https://controller.example.org/api/v1/audit-events?format=ndjson'</code></pre>
+
+<h2 id="routes">Routes</h2>
+<p><code>{net}</code> is the ID of a network. The <a href="https://github.com/zed378/zedhub/blob/main/docs/API/01-MANAGEMENT-API.md">specification</a> has the fields and the permission of each route.</p>
+<div class="table" role="region" aria-labelledby="routes">
+<table>
+  <thead><tr><th scope="col">Path</th><th scope="col">Methods</th><th scope="col">For</th></tr></thead>
+  <tbody>
+    <tr><td><code>/networks</code></td><td>GET, POST</td><td>Networks</td></tr>
+    <tr><td><code>/networks/{net}</code></td><td>GET, PATCH, DELETE</td><td>One network</td></tr>
+    <tr><td><code>/networks/{net}/nodes</code></td><td>GET</td><td>Devices, and with <code>state=pending</code> those that wait for approval</td></tr>
+    <tr><td><code>/networks/{net}/nodes/{node}</code></td><td>GET, PATCH, DELETE</td><td>One device</td></tr>
+    <tr><td><code>/networks/{net}/nodes/{node}/approve</code></td><td>POST</td><td>Also <code>reject</code>, <code>disable</code>, <code>enable</code> and <code>expire</code></td></tr>
+    <tr><td><code>/networks/{net}/preauth-keys</code></td><td>GET, POST</td><td>Keys for joining</td></tr>
+    <tr><td><code>/networks/{net}/tags</code></td><td>GET, POST</td><td>Tags</td></tr>
+    <tr><td><code>/networks/{net}/policy</code></td><td>GET, PUT</td><td>Rules</td></tr>
+    <tr><td><code>/networks/{net}/policy/validate</code></td><td>POST</td><td>Check rules without publishing them</td></tr>
+    <tr><td><code>/networks/{net}/policy/revisions</code></td><td>GET</td><td>History of the rules</td></tr>
+    <tr><td><code>/networks/{net}/routes</code></td><td>GET</td><td>Subnet routes. <code>approve</code> and <code>revoke</code> below one route</td></tr>
+    <tr><td><code>/networks/{net}/exits</code></td><td>GET</td><td>Exit nodes, in the same way</td></tr>
+    <tr><td><code>/networks/{net}/dns</code></td><td>GET, PUT</td><td>Device names and split routes</td></tr>
+    <tr><td><code>/users</code></td><td>GET, POST</td><td>Accounts</td></tr>
+    <tr><td><code>/role-bindings</code></td><td>GET, POST</td><td>Roles</td></tr>
+    <tr><td><code>/relays</code></td><td>GET, POST</td><td>Relays</td></tr>
+    <tr><td><code>/api-tokens</code></td><td>GET, POST</td><td>Tokens. Only with a browser session</td></tr>
+    <tr><td><code>/audit-events</code></td><td>GET</td><td>Audit log</td></tr>
+    <tr><td><code>/health</code></td><td>GET</td><td>State of the parts of the controller</td></tr>
+  </tbody>
+</table>
+</div>
+<p>The API can still change before version 1.0.</p>

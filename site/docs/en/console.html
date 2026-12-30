@@ -1,0 +1,37 @@
+<!-- source: docs/FRONTEND/00-CONSOLE.md -->
+<h1>Web console</h1>
+<p class="lead">The controller serves a web console for everything that the management API can do.</p>
+<p>It appears after you <a href="{{.DocsHome}}self-hosting/#accounts">turn on accounts</a>. Automated tests run it in Chromium, Firefox and WebKit. Nobody has checked it with a screen reader or a released browser yet.</p>
+
+<h2 id="sign-in">Sign in</h2>
+<p>Owners and network administrators must use a second factor: an app that shows a new six-digit code every 30 seconds. The console sets it up at the first sign-in and shows recovery codes once. Keep them somewhere other than the phone.</p>
+<p>After 29 minutes without an answer from the controller, the page hides its content until you choose to show it again. The controller then checks whether your session is still valid. If somebody loses their second factor and the recovery codes, root on the server resets it with <code>zedhub-controller admin user reset-totp</code>.</p>
+
+<h2 id="areas">What is where</h2>
+<div class="table" role="region" aria-labelledby="areas">
+<table>
+  <thead><tr><th scope="col">Page</th><th scope="col">What you do there</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Networks</th><td>Devices, keys, rules, routes, exits, tags and DNS of a network</td></tr>
+    <tr><th scope="row">Users</th><td>Accounts and their roles</td></tr>
+    <tr><th scope="row">Relays</th><td>Add or change relays, and see when each last asked for its state</td></tr>
+    <tr><th scope="row">API tokens</th><td>Create and revoke tokens for scripts</td></tr>
+    <tr><th scope="row">Audit events</th><td>Who changed what, with export. Events are deleted after 365 days</td></tr>
+    <tr><th scope="row">System</th><td>Health of the controller, and the ending of internal names</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="roles">Roles</h2>
+<div class="table" role="region" aria-labelledby="roles">
+<table>
+  <thead><tr><th scope="col">Role</th><th scope="col">Applies to</th><th scope="col">May</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>owner</code></th><td>Everything</td><td>Create networks, manage people, relays and all networks</td></tr>
+    <tr><th scope="row"><code>network-admin</code></th><td>One network</td><td>Manage devices, keys, rules and routes, and add auditors and members</td></tr>
+    <tr><th scope="row"><code>network-auditor</code></th><td>One network</td><td>Read everything about the network, change nothing</td></tr>
+    <tr><th scope="row"><code>member</code></th><td>One network</td><td>Add devices by sign-in, and see, rename, disable and remove their own</td></tr>
+  </tbody>
+</table>
+</div>
+<p>A person can have different roles in different networks. The controller checks the role on every request, so hiding a button is not the protection.</p>

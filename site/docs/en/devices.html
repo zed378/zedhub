@@ -1,0 +1,55 @@
+<!-- source: docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md -->
+<h1>Devices</h1>
+<p class="lead">Add a Linux device with a key or by sign-in, renew its keys, and take its access away.</p>
+<p>The device needs the package <code>zedhub</code> and an <a href="{{.DocsHome}}configuration/#agent">agent.json</a>. The <a href="{{.DocsHome}}quickstart/#devices">Quickstart</a> shows both.</p>
+
+<h2 id="key">Join with a key</h2>
+<p>A pre-auth key fits servers that nobody signs in to. An administrator makes it in the console or on the server:</p>
+<pre><code>zedhub-controller admin preauth-key create --network home \
+  --pepper-file /etc/zedhub/controller.pepper</code></pre>
+<p>A key works once and ends after 24 hours. With <code>--reusable</code> it works several times in that period. With <code>--tags</code> each device that uses it gets these tags. Revoking a key stops new devices only; those that already joined stay.</p>
+<pre><code>sudo zedhub up --network NETWORK_ID --preauth-key-file /root/zedhub.key</code></pre>
+
+<h2 id="login">Join by sign-in</h2>
+<p>This fits the devices of people. It needs <a href="{{.DocsHome}}self-hosting/#accounts">accounts</a>.</p>
+<pre><code>sudo zedhub up --network NETWORK_ID --login</code></pre>
+<ol>
+  <li>The command prints an address, a short code and the fingerprint of the device. The code is valid for 10 minutes.</li>
+  <li>Open the address, sign in and enter the code.</li>
+  <li>Compare all eight groups of the fingerprint with those on the device, then confirm. If the network requires no approval, the device now belongs to you.</li>
+</ol>
+<div class="warn"><p>Never confirm a code that somebody sent you. It would add their device under your name.</p></div>
+
+<h2 id="approval">Ask for approval first</h2>
+<p>A network can require approval. A new device then waits for up to 24 hours until an administrator accepts it in the console, or on the server. A sign-in that an administrator confirms needs no second approval.</p>
+<pre><code>zedhub-controller admin node pending --network home
+zedhub-controller admin node approve --network home REQUEST_ID</code></pre>
+
+<h2 id="renew">Renew the keys of a device</h2>
+<p><code>zedhub status</code> shows when the key ends. Keys never change by themselves.</p>
+<ul>
+  <li><code>sudo zedhub up --reauth</code> makes new keys after a new sign-in and starts a new period. With <code>--preauth-key-file</code> it uses a key with the same tags instead.</li>
+  <li><code>sudo zedhub up --rotate-key</code> replaces the keys without a sign-in and keeps the end date. It does not work after the key has ended.</li>
+</ul>
+<p>Both interrupt the connections of the device for a moment.</p>
+
+<h2 id="stop">Take access away</h2>
+<div class="table" role="region" aria-labelledby="stop">
+<table>
+  <thead><tr><th scope="col">Action</th><th scope="col">Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>zedhub down</code> on the device</td><td>Closes its connections. The device stays a member. <code>zedhub up</code> starts it again</td></tr>
+    <tr><td>Expire</td><td>The device has to renew its keys with <code>--reauth</code></td></tr>
+    <tr><td>Disable</td><td>No access until an administrator enables it. That works only while its key is valid</td></tr>
+    <tr><td>Remove</td><td>Final. To return, the device needs a new identity</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Other devices learn about it through their connection to the controller. A device that cannot reach the controller can keep an old list for at most 24 hours.</p>
+
+<h2 id="reset">Give a removed device a new identity</h2>
+<p>This deletes the keys on the device for good. Remove the old device on the controller first.</p>
+<pre><code>sudo systemctl stop zedhubd
+sudo zedhubd --reset-identity
+sudo systemctl start zedhubd</code></pre>
+<p>Then join again. The device gets a new ID and new addresses, so rules that name the old ID no longer match.</p>

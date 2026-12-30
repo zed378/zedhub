@@ -1,0 +1,45 @@
+<!-- source: docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md -->
+<h1>Security limits</h1>
+<p class="lead">What each part can see and do, and what Zedhub does not protect you from.</p>
+
+<h2 id="trust">Who can see what</h2>
+<div class="table" role="region" aria-labelledby="trust">
+<table>
+  <thead><tr><th scope="col">Part</th><th scope="col">Can</th><th scope="col">Cannot</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Controller</th><td>Decide who belongs to a network, change rules, see public keys and addresses</td><td>Read private keys or the traffic between devices</td></tr>
+    <tr><th scope="row">Relay</th><td>See addresses, packet sizes, times and which devices are paired</td><td>Read the content of packets</td></tr>
+    <tr><th scope="row">Exit node</th><td>Read whatever applications do not encrypt themselves</td><td>Open connections to devices without a rule</td></tr>
+    <tr><th scope="row">Proxy that ends TLS in front of the controller</th><td>Read and change control traffic, read console passwords</td><td>Read private keys or the traffic between devices</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="not-protected">What Zedhub does not protect you from</h2>
+<ul>
+  <li><strong>A stolen controller.</strong> Whoever takes it over can add a device of their own and allow it to reach yours. A network lock against this is proposed, not built.</li>
+  <li><strong>A stolen device.</strong> Its keys work until you disable or remove it.</li>
+  <li><strong>Root on a device.</strong> Root can read the keys of that device and change its filter.</li>
+  <li><strong>Traffic behind a subnet router.</strong> WireGuard ends at the router. The local network behind it sees what the application sends.</li>
+</ul>
+
+<h2 id="built-in">What the code enforces</h2>
+<ul>
+  <li>Private keys are made on the device and stay there. The controller stores public keys only.</li>
+  <li>The receiving device checks every packet, on the direct path and on the relay path.</li>
+  <li>A device can use only the addresses that the controller assigned to it and the routes that an administrator approved.</li>
+  <li>The controller checks the role of the caller on every API request.</li>
+  <li>Each change by an administrator and its audit event are saved together or not at all.</li>
+  <li>Owners and network administrators need a second factor.</li>
+</ul>
+<p>Tests for known ways to attack such a system are in <code>test/abuse</code>. The <a href="https://github.com/zed378/zedhub/blob/main/docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md">list of these cases</a> says which phase covers which.</p>
+
+<h2 id="open">What is still open</h2>
+<ul>
+  <li>No outside party has reviewed the code. A review is planned before version 1.0.</li>
+  <li>There is no signed release and no updater.</li>
+  <li>Known gaps are in the <a href="https://github.com/zed378/zedhub/blob/main/TASKS/BACKLOG.md">backlog</a> under the numbers that start with SG.</li>
+</ul>
+
+<h2 id="report">Report a problem</h2>
+<p>Please <a href="https://github.com/zed378/zedhub/security/advisories/new">report security problems privately on GitHub</a>, not in the public list. There is no reward and no promised time for an answer.</p>

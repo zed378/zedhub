@@ -1,0 +1,37 @@
+<!-- source: docs/FRONTEND/00-CONSOLE.md -->
+<h1>Konsol web</h1>
+<p class="lead">Controller menyajikan konsol web untuk semua yang bisa dilakukan API pengelolaan.</p>
+<p>Konsol muncul setelah Anda <a href="{{.DocsHome}}self-hosting/#accounts">mengaktifkan akun</a>. Uji otomatis menjalankannya di Chromium, Firefox, dan WebKit. Belum ada yang memeriksanya dengan pembaca layar atau peramban yang sudah dirilis.</p>
+
+<h2 id="sign-in">Masuk</h2>
+<p>Owner dan administrator jaringan wajib memakai faktor kedua: aplikasi yang menampilkan kode enam angka baru setiap 30 detik. Konsol menyiapkannya saat pertama kali masuk dan menampilkan kode pemulihan satu kali. Simpan kode itu di tempat selain ponsel.</p>
+<p>Setelah 29 menit tanpa jawaban dari controller, halaman menyembunyikan isinya sampai Anda memilih untuk menampilkannya lagi. Controller lalu memeriksa apakah sesi Anda masih berlaku. Jika seseorang kehilangan faktor kedua dan kode pemulihannya, root di server mengatur ulang dengan <code>zedhub-controller admin user reset-totp</code>.</p>
+
+<h2 id="areas">Apa ada di mana</h2>
+<div class="table" role="region" aria-labelledby="areas">
+<table>
+  <thead><tr><th scope="col">Halaman</th><th scope="col">Yang Anda lakukan di sana</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Jaringan</th><td>Perangkat, kunci, aturan, rute, exit node, tag, dan DNS sebuah jaringan</td></tr>
+    <tr><th scope="row">Pengguna</th><td>Akun dan perannya</td></tr>
+    <tr><th scope="row">Relay</th><td>Menambah atau mengubah relay, dan melihat kapan tiap relay terakhir meminta keadaannya</td></tr>
+    <tr><th scope="row">Token API</th><td>Membuat dan mencabut token untuk skrip</td></tr>
+    <tr><th scope="row">Catatan audit</th><td>Siapa mengubah apa, dengan ekspor. Catatan dihapus setelah 365 hari</td></tr>
+    <tr><th scope="row">Sistem</th><td>Kesehatan controller, dan akhiran nama internal</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="roles">Peran</h2>
+<div class="table" role="region" aria-labelledby="roles">
+<table>
+  <thead><tr><th scope="col">Peran</th><th scope="col">Berlaku untuk</th><th scope="col">Boleh</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>owner</code></th><td>Semuanya</td><td>Membuat jaringan, mengelola orang, relay, dan semua jaringan</td></tr>
+    <tr><th scope="row"><code>network-admin</code></th><td>Satu jaringan</td><td>Mengelola perangkat, kunci, aturan, dan rute, serta menambah auditor dan anggota</td></tr>
+    <tr><th scope="row"><code>network-auditor</code></th><td>Satu jaringan</td><td>Membaca semua tentang jaringan itu, tidak mengubah apa pun</td></tr>
+    <tr><th scope="row"><code>member</code></th><td>Satu jaringan</td><td>Menambah perangkat dengan masuk akun, serta melihat, mengganti nama, menonaktifkan, dan menghapus perangkatnya sendiri</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Seseorang bisa memiliki peran berbeda di jaringan berbeda. Controller memeriksa peran pada setiap permintaan, jadi menyembunyikan tombol bukanlah perlindungannya.</p>

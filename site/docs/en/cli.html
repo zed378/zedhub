@@ -1,0 +1,54 @@
+<!-- source: docs/ARCHITECTURE/03-AGENT.md -->
+<h1>Commands</h1>
+<p class="lead">The commands of a device and of the server, with their main options.</p>
+
+<h2 id="zedhub">zedhub, on a device</h2>
+<p>By default only root can use it. <code>--json</code> before the command prints JSON, and <code>zedhub --help</code> lists all commands and options.</p>
+<div class="table" role="region" aria-labelledby="zedhub">
+<table>
+  <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>zedhub up</code></td><td>Connects. The first time it needs <code>--network</code> and one of <code>--preauth-key-file</code>, <code>--preauth-key-stdin</code> or <code>--login</code></td></tr>
+    <tr><td><code>zedhub up --reauth</code></td><td>Makes new keys after a new sign-in or with a new pre-auth key</td></tr>
+    <tr><td><code>zedhub up --rotate-key</code></td><td>Replaces the keys and keeps their end date</td></tr>
+    <tr><td><code>zedhub up --abandon-pending</code></td><td>Drops a first join that did not finish and starts again. Needs one of the two <code>--preauth-key</code> options</td></tr>
+    <tr><td><code>zedhub down</code></td><td>Closes the connections and restores the DNS settings. The device stays a member</td></tr>
+    <tr><td><code>zedhub status</code></td><td>Shows the state, addresses, end of the key, DNS, routes and visible peers</td></tr>
+    <tr><td><code>zedhub ping</code></td><td>Tests the connection to a node ID, an address or a name. Options are <code>--count</code>, <code>--ipv4</code> and <code>--ipv6</code></td></tr>
+    <tr><td><code>zedhub netcheck</code></td><td>Measures what the device can reach</td></tr>
+    <tr><td><code>zedhub exit list</code>, <code>exit set</code>, <code>exit clear</code></td><td>Choose an <a href="{{.DocsHome}}routing/#use-exit">exit node</a>, with <code>--allow-lan</code> and <code>--dns</code></td></tr>
+    <tr><td><code>zedhub metrics</code></td><td>Prints counters in the text format of Prometheus</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="zedhubd">zedhubd, the agent</h2>
+<p>systemd starts it. You run it yourself only for these two, as root and with the service stopped:</p>
+<ul>
+  <li><code>zedhubd --reset-identity</code> deletes the keys and the membership on this device.</li>
+  <li><code>zedhubd --clear-exit</code> ends the block of an exit node when the agent does not start.</li>
+</ul>
+
+<h2 id="controller">zedhub-controller admin, on the server</h2>
+<p>These commands need root on the server and work without accounts. Each change writes an audit event. <code>zedhub-controller admin --help</code> lists the commands with their options.</p>
+<div class="table" role="region" aria-labelledby="controller">
+<table>
+  <thead><tr><th scope="col">Command</th><th scope="col">For</th></tr></thead>
+  <tbody>
+    <tr><td><code>admin bootstrap</code></td><td>Prepare the new database, once, after the first start of the controller</td></tr>
+    <tr><td><code>admin network</code></td><td><code>create</code>, <code>list</code>, <code>get</code>, <code>update</code>, <code>delete</code></td></tr>
+    <tr><td><code>admin preauth-key</code></td><td><code>create</code>, <code>list</code>, <code>revoke</code></td></tr>
+    <tr><td><code>admin node</code></td><td>List, rename, tag, approve, disable, expire or remove devices</td></tr>
+    <tr><td><code>admin grant</code></td><td>Allow a ping between two devices before the first policy</td></tr>
+    <tr><td><code>admin dns</code></td><td>Device names of a network, and their ending</td></tr>
+    <tr><td><code>admin tag</code></td><td>Tags of a network</td></tr>
+    <tr><td><code>admin relay</code></td><td>Register, change or remove relays</td></tr>
+    <tr><td><code>admin relay-key</code></td><td>The key that signs relay access: <code>generate</code>, <code>status</code>, <code>rotate</code>, <code>retire</code></td></tr>
+    <tr><td><code>admin user</code></td><td>Create accounts, reset a password or second factor, end sessions</td></tr>
+  </tbody>
+</table>
+</div>
+<p>There is no host command for policies, routes and API tokens. They need accounts and the console or the API.</p>
+
+<h2 id="relay">zedhub-relay</h2>
+<p><code>zedhub-relay --config /etc/zedhub/relay.json --print-identity</code> prints the public key of the relay and makes the identity if it does not exist yet.</p>

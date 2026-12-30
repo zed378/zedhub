@@ -1,0 +1,45 @@
+<!-- source: docs/README.md -->
+<h1>Dokumentasi</h1>
+<p class="lead">Cara membangun Zedhub, menjalankannya di server Anda sendiri, menghubungkan perangkat Linux, dan mengatur apa yang boleh dijangkaunya.</p>
+<div class="warn">
+  <p><strong>Zedhub belum dirilis.</strong> Belum ada unduhan, belum ada pihak luar yang memeriksa keamanannya, dan Zedhub belum pernah dipakai di lingkungan produksi. Anda membangunnya dari kode sumber. Halaman-halaman ini menjelaskan apa yang dilakukan kodenya hari ini.</p>
+</div>
+
+<h2 id="start">Mulai dari mana</h2>
+<ul>
+  <li><a href="{{.DocsHome}}quickstart/">Mulai cepat</a> membawa Anda dari kode sumber sampai ping antara dua perangkat Linux.</li>
+  <li><a href="{{.DocsHome}}concepts/">Cara kerjanya</a> menjelaskan keempat program dan jalur sebuah paket. Baca ini dulu jika Anda ingin tahu alasannya.</li>
+  <li><a href="{{.DocsHome}}security/">Batas keamanan</a> menyebutkan apa yang tidak dilindungi Zedhub. Baca ini sebelum Anda mempercayakan apa pun kepadanya.</li>
+</ul>
+
+<h2 id="state">Apa yang sudah diuji, dan di mana</h2>
+<div class="table" role="region" aria-labelledby="state">
+<table>
+  <thead><tr><th scope="col">Bagian</th><th scope="col">Keadaan pada 30 Desember 2026</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Agen Linux dan baris perintah</th><td>Diuji di lab dengan router tiruan pada satu mesin Linux. Belum diuji di jaringan sungguhan.</td></tr>
+    <tr><th scope="row">Controller, relay, dan konsol</th><td>Controller dan relay diuji di lab yang sama. Konsol diuji terpisah dengan peramban otomatis, belum dengan pembaca layar.</td></tr>
+    <tr><th scope="row">Paket Linux</th><td>Diuji di kontainer amd64 Debian 13, Ubuntu 26.04, dan Fedora 43. Belum diuji di ARM.</td></tr>
+    <tr><th scope="row">Agen Windows</th><td>Sudah ditulis, tetapi belum pernah membawa lalu lintas di komputer sungguhan.</td></tr>
+    <tr><th scope="row">Agen macOS</th><td>Sudah ditulis, tetapi belum pernah berjalan di Mac.</td></tr>
+    <tr><th scope="row">Alat cadangan, pembaru, masuk dengan OIDC</th><td>Belum dibuat.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="pages">Halaman mana menjawab apa</h2>
+<div class="table" role="region" aria-labelledby="pages">
+<table>
+  <thead><tr><th scope="col">Pertanyaan</th><th scope="col">Halaman</th></tr></thead>
+  <tbody>
+    <tr><td>Bagaimana menjalankan bagian server lebih lama dari sekadar uji coba?</td><td><a href="{{.DocsHome}}self-hosting/">Mengelola server sendiri</a></td></tr>
+    <tr><td>Siapa boleh menjangkau apa?</td><td><a href="{{.DocsHome}}access-rules/">Aturan akses</a></td></tr>
+    <tr><td>Bagaimana menambah, memperbarui, atau menghapus perangkat?</td><td><a href="{{.DocsHome}}devices/">Perangkat</a></td></tr>
+    <tr><td>Bagaimana perangkat saling menemukan lewat nama?</td><td><a href="{{.DocsHome}}dns/">Nama perangkat</a></td></tr>
+    <tr><td>Bagaimana menjangkau seluruh jaringan lokal, atau internet lewat perangkat lain?</td><td><a href="{{.DocsHome}}routing/">Rute subnet dan exit node</a></td></tr>
+    <tr><td>Mengapa sebuah koneksi tidak jalan?</td><td><a href="{{.DocsHome}}operations/">Pemeriksaan dan pemantauan</a></td></tr>
+    <tr><td>Apa guna perintah, setelan, atau alamat ini?</td><td><a href="{{.DocsHome}}cli/">Perintah</a>, <a href="{{.DocsHome}}configuration/">Berkas konfigurasi</a>, <a href="{{.DocsHome}}api/">API pengelolaan</a></td></tr>
+  </tbody>
+</table>
+</div>
+<p>Spesifikasi lengkap, dengan semua keputusan dan catatan uji, ada di <a href="https://github.com/zed378/zedhub/tree/main/docs">repositori</a> dalam bahasa Inggris. Isinya menjelaskan sasaran, jadi bisa lebih maju daripada kodenya.</p>

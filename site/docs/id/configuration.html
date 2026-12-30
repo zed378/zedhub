@@ -1,0 +1,62 @@
+<!-- source: docs/ARCHITECTURE/03-AGENT.md -->
+<h1>Berkas konfigurasi</h1>
+<p class="lead">Setelan agen, relay, dan controller. Ketiga berkas ini milik root dengan mode 0600.</p>
+<p>Berkas JSON-nya ketat: kunci yang tidak dikenal atau berulang membuat programnya tidak mau berjalan.</p>
+
+<h2 id="agent">/etc/zedhub/agent.json</h2>
+<p>Mulai ulang <code>zedhubd</code> setelah mengubahnya.</p>
+<div class="table" role="region" aria-labelledby="agent">
+<table>
+  <thead><tr><th scope="col">Kunci</th><th scope="col">Artinya</th></tr></thead>
+  <tbody>
+    <tr><td><code>controllerID</code></td><td>Wajib. Identitas controller, sama dengan opsinya <code>--controller-id</code></td></tr>
+    <tr><td><code>caFile</code></td><td>Wajib. Otoritas sertifikat yang dipercaya perangkat untuk controller, dalam PEM</td></tr>
+    <tr><td><code>controllerURL</code></td><td>Alamat controller. Anda bisa memberikannya dengan <code>zedhub up --controller</code> sebagai gantinya</td></tr>
+    <tr><td><code>relayCAFile</code></td><td>Otoritas sertifikat untuk relay. Tanpa ini, agen memakai daftar sistem operasi, bukan <code>caFile</code></td></tr>
+    <tr><td><code>stateDir</code></td><td>Folder untuk kunci dan keadaan. Bawaannya <code>/var/lib/zedhub/agent</code></td></tr>
+    <tr><td><code>listenPort</code></td><td>Port UDP WireGuard. Bawaannya <code>51820</code></td></tr>
+    <tr><td><code>interfaceName</code></td><td>Nama antarmuka jaringan. Bawaannya <code>zedhub0</code></td></tr>
+    <tr><td><code>portMapping</code></td><td>Meminta port kepada router. Bawaannya <code>true</code></td></tr>
+    <tr><td><code>dnsMode</code></td><td><code>auto</code> (bawaan), <code>systemd-resolved</code>, <code>resolv.conf</code>, atau <code>none</code> supaya setelan DNS host tidak diubah</td></tr>
+    <tr><td><code>dnsListen</code></td><td>Alamat loopback dan port resolver internal. Bawaannya <code>127.0.0.55:53</code></td></tr>
+    <tr><td><code>advertiseRoutes</code></td><td>Jaringan lokal yang ditawarkan. Lihat <a href="{{.DocsHome}}routing/#subnet">rute subnet</a></td></tr>
+    <tr><td><code>advertiseExit</code></td><td>Menawarkan jalan keluar untuk <code>"ipv4"</code>, <code>"ipv6"</code>, atau keduanya</td></tr>
+    <tr><td><code>operatorGroup</code></td><td>Grup di host yang anggotanya boleh memakai <code>zedhub</code> tanpa root. Mereka lalu juga bisa mengubah jaringan host</td></tr>
+    <tr><td><code>proxyFile</code></td><td>Path ke berkas terpisah berisi setelan proksi HTTP. Proksi belum diuji di lab</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="relay">/etc/zedhub/relay.json</h2>
+<div class="table" role="region" aria-labelledby="relay">
+<table>
+  <thead><tr><th scope="col">Kunci</th><th scope="col">Artinya</th></tr></thead>
+  <tbody>
+    <tr><td><code>stunListen</code></td><td>Alamat dan port UDP untuk STUN, misalnya <code>["0.0.0.0:3478"]</code></td></tr>
+    <tr><td><code>identityDir</code></td><td>Folder untuk identitas. Di paket ini adalah <code>/var/lib/zedhub/relay</code></td></tr>
+    <tr><td><code>relayId</code></td><td>ID yang dicetak <code>admin relay add</code></td></tr>
+    <tr><td><code>controllerId</code>, <code>controllerUrl</code>, <code>caFile</code></td><td>Identitas, alamat, dan otoritas sertifikat controller</td></tr>
+    <tr><td><code>relay</code></td><td>Menyalakan penerusan. Memerlukan kunci-kunci di atas. Berisi <code>listen</code>, <code>tlsCertFile</code>, dan <code>tlsKeyFile</code></td></tr>
+    <tr><td><code>metricsListen</code></td><td>Alamat loopback dan port untuk metrik. Mati tanpa kunci ini</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Relay yang hanya memiliki <code>stunListen</code> cuma menjawab STUN dan tidak meneruskan apa pun.</p>
+
+<h2 id="controller">/etc/zedhub/controller.env</h2>
+<p>Satu variabel, <code>ZEDHUB_CONTROLLER_OPTIONS</code>, memuat semua opsi dalam satu baris. Jangan menulis rahasia di dalamnya, cukup path ke berkasnya. Mulai ulang controller setelah mengubahnya.</p>
+<div class="table" role="region" aria-labelledby="controller">
+<table>
+  <thead><tr><th scope="col">Opsi</th><th scope="col">Artinya</th></tr></thead>
+  <tbody>
+    <tr><td><code>--db</code></td><td>Basis data SQLite</td></tr>
+    <tr><td><code>--pepper-file</code></td><td>Rahasia 32 bita yang melindungi kunci pra-otorisasi yang tersimpan. Di luar folder basis data. Jangan pernah menggantinya</td></tr>
+    <tr><td><code>--tls-cert</code>, <code>--tls-key</code></td><td>Sertifikat dan kunci privat</td></tr>
+    <tr><td><code>--listen</code></td><td>Alamat dan port. Bawaannya <code>127.0.0.1:8443</code></td></tr>
+    <tr><td><code>--controller-id</code></td><td>Identitas yang disebut agen dan relay di berkas mereka</td></tr>
+    <tr><td><code>--relay-key-dir</code></td><td>Folder kunci yang menandatangani akses relay. Tanpa ini perangkat tidak mendapat akses ke relay</td></tr>
+    <tr><td><code>--totp-key-file</code>, <code>--public-origin</code></td><td>Menyalakan akun, API, dan konsol. Keduanya diperlukan</td></tr>
+    <tr><td><code>--metrics-listen</code></td><td>Alamat loopback dan port untuk metrik. Mati tanpa opsi ini</td></tr>
+  </tbody>
+</table>
+</div>

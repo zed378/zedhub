@@ -1,0 +1,42 @@
+<!-- source: docs/DEVOPS/03-RUNBOOKS.md -->
+<h1>Checks and monitoring</h1>
+<p class="lead">Find out why a connection does not work, and watch the controller, the relays and the devices.</p>
+
+<h2 id="no-connection">No connection between two devices</h2>
+<p>Work through these in order, starting on the device that opens the connection.</p>
+<ol>
+  <li><code>sudo zedhub status</code>. The controller must be connected, the packet gate open and the other device in the list of peers. If the other device is missing, no rule connects the two, or it is disabled, expired or removed.</li>
+  <li><code>sudo zedhub ping NODE_ID</code>. This needs a rule for <code>echo</code>. An answer names the path, <code>direct</code> or <code>relayed</code>.</li>
+  <li><code>sudo zedhub netcheck</code>. It shows whether UDP gets out, what kind of address mapping the router makes, how long each relay takes to answer and whether the router opened a port. Without UDP there is no direct path, but the relay still works over TCP.</li>
+  <li>If ping works and an application does not, check that a rule allows its port in this direction and that the service listens on the Zedhub address.</li>
+</ol>
+
+<h2 id="logs">Read the logs</h2>
+<pre><code>journalctl -u zedhubd
+journalctl -u zedhub-controller
+journalctl -u zedhub-relay</code></pre>
+<p>The lines name the event and the kind of failure. They contain no keys and no names or addresses of other devices.</p>
+<div class="table" role="region" aria-labelledby="logs">
+<table>
+  <thead><tr><th scope="col">In the log of the agent</th><th scope="col">Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>tls-error</code></td><td>The TLS connection failed. Most often the certificate does not match <code>caFile</code> or the name, or it has expired</td></tr>
+    <tr><td><code>dial-failed</code></td><td>The controller cannot be reached: DNS, firewall, proxy or a stopped service</td></tr>
+    <tr><td><code>nft_version</code></td><td>The host has another version of <code>nftables</code> than 1.1.3 or 1.1.6. The gate stays closed</td></tr>
+    <tr><td><code>lease_expired</code></td><td>The device could not reach the controller for too long, or its key has ended</td></tr>
+    <tr><td><code>forwarding_off</code></td><td>The device offers a route or an exit, but forwarding is off</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="metrics">Metrics</h2>
+<ul>
+  <li><strong>Controller:</strong> add <code>--metrics-listen 127.0.0.1:9101</code> to its options.</li>
+  <li><strong>Relay:</strong> add <code>"metricsListen": "127.0.0.1:9102"</code> to <code>relay.json</code>.</li>
+  <li><strong>Device:</strong> <code>sudo zedhub metrics</code> prints its counters. The agent opens no port for them.</li>
+</ul>
+<p>All use the text format of Prometheus. The two listeners are off by default and accept loopback addresses only. You choose the port. An example configuration and alert rules with tests are in <code>deploy/prometheus</code>. The limits in the rules are first guesses, not measurements.</p>
+<p><code>GET /healthz</code> on the controller answers 200 when it is ready and 503 when it is not. It needs no sign-in.</p>
+
+<h2 id="audit">Audit log</h2>
+<p>Each change by an administrator is in the audit log, also those made on the server with <code>zedhub-controller admin</code>. You read and export it in the console or with <a href="{{.DocsHome}}api/#examples">the API</a>. The controller deletes events after 365 days, so export what you must keep longer.</p>

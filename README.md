@@ -79,7 +79,7 @@ The `make` targets need GNU make. `make test` and `make test-abuse` also need a 
 | `make test` | Unit tests and integration tests that need no privileges |
 | `make test-abuse` | Tests for the abuse cases of the threat model. A complete run needs root on Linux |
 | `make console-check` | Console unit tests, and browser tests against a real local controller |
-| `make site-check` | Tests of the landing page |
+| `make site-check` | Tests of the landing page and the documentation pages |
 | `make test-lab` | Checks the simulated NAT types. Needs root on a dedicated Linux machine |
 
 For the browser tests, first run `make console`, then `npx playwright install chromium firefox webkit` in `console/`. There is no CI, so contributors record the results of their local runs ([ADR-025](MEMORY/DECISIONS.md#adr-025--no-ci-for-now)).
@@ -122,7 +122,7 @@ The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abu
 | `internal/` | Agent, controller, relay, CLI and shared packages |
 | `proto/` | Protocol definitions and generated Go code |
 | `console/` | Source of the web console |
-| [`site/`](site/README.md) | Landing page, served at <https://zedhub.zedth.my.id> |
+| [`site/`](site/README.md) | Landing page and documentation pages, served at <https://zedhub.zedth.my.id> |
 | [`deploy/`](deploy/README.md) | systemd files, Prometheus example and alert rules |
 | [`icon/`](icon/README.md) | The mark of Zedhub and how to use it |
 | `scripts/`, `test/` | Build and check scripts, abuse tests, NAT lab |

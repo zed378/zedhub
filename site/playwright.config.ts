@@ -9,7 +9,7 @@ export default defineConfig({
 	retries: 0,
 	reporter: [['list']],
 	use: { baseURL: `http://127.0.0.1:${port}`, trace: 'off', video: 'off', screenshot: 'off' },
-	webServer: { command: 'node tests/server.ts', port, reuseExistingServer: false },
+	webServer: { command: `go run . -listen 127.0.0.1:${port}`, port, reuseExistingServer: false, timeout: 120_000 },
 	projects: [
 		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
 		{ name: 'firefox', use: { ...devices['Desktop Firefox'] }, grep: /@browser/ },

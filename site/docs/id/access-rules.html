@@ -1,0 +1,66 @@
+<!-- source: docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md -->
+<h1>Aturan akses</h1>
+<p class="lead">Kebijakan adalah dokumen JSON yang mencantumkan apa yang diizinkan di satu jaringan. Apa pun yang tidak tercantum ditolak.</p>
+
+<h2 id="example">Sebuah contoh</h2>
+<p>Kebijakan ini mengizinkan satu laptop membuka SSH dan HTTPS di satu server. Ujiannya memastikan server itu tidak bisa melakukan hal yang sama ke arah sebaliknya.</p>
+<pre><code>{
+  "version": 1,
+  "groups": [],
+  "allow": [
+    {
+      "sources": ["node:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+      "destinations": ["node:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"],
+      "protocol": "tcp",
+      "destinationPorts": [22, 443]
+    }
+  ],
+  "tests": [
+    {
+      "source": "node:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "destination": "node:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "protocol": "tcp",
+      "destinationPort": 22,
+      "expect": "deny"
+    }
+  ]
+}</code></pre>
+
+<h2 id="selectors">Sumber dan tujuan</h2>
+<p>Pemilih berisi ID, bukan nama, jadi mengganti nama perangkat tidak mengubah aksesnya.</p>
+<div class="table" role="region" aria-labelledby="selectors">
+<table>
+  <thead><tr><th scope="col">Pemilih</th><th scope="col">Artinya</th></tr></thead>
+  <tbody>
+    <tr><td><code>node:</code></td><td>Satu perangkat</td></tr>
+    <tr><td><code>tag:</code></td><td>Semua perangkat dengan sebuah tag, misalnya semua server</td></tr>
+    <tr><td><code>user:</code></td><td>Semua perangkat milik seseorang. Hanya sebagai sumber</td></tr>
+    <tr><td><code>group:</code></td><td>Perangkat milik orang-orang dalam sebuah grup. Kebijakan mendefinisikan grup itu di <code>groups</code></td></tr>
+    <tr><td><code>ip:</code>, <code>cidr:</code></td><td>Alamat di dalam jaringan. Sebagai tujuan juga alamat di belakang <a href="{{.DocsHome}}routing/">rute subnet</a> yang disetujui</td></tr>
+    <tr><td><code>exit:</code></td><td>Internet di belakang exit node yang disetujui. Hanya sebagai tujuan, dan hanya dengan <code>"version": 2</code></td></tr>
+  </tbody>
+</table>
+</div>
+<p>Perangkat memiliki pemilik atau tag, tidak pernah keduanya. Memasang tag menghapus pemiliknya.</p>
+
+<h2 id="protocols">Protokol</h2>
+<ul>
+  <li><code>echo</code> adalah ping. Daftar portnya kosong.</li>
+  <li><code>tcp</code> dan <code>udp</code> memerlukan port tujuan.</li>
+  <li>Selain itu tidak ada yang lewat, termasuk pesan galat ICMP.</li>
+</ul>
+<p>Satu aturan mengizinkan satu arah. Jawaban atas koneksi yang diizinkan kembali tanpa aturan tersendiri.</p>
+
+<h2 id="publish">Periksa dan terbitkan</h2>
+<ol>
+  <li>Ubah kebijakan di konsol, atau kirim ke <code>POST /api/v1/networks/{net}/policy/validate</code>. Ini tidak mengubah apa pun dan menampilkan galat, peringatan, serta hasil ujiannya.</li>
+  <li>Terbitkan. Controller menolak seluruh dokumen jika satu aturan salah atau satu ujian gagal.</li>
+  <li>Controller mengirim daftar baru ke perangkat yang terhubung. Perangkat yang sedang tidak terhubung menerimanya saat kembali.</li>
+</ol>
+<p>Controller menyimpan riwayat kebijakan beserta pembuat dan waktunya.</p>
+
+<h2 id="grants">Sebelum kebijakan pertama</h2>
+<p><code>zedhub-controller admin grant create</code> di server mengizinkan ping dari satu perangkat ke perangkat lain. Perintah ini ada untuk uji pertama, sebelum ada akun dan kebijakan. Kebijakan pertama harus persis sama dengan yang dibuat controller dari izin-izin ini. <code>GET /api/v1/networks/{net}/policy</code> menampilkannya. Terbitkan sekali, lalu ubah.</p>
+
+<h2 id="see">Yang diketahui perangkat tentang satu sama lain</h2>
+<p>Jika ada aturan yang menghubungkan dua perangkat, ke arah mana pun, keduanya mengetahui nama, kunci publik, dan alamat yang lain. Perangkat tanpa aturan bersama tidak pernah tahu bahwa yang lain ada.</p>

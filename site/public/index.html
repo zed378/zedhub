@@ -22,6 +22,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="site.css">
+  <script src="theme.js"></script>
   <script src="site.js" defer></script>
 </head>
 <body>
@@ -36,9 +37,10 @@
       <a href="#connections">Connections</a>
       <a href="#parts">Components</a>
       <a href="#limits">Limits</a>
+      <a href="docs/">Docs</a>
     </nav>
     <div class="header-controls">
-      <button type="button" class="theme-btn" data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
+      <button type="button" class="theme-btn" hidden data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
       <a class="lang" href="id/" lang="id" hreflang="id">Bahasa Indonesia</a>
     </div>
   </header>
@@ -55,7 +57,7 @@
         </div>
       </div>
 
-      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-07 C-08" data-reveal>
+      <figure class="topology-card" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08" data-reveal>
         <div class="topo-toolbar" role="group" aria-label="Inspect connection path">
           <button type="button" class="topo-btn" data-path-btn="direct" aria-pressed="true">Direct path</button>
           <button type="button" class="topo-btn" data-path-btn="relay" aria-pressed="false">Relay path</button>
@@ -147,7 +149,7 @@
         <div>
           <p data-claim="C-05">The lab puts each device behind one of five kinds of NAT and tries every combination in both directions. All 25 connected: 20 directly and 5 through the relay.</p>
           <p data-claim="C-04 C-06">Among the 20 direct pairs, 95% had their direct path within 7.2 seconds. The target is 10 seconds. Until then the relay carries the traffic.</p>
-          <div class="nat-inspector" aria-live="polite">
+          <div class="nat-inspector" data-claim="C-05" aria-live="polite">
             <p class="nat-readout" data-nat-readout data-sep=" + " data-direct="direct path (in lab)" data-relay="relay path (fallback)">Hover or click any cell in the matrix to inspect a NAT pair.</p>
           </div>
           <p class="note" data-claim="C-27">Measured on <time datetime="2026-12-27">27 December 2026</time> at commit <code>be7d487</code>, on one Linux VM. Real routers can behave differently, and we have not tested them yet. On your own Linux device, <code>zedhub netcheck</code> measures what it can reach.</p>
@@ -200,8 +202,8 @@
       </div>
       <figure>
         <picture>
-          <source srcset="img/console-en-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-          <img src="img/console-en-light.png" data-light="img/console-en-light.png" data-dark="img/console-en-dark.png" width="440" height="412" alt="Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." loading="lazy" decoding="async">
+          <source data-dark srcset="img/console-en-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
+          <img src="img/console-en-light.png" width="440" height="412" alt="Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." loading="lazy" decoding="async">
         </picture>
         <figcaption>The console asks you to compare the fingerprint before a device joins. The device in this picture is invented.</figcaption>
       </figure>
@@ -244,7 +246,7 @@
   </main>
 
   <footer class="wrap">
-    <p class="note" data-claim="C-24">Apache-2.0 license. This page sets no cookies, runs no external scripts and loads nothing from other sites.</p>
+    <p class="note" data-claim="C-24">Apache-2.0 license. This page sets no cookies and loads nothing from other sites. Your browser keeps your choice of light or dark.</p>
   </footer>
 </body>
 </html>

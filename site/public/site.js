@@ -4,34 +4,7 @@
 
 	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-	// 1. Theme toggle (respects system preference by default, no cookies).
-	const themeBtn = document.querySelector('[data-theme-toggle]');
-	const accessImg = document.querySelector('.access picture img');
-	const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
-
-	const applyTheme = (theme) => {
-		root.dataset.theme = theme;
-		if (themeBtn) {
-			const isDark = theme === 'dark';
-			themeBtn.setAttribute('aria-pressed', String(isDark));
-			const label = isDark ? themeBtn.dataset.labelLight : themeBtn.dataset.labelDark;
-			if (label) themeBtn.textContent = label;
-		}
-		if (accessImg && accessImg.dataset.light && accessImg.dataset.dark) {
-			accessImg.src = theme === 'dark' ? accessImg.dataset.dark : accessImg.dataset.light;
-		}
-	};
-
-	const initialTheme = darkQuery.matches ? 'dark' : 'light';
-	applyTheme(initialTheme);
-
-	if (themeBtn) {
-		themeBtn.addEventListener('click', () => {
-			applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
-		});
-	}
-
-	// 2. Interactive topology path switcher (direct vs relay).
+	// 1. Interactive topology path switcher (direct vs relay).
 	const topoCard = document.querySelector('[data-topology]');
 	const pathBtns = [...document.querySelectorAll('[data-path-btn]')];
 	const pathNote = document.querySelector('[data-path-note]');
@@ -56,7 +29,7 @@
 		}
 	}
 
-	// 3. Implementation status filter.
+	// 2. Implementation status filter.
 	const filterBtns = [...document.querySelectorAll('[data-status-filter]')];
 	const statusItems = [...document.querySelectorAll('.states li[data-kind]')];
 
@@ -78,7 +51,7 @@
 		}
 	}
 
-	// 4. Interactive 5x5 NAT matrix pair inspector.
+	// 3. Interactive 5x5 NAT matrix pair inspector.
 	const natTable = document.querySelector('#connections table');
 	const natReadout = document.querySelector('[data-nat-readout]');
 
@@ -111,7 +84,7 @@
 		}
 	}
 
-	// 5. CLI command copy feedback.
+	// 4. CLI command copy feedback.
 	for (const btn of document.querySelectorAll('[data-copy]')) {
 		btn.addEventListener('click', async () => {
 			const value = btn.dataset.copy;
@@ -132,7 +105,7 @@
 		});
 	}
 
-	// 6. Scroll-triggered reveal & active navigation state.
+	// 5. Scroll-triggered reveal & active navigation state.
 	const revealEls = [...document.querySelectorAll('[data-reveal]')];
 	if (reducedMotion.matches || !('IntersectionObserver' in window)) {
 		for (const el of revealEls) el.classList.add('is-visible');

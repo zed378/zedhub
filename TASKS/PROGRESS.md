@@ -48,6 +48,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-29 after round 100: P4-06 is IN PROGRESS, round 3 of 5. The adapter, addresses, routes, DNS rule, network changes and ping of the Windows agent are built (ADR-219, [record](../MEMORY/records/2026-12-29-P4-06-round100-windows-network.md)). None of it ran with a real adapter yet, and `zedhubd` still refuses to start on Windows. Next: join the parts, the service and the build of the driver file. W-01 to W-08 still need a Windows test machine with administrator rights.
 
+> State on 2026-12-30 after round 102: P4-08 is IN PROGRESS. The controller and the relay serve metrics on loopback, off by default, and alert rules with tests and runbook steps exist (ADR-221, [record](../MEMORY/records/2026-12-30-P4-08-round102-metrics-and-alerts.md)). Left are `zedhub metrics`, the connection fields of the API and the console (PG-60), and the alert exercise in the lab.
+
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.
@@ -185,7 +187,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-05 | Approved exit nodes | — | P4-04 | — (decided by ADR-216) | DONE |
 | P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; Windows test machine | IN PROGRESS |
 | P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
-| P4-08 | Metrics, logs, and alerts | — | P3-10 | PG-23 | TODO |
+| P4-08 | Metrics, logs, and alerts | — | P3-10 | PG-23 | IN PROGRESS |
 | P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | TODO |
 | P4-10 | Cross-platform E2E and phase handoff | — | P4-01 to P4-09 | — | TODO |
 

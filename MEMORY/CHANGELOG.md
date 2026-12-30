@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 102, metrics and alert rules
+
+- The controller option `--metrics-listen 127.0.0.1:<port>` and the relay setting `metricsListen` serve metrics for Prometheus. Both are off by default, accept loopback only and need no login (ADR-221).
+- `deploy/prometheus/` holds an example configuration and 11 alert rules. The thresholds are initial values. Each rule names a section of the [runbooks](../docs/DEVOPS/03-RUNBOOKS.md#alerts).
+- The agent has no metrics yet.
+
+Evidence: [round 102 record](records/2026-12-30-P4-08-round102-metrics-and-alerts.md).
+
 ## 2026-12-30: Round 101, service of the Windows agent
 
 - `zedhubd` starts on Windows, in a console or as a service. `--install-service` and `--uninstall-service` manage the service (ADR-220). The agent has not run with a real adapter or as an installed service yet, so do not use it before W-01 to W-08 pass.

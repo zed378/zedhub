@@ -110,7 +110,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / controller, agent, relay, infra |
+| Status / surface | IN PROGRESS (round 102; ADR-221; agent metrics, API fields and the lab exercise are open) / controller, agent, relay, infra |
 | Depends on | Phase 3 exit gate; platform-specific verification follows P4-06/P4-07 |
 | Specification required | Yes — sensitive metadata exposure and operational access |
 | References | [Observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md), [detection and response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [runbooks](../docs/DEVOPS/03-RUNBOOKS.md) |

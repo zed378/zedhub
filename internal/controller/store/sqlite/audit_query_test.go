@@ -244,6 +244,72 @@ func TestSQLite_AuditPrune(t *testing.T) {
 	}
 }
 
+func TestSQLite_AuditPruneBusy(t *testing.T) {
+	s := newAccountStore(t)
+	user := addUser(t, s, testUser)
+	for _, at := range []int64{t0 - 2, t0 - 1} {
+		putAudit(t, s, nil, "test", store.AuditActionNodeDisable, mustID(t), at)
+	}
+	params := store.PruneAuditParams{CutoffUnix: t0, Limit: store.MaxMaintenanceBatchRows, Audit: store.AuditInput{
+		Actor: store.AuditActorRetention, Action: store.AuditActionAuditPrune, TargetType: "audit_events",
+		Outcome: "success", OccurredAt: t0 + store.AuditRetentionSeconds,
+	}}
+	before := allRows(t, s)
+
+	// Pin the writer so the pruner gets the only other connection and its 1 ms wait (ADR-069).
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db := s.RawDBForTesting()
+	db.SetMaxOpenConns(2)
+	holder, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Close() }()
+	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	n, err := s.PruneAuditEvents(ctx, params)
+	elapsed := time.Since(start)
+	if _, releaseErr := holder.ExecContext(t.Context(), `ROLLBACK`); releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if n != 0 || !errors.Is(err, store.ErrBusy) || elapsed > time.Second {
+		t.Fatalf("busy prune = %d, %v after %s, want 0, ErrBusy within 1 s", n, err, elapsed)
+	}
+	if !reflect.DeepEqual(allRows(t, s), before) {
+		t.Fatal("busy prune changed rows")
+	}
+
+	updated, err := s.UpdateUser(ctx, store.UpdateUserParams{UserID: user, DisplayName: "Alice", NowUnix: t0 + 1,
+		Audit: testAudit(store.AuditActionUserUpdate, "user", &user, t0+1)})
+	if err != nil || updated.User.DisplayName != "Alice" {
+		t.Fatalf("account update after release failed: %v", err)
+	}
+	kept := walkAudit(t, s, store.AuditQuery{From: &params.CutoffUnix})
+	if len(kept) != 2 || kept[0].Action != store.AuditActionUserUpdate {
+		t.Fatal("missing account events before retry")
+	}
+	if n, err := s.PruneAuditEvents(ctx, params); err != nil || n != 2 {
+		t.Fatalf("next prune = %d, %v, want 2, nil", n, err)
+	}
+	events := walkAudit(t, s, store.AuditQuery{})
+	if len(events) != 3 || !reflect.DeepEqual(events[1:], kept) {
+		t.Fatal("want one prune event and both unchanged account events")
+	}
+	e := events[0]
+	m := store.AuditMetadata(e.Action, e.MetadataJSON)
+	if e.Action != store.AuditActionAuditPrune || e.Actor != store.AuditActorRetention || e.NetworkID != nil ||
+		e.TargetType != "audit_events" || e.TargetID != nil || e.Outcome != "success" || e.OccurredAt != params.Audit.OccurredAt ||
+		m["deletedCount"] != float64(2) || m["cutoffAt"] != time.Unix(t0, 0).UTC().Format(time.RFC3339) {
+		t.Error("wrong prune event after retry")
+	}
+}
+
 func TestSQLite_DeletedUserRolesAreAudited(t *testing.T) {
 	ctx, s := t.Context(), newAccountStore(t)
 	netA := addNetwork(t, s, "a", "100.64.0.0/16", "fd00:a::/48")
@@ -264,6 +330,121 @@ func TestSQLite_DeletedUserRolesAreAudited(t *testing.T) {
 			m["userId"] != user.String() || m["role"] != role || m["reason"] != "userDeleted" {
 			t.Errorf("%s: event %+v", role, r)
 		}
+	}
+}
+
+func TestSQLite_DeleteUserAuditFaultsAfterReopen(t *testing.T) {
+	ctx := t.Context()
+	cfg := sqlite.Config{Path: filepath.Join(t.TempDir(), "accounts.db")}
+	open := func() *sqlite.Store {
+		t.Helper()
+		s, err := sqlite.Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	defer func() { _ = s.Close() }()
+	netA := addNetwork(t, s, "a", "100.64.0.0/16", "fd00:a::/48")
+	netB := addNetwork(t, s, "b", "100.65.0.0/16", "fd00:b::/48")
+	netC := addNetwork(t, s, "c", "100.66.0.0/16", "fd00:c::/48")
+	user := addUser(t, s, testUser,
+		store.RoleGrant{Role: store.RoleMember, NetworkID: &netA},
+		store.RoleGrant{Role: store.RoleNetworkAuditor, NetworkID: &netB},
+		store.RoleGrant{Role: store.RoleNetworkAdmin, NetworkID: &netC})
+	nonce := enableTOTP(t, s, user, 1, 100)
+	for i := range 2 {
+		person{id: user, token: byte(i + 1)}.login(t, s, nonce, int64(101+i))
+	}
+	const now = t0 + 1
+	p, err := s.GetPrincipal(ctx, user)
+	if err != nil || len(p.Roles) != 3 || !live(t, s, 1, now) || !live(t, s, 2, now) {
+		t.Fatalf("want three bindings and two live sessions before deletion: %v", err)
+	}
+	params := store.SetUserStateParams{UserID: user, State: store.UserStateDeleted, NowUnix: now,
+		Audit: testAudit(store.AuditActionUserDelete, "user", nil, now)}
+	before := allRows(t, s)
+	checkRollback := func(step string, want error) {
+		t.Helper()
+		if _, err := s.SetUserState(ctx, params); !errors.Is(err, want) {
+			t.Fatalf("%s: error %v, want %v", step, err, want)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s = open()
+		if !reflect.DeepEqual(allRows(t, s), before) {
+			t.Fatalf("%s: rows changed after rollback and reopen", step)
+		}
+	}
+	s.SetFaultHookForTesting("session_revoke")
+	checkRollback("session_revoke", store.ErrStorage)
+	s.SetFaultHookForTesting(sqlite.FaultAuditInsert)
+	checkRollback("role.revoke 1", store.ErrStorage)
+	for i := 1; i < len(p.Roles); i++ {
+		failAuditAfterRevokes(t, s, store.AuditActionRoleRevoke, i)
+		checkRollback(fmt.Sprintf("role.revoke %d", i+1), store.ErrConstraint)
+	}
+	failAuditAfterRevokes(t, s, store.AuditActionUserDelete, len(p.Roles))
+	checkRollback("user.delete", store.ErrConstraint)
+	s.SetFaultHookForTesting(sqlite.FaultCommit)
+	checkRollback("commit", store.ErrStorage)
+
+	if _, err := s.SetUserState(ctx, params); err != nil {
+		t.Fatalf("without a failure: %v", err)
+	}
+	if countRows(t, s, `SELECT COUNT(*) FROM users
+		WHERE user_id = ? AND state = 'deleted' AND deleted_at = ? AND password_hash = ''`, user[:], now) != 1 {
+		t.Error("account was not deleted")
+	}
+	if countRows(t, s, `SELECT COUNT(*) FROM role_bindings WHERE user_id = ?`, user[:]) != 0 {
+		t.Error("a binding survived deletion")
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at = ? AND revoked_reason = ?`,
+		user[:], now, store.SessionRevokeUserDeleted); n != 2 {
+		t.Errorf("%d sessions revoked for user deletion, want 2", n)
+	}
+	if added := countRows(t, s, `SELECT COUNT(*) FROM audit_events`) - len(before["audit_events"]); added != len(p.Roles)+1 {
+		t.Fatalf("added %d events, want three revocations and one deletion", added)
+	}
+	oneEvent := func(q store.AuditQuery) store.AuditEvent {
+		t.Helper()
+		events := walkAudit(t, s, q)
+		if len(events) != 1 {
+			t.Fatalf("%s: %d events, want 1", q.Action, len(events))
+		}
+		e := events[0]
+		if e.Actor != params.Audit.Actor || e.Outcome != "success" || e.OccurredAt != now {
+			t.Errorf("%s: wrong actor, outcome or time", q.Action)
+		}
+		return e
+	}
+	for _, b := range p.Roles {
+		e := oneEvent(store.AuditQuery{NetworkID: b.NetworkID, Action: store.AuditActionRoleRevoke,
+			TargetType: "role_binding", TargetID: &b.BindingID})
+		m := store.AuditMetadata(e.Action, e.MetadataJSON)
+		if m["userId"] != user.String() || m["networkId"] != b.NetworkID.String() ||
+			m["role"] != string(b.Role) || m["reason"] != "userDeleted" {
+			t.Errorf("%s: wrong revocation metadata", b.Role)
+		}
+	}
+	oneEvent(store.AuditQuery{Global: true, Action: store.AuditActionUserDelete, TargetType: "user", TargetID: &user})
+}
+
+// FaultAuditInsert always stops at the first insert. Count earlier revocations
+// in the same transaction, regardless of the order of binding IDs (PG-57).
+func failAuditAfterRevokes(t *testing.T, s *sqlite.Store, action string, prior int) {
+	t.Helper()
+	db := s.RawDBForTesting()
+	db.SetMaxOpenConns(1) // The temporary trigger belongs to one connection and goes away on reopen.
+	if _, err := db.ExecContext(t.Context(), `
+		CREATE TEMP TABLE audit_fault AS SELECT ? AS action, ? AS prior;
+		CREATE TEMP TRIGGER fail_audit BEFORE INSERT ON main.audit_events
+		WHEN EXISTS (SELECT 1 FROM audit_fault WHERE action = NEW.action
+			AND prior = (SELECT COUNT(*) FROM audit_events WHERE action = 'role.revoke'))
+		BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END`, action, prior); err != nil {
+		t.Fatal(err)
 	}
 }
 

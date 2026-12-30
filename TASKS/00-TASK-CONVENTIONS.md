@@ -136,6 +136,7 @@ Every card inherits these requirements in addition to its own DoD:
 13. A completed-work record exists, and the memory index/changelog reflect it. Record a decision when the accepted design changes.
 14. The card, phase evidence and reviewer-owned progress board are consistent. No task or phase is closed on invented evidence.
 15. Release/update changes prove the applicable reproducible-build, signature and verification requirements.
+16. A change that makes a claim in [`site/CLAIMS.md`](../site/CLAIMS.md) false updates the claims and both landing pages (ADR-224).
 
 Use the [change record template](../MEMORY/templates/CHANGE-RECORD-TEMPLATE.md). Phase completion also uses the [phase summary template](../MEMORY/templates/PHASE-SUMMARY-TEMPLATE.md).
 

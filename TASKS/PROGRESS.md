@@ -50,6 +50,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-30 after round 104: P4-08 is DONE. The controller and the relay serve metrics on loopback, off by default, and alert rules with tests and runbook steps exist (ADR-221, [record 102](../MEMORY/records/2026-12-30-P4-08-round102-metrics-and-alerts.md)). `zedhub metrics` prints the values of the agent, and the API and the console show the connection state of devices and relays (PG-60, [record 103](../MEMORY/records/2026-12-30-P4-08-round103-agent-metrics-and-connection-state.md)). Seven alerts were caused by real faults in the lab ([record 104](../MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md)). Next: P4-09, and the macOS agent (P4-07) as far as it goes without a Mac.
 
+> State on 2026-12-30, landing page: the owner approved the plan, and the page is built and tested but not published (P4-11, ADR-224, [record](../MEMORY/records/2026-12-30-P4-11-landing-page.md)). The domain, the server and the checks by hand are open (PG-63).
+
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.
@@ -96,9 +98,9 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 1 | 0 | 0 | 9 | — | P3-10 |
-| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 1 | 3 | 0 | 6 | — | P4-10 |
+| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 11 | 1 | 4 | 0 | 6 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **10** | **3** | **1** | **52** | **2** | |
+| **Total** | | **69** | **10** | **4** | **1** | **52** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -190,6 +192,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-08 | Metrics, logs, and alerts | — | P3-10 | — | DONE |
 | P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | IN PROGRESS |
 | P4-10 | Cross-platform E2E and phase handoff | — | P4-01 to P4-09 | — | TODO |
+| P4-11 | Public landing page (not part of the exit) | — | P4-03 | PG-63; checks by hand | IN PROGRESS |
 
 ## P5 — Hardening and release
 

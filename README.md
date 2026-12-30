@@ -73,6 +73,7 @@ The `make` targets need GNU make. `make test` and `make test-abuse` also need a 
 | `make test` | Unit tests and integration tests that need no privileges |
 | `make test-abuse` | Tests for the abuse cases of the threat model. A complete run needs root on Linux |
 | `make console-check` | Console unit tests, and browser tests against a real local controller |
+| `make site-check` | Tests of the landing page |
 | `make test-lab` | Checks the simulated NAT types. Needs root on a dedicated Linux machine |
 
 For the browser tests, first run `make console`, then `npx playwright install chromium firefox webkit` in `console/`. There is no CI, so contributors record the results of their local runs ([ADR-025](MEMORY/DECISIONS.md#adr-025--no-ci-for-now)).
@@ -105,7 +106,7 @@ sudo ./bin/zedhub ping <node-id>
 - A relay sees which devices exchange traffic, and how much, but not the content.
 - In the reference deployment, Cloudflare terminates TLS and can read control traffic, including console passwords. It cannot read private keys or user traffic.
 
-The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abuse cases](docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) have the details. No external security review has taken place; it is planned for Phase 5.
+The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abuse cases](docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) have the details. No external security review has taken place; it is planned for Phase 5. To report a vulnerability, follow [SECURITY.md](SECURITY.md).
 
 ## Repository map
 
@@ -115,6 +116,7 @@ The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abu
 | `internal/` | Agent, controller, relay, CLI and shared packages |
 | `proto/` | Protocol definitions and generated Go code |
 | `console/` | Source of the web console |
+| [`site/`](site/README.md) | Landing page, not published yet |
 | [`deploy/`](deploy/README.md) | systemd files, Prometheus example and alert rules |
 | `scripts/`, `test/` | Build and check scripts, abuse tests, NAT lab |
 | [`docs/`](docs/README.md) | Specification: architecture, protocol, API, security, operations |

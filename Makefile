@@ -5,7 +5,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-.PHONY: setup check test test-lab test-abuse build-all wintun console console-check
+.PHONY: setup check test test-lab test-abuse build-all wintun console console-check site-check
 setup:
 	bash scripts/setup.sh
 
@@ -36,6 +36,9 @@ console:
 
 console-check:
 	bash scripts/console.sh check
+
+site-check:
+	bash scripts/site.sh
 
 build-all:
 	bash scripts/build-all.sh

@@ -1,0 +1,517 @@
+/* The direction and the reasons are in ../DESIGN.md. The colors are those of console/src/app.css. */
+:root {
+	color-scheme: light dark;
+	--paper: #f4f2ea;
+	--plate: #ffffff;
+	--ink: #1c2620;
+	--quiet: #4c5a51;
+	--line: #7b877e;
+	--accent: #14573f;
+	--accent-strong: #0d3f2d;
+	--on-accent: #ffffff;
+	--bar: #1c2620;
+	--on-bar: #f4f2ea;
+	--mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--paper: #141a16;
+		--plate: #1e2621;
+		--ink: #e9ece4;
+		--quiet: #b3bdb4;
+		--line: #7f8d83;
+		--accent: #8fd3b1;
+		--accent-strong: #b4e5cb;
+		--on-accent: #0f1b15;
+		--bar: #0c110e;
+		--on-bar: #e9ece4;
+	}
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+	background: var(--paper);
+	color: var(--ink);
+	font: 1rem/1.55 system-ui, sans-serif;
+	overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+figure {
+	margin: 0;
+}
+
+h1 {
+	max-width: 18ch;
+	font-size: clamp(1.9rem, 1.35rem + 2.6vw, 3.25rem);
+	line-height: 1.1;
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+}
+
+h2 {
+	max-width: 24ch;
+	margin-bottom: 1.5rem;
+	font-size: clamp(1.4rem, 1.2rem + 1vw, 2rem);
+	line-height: 1.2;
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+
+h3 {
+	font-size: 1rem;
+	line-height: 1.4;
+}
+
+p {
+	max-width: 38rem;
+}
+
+p + p {
+	margin-top: 1rem;
+}
+
+ul {
+	padding: 0;
+	list-style: none;
+}
+
+code {
+	font-family: var(--mono);
+	font-size: 0.95em;
+}
+
+a {
+	color: var(--accent);
+	text-underline-offset: 0.2em;
+}
+
+a:hover,
+a:active {
+	color: var(--accent-strong);
+	text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.wrap {
+	width: 100%;
+	max-width: 74rem;
+	margin-inline: auto;
+	padding-inline: clamp(1rem, 4vw, 2rem);
+}
+
+.vh {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.skip {
+	position: absolute;
+	left: 1rem;
+	top: -5rem;
+	z-index: 1;
+	padding: 0.7rem 1rem;
+	background: var(--plate);
+}
+
+.skip:focus {
+	top: 0.5rem;
+}
+
+.lead {
+	margin-top: 1.5rem;
+	font-size: clamp(1.1rem, 1.05rem + 0.3vw, 1.25rem);
+	line-height: 1.5;
+}
+
+.note,
+figcaption,
+caption {
+	color: var(--quiet);
+	font-size: 0.875rem;
+	line-height: 1.45;
+}
+
+/* Header */
+.top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	column-gap: 1.5rem;
+	padding-block: 0.75rem;
+}
+
+.brand {
+	font-weight: 700;
+	font-size: 1.15rem;
+}
+
+.top nav {
+	display: flex;
+	flex-wrap: wrap;
+	order: 1;
+	flex-basis: 100%;
+	column-gap: 1.5rem;
+}
+
+.top a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+}
+
+section {
+	padding-block: clamp(2rem, 1.25rem + 3vw, 4rem);
+}
+
+/* Opening */
+.opening {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2.5rem;
+	padding-top: clamp(1rem, 3vw, 2.5rem);
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1.5rem;
+	margin-top: 1.5rem;
+}
+
+.actions a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+}
+
+.actions .button {
+	flex: 1 1 100%;
+	justify-content: center;
+	padding: 0.6rem 1.25rem;
+	border-radius: 4px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.actions .button:hover,
+.actions .button:active {
+	background: var(--accent-strong);
+}
+
+.plate {
+	display: block;
+	width: 100%;
+	height: auto;
+	color: var(--ink);
+	font-size: 15px;
+}
+
+.plate-wide {
+	display: none;
+}
+
+.plate text {
+	fill: currentColor;
+}
+
+.plate .name {
+	font-weight: 700;
+}
+
+.plate .quiet {
+	fill: var(--quiet);
+}
+
+/* The hatch means encrypted, here and on the edge of the limits. */
+.hatch {
+	stroke: currentColor;
+	stroke-width: 2.5;
+}
+
+.pipe {
+	stroke: currentColor;
+	stroke-width: 1.5;
+}
+
+.relay {
+	stroke-dasharray: 7 4;
+}
+
+.box {
+	fill: var(--plate);
+	stroke: currentColor;
+	stroke-width: 1.5;
+}
+
+.frame {
+	fill: none;
+}
+
+.tag {
+	fill: var(--plate);
+}
+
+figcaption {
+	max-width: 38rem;
+	margin-top: 0.75rem;
+}
+
+/* Status */
+.states {
+	border-top: 2px solid var(--ink);
+}
+
+.states li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.1rem 2rem;
+	padding-block: 0.9rem;
+	border-bottom: 1px solid var(--line);
+}
+
+.states p + p {
+	margin-top: 0;
+}
+
+.states .state {
+	font-weight: 600;
+}
+
+.states p:last-child {
+	color: var(--quiet);
+}
+
+.states + .note {
+	margin-top: 1rem;
+}
+
+/* Connections */
+.pair {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2rem;
+}
+
+.scroll {
+	/* Keeps the hidden column names inside. */
+	position: relative;
+	overflow-x: auto;
+}
+
+table {
+	width: 100%;
+	border-collapse: collapse;
+	background: var(--plate);
+	font-size: 0.875rem;
+	line-height: 1.3;
+}
+
+caption {
+	padding-bottom: 0.6rem;
+	background: var(--paper);
+	text-align: left;
+}
+
+/* The table can be wider than a phone, its caption must not be. */
+caption span {
+	display: block;
+	max-width: calc(100vw - 2rem);
+}
+
+th,
+td {
+	padding: 0.7rem 0.15rem;
+	border: 1px solid var(--line);
+	text-align: center;
+}
+
+tbody th {
+	width: 6.25rem;
+	padding-inline: 0.5rem;
+	text-align: left;
+}
+
+.via {
+	background: var(--bar);
+	color: var(--on-bar);
+	font-weight: 700;
+}
+
+.scroll + .note {
+	margin-top: 0.75rem;
+}
+
+/* Programs */
+.parts {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2rem;
+	margin-bottom: 2rem;
+}
+
+.parts h3 {
+	margin-bottom: 0.6rem;
+	padding-bottom: 0.6rem;
+	border-bottom: 2px solid var(--ink);
+}
+
+.parts code {
+	font-weight: 700;
+}
+
+/* Access */
+.access {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2rem;
+	align-items: start;
+}
+
+.access img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	border: 1px solid var(--line);
+}
+
+/* Limits */
+.band {
+	position: relative;
+	background: var(--bar);
+	color: var(--on-bar);
+}
+
+.band::before {
+	content: '';
+	position: absolute;
+	inset: 0 0 auto;
+	height: 14px;
+	border-bottom: 1.5px solid var(--on-bar);
+	background: repeating-linear-gradient(-45deg, var(--on-bar) 0 2.5px, transparent 2.5px 8px);
+}
+
+.limits {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.5rem 3rem;
+	margin-bottom: 2rem;
+}
+
+.limits h3 {
+	margin-bottom: 0.25rem;
+	font-size: 1.1rem;
+}
+
+footer {
+	padding-block: 0 2.5rem;
+}
+
+.missing {
+	padding-block: 4rem;
+}
+
+.missing p,
+.missing div {
+	margin-top: 1rem;
+}
+
+.missing a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+}
+
+@media (min-width: 30rem) {
+	.actions .button {
+		flex: 0 0 auto;
+	}
+}
+
+@media (min-width: 44rem) {
+	.top nav {
+		order: 0;
+		flex-basis: auto;
+	}
+
+	.plate-wide {
+		display: block;
+	}
+
+	.plate-tall {
+		display: none;
+	}
+
+	.states li {
+		grid-template-columns: minmax(0, 12rem) minmax(0, 14rem) minmax(0, 1fr);
+	}
+
+	.parts,
+	.limits {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 2rem 3rem;
+	}
+
+	th,
+	td {
+		padding-inline: 0.5rem;
+	}
+}
+
+@media (min-width: 62rem) {
+	.opening {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		gap: 4rem;
+		align-items: center;
+	}
+
+	.pair {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		gap: 4rem;
+	}
+
+	.access {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+		gap: 4rem;
+		align-items: center;
+	}
+
+	.access figure {
+		order: -1;
+	}
+}
+
+@media print {
+	.actions,
+	.top nav {
+		display: none;
+	}
+}

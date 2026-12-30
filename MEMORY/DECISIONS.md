@@ -4215,3 +4215,29 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: a NetworkExtension (needs a paid developer account, an app and an approval by Apple); `pf` (a second translation of every rule, and rules that stay after a crash); an alias for `127.0.0.55` (one more change of the host to clean up); the Keychain (root can read it anyway).
 
 **Consequences**: Four of five rounds can be written and cross-compiled without a Mac. The agent refuses to start on macOS until the fourth round, and it cannot be called working before the checks M-01 to M-10 pass.
+
+## ADR-224 — Landing page
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-11 |
+| Decision maker | Product owner |
+
+**Context**: The repository is public, but no page explains the project to a visitor. No phase plans one. A page is the first public statement of the project, so hard rule 19 applies to every sentence.
+
+**Decision**:
+
+1. **Time.** The page is built now. It goes public as the page of an unreleased project, after its checks passed and the owner approved copy, domain and host.
+2. **Host.** A small static web server with a name of its own. It is neither the host name of the controller, where the console cookies live, nor the address of the relay, which needs TCP 443.
+3. **Form.** Plain HTML and CSS in `site/`, without scripts, cookies, analytics or requests to other sites. The theme follows the system.
+4. **Claims.** Every statement has an entry with evidence in `site/CLAIMS.md`. A change that makes one false updates the page too.
+5. **Action.** The main button opens the source code until a release exists.
+6. **Security contact.** The private vulnerability reporting of GitHub, described in `SECURITY.md`.
+7. **Pictures.** The name as plain text, a social image from the diagram, and one real picture of the console with invented data.
+8. **Languages.** English at `/`, Indonesian at `/id/`.
+
+**Alternatives considered**: a page served by the controller (every operator would publish it, on the origin of the console); a second SvelteKit project (a build for one page); GitHub Pages (from general knowledge, no control of the response headers); waiting for the first release (the repository is public already).
+
+**Consequences**: The status list on the page needs upkeep with each phase. SvelteKit stays the choice for the console (ADR-018). A form, analytics or a download section needs a new decision.

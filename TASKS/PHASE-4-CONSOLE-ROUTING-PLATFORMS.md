@@ -142,6 +142,18 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 | Definition of done | The matrix covers mixed-platform direct and relay traffic, policy denial, DNS, enrollment, expiry, approved routing, roaming, and local privilege boundaries. Windows and macOS run real platform E2E; cross-compilation alone is insufficient. Record reproducible commands, artifact identities, unresolved decisions, and the console/API coverage matrix. |
 | Abuse cases / evidence | AB-03, AB-10..AB-21 as applicable to the matrix, plus AB-01 and AB-25 regressions; link each required case to its result rather than treating a suite label as proof. |
 
+### P4-11 — Public landing page (not part of the Phase 4 exit)
+
+| Field | Plan |
+|---|---|
+| Status / surface | IN PROGRESS / docs, infra |
+| Depends on | P4-03; the domain and the server of the owner (PG-63) |
+| Specification required | No: static pages without keys, accounts, protocol, policy or data model. A form, analytics or a download needs a new decision |
+| References | ADR-224, ADR-018, ADR-184, [claims](../site/CLAIMS.md), [design](../site/DESIGN.md), [product scope](../docs/PLAN/01-PRODUCT-SCOPE.md) |
+| Goal | A visitor learns what Zedhub does, what was tested and what is missing, and can open the source code. |
+| Definition of done | `site/` holds the English and the Indonesian page. Every statement has an entry with evidence in `site/CLAIMS.md`. `make site-check` passes. A screen reader run, a phone run and a review by a native Indonesian reader are recorded. The page goes public only after the owner approved copy, domain and host. |
+| Abuse cases / evidence | None: no security behavior changes. The page names the trust limits of AB-09, AB-19 and AB-24 and must not call them prevented. |
+
 ## Exit gate
 
 The console covers every administrative API capability and has no console-only capability. Windows and macOS agents pass the cross-platform E2E suite. All card definitions of done are satisfied with reviewed evidence, including scoped tokens, approved routing, telemetry redaction, and package validation. Q-07 has a recorded answer; Q-09 cannot silently waive the platform exit requirement.

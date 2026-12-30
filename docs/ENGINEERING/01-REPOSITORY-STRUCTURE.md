@@ -17,6 +17,7 @@ zedhub/
   pkg/
   proto/
   console/
+  site/
   deploy/
   scripts/
   test/
@@ -41,6 +42,7 @@ One Go module, `github.com/zed378/zedhub`, covers the Go components (ADR-001, AD
 | `pkg/` | Deliberately public reusable packages | Add only with an explicit supported public contract. |
 | `proto/` | Versioned control protocol schemas and committed Go output in `proto/gen/go` | Pinned local generators; lint, drift, and breaking checks apply (ADR-086). Generated files are not edited by hand. |
 | `console/` | Web console source and static build inputs | SvelteKit SPA (ADR-018). The build goes to `internal/controller/console/dist`, where only `placeholder.html` is committed (ADR-215). |
+| `site/` | Landing page and its tests | Plain HTML and CSS, served from `site/public` on a name of its own, never by the controller (ADR-224). |
 | `deploy/` | Compose definitions and systemd units | No Kubernetes operator in the baseline. |
 | `scripts/` | Repeatable development, build, and release helpers | No real credentials or host-specific secrets. |
 | `test/lab/` | Linux namespace and nftables NAT lab assets | Isolated networking and deterministic cleanup. |

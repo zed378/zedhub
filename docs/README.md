@@ -13,6 +13,8 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`../README.md`](../README.md) | Project overview, honest reachability caveat, scope, and target repository layout |
 | [`../AGENTS.md`](../AGENTS.md) | Hard rules and working instructions |
 | [`README.md`](README.md) | This document map |
+| [`../SECURITY.md`](../SECURITY.md) | How to report a vulnerability |
+| [`../site/README.md`](../site/README.md) | Landing page: how to change, check and publish it (not published yet, ADR-224) |
 
 ## Plan: context, scope, requirements
 

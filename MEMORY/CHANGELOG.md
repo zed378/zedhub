@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 103, agent metrics and connection state
+
+- The API and the console show whether a device has a control connection, when it was last seen, and when a relay last fetched its state. A restart of the controller clears these values (ADR-221, PG-60).
+- `zedhub metrics` prints the counters of the agent as Prometheus text, with the same access as `zedhub status`.
+
+Evidence: [round 103 record](records/2026-12-30-P4-08-round103-agent-metrics-and-connection-state.md).
+
 ## 2026-12-30: Round 102, metrics and alert rules
 
 - The controller option `--metrics-listen 127.0.0.1:<port>` and the relay setting `metricsListen` serve metrics for Prometheus. Both are off by default, accept loopback only and need no login (ADR-221).

@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 110, installation tests and the landing page online
+
+- Packages and images are tested in containers (`test/packages/install`). Fixed: the rpm could not be installed on Fedora, `systemctl reload` stopped a relay that serves STUN only, and it failed on a Debian without `/bin/kill`.
+- The landing page is served at <https://zedhub.zedth.my.id> by a small program in `site/` (ADR-226). Search engines are still asked not to list it.
+
+Evidence: [round 110 record](records/2026-12-30-P4-09-round110-installation-tests.md), [landing page record](records/2026-12-30-P4-11-landing-page.md).
+
 ## 2026-12-30: Round 108, images and Compose
 
 - `make packages` also writes images of the controller and the relay, and `deploy/compose/` has a file for each (ADR-222). No container engine has run them yet.

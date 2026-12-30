@@ -94,7 +94,7 @@ sudo bash test/lab/overlay/run.sh
 
 The script builds the programs and starts a controller and several agents in separate network namespaces with synthetic keys. It enrolls the agents, sends traffic between them, and removes the namespaces at the end. If `sudo` does not find Go, add its folder to the `PATH` of root. The [overlay lab guide](test/lab/overlay/README.md) explains the scenarios, and the [NAT lab guide](test/lab/README.md) covers relays, DNS, subnet routes and exit nodes.
 
-The [Linux installation guide](docs/DEVOPS/05-LINUX-INSTALLATION.md) covers packages that you build yourself with `make packages`. Nobody has tested their installation yet. To set up a host without them, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
+The [Linux installation guide](docs/DEVOPS/05-LINUX-INSTALLATION.md) covers packages that you build yourself with `make packages`. Their installation is tested in containers of Debian 13, Ubuntu 24.04 and Fedora 43 only. To set up a host without them, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
 
 ```bash
 sudo ./bin/zedhub up --controller https://controller.example.invalid \
@@ -122,7 +122,7 @@ The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abu
 | `internal/` | Agent, controller, relay, CLI and shared packages |
 | `proto/` | Protocol definitions and generated Go code |
 | `console/` | Source of the web console |
-| [`site/`](site/README.md) | Landing page, not published yet |
+| [`site/`](site/README.md) | Landing page, served at <https://zedhub.zedth.my.id> |
 | [`deploy/`](deploy/README.md) | systemd files, Prometheus example and alert rules |
 | [`icon/`](icon/README.md) | The mark of Zedhub and how to use it |
 | `scripts/`, `test/` | Build and check scripts, abuse tests, NAT lab |

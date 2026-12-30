@@ -1,6 +1,6 @@
 # Landing page
 
-A static page in English (`public/index.html`) and Indonesian (`public/id/index.html`), without scripts and without a build step (ADR-224). It is **not published**. The pages carry `noindex`, and `robots.txt` refuses crawlers.
+A static page in English (`public/index.html`) and Indonesian (`public/id/index.html`), without scripts and without a build step (ADR-224). It is online at <https://zedhub.zedth.my.id> (ADR-226). The pages still carry `noindex`, and `robots.txt` refuses crawlers, because the list below is not complete.
 
 ## Change it
 
@@ -15,10 +15,27 @@ A static page in English (`public/index.html`) and Indonesian (`public/id/index.
 
 The owner decides about each launch. Before that:
 
-- [ ] `README.md` of the repository agrees with the page.
-- [ ] The owner approved both texts, the pictures, the domain and the server.
-- [ ] Every `NOW` row of `CLAIMS.md` was checked again, and the date and the commit below the status list are those of that check.
-- [ ] `make site-check` passed. A screen reader, a real phone and a native Indonesian reader were used, and the record names them.
-- [ ] The pages have `canonical`, `hreflang` and Open Graph tags with the real domain. `noindex` is gone, and `robots.txt` allows the page.
+- [x] `README.md` of the repository agrees with the page.
+- [x] The owner named the domain and the host.
+- [ ] The owner approved both texts and the pictures.
+- [x] Every `NOW` row of `CLAIMS.md` was checked again, and the date and the commit below the status list are those of that check.
+- [x] `make site-check` passed.
+- [ ] A screen reader, a real phone and a native Indonesian reader were used, and the record names them.
+- [x] The pages have `canonical`, `hreflang` and Open Graph tags with the real domain.
+- [ ] `noindex` is gone, and `robots.txt` allows the page.
 
-Then copy the content of `public/` to a static web server with a name of its own. Do not use the host name of the controller, because the session cookies of the console live there. Do not use the address of the relay, because it needs TCP 443 itself. The server sends the headers of [`headers.example`](headers.example), answers unknown paths with `404.html`, and redirects HTTP to HTTPS. Add `Strict-Transport-Security: max-age=31536000` once HTTPS works. Turn access logs off, or keep them for at most 30 days (`initial value`) and say so in the footer.
+## Serve it
+
+`site/main.go` holds the pages in one program. It answers on loopback only, sends the headers of [`headers.example`](headers.example), answers unknown paths with `404.html` and writes no access log. A proxy in front ends TLS and must redirect HTTP to HTTPS.
+
+```sh
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o zedhub-site ./site
+sudo install -o root -g root -m 0755 zedhub-site /usr/local/bin/zedhub-site
+sudo install -o root -g root -m 0644 deploy/systemd/zedhub-site.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now zedhub-site.service
+```
+
+The unit listens on `127.0.0.1:11111`. For a new version, replace the program and restart the service.
+
+Do not use the host name of the controller, because the session cookies of the console live there. Do not use the address of the relay, because it needs TCP 443 itself.

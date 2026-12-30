@@ -118,6 +118,11 @@ for (const lang of languages) {
 		await expect(page.locator('script, [style], [onclick]')).toHaveCount(0);
 		await expect(page.locator('meta[name=robots]')).toHaveAttribute('content', 'noindex');
 		await expect(page.locator('html')).toHaveAttribute('lang', lang);
+		const own = `https://zedhub.zedth.my.id${pages[lang]}`;
+		await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', own);
+		await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', own);
+		await expect(page.locator('link[rel=alternate]')).toHaveCount(3);
+		await expect(page.locator(`link[rel=alternate][hreflang=${lang}]`)).toHaveAttribute('href', own);
 	});
 
 	test(`${lang}: links have a target and work with the keyboard @browser`, async ({ page, browserName }) => {

@@ -14,7 +14,7 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`../AGENTS.md`](../AGENTS.md) | Hard rules and working instructions |
 | [`README.md`](README.md) | This document map |
 | [`../SECURITY.md`](../SECURITY.md) | How to report a vulnerability |
-| [`../site/README.md`](../site/README.md) | Landing page: how to change, check and publish it (not published yet, ADR-224) |
+| [`../site/README.md`](../site/README.md) | Landing page: how to change, check and publish it (ADR-224, ADR-226) |
 
 ## Plan: context, scope, requirements
 
@@ -58,7 +58,7 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`DEVOPS/03-RUNBOOKS.md`](DEVOPS/03-RUNBOOKS.md) | Operator runbooks |
 | [`DEVOPS/04-WINDOWS-AGENT.md`](DEVOPS/04-WINDOWS-AGENT.md) | Installing and removing the Windows agent (not verified on a test machine yet) |
 | [`DEVOPS/06-MACOS-AGENT.md`](DEVOPS/06-MACOS-AGENT.md) | Installing and removing the macOS agent (never run on a Mac yet) |
-| [`DEVOPS/05-LINUX-INSTALLATION.md`](DEVOPS/05-LINUX-INSTALLATION.md) | Linux deb, rpm and tarball setup, backup before upgrade, removal and purge (installation tests open; no signed release yet) |
+| [`DEVOPS/05-LINUX-INSTALLATION.md`](DEVOPS/05-LINUX-INSTALLATION.md) | Linux deb, rpm and tarball setup, backup before upgrade, removal and purge (tested in containers only; no signed release yet) |
 | [`TESTING/00-TEST-STRATEGY.md`](TESTING/00-TEST-STRATEGY.md) | Test layers and release verification |
 | [`TESTING/01-NAT-LAB.md`](TESTING/01-NAT-LAB.md) | Linux network-namespace NAT lab design |
 

@@ -4262,3 +4262,24 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: concept A, "Tunnel" (the first choice of the supplied set); the `-auto` favicon (its ink can disappear on the tab bar of a browser whose theme differs from the system); the app icons for Windows, macOS and phones (no graphical client or package needs them yet).
 
 **Consequences**: A test compares the copies with `icon/`. Concepts A and C stay as references only.
+
+## ADR-226 — Domain and server of the landing page
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-11 (first part of PG-63) |
+| Decision maker | Product owner for the domain and the port; orchestrator, by delegation, for the program, the unit and point 3. The owner can reopen every point |
+
+**Context**: ADR-224 left the domain and the server open. The owner named `zedhub.zedth.my.id` and port 11111 on the loopback address, where a Cloudflare Tunnel picks it up.
+
+**Decision**:
+
+1. The page is served at `https://zedhub.zedth.my.id` from the lab VM, until the owner names a permanent host.
+2. A small Go program in `site/` holds the pages and the headers and answers on loopback only. It has its own unit without privileges, writes no access log and never shares a name or a process with the controller.
+3. `noindex` and `robots.txt` stay until the owner approves the texts and the pictures and the checks by hand are done, because a search engine keeps a page longer than we do.
+
+**Alternatives considered**: a container with nginx (one more image to update for a handful of files); files served by the controller (refused in ADR-224); removing `noindex` at once (the list of ADR-224 is not complete).
+
+**Consequences**: The lab VM is not built for a public service. If it is off, the page is off.

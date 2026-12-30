@@ -29,4 +29,10 @@ Two deliberate faults made the tests fail as intended: a claim that waits for a 
 - A screen reader, a real phone, and the released versions of the browsers.
 - The Indonesian text by a native reader, and the social image by the owner.
 - Loading times. The page was not measured on a slow connection.
-- Domain, server, certificate and live headers (PG-63).
+- Whether the page is still the same after a longer time behind Cloudflare.
+
+## Online since 2026-12-30 (ADR-226)
+
+The owner named the domain and the port. `site/main.go` serves the page from the lab VM on `127.0.0.1:11111`, and the Cloudflare Tunnel of the owner carries it to the domain. Checked from outside: both pages equal the repository byte for byte, the headers of `headers.example` arrive, no cookie is set, and an unknown path gives 404. The claims were checked again on commit `098cad4`; only the row for macOS had changed since the first check.
+
+Cloudflare adds two things by itself: rules for AI crawlers in front of `robots.txt`, and `Report-To` and `NEL` headers, with which a browser can report failed connections to Cloudflare. HTTP is not redirected to HTTPS yet; that is a setting of the owner at Cloudflare.

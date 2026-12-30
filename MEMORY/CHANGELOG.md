@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-29: Round 100, network parts of the Windows agent
+
+- `zedhubd` still refuses to start on Windows. The adapter with its addresses and routes, the DNS rule, network change detection, port mapping, ping and the sockets outside the tunnel exist (ADR-219). They were tested without administrator rights only, so never with a real adapter.
+- Nothing changes on Linux.
+
+Evidence: [round 100 record](records/2026-12-29-P4-06-round100-windows-network.md).
+
 ## 2026-12-29: Round 99, first parts of the Windows agent
 
 - `zedhubd` still refuses to start on Windows. The packet filter, the protected storage of keys and state, and the local pipe exist and are tested (ADR-218). The network adapter, routes, DNS and the service follow.

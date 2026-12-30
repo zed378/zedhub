@@ -4095,3 +4095,26 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Windows Filtering Platform for the policy (enforced outside the process, but it needs a second translation of every rule and leaves persistent objects); Windows Defender Firewall rules (other software changes them); DPAPI with the machine key (every administrator can use it, so it adds nothing to the access list); a loopback TCP port for local control (reachable by every local user).
 
 **Consequences**: The filter ends with the process, and so does the adapter, so no open path is left behind. The Windows firewall still applies on top. The agent cannot be called working before the platform runs of the specification pass on a Windows test machine.
+
+## ADR-219 — Windows agent: sockets outside the tunnel, driver release, no control pipe for WireGuard
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-29 |
+| Status | Accepted |
+| Task | P4-06 |
+| Decision maker | Orchestrator, by delegation of the product owner; the owner can reopen every point |
+
+**Context**: On Linux a socket mark keeps the agent's own connections out of the tunnel (ADR-216), also when an approved subnet route covers the address of the controller or a relay. Windows routes know no mark. WireGuard on Windows usually offers a named pipe for its configuration, and the release of Wintun was not chosen yet.
+
+**Decision**:
+
+1. **Connections of the agent.** While the adapter exists, the agent ties each new socket for the controller, proxy, relays, name lookups, reachability checks and port mappings to one interface: the one that Windows would use for that address if the tunnel did not exist. Without such an interface the connection fails.
+2. **WireGuard port.** The packet filter drops UDP packets that come from the agent's own port and would enter the tunnel. The WireGuard socket itself is not tied to an interface, because a peer may be reachable through any network of the computer. If an approved subnet route covers the address of a peer, the direct path to it does not come up and traffic stays on the relay.
+3. **Driver.** The agent accepts Wintun 0.14.1 only, by the SHA-256 of the signed files for amd64 and arm64. It keeps the file open while it loads it, so that nobody can exchange it after the check.
+4. **Configuration.** WireGuard is configured inside the process. The agent opens no configuration pipe.
+5. **Own adapter.** An adapter that already has the configured name belongs to another program, and the agent refuses to start its own.
+
+**Alternatives considered**: a host route to each controller and relay outside the tunnel (it changes the routes of the computer and stays behind after a crash); tying the WireGuard socket to the interface of the default route (peers on a second network could no longer be reached directly); refusing subnet routes that cover such an address (the owner of a route cannot know the addresses of every node's network).
+
+**Consequences**: A new Wintun release needs a change of the program. After the process ends, only the DNS rule of ADR-218 and the installed Wintun driver stay in Windows. The driver stays also after an uninstall, because other programs may use it.

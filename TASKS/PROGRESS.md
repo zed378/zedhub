@@ -46,6 +46,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-29 after round 99: P4-06 is IN PROGRESS. Round 1 and 2 of 5 of the [specification](../MEMORY/specs/P4-06-windows-agent.md) are built: packet filter, files, keys, state, lock and local pipe (ADR-218, [record](../MEMORY/records/2026-12-29-P4-06-round99-windows-filter-and-storage.md)). `zedhubd` refuses to start on Windows until the adapter, routes, DNS and the service exist. The runs W-01 to W-08 need a Windows test machine with administrator rights.
 
+> State on 2026-12-29 after round 100: P4-06 is IN PROGRESS, round 3 of 5. The adapter, addresses, routes, DNS rule, network changes and ping of the Windows agent are built (ADR-219, [record](../MEMORY/records/2026-12-29-P4-06-round100-windows-network.md)). None of it ran with a real adapter yet, and `zedhubd` still refuses to start on Windows. Next: join the parts, the service and the build of the driver file. W-01 to W-08 still need a Windows test machine with administrator rights.
+
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.
 
 > State on 2026-12-28 after round 94: P4-01 is DONE. The management API accepts scoped API tokens for scripts (ADR-213, migration 17, [record](../MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md)). The lab VM gate passed.

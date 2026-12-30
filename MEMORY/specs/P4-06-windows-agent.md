@@ -91,7 +91,7 @@ No change and no new protocol version. The agent sends the versions and features
 ## 10 — Data plane and WireGuard
 
 - **Adapter:** Wintun, name from `interfaceName`, with a fixed GUID derived from that name, so that Windows does not create a new network profile at every start.
-- **Driver file:** `wintun.dll` must lie next to `zedhubd.exe`. The agent reads it from the directory of the program only, compares its SHA-256 with the value built into the program, and refuses to start on a difference. The build fetches the signed file from the project that publishes it and checks the same value. The repository does not contain the file.
+- **Driver file:** `wintun.dll` must lie next to `zedhubd.exe`. The agent reads it from the directory of the program only, compares its SHA-256 with the value built into the program, and refuses to start on a difference. The release is Wintun 0.14.1 (ADR-219). The build fetches the signed file from the project that publishes it and checks the same value. The repository does not contain the file.
 - **Filter:** package `internal/agent/pktfilter`, plain Go without operating system calls. It implements `filter.Manager`, so the installer and its deny barrier (ADR-055) stay the same. Its rules are those of the nftables table: gate with lifetime, fragments and options dropped, source and destination bound to peer and own address, echo with a table of open requests, TCP and UDP with flow tables of the same sizes and lifetimes, and replies through subnet routers.
 - **Default:** a new filter is closed. Any packet that no rule accepts is dropped and counted. A closed gate drops both directions.
 - **Atomic change:** a policy is one immutable value. A packet sees the old or the new policy, never a mix. Replacing the policy clears the open echo requests, as the nftables transaction does.
@@ -109,7 +109,7 @@ No change and no new protocol version. The agent sends the versions and features
 
 ## 12 — NAT traversal, roaming and path selection
 
-Unchanged in logic. The agent learns of network changes from the IP Helper notifications for addresses and routes, and treats them as the netlink events of ADR-189. Port mappings use the gateway of the default route from IP Helper. WireGuard, STUN and relay sockets must not be routed into the tunnel: subnet routes that would cover the controller, a relay or an endpoint are refused as on Linux.
+Unchanged in logic. The agent learns of network changes from the IP Helper notifications for addresses and routes, and treats them as the netlink events of ADR-189. Port mappings use the gateway of the default route from IP Helper. The agent's own connections stay outside the tunnel (ADR-219): sockets for the controller, proxy, relays, lookups, checks and port mappings are tied to the interface that leads to the address without the tunnel. The packet filter drops UDP packets from the WireGuard port, so that no probe can confirm a path through the tunnel itself.
 
 ## 13 — Relay behavior and resource limits
 

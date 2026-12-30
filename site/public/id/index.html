@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Zedhub: jaringan WireGuard yang Anda kelola sendiri</title>
-  <meta name="description" content="Menghubungkan perangkat Linux secara langsung atau lewat relay Anda sendiri. Belum dirilis: diuji di lab, belum ada unduhan.">
+  <title>Zedhub: jaringan Anda, aturan Anda, infrastruktur Anda</title>
+  <meta name="description" content="Hubungkan perangkat Linux privat lewat WireGuard. Langsung jika jaringan mengizinkan, lewat relay server Anda jika tidak. Pra-rilis, diuji di lab.">
   <meta name="robots" content="noindex">
   <link rel="canonical" href="https://zedhub.zedth.my.id/id/">
   <link rel="alternate" hreflang="en" href="https://zedhub.zedth.my.id/">
@@ -12,8 +12,8 @@
   <link rel="alternate" hreflang="x-default" href="https://zedhub.zedth.my.id/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://zedhub.zedth.my.id/id/">
-  <meta property="og:title" content="Zedhub: jaringan WireGuard yang Anda kelola sendiri">
-  <meta property="og:description" content="Menghubungkan perangkat Linux secara langsung atau lewat relay Anda sendiri. Belum dirilis: diuji di lab, belum ada unduhan.">
+  <meta property="og:title" content="Zedhub: jaringan Anda, aturan Anda, infrastruktur Anda">
+  <meta property="og:description" content="Hubungkan perangkat Linux privat lewat WireGuard. Langsung jika jaringan mengizinkan, lewat relay server Anda jika tidak. Pra-rilis, diuji di lab.">
   <meta property="og:locale" content="id_ID">
   <meta property="og:image" content="https://zedhub.zedth.my.id/img/social.png">
   <meta property="og:image:width" content="1200">
@@ -28,51 +28,58 @@
 <body>
   <a class="skip" href="#main">Langsung ke isi</a>
 
-  <header class="topbar">
-    <div class="shell topbar-row">
+  <header class="site-header">
+    <div class="container header-row">
       <p class="brand"><svg viewBox="10 10 196.74 44" role="img" aria-label="Zedhub">
         <path fill="currentColor" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z" />
         <circle class="hub" cx="32" cy="32" r="9" />
       </svg></p>
-      <nav aria-label="Bagian">
-        <a href="#connections">Matriks</a>
-        <a href="#access">Akses</a>
+      <nav aria-label="Utama">
+        <a href="#how-it-works">Cara kerja</a>
+        <a href="#connections">Bukti lab</a>
+        <a href="#trust">Keamanan</a>
         <a href="#status">Status</a>
-        <a href="#limits">Batasan</a>
+        <a href="#parts">Arsitektur</a>
         <a href="docs/">Dokumentasi</a>
       </nav>
-      <div class="topbar-actions">
-        <button type="button" class="pill-btn" hidden data-theme-toggle aria-pressed="false" data-label-dark="Gelap" data-label-light="Terang">Gelap</button>
+      <div class="header-utils">
+        <button type="button" class="ctrl-btn" hidden data-theme-toggle aria-pressed="false" data-label-dark="Gelap" data-label-light="Terang">Gelap</button>
         <a class="lang" href="../" lang="en" hreflang="en">English</a>
       </div>
     </div>
   </header>
 
   <main id="main">
-    <section class="stage-section" id="top">
-      <div class="shell stage-wrap">
-        <div class="stage-head">
-          <h1>Jaringan WireGuard di server Anda sendiri.</h1>
-          <p class="stage-tag" data-claim="C-01 C-02 C-03 C-20 C-21">Belum dirilis: khusus lab Linux, belum ada unduhan atau layanan terkelola.</p>
+    <section class="hero-band" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">Jaringan mesh mandiri</div>
+          <h1>Jaringan Anda. Aturan Anda. Infrastruktur Anda.</h1>
+          <p class="hero-lead" data-claim="C-01 C-02 C-03 C-04 C-07 C-08">Hubungkan perangkat privat lewat WireGuard. Langsung jika jaringan mengizinkan. Beralih ke relay yang Anda kelola jika tidak.</p>
+          <div class="actions">
+            <a class="btn-primary" href="#how-it-works">Lihat arsitektur</a>
+            <a class="btn-secondary" href="docs/">Baca dokumentasi</a>
+          </div>
+          <p class="hero-meta" data-claim="C-20 C-21">Pra-rilis · Bangun dari sumber · Bukti lab Linux</p>
         </div>
 
-        <figure class="sim-stage" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08">
-          <div class="sim-controls">
-            <div class="sim-group" role="group" aria-label="Pilih skenario router">
-              <button type="button" class="sim-chip" data-scenario="home-office" data-mode="direct" aria-pressed="true">Rumah + Kantor</button>
-              <button type="button" class="sim-chip" data-scenario="mobile" data-mode="relay" aria-pressed="false">Symmetric + CGNAT</button>
-              <button type="button" class="sim-chip" data-scenario="strict" data-mode="relay" aria-pressed="false">Symmetric + Symmetric</button>
+        <figure class="topology-panel" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08">
+          <div class="topo-head">
+            <div class="topo-scenarios" role="group" aria-label="Pilih skenario router">
+              <button type="button" class="chip" data-scenario="home-office" data-mode="direct" aria-pressed="true">Rumah + Kantor</button>
+              <button type="button" class="chip" data-scenario="mobile" data-mode="relay" aria-pressed="false">Symmetric + CGNAT</button>
+              <button type="button" class="chip" data-scenario="strict" data-mode="relay" aria-pressed="false">Symmetric + Symmetric</button>
             </div>
-            <div class="sim-group" role="group" aria-label="Ganti jalur">
-              <button type="button" class="mode-btn" data-path-btn="direct" aria-pressed="true">Langsung</button>
-              <button type="button" class="mode-btn" data-path-btn="relay" aria-pressed="false">Relay</button>
-              <button type="button" class="trace-btn" data-trace-btn data-idle="Lacak paket" data-busy="Melacak...">Lacak paket</button>
+            <div class="topo-modes" role="group" aria-label="Pilih mode jalur">
+              <button type="button" class="chip" data-path-btn="direct" aria-pressed="true">Langsung</button>
+              <button type="button" class="chip" data-path-btn="relay" aria-pressed="false">Relay</button>
+              <button type="button" class="chip chip-action" data-trace-btn data-idle="Lacak" data-busy="Melacak">Lacak</button>
             </div>
           </div>
 
-          <div class="sim-readout" role="status" aria-live="polite" data-sim-readout data-direct="Jalur langsung WireGuard: 7,2 detik p95 di lab. Terenkripsi ujung ke ujung." data-relay="Cadangan relay: terenkripsi lewat server Anda. Metadata tetap terlihat." data-origin="Laptop: pesan terbaca dibuat." data-mid-direct="Jalur: terenkripsi. Router meneruskan bita yang tidak bisa dibaca." data-mid-relay="Relay: terenkripsi. Operator melihat alamat, ukuran, waktu, dan pasangan." data-dest="Server kantor: didekripsi dan terbaca.">Jalur langsung WireGuard: 7,2 detik p95 di lab. Terenkripsi ujung ke ujung.</div>
+          <div class="topo-status" role="status" aria-live="polite" data-sim-readout data-direct="Jalur langsung dipilih: terowongan WireGuard terenkripsi (7,2 detik p95 di lab)." data-relay="Cadangan relay dipilih: terenkripsi lewat relay Anda. Metadata tetap terlihat." data-origin="Asal: pesan terbaca di laptop Anda." data-mid-direct="Di jalur: paket WireGuard terenkripsi di antara router." data-mid-relay="Relay: terenkripsi. Operator melihat alamat, ukuran, waktu, dan pasangan." data-dest="Tujuan: pesan terbaca di server kantor Anda.">Jalur langsung dipilih: terowongan WireGuard terenkripsi (7,2 detik p95 di lab).</div>
 
-          <div class="sim-canvas">
+          <div class="plate-box">
             <svg class="plate plate-wide" viewBox="0 0 640 392" role="img" aria-labelledby="pw-t pw-d">
               <title id="pw-t">Dua jalur antara dua perangkat</title>
               <desc id="pw-d">Sebuah pesan terbaca di laptop Anda dan di server Anda di kantor. Di jalur langsung antara keduanya, pesan itu terenkripsi. Di jalur relay pesan itu juga terenkripsi, termasuk di dalam relay.</desc>
@@ -82,8 +89,8 @@
               <path class="box" d="M1 1H231V105H1ZM409 1H639V105H409Z"/>
               <path class="box svg-frame" d="M215 246H425V336H215Z"/>
               <path class="tag" d="M266 151H374V177H266ZM266 291H374V317H266Z"/>
-              <circle class="pulse-dot dot-direct" cx="164" cy="164" r="9" aria-hidden="true" />
-              <circle class="pulse-dot dot-relay" cx="50" cy="304" r="9" aria-hidden="true" />
+              <circle class="packet-dot dot-direct" cx="164" cy="164" r="9" aria-hidden="true" />
+              <circle class="packet-dot dot-relay" cx="50" cy="304" r="9" aria-hidden="true" />
               <text class="name" x="18" y="32">Laptop Anda</text><text class="msg" x="18" y="60">“Cadangan selesai”</text><text class="quiet" x="18" y="86">Terbaca di sini</text>
               <text class="name" x="426" y="32">Server Anda di kantor</text><text class="msg" x="426" y="60">“Cadangan selesai”</text><text class="quiet" x="426" y="86">Terbaca di sini</text>
               <text text-anchor="middle" x="320" y="169">Terenkripsi</text><text text-anchor="middle" x="320" y="309">Terenkripsi</text>
@@ -108,153 +115,293 @@
               <text text-anchor="end"><tspan x="230" y="338">Jalur relay, dipakai</tspan><tspan x="230" y="358">lebih dulu dan</tspan><tspan x="230" y="378">setiap kali jalur</tspan><tspan x="230" y="398">langsung tidak ada</tspan></text>
             </svg>
           </div>
-          <figcaption class="sim-cap">Relay Anda melihat alamat, ukuran paket, waktu, dan perangkat mana yang berpasangan. Relay tidak bisa membaca isinya.</figcaption>
+          <figcaption>Model penjelas, bukan jaringan produksi langsung. Relay Anda melihat alamat, ukuran, waktu, dan pasangan perangkat, bukan isinya.</figcaption>
         </figure>
+      </div>
+    </section>
 
-        <div class="stage-dock">
-          <div class="actions">
-            <a class="cta-main" href="https://github.com/zed378/zedhub">Lihat kode sumber</a>
-            <a class="cta-sub" href="#connections">Lihat matriks NAT 5x5</a>
+    <section class="section surface-band" id="how-it-works">
+      <div class="container">
+        <div class="section-intro">
+          <div class="eyebrow">02 / Jaringan, dijelaskan</div>
+          <h2>Satu jaringan privat. Banyak jalur.</h2>
+        </div>
+        <div class="explain-grid">
+          <ol class="steps-list">
+            <li data-claim="C-09">
+              <span class="step-idx" aria-hidden="true">01</span>
+              <div>
+                <h3>Daftar</h3>
+                <p>Setiap perangkat membuat kunci privatnya sendiri secara lokal dan bergabung ke jaringan setelah pendaftaran dan persetujuan.</p>
+              </div>
+            </li>
+            <li data-claim="C-03 C-04">
+              <span class="step-idx" aria-hidden="true">02</span>
+              <div>
+                <h3>Terhubung</h3>
+                <p>Perangkat mencari alamat kandidat dan mencoba terowongan WireGuard langsung setiap kali kedua router mengizinkan.</p>
+              </div>
+            </li>
+            <li data-claim="C-07 C-08">
+              <span class="step-idx" aria-hidden="true">03</span>
+              <div>
+                <h3>Cadangan</h3>
+                <p>Saat UDP langsung tidak tersedia, lalu lintas melewati relay Anda sambil tetap terenkripsi ujung ke ujung. Metadata tetap terlihat oleh relay.</p>
+              </div>
+            </li>
+          </ol>
+          <figure class="svg-frame-card">
+            <img src="../img/hero-mesh.svg" width="1280" height="720" fetchpriority="high" decoding="async" alt="Ilustrasi arsitektur yang menampilkan laptop dan server Linux di balik dinding router terhubung lewat terowongan terenkripsi berarsir dengan busur relay putus-putus di bawahnya.">
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="paths">
+      <div class="container paths-grid">
+        <div class="paths-copy">
+          <div class="eyebrow">03 / Langsung jika memungkinkan</div>
+          <h2>Jalur terpendek diutamakan.</h2>
+          <p data-claim="C-04 C-06">Lalu lintas dimulai lewat relay agar perangkat segera terhubung, lalu berpindah ke jalur WireGuard langsung saat router mengizinkan. Di lab, 95% pasangan langsung berpindah dalam 7,2 detik dibanding target 10 detik.</p>
+          <div class="compare-rows">
+            <div class="compare-item" data-claim="C-01 C-03">
+              <h3>Jalur langsung</h3>
+              <p>UDP WireGuard terenkripsi antar perangkat tanpa lompatan relay setelah penemuan jalur berhasil.</p>
+            </div>
+            <div class="compare-item" data-claim="C-07 C-08">
+              <h3>Cadangan relay</h3>
+              <p>Penerusan terenkripsi lewat server yang Anda kelola. Isinya tidak terbaca; alamat, ukuran, waktu, dan pasangan tetap terlihat.</p>
+            </div>
           </div>
-          <p class="note" data-claim="C-05 C-06">Hasil lab: 25/25 pasangan terhubung (20 langsung, 5 relay). 7,2 detik p95 vs target 10 detik.</p>
         </div>
-      </div>
-    </section>
-
-    <section class="chapter illus-hero-band" aria-label="Ilustrasi ringkasan arsitektur">
-      <div class="shell illus-hero-grid">
-        <div class="illus-hero-copy">
-          <h2>Langsung jika memungkinkan, selalu terenkripsi</h2>
-          <p data-claim="C-01 C-04 C-07 C-08">Lalu lintas tetap terenkripsi di dalam terowongan WireGuard berarsir diagonal di antara perangkat di balik router, dan beralih ke relay Anda jika UDP langsung diblokir.</p>
-        </div>
-        <figure class="illus-frame">
-          <img src="../img/hero-mesh.svg" width="1280" height="720" fetchpriority="high" decoding="async" alt="Diagram arsitektur datar yang menampilkan laptop dan server Linux di balik penghalang router terhubung langsung lewat terowongan terenkripsi berarsir dengan jalur relay cadangan di bawahnya.">
+        <figure class="svg-frame-card">
+          <img src="../img/nat-traversal.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Dua perangkat dipisahkan lapisan dinding NAT dengan busur uji bertitik yang bertemu menjadi satu terowongan hijau langsung.">
         </figure>
       </div>
     </section>
 
-    <section class="chapter matrix-chapter" id="connections">
-      <div class="shell">
-        <div class="chapter-head illus-head">
+    <section class="section surface-band" id="connections">
+      <div class="container">
+        <div class="evidence-head">
           <div>
-            <h2>25 pasangan router diuji di lab</h2>
-            <p data-claim="C-04 C-05 C-06">20 terhubung langsung (95% dalam 7,2 detik, target 10 detik). 5 lewat relay.</p>
+            <div class="eyebrow">04 / Bukti, bukan janji</div>
+            <h2>Diukur di lab. Diungkap dengan konteks.</h2>
           </div>
-          <figure class="illus-spot">
-            <img src="../img/nat-traversal.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Dua perangkat dipisahkan lapisan dinding NAT dengan busur uji bertitik yang bertemu menjadi satu terowongan hijau langsung.">
-          </figure>
+          <div class="evidence-summary" data-claim="C-05 C-06">
+            <div><strong class="metric">25</strong><span>skenario</span></div>
+            <div><strong class="metric">20</strong><span>langsung</span></div>
+            <div><strong class="metric">5</strong><span>relay</span></div>
+            <div><strong class="metric">7,2 d</strong><span>p95 (target 10 d)</span></div>
+          </div>
         </div>
-        <div class="nat-bar" data-claim="C-05" data-nat-readout data-sep=" + " data-direct="jalur langsung (di lab)" data-relay="jalur relay (cadangan)" aria-live="polite">Klik pasangan mana pun di bawah untuk melihat hasilnya.</div>
-        <div class="scroll" role="region" aria-label="Tabel hasil lab" tabindex="0" data-claim="C-05">
-          <table>
-            <caption><span>Hasil lab untuk setiap pasangan jenis NAT. Kolom memakai nomor baris.</span></caption>
-            <thead><tr><th scope="col"><span class="vh">Perangkat pertama</span></th><th scope="col"><span aria-hidden="true">1</span><span class="vh">Full cone</span></th><th scope="col"><span aria-hidden="true">2</span><span class="vh">Restricted cone</span></th><th scope="col"><span aria-hidden="true">3</span><span class="vh">Port-restricted</span></th><th scope="col"><span aria-hidden="true">4</span><span class="vh">Symmetric</span></th><th scope="col"><span aria-hidden="true">5</span><span class="vh">CGNAT</span></th></tr></thead>
-            <tbody>
-              <tr><th scope="row"><span aria-hidden="true">1 </span>Full cone</th><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td></tr>
-              <tr><th scope="row"><span aria-hidden="true">2 </span>Restricted cone</th><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td></tr>
-              <tr><th scope="row"><span aria-hidden="true">3 </span>Port-restricted</th><td>langsung</td><td>langsung</td><td>langsung</td><td class="via">relay</td><td>langsung</td></tr>
-              <tr><th scope="row"><span aria-hidden="true">4 </span>Symmetric</th><td>langsung</td><td>langsung</td><td class="via">relay</td><td class="via">relay</td><td class="via">relay</td></tr>
-              <tr><th scope="row"><span aria-hidden="true">5 </span>CGNAT</th><td>langsung</td><td>langsung</td><td>langsung</td><td class="via">relay</td><td>langsung</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note" data-claim="C-27">Diukur <time datetime="2026-12-27">27 Desember 2026</time> di komit <code>be7d487</code> pada satu VM Linux. Router asli dapat berbeda. Periksa dengan <code>zedhub netcheck</code>.</p>
-      </div>
-    </section>
 
-    <section class="chapter access-chapter" id="access">
-      <div class="shell access-stage">
-        <figure class="shot-card">
-          <picture>
-            <source data-dark srcset="../img/console-id-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-            <img src="../img/console-id-light.png" width="440" height="412" alt="Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok empat karakter." loading="lazy" decoding="async">
-          </picture>
-          <figcaption>Konsol meminta Anda membandingkan sidik jari sebelum perangkat bergabung. Perangkat di gambar ini buatan.</figcaption>
-        </figure>
-        <div class="access-brief">
-          <h2>Diblokir sampai Anda mengizinkannya</h2>
-          <p data-claim="C-10 C-11">Setiap paket masuk diperiksa terhadap aturan Anda di perangkat penerima. Perangkat hanya tahu perangkat lain yang berbagi aturan.</p>
-          <p data-claim="C-14 C-15">Rute jaringan lokal dan simpul keluar memerlukan persetujuan administrator dan aturan yang sesuai.</p>
-          <figure class="illus-spot illus-access">
-            <img src="../img/firewall-gate.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Ilustrasi gerbang penyaringan paket: bentuk abu-abu yang tidak cocok berhenti di dinding sementara dua paket hijau yang cocok masuk ke perangkat.">
-          </figure>
+        <div class="matrix-shell">
+          <div class="matrix-panel">
+            <div class="selected-cell" data-claim="C-05" data-nat-readout data-sep=" + " data-direct="jalur langsung (di lab)" data-relay="jalur relay (cadangan)" aria-live="polite">Pilih sel mana pun di matriks 5x5 untuk memeriksa skenario pasangan router tersebut.</div>
+            <div class="scroll" role="region" aria-label="Tabel hasil lab" tabindex="0" data-claim="C-05">
+              <table>
+                <caption><span>Hasil lab untuk setiap pasangan terurut jenis NAT. Kolom memakai nomor baris.</span></caption>
+                <thead><tr><th scope="col"><span class="vh">Perangkat pertama</span></th><th scope="col"><span aria-hidden="true">1</span><span class="vh">Full cone</span></th><th scope="col"><span aria-hidden="true">2</span><span class="vh">Restricted cone</span></th><th scope="col"><span aria-hidden="true">3</span><span class="vh">Port-restricted</span></th><th scope="col"><span aria-hidden="true">4</span><span class="vh">Symmetric</span></th><th scope="col"><span aria-hidden="true">5</span><span class="vh">CGNAT</span></th></tr></thead>
+                <tbody>
+                  <tr><th scope="row"><span aria-hidden="true">1 </span>Full cone</th><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td></tr>
+                  <tr><th scope="row"><span aria-hidden="true">2 </span>Restricted cone</th><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td><td>langsung</td></tr>
+                  <tr><th scope="row"><span aria-hidden="true">3 </span>Port-restricted</th><td>langsung</td><td>langsung</td><td>langsung</td><td class="via">relay</td><td>langsung</td></tr>
+                  <tr><th scope="row"><span aria-hidden="true">4 </span>Symmetric</th><td>langsung</td><td>langsung</td><td class="via">relay</td><td class="via">relay</td><td class="via">relay</td></tr>
+                  <tr><th scope="row"><span aria-hidden="true">5 </span>CGNAT</th><td>langsung</td><td>langsung</td><td>langsung</td><td class="via">relay</td><td>langsung</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <p class="note" data-claim="C-27">Metodologi: diukur pada <time datetime="2026-12-27">27 Desember 2026</time> di komit <code>be7d487</code> pada satu VM Linux dengan router simulasi. Router asli dapat berperilaku berbeda dan belum diuji. Di Linux, <code>zedhub netcheck</code> mengukur jangkauan perangkat Anda.</p>
         </div>
       </div>
     </section>
 
-    <section class="chapter" id="status">
-      <div class="shell">
-        <div class="chapter-head status-head">
-          <h2>Status saat ini</h2>
-          <div class="filter-strip" role="group" aria-label="Saring status">
-            <button type="button" class="filter-chip" data-status-filter="all" aria-pressed="true">Semua</button>
-            <button type="button" class="filter-chip" data-status-filter="lab" aria-pressed="false">Lab</button>
-            <button type="button" class="filter-chip" data-status-filter="pending" aria-pressed="false">Menunggu</button>
+    <section class="section" id="access">
+      <div class="container">
+        <div class="section-intro">
+          <div class="eyebrow">05 / Akses bersifat eksplisit</div>
+          <h2>Perangkat tidak mendapat akses secara bawaan.</h2>
+        </div>
+
+        <ol class="policy-flow" aria-label="Alur penegakan kebijakan" data-claim="C-10 C-11">
+          <li>Perangkat</li>
+          <li>Keanggotaan</li>
+          <li>Visibilitas peer</li>
+          <li>Aturan paket</li>
+          <li>Izinkan atau tolak</li>
+        </ol>
+
+        <div class="access-grid">
+          <div class="access-text">
+            <p data-claim="C-10 C-11">Anda menulis aturan yang menentukan perangkat mana boleh menjangkau perangkat mana, dan di port mana. Perangkat penerima menegakkan setiap aturan paket secara lokal. Pengendali hanya memberi tahu peer tentang perangkat yang berbagi aturan dengannya.</p>
+            <p data-claim="C-14 C-15">Rute subnet lokal dan simpul keluar aktif hanya setelah persetujuan administrator dan aturan yang cocok. Simpul keluar dapat membaca lalu lintas yang tidak dienkripsi aplikasi Anda.</p>
+            <figure class="svg-frame-card svg-compact">
+              <img src="../img/firewall-gate.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Ilustrasi gerbang penyaringan paket: bentuk abu-abu yang tidak cocok berhenti di dinding sementara dua paket hijau yang cocok masuk ke perangkat.">
+            </figure>
+          </div>
+          <figure class="console-frame">
+            <picture>
+              <source data-dark srcset="../img/console-id-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
+              <img src="../img/console-id-light.png" width="440" height="412" alt="Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok empat karakter." loading="lazy" decoding="async">
+            </picture>
+            <figcaption>Konsol meminta Anda membandingkan sidik jari sebelum perangkat bergabung. Perangkat di gambar ini buatan.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section dark-band" id="trust">
+      <div class="container">
+        <div class="section-intro">
+          <div class="eyebrow eyebrow-dark">06 / Kenali batas kepercayaan Anda</div>
+          <h2>Privat tidak berarti tak terlihat.</h2>
+        </div>
+
+        <div class="trust-explorer" data-trust-explorer>
+          <div class="trust-tabs" role="tablist" aria-label="Zona batas kepercayaan">
+            <button type="button" class="trust-tab" role="tab" aria-selected="true" data-trust-select="endpoint">Endpoint</button>
+            <button type="button" class="trust-tab" role="tab" aria-selected="false" data-trust-select="controller">Pengendali</button>
+            <button type="button" class="trust-tab" role="tab" aria-selected="false" data-trust-select="relay">Relay</button>
+            <button type="button" class="trust-tab" role="tab" aria-selected="false" data-trust-select="proxy">Proxy TLS</button>
+            <button type="button" class="trust-tab" role="tab" aria-selected="false" data-trust-select="exit">Simpul keluar</button>
+          </div>
+          <div class="trust-panels">
+            <article class="trust-panel" data-trust-panel="endpoint" data-active="true" data-claim="C-09 C-10">
+              <h3>Perangkat endpoint</h3>
+              <p>Membuat dan menyimpan kunci privatnya secara lokal. Memeriksa setiap paket masuk terhadap aturan kebijakan sebelum menerima lalu lintas.</p>
+            </article>
+            <article class="trust-panel" data-trust-panel="controller" data-active="false" data-claim="C-22 C-29">
+              <h3>Pengendali</h3>
+              <p>Menentukan keanggotaan jaringan serta membagikan kunci publik dan aturan. Siapa pun yang menguasainya dapat menambahkan perangkat sendiri. Kunci pengaman untuk ini masih diusulkan, belum dibangun.</p>
+            </article>
+            <article class="trust-panel" data-trust-panel="relay" data-active="false" data-claim="C-07 C-08">
+              <h3>Relay</h3>
+              <p>Tidak dapat membaca isi paket WireGuard. Dapat melihat alamat, ukuran paket, waktu, dan perangkat mana yang berpasangan.</p>
+            </article>
+            <article class="trust-panel" data-trust-panel="proxy" data-active="false" data-claim="C-23">
+              <h3>Proxy penghenti TLS</h3>
+              <p>Jika pihak lain menghentikan TLS di depan pengendali, mereka dapat membaca dan mengubah lalu lintas kendali serta kata sandi konsol. Kunci privat tetap di perangkat Anda.</p>
+            </article>
+            <article class="trust-panel" data-trust-panel="exit" data-active="false" data-claim="C-15">
+              <h3>Simpul keluar</h3>
+              <p>Dapat membaca semua lalu lintas keluar yang tidak dienkripsi oleh aplikasi Anda sendiri.</p>
+            </article>
           </div>
         </div>
-        <ul class="status-list">
-          <li data-kind="lab" data-claim="C-03 C-12 C-13 C-14 C-15"><h3>Linux</h3><p class="st-lab">Diuji di lab</p><p>Langsung/relay, aturan ping/TCP/UDP, nama, rute subnet, simpul keluar.</p></li>
-          <li data-kind="lab" data-claim="C-16 C-17"><h3>Konsol web</h3><p class="st-lab">Uji peramban otomatis</p><p>Cakupan API penuh. Belum diuji pembaca layar atau peramban rilis.</p></li>
-          <li data-kind="pending" data-claim="C-18"><h3>Windows</h3><p class="st-wait">Belum diverifikasi</p><p>Belum diuji membawa lalu lintas asli.</p></li>
-          <li data-kind="pending" data-claim="C-19"><h3>macOS</h3><p class="st-wait">Belum diverifikasi</p><p>Belum pernah berjalan di Mac.</p></li>
-          <li data-kind="pending" data-claim="C-20"><h3>Unduhan</h3><p class="st-wait">Belum ada</p><p>Rilis wajib bertanda tangan.</p></li>
-          <li data-kind="pending" data-claim="C-26"><h3>Tinjauan keamanan</h3><p class="st-wait">Belum dilakukan</p><p>Direncanakan sebelum 1.0.</p></li>
+
+        <p class="trust-foot" data-claim="C-28">Di luar cakupan: tidak ada aplikasi ponsel, tidak menjembatani Ethernet, dan tidak kompatibel dengan klien produk VPN lain.</p>
+      </div>
+    </section>
+
+    <section class="section" id="status">
+      <div class="container">
+        <div class="status-header">
+          <div>
+            <div class="eyebrow">07 / Status platform dan rilis</div>
+            <h2>Tahu persis apa yang sudah siap.</h2>
+          </div>
+          <div class="status-filters" role="group" aria-label="Saring status platform">
+            <button type="button" class="chip" data-status-filter="all" aria-pressed="true">Semua</button>
+            <button type="button" class="chip" data-status-filter="lab" aria-pressed="false">Diuji di lab</button>
+            <button type="button" class="chip" data-status-filter="unverified" aria-pressed="false">Dibangun, belum diverifikasi</button>
+            <button type="button" class="chip" data-status-filter="planned" aria-pressed="false">Direncanakan / belum ada</button>
+          </div>
+        </div>
+
+        <ul class="status-table">
+          <li data-kind="lab" data-claim="C-03 C-12 C-13 C-14 C-15">
+            <h3>Linux</h3>
+            <p class="badge badge-lab">Diuji di lab</p>
+            <p>Koneksi langsung dan relay, aturan ping/TCP/UDP, nama perangkat, rute subnet, dan simpul keluar.</p>
+          </li>
+          <li data-kind="lab" data-claim="C-16 C-17">
+            <h3>Konsol web</h3>
+            <p class="badge badge-lab">Diuji di lab (otomatis)</p>
+            <p>Mencakup setiap fungsi pengelolaan di API. Belum ada pengujian pembaca layar atau peramban rilis.</p>
+          </li>
+          <li data-kind="unverified" data-claim="C-18">
+            <h3>Windows</h3>
+            <p class="badge badge-warn">Dibangun, belum diverifikasi</p>
+            <p>Agen belum pernah membawa lalu lintas di komputer sungguhan.</p>
+          </li>
+          <li data-kind="unverified" data-claim="C-19">
+            <h3>macOS</h3>
+            <p class="badge badge-warn">Dibangun, belum diverifikasi</p>
+            <p>Agen belum pernah berjalan di Mac.</p>
+          </li>
+          <li data-kind="planned" data-claim="C-20">
+            <h3>Rilis bertanda tangan</h3>
+            <p class="badge badge-none">Belum ada</p>
+            <p>Belum ada unduhan publik. Aturan proyek mewajibkan tanda tangan pada setiap rilis.</p>
+          </li>
+          <li data-kind="planned" data-claim="C-26">
+            <h3>Tinjauan keamanan pihak luar</h3>
+            <p class="badge badge-none">Direncanakan</p>
+            <p>Direncanakan sebelum versi 1.0.</p>
+          </li>
         </ul>
-        <p class="note">Diperiksa <time datetime="2026-12-30">30 Desember 2026</time> terhadap komit <code>098cad4</code>.</p>
+        <p class="note">Terakhir diperiksa <time datetime="2026-12-30">30 Desember 2026</time> terhadap komit <code>098cad4</code>.</p>
       </div>
     </section>
 
-    <section class="chapter parts-chapter" id="parts">
-      <div class="shell">
-        <div class="parts-visual-row">
-          <div class="parts-intro">
-            <h2>Empat program kecil yang Anda jalankan sendiri</h2>
-            <p class="note" data-claim="C-02 C-25">Perangkat tidak perlu IP publik atau penerusan port. Pengendali dan satu relay harus terjangkau. Tidak ada layanan terkelola.</p>
+    <section class="section surface-band" id="parts">
+      <div class="container">
+        <div class="parts-top">
+          <div>
+            <div class="eyebrow">08 / Arsitektur mandiri</div>
+            <h2>Empat program. Infrastruktur yang Anda kelola.</h2>
+            <p data-claim="C-02 C-25">Perangkat Anda tidak membutuhkan alamat publik atau penerusan port. Pengendali dan sedikitnya satu relay harus dapat dijangkau dari semuanya. Tidak ada layanan Zedhub yang dikelola pihak lain.</p>
           </div>
-          <figure class="illus-spot illus-relay">
+          <figure class="svg-frame-card svg-relay">
             <img src="../img/relay-blind.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Tampak samping ruang server relay yang meneruskan paket berarsir tersegel lurus melewatinya tanpa membukanya.">
           </figure>
         </div>
-        <div class="parts-dock">
-          <div class="prog" data-claim="C-02"><h3><code>zedhub-controller</code></h3><p>Jaringan, kunci publik, aturan, konsol.</p></div>
-          <div class="prog" data-claim="C-07 C-08"><h3><code>zedhub-relay</code></h3><p>Penemuan dan cadangan terenkripsi.</p></div>
-          <div class="prog" data-claim="C-09 C-10"><h3><code>zedhubd</code></h3><p>Kunci privat lokal dan penyaring paket.</p></div>
-          <div class="prog" data-claim="C-27"><h3><code>zedhub</code></h3><p>CLI untuk bergabung dan cek jangkauan.</p><button type="button" class="copy-chip" data-copy="zedhub netcheck" data-label-copied="Tersalin">Salin: netcheck</button></div>
+
+        <div class="programs-grid">
+          <article class="prog-card" data-claim="C-02">
+            <h3><code>zedhub-controller</code></h3>
+            <p>Jaringan, kunci publik, kebijakan, pendaftaran, API, dan konsol web. Tidak pernah membawa lalu lintas pengguna.</p>
+          </article>
+          <article class="prog-card" data-claim="C-07 C-08">
+            <h3><code>zedhub-relay</code></h3>
+            <p>Penemuan dan penerusan cadangan terenkripsi. Membutuhkan alamat publik. Tidak dapat membaca isi paket.</p>
+          </article>
+          <article class="prog-card" data-claim="C-09 C-10">
+            <h3><code>zedhubd</code></h3>
+            <p>Agen perangkat lokal yang membuat kunci privat, menjaga terowongan, dan menyaring paket masuk.</p>
+          </article>
+          <article class="prog-card" data-claim="C-27">
+            <h3><code>zedhub</code></h3>
+            <p>Antarmuka baris perintah untuk bergabung ke jaringan, memeriksa status, dan mengukur jangkauan.</p>
+            <button type="button" class="copy-btn" data-copy="zedhub netcheck" data-label-copied="Tersalin: zedhub netcheck">Salin: zedhub netcheck</button>
+          </article>
         </div>
       </div>
     </section>
 
-    <section class="limits-wall" id="limits">
-      <div class="shell">
-        <h2>Tidak terlindungi dari</h2>
-        <ul class="limits-row">
-          <li data-claim="C-22 C-29"><h3>Pengendali direbut</h3><p>Dapat menambah perangkat. Kunci pengaman masih diusulkan.</p></li>
-          <li data-claim="C-08"><h3>Metadata relay</h3><p>Alamat, ukuran, waktu, dan pasangan perangkat tetap terlihat.</p></li>
-          <li data-claim="C-15"><h3>Simpul keluar</h3><p>Membaca lalu lintas yang tidak dienkripsi aplikasi.</p></li>
-          <li data-claim="C-23"><h3>Proxy TLS</h3><p>Melihat lalu lintas kendali dan sandi konsol. Kunci privat tetap lokal.</p></li>
-        </ul>
-        <p class="note wall-note" data-claim="C-28">Tanpa aplikasi ponsel, tanpa jembatan Ethernet, tanpa klien VPN lain.</p>
-      </div>
-    </section>
-
-    <section class="close-band" id="source">
-      <div class="shell close-row">
+    <section class="section closing-band" id="source">
+      <div class="container closing-grid">
         <div>
-          <h2>Periksa kodenya</h2>
-          <p data-claim="C-24">Kode, keputusan, dan catatan lab berlisensi Apache-2.0.</p>
+          <div class="eyebrow">09 / Periksa dan verifikasi</div>
+          <h2>Bangun jaringan privat Anda sendiri.</h2>
+          <p data-claim="C-20 C-21 C-24">Pra-rilis. Tinjau persyaratan platform dan batasan yang diketahui sebelum pemasangan. Kode, keputusan, dan catatan uji terbuka dengan Apache-2.0.</p>
         </div>
-        <div class="actions">
-          <a class="cta-main" href="https://github.com/zed378/zedhub">Lihat kode sumber</a>
-          <a class="cta-sub" href="https://github.com/zed378/zedhub/issues">Isu</a>
-          <a class="cta-sub" href="https://github.com/zed378/zedhub/security/advisories/new">Laporan keamanan</a>
-          <a class="cta-sub" href="docs/">Dokumentasi</a>
+        <div class="closing-actions">
+          <div class="actions">
+            <a class="btn-primary" href="docs/">Baca dokumentasi</a>
+            <a class="btn-secondary" href="https://github.com/zed378/zedhub">Lihat kode sumber</a>
+          </div>
+          <p class="note"><a href="https://github.com/zed378/zedhub/issues">Laporkan masalah</a> · <a href="https://github.com/zed378/zedhub/security/advisories/new">Laporan keamanan privat</a></p>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="shell foot">
-    <p class="note" data-claim="C-24">Lisensi Apache-2.0. Halaman ini tidak menaruh kuki dan tidak memuat apa pun dari situs lain. Peramban Anda menyimpan pilihan terang atau gelap.</p>
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <p class="note" data-claim="C-24">Lisensi Apache-2.0. Halaman ini tidak menaruh kuki dan tidak memuat apa pun dari situs lain. Peramban Anda menyimpan pilihan terang atau gelap.</p>
+    </div>
   </footer>
 </body>
 </html>

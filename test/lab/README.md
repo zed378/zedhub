@@ -426,6 +426,22 @@ Keep it with `timeline.txt`, the logs and the four full captures. Each capture
 must contain traffic, report no kernel drops and contain neither the plaintext
 ping pattern nor an exposed overlay packet.
 
+## Live telemetry redaction (PG-57(e), AB-21)
+
+`redaction.sh` passed on the lab VM in round 116. Run it alone with the
+prerequisites of `multipath.sh` and an empty output directory.
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/redaction.sh --output /tmp/zhlab-redaction-evidence
+```
+
+After one refused enrollment, two agents join and exchange pings over the
+relay, directly and through the restarted relay after A rotates its keys.
+The script checks all four process logs, both agents' `status` and `netcheck`
+reports and all four sets of metrics against the run's secrets. The scanner
+must detect all seven encodings planted in a copy of an agent log. Only `result.txt` survives:
+the exit trap removes the captures, keys, processes and namespaces even on failure.
+
 ## TCP and UDP rules (P3-07)
 
 ```bash

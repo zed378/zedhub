@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 116, stalled clients and a scan for secrets
+
+- A test with 200 clients that stop reading measures their memory and shows that other clients and administrators are not held up (PG-49 (b)).
+- A new lab script searches the logs, reports and metrics of all programs for every key of the run (PG-57 (e)).
+
+Evidence: [round 116 record](records/2026-12-31-P2-P3-round116-stalled-clients-and-redaction-lab.md).
+
 ## 2026-12-30: Round 115, two direct paths and a new README
 
 - A new lab script shows that agents move to a clearly faster direct path without losing a ping, and recover when the link in use is cut (PG-53 (c)).

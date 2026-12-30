@@ -70,6 +70,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 >
 > State on 2026-12-30 after round 115: agents switch between two direct paths in the lab (PG-53 (c) closed), and seven more test gaps of Phase 3 are closed (PG-57 (e), [record 115](../MEMORY/records/2026-12-30-P2-P3-round115-two-paths-and-test-gaps.md)). The README is new. No card changes its state.
 >
+> State on 2026-12-31 after round 116: 200 stalled clients do not hold up the controller (PG-49 (b) closed), and a lab run with live traffic finds no secret in logs and metrics ([record 116](../MEMORY/records/2026-12-31-P2-P3-round116-stalled-clients-and-redaction-lab.md)). PG-57 keeps only the items that need a special host, and OIDC. No card changes its state.
+>
 > State on 2026-12-30, site: the start page follows the design brief of the owner, and the documentation has pages for the project status and the test evidence (P4-11, ADR-229, [record](../MEMORY/records/2026-12-30-P4-11-site-revamp.md)). P4-11 stays IN PROGRESS, because the checks by hand are open (PG-63).
 
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.

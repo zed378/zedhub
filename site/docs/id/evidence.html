@@ -46,11 +46,13 @@
 </div>
 <p>p95 berarti 95 dari 100 nilai berada di angka itu atau di bawahnya. Semua program berbagi satu komputer, jadi waktunya tidak memuat jarak sungguhan. Tabel ini memakai titik sebagai tanda desimal.</p>
 
-<h2 id="more">Dua pengujian berikutnya</h2>
-<p>30 Desember 2026, di mesin yang sama, masing-masing satu kali:</p>
+<h2 id="more">Pengujian berikutnya</h2>
+<p>30 dan 31 Desember 2026, di mesin yang sama, masing-masing satu kali kecuali disebut lain:</p>
 <ul>
   <li><strong>Dua tautan langsung antara dua perangkat.</strong> Lalu lintas memakai tautan yang lebih cepat, tetap di sana setelah perubahan kecil, dan pindah ketika tautan lain menjadi dua kali lebih cepat. Tidak ada ping yang hilang pada kedua perpindahan terencana. Ketika tautan yang dipakai diputus, balasan pertama kembali setelah 11.5 dtk dan lalu lintas langsung lagi setelah 17.9 dtk. Skripnya <a href="https://github.com/zed378/zedhub/blob/main/test/lab/multipath.sh">multipath.sh</a>.</li>
   <li><strong>Perangkat di balik proksi HTTP.</strong> Perangkat itu bergabung dan bertukar lalu lintas lewat relay, dan tidak pernah mencoba melewati proksi. Setelah proksi dinyalakan ulang, balasan pertama datang setelah 2.6 dtk. Skripnya <a href="https://github.com/zed378/zedhub/blob/main/test/lab/proxy.sh">proxy.sh</a>.</li>
+  <li><strong>Tidak ada kunci di log dan metrik.</strong> Dua perangkat bergabung dan bertukar lalu lintas lewat relay dan langsung, lalu satu perangkat mengganti kuncinya. Pencarian semua kunci pengujian itu, dalam tujuh bentuk penulisan, tidak menemukan satu pun di log, laporan status dan metrik keempat program. Skripnya <a href="https://github.com/zed378/zedhub/blob/main/test/lab/redaction.sh">redaction.sh</a>.</li>
+  <li><strong>Klien yang berhenti membaca.</strong> 200 perangkat yang terhubung berhenti membaca kiriman controller. Controller menutup koneksinya, dan perangkat lain tetap menerima setiap perubahan dalam 0.1 dtk. Setiap perangkat yang macet memakai sekitar 0.1 MB memori. Ini <a href="https://github.com/zed378/zedhub/blob/main/test/abuse/ab05_stalled_subscribers_test.go">tes otomatis</a> yang diulang lima kali.</li>
 </ul>
 
 <h2 id="limits">Yang tidak ditunjukkan</h2>

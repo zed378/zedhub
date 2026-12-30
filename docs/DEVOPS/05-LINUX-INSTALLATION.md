@@ -65,6 +65,10 @@ root-owned 0755. Replace the example hostname and supply the trusted CA:
 }
 ```
 
+If the certificate of a relay comes from a private CA, add `"relayCAFile"` with
+that CA. Without it the agent uses the CA list of the operating system for
+relays, not `caFile` (ADR-177).
+
 Keep pre-auth keys out of this file and proxy credentials in a separate
 root-only file. Then:
 

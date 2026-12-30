@@ -1,8 +1,6 @@
 // Package relayselect measures relays from a validated RelayMap and selects
 // the agent's home relay (P2-06 sections 05, 07, 11, 13, 20; ADR-177, ADR-181,
 // ADR-183).
-//
-// Home-relay selection and relaying are part of an unreleased phase.
 package relayselect
 
 import (

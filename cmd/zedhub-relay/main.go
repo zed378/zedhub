@@ -170,7 +170,7 @@ func runWithAllDeps(
 	flags.BoolVar(&help, "h", false, "print help and exit")
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(flags.Output(), "Usage: zedhub-relay [--config path] [--print-identity] [--version] [--help]")
-		_, _ = fmt.Fprintln(flags.Output(), "STUN is served when --config is given. The optional TCP/TLS relay listener belongs to an unreleased phase.")
+		_, _ = fmt.Fprintln(flags.Output(), "STUN is served when --config is given. The TCP/TLS relay listener starts only when the configuration names it.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {

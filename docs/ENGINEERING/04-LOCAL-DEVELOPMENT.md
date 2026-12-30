@@ -1,8 +1,8 @@
 # 04 — Local Development
 
-**Status:** Phase 0 foundation accepted (ADR-063). Phase 1 acceptance pending.
+**Status:** In use. Phases 0 to 3 are accepted (ADR-063, ADR-163, ADR-194, ADR-212).
 
-This document describes the local development entry points, agent process contract, and safe test environment for Zedhub. Phase 0 command skeletons, Makefile entry points, and `test/lab/run.sh` exist and passed Phase 0 exit (`ADR-063`). Phase 1 component packages exist, with later `cmd/zedhubd` bootstrap and overlay lab work present. Integrated acceptance still requires recorded full-suite and lab evidence (Hard rule 19). The pinned Go toolchain is `go1.27.5` (`ADR-149`). Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
+This document describes the local development entry points, agent process contract, and safe test environment for Zedhub. Phase 0 command skeletons, Makefile entry points, and `test/lab/run.sh` exist and passed Phase 0 exit (`ADR-063`). A change is accepted only with recorded evidence of the full suite and the lab (Hard rule 19). The pinned Go toolchain is `go1.27.5` (`ADR-149`). Exact development-tool pins, including gitleaks, are maintained in `scripts/setup.sh`.
 
 ## Prerequisites and open decisions
 

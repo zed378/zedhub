@@ -74,13 +74,13 @@ func TestVersionInjection(t *testing.T) {
 	}
 }
 
-func TestUsageMentionsSTUNAndUnreleasedListener(t *testing.T) {
+func TestUsageMentionsSTUNAndOptionalListener(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "STUN is served when --config is given") || !strings.Contains(out, "optional TCP/TLS relay listener belongs to an unreleased phase") || strings.Contains(out, "relay forwarding is not implemented") {
+	if !strings.Contains(out, "STUN is served when --config is given") || !strings.Contains(out, "TCP/TLS relay listener starts only when the configuration names it") || strings.Contains(out, "relay forwarding is not implemented") {
 		t.Fatalf("usage missing expected text: %q", out)
 	}
 	if !strings.Contains(out, "--config") {

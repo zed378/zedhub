@@ -1,7 +1,5 @@
 // Package relayclient manages outbound TLS 1.3 relay forwarding connections
 // for zedhubd (P2-05, ADR-164, ADR-165, ADR-168, ADR-176 to ADR-179).
-//
-// Relaying, relay tokens, and the relay feed are part of an unreleased phase.
 package relayclient
 
 import (

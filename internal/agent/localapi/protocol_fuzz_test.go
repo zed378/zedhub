@@ -20,6 +20,24 @@ func FuzzLocalFrameHeader(f *testing.F) {
 	})
 }
 
+func FuzzLocalMetricsPayload(f *testing.F) {
+	for _, seed := range []string{`{}`, `{"target":"marked"}`, `null`, `[]`, `{"text":"a","text":"b"}`} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, payload []byte) {
+		if len(payload) > MaxRequestBytes {
+			return
+		}
+		err := ValidateRequest(Request{Version: ProtocolVersion, Method: "metrics", Payload: payload})
+		if err == nil {
+			var fields map[string]json.RawMessage
+			if len(payload) != 0 && (json.Unmarshal(payload, &fields) != nil || fields == nil || len(fields) != 0) {
+				t.Fatal("metrics accepted fields or a non-object")
+			}
+		}
+	})
+}
+
 // AB-04: exercise the payload decoder independently of the envelope decoder.
 func FuzzLocalPingPayload(f *testing.F) {
 	for _, seed := range []string{`{"target":"100.64.0.2"}`, `{"target":"fd00::2","family":"ipv6"}`, `{"target":"x","target":"y"}`, `null`, `{"target":"x","count":21}`} {

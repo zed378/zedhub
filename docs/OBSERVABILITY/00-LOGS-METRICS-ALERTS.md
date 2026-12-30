@@ -119,7 +119,7 @@ Metrics describe component availability, request and stream outcomes, resource p
 
 ### Where metrics are served
 
-*Status:* The controller and the relay serve metrics since round 102. The agent does not yet. The alert rules have not been exercised in the lab yet.
+*Status:* The controller and the relay serve metrics since round 102, the agent prints them since round 103. The alert rules have not been exercised in the lab yet.
 
 The controller option `--metrics-listen 127.0.0.1:<port>` and the relay setting `metricsListen` turn on `GET /metrics` (ADR-221). Both are off by default and accept a loopback address only. There is no login, so every account on that host can read the values; they are totals without identities. To collect from several hosts, run a Prometheus or an authenticated proxy on each host. Never forward the port to the public tunnel.
 
@@ -171,9 +171,22 @@ Byte and frame counts are totals of the whole relay. A count for each pair would
 
 Metrics of a part that is not configured are absent. A relay that only answers STUN and has no controller exports no `zedhub_relay_*` metric.
 
+### Agent catalog
+
+`zedhub metrics` prints the values through the local control socket, with the same access as `zedhub status` (ADR-221). The agent opens no listener. To collect them, let a timer of an administrator write the output to a file for the text collector of the Prometheus node exporter. Write to a temporary file in the same folder and rename it, so that the collector never reads half a file.
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `zedhub_agent_control_connected` | none | 1 while the control stream is up |
+| `zedhub_agent_gate_open` | none | 1 while the packet filter admits traffic |
+| `zedhub_agent_peers` | `reason`: `direct`, `relay`, `none` | Visible peers by the kind of path |
+| `zedhub_agent_events_total` | `outcome` | Event lines that the agent wrote. A line without an outcome counts as `success` |
+
+The command also works while the overlay is down. Connection, filter and peers are then 0.
+
 ### Process catalog
 
-Controller and relay export `zedhub_process_start_time_seconds`, `zedhub_process_goroutines` and `zedhub_process_heap_bytes`, and on Linux also `zedhub_process_open_files` and `zedhub_process_max_files`. None has a label.
+Controller, relay and agent export `zedhub_process_start_time_seconds`, `zedhub_process_goroutines` and `zedhub_process_heap_bytes`, and on Linux also `zedhub_process_open_files` and `zedhub_process_max_files`. None has a label.
 
 Under ADR-124 (PG-27), metrics use Prometheus text exposition with names prefixed `zedhub_`. Labels are limited to bounded categories (`outcome`, `reason`, `component`) and must never carry an ID, address, key, or user value. The scrape interval is `15 s` (`initial value`), and histogram buckets are `initial value`. The agent exposes metrics only through a root-protected local path, and the controller exposes metrics only on an internal listener, never on the public tunnel. Each metric added in P1 or P4 (`P4-08`) requires an entry in this catalog and an `AB-21` test proving its labels stay bounded. Do not treat a metric as a service-level objective until the target and measurement method are specified in [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 

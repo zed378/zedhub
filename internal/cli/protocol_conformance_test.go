@@ -85,6 +85,7 @@ func TestAB04_CLI_LocalProtocolRequestConformance(t *testing.T) {
 		{"down", "down", "", `{"state":"down"}`, []string{"down"}, localapi.DownRequest{}},
 		{"status", "status", "", `{"state":"down","controllerConnected":false,"nodeID":"","networkID":"","addresses":[],"gateOpen":false,"leaseExpires":0,"peers":[]}`, []string{"status"}, localapi.StatusRequest{}},
 		{"netcheck", "netcheck", "", string(check), []string{"netcheck"}, struct{}{}},
+		{"metrics", "metrics", "", `{"text":"zedhub_agent_gate_open 0\n"}`, []string{"metrics"}, struct{}{}},
 		{"ping-defaults", "ping", "", `{"transmitted":1,"received":1,"rttMinMs":1,"rttAvgMs":1,"rttMaxMs":1}`, []string{"ping", "node-B"}, struct {
 			Target    string `json:"target"`
 			Count     int    `json:"count"`
@@ -181,6 +182,26 @@ func TestAB21_CLI_LocalProtocolErrorConformance(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestMetricsOldDaemonRejectionConformance(t *testing.T) {
+	for _, code := range []string{"INVALID_ARGUMENT", "UNIMPLEMENTED"} {
+		conn := &protocolConn{reply: bytes.NewReader(serverFrame(t, localapi.ErrorResponse(code, "SYNTHETIC_UNKNOWN_OPERATION")))}
+		client := localclient.Client{DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
+		var out, errout bytes.Buffer
+		runner := cli.Runner{Stdout: &out, Stderr: &errout, Caller: client}
+		if exit := runner.Run(t.Context(), []string{"metrics"}); exit != 2 || out.Len() != 0 || errout.String() != "zedhub metrics: daemon rejected an invalid or unsupported operation\n" {
+			t.Fatal("old daemon error did not preserve the known CLI failure")
+		}
+		body, err := localapi.ReadFrame(&conn.request, localapi.MaxRequestBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := localapi.DecodeRequest(body)
+		if err != nil || req.Method != "metrics" || string(req.Payload) != "{}" {
+			t.Fatal("metrics compatibility request changed")
 		}
 	}
 }

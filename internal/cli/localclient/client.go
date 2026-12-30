@@ -52,7 +52,7 @@ func (c Client) Call(ctx context.Context, socket, method string, payload any) (r
 		return nil, err
 	}
 	switch method {
-	case "up", "down", "status", "ping", "netcheck", "exit":
+	case "up", "down", "status", "ping", "netcheck", "metrics", "exit":
 	default:
 		return nil, errors.New("unsupported local method")
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/adapters"
 	"github.com/zed378/zedhub/internal/agent/admission"
+	"github.com/zed378/zedhub/internal/agent/agentmetrics"
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/daemon"
 	"github.com/zed378/zedhub/internal/agent/install"
@@ -180,9 +181,10 @@ func nodeLifecycle(s controlv1.NodeLifecycleState) admission.NodeLifecycleState 
 type localViews struct {
 	rekey     *rekey
 	slot      *sessionSlot
-	managed   *agentruntime.Managed
+	managed   adapters.RuntimeSource
 	dataplane hostDataplane
 	exits     *exitService
+	metrics   *agentmetrics.Metrics
 }
 
 // peerPaths reads the path that the WireGuard bind uses, not what probes found
@@ -241,6 +243,30 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 	}
 	return status, err
 }
+
+func (v *localViews) Metrics(ctx context.Context) (string, error) {
+	status, err := v.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	return string(v.metrics.Text(metricsSnapshot(status))), nil
+}
+
+func metricsSnapshot(status lifecycle.Status) agentmetrics.Snapshot {
+	s := agentmetrics.Snapshot{Connected: status.ControllerConnected, GateOpen: status.GateOpen}
+	for _, p := range status.Peers {
+		switch p.Path {
+		case localapi.PathDirect:
+			s.Direct++
+		case localapi.PathRelay:
+			s.Relay++
+		default:
+			s.None++
+		}
+	}
+	return s
+}
+
 func (v *localViews) Netcheck(ctx context.Context) (localapi.NetcheckResult, error) {
 	status, err := v.Status(ctx)
 	if err != nil {

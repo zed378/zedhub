@@ -168,16 +168,41 @@ func TestAB20_AB21_WindowsOperatorPipe(t *testing.T) {
 }
 
 func TestAB20_WindowsPipeRefusesOthers(t *testing.T) {
-	// Only SYSTEM has rights here, so the test account stands for any other user.
-	path := serve(t, "(A;;FA;;;SY)", Config{}, func(context.Context, Request) (Response, error) {
+	// The listener retains its rights; the restricted client has no allowed SID.
+	path := serve(t, "(A;;FA;;;AU)", Config{}, func(context.Context, Request) (Response, error) {
 		t.Error("a request of another user reached the agent")
 		return Response{}, nil
 	})
 	localclient.TrustForTest(t)
-	_, err := localclient.Client{}.Call(context.Background(), path, "status", struct{}{})
-	if !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("got %v", err)
-	}
+	asOperator(t, func() {
+		for _, method := range []string{"status", "metrics"} {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			_, err := localclient.Client{}.Call(ctx, path, method, struct{}{})
+			cancel()
+			if !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("%s: got %v", method, err)
+			}
+		}
+	})
+}
+
+func TestAB20WindowsMetricsUsesOperatorPipe(t *testing.T) {
+	path := serve(t, "(A;;FA;;;AU)"+operatorAccess+currentUser(t)+")", Config{}, func(_ context.Context, req Request) (Response, error) {
+		if req.Method != "metrics" {
+			t.Error("unexpected operation")
+		}
+		return Response{OK: true, Payload: []byte(`{"text":"zedhub_agent_gate_open 0\n"}`)}, nil
+	})
+	localclient.TrustForTest(t)
+	asOperator(t, func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		payload, err := (localclient.Client{}).Call(ctx, path, "metrics", struct{}{})
+		var got MetricsResult
+		if err != nil || localclient.Decode(payload, &got) != nil || got.Text != "zedhub_agent_gate_open 0\n" {
+			t.Fatal("authorized operator could not read metrics")
+		}
+	})
 }
 
 func TestAB04_WindowsSilentClientIsDropped(t *testing.T) {

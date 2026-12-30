@@ -243,6 +243,9 @@ type netcheckPortMappingWire struct {
 }
 
 func (r Runner) render(c command, b json.RawMessage) int {
+	if c.method == "metrics" {
+		return r.renderMetrics(c, b)
+	}
 	if c.method == "ping" {
 		var wire pingWire
 		if localclient.Decode(b, &wire) != nil || wire.Transmitted == nil || wire.Received == nil || wire.RTTMinMs == nil || wire.RTTAvgMs == nil || wire.RTTMaxMs == nil {

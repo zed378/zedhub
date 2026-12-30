@@ -3,14 +3,15 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"io"
 	"log/slog"
 	"slices"
 	"sync"
 
+	"github.com/zed378/zedhub/internal/agent/agentmetrics"
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/agent/dns"
 	"github.com/zed378/zedhub/internal/agent/enrollflow"
@@ -18,6 +19,7 @@ import (
 	"github.com/zed378/zedhub/internal/agent/install"
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 	"github.com/zed378/zedhub/internal/agent/portmap"
+	agentruntime "github.com/zed378/zedhub/internal/agent/runtime"
 	"github.com/zed378/zedhub/internal/agent/wg"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -26,11 +28,12 @@ import (
 // EventLogger emits bounded categories, never dependency error text, identifiers
 // or protocol data (P1-10, AB-21). It starts no worker and owns no destination.
 type EventLogger struct {
-	mu     sync.Mutex
-	writer io.Writer
-	logger *slog.Logger
-	gateMu sync.Mutex
-	gate   string
+	mu      sync.Mutex
+	writer  io.Writer
+	logger  *slog.Logger
+	gateMu  sync.Mutex
+	gate    string
+	metrics *agentmetrics.Metrics
 }
 
 // NewEventLogger shares one writer owner with attemptLogger (AB-21). Nil disables
@@ -42,7 +45,11 @@ func NewEventLogger(w io.Writer) *EventLogger {
 	if w == nil {
 		w = io.Discard
 	}
-	e := &EventLogger{writer: w}
+	meter, err := agentmetrics.New()
+	if err != nil {
+		panic("invalid agent metrics catalog")
+	}
+	e := &EventLogger{writer: w, metrics: meter}
 	e.logger = slog.New(slog.NewTextHandler(e, &slog.HandlerOptions{
 		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
 			// ADR-125: host timezone never changes event timestamp semantics.
@@ -59,6 +66,8 @@ func NewEventLogger(w io.Writer) *EventLogger {
 func (e *EventLogger) Write(p []byte) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// slog writes each line with one call.
+	e.metrics.Event(bytes.Contains(p, []byte(" outcome=failure ")))
 	return e.writer.Write(p)
 }
 

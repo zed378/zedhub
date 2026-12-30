@@ -197,7 +197,7 @@ func FuzzLocalClientResponse(f *testing.F) {
 func TestCallKnowsEveryCommand(t *testing.T) {
 	dialed := errors.New("dialed")
 	c := Client{DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, dialed }}
-	for method, want := range map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true, "exit": true, "other": false} {
+	for method, want := range map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true, "metrics": true, "exit": true, "other": false} {
 		if _, err := c.Call(context.Background(), "socket", method, struct{}{}); errors.Is(err, dialed) != want {
 			t.Errorf("%s: %v", method, err)
 		}

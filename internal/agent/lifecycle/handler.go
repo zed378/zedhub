@@ -71,6 +71,10 @@ type Netchecker interface {
 	Netcheck(context.Context) (localapi.NetcheckResult, error)
 }
 
+type Metrics interface {
+	Metrics(context.Context) (string, error)
+}
+
 // ExitSelector changes the exit of this host. It is optional: without it the
 // platform cannot use exits (ADR-216).
 type ExitSelector interface {
@@ -87,6 +91,7 @@ type Dependencies struct {
 	Peers      PeerDirectory
 	Pinger     Pinger
 	Netchecker Netchecker
+	Metrics    Metrics
 	Exits      ExitSelector
 }
 
@@ -242,6 +247,18 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		return h.netcheck(ctx)
 	case "exit":
 		return h.exit(ctx, req.Payload)
+	case "metrics":
+		if h.deps.Metrics == nil {
+			return failure("UNIMPLEMENTED"), nil
+		}
+		text, err := h.deps.Metrics.Metrics(ctx)
+		if err != nil || ctx.Err() != nil {
+			return operationFailure(ctx, err), nil
+		}
+		if len(text) > 64<<10 {
+			return failure("INTERNAL"), nil
+		}
+		return success(localapi.MetricsResult{Text: text})
 	default:
 		return failure("INVALID_ARGUMENT"), nil
 	}

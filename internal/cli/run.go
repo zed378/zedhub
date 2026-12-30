@@ -69,7 +69,7 @@ type exitPayload struct {
 
 const maxExitDNS = 3
 
-const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|ping <node-id|overlay-address|name>\n  zedhub exit list | exit set <node-id|name> [--allow-lan] [--dns address[,address]] | exit clear\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code that a person confirms in the console of the controller\n      --reauth requests new keys by login (default, or with --login) or with --preauth-key-file | --preauth-key-stdin\n      --rotate-key replaces the keys of an enrolled node without a new login or key\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  exit set: send the internet traffic of this host through an exit node, which can read what applications do not encrypt\n      --allow-lan keeps the local network reachable\n      --dns names public resolvers to use through the exit node\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
+const usage = "Usage of zedhub:\n  zedhub [--socket path] [--timeout duration] [--json] up|down|status|netcheck|metrics|ping <node-id|overlay-address|name>\n  zedhub exit list | exit set <node-id|name> [--allow-lan] [--dns address[,address]] | exit clear\n  up: --network uuid (first enrollment) --controller domain|https-url --preauth-key-file path | --preauth-key-stdin | --login\n      --login requests a short code that a person confirms in the console of the controller\n      --reauth requests new keys by login (default, or with --login) or with --preauth-key-file | --preauth-key-stdin\n      --rotate-key replaces the keys of an enrolled node without a new login or key\n      --abandon-pending discards a failed pending enrollment before joining with the supplied key\n  ping: --ipv4 (default) | --ipv6 --count 1..20 --probe-timeout 100ms..10s\n  exit set: send the internet traffic of this host through an exit node, which can read what applications do not encrypt\n      --allow-lan keeps the local network reachable\n      --dns names public resolvers to use through the exit node\n  --version, -version   print version and exit\n  --help, -h           print usage\n"
 
 func parseCommand(args []string) (command, error) {
 	c := command{socket: localclient.DefaultSocket, count: 4, probeTimeout: 2 * time.Second, family: "ipv4"}
@@ -116,7 +116,7 @@ func parseCommand(args []string) (command, error) {
 	}
 	c.method = positionals[0]
 	switch c.method {
-	case "up", "down", "status", "ping", "netcheck", "exit":
+	case "up", "down", "status", "ping", "netcheck", "metrics", "exit":
 	default:
 		return c, ErrInvalidFlag
 	}
@@ -580,7 +580,7 @@ func (r Runner) output(s string) int {
 	return 0
 }
 func (r Runner) failure(method string, code int, message string) int {
-	if method != "up" && method != "down" && method != "status" && method != "ping" && method != "netcheck" && method != "exit" {
+	if method != "up" && method != "down" && method != "status" && method != "ping" && method != "netcheck" && method != "metrics" && method != "exit" {
 		method = "command"
 	}
 	line := fmt.Sprintf("zedhub %s: %s\n", method, diag.Redact(message))

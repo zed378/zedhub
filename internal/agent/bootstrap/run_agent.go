@@ -258,7 +258,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 		return p, ErrStartup
 	}
 	p.managed = managed
-	diagnostics := &localViews{rekey: p.rekey, slot: slot, managed: managed, dataplane: dp, exits: exits}
+	diagnostics := &localViews{rekey: p.rekey, slot: slot, managed: managed, dataplane: dp, exits: exits, metrics: events.metrics}
 	probe, err := ping.NewAdapter(context.WithoutCancel(ctx), cfg.InterfaceName, diagnostics)
 	if err != nil {
 		return p, ErrStartup
@@ -275,7 +275,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe, Netchecker: diagnostics, Exits: exits}); err != nil {
+	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe, Netchecker: diagnostics, Metrics: diagnostics, Exits: exits}); err != nil {
 		return p, ErrStartup
 	}
 	return p, nil

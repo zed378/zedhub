@@ -69,7 +69,8 @@ func (e *dnsEventLog) reasons() []string {
 
 func freeLoopback(t *testing.T) netip.AddrPort {
 	t.Helper()
-	for range 20 {
+	// Windows gives TCP ports in order and reserves whole ranges for UDP.
+	for range 500 {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)

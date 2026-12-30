@@ -89,6 +89,10 @@ func (UpRequest) LogValue() slog.Value       { return slog.StringValue(diag.Reda
 type DownRequest struct{}
 type StatusRequest struct{}
 
+type MetricsResult struct {
+	Text string `json:"text"`
+}
+
 // StatusResult is the secret-free operational status payload defined by ADR-099.
 type StatusResult struct {
 	State               string   `json:"state"`
@@ -209,7 +213,7 @@ type NetcheckPortMapping struct {
 func (NetcheckResult) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Redacted) }
 func (NetcheckResult) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
-var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true, "exit": true}
+var allowedMethods = map[string]bool{"up": true, "down": true, "status": true, "ping": true, "netcheck": true, "metrics": true, "exit": true}
 
 func ReadFrame(r io.Reader, max uint32) ([]byte, error) {
 	if max == 0 {
@@ -343,7 +347,7 @@ func ValidateRequest(req Request) error {
 				return ErrInvalidRequest
 			}
 		}
-	case "down", "status", "netcheck":
+	case "down", "status", "netcheck", "metrics":
 		var p struct{}
 		if err := decodePayload(req.Payload, &p); err != nil {
 			return err

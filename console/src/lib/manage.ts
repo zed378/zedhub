@@ -37,6 +37,10 @@ export type Node = {
 	tagIds: string[];
 	machinePubKey: string | null;
 	nodePubKey: string | null;
+	/** Null when an older controller does not send the field. */
+	connected: boolean | null;
+	/** Last control contact since the controller started, or null when unknown. */
+	lastSeenAt: Date | null;
 };
 export type JoinRequest = {
 	requestId: string;
@@ -114,8 +118,10 @@ export type Relay = {
 	enabled: boolean;
 	/** Empty unless the person may change relays. */
 	etag: string;
+	/** Last state fetch since the controller started, or null when unknown. */
+	lastFetchedAt: Date | null;
 };
-export type RelayInput = Omit<Relay, 'relayId' | 'enabled' | 'etag'>;
+export type RelayInput = Omit<Relay, 'relayId' | 'enabled' | 'etag' | 'lastFetchedAt'>;
 
 export type Token = {
 	tokenId: string;
@@ -217,7 +223,9 @@ function readNode(v: unknown): Node {
 		ownerUserId: maybe(o, 'ownerUserId', id),
 		tagIds: texts(o, 'tagIds'),
 		machinePubKey: maybe(o, 'machinePubKey', text),
-		nodePubKey: maybe(o, 'nodePubKey', text)
+		nodePubKey: maybe(o, 'nodePubKey', text),
+		connected: maybe(o, 'connected', flag),
+		lastSeenAt: maybe(o, 'lastSeenAt', time)
 	};
 }
 
@@ -349,7 +357,8 @@ function readRelay(v: unknown): Relay {
 		ipv6Addr: maybe(o, 'ipv6Addr', text),
 		identityPubKey: text(o, 'identityPubKey'),
 		enabled: flag(o, 'enabled'),
-		etag: maybe(o, 'etag', text) ?? ''
+		etag: maybe(o, 'etag', text) ?? '',
+		lastFetchedAt: maybe(o, 'lastFetchedAt', time)
 	};
 }
 

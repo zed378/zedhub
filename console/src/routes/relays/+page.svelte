@@ -3,6 +3,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Rows from '#lib/components/Rows.svelte';
 	import Title from '#lib/components/Title.svelte';
+	import { relayContactText } from '#lib/connection.ts';
 	import { firstOf, isName, isPort } from '#lib/forms.ts';
 	import type { Missing } from '#lib/forms.ts';
 	import type { Key } from '#lib/i18n/en.ts';
@@ -117,6 +118,7 @@
 <Title text={t('relay.list')} />
 <h1>{t('relay.list')}</h1>
 <p>{t('relay.text')}</p>
+<p class="quiet">{t('relay.contactReset')}</p>
 
 {#if mayChange}
 	<button type="button" aria-expanded={open?.what === 'add'} onclick={add}>{t('relay.add')}</button>
@@ -142,6 +144,7 @@
 			<h2 class="row">{r.name}</h2>
 			<dl class="pairs">
 				<div><dt>{t('node.state')}</dt><dd>{t(r.enabled ? 'relay.on' : 'relay.off')}</dd></div>
+				<div><dt>{t('relay.lastContact')}</dt><dd>{relayContactText(r, t, i18n.time)}</dd></div>
 				<div><dt>{t('relay.host')}</dt><dd class="code-text">{r.hostname}:{r.tcpPort}</dd></div>
 				<div><dt>{t('relay.stun')}</dt><dd class="code-text">{r.udpStunPort}</dd></div>
 				{#if r.ipv4Addr || r.ipv6Addr}

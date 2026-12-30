@@ -114,9 +114,14 @@ test('an administrator approves one device and rejects another, and ends a key (
 	await said(page, 'stranger was rejected.');
 	await expect(page.getByText('No device is waiting.')).toBeVisible();
 	await expect(page.getByRole('link', { name: 'laptop' })).toBeVisible();
+	await expect(page.getByText('The controller forgets the last contact of a device when it restarts.')).toBeVisible();
+	await expect(page.getByRole('list', { name: 'Devices of this network' })).toContainText('Not connected since the controller started');
 	expect(await lab.request('gated', good.requestId)).toMatchObject({ node: true });
 	expect(await lab.request('gated', bad.requestId)).toMatchObject({ node: false });
 	await page.getByRole('link', { name: 'laptop' }).click();
+	await expect(page.locator('dl.facts')).toContainText('Connection');
+	await expect(page.locator('dl.facts')).toContainText('Not connected since the controller started');
+	await expect(page.getByText('Connected means the control connection to the controller, not a tunnel between devices.')).toBeVisible();
 	await button(page, 'End the key now').click();
 	await button(page, 'End this key').click();
 	await said(page, 'The key of laptop has ended.');
@@ -439,6 +444,10 @@ test('an owner manages networks, tags, DNS, relays and the base domain', async (
 	await page.getByLabel('Identity key').fill(Buffer.alloc(32, 7).toString('base64url'));
 	await button(page, 'Add this relay').click();
 	await said(page, 'The relay relay-1 was added.');
+	await expect(page.getByText('The controller forgets the last contact of a relay when it restarts.')).toBeVisible();
+	const relays = page.getByRole('list', { name: 'Relays' });
+	await expect(relays).toContainText('Last contact');
+	await expect(relays).toContainText('Unknown');
 	await button(page, 'Edit relay-1').click();
 	await page.getByLabel('UDP port for STUN').fill('0');
 	await button(page, 'Save').click();
@@ -446,6 +455,8 @@ test('an owner manages networks, tags, DNS, relays and the base domain', async (
 	await button(page, 'Disable relay-1').click();
 	await button(page, 'Disable this relay').click();
 	await said(page, 'The relay relay-1 was disabled.');
+	await expect(relays).toContainText('Disabled');
+	await expect(relays.locator('.problem')).toHaveCount(0);
 	await button(page, 'Enable relay-1').click();
 	await button(page, 'Enable this relay').click();
 	await said(page, 'The relay relay-1 was enabled.');

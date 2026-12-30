@@ -2,6 +2,7 @@
 	import Choice from '#lib/components/Choice.svelte';
 	import Rows from '#lib/components/Rows.svelte';
 	import Title from '#lib/components/Title.svelte';
+	import { nodeConnectionText } from '#lib/connection.ts';
 	import { i18n } from '#lib/i18n/index.svelte.ts';
 	import { Loaded, Pages } from '#lib/loaded.svelte.ts';
 	import { manage, nodeStates } from '#lib/manage.ts';
@@ -32,6 +33,7 @@
 
 <section aria-labelledby="members">
 	<h2 id="members">{t('node.members')}</h2>
+	<p class="quiet">{t('node.connectionReset')}</p>
 	<div class="filters">
 		<Choice
 			id="node-state"
@@ -61,6 +63,9 @@
 			<h3 class="row"><a href="/networks/{net}/nodes/{n.nodeId}">{n.name}</a></h3>
 			<dl class="pairs">
 				<div><dt>{t('node.state')}</dt><dd>{t(`node.${n.state}`)}</dd></div>
+				{#if n.state !== 'removed'}
+					<div><dt>{t('node.connection')}</dt><dd>{nodeConnectionText(n, t, i18n.time)}</dd></div>
+				{/if}
 				<div><dt>{t('node.address')}</dt><dd class="code-text">{n.ipv4}</dd></div>
 				<div><dt>{t('node.expires')}</dt><dd>{i18n.time(n.keyExpiresAt)}</dd></div>
 				{#if n.tagIds.length > 0}

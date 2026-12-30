@@ -5,6 +5,7 @@
 	import Loads from '#lib/components/Loads.svelte';
 	import Several from '#lib/components/Several.svelte';
 	import Title from '#lib/components/Title.svelte';
+	import { nodeConnectionText } from '#lib/connection.ts';
 	import { isName } from '#lib/forms.ts';
 	import type { Key } from '#lib/i18n/en.ts';
 	import { i18n } from '#lib/i18n/index.svelte.ts';
@@ -106,6 +107,10 @@
 		<dl class="facts">
 			<dt>{t('node.state')}</dt>
 			<dd>{t(`node.${n.state}`)}</dd>
+			{#if n.state !== 'removed'}
+				<dt>{t('node.connection')}</dt>
+				<dd>{nodeConnectionText(n, t, i18n.time)}</dd>
+			{/if}
 			<dt>{t('node.expires')}</dt>
 			<dd>{i18n.time(n.keyExpiresAt)}</dd>
 			<dt>{t('node.address')}</dt>
@@ -131,6 +136,9 @@
 				<dd class="code-text">{n.nodePubKey}</dd>
 			{/if}
 		</dl>
+		{#if n.state !== 'removed'}
+			<p class="quiet">{t('node.connectionNote')}</p>
+		{/if}
 		<div class="actions">
 			{#each choices(n) as what (what)}
 				<button type="button" aria-expanded={open?.what === what} onclick={() => start(what, n)}>{t(`node.${what}`)}</button>

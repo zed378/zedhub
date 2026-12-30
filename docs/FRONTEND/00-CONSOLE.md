@@ -33,18 +33,18 @@ The console covers the management capabilities exposed by the API:
 | Area | User tasks |
 |---|---|
 | Networks | Select a network and review or administer its settings, tags and DNS |
-| Nodes | Inspect membership and lifecycle state; handle pending approval |
+| Nodes | Inspect membership, lifecycle state and control connection state; handle pending approval |
 | Enrollment keys | Issue and revoke pre-auth keys; show issuance details safely |
 | ACL policy | Review policy, validate edits, run test assertions, and publish |
 | Routes | Review subnet and exit-node advertisements and their approval state |
 | Users and roles | Manage users and scoped role assignments |
 | API tokens | Create and revoke scoped tokens, with safe handling at issuance |
 | Audit | Review authorized state-change history |
-| Relays | Review and change the relay configuration |
+| Relays | Review and change the relay configuration, and see the last state fetch |
 | System | Review controller health and set the base domain of internal names |
 | Own account | Change the password, make new recovery codes, set up the second factor |
 
-The [matrix of pages and endpoints](../../MEMORY/specs/P4-03-console-administration.md#17-rest-api-cli-and-console) is part of the specification of P4-03, and a test compares the console with the routes of the controller. The API does not say whether a device is online or how a relay is doing, so the console does not either (PG-60).
+The [matrix of pages and endpoints](../../MEMORY/specs/P4-03-console-administration.md#17-rest-api-cli-and-console) is part of the specification of P4-03, and a test compares the console with the routes of the controller. The console shows whether a device has a control connection and when a relay last fetched its state. Both start again with each restart of the controller. An older controller does not send them, and then the console says "Unknown" (ADR-221, PG-60).
 
 Field-level interactions and route-to-permission mappings follow the resource contract in [the management API](../API/01-MANAGEMENT-API.md) and [admin RBAC](../AUTHORIZATION/01-ADMIN-RBAC.md). The console must make network scope and operation outcomes clear.
 

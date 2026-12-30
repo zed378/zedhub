@@ -163,7 +163,7 @@ type stallController struct {
 func (h *stallController) exercise(t *testing.T, ctx context.Context, nodes []discoNode, base stallResources) {
 	begin := time.Now()
 	cc, client := dialABControlClient(t, h.streamAddr, h.pki.caPool, "controller.test")
-	defer cc.Close()
+	defer func() { _ = cc.Close() }()
 	healthyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	healthy, err := client.Connect(healthyCtx)
@@ -186,7 +186,7 @@ func (h *stallController) exercise(t *testing.T, ctx context.Context, nodes []di
 		if err != nil {
 			t.Fatalf("TLS client %d: %v", i, err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		discoOK(t, conn.SetDeadline(testDeadline))
 		c := openUnreadControlStream(t, conn)
 		subscribeStallNode(t, ctx, node, c.exchange)

@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 114, proxy lab and test gaps
+
+- A new lab script runs an agent that reaches the controller and the relay only through an HTTP `CONNECT` proxy, with both on one host (PG-53 (a)).
+- Tests compare the audit events and the security headers of every API route, and prove that refused requests change no data (PG-57 (e)).
+
+Evidence: [round 114 record](records/2026-12-30-P2-P3-round114-proxy-lab-and-test-gaps.md).
+
 ## 2026-12-30: Round 113, command help and audit tests
 
 - Every command of `zedhub-controller admin` explains its options with `--help`, and `zedhub <command> --help` prints the usage.

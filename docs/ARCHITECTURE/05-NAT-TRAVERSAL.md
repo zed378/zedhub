@@ -128,7 +128,7 @@ While the controller is down, a moved node gets no new relay token and peers do 
 `zedhub-relay` forwards WireGuard ciphertext over TLS on TCP 443 only; UDP forwarding is deferred (ADR-168, PG-50). STUN over UDP stays.
 Agents choose a home relay using measured latency.
 TCP 443 is intended for restrictive egress environments, but a port number alone does not guarantee passage through every HTTP proxy or TLS inspection policy.
-HTTP `CONNECT` proxy use is defined by ADR-050, ADR-081, ADR-093, and ADR-177; untested proxy and TLS-inspection deployments are not guaranteed.
+HTTP `CONNECT` proxy use is defined by ADR-050, ADR-081, ADR-093, and ADR-177. The lab runs one small proxy (`test/lab/proxy.sh`); other untested proxy and TLS-inspection deployments are not guaranteed.
 Relay token admission and forwarding limits are specified in the [relay architecture](06-RELAY.md) and [protocol](../PROTOCOL/03-RELAY-PROTOCOL.md).
 
 ## Security and test catalog

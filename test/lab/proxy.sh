@@ -82,7 +82,8 @@ CTRL_DB_PATH=$FIXTURE_DIR/db/controller.db
 RELAY_KEY_DIR=$FIXTURE_DIR/relay-keys
 PEPPER_FILE=$FIXTURE_DIR/pepper.key
 CA_CERT=$FIXTURE_DIR/ca.crt
-SOCK_A=$FIXTURE_DIR/a.sock SOCK_B=$FIXTURE_DIR/b.sock
+# The agent creates the directory of its socket and refuses a parent like /tmp.
+SOCK_A=$FIXTURE_DIR/run-a/agent.sock SOCK_B=$FIXTURE_DIR/run-b/agent.sock
 CREDENTIALS=$FIXTURE_DIR/credentials
 mkdir -- "$FIXTURE_DIR/db" "$RELAY_KEY_DIR"
 openssl rand -out "$PEPPER_FILE" 32

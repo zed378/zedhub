@@ -242,8 +242,8 @@ stateless nftables hash are unchanged. The script requires root on Linux with
 
 ## CONNECT-only egress and a co-hosted relay (PG-53(a))
 
-This script has not run yet. The coordinator will run it on the Linux lab VM
-and update this sentence with the result.
+The script passed all eight checks on the lab VM on 2026-12-30
+([record](../../MEMORY/records/2026-12-30-P2-P3-round114-proxy-lab-and-test-gaps.md)).
 
 ```bash
 sudo bash test/lab/proxy.sh --output /tmp/zhlab-proxy-evidence

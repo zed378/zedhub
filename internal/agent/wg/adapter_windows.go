@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/zed378/zedhub/internal/agent/bypass"
 	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/tun"
 )
@@ -87,19 +88,26 @@ func loadDriver() error {
 	return nil
 }
 
-func openAdapter(name string, mtu int) (tun.Device, uint64, error) {
+// The agent gives its adapter the configured name.
+const choosesAdapterName = true
+
+func newHostNetwork() hostNetwork { return windowsNetwork{} }
+
+func avoidTunnel(id uint64) { bypass.SetTunnel(id) }
+
+func openAdapter(name string, mtu int) (tun.Device, string, uint64, error) {
 	if err := loadDriver(); err != nil {
-		return nil, 0, err
+		return nil, "", 0, err
 	}
 	dev, err := tun.CreateTUNWithRequestedGUID(name, adapterGUID(name), mtu)
 	if err != nil {
-		return nil, 0, fmt.Errorf("create adapter: %w", err)
+		return nil, "", 0, fmt.Errorf("create adapter: %w", err)
 	}
 	native, ok := dev.(*tun.NativeTun)
 	if !ok {
-		return nil, 0, errors.Join(errDevice, dev.Close())
+		return nil, "", 0, errors.Join(errDevice, dev.Close())
 	}
-	return dev, native.LUID(), nil
+	return dev, name, native.LUID(), nil
 }
 
 // adapterGUID gives a name always the same adapter identity. Windows keeps the

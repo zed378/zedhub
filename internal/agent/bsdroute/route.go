@@ -49,6 +49,8 @@ type Route struct {
 	Up      bool       // RTF_UP
 	HasGW   bool       // RTF_GATEWAY
 	Cloning bool       // RTF_CLONING
+	Static  bool       // RTF_STATIC: added by a program
+	Cloned  bool       // RTF_WASCLONED: made by the kernel for one destination
 }
 
 func (Route) String() string             { return diag.Redacted }

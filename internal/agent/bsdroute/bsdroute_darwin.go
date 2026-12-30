@@ -173,7 +173,7 @@ func Delete(prefix netip.Prefix, ifIndex int) error {
 	}
 	onTarget, onOther := false, false
 	for _, r := range routes {
-		if !r.Up || !r.Prefix.IsValid() || r.Prefix.Masked() != prefix {
+		if !r.Up || r.Cloned || !r.Prefix.IsValid() || r.Prefix.Masked() != prefix {
 			continue
 		}
 		if r.Index == ifIndex {
@@ -384,6 +384,8 @@ func routeFromMessage(rm *route.RouteMessage) (Route, bool) {
 		Up:      rm.Flags&unix.RTF_UP != 0,
 		HasGW:   rm.Flags&unix.RTF_GATEWAY != 0,
 		Cloning: rm.Flags&unix.RTF_CLONING != 0,
+		Static:  rm.Flags&unix.RTF_STATIC != 0,
+		Cloned:  rm.Flags&unix.RTF_WASCLONED != 0,
 	}, true
 }
 

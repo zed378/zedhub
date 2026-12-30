@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package hostlinux
 
@@ -18,7 +18,7 @@ func TestAB11_OneFilterForInstallerAndWireGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, err := NewFilter(cfg, dp)
-	if err != nil || f != dp.(*windowsDataplane).filter {
+	if err != nil || f != dp.(*inProcessDataplane).filter {
 		t.Fatalf("filter = %v, %v", f, err)
 	}
 	if _, err := NewFilter(cfg, nil); !errors.Is(err, ErrInvalidConfig) {
@@ -27,4 +27,17 @@ func TestAB11_OneFilterForInstallerAndWireGuard(t *testing.T) {
 	if err := dp.Close(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestAB13_ClockMovesForward(t *testing.T) {
+	first := sleepingClock()
+	for range 1_000_000 {
+		if now := sleepingClock(); now != first {
+			if first <= 0 || now < first {
+				t.Fatalf("clock went from %d to %d", first, now)
+			}
+			return
+		}
+	}
+	t.Fatal("clock stands still")
 }

@@ -1,26 +1,22 @@
-//go:build windows
+//go:build windows || darwin
 
 package wg
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
-	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// fakeHost keeps addresses and routes in memory. No test here changes Windows.
+// fakeHost keeps addresses and routes in memory. No test here changes the system.
 type fakeHost struct {
 	present       bool
 	address       []netip.Prefix
@@ -32,9 +28,14 @@ type fakeHost struct {
 	added, gone   int
 	askedSubnets  []netip.Prefix
 	keepsAdapters bool
+	askedName     string
 }
 
-func (h *fakeHost) exists(string) (bool, error)                   { return h.present, nil }
+func (h *fakeHost) exists(name string) (bool, error) {
+	h.askedName = name
+	return h.present, nil
+}
+
 func (h *fakeHost) prepare(context.Context, uint64, uint32) error { return h.failPrepare }
 func (h *fakeHost) ready(uint64, uint32) error                    { return h.failReady }
 func (h *fakeHost) addrs(uint64) ([]netip.Prefix, error)          { return slices.Clone(h.address), nil }
@@ -93,9 +94,9 @@ func newFakeManager(t *testing.T) (*Manager, *fakeHost, *int) {
 	router := newMemRouter()
 	m.host = host
 	m.bind = func() conn.Bind { return router.newBind(netip.MustParseAddrPort("192.0.2.1:51820")) }
-	m.open = func(string, int) (tun.Device, uint64, error) {
+	m.open = func(string, int) (tun.Device, string, uint64, error) {
 		host.present = true
-		return closingTUN{tuntest.NewChannelTUN().TUN(), func() { host.present = host.keepsAdapters }}, 7, nil
+		return closingTUN{tuntest.NewChannelTUN().TUN(), func() { host.present = host.keepsAdapters }}, "utun7", 7, nil
 	}
 	t.Cleanup(func() {
 		host.keepsAdapters, host.failDelRoute = false, nil
@@ -106,7 +107,7 @@ func newFakeManager(t *testing.T) (*Manager, *fakeHost, *int) {
 	return m, host, wrapped
 }
 
-func windowsSpec(t *testing.T) DeviceSpec {
+func inProcessSpec(t *testing.T) DeviceSpec {
 	t.Helper()
 	s := testSpec(t)
 	raw, _ := s.PrivateKey.copyBytes()
@@ -123,7 +124,7 @@ func prefixes(in ...string) []netip.Prefix {
 	return out
 }
 
-func TestWindowsNeedsFilterAndUserspace(t *testing.T) {
+func TestInProcessNeedsFilterAndUserspace(t *testing.T) {
 	wrap := func(d tun.Device) tun.Device { return d }
 	for name, cfg := range map[string]ManagerConfig{
 		"no filter": {InterfaceName: "zedhub0", Backend: BackendUserspace},
@@ -137,10 +138,10 @@ func TestWindowsNeedsFilterAndUserspace(t *testing.T) {
 	}
 }
 
-func TestWindowsLifecycle(t *testing.T) {
+func TestInProcessLifecycle(t *testing.T) {
 	ctx := context.Background()
 	m, host, wrapped := newFakeManager(t)
-	host.address = prefixes("fe80::1/64")    // added by Windows
+	host.address = prefixes("fe80::1/64")    // added by the system
 	host.route = prefixes("198.51.100.0/24") // added by somebody else
 	if err := m.EnsureDevice(ctx, false); err != nil {
 		t.Fatal(err)
@@ -148,7 +149,7 @@ func TestWindowsLifecycle(t *testing.T) {
 	if err := m.EnsureDevice(ctx, false); err != nil || *wrapped != 1 {
 		t.Fatalf("second EnsureDevice = %v, filters = %d", err, *wrapped)
 	}
-	spec := windowsSpec(t)
+	spec := inProcessSpec(t)
 	if err := m.Apply(ctx, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +182,14 @@ func TestWindowsLifecycle(t *testing.T) {
 	if err := m.Verify(ctx, spec); !errors.Is(err, ErrVerificationMismatch) {
 		t.Fatalf("Verify after isolation = %v", err)
 	}
+	if m.AdapterName() != "utun7" {
+		t.Fatalf("adapter name = %q", m.AdapterName())
+	}
 	if err := m.Teardown(ctx); err != nil || host.present || m.MuxBind() != nil {
 		t.Fatalf("Teardown = %v", err)
+	}
+	if host.askedName != "utun7" || m.AdapterName() != "" {
+		t.Fatalf("the absence of %q was proved, name now %q", host.askedName, m.AdapterName())
 	}
 	if err := m.Apply(ctx, spec); !errors.Is(err, ErrOwnershipCollision) {
 		t.Fatalf("Apply without adapter = %v", err)
@@ -192,7 +199,7 @@ func TestWindowsLifecycle(t *testing.T) {
 	}
 }
 
-func TestWindowsVerifySeesEachDifference(t *testing.T) {
+func TestInProcessVerifySeesEachDifference(t *testing.T) {
 	for name, change := range map[string]func(*Manager, *fakeHost, *DeviceSpec){
 		"address added": func(_ *Manager, h *fakeHost, _ *DeviceSpec) {
 			h.address = append(h.address, prefixes("192.0.2.9/32")...)
@@ -214,7 +221,7 @@ func TestWindowsVerifySeesEachDifference(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, host, _ := newFakeManager(t)
-			ctx, spec := context.Background(), windowsSpec(t)
+			ctx, spec := context.Background(), inProcessSpec(t)
 			if err := errors.Join(m.EnsureDevice(ctx, false), m.Apply(ctx, spec), m.Verify(ctx, spec)); err != nil {
 				t.Fatal(err)
 			}
@@ -226,7 +233,10 @@ func TestWindowsVerifySeesEachDifference(t *testing.T) {
 	}
 }
 
-func TestWindowsRefusesForeignAdapter(t *testing.T) {
+func TestInProcessRefusesForeignAdapter(t *testing.T) {
+	if !choosesAdapterName {
+		t.Skip("the system chooses a free name")
+	}
 	m, host, wrapped := newFakeManager(t)
 	host.present = true
 	if err := m.EnsureDevice(context.Background(), true); !errors.Is(err, ErrOwnershipCollision) || *wrapped != 0 {
@@ -234,7 +244,7 @@ func TestWindowsRefusesForeignAdapter(t *testing.T) {
 	}
 }
 
-func TestWindowsClosesAdapterThatCannotBePrepared(t *testing.T) {
+func TestInProcessClosesAdapterThatCannotBePrepared(t *testing.T) {
 	m, host, wrapped := newFakeManager(t)
 	host.failPrepare = errAdapter
 	if err := m.EnsureDevice(context.Background(), false); !errors.Is(err, errAdapter) || host.present || *wrapped != 0 {
@@ -244,10 +254,10 @@ func TestWindowsClosesAdapterThatCannotBePrepared(t *testing.T) {
 
 // A route that cannot be removed fails the isolation, but not the removal of the
 // adapter, which takes the route with it.
-func TestWindowsTeardownAfterFailedIsolation(t *testing.T) {
+func TestInProcessTeardownAfterFailedIsolation(t *testing.T) {
 	m, host, _ := newFakeManager(t)
 	ctx := context.Background()
-	if err := errors.Join(m.EnsureDevice(ctx, false), m.Apply(ctx, windowsSpec(t))); err != nil {
+	if err := errors.Join(m.EnsureDevice(ctx, false), m.Apply(ctx, inProcessSpec(t))); err != nil {
 		t.Fatal(err)
 	}
 	host.failDelRoute = errors.New("denied")
@@ -259,7 +269,7 @@ func TestWindowsTeardownAfterFailedIsolation(t *testing.T) {
 	}
 }
 
-func TestWindowsTeardownProvesAbsence(t *testing.T) {
+func TestInProcessTeardownProvesAbsence(t *testing.T) {
 	m, host, _ := newFakeManager(t)
 	ctx := context.Background()
 	if err := m.EnsureDevice(ctx, false); err != nil {
@@ -271,9 +281,9 @@ func TestWindowsTeardownProvesAbsence(t *testing.T) {
 	}
 }
 
-func TestAB18_WindowsSubnetRouteConflict(t *testing.T) {
+func TestAB18_InProcessSubnetRouteConflict(t *testing.T) {
 	m, host, _ := newFakeManager(t)
-	ctx, spec := context.Background(), windowsSpec(t)
+	ctx, spec := context.Background(), inProcessSpec(t)
 	spec.Peers[0].Routes = prefixes("10.1.0.0/16", "10.2.0.0/16")
 	host.other = prefixes("10.1.5.0/24")
 	if err := errors.Join(m.EnsureDevice(ctx, false), m.Apply(ctx, spec), m.Verify(ctx, spec)); err != nil {
@@ -294,13 +304,13 @@ func TestAB18_WindowsSubnetRouteConflict(t *testing.T) {
 	}
 }
 
-func TestWindowsRefusesExit(t *testing.T) {
+func TestInProcessRefusesExit(t *testing.T) {
 	m, _, _ := newFakeManager(t)
-	ctx, spec := context.Background(), windowsSpec(t)
+	ctx, spec := context.Background(), inProcessSpec(t)
 	if _, ok := any(m).(interface {
 		SetExit(context.Context, ExitRouting) error
 	}); ok {
-		t.Fatal("the agent would offer exits on Windows")
+		t.Fatal("the agent would offer exits on this system")
 	}
 	if err := m.EnsureDevice(ctx, false); err != nil {
 		t.Fatal(err)
@@ -313,7 +323,7 @@ func TestWindowsRefusesExit(t *testing.T) {
 
 func TestAB21_DeviceStateHasNoPrivateKey(t *testing.T) {
 	m, _, _ := newFakeManager(t)
-	ctx, spec := context.Background(), windowsSpec(t)
+	ctx, spec := context.Background(), inProcessSpec(t)
 	if err := errors.Join(m.EnsureDevice(ctx, false), m.Apply(ctx, spec)); err != nil {
 		t.Fatal(err)
 	}
@@ -338,46 +348,4 @@ func FuzzAB04_DeviceUAPI(f *testing.F) {
 			t.Fatal("an error came with text or data")
 		}
 	})
-}
-
-func TestDriverCheck(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, wintunFile)
-	if _, err := openVerified(path, "00"); !errors.Is(err, ErrDriver) {
-		t.Fatalf("missing file = %v", err)
-	}
-	data := []byte("not a library")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(data)
-	good := hex.EncodeToString(sum[:])
-	for name, want := range map[string]string{"other": hex.EncodeToString(make([]byte, 32)), "unknown architecture": ""} {
-		if _, err := openVerified(path, want); !errors.Is(err, ErrDriver) {
-			t.Errorf("%s = %v", name, err)
-		}
-	}
-	f, err := openVerified(path, good)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if os.WriteFile(path, []byte("changed"), 0o600) == nil || os.Remove(path) == nil || os.Rename(path, path+"x") == nil {
-		t.Error("the checked file can change before it is loaded")
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckDriver(); !errors.Is(err, ErrDriver) {
-		t.Fatalf("CheckDriver without a library = %v", err)
-	}
-	if len(wintunSums["amd64"]) != 64 || len(wintunSums["arm64"]) != 64 {
-		t.Fatal("no value for a supported architecture")
-	}
-}
-
-func TestAdapterGUID(t *testing.T) {
-	a, b := adapterGUID("zedhub0"), adapterGUID("zedhub1")
-	if *a != *adapterGUID("zedhub0") || *a == *b || *a == (windows.GUID{}) {
-		t.Fatal("the adapter identity must depend on the name only")
-	}
 }

@@ -1,5 +1,5 @@
-// Package hostlinux constructs the host backends of Linux and Windows without
-// changing host state.
+// Package hostlinux constructs the host backends of Linux, Windows and macOS
+// without changing host state.
 // Installer.Start owns closed-filter recovery before device setup (ADR-055/057).
 package hostlinux
 
@@ -39,7 +39,7 @@ func NewDataplane(cfg config.Config) (Dataplane, error) {
 // NewFilter preserves the concrete manager's ADR-100 version gate and optional
 // ADR-106 CloseGateOnVersionRefusal capability. The installer must establish
 // protected ownership before invoking that capability; construction grants none.
-// On Windows the filter is part of dp, which must come from NewDataplane.
+// On Windows and macOS the filter is part of dp, which must come from NewDataplane.
 func NewFilter(cfg config.Config, dp Dataplane) (filter.Manager, error) {
 	_, fc, err := hostConfigs(cfg)
 	if err != nil {

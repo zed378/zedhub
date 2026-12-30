@@ -54,6 +54,7 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`DEVOPS/01-CI-CD-AND-RELEASE.md`](DEVOPS/01-CI-CD-AND-RELEASE.md) | Local checks, release and artifact signing (no CI, ADR-025) |
 | [`DEVOPS/02-BACKUP-AND-RESTORE.md`](DEVOPS/02-BACKUP-AND-RESTORE.md) | Backup and restore requirements |
 | [`DEVOPS/03-RUNBOOKS.md`](DEVOPS/03-RUNBOOKS.md) | Operator runbooks |
+| [`DEVOPS/04-WINDOWS-AGENT.md`](DEVOPS/04-WINDOWS-AGENT.md) | Installing and removing the Windows agent (not verified on a test machine yet) |
 | [`TESTING/00-TEST-STRATEGY.md`](TESTING/00-TEST-STRATEGY.md) | Test layers and release verification |
 | [`TESTING/01-NAT-LAB.md`](TESTING/01-NAT-LAB.md) | Linux network-namespace NAT lab design |
 

@@ -4118,3 +4118,28 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: a host route to each controller and relay outside the tunnel (it changes the routes of the computer and stays behind after a crash); tying the WireGuard socket to the interface of the default route (peers on a second network could no longer be reached directly); refusing subnet routes that cover such an address (the owner of a route cannot know the addresses of every node's network).
 
 **Consequences**: A new Wintun release needs a change of the program. After the process ends, only the DNS rule of ADR-218 and the installed Wintun driver stay in Windows. The driver stays also after an uninstall, because other programs may use it.
+
+## ADR-220 — Windows service: installation, recovery, messages and removal
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-06 |
+| Decision maker | Orchestrator, by delegation of the product owner; the owner can reopen every point |
+
+**Context**: ADR-218 says that `zedhubd` installs and removes itself as a service under LocalSystem. It leaves open which program may become a service, what happens after a failure, where the messages go, and what a removal leaves behind.
+
+**Decision**:
+
+1. **Safe program only.** `--install-service` refuses if anybody except SYSTEM, Administrators or the Windows installer can change the program, its folder or a folder above it. It also refuses without the expected `wintun.dll` and without a configuration that loads. Otherwise a normal user could run code as SYSTEM.
+2. **Command line.** The configuration path is part of the installed command line. The service ignores arguments of a start request.
+3. **Start and recovery.** The service starts with Windows. After a failure, which includes a stop with an error, Windows starts it again after 2 s, 10 s and then every 60 s (initial values).
+4. **Messages.** The agent writes its fixed event lines to the event log "Application" under the source `zedhubd`. Every local user may read that log, and the lines hold no secret, name or address (AB-21). A failing event log does not stop the agent.
+5. **Removal.** `--uninstall-service` stops the service, waits, removes it and then its DNS rule. If the service does not stop, nothing is removed. The configuration, the state with the identity, and the Wintun driver stay.
+6. **Selected exit.** `--clear-exit` and `zedhub exit` answer on Windows that they are not supported (PG-62).
+7. **Driver file.** `make wintun` downloads and checks the driver for a release. `make build-all` stays without network access.
+
+**Alternatives considered**: a separate installer program (a second program with administrator rights to maintain; the package follows in P4-09); copying the program to a safe folder during installation (it hides where the program is and makes updates unclear); a log file (it needs rotation and an access list of its own); removing the identity with the service (a repair would then need a new enrollment).
+
+**Consequences**: The agent starts on Windows from this change on. It has never run with a real adapter or as an installed service, so it is not ready for use before W-01 to W-08 pass.

@@ -26,9 +26,11 @@ Operational logs from `zedhubd` and `zedhub-controller` write to `stderr` as `sl
 
 ### Agent events (`zedhubd`)
 
-*Status:* Implemented and wired in `internal/agent/bootstrap` (`events_linux.go`, `run_linux.go`). Linux unit tests (`internal/agent/bootstrap/events_linux_test.go`, `events_linux_exit_test.go`, `attempt_linux_test.go`), `test/abuse/ab_agent_events_test.go`, and overlay lab runs exercise it; in historical round-33 overlay lab S4(e1) failure output, `zedhubd` emitted `phase=recovery event=startup outcome=failure`, and the R39 coordinator reports S1 to S4 passing (including S4(e1) after `CloseGateOnVersionRefusal` wiring).
+*Status:* Implemented and wired in `internal/agent/bootstrap` (`events_agent.go`, `run_agent.go`). Unit tests for Linux and Windows (`internal/agent/bootstrap/events_agent_test.go`, `events_exit_agent_test.go`, `attempt_agent_test.go`), `test/abuse/ab_agent_events_test.go`, and overlay lab runs exercise it; in historical round-33 overlay lab S4(e1) failure output, `zedhubd` emitted `phase=recovery event=startup outcome=failure`, and the R39 coordinator reports S1 to S4 passing (including S4(e1) after `CloseGateOnVersionRefusal` wiring).
 
 On Linux, `zedhubd` writes sanitized `slog` text lines to `Options.Stderr` (`io.Discard` when `nil`, normally `stderr` under systemd/`journald` per `ADR-125`) through a single mutex-serialized writer (`EventLogger`) shared with `attemptLogger` (`ControlAttempt`) and `ExitObserver` (`RuntimeExit`). Every line carries `time` (UTC from host clock, `ADR-125`), `level` (`INFO` on success or non-error state change; `ERROR` on failure or isolation failure), `msg="agent event"`, `component=zedhubd`, and fixed allowlisted fields only (never raw dependency errors, private keys, pre-auth keys, tokens, peer addresses, endpoints, node/network/session identifiers, configuration paths, or failure counters, `AB-21`). Whenever `err != nil` or `event == "apply"`, `emit` also appends `detail` from `eventErrorDetail(err)`. Log rotation and retention belong to `journald` or the service manager, and there is no sensitive diagnostic mode (`ADR-125`).
+
+As a Windows service, the agent writes the same lines to the event log `Application` under the source `zedhubd` (ADR-220). Windows manages the size and age of that log.
 
 | `event` | Fields | Allowlisted values and notes |
 |---|---|---|

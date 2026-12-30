@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 101, service of the Windows agent
+
+- `zedhubd` starts on Windows, in a console or as a service. `--install-service` and `--uninstall-service` manage the service (ADR-220). The agent has not run with a real adapter or as an installed service yet, so do not use it before W-01 to W-08 pass.
+- `make wintun` fetches and checks the driver file.
+- Nothing changes on Linux.
+
+Evidence: [round 101 record](records/2026-12-30-P4-06-round101-windows-service.md).
+
 ## 2026-12-29: Round 100, network parts of the Windows agent
 
 - `zedhubd` still refuses to start on Windows. The adapter with its addresses and routes, the DNS rule, network change detection, port mapping, ping and the sockets outside the tunnel exist (ADR-219). They were tested without administrator rights only, so never with a real adapter.

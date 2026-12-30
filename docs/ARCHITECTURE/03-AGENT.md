@@ -76,7 +76,7 @@ Agent state and key-storage directory `flock` acquisition retries non-blocking e
 
 ### Process entry and exit contract
 
-`zedhubd` takes optional flags `--config <path>` and `--socket <path>` (`--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`; `--socket` defaults to empty on the flag and resolves to `/run/zedhub/agent.sock` in `localapi.NewServer` per `ADR-044`; explicit empty `--config` or `--socket` is usage error exit `2`). `zedhubd --reset-identity [--config <path>]` removes the local enrollment identity, protected record, private keys, and interrupted-write temporaries of a stopped agent and exits without starting the daemon (`ADR-162`); combining `--reset-identity` with `--socket` is usage error exit `2`. `--version`/`-version` and `--help`/`-h` remain side-effect-free. Process exit codes are:
+`zedhubd` takes optional flags `--config <path>` and `--socket <path>` (`--config` defaults to `/etc/zedhub/agent.json` per `ADR-112`; `--socket` defaults to empty on the flag and resolves to `/run/zedhub/agent.sock` in `localapi.NewServer` per `ADR-044`; explicit empty `--config` or `--socket` is usage error exit `2`). `zedhubd --reset-identity [--config <path>]` removes the local enrollment identity, protected record, private keys, and interrupted-write temporaries of a stopped agent and exits without starting the daemon (`ADR-162`); combining `--reset-identity` with `--socket` is usage error exit `2`. On Windows, `--install-service [--config <path>]` and `--uninstall-service` manage the service and exit (`ADR-220`); other systems answer that they are not supported. `--version`/`-version` and `--help`/`-h` remain side-effect-free. Process exit codes are:
 
 | Exit code | Meaning |
 |---|---|

@@ -1,6 +1,6 @@
 # P4-06: Windows Agent and Local CLI
 
-**Status:** Accepted for implementation with ADR-218 on 2026-12-29, by delegation of the product owner. Where this text and ADR-218 differ, ADR-218 applies. Nothing in this document claims that the Windows agent is implemented or tested.
+**Status:** Accepted for implementation with ADR-218 on 2026-12-29, by delegation of the product owner. ADR-219 and ADR-220 add to it. Where this text and these decisions differ, the decisions apply. Nothing in this document claims that the Windows agent is implemented or tested.
 
 This specification describes how `zedhubd` and `zedhub` run on Windows 10 and 11 with Wintun under the same control and security contracts as on Linux. It follows the [feature specification template](../../docs/PLAN/09-FEATURE-SPECIFICATION-TEMPLATE.md). Limits are the ones of the Linux agent unless this text says otherwise.
 
@@ -11,7 +11,7 @@ This specification describes how `zedhubd` and `zedhub` run on Windows 10 and 11
 | Task and phase | P4-06, Phase 4; surfaces: agent, cli, infra, lab |
 | Preceding gate | Phase 3 exit accepted (ADR-212); P4-04 (ADR-214) and P4-05 (ADR-216) are on `main` |
 | Baseline | Specification of 2026-12-02 with ADR-001 to ADR-217; written 2026-12-29 |
-| Decisions | ADR-218 (this task), ADR-016, ADR-033, ADR-038, ADR-044, ADR-055, ADR-057, ADR-059, ADR-111, ADR-118, ADR-133, ADR-162, ADR-204, ADR-209 |
+| Decisions | ADR-218, ADR-219 and ADR-220 (this task), ADR-016, ADR-033, ADR-038, ADR-044, ADR-055, ADR-057, ADR-059, ADR-111, ADR-118, ADR-133, ADR-162, ADR-204, ADR-209 |
 | Traceability | [FR-41](../../docs/PLAN/02-REQUIREMENTS.md), [NFR-25](../../docs/PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md), [C-21](../../docs/PLAN/04-CONSTRAINTS-AND-ASSUMPTIONS.md), [AC-22](../../docs/PLAN/06-ACCEPTANCE-CRITERIA.md); AB-03, AB-10, AB-11, AB-13, AB-17, AB-20, AB-21 |
 | Backlog | Answers the Windows parts of SG-06 and SG-10; PG-15 and the arm64 part of PG-30 stay open; new PG-62 |
 | Review | Implementation, security, and an operator who knows Windows services |

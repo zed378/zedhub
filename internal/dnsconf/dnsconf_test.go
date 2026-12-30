@@ -20,6 +20,19 @@ func TestValidLabel(t *testing.T) {
 	}
 }
 
+func TestValidDomain(t *testing.T) {
+	for _, s := range []string{DefaultBaseDomain, "corp.example", "a.b", "100.in-addr.arpa", "4.3.2.1.0.0.d.f.ip6.arpa"} {
+		if !ValidDomain(s) {
+			t.Errorf("ValidDomain(%q) = false", s)
+		}
+	}
+	for _, s := range []string{"", ".", "internal", "10.0.0.1", "Corp.example", "corp.example.", ".corp.example", "a..b", "a/b"} {
+		if ValidDomain(s) {
+			t.Errorf("ValidDomain(%q) = true", s)
+		}
+	}
+}
+
 func TestValidateBaseDomain(t *testing.T) {
 	for _, s := range []string{DefaultBaseDomain, "vpn.example.com", "a.bc"} {
 		if err := ValidateBaseDomain(s); err != nil {

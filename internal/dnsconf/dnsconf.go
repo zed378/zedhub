@@ -57,9 +57,10 @@ func validLabel(s string) bool {
 	return true
 }
 
-// validDomain accepts at least two lower-case labels without a final dot. The last
-// label is not a number, so an IPv4 address is no domain.
-func validDomain(d string) bool {
+// ValidDomain reports whether d is a lower-case DNS name of at least two
+// labels without a final dot. The last label is not a number, so an IPv4
+// address is no domain.
+func ValidDomain(d string) bool {
 	if len(d) > MaxDomainBytes {
 		return false
 	}
@@ -82,7 +83,7 @@ func reserved(d string) bool {
 
 // ValidateBaseDomain checks the domain that holds all internal names.
 func ValidateBaseDomain(d string) error {
-	if len(d) < MinBaseDomainBytes || len(d) > MaxBaseDomainBytes || !validDomain(d) || reserved(d) {
+	if len(d) < MinBaseDomainBytes || len(d) > MaxBaseDomainBytes || !ValidDomain(d) || reserved(d) {
 		return ErrInvalidBaseDomain
 	}
 	return nil
@@ -118,7 +119,7 @@ func NormalizeRoutes(baseDomain string, routes []Route) ([]Route, error) {
 	}
 	out := make([]Route, 0, len(routes))
 	for _, r := range routes {
-		if !validDomain(r.Domain) || reserved(r.Domain) {
+		if !ValidDomain(r.Domain) || reserved(r.Domain) {
 			return nil, fmt.Errorf("%w: domain", ErrInvalidRoute)
 		}
 		if InDomain(r.Domain, baseDomain) || InDomain(baseDomain, r.Domain) {

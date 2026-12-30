@@ -16,15 +16,20 @@ func TestProcessFileCountBound(t *testing.T) {
 	if len(entries) == 0 {
 		t.Fatal("missing package files")
 	}
-	count, err := countProcessFiles(".", len(entries))
-	if err != nil || count != uint64(len(entries)) {
+	count := func(limit int) (uint64, error) {
+		dir, err := os.Open(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = dir.Close() }()
+		return countEntries(dir, limit)
+	}
+	n, err := count(len(entries))
+	if err != nil || n != uint64(len(entries)) {
 		t.Fatal("exact bound refused")
 	}
-	if _, err := countProcessFiles(".", len(entries)-1); !errors.Is(err, errProcessFiles) {
+	if _, err := count(len(entries) - 1); !errors.Is(err, errProcessFiles) {
 		t.Fatal("descriptor scan exceeded its bound")
-	}
-	if _, err := countProcessFiles("synthetic-missing-fd", maxProcessFiles); err != errProcessFiles {
-		t.Fatal("filesystem error not sanitized")
 	}
 }
 

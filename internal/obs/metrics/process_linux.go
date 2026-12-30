@@ -24,7 +24,7 @@ func registerProcessFiles(r *Registry) (func(), error) {
 		}
 	}
 	return func() {
-		if n, err := countProcessFiles("/proc/self/fd", maxProcessFiles); err == nil {
+		if n, err := openProcessFiles(); err == nil {
 			_ = r.Set("zedhub_process_open_files", nil, float64(n))
 		}
 		var limit syscall.Rlimit
@@ -34,15 +34,19 @@ func registerProcessFiles(r *Registry) (func(), error) {
 	}, nil
 }
 
-func countProcessFiles(path string, limit int) (uint64, error) {
-	f, err := os.Open(path)
+func openProcessFiles() (uint64, error) {
+	f, err := os.Open("/proc/self/fd")
 	if err != nil {
 		return 0, errProcessFiles
 	}
 	defer func() { _ = f.Close() }()
+	return countEntries(f, maxProcessFiles)
+}
+
+func countEntries(dir *os.File, limit int) (uint64, error) {
 	count := 0
 	for count <= limit {
-		entries, err := f.ReadDir(min(256, limit-count+1))
+		entries, err := dir.ReadDir(min(256, limit-count+1))
 		count += len(entries)
 		if count > limit {
 			return 0, errProcessFiles

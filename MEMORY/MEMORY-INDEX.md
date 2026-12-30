@@ -10,6 +10,7 @@ This index provides one entry per completed change record so a reader can find w
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
 | 2026-12-29 | P4-06 | [Round 99 Windows filter and storage](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md) | Packet filter, protected files and named pipe of the Windows agent, which does not start yet (ADR-218). |
+| 2026-12-30 | P4-08 | [Round 104 alert exercise](records/2026-12-30-P4-08-round104-alert-exercise.md) | Real faults raise seven of the eleven alerts in the lab; the relay lab skips no check (ADR-221). |
 | 2026-12-30 | P4-08 | [Round 103 agent metrics and connection state](records/2026-12-30-P4-08-round103-agent-metrics-and-connection-state.md) | `zedhub metrics`, connection fields in API and console (ADR-221). |
 | 2026-12-30 | P4-08 | [Round 102 metrics and alerts](records/2026-12-30-P4-08-round102-metrics-and-alerts.md) | Metrics of controller and relay on loopback, alert rules with tests and runbook steps (ADR-221). |
 | 2026-12-30 | P4-06 | [Round 101 Windows service](records/2026-12-30-P4-06-round101-windows-service.md) | The Windows agent starts, installs itself as a service and removes it; not run on a test machine yet (ADR-220). |

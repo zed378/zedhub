@@ -48,7 +48,7 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-29 after round 100: P4-06 is IN PROGRESS, round 3 of 5. The adapter, addresses, routes, DNS rule, network changes and ping of the Windows agent are built (ADR-219, [record](../MEMORY/records/2026-12-29-P4-06-round100-windows-network.md)). None of it ran with a real adapter yet, and `zedhubd` still refuses to start on Windows. Next: join the parts, the service and the build of the driver file. W-01 to W-08 still need a Windows test machine with administrator rights.
 
-> State on 2026-12-30 after round 103: P4-08 is IN PROGRESS. The controller and the relay serve metrics on loopback, off by default, and alert rules with tests and runbook steps exist (ADR-221, [record 102](../MEMORY/records/2026-12-30-P4-08-round102-metrics-and-alerts.md)). `zedhub metrics` prints the values of the agent, and the API and the console show the connection state of devices and relays (PG-60, [record 103](../MEMORY/records/2026-12-30-P4-08-round103-agent-metrics-and-connection-state.md)). Left is the alert exercise in the lab.
+> State on 2026-12-30 after round 104: P4-08 is DONE. The controller and the relay serve metrics on loopback, off by default, and alert rules with tests and runbook steps exist (ADR-221, [record 102](../MEMORY/records/2026-12-30-P4-08-round102-metrics-and-alerts.md)). `zedhub metrics` prints the values of the agent, and the API and the console show the connection state of devices and relays (PG-60, [record 103](../MEMORY/records/2026-12-30-P4-08-round103-agent-metrics-and-connection-state.md)). Seven alerts were caused by real faults in the lab ([record 104](../MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md)). Next: P4-09, and the macOS agent (P4-07) as far as it goes without a Mac.
 
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 
@@ -96,9 +96,9 @@ A compact status board for every task card. **Start here** to see what is in sco
 | P1 Core overlay | [PHASE-1](PHASE-1-CORE-OVERLAY.md) | 16 | 0 | 0 | 0 | 16 | — | P1-14 |
 | P2 NAT traversal and relay | [PHASE-2](PHASE-2-NAT-TRAVERSAL-AND-RELAY.md) | 12 | 0 | 0 | 0 | 12 | — | P2-12 |
 | P3 Policy, identity, DNS | [PHASE-3](PHASE-3-POLICY-IDENTITY-DNS.md) | 10 | 1 | 0 | 0 | 9 | — | P3-10 |
-| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 6 | 0 | 0 | 4 | — | P4-10 |
+| **P4 Console, routing, platforms (active)** | [PHASE-4](PHASE-4-CONSOLE-ROUTING-PLATFORMS.md) | 10 | 1 | 3 | 0 | 6 | — | P4-10 |
 | P5 Hardening and release | [PHASE-5](PHASE-5-HARDENING-AND-RELEASE.md) | 10 | 8 | 0 | 0 | 0 | 2 | P5-10 |
-| **Total** | | **68** | **16** | **0** | **1** | **49** | **2** | |
+| **Total** | | **68** | **10** | **3** | **1** | **52** | **2** | |
 
 The "Waiting on" column lists owner questions (Q-xx) and gaps (PG-xx, SG-xx) from [`BACKLOG.md`](BACKLOG.md) that must be answered before the card meets its Definition of Ready. A card whose blocker is still open when its dependencies are DONE moves to `BLOCKED`, naming the blocker.
 
@@ -186,9 +186,9 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-04 | Approved subnet routes | — | P3-10 | — (routes of PG-16 decided by ADR-214); rest work PG-58 | DONE (Linux) |
 | P4-05 | Approved exit nodes | — | P4-04 | — (decided by ADR-216) | DONE |
 | P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; Windows test machine | IN PROGRESS |
-| P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10 | TODO |
-| P4-08 | Metrics, logs, and alerts | — | P3-10 | PG-23 | IN PROGRESS |
-| P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | TODO |
+| P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; a Mac for the platform runs | IN PROGRESS |
+| P4-08 | Metrics, logs, and alerts | — | P3-10 | — | DONE |
+| P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | IN PROGRESS |
 | P4-10 | Cross-platform E2E and phase handoff | — | P4-01 to P4-09 | — | TODO |
 
 ## P5 — Hardening and release

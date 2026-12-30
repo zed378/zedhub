@@ -119,7 +119,7 @@ Metrics describe component availability, request and stream outcomes, resource p
 
 ### Where metrics are served
 
-*Status:* The controller and the relay serve metrics since round 102, the agent prints them since round 103. The alert rules have not been exercised in the lab yet.
+*Status:* The controller and the relay serve metrics since round 102, the agent prints them since round 103. Seven of the eleven alerts were caused by real faults in the lab in round 104, with shortened windows. Netmap delivery, API errors, login abuse and disk space are covered by rule tests only.
 
 The controller option `--metrics-listen 127.0.0.1:<port>` and the relay setting `metricsListen` turn on `GET /metrics` (ADR-221). Both are off by default and accept a loopback address only. There is no login, so every account on that host can read the values; they are totals without identities. To collect from several hosts, run a Prometheus or an authenticated proxy on each host. Never forward the port to the public tunnel.
 

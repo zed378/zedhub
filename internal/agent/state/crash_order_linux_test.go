@@ -32,7 +32,7 @@ func TestAB10_StateReplacementCrashOrder(t *testing.T) {
 		ops := defaultFileOperations()
 		switch stop {
 		case "temporary":
-			ops.rename = func(int, string, string, uint) error {
+			ops.rename = func(int, string, string, bool) error {
 				os.Exit(exitAtBoundary)
 				return nil
 			}

@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package config
 
@@ -7,4 +7,6 @@ const (
 	DefaultPath = "/etc/zedhub/agent.json"
 	// DefaultStateDir holds the identity and the state of the agent.
 	DefaultStateDir = "/var/lib/zedhub/agent"
+	// DefaultSocket is shared by the Unix agent and CLI (ADR-044).
+	DefaultSocket = "/run/zedhub/agent.sock"
 )

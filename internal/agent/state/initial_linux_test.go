@@ -111,7 +111,7 @@ func TestAB10_InitializePersistenceFailures(t *testing.T) {
 				case "close":
 					ops.closeFile = func(f *os.File) error { _ = f.Close(); return injected }
 				case "rename":
-					ops.rename = func(int, string, string, uint) error { return injected }
+					ops.rename = func(int, string, string, bool) error { return injected }
 				case "directory-sync":
 					ops.syncDir = func(int) error { return injected }
 				}

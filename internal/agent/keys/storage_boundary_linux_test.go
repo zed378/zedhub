@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // AB-20: startup never repairs untrusted modes or changes existing records.
@@ -177,7 +179,7 @@ func TestKeyStatRejectsForeignOwner(t *testing.T) {
 		t.Fatal("invalid effective UID")
 	}
 	foreign := uint32(uid) ^ 1
-	stat := syscall.Stat_t{Mode: syscall.S_IFREG | 0o600, Uid: foreign, Nlink: 1}
+	stat := unix.Stat_t{Mode: unix.S_IFREG | 0o600, Uid: foreign, Nlink: 1}
 	if validKeyFileStat(&stat) {
 		t.Fatal("foreign owner accepted")
 	}

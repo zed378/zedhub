@@ -76,8 +76,8 @@ func TestAB10_AB11_StatePersistenceFaults(t *testing.T) {
 						}
 					case "rename":
 						real := ops.rename
-						ops.rename = func(fd int, from, to string, flags uint) error {
-							return fail(func() error { return real(fd, from, to, flags) })
+						ops.rename = func(fd int, from, to string, noReplace bool) error {
+							return fail(func() error { return real(fd, from, to, noReplace) })
 						}
 					case "directory-sync":
 						real := ops.syncDir
@@ -225,8 +225,8 @@ func TestAB10_StateInvalidationFaults(t *testing.T) {
 				}
 				if boundary == "rename" {
 					real := ops.rename
-					ops.rename = func(fd int, from, to string, flags uint) error {
-						return fail(func() error { return real(fd, from, to, flags) })
+					ops.rename = func(fd int, from, to string, noReplace bool) error {
+						return fail(func() error { return real(fd, from, to, noReplace) })
 					}
 				}
 				realSync := ops.syncDir

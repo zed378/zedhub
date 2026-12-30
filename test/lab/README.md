@@ -384,6 +384,48 @@ their tunnel interfaces. It checks (ADR-185):
 
 A run takes about three minutes, mostly the waiting times of ADR-185.
 
+## Switching between two direct paths (PG-53(c))
+
+Passed on the lab VM in round 115. Run alone as root on the dedicated Linux VM,
+with an empty evidence directory. Use the prerequisites of `proxy.sh` plus
+Bash 5 and `tc` with `netem`. Omit `ZHLAB_BIN_DIR` for an offline Go build.
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/multipath.sh --output /tmp/zhlab-multipath-evidence
+```
+
+A and B share two veth pairs (`10.77.1.0/30` and `10.77.2.0/30`). Two more
+pairs give each agent a host route to the controller and relay at `198.18.4.1`.
+Neither service link routes to the other member. Port mapping and host DNS
+integration are off. One ping process runs through all the changes.
+
+1. With 100 and 200 ms of added RTT, both directions must use link 1. At
+   100 and 90 ms, the gain exceeds 5 ms but falls short of 20%. Both links
+   must carry fresh probes and link 1 must keep the traffic.
+2. At 100 and 50 ms, input rules interrupt the first challenger trial before
+   its second probe. After the rules come off, both agents must wait for a
+   fresh 5 s trial before moving the flow to link 2.
+3. Lower link 1 to 10 ms. The script requires probes on it during the 15 s
+   cooldown, followed by a new 5 s trial. Neither planned switch may lose a
+   ping or send the flow through the relay.
+4. Drop 100% of packets in both directions on link 1, keeping its addresses.
+   A reply must arrive within 15 s, possibly through the relay. Within 45 s
+   link 2 must carry at least four large WireGuard transport packets each way
+   in a one-second sample, as in `roam.sh` (ADR-189).
+
+The first relay-to-direct upgrade does not start cooldown
+(`internal/agent/path/select.go:115-125,155-177`). A confirmation schedules
+the next keepalive 25 s later (`internal/agent/prober/prober.go:933-940`).
+Interrupting the first trial staggers these probes. A run without a fresh
+challenge during cooldown fails. The log omits endpoints and probe RTTs, so
+the script checks the switch times against incoming disco packets and verifies
+the link independently with WireGuard data in the captures.
+
+`result.txt` records elapsed times, packet counts and ping sequence gaps.
+Keep it with `timeline.txt`, the logs and the four full captures. Each capture
+must contain traffic, report no kernel drops and contain neither the plaintext
+ping pattern nor an exposed overlay packet.
+
 ## TCP and UDP rules (P3-07)
 
 ```bash

@@ -125,6 +125,12 @@ func wantAuditExportSequence(t *testing.T, ids []string, first, step int) {
 }
 
 func TestAuditAPI_ExportRowLimit(t *testing.T) {
+	synctest.Test(t, testExportRowLimit)
+}
+
+// The clock of the bubble stands still while the export works, so that a slow
+// machine reaches the row limit before the limit of 8 s (ADR-210).
+func testExportRowLimit(t *testing.T) {
 	f := newFixture(t)
 	f.addUser("boss", ownerGrant)
 	owner, _, _ := f.enroll("boss")
@@ -151,6 +157,10 @@ func TestAuditAPI_ExportRowLimit(t *testing.T) {
 }
 
 func TestAuditAPI_ExportOneRowBelowLimit(t *testing.T) {
+	synctest.Test(t, testExportOneRowBelowLimit)
+}
+
+func testExportOneRowBelowLimit(t *testing.T) {
 	f := newFixture(t)
 	f.addUser("boss", ownerGrant)
 	owner, _, _ := f.enroll("boss")

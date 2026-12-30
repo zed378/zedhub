@@ -30,7 +30,7 @@ A change that makes a `NOW` claim false updates this table and both pages in the
 | C-16 | The console covers every management function of the API | Round 98 record, `contract.test.ts` | NOW |
 | C-17 | Automated browser tests check the console; no screen reader or released browser was used | Round 98; PG-59 | NOW, required with C-16 |
 | C-18 | The Windows agent is written but has not carried traffic on a real computer | Round 101 record, W-01 to W-08 open | NOW |
-| C-19 | The macOS agent is in progress and does not start yet | ADR-223 consequences; parts in `internal/agent` | NOW |
+| C-19 | The macOS agent is written but has never run on a Mac | Round 107 record, M-01 to M-10 open | NOW |
 | C-20 | No release or download exists | GitHub and P5-08 TODO | NOW |
 | C-21 | Not used in production | `AGENTS.md`, `TASKS/PROGRESS.md` | NOW |
 | C-22 | The controller decides membership; whoever takes it over can add a device | AB-24; `docs/SECURITY/00` section 5 | NOW, required |

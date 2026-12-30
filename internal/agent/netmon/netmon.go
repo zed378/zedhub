@@ -89,9 +89,9 @@ func (c Change) Affected(local, remote net.Addr) bool {
 
 // Config configures a Monitor.
 type Config struct {
-	Overlay    string       // interface to ignore
-	OnChange   func(Change) // called from Run, never concurrently, never with a lock held
-	OnDegraded func()       // kernel notifications lost or unavailable; at most once until they work again
+	Overlay    func() string // the interface to ignore, as the system calls it now
+	OnChange   func(Change)  // called from Run, never concurrently, never with a lock held
+	OnDegraded func()        // kernel notifications lost or unavailable; at most once until they work again
 }
 
 // Monitor watches host addresses and default routes and calls Config.OnChange
@@ -156,7 +156,7 @@ func (netState) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, diag.Reda
 func (netState) LogValue() slog.Value       { return slog.StringValue(diag.Redacted) }
 
 type overlayTracker struct {
-	name    string
+	name    func() string
 	lookup  func(string) (uint32, bool)
 	lastIdx uint32
 }
@@ -165,10 +165,11 @@ type overlayTracker struct {
 // interface, accounting for disappearance (trailing delete) and re-creation
 // under a new index.
 func (o *overlayTracker) isOverlayAddr(ev netlinkEvent) bool {
-	if o.name == "" || !ev.isAddr {
+	name := overlayName(o.name)
+	if name == "" || !ev.isAddr {
 		return false
 	}
-	curIdx, exists := o.lookup(o.name)
+	curIdx, exists := o.lookup(name)
 	if exists {
 		o.lastIdx = curIdx
 		return ev.ifIndex == curIdx
@@ -346,8 +347,15 @@ func (r *runner) scheduleCooldown(now time.Time) {
 	}
 }
 
+func overlayName(name func() string) string {
+	if name == nil {
+		return ""
+	}
+	return name()
+}
+
 func (r *runner) compare(now time.Time) {
-	cur, err := r.m.readState(r.m.cfg.Overlay)
+	cur, err := r.m.readState(overlayName(r.m.cfg.Overlay))
 	if err != nil {
 		// A failed read is no change; only flush a change already confirmed earlier.
 		if r.pendingChange && (!r.hasLastCall || now.Sub(r.lastCall) >= minInterval) {

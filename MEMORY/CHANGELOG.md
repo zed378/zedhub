@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 107, macOS agent
+
+- `zedhubd` has all its parts for macOS: a `utun` tunnel, resolver files and a LaunchDaemon (ADR-223). It has never run on a Mac.
+- `zedhub status` shows the interface name on Windows and macOS.
+
+Evidence: [round 107 record](records/2026-12-30-P4-07-round107-macos-tunnel.md).
+
 ## 2026-12-30: Landing page and mark
 
 - `site/` holds a landing page in English and Indonesian. It is not published (ADR-224).

@@ -20,6 +20,9 @@ func loadFile(path string) (*Config, error) {
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
+	if err := checkSupported(cfg); err != nil {
+		return nil, err
+	}
 	if err := verifyReferencedFiles(cfg); err != nil {
 		return nil, ErrInvalidConfig
 	}

@@ -73,10 +73,30 @@ func TestDiscoveryApplierReportsOnlyInstalledViews(t *testing.T) {
 }
 
 func TestDiscoveryWithoutDeviceOrReceiverIsIdle(t *testing.T) {
-	s := newDiscovery(struct{}{}, "zhlab-wg", &lateRelayMaps{}, &overlayAddrs{}, nil)
+	s := newDiscovery(struct{}{}, adapterName(struct{}{}, "zhlab-wg"), &lateRelayMaps{}, &overlayAddrs{}, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	err := runWithDiscovery(ctx, s.Run, func(context.Context) error { cancel(); return nil })
 	if err != nil || len(s.Snapshot().Candidates) != 0 {
 		t.Fatalf("err = %v, candidates = %d", err, len(s.Snapshot().Candidates))
+	}
+}
+
+type namedDataplane struct{ name string }
+
+func (n *namedDataplane) AdapterName() string { return n.name }
+
+// macOS names the tunnel only when it starts (ADR-223).
+func TestAdapterNameFollowsTheSystem(t *testing.T) {
+	dp := &namedDataplane{}
+	name := adapterName(dp, "zedhub0")
+	if got := name(); got != "zedhub0" {
+		t.Fatalf("before the start = %q", got)
+	}
+	dp.name = "utun7"
+	if got := name(); got != "utun7" {
+		t.Fatalf("running = %q", got)
+	}
+	if got := adapterName(struct{}{}, "zedhub0")(); got != "zedhub0" {
+		t.Fatalf("Linux = %q", got)
 	}
 }

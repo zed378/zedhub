@@ -19,6 +19,10 @@ import (
 	"github.com/zed378/zedhub/internal/agent/winservice"
 )
 
+var platformServiceText = serviceText{
+	folder: "Program Files", installed: "service installed; start it with: sc.exe start zedhubd",
+}
+
 func runMain() int {
 	service, err := svc.IsWindowsService()
 	if err != nil || !service {
@@ -58,16 +62,9 @@ func platformInstall(_ context.Context, configPath string) error {
 }
 
 func platformUninstall(ctx context.Context) error {
-	err := serviceError(winservice.Uninstall(ctx))
-	if err != nil && !errors.Is(err, errNotInstalled) {
-		return err
-	}
-	// A crashed agent can leave its rule, which would break name lookups. This
-	// also runs without a service, so that the command can be repeated.
-	if hostdns.New(hostdns.Options{}).Restore(ctx) != nil {
-		return errDNSRule
-	}
-	return err
+	return uninstallAndRestore(ctx, func(ctx context.Context) error {
+		return serviceError(winservice.Uninstall(ctx))
+	}, hostdns.New(hostdns.Options{}).Restore)
 }
 
 func serviceError(err error) error {

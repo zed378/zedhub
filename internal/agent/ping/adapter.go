@@ -31,7 +31,7 @@ type Authorization interface {
 // cancellation all stop the bound probe (P1-10/P1-12, AB-05).
 type Adapter struct {
 	lifetime context.Context
-	ifname   string
+	ifname   func() string
 	auth     Authorization
 	slots    chan struct{}
 	probe    func(context.Context, string, netip.Addr, uint32, time.Duration) ([]Result, error)
@@ -40,8 +40,9 @@ type Adapter struct {
 // NewAdapter requires the verified owned tunnel name; it chooses no production
 // interface name (PG-32). Cancel lifetime before runtime teardown. Authorization
 // remains responsible for per-peer invalidation within that runtime lifetime.
-func NewAdapter(lifetime context.Context, ifname string, auth Authorization) (*Adapter, error) {
-	if !validInterface(ifname) {
+// ifname is asked for each probe, because macOS names the tunnel when it starts.
+func NewAdapter(lifetime context.Context, ifname func() string, auth Authorization) (*Adapter, error) {
+	if ifname == nil || !validInterface(ifname()) {
 		return nil, ErrInterfaceRequired
 	}
 	if lifetime == nil || auth == nil {
@@ -100,7 +101,7 @@ func (a *Adapter) Probe(ctx context.Context, target netip.Addr, family Family, c
 	if ctx.Err() != nil || a.lifetime.Err() != nil || scope.Err() != nil {
 		return nil, ErrProbeUnauthorized
 	}
-	results, err := a.probe(ctx, a.ifname, target, count, timeout)
+	results, err := a.probe(ctx, a.ifname(), target, count, timeout)
 	// Preserve expiry rather than reporting callback cancellation when both
 	// the authorization deadline and its cancellation callback fire (AB-05).
 	if scope.Err() != nil {

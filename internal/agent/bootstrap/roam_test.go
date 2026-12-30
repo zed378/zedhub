@@ -21,7 +21,7 @@ func TestRoaming_AddressesBeforeConnections(t *testing.T) {
 		}
 	}
 	events := &roamEvents{}
-	r := newRoaming("zedhub0", events, []func(){step("discovery"), step("ports")}, []func(affectedFunc){closes("relay"), closes("control")})
+	r := newRoaming(func() string { return "zedhub0" }, events, []func(){step("discovery"), step("ports")}, []func(affectedFunc){closes("relay"), closes("control")})
 	r.react(func(_, _ net.Addr) bool { return true })
 	if want := []string{"discovery", "ports", "relay", "control"}; !slices.Equal(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)

@@ -34,7 +34,7 @@ type Config struct {
 	Interfaces candidate.InterfaceProvider
 	// OverlayInterface is the managed overlay interface name excluded from
 	// local candidates (P2-01 section 12).
-	OverlayInterface string
+	OverlayInterface func() string
 	// OverlayAddrs returns the node's own assigned overlay addresses excluded
 	// from local candidates (P2-01 section 12).
 	OverlayAddrs func() []netip.Addr
@@ -350,8 +350,12 @@ func (s *Service) refreshLocal(port uint16) {
 	if s.cfg.OverlayAddrs != nil {
 		overlayAddrs = s.cfg.OverlayAddrs()
 	}
+	var overlayName string
+	if s.cfg.OverlayInterface != nil {
+		overlayName = s.cfg.OverlayInterface()
+	}
 	addrs, _, err := candidate.LocalAddresses(s.interfaces, candidate.Exclude{
-		OverlayInterface: s.cfg.OverlayInterface,
+		OverlayInterface: overlayName,
 		OverlayAddrs:     overlayAddrs,
 	})
 	if err != nil {

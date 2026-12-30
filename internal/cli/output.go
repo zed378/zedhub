@@ -115,6 +115,7 @@ type statusResult struct {
 	KeyExpires          int64        `json:"keyExpires,omitempty"`
 	KeyExpiringSoon     bool         `json:"keyExpiringSoon,omitempty"`
 	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
+	InterfaceName       string       `json:"interfaceName,omitempty"`
 	DNSState            string       `json:"dnsState,omitempty"`
 	DNSBaseDomain       string       `json:"dnsBaseDomain,omitempty"`
 	AdvertisedRoutes    []string     `json:"advertisedRoutes,omitempty"`
@@ -144,6 +145,7 @@ type statusWire struct {
 	KeyExpires          int64        `json:"keyExpires,omitempty"`
 	KeyExpiringSoon     bool         `json:"keyExpiringSoon,omitempty"`
 	KeyChangePending    bool         `json:"keyChangePending,omitempty"`
+	InterfaceName       string       `json:"interfaceName,omitempty"`
 	DNSState            string       `json:"dnsState,omitempty"`
 	DNSBaseDomain       string       `json:"dnsBaseDomain,omitempty"`
 	AdvertisedRoutes    []string     `json:"advertisedRoutes,omitempty"`
@@ -759,7 +761,7 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 		}
 	}
 	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers,
-		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain,
+		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, InterfaceName: wire.InterfaceName, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain,
 		AdvertisedRoutes: wire.AdvertisedRoutes, AdvertisedState: wire.AdvertisedState, ForwardingOff: wire.ForwardingOff, RouteConflicts: wire.RouteConflicts,
 		ExitOffered: wire.ExitOffered, ExitOfferedState: wire.ExitOfferedState, ExitForwardingOff: wire.ExitForwardingOff,
 		ExitSelected: wire.ExitSelected, ExitState: wire.ExitState, ExitAllowLAN: wire.ExitAllowLAN, ExitBlockedFamilies: wire.ExitBlockedFamilies, ExitDNS: wire.ExitDNS}
@@ -782,6 +784,7 @@ func redactStatus(s statusResult) statusResult {
 	s.State = safeText(s.State)
 	s.NodeID = safeText(s.NodeID)
 	s.NetworkID = safeText(s.NetworkID)
+	s.InterfaceName = safeText(s.InterfaceName)
 	s.DNSState = safeText(s.DNSState)
 	s.DNSBaseDomain = safeText(s.DNSBaseDomain)
 	s.AdvertisedState = safeText(s.AdvertisedState)
@@ -837,6 +840,9 @@ func statusText(s statusResult) string {
 	}
 	if s.KeyChangePending {
 		text.WriteString("New keys wait for the controller to accept them.\n")
+	}
+	if s.InterfaceName != "" {
+		fmt.Fprintf(&text, "Interface: %s\n", s.InterfaceName)
 	}
 	if s.ExitState != "" && s.DNSState != "" && s.DNSBaseDomain == "" {
 		fmt.Fprintf(&text, "DNS through the exit node: %s\n", s.DNSState)

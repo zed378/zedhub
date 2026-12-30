@@ -1,4 +1,4 @@
-//go:build linux || windows
+//go:build linux || windows || darwin
 
 package bootstrap
 
@@ -237,6 +237,7 @@ func (v *localViews) Status(ctx context.Context) (lifecycle.Status, error) {
 		status.KeyChangePending, _ = v.rekey.Staged()
 	}
 	if s := v.slot.get(); err == nil && s != nil {
+		status.InterfaceName = adapterName(v.dataplane, "")()
 		status.DNSState, status.DNSBaseDomain = s.dns.status()
 		s.subnets.fill(&status)
 		v.exits.fill(&status)

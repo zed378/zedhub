@@ -209,7 +209,7 @@ Denied `LOCAL_PEERCRED` checks log `DET-09` as on Linux. Kernel socket permissio
 |---|---|
 | M-01 | `--install-service`, start, stop, crash restart, `--uninstall-service`; refuse writable binary or parent dir |
 | M-02 | Enroll, `up`, `status`, `ping`, `netcheck`, `metrics` against Linux controller and peer; verify `utunN` name propagation |
-| M-03 | Read back `utunN` addresses, routes, MTU, and `AllowedIPs` |
+| M-03 | Read back `utunN` addresses, routes, MTU, and `AllowedIPs`; reach the own overlay address from the same Mac |
 | M-04 | Direct and relay path, Wi-Fi/Ethernet switch, `IP_BOUND_IF` with overlapping subnet route |
 | M-05 | Allowed and refused ping, TCP, and UDP from a hostile peer |
 | M-06 | Normal user, non-root admin, and `operatorGroup` member test Unix socket (`LOCAL_PEERCRED`) and state files. Read the owner and mode of `/private/var/run`: the agent refuses a parent that a group can write to |

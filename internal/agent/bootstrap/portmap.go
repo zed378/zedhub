@@ -26,12 +26,13 @@ type portMapping struct{ service *portmap.Service }
 
 func newPortMapping(cfg *config.Config, dataplane any, finder *discovery.Service, overlay func() []netip.Prefix, onEvent func(portmap.Protocol, portmap.Reason)) *portMapping {
 	source, ok := dataplane.(muxBindSource)
+	ifname := adapterName(dataplane, cfg.InterfaceName)
 	if !cfg.PortMapping || !ok {
 		return &portMapping{}
 	}
 	return &portMapping{service: portmap.New(portmap.Config{
 		Clients: portmap.DefaultClients(),
-		Gateway: func() (portmap.Gateway, bool) { return portmap.DefaultGateway(cfg.InterfaceName) },
+		Gateway: func() (portmap.Gateway, bool) { return portmap.DefaultGateway(ifname()) },
 		Port: func() uint16 {
 			// A starting device has a random port for a moment.
 			if m := source.MuxBind(); m != nil && m.Port() == cfg.ListenPort {

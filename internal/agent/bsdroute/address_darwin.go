@@ -73,7 +73,10 @@ func controlSocket(family int) (int, error) {
 }
 
 func ioctl(fd int, number uint, data []byte) error {
-	_, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), uintptr(number), uintptr(unsafe.Pointer(&data[0]))) // #nosec G103 -- the request number fixes the length of data
+	// x/sys exports no wrapper for these requests, and libSystem needs cgo.
+	//lint:ignore SA1019 see above
+	trap := uintptr(unix.SYS_IOCTL)                                                                    //nolint:staticcheck // SA1019, see above
+	_, _, errno := unix.Syscall(trap, uintptr(fd), uintptr(number), uintptr(unsafe.Pointer(&data[0]))) // #nosec G103 -- the request number fixes the length of data
 	runtime.KeepAlive(data)
 	if errno != 0 {
 		return errno

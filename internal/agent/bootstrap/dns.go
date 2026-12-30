@@ -51,7 +51,7 @@ type dnsService struct {
 	host   hostResolver
 	manual bool
 	listen netip.AddrPort
-	ifname string
+	ifname func() string
 	events dnsEvents
 	check  time.Duration
 	wake   chan struct{}
@@ -186,7 +186,7 @@ func (s *dnsService) reconcile(ctx context.Context) {
 		s.report(dnsUnavailable, "modified_externally", true)
 		return
 	}
-	err := s.host.Apply(ctx, hostdns.Config{Interface: s.ifname, Listen: s.listen, Domains: routingDomains(want, exit)})
+	err := s.host.Apply(ctx, hostdns.Config{Interface: s.ifname(), Listen: s.listen, Domains: routingDomains(want, exit)})
 	s.storePrevious()
 	if !errors.Is(err, hostdns.ErrUnavailable) {
 		s.applied = true // also after a failure in the middle

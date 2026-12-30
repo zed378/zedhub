@@ -390,7 +390,7 @@ func TestStoppingDuringHandshakeAndSelfPeerRejected(t *testing.T) {
 
 func TestLifecycleAndPingAdapterWiring(t *testing.T) {
 	a, views, _, _, _ := fixture(t)
-	pinger, err := ping.NewAdapter(t.Context(), "zhlab0", a)
+	pinger, err := ping.NewAdapter(t.Context(), func() string { return "zhlab0" }, a)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -84,10 +84,55 @@ func TestAB21_ServiceErrors(t *testing.T) {
 }
 
 func TestServiceUnsupported(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		t.Skip("the real commands would change this computer")
 	}
 	if !errors.Is(platformInstall(t.Context(), ""), bootstrap.ErrUnsupported) || !errors.Is(platformUninstall(t.Context()), bootstrap.ErrUnsupported) {
 		t.Fatal("a service on a system without support")
+	}
+}
+
+func TestServiceInstallationMessage(t *testing.T) {
+	useServices(t, func(context.Context, string) error { return nil }, func(context.Context) error { return nil })
+	var stdout, stderr bytes.Buffer
+	if code := runInstall(t.Context(), defaultConfigPath, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("code %d, stderr %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), platformServiceText.installed) {
+		t.Fatalf("installation message = %q", stdout.String())
+	}
+	if runtime.GOOS == "darwin" && (strings.Contains(stdout.String(), "sc.exe") || strings.Contains(errProgram.Error(), "Program Files")) {
+		t.Fatalf("Windows instructions on macOS: %q, %v", stdout.String(), errProgram)
+	}
+}
+
+func TestUninstallRestoresDNSWhenServiceMissing(t *testing.T) {
+	for _, removeErr := range []error{nil, errNotInstalled, errBusy, errDenied} {
+		var calls []string
+		got := uninstallAndRestore(t.Context(), func(context.Context) error {
+			calls = append(calls, "remove")
+			return removeErr
+		}, func(context.Context) error {
+			calls = append(calls, "restore")
+			return nil
+		})
+		wantCalls := 1
+		if removeErr == nil || errors.Is(removeErr, errNotInstalled) {
+			wantCalls = 2
+		}
+		if got != removeErr || len(calls) != wantCalls || calls[0] != "remove" || wantCalls == 2 && calls[1] != "restore" {
+			t.Fatalf("remove %v: got %v, calls %v", removeErr, got, calls)
+		}
+	}
+}
+
+func TestAB21_UninstallDNSFailure(t *testing.T) {
+	for _, removeErr := range []error{nil, errNotInstalled} {
+		err := uninstallAndRestore(t.Context(), func(context.Context) error { return removeErr }, func(context.Context) error {
+			return errors.New("SYNTHETIC_ERROR_MARKER")
+		})
+		if err != errDNSRule || strings.Contains(err.Error(), "MARKER") {
+			t.Fatalf("error = %v", err)
+		}
 	}
 }

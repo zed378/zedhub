@@ -3,13 +3,8 @@
 package config
 
 import (
-	"errors"
-
 	"github.com/zed378/zedhub/internal/agent/winfile"
 )
-
-// ErrUnsupportedSetting names the settings that the Windows agent lacks (PG-62).
-var ErrUnsupportedSetting = errors.New("advertiseRoutes, advertiseExit and the dnsMode values systemd-resolved and resolv.conf are not supported on Windows")
 
 func loadFile(path string) (*Config, error) {
 	data, err := winfile.ReadPrivate(path, maxConfigBytes)
@@ -20,8 +15,8 @@ func loadFile(path string) (*Config, error) {
 	if err != nil {
 		return nil, ErrInvalidConfig
 	}
-	if len(cfg.AdvertiseRoutes) != 0 || len(cfg.AdvertiseExit) != 0 || cfg.DNSMode == DNSModeResolved || cfg.DNSMode == DNSModeFile {
-		return nil, ErrUnsupportedSetting
+	if err := checkSupported(cfg); err != nil {
+		return nil, err
 	}
 	if cfg.ProxyFile != "" {
 		if _, err := winfile.ReadShared(cfg.ProxyFile, maxConfigBytes); err != nil {

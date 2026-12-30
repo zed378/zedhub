@@ -65,7 +65,7 @@ func TestAB21_PingSocketAdapterRejectsUnboundFallbackAndSecretErrors(t *testing.
 			if deny {
 				auth.err = errors.New("SYNTHETIC_SECRET_PING_AUTHORIZATION")
 			}
-			adapter, err := ping.NewAdapter(context.Background(), missingInterface, auth)
+			adapter, err := ping.NewAdapter(context.Background(), func() string { return missingInterface }, auth)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +91,7 @@ func TestAB05_PingSocketAdapterRefusesExpiredGrant(t *testing.T) {
 	scope, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 	auth := &pingBoundaryAuthorization{scope: scope}
-	adapter, err := ping.NewAdapter(context.Background(), "zhlab-u131none", auth)
+	adapter, err := ping.NewAdapter(context.Background(), func() string { return "zhlab-u131none" }, auth)
 	if err != nil {
 		t.Fatal(err)
 	}

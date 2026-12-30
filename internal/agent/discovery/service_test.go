@@ -476,7 +476,7 @@ func TestOwnOverlayAddressAndInterfaceExcluded(t *testing.T) {
 		svc := New(Config{
 			Bind:             func() STUNBind { return bind },
 			Interfaces:       ifaces,
-			OverlayInterface: "zedhub0",
+			OverlayInterface: func() string { return "zedhub0" },
 			OverlayAddrs:     func() []netip.Addr { return []netip.Addr{self4, self6} },
 			Clock:            clk,
 		})
@@ -813,7 +813,7 @@ func TestRedactionStringAndLogValue(t *testing.T) {
 					{Name: ifaceName, Flags: net.FlagUp, Addrs: []netip.Addr{lanAddr}},
 				},
 			},
-			OverlayInterface: overlayName,
+			OverlayInterface: func() string { return overlayName },
 			OverlayAddrs:     func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("100.64.0.77")} },
 			Clock:            clk,
 		}

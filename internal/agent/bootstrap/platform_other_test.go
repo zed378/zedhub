@@ -1,4 +1,4 @@
-//go:build !linux && !windows
+//go:build !linux && !windows && !darwin
 
 package bootstrap_test
 
@@ -18,7 +18,7 @@ import (
 
 // TestAB10_PlatformStubsRefuseOperations protects the P1 Linux boundary: cross
 // compilation must not turn unavailable host controls into success (ADR-033,
-// P1-10). macOS has custody and a socket, but no data plane yet (ADR-223). Cleanup-only Close methods own no resources on these stubs.
+// P1-10). Cleanup-only Close methods own no resources on these stubs.
 func TestAB10_PlatformStubsRefuseOperations(t *testing.T) {
 	ctx := context.Background()
 	device, nft := &wg.Manager{}, &filter.NFTManager{}

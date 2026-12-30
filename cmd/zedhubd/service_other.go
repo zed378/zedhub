@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package main
 
@@ -8,6 +8,10 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/bootstrap"
 )
+
+var platformServiceText = serviceText{
+	folder: "a root-owned program directory", installed: "service installed",
+}
 
 func runMain() int { return runProcess(os.Args[1:], os.Stdout, os.Stderr) }
 

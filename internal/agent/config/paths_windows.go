@@ -8,6 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// DefaultDNSListen is the loopback address of the resolver (ADR-209, initial value).
+const DefaultDNSListen = "127.0.0.55:53"
+
 var (
 	// DefaultPath is the configuration used without --config (ADR-112).
 	DefaultPath = programData("agent.json")

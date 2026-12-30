@@ -18,7 +18,7 @@ func (f probeAuthorization) ProbeContext(ctx context.Context, target netip.Addr)
 
 func authorizedAdapter(t *testing.T, lifetime, scope context.Context) *Adapter {
 	t.Helper()
-	a, err := NewAdapter(lifetime, "zhlab-wg", probeAuthorization(func(context.Context, netip.Addr) (context.Context, error) {
+	a, err := NewAdapter(lifetime, func() string { return "zhlab-wg" }, probeAuthorization(func(context.Context, netip.Addr) (context.Context, error) {
 		return scope, nil
 	}))
 	if err != nil {
@@ -111,7 +111,7 @@ func TestAB05_AdapterCancelsOwnedProbe(t *testing.T) {
 }
 
 func TestAB21_AdapterRejectsUnsafeInputsAndSanitizesErrors(t *testing.T) {
-	if _, err := NewAdapter(context.Background(), "../SYNTHETIC_SECRET", nil); !errors.Is(err, ErrInterfaceRequired) {
+	if _, err := NewAdapter(context.Background(), func() string { return "../SYNTHETIC_SECRET" }, nil); !errors.Is(err, ErrInterfaceRequired) {
 		t.Fatal("unsafe interface accepted")
 	}
 	scope, cancel := context.WithTimeout(context.Background(), time.Hour)
@@ -139,7 +139,7 @@ func TestAB21_AdapterRejectsUnsafeInputsAndSanitizesErrors(t *testing.T) {
 		func(context.Context, netip.Addr) (context.Context, error) { return nil, nil },
 		func(context.Context, netip.Addr) (context.Context, error) { return context.Background(), nil },
 	} {
-		a, err := NewAdapter(context.Background(), "zhlab-wg", auth)
+		a, err := NewAdapter(context.Background(), func() string { return "zhlab-wg" }, auth)
 		if err != nil {
 			t.Fatal(err)
 		}

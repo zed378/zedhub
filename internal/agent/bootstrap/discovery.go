@@ -15,6 +15,20 @@ import (
 // muxBindSource is the part of the WireGuard manager that shares its socket.
 type muxBindSource interface{ MuxBind() *wg.MuxBind }
 
+// adapterName tells how the system calls the tunnel. Only macOS chooses the name
+// itself, so it is the configured one while no other is known.
+func adapterName(dataplane any, configured string) func() string {
+	named, _ := dataplane.(interface{ AdapterName() string })
+	return func() string {
+		if named != nil {
+			if name := named.AdapterName(); name != "" {
+				return name
+			}
+		}
+		return configured
+	}
+}
+
 type viewNotifier interface {
 	NotifyRelayMapChanged()
 	NotifyBindChanged()
@@ -72,7 +86,7 @@ func (m *lateRelayMaps) RelayMap() *controlv1.RelayMap {
 	return m.receiver.RelayMap()
 }
 
-func newDiscovery(dataplane any, ifname string, maps discovery.RelayMapReader, overlay *overlayAddrs, onRound func(map[netip.AddrPort]time.Duration)) *discovery.Service {
+func newDiscovery(dataplane any, ifname func() string, maps discovery.RelayMapReader, overlay *overlayAddrs, onRound func(map[netip.AddrPort]time.Duration)) *discovery.Service {
 	source, _ := dataplane.(muxBindSource)
 	return discovery.New(discovery.Config{
 		Bind: func() discovery.STUNBind {

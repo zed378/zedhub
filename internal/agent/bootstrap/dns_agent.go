@@ -1,4 +1,4 @@
-//go:build linux || windows
+//go:build linux || windows || darwin
 
 package bootstrap
 
@@ -12,14 +12,14 @@ import (
 	agentnetmap "github.com/zed378/zedhub/internal/agent/netmap"
 )
 
-func newDNSService(cfg *config.Config, events dnsEvents) (*dnsService, error) {
+func newDNSService(cfg *config.Config, ifname func() string, events dnsEvents) (*dnsService, error) {
 	listen, err := netip.ParseAddrPort(cfg.DNSListen)
 	if err != nil {
 		return nil, ErrStartup
 	}
 	return &dnsService{
 		host: hostdns.New(hostdns.Options{StateDir: cfg.StateDir, Mode: hostdns.Mode(cfg.DNSMode)}), manual: cfg.DNSMode == config.DNSModeNone,
-		listen: listen, ifname: cfg.InterfaceName, events: events, check: dnsCheckInterval, wake: make(chan struct{}, 1),
+		listen: listen, ifname: ifname, events: events, check: dnsCheckInterval, wake: make(chan struct{}, 1),
 	}, nil
 }
 

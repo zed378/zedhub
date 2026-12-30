@@ -44,8 +44,8 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	flags.StringVar(&socketPath, "socket", "", "local control socket path")
 	flags.BoolVar(&resetIdentity, "reset-identity", false, "remove this node's identity and keys, then exit (ADR-162)")
 	flags.BoolVar(&endExit, "clear-exit", false, "stop using the selected exit node, then exit (ADR-216)")
-	flags.BoolVar(&install, "install-service", false, "install the Windows service, then exit (ADR-218)")
-	flags.BoolVar(&uninstall, "uninstall-service", false, "stop and remove the Windows service, then exit (ADR-218)")
+	flags.BoolVar(&install, "install-service", false, "install the system service, then exit (ADR-218, ADR-223)")
+	flags.BoolVar(&uninstall, "uninstall-service", false, "stop and remove the system service, then exit (ADR-218, ADR-223)")
 	flags.BoolVar(&showVersion, "version", false, "show version")
 	flags.BoolVar(&showHelp, "help", false, "show help")
 	flags.BoolVar(&showHelp, "h", false, "show help")
@@ -73,7 +73,7 @@ func runCommand(ctx context.Context, args []string, stdout, stderr io.Writer, st
 		return 2
 	}
 	if showHelp {
-		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--config path] [--socket path]\n       zedhubd --reset-identity [--config path]   remove this node's identity and keys (daemon stopped)\n       zedhubd --clear-exit [--config path]       stop using the selected exit node (daemon stopped)\n       zedhubd --install-service [--config path]  install the Windows service (elevated prompt)\n       zedhubd --uninstall-service                stop and remove the Windows service (elevated prompt)\n       zedhubd [--version|-version|--help]"); err != nil {
+		if _, err := fmt.Fprintln(stdout, "Usage: zedhubd [--config path] [--socket path]\n       zedhubd --reset-identity [--config path]   remove this node's identity and keys (daemon stopped)\n       zedhubd --clear-exit [--config path]       stop using the selected exit node (daemon stopped)\n       zedhubd --install-service [--config path]  install the system service (administrator/root)\n       zedhubd --uninstall-service                stop and remove the system service (administrator/root)\n       zedhubd [--version|-version|--help]"); err != nil {
 			return 1
 		}
 		return 0

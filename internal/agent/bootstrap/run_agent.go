@@ -1,4 +1,4 @@
-//go:build linux || windows
+//go:build linux || windows || darwin
 
 package bootstrap
 
@@ -259,7 +259,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	}
 	p.managed = managed
 	diagnostics := &localViews{rekey: p.rekey, slot: slot, managed: managed, dataplane: dp, exits: exits, metrics: events.metrics}
-	probe, err := ping.NewAdapter(context.WithoutCancel(ctx), cfg.InterfaceName, diagnostics)
+	probe, err := ping.NewAdapter(context.WithoutCancel(ctx), adapterName(dp, cfg.InterfaceName), diagnostics)
 	if err != nil {
 		return p, ErrStartup
 	}
@@ -429,10 +429,11 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	if err != nil {
 		return nil, ErrStartup
 	}
-	finder := newDiscovery(dp, cfg.InterfaceName, maps, overlay, paths.selector.NotifySTUNRound)
+	ifname := adapterName(dp, cfg.InterfaceName)
+	finder := newDiscovery(dp, ifname, maps, overlay, paths.selector.NotifySTUNRound)
 	paths.discovery = finder
 	ports := newPortMapping(cfg, dp, finder, paths.overlayPrefixes, events.PortMapping)
-	names, err := newDNSService(cfg, events)
+	names, err := newDNSService(cfg, ifname, events)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +471,7 @@ func newSession(ctx context.Context, cfg *config.Config, rec identity.Record, ke
 	}
 	hints.client.Store(client)
 	paths.client.Store(client)
-	roam := newRoaming(cfg.InterfaceName, events,
+	roam := newRoaming(ifname, events,
 		[]func(){finder.NetworkChanged, ports.networkChanged, paths.prober.NetworkChanged, names.networkChanged, exits.networkChanged, subnets.networkChanged},
 		[]func(affectedFunc){paths.manager.NetworkChanged, client.NetworkChanged})
 	return &session{record: rec, installer: installer, receiver: receiver, control: client, views: views, discovery: finder, ports: ports, disco: prober, paths: paths, roaming: roam, dns: names, subnets: subnets, exits: exits, tornDown: true}, nil

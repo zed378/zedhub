@@ -89,7 +89,7 @@ func freeLoopback(t *testing.T) netip.AddrPort {
 func testDNSService(t *testing.T, host *fakeHostDNS) (*dnsService, *dnsEventLog) {
 	t.Helper()
 	events := &dnsEventLog{}
-	s := &dnsService{host: host, listen: freeLoopback(t), ifname: "zedhub0", events: events, check: time.Hour, wake: make(chan struct{}, 1)}
+	s := &dnsService{host: host, listen: freeLoopback(t), ifname: func() string { return "zedhub0" }, events: events, check: time.Hour, wake: make(chan struct{}, 1)}
 	host.listening = func() bool { _, ok := lookupA(s.listen, "db.team.zedhub.internal."); return ok }
 	t.Cleanup(s.closeServer)
 	return s, events

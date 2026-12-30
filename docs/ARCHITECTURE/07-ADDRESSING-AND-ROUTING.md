@@ -137,7 +137,7 @@ All numbers below are `initial value`:
 - **Connections from the LAN:** Only overlay devices open connections to the LAN, and replies return. LAN hosts cannot open connections to overlay devices.
 - **Router's own addresses:** The router's own LAN addresses are not reachable through its subnet route. Use its overlay addresses instead. Tunnel-to-tunnel forwarding through a router is dropped.
 - **Exit nodes:** `0.0.0.0/0` and `::/0` are no subnet routes. See [exit nodes](#exit-nodes--phase-4).
-- **Non-Linux agents:** Windows and macOS do not support subnet routes in P4-04.
+- **Non-Linux agents:** Windows and macOS cannot offer subnet routes (PG-62). They can use approved routes of other nodes; this has not run on either system yet.
 - **Discovery and dynamic routing:** No automatic LAN discovery, no implicit approval, no BGP/OSPF, and no L2 bridging.
 
 ## Exit nodes — Phase 4

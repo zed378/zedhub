@@ -599,7 +599,7 @@ func TestOverlayIgnoredAcrossLifecycle(t *testing.T) {
 		events := make(chan netlinkEvent, 16)
 		var calls atomic.Int32
 		m := newTestMonitor(Config{
-			Overlay:  "zh0",
+			Overlay:  func() string { return "zh0" },
 			OnChange: func(Change) { calls.Add(1) },
 		}, st.read, events)
 		m.overlayIndex = func(name string) (uint32, bool) {
@@ -661,7 +661,7 @@ func TestOverlayIndexReusedWhileAbsent(t *testing.T) {
 		events := make(chan netlinkEvent, 16)
 		var calls atomic.Int32
 		m := newTestMonitor(Config{
-			Overlay:  "zh0",
+			Overlay:  func() string { return "zh0" },
 			OnChange: func(Change) { calls.Add(1) },
 		}, st.read, events)
 		m.overlayIndex = func(string) (uint32, bool) {

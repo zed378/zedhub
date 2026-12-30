@@ -15,7 +15,7 @@ Zedhub is a self-hosted mesh VPN built on WireGuard. It gives your devices priva
 |---|---|---|
 | Agent `zedhubd` and CLI `zedhub` | Linux | Work in the NAT lab |
 | Agent and CLI | Windows 10 22H2 and 11, `amd64` | Written, but not run on a Windows test machine yet. No subnet routes or exit nodes ([guide](docs/DEVOPS/04-WINDOWS-AGENT.md)) |
-| Agent and CLI | macOS | In progress. `zedhubd` refuses to start |
+| Agent and CLI | macOS | Written, but never run on a Mac. No subnet routes or exit nodes ([guide](docs/DEVOPS/06-MACOS-AGENT.md)) |
 | Controller `zedhub-controller` with web console | Linux | Works in the lab. The console is tested in the browser engines of Playwright, not yet with a screen reader or released browsers |
 | Relay `zedhub-relay` | Linux | Works in the lab over TLS on TCP. A UDP relay is not built |
 | Linux packages | Linux | You can build them, but their installation is not tested |

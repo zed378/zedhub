@@ -54,6 +54,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-30 after round 106: P4-07 and P4-09 are IN PROGRESS. The macOS agent has its storage, socket, routes and network detection, compiled only ([record 105](../MEMORY/records/2026-12-30-P4-07-round105-macos-parts.md)). Linux packages can be built and inspected ([record 106](../MEMORY/records/2026-12-30-P4-09-round106-linux-packages.md)). Next: the tunnel, the resolver and the service on macOS, then images with Compose. The installation tests wait for a decision of the owner about containers on the lab VM.
 
+> State on 2026-12-30 after round 107: P4-07 stays IN PROGRESS. The macOS agent has all its parts and `zedhubd` no longer refuses to start there, but it has never run on a Mac ([record 107](../MEMORY/records/2026-12-30-P4-07-round107-macos-tunnel.md)). M-01 to M-10 need a Mac from the owner, as W-01 to W-08 need a Windows machine. Next: images and Compose files (P4-09).
+
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
 
 > State on 2026-12-28 after round 95: P4-04 is DONE for Linux agents. A node can offer the networks behind it, and an approved route together with a policy rule lets other devices reach them (ADR-214, migration 18, protocol 1.5, [record](../MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md)). The lab VM gate and `test/lab/subnet.sh` passed.

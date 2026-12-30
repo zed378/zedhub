@@ -26,8 +26,6 @@ const (
 	// DefaultInterfaceName is the managed Linux tunnel name (ADR-104).
 	DefaultInterfaceName  = "zedhub0"
 	maxInterfaceNameBytes = 15
-	// DefaultDNSListen is the loopback address of the resolver (ADR-209, initial value).
-	DefaultDNSListen = "127.0.0.55:53"
 )
 
 // Ways to change the resolver of the host (ADR-209). With DNSModeNone the

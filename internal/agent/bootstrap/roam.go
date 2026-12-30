@@ -20,7 +20,7 @@ type roaming struct {
 	connections []func(affectedFunc)
 }
 
-func newRoaming(overlay string, events discoEvents, addresses []func(), connections []func(affectedFunc)) *roaming {
+func newRoaming(overlay func() string, events discoEvents, addresses []func(), connections []func(affectedFunc)) *roaming {
 	r := &roaming{events: events, addresses: addresses, connections: connections}
 	r.monitor = netmon.New(netmon.Config{
 		Overlay:    overlay,

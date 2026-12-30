@@ -119,6 +119,9 @@ type Status struct {
 	KeyExpires       int64 `json:"keyExpires,omitempty"`
 	KeyExpiringSoon  bool  `json:"keyExpiringSoon,omitempty"`
 	KeyChangePending bool  `json:"keyChangePending,omitempty"`
+	// InterfaceName is what the system calls the tunnel. Linux always uses the
+	// configured name and leaves it out.
+	InterfaceName string `json:"interfaceName,omitempty"`
 	// DNSState is empty while the overlay is down (ADR-209).
 	DNSState      string `json:"dnsState,omitempty"`
 	DNSBaseDomain string `json:"dnsBaseDomain,omitempty"`

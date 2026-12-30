@@ -61,7 +61,10 @@ have no maintainer-script side effects. They use sorted Go tar headers and
 gzip with fixed timestamps and OS byte. nfpm uses gzip for both formats,
 a fixed RPM build host and `SOURCE_DATE_EPOCH` from the commit. Two builds
 on one host are not proof of Windows/Linux byte identity: that comparison
-and real Debian, Ubuntu and Fedora installation tests remain required.
+and tests on real hosts remain required. `test/packages/install/install.sh`
+tests two versions in containers of Debian, Ubuntu and Fedora, and `images.sh`
+the images. An rpm does not own the folders of the system, because Fedora
+refuses such a package.
 
 The controller and the relay also get `*.image.tar`, written by the helper
 without a container engine. It is an OCI layout with an extra `manifest.json`

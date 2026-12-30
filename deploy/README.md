@@ -19,7 +19,7 @@ for the authoritative deployment requirements.
 
 [`compose/controller.yaml`](compose/controller.yaml) and
 [`compose/relay.yaml`](compose/relay.yaml) run the images of `make packages`
-(ADR-222). No container engine has run them yet. The
+(ADR-222). The
 [Linux guide](../docs/DEVOPS/05-LINUX-INSTALLATION.md#containers) has the steps.
 
 ## Prometheus alerts

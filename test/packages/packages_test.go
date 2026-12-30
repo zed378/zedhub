@@ -170,7 +170,7 @@ func checkContents(t *testing.T, dir string) {
 		}
 		add("usr/share/doc/"+r.name+"/LICENSE", 0o644, false, source(t, "LICENSE"))
 		readme := a.files["usr/share/doc/"+r.name+"/README"].data
-		for _, want := range []string{"No signed release exists yet.", "Installation tests are still open.", "/usr/", "/etc/", "/var/lib/zedhub/" + r.state, r.service, version} {
+		for _, want := range []string{"No signed release exists yet.", "/usr/", "/etc/", "/var/lib/zedhub/" + r.state, r.service, version} {
 			if !bytes.Contains(readme, []byte(want)) {
 				t.Errorf("README missing %q", want)
 			}
@@ -183,6 +183,10 @@ func checkContents(t *testing.T, dir string) {
 			}
 		}
 		for dir := range dirs {
+			// Fedora refuses an rpm that owns the folders of the system.
+			if format == "rpm" && dir != "etc/zedhub" && !strings.HasPrefix(dir, "usr/share/doc/") {
+				continue
+			}
 			expected[dir] = member{name: dir, mode: 0o755, user: "root", group: "root", dir: true}
 		}
 		if len(a.files) != len(expected) {

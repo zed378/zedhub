@@ -237,17 +237,17 @@ func runWithAllDeps(
 		return exitOK
 	}
 
-	if cfg.Relay != nil {
-		if cfg.Feed == nil {
-			events.Start("config", true)
-			return exitError
-		}
-		if deps.reload == nil {
-			ch := make(chan os.Signal, 1)
-			signal.Notify(ch, syscall.SIGHUP)
-			defer signal.Stop(ch)
-			deps.reload = ch
-		}
+	if cfg.Relay != nil && cfg.Feed == nil {
+		events.Start("config", true)
+		return exitError
+	}
+	// Also without a certificate to reload: an unhandled SIGHUP ends the process,
+	// so "systemctl reload" would stop a relay that serves STUN only.
+	if deps.reload == nil {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGHUP)
+		defer signal.Stop(ch)
+		deps.reload = ch
 	}
 	var id relayIdentity
 	if cfg.Feed != nil {

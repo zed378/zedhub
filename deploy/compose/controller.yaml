@@ -1,4 +1,4 @@
-# Reference service for the controller (P4-09, ADR-222). Never tested with a container engine yet.
+# Reference service for the controller (P4-09, ADR-222).
 # Folders and options are those of the Linux package; see docs/DEVOPS/05-LINUX-INSTALLATION.md.
 name: zedhub-controller
 services:

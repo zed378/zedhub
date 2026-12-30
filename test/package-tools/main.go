@@ -518,7 +518,7 @@ func stage(work, name, arch, version string, epoch time.Time, files map[string]s
 		return cfg, err
 	}
 	texts["../LICENSE"] = license
-	readme := fmt.Sprintf("Zedhub %s (%s, Linux %s)\n\nNo signed release exists yet. Installation tests are still open.\n\n", version, name, arch)
+	readme := fmt.Sprintf("Zedhub %s (%s, Linux %s)\n\nNo signed release exists yet.\n\n", version, name, arch)
 	readme += "Files below usr/ and etc/ belong at /usr/ and /etc/. The service is not started or enabled on installation.\nConfigure /etc/zedhub with root-owned 0600 files, then enable " + service + " explicitly.\nState: /var/lib/zedhub/" + state + " (root, 0700). Removal and purge preserve keys, certificates and state.\nSee docs/DEVOPS/05-LINUX-INSTALLATION.md in the matching source checkout.\n"
 	texts["../README"] = []byte(readme)
 	for suffix, b := range texts {
@@ -630,6 +630,26 @@ func writeEntries(w io.Writer, items []content, epoch time.Time) (err error) {
 	return errors.Join(err, tw.Close())
 }
 
+// withoutSystemFolders drops the folders of the system. An rpm that owns /usr/bin
+// conflicts with the package "filesystem" of Fedora, which gives it another mode.
+func withoutSystemFolders(items []content) []content {
+	var kept []content
+	for _, c := range items {
+		if c.Type != "dir" || strings.HasPrefix(c.Dst, "/usr/share/doc/") || c.Dst == "/etc/zedhub" {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
+func writeYAML(name string, v any) error {
+	b, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, b, 0o600)
+}
+
 func build(input, output, nfpm string) error {
 	if runtime.Version() != pinnedGo {
 		return fmt.Errorf("require %s, found %s", pinnedGo, runtime.Version())
@@ -694,12 +714,11 @@ func build(input, output, nfpm string) error {
 			if err != nil {
 				return err
 			}
-			b, err := yaml.Marshal(cfg)
-			if err != nil {
-				return err
-			}
 			configFile := filepath.Join(stageDir, "nfpm.yaml")
-			if err := os.WriteFile(configFile, b, 0o600); err != nil {
+			rpmFile := filepath.Join(stageDir, "nfpm-rpm.yaml")
+			rpm := cfg
+			rpm.Contents = withoutSystemFolders(cfg.Contents)
+			if err := errors.Join(writeYAML(configFile, cfg), writeYAML(rpmFile, rpm)); err != nil {
 				return err
 			}
 			stem := name + "_" + version + "_linux_" + arch
@@ -715,7 +734,11 @@ func build(input, output, nfpm string) error {
 				case "image.tar":
 					err = writeImage(file, name, arch, version, revision, epoch, cfg.Contents)
 				default:
-					_, err = command(stageDir, nfpm, "package", "--config", configFile, "--packager", format, "--target", file)
+					config := configFile
+					if format == "rpm" {
+						config = rpmFile
+					}
+					_, err = command(stageDir, nfpm, "package", "--config", config, "--packager", format, "--target", file)
 				}
 				if err != nil {
 					return err

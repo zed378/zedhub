@@ -1,8 +1,10 @@
 # 05 — Linux installation
 
-**No signed release exists yet. Debian, Ubuntu and Fedora installation tests
-are still open. These are administrator instructions for inspecting local
-development packages, not production deployment acceptance (ADR-222).**
+**No signed release exists yet. Installation, upgrade, downgrade, removal and
+purge are tested in amd64 containers of Debian 13, Ubuntu 24.04 and Fedora 43
+([round 110](../../MEMORY/records/2026-12-30-P4-09-round110-installation-tests.md)),
+not on real hosts and not on ARM. This is no production deployment
+acceptance (ADR-222).**
 
 Install only the roles needed on a host:
 
@@ -221,7 +223,8 @@ Other roles may still use the shared parent folders.
 
 The controller and the relay also exist as images for amd64 and arm64, with
 Compose files in [`deploy/compose`](../../deploy/compose/controller.yaml).
-**No container engine has run them yet.** There is no image of the agent.
+They are tested with Docker 29 on amd64, but not yet with the network of the
+host and not on arm64. There is no image of the agent.
 
 An image holds one static program and its license texts, no shell and no
 certificates. It uses the folders, files and modes of this guide, so keep

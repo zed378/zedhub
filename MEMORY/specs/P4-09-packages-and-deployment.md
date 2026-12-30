@@ -133,10 +133,10 @@ A maintainer script never fails the installation because a service does not star
 - **Installation on Fedora:** the same with the rpm.
 - **Images:** start with a read-only file system and without capabilities except `NET_BIND_SERVICE`.
 
-Installation tests need hosts or throw-away containers, which are not available without a decision of the owner (section 22).
+The installation tests are in `test/packages/install`. They use containers with systemd, no network and no folder of the host.
 
 ## 22 — Delivery, operations, documentation and open decisions
 
 Delivery in rounds: (1) units, packages, tarballs and content tests; (2) images and Compose; (3) installation tests; (4) MSI and pkg after P4-06 and P4-07.
 
-**Open:** where the installation tests run. Recommended: throw-away containers with the prefix `zhlab-` on the lab VM. That needs the approval of the owner, because Docker on that host also serves other projects.
+**Decided on 2026-12-30 by the owner:** the installation tests run in throw-away containers with the prefix `zhlab-` on the lab VM.

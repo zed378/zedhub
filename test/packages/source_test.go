@@ -48,7 +48,7 @@ func TestAB20_ServiceHardening(t *testing.T) {
 					}
 				}
 			} else {
-				for _, line := range []string{"ExecStart=/usr/bin/zedhub-relay --config /etc/zedhub/relay.json", "ExecReload=/bin/kill -HUP $MAINPID"} {
+				for _, line := range []string{"ExecStart=/usr/bin/zedhub-relay --config /etc/zedhub/relay.json", "ExecReload=/bin/sh -c 'kill -HUP $MAINPID'"} {
 					if !strings.Contains(unit, line+"\n") {
 						t.Errorf("missing %s", line)
 					}

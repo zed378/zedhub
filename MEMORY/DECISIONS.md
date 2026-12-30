@@ -4167,3 +4167,27 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: a listener on private addresses with a token (one more secret to store and rotate, sent without TLS or with one more certificate); a metrics socket or file of the agent (a second protected path for the same data); the last contact in the database (a write for each reconnect of each device).
 
 **Consequences**: Metrics never leave a host by themselves. An operator with several hosts needs a collector on each one. The time of the last contact is a help for diagnosis and no audit evidence.
+
+## ADR-222 — Linux packages, images and service units
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-09 (Linux part of PG-15) |
+| Decision maker | Orchestrator, by delegation of the product owner; the owner can reopen every point |
+
+**Context**: ADR-133 orders deb, rpm and a tarball for Linux first, and the card asks for controller and relay images with Compose. The tool, the package split, the user of the services and the behavior on removal were open. The controller and the relay refuse key files unless they run as root.
+
+**Decision**:
+
+1. **Tool.** `nfpm` builds deb and rpm. It is pinned and built from source like the other tools, needs no root, and runs on every development system.
+2. **Split.** `zedhub` holds the agent and its command, `zedhub-controller` and `zedhub-relay` one program each. Programs are in `/usr/bin`.
+3. **Services.** No package enables or starts a service. An upgrade restarts a service only if it runs. The controller and the relay run as root, but only with `CAP_NET_BIND_SERVICE` and with a read-only system.
+4. **Removal.** Keys, databases and certificates always stay, also after a purge. The package names their folder.
+5. **Images.** Controller and relay images hold the static program and license files only. There is no image of the agent.
+6. **Signing.** Until SG-09 is closed, artifacts have checksums and test signatures only and are not called releases.
+
+**Alternatives considered**: `dpkg-deb` and `rpmbuild` (two descriptions of the same content, and `rpmbuild` is missing on most systems); separate system accounts for the controller and the relay (better isolation, but the ownership checks of the key files would have to change first); deleting the state on purge (an operator would lose the network by one command).
+
+**Consequences**: The order of the card changes: the Linux part starts before P4-06 and P4-07 are done, because it does not depend on them. Separate accounts remain a possible hardening step in Phase 5.

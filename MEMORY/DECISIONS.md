@@ -4191,3 +4191,27 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: `dpkg-deb` and `rpmbuild` (two descriptions of the same content, and `rpmbuild` is missing on most systems); separate system accounts for the controller and the relay (better isolation, but the ownership checks of the key files would have to change first); deleting the state on purge (an operator would lose the network by one command).
 
 **Consequences**: The order of the card changes: the Linux part starts before P4-06 and P4-07 are done, because it does not depend on them. Separate accounts remain a possible hardening step in Phase 5.
+
+## ADR-223 — macOS agent
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-07 (macOS parts of SG-06, SG-10, PG-30 and PG-62) |
+| Decision maker | Orchestrator, by delegation of the product owner; the owner can reopen every point |
+
+**Context**: ADR-016 and ADR-133 require a macOS agent with utun. No Mac is available yet, so the design uses what the repository, the Go standard library and the pinned modules prove, and marks the rest for a check on a Mac.
+
+**Decision**:
+
+1. **Tunnel and filter.** The agent uses the utun device of `wireguard-go` with a number from the kernel, and the filter in the process, as on Windows (ADR-218). It does not use `pf`.
+2. **Host network.** Addresses and routes are set and read through system calls, not through `ifconfig` and `route`. The sockets of the agent are bound to the outgoing interface.
+3. **Files and socket.** Key and state files follow the rules of Linux, with `F_FULLFSYNC`. The local socket checks the account of the caller with `LOCAL_PEERCRED`. The Keychain is not used.
+4. **DNS.** One marked file for each zone in `/etc/resolver` points to the resolver on `127.0.0.1:5553` (initial value). The agent never changes the default resolver.
+5. **Service.** A LaunchDaemon that `zedhubd` installs and removes on an explicit command.
+6. **Limits.** No subnet routes, no exits and no use of an exit, as on Windows (PG-62).
+
+**Alternatives considered**: a NetworkExtension (needs a paid developer account, an app and an approval by Apple); `pf` (a second translation of every rule, and rules that stay after a crash); an alias for `127.0.0.55` (one more change of the host to clean up); the Keychain (root can read it anyway).
+
+**Consequences**: Four of five rounds can be written and cross-compiled without a Mac. The agent refuses to start on macOS until the fourth round, and it cannot be called working before the checks M-01 to M-10 pass.

@@ -3,7 +3,6 @@ package abuse
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -35,13 +34,9 @@ func abuseStateFixture(t testing.TB) (state.HMACKey, state.Record) {
 
 // ADR-108/AB-13: retrying first enrollment must not reset an installed floor.
 func TestAB13_EnrollmentInitialRecordPreservesFloor(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
-	store, err := state.OpenFileStore(dir)
-	if runtime.GOOS != "linux" {
-		if !errors.Is(err, state.ErrUnsupportedPlatform) {
-			t.Fatalf("non-Linux store: %v", err)
-		}
-		return
+	store, err := state.OpenFileStore(stateDir(t))
+	if errors.Is(err, state.ErrUnsupportedPlatform) && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("no protected storage on this system")
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -86,11 +81,10 @@ func TestAB04_StateRecordTamperAndTruncation(t *testing.T) {
 
 // AB-13: an authenticated lower revision cannot replace the durable floor.
 func TestAB13_StateRevisionFloorRollback(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("protected FileStore is Linux-only in P1")
+	store, err := state.OpenFileStore(stateDir(t))
+	if errors.Is(err, state.ErrUnsupportedPlatform) && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("no protected storage on this system")
 	}
-	dir := filepath.Join(t.TempDir(), "state")
-	store, err := state.OpenFileStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

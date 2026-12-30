@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -24,16 +23,16 @@ func TestAB21_IdentityErrorsExcludeInput(t *testing.T) {
 			t.Fatal("input leaked or invalid state accepted")
 		}
 	}
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		if _, err := identity.OpenFileStore(canary); !errors.Is(err, identity.ErrUnsupportedPlatform) {
 			t.Fatal("unsupported platform accepted")
 		}
 		return
 	}
-	if os.Geteuid() != 0 {
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
 		t.Skip("ADR-101 requires root")
 	}
-	s, err := identity.OpenFileStore(filepath.Join(t.TempDir(), "state"))
+	s, err := identity.OpenFileStore(stateDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +52,13 @@ func TestAB21_PendingErrorsExcludeInput(t *testing.T) {
 }
 
 func TestAB01_PendingEnrollmentRecovery(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("ADR-105 storage requires Linux")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("no protected storage on this system")
 	}
-	if os.Geteuid() != 0 {
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 {
 		t.Skip("ADR-105 requires root")
 	}
-	dir := filepath.Join(t.TempDir(), "state")
+	dir := stateDir(t)
 	s, err := identity.OpenFileStore(dir)
 	if err != nil {
 		t.Fatal(err)

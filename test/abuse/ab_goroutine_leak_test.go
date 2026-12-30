@@ -288,12 +288,15 @@ func TestAB05_GoroutineOwnershipLocalAPI(t *testing.T) {
 	baseline, _ := goroutineOwnershipSnapshot()
 	for range 3 {
 		path := filepath.Join(t.TempDir(), "agent.sock")
+		if runtime.GOOS == "windows" {
+			path = `\\.\pipe\zedhub-abuse-` + time.Now().Format("150405.000000000")
+		}
 		server, err := localapi.NewServer(localapi.Config{Path: path, ReadDeadline: 100 * time.Millisecond},
 			localapi.HandlerFunc(func(ctx context.Context, _ localapi.Request) (localapi.Response, error) {
 				<-ctx.Done()
 				return localapi.Response{}, ctx.Err()
 			}))
-		if runtime.GOOS != "linux" {
+		if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 			if err == nil {
 				t.Fatal("unsupported local API accepted")
 			}
@@ -305,6 +308,13 @@ func TestAB05_GoroutineOwnershipLocalAPI(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = server.Close() })
 		err = server.Listen()
+		if runtime.GOOS == "windows" {
+			// Only an administrator can own the pipe, so both results are valid here.
+			// The localapi tests cover idle clients of the pipe.
+			_ = server.Close()
+			requireOwnershipBaseline(t, baseline)
+			continue
+		}
 		if os.Geteuid() != 0 {
 			if err == nil {
 				t.Fatal("unprivileged local API accepted")

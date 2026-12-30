@@ -24,6 +24,10 @@ Limits: with the race detector the test uses 50 clients, because the detector ma
 
 No test found a fault in the product. Both were drafted by opencode agents and reviewed, corrected and run here.
 
+## Gate
+
+The first gate failed in lint, on two unchecked results in the new test. After the correction (`f3db50c`) lint, race and root tests passed, and the overlay lab failed in S6: two lost probes at agent B, one allowed. The cause is older than this round (PG-66). The lab passed before the correction and three times after the failure.
+
 ## Not verified
 
 - Stalled clients on real networks, and more than 200 of them.

@@ -112,10 +112,11 @@ for (const lang of languages) {
 		expect(reply?.headers()['content-security-policy']).toContain("default-src 'none'");
 		expect(requests.filter((u) => !u.startsWith(`${baseURL}/`))).toEqual([]);
 		// Only some engines report the request for the tab icon.
-		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles and one picture').toBe(3);
+		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles, local script and one picture').toBe(4);
 		expect(messages).toEqual([]);
 		expect(await context.cookies()).toEqual([]);
-		await expect(page.locator('script, [style], [onclick]')).toHaveCount(0);
+		await expect(page.locator('script:not([src]), [style], [onclick]')).toHaveCount(0);
+		await expect(page.locator('script[src]')).toHaveCount(1);
 		await expect(page.locator('meta[name=robots]')).toHaveAttribute('content', 'noindex');
 		await expect(page.locator('html')).toHaveAttribute('lang', lang);
 		const own = `https://zedhub.zedth.my.id${pages[lang]}`;
@@ -135,7 +136,8 @@ for (const lang of languages) {
 		}
 		// WebKit leaves links out of the Tab order by default, and this build offers no way to change it.
 		// There only the table region is reached, and the order of the links stays unchecked.
-		const stops = browserName === 'webkit' ? 1 : links.length + 1;
+		const buttons = await page.locator('button').count();
+		const stops = browserName === 'webkit' ? 1 + buttons : links.length + buttons + 1;
 		const seen: string[] = [];
 		for (let i = 0; i < stops; i++) {
 			await page.keyboard.press('Tab');
@@ -148,9 +150,21 @@ for (const lang of languages) {
 			seen.push(now.name);
 		}
 		expect(seen).toContain('scroll');
-		if (browserName !== 'webkit') expect(seen.filter((s) => s !== 'scroll')).toEqual(links);
+		if (browserName !== 'webkit') expect(seen.filter((s) => s.startsWith('#') || s.startsWith('http') || s.endsWith('/'))).toEqual(links);
 		await page.locator('.lang').click();
 		await expect(page.locator('html')).toHaveAttribute('lang', lang === 'en' ? 'id' : 'en');
+	});
+
+	test(`${lang}: interactive controls update state without errors @browser`, async ({ page }) => {
+		await page.goto(pages[lang]);
+		await page.locator('[data-theme-toggle]').click();
+		await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+		await page.locator('[data-path-btn="relay"]').click();
+		await expect(page.locator('[data-topology]')).toHaveAttribute('data-path', 'relay');
+		await page.locator('[data-status-filter="lab"]').click();
+		await expect(page.locator('.states li:not([hidden])')).toHaveCount(2);
+		await page.locator('#connections tbody td.via').first().click();
+		await expect(page.locator('[data-nat-readout]')).toHaveAttribute('data-state', 'relay');
 	});
 
 	for (const scheme of ['light', 'dark'] as const)

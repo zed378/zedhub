@@ -10,7 +10,7 @@ const headers = readFileSync(new URL('../headers.example', import.meta.url), 'ut
 	.split('\n')
 	.filter((l) => l.includes(':'))
 	.map((l): [string, string] => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]);
-const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
+const types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8' };
 
 const port = Number(process.env.SITE_PORT ?? 4187);
 createServer((req, res) => {

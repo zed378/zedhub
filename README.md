@@ -1,112 +1,144 @@
 # Zedhub
 
-A self-hosted L3 mesh VPN under development. The design uses WireGuard for encrypted traffic between devices, with direct paths where NAT traversal succeeds and self-hosted relays where it does not.
+Zedhub is a self-hosted mesh VPN built on WireGuard. It gives your devices private IP addresses and connects them directly where NAT allows it, or through a relay that you run yourself. It works at the IP level (L3). The services are written in Go, the web console in SvelteKit and TypeScript.
 
-> **Status: Phase 3, policy, identity and DNS, is complete in the lab; Phase 4, console, routing and platforms, has started.** The owner accepted the Phase 3 exit (ADR-212). Linux agents connect through NAT, use a relay over TCP/TLS when no direct path works, and recover after a network change. This was tested in a NAT lab on one Linux VM, not on real networks. It is no production release. See [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for card status.
+> **Pre-release.** There is no signed release, download or package yet; you build from source. The Linux parts are verified by tests and in a NAT lab on one Linux VM, not on real networks or in production. Phases 0 to 3 are accepted and Phase 4 is active. Card status is in [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md).
 
-## Intended capabilities
+## Status
 
-This list describes the target system. Implemented so far, for Linux only: an overlay with policies for ping, TCP and UDP ports, NAT traversal and relays. The controller also has local accounts with a second factor and an HTTP API to manage networks, nodes, keys, users, roles, relays and policies, to approve devices and to read the audit log. Scripts can use that API with scoped tokens. Keys expire, and devices can find each other by name. A device can give others access to the network behind it, or to the internet as an exit node, after an administrator approves it. The web console lets people sign in, set up the second factor and confirm a device. Its administration screens and the Windows and macOS agents are not available yet.
+| Part | Platform | State on 2026-12-30 |
+|---|---|---|
+| Agent `zedhubd` and CLI `zedhub` | Linux | Work in the NAT lab |
+| Agent and CLI | Windows 10 22H2 and 11, `amd64` | Written, but not run on a Windows test machine yet. No subnet routes or exit nodes ([guide](docs/DEVOPS/04-WINDOWS-AGENT.md)) |
+| Agent and CLI | macOS | In progress. `zedhubd` refuses to start |
+| Controller `zedhub-controller` with web console | Linux | Works in the lab. The console is tested in the browser engines of Playwright, not yet with a screen reader or released browsers |
+| Relay `zedhub-relay` | Linux | Works in the lab over TLS on TCP. A UDP relay is not built |
+| Linux packages and container images | Linux | In progress |
 
-- Groups devices into **networks**. Each network has its own address range (IPv4 from 100.64.0.0/10 by default, plus an IPv6 ULA prefix), its own access policy, and its own administrators. One controller hosts many networks.
-- Runs an **agent** on every device. The agent holds the device's private keys and opens only outbound connections, so a device behind several layers of NAT can still join.
-- Connects devices **directly** where possible: agents discover their public addresses through STUN, exchange candidates through the controller, and punch through NAT with authenticated probes. Router port mapping (UPnP-IGD, NAT-PMP, PCP) is used when the router offers it.
-- Falls back to a **self-hosted relay** when no direct path exists, for example between two symmetric NATs. Relays carry WireGuard ciphertext over UDP or over TLS on TCP 443, so they also work on networks that block UDP.
-- Applies a **default-deny policy**: a device is told about a peer only if it may talk to it, and the receiving agent filters every inbound packet.
-- Gives devices **names** (`<name>.<network>.zedhub.internal`, ADR-209) through a resolver inside the Linux agent. An administrator turns it on for each network.
-- Has **subnet routers** and **exit nodes**, each active only after an administrator approves it. An exit node can read what applications do not encrypt themselves. If it fails, internet traffic is blocked until the user decides otherwise.
+The build also produces Windows and macOS programs for `arm64`. A successful build does not show that they run.
 
-## The rendezvous point
+## What works on Linux today
 
-In the target system, member devices need no public IP. The controller and at least one relay must be reachable from every device. The reference design (ADR-021) puts the controller behind a Cloudflare Tunnel with no public inbound origin port and the relay with STUN on its own VPS, because STUN must see real UDP source addresses. A controller with its own public address is an alternative specified topology; Zedhub does not require Cloudflare. The December 7 tunnel checks verified idle streams and netmap delivery only. ADR-147 defers origin mTLS verification (ADR-084) and trusted source attribution (SG-17) to Phase 5.
+- Direct connections through NAT with STUN and hole punching, and router port mapping where the router offers it. Some NAT pairs, such as two symmetric NATs, always use a relay.
+- Several networks on one controller, each with its own address range and access policy. Policies allow ping, TCP ports and UDP ports; everything else is denied.
+- Enrollment with a pre-auth key, or by login with a short code that a person confirms in the console. A network can require approval by an administrator. Node keys expire and can be renewed.
+- Names for devices and split DNS, turned on per network.
+- Subnet routers and exit nodes, each active only after an administrator approves it. An exit node can read whatever applications do not encrypt themselves.
+- Local accounts with a second factor (TOTP), admin roles, scoped API tokens and an audit log with export. Every action in the console is also in the REST API.
+- Metrics and Prometheus alert rules. The metrics listeners of the controller and the relay are off by default and accept loopback addresses only ([details](docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md)).
 
-```text
-       laptop (home NAT)                      server (office, CGNAT)
-   +---------------------+                 +---------------------+
-   | zedhubd            |                 | zedhubd            |
-   | private keys stay   |                 | private keys stay   |
-   | here                |                 | here                |
-   +----+-----------+----+                 +----+-----------+----+
-        |           |   WireGuard, direct      |           |
-        |           +========(after hole ======+           |
-        |                     punching)                    |
-        | outbound TLS 443                                 | outbound TLS 443
-        v (control: keys, policy, peer list)               v
-   +---------------------------------------------------------------+
-   |  VPS with a reachable address (self-hosted)                   |
-   |  zedhub-controller   networks, nodes, public keys, policy,   |
-   |                       netmap stream, REST API, web console    |
-   |  zedhub-relay        STUN + forwarding of WireGuard          |
-   |                       ciphertext when no direct path exists   |
-   +---------------------------------------------------------------+
+Not built yet: OIDC login (optional), backup and restore tooling, and an updater. L2 bridging, mobile apps, a hosted service, Kubernetes operators and compatibility with other VPN clients are [out of scope](docs/PLAN/01-PRODUCT-SCOPE.md#excluded-capabilities).
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Device A<br/>zedhubd"]
+    B["Device B<br/>zedhubd"]
+    C["zedhub-controller<br/>networks, policy, public keys"]
+    R["zedhub-relay<br/>STUN and forwarding"]
+    A -- "control, outbound TLS" --> C
+    B -- "control, outbound TLS" --> C
+    A <== "WireGuard, direct" ==> B
+    A -. "WireGuard inside TLS" .-> R
+    B -. "WireGuard inside TLS" .-> R
 ```
 
-## Planned full-system enrollment
+1. The agent creates its keys on the device and enrolls with the controller. It opens outbound connections only, so devices need no public address.
+2. The controller sends each agent its addresses, the peers it may talk to, and its packet filter rules.
+3. With a relay configured, traffic starts on the relay path and moves to a direct path once a probe succeeds. If the direct path is lost, traffic returns to the relay.
 
-The sequence below describes the target system, including administration in the console. Today a separately running Linux daemon handles enrollment through the local CLI. For an interactive login, a person confirms the code of the device in the console.
+Every device must be able to reach the controller and at least one relay. The [reference deployment](docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) puts the controller behind a Cloudflare Tunnel and the relay on its own server. Zedhub does not require Cloudflare.
 
-1. An administrator creates a pre-auth key in the console or API, or the user signs in interactively through the controller's login page.
-2. `zedhub up` asks the running agent to enroll; the agent generates its keys locally and connects outbound to the controller over TLS on port 443.
-3. The agent proves its identity by signing a server challenge with its machine key. If the network requires approval, the device waits as `pending` until an administrator approves it.
-4. The controller assigns stable addresses and streams the **netmap**: the peers this device may reach, their public keys, their endpoint candidates, and the inbound packet filter.
-5. The agent configures WireGuard, starts on the relay path immediately, and upgrades to a direct path when a probe succeeds.
+## Build
 
-Established tunnels are required to continue with the last netmap only within the offline lease and key-expiry bounds (ADR-045). The S6 controller restart test on `615a4b8` lost one probe, within the ADR-140 budget. New devices, policy changes, and key rotation require the controller.
+You need Git, Bash and the Go version in [`go.mod`](go.mod). The console also needs Node 26 and npm 12. On Windows, use Git Bash or WSL.
 
-## Target components
+```bash
+make console                  # optional; without it the controller serves a placeholder page
+go build -o bin/ ./cmd/...    # the four programs for this computer
+./bin/zedhub --help
+```
 
-Roles and platforms below describe the intended system, not shipped platform support. Only the Linux userspace WireGuard backend is wired (ADR-118). The console has no administration screens yet, and local DNS works on Linux only.
+`make build-all` compiles for every platform in the build matrix, into `dist/`.
 
-| Component | Binary | Runs on | Role |
-|---|---|---|---|
-| Controller | `zedhub-controller` | Linux server, reachable address | Networks, nodes, public keys, IP allocation, policy compilation, netmap distribution, REST API, embedded web console |
-| Relay | `zedhub-relay` | Linux server, reachable address | STUN responses and forwarding of encrypted packets between nodes without a direct path |
-| Agent | `zedhubd` | Linux, Windows, macOS | Private keys, control session, WireGuard interface, NAT traversal, packet filter, local DNS |
-| CLI | `zedhub` | Same hosts as the agent | `up`, `down`, `status`, `ping <node-id\|overlay-address\|name>`, `netcheck` through a local socket restricted to administrators and an explicitly configured operator group |
-| Admin CLI | `zedhub-controller admin ...` | Controller host | Bootstrap, network, pre-auth key, node and grant administration |
-| Console | embedded in the controller | Browser | Administration UI. Every console action also exists in the REST API |
+## Test
 
-The Go services are intended to ship as binaries and container images managed with Docker Compose or systemd. The console uses SvelteKit and TypeScript (ADR-018). Packaging and platform support require release evidence (ADR-133); compilation alone does not establish runtime support. Decisions are recorded in [`MEMORY/DECISIONS.md`](MEMORY/DECISIONS.md).
+The `make` targets need GNU make. `make test` and `make test-abuse` also need a C compiler for the race detector.
+
+| Command | What it does |
+|---|---|
+| `bash scripts/setup.sh --install` | Installs the pinned development tools in `.tools/bin` |
+| `make check` | Formatting, lint, static analysis, vulnerability and protocol checks |
+| `make test` | Unit tests and integration tests that need no privileges |
+| `make test-abuse` | Tests for the abuse cases of the threat model. A complete run needs root on Linux |
+| `make console-check` | Console unit tests, and browser tests against a real local controller |
+| `make test-lab` | Checks the simulated NAT types. Needs root on a dedicated Linux machine |
+
+For the browser tests, first run `make console`, then `npx playwright install chromium firefox webkit` in `console/`. There is no CI, so contributors record the results of their local runs ([ADR-025](MEMORY/DECISIONS.md#adr-025--no-ci-for-now)).
+
+## Try it in the lab
+
+The shortest way to see an overlay run is the lab script. Use a Linux VM that you can throw away. It needs root, Go, Python 3, iproute2, `strace` and `nftables` 1.1.6, the only version that the Linux agent accepts.
+
+```bash
+sudo bash test/lab/overlay/run.sh
+```
+
+The script builds the programs and starts a controller and several agents in separate network namespaces with synthetic keys. It enrolls the agents, sends traffic between them, and removes the namespaces at the end. If `sudo` does not find Go, add its folder to the `PATH` of root. The [overlay lab guide](test/lab/overlay/README.md) explains the scenarios, and the [NAT lab guide](test/lab/README.md) covers relays, DNS, subnet routes and exit nodes.
+
+There is no installation guide for Linux yet. To set up a host by hand, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
+
+```bash
+sudo ./bin/zedhub up --controller https://controller.example.invalid \
+    --network <network-uuid> --preauth-key-file <path>
+sudo ./bin/zedhub status
+sudo ./bin/zedhub ping <node-id>
+```
 
 ## Security model in brief
 
-- Private keys never leave the device that generated them. The controller stores public keys only.
-- The controller and relays never see plaintext user traffic. If no secure path can be built, the connection fails; there is no plaintext fallback.
-- The controller decides membership. A compromised controller can add a rogue device to a network. The optional network lock is proposed for Phase 5 (ADR-019). The threat model in [`docs/SECURITY/`](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) states this limit, and the abuse-case catalog lists 26 cases with the phase that tests each one.
+- Private keys stay on the device that created them. The controller stores public keys only.
+- The controller and the relays never see user traffic in plaintext. If no secure path exists, the connection fails.
+- The receiving agent checks every packet against the policy. An agent learns about a peer only if the policy lets the two communicate.
+- You must trust the controller for membership: whoever takes it over can add a device to a network. A network lock against this is only [proposed](MEMORY/DECISIONS.md) (ADR-019).
+- A relay sees which devices exchange traffic, and how much, but not the content.
+- In the reference deployment, Cloudflare terminates TLS and can read control traffic, including console passwords. It cannot read private keys or user traffic.
 
-## Not in scope
+The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abuse cases](docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) have the details. No external security review has taken place; it is planned for Phase 5.
 
-L2/Ethernet bridging and broadcast or multicast emulation, iOS and Android apps, compatibility with ZeroTier, Tailscale, or any other VPN client or protocol, a hosted SaaS offering, and Kubernetes operators. Those projects are compared as prior art in [`docs/PLAN/08-PRIOR-ART.md`](docs/PLAN/08-PRIOR-ART.md); no code is taken from them.
+## Repository map
 
-## Repository layout
-
-| Path | Contents | State |
-|---|---|---|
-| [`docs/`](docs/README.md) | The specification: plan, architecture, protocol, API, database, security, authorization, observability, console, DevOps, engineering, testing, performance | Specified |
-| [`TASKS/`](TASKS/README.md) | Task conventions, progress board, backlog, and phase cards | Phase 4 active; see progress board |
-| [`MEMORY/`](MEMORY/README.md) | Decisions, change records, changelog, templates, feature specifications | Ongoing implementation evidence |
-| [`AGENTS.md`](AGENTS.md) | Rules for AI coding agents and contributors | Active |
-| `cmd/`, `internal/`, `pkg/`, `proto/`, `console/`, `deploy/`, `scripts/`, `test/lab/` | Commands, packages, protocol schemas, web console, deployment assets, and lab tooling | Foundation and Phase 1 Go code, systemd unit (`deploy/systemd/zedhubd.service`), and lab tooling exist (`pkg/` is a placeholder); capability acceptance remains phase-gated |
-
-## Roadmap
-
-| Phase | Goal |
+| Path | Contents |
 |---|---|
-| P0 Foundation | Go module, local gates (no CI, ADR-025), cross-platform builds, the NAT lab, protobuf checks, release-signing skeleton |
-| P1 Core overlay | Controller, control protocol, Linux agent, CLI, direct connectivity when one side is reachable |
-| P2 NAT traversal and relay | STUN, hole punching, relay over UDP and TCP/TLS, path upgrade, roaming, `netcheck` |
-| P3 Policy, identity, DNS | Local accounts with TOTP, optional OIDC, admin roles, ACL policy, key expiry, internal DNS, audit API |
-| P4 Console, routing, platforms | Web console, API tokens, subnet routers, exit nodes, Windows and macOS agents, packages |
-| P5 Hardening and release | Backup and restore, proposed network lock, fuzzing, external review, 1.0 (no HA controller for 1.0, ADR-024) |
+| `cmd/` | Entry points of the four programs |
+| `internal/` | Agent, controller, relay, CLI and shared packages |
+| `proto/` | Protocol definitions and generated Go code |
+| `console/` | Source of the web console |
+| [`deploy/`](deploy/README.md) | systemd files, Prometheus example and alert rules |
+| `scripts/`, `test/` | Build and check scripts, abuse tests, NAT lab |
+| [`docs/`](docs/README.md) | Specification: architecture, protocol, API, security, operations |
+| [`TASKS/`](TASKS/README.md) | Task cards, progress and open questions |
+| [`MEMORY/`](MEMORY/README.md) | Decisions, change records and feature specifications |
 
-A phase starts only after the previous one meets its exit criteria ([`docs/PLAN/05-IMPLEMENTATION-ROADMAP.md`](docs/PLAN/05-IMPLEMENTATION-ROADMAP.md)).
+## Read more
 
-## Where to start
+- [Project context](docs/PLAN/00-PROJECT-CONTEXT.md) and [system architecture](docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md)
+- [Management API](docs/API/01-MANAGEMENT-API.md) and [web console](docs/FRONTEND/00-CONSOLE.md)
+- [Access policies](docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md)
+- [Roadmap](docs/PLAN/05-IMPLEMENTATION-ROADMAP.md) and [open questions and gaps](TASKS/BACKLOG.md)
 
-1. [`docs/PLAN/00-PROJECT-CONTEXT.md`](docs/PLAN/00-PROJECT-CONTEXT.md) and [`docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md`](docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md) for the design.
-2. [`TASKS/PROGRESS.md`](TASKS/PROGRESS.md) for what is in scope now, and [`TASKS/BACKLOG.md`](TASKS/BACKLOG.md) for the remaining open questions and gaps.
-3. [`AGENTS.md`](AGENTS.md) before changing anything.
+The documents in `docs/` describe the target system, so they can be ahead of the code. `TASKS/PROGRESS.md` says what is done.
+
+## Contributing
+
+Read [`AGENTS.md`](AGENTS.md) first. Its rules apply to people and to coding agents. In short:
+
+- Start from a task card in `TASKS/` and the documents that it names. If they leave a question open, add it to the [backlog](TASKS/BACKLOG.md) instead of deciding it silently.
+- Changes to keys, protocol, policy, enrollment, the relay or the data model need a written specification and tests for their abuse cases.
+- Write documents, comments and commit messages in English. A commit subject starts with the task ID ([conventions](docs/ENGINEERING/03-GIT-AND-REVIEW-CONVENTIONS.md)).
+- Never commit secrets, real keys or real user data, and do not copy code from other VPN projects.
 
 ## License
 
-Apache-2.0 ([LICENSE](LICENSE), [ADR-022](MEMORY/DECISIONS.md)).
+Apache-2.0, see [LICENSE](LICENSE).

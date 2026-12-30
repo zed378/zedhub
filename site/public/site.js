@@ -105,6 +105,12 @@ function labResults() {
 		});
 	});
 
+	// The link before the table sits lower on wide screens. Firefox then leaves the top of the table off screen.
+	const region = table.closest('.scroll');
+	region.addEventListener('focus', () => {
+		if (region.matches(':focus-visible')) region.scrollIntoView({ block: 'nearest' });
+	});
+
 	document.getElementById('matrix-keys').hidden = false;
 	table.setAttribute('aria-describedby', 'matrix-keys');
 	const steps = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };

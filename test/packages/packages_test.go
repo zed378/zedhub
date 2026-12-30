@@ -95,6 +95,9 @@ func builtPackages(t *testing.T, dir string, check func(*testing.T, role, string
 				}
 				t.Run(filepath.Base(file), func(t *testing.T) { check(t, r, arch, format, version, readArchive(t, file)) })
 			}
+			if r.name == "zedhub-controller" || r.name == "zedhub-relay" {
+				expected = append(expected, r.name+"_"+packageVersion+"_linux_"+arch+".image.tar")
+			}
 		}
 	}
 	var actual []string
@@ -371,24 +374,36 @@ func checkMetadata(t *testing.T, r role, arch, format, version string, a archive
 	}
 }
 
+func hasPrivateKeyPEM(data []byte) bool {
+	rest := data
+	for len(rest) > 0 {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if strings.Contains(block.Type, "PRIVATE KEY") {
+			return true
+		}
+		rest = next
+	}
+	return false
+}
+
+func checkNoSecrets(t *testing.T, files map[string]member) {
+	t.Helper()
+	for name, m := range files {
+		if strings.HasPrefix(name, "var/") || strings.HasSuffix(name, ".key") || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".pepper") || strings.HasSuffix(name, ".json") {
+			t.Errorf("unexpected state or credential file %s", name)
+		}
+		if hasPrivateKeyPEM(m.data) {
+			t.Errorf("private key in %s", name)
+		}
+	}
+}
+
 func TestAB21_PackagesExcludePrivateKeyMaterial(t *testing.T) {
 	builtPackages(t, packageDir(t), func(t *testing.T, _ role, _, _, _ string, a archive) {
-		for name, m := range a.files {
-			if strings.HasPrefix(name, "var/") || strings.HasSuffix(name, ".key") || strings.HasSuffix(name, ".db") || strings.HasSuffix(name, ".pepper") || strings.HasSuffix(name, ".json") {
-				t.Errorf("unexpected state or credential file %s", name)
-			}
-			rest := m.data
-			for len(rest) > 0 {
-				block, next := pem.Decode(rest)
-				if block == nil {
-					break
-				}
-				if strings.Contains(block.Type, "PRIVATE KEY") {
-					t.Errorf("private key in %s", name)
-				}
-				rest = next
-			}
-		}
+		checkNoSecrets(t, a.files)
 	})
 }
 

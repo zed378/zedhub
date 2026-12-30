@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 108, images and Compose
+
+- `make packages` also writes images of the controller and the relay, and `deploy/compose/` has a file for each (ADR-222). No container engine has run them yet.
+
+Evidence: [round 108 record](records/2026-12-30-P4-09-round108-images-and-compose.md).
+
 ## 2026-12-30: Round 107, macOS agent
 
 - `zedhubd` has all its parts for macOS: a `utun` tunnel, resolver files and a LaunchDaemon (ADR-223). It has never run on a Mac.

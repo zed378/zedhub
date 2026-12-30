@@ -257,22 +257,22 @@ func cleanBuildSource(input, revision string) (bool, error) {
 	return commit == revision && values["source_dirty"] == "no", nil
 }
 
-func sourceVersion(input string) (string, time.Time, error) {
+func sourceVersion(input string) (string, string, time.Time, error) {
 	rev, err := command("", "git", "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	stamp, err := command("", "git", "show", "-s", "--format=%ct", "HEAD")
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	epoch, err := strconv.ParseInt(strings.TrimSpace(string(stamp)), 10, 64)
 	if err != nil || epoch < 0 || epoch > 1<<32-1 {
-		return "", time.Time{}, errors.New("invalid commit timestamp")
+		return "", "", time.Time{}, errors.New("invalid commit timestamp")
 	}
 	tags, err := command("", "git", "tag", "--points-at", "HEAD")
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	var exact []string
 	for _, tag := range strings.Fields(string(tags)) {
@@ -281,7 +281,7 @@ func sourceVersion(input string) (string, time.Time, error) {
 		}
 	}
 	if len(exact) > 1 {
-		return "", time.Time{}, errors.New("multiple exact release tags on HEAD")
+		return "", "", time.Time{}, errors.New("multiple exact release tags on HEAD")
 	}
 	tag := ""
 	if len(exact) == 1 {
@@ -289,16 +289,17 @@ func sourceVersion(input string) (string, time.Time, error) {
 	}
 	clean, err := cleanBuildSource(input, strings.TrimSpace(string(rev)))
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	status, err := command("", "git", "status", "--porcelain", "--untracked-files=normal")
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
 	if !clean || len(bytes.TrimSpace(status)) != 0 {
 		tag = ""
 	}
-	return packageVersion(tag, strings.TrimSpace(string(rev))), time.Unix(epoch, 0).UTC(), nil
+	revision := strings.TrimSpace(string(rev))
+	return packageVersion(tag, revision), revision, time.Unix(epoch, 0).UTC(), nil
 }
 
 func binaryInfo(file string) (*debug.BuildInfo, error) {
@@ -585,12 +586,25 @@ func writeTar(name string, items []content, epoch time.Time) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	gz, err := gzip.NewWriterLevel(f, gzip.BestCompression)
+	gz, err := newGzip(f, epoch)
 	if err != nil {
 		return err
 	}
+	return errors.Join(writeEntries(gz, items, epoch), gz.Close())
+}
+
+// newGzip writes no host name, file name or build time.
+func newGzip(w io.Writer, epoch time.Time) (*gzip.Writer, error) {
+	gz, err := gzip.NewWriterLevel(w, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
 	gz.ModTime, gz.OS = epoch, 255
-	tw := tar.NewWriter(gz)
+	return gz, nil
+}
+
+func writeEntries(w io.Writer, items []content, epoch time.Time) (err error) {
+	tw := tar.NewWriter(w)
 	for _, c := range items {
 		h := &tar.Header{Name: strings.TrimPrefix(c.Dst, "/"), Mode: int64(c.Info.Mode), Uid: 0, Gid: 0, Uname: c.Info.Owner, Gname: c.Info.Group, ModTime: epoch, Typeflag: tar.TypeReg, Format: tar.FormatPAX}
 		var b []byte
@@ -610,7 +624,7 @@ func writeTar(name string, items []content, epoch time.Time) (err error) {
 			break
 		}
 	}
-	return errors.Join(err, tw.Close(), gz.Close())
+	return errors.Join(err, tw.Close())
 }
 
 func build(input, output, nfpm string) error {
@@ -640,7 +654,7 @@ func build(input, output, nfpm string) error {
 	if err != nil {
 		return err
 	}
-	version, epoch, err := sourceVersion(input)
+	version, revision, epoch, err := sourceVersion(input)
 	if err != nil {
 		return err
 	}
@@ -686,11 +700,18 @@ func build(input, output, nfpm string) error {
 				return err
 			}
 			stem := name + "_" + version + "_linux_" + arch
-			for _, format := range []string{"deb", "rpm", "tar.gz"} {
+			formats := []string{"deb", "rpm", "tar.gz"}
+			if name != "zedhub" {
+				formats = append(formats, "image.tar") // ADR-222: the agent has no image.
+			}
+			for _, format := range formats {
 				file := filepath.Join(output, stem+"."+format)
-				if format == "tar.gz" {
+				switch format {
+				case "tar.gz":
 					err = writeTar(file, cfg.Contents, epoch)
-				} else {
+				case "image.tar":
+					err = writeImage(file, name, arch, version, revision, epoch, cfg.Contents)
+				default:
 					_, err = command(stageDir, nfpm, "package", "--config", configFile, "--packager", format, "--target", file)
 				}
 				if err != nil {

@@ -78,13 +78,8 @@ func insert(files map[string]member, m member) error {
 	return nil
 }
 
-func tarGzip(data []byte) (map[string]member, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = gz.Close() }()
-	lr := &io.LimitedReader{R: gz, N: maxArchive + 1}
+func readTar(r io.Reader) (map[string]member, error) {
+	lr := &io.LimitedReader{R: r, N: maxArchive + 1}
 	tr := tar.NewReader(lr)
 	files := make(map[string]member)
 	for {
@@ -120,6 +115,15 @@ func tarGzip(data []byte) (map[string]member, error) {
 		return nil, errors.New("tar expansion limit")
 	}
 	return files, nil
+}
+
+func tarGzip(data []byte) (map[string]member, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gz.Close() }()
+	return readTar(gz)
 }
 
 func readDeb(data []byte) (archive, error) {

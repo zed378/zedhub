@@ -1,0 +1,55 @@
+# Reference service for the controller (P4-09, ADR-222). Never tested with a container engine yet.
+# Folders and options are those of the Linux package; see docs/DEVOPS/05-LINUX-INSTALLATION.md.
+name: zedhub-controller
+services:
+  zedhub-controller:
+    image: localhost/zedhub-controller:${ZEDHUB_VERSION:?set ZEDHUB_VERSION to the tag of the loaded image}
+    pull_policy: never
+    # Key files must belong to root and be readable for root only.
+    user: "0:0"
+    # The private origin stays on 127.0.0.1 of the host, as without a container.
+    network_mode: host
+    command:
+      - serve
+      - --db
+      - /var/lib/zedhub/controller/controller.db
+      - --pepper-file
+      - /etc/zedhub/controller.pepper
+      - --tls-cert
+      - /etc/zedhub/controller.crt
+      - --tls-key
+      - /etc/zedhub/controller.key
+      - --listen
+      - 127.0.0.1:8443
+      # Replace this reserved example with the identity that the nodes use.
+      - --controller-id
+      - controller.example.invalid
+    volumes:
+      - type: bind
+        source: /etc/zedhub
+        target: /etc/zedhub
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/zedhub/controller
+        target: /var/lib/zedhub/controller
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=0700,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    ulimits:
+      core: 0
+    restart: unless-stopped
+    stop_grace_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

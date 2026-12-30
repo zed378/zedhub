@@ -1,6 +1,6 @@
 # Deployment assets
 
-This directory is reserved for Compose definitions and systemd units, as defined
+This directory holds Compose files, systemd units, package inputs and alert rules, as defined
 in the [repository structure](../docs/ENGINEERING/01-REPOSITORY-STRUCTURE.md).
 The [Linux agent unit](systemd/zedhubd.service) sets `TimeoutStopSec=25s`
 (`initial value`). This allows `10 s` each for the control join and teardown
@@ -14,6 +14,13 @@ secret values. Deployment assets must keep local secrets out of source control.
 
 See the [deployment topology specification](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md)
 for the authoritative deployment requirements.
+
+## Compose
+
+[`compose/controller.yaml`](compose/controller.yaml) and
+[`compose/relay.yaml`](compose/relay.yaml) run the images of `make packages`
+(ADR-222). No container engine has run them yet. The
+[Linux guide](../docs/DEVOPS/05-LINUX-INSTALLATION.md#containers) has the steps.
 
 ## Prometheus alerts
 

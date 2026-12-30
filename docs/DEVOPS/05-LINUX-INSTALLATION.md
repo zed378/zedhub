@@ -217,6 +217,52 @@ package removes an unchanged `controller.env` and renames a changed one to
 `controller.env.rpmsave`. Rename it back before you install the package again.
 Other roles may still use the shared parent folders.
 
+## Containers
+
+The controller and the relay also exist as images for amd64 and arm64, with
+Compose files in [`deploy/compose`](../../deploy/compose/controller.yaml).
+**No container engine has run them yet.** There is no image of the agent.
+
+An image holds one static program and its license texts, no shell and no
+certificates. It uses the folders, files and modes of this guide, so keep
+to the sections above, but without the package on the same host: both would
+use the same state and ports. Create the state folder first; Compose
+refuses to start without it.
+
+```sh
+sha256sum --check SHA256SUMS
+sudo install -d -o root -g root -m 0700 /var/lib/zedhub/controller
+sudo docker load --input zedhub-controller_VERSION_linux_amd64.image.tar
+export ZEDHUB_VERSION=VERSION   # as "docker load" prints it, with "-" for "~"
+sudo -E docker compose --file deploy/compose/controller.yaml up --detach
+sudo -E docker compose --file deploy/compose/controller.yaml exec zedhub-controller \
+  /usr/bin/zedhub-controller admin bootstrap
+```
+
+Options of the controller are in `command` of the Compose file, not in
+`controller.env`. Replace the example ID there.
+
+For the relay use `relay.yaml` and `/var/lib/zedhub/relay`. Always set `caFile`
+in `relay.json`, also for a public certificate, because the image has no list
+of public authorities. Then:
+
+```sh
+sudo -E docker compose --file deploy/compose/relay.yaml run --rm zedhub-relay \
+  --config /etc/zedhub/relay.json --print-identity
+sudo -E docker compose --file deploy/compose/relay.yaml kill --signal HUP zedhub-relay
+```
+
+The second command reloads the certificate. Both services use the network of
+the host: the controller stays on `127.0.0.1`, and STUN sees the real address of
+a node. The root of the container is read-only, and `NET_BIND_SERVICE` is the
+only capability. User namespace remapping and rootless engines are not
+supported, because key files must belong to root of the host.
+
+Images have names below `localhost/`, so no registry can answer for them. To
+upgrade, back up as described above, load the new image, change `ZEDHUB_VERSION`
+and run `up --detach` again. Keep the previous image for a rollback; the limits
+for controller migrations are the same.
+
 ## Tarball
 
 Verify checksums, inspect the file list and read the included role README.

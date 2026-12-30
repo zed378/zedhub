@@ -63,6 +63,12 @@ a fixed RPM build host and `SOURCE_DATE_EPOCH` from the commit. Two builds
 on one host are not proof of Windows/Linux byte identity: that comparison
 and real Debian, Ubuntu and Fedora installation tests remain required.
 
+The controller and the relay also get `*.image.tar`, written by the helper
+without a container engine. It is an OCI layout with an extra `manifest.json`
+for older versions of `docker load`. The one layer holds the program and the
+license texts of the tarball. The tag is the version with `-` for `~`, and the
+name starts with `localhost/`.
+
 No trusted signed release exists yet (SG-09). Development artifacts are
 `0.0.0~dev.<full-commit>` unless HEAD has exactly one `vX.Y.Z` tag and both
 the recorded build source and packaging checkout are clean. `build-all.sh`

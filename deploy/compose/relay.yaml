@@ -1,0 +1,43 @@
+# Reference service for the relay (P4-09, ADR-222). Never tested with a container engine yet.
+# Folders are those of the Linux package; see docs/DEVOPS/05-LINUX-INSTALLATION.md.
+name: zedhub-relay
+services:
+  zedhub-relay:
+    image: localhost/zedhub-relay:${ZEDHUB_VERSION:?set ZEDHUB_VERSION to the tag of the loaded image}
+    pull_policy: never
+    # Key files must belong to root and be readable for root only.
+    user: "0:0"
+    # STUN must see the real source address of each node.
+    network_mode: host
+    command:
+      - --config
+      - /etc/zedhub/relay.json
+    volumes:
+      - type: bind
+        source: /etc/zedhub
+        target: /etc/zedhub
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/zedhub/relay
+        target: /var/lib/zedhub/relay
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=0700,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    ulimits:
+      core: 0
+    restart: unless-stopped
+    stop_grace_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

@@ -221,10 +221,8 @@ checks:
 2. Direct-UDP-blocked kernel `ping` from A to B over a relay (measuring time
    to the first reply).
 3. Home-relay selection with `80 ms` `tc netem` delay on `relay1` before agents
-   start, comparing per-relay interface byte deltas and `ss` established TCP
-   counts. Because `zedhub-relay` does not expose metrics or connection/pair
-   counts (`forward.Server.Stats()` is internal only), the metrics sub-check is
-   marked `SKIP`.
+   start, comparing per-relay interface byte deltas, `ss` established TCP
+   counts, and the forwarded bytes and pairs in the metrics of both relays.
 4. Failover to `relay1` within `60 s` after stopping `relay2`, recording the
    measured recovery time.
 5. Stopping both relays: ping fails and uplink captures on A and B contain no
@@ -232,16 +230,35 @@ checks:
 6. Relay captures are non-empty and contain no canary payload bytes from the
    ping traffic.
 7. After restarting both relays so A->B works again, ungranted member C has an
-   empty peer list and receives no answer from A or B. Because `zedhub-relay`
-   exposes no pair-list/pair-count interface and logs no node or pair
-   identifiers (AB-09, AB-21), the relay pair-absence sub-check is marked
-   `SKIP`.
+   empty peer list and receives no answer from A or B. A relay names no node or
+   pair (AB-09, AB-21), so the last sub-check only counts: no relay has more
+   than the two directed pairs of A and B.
 
-Each step prints `PASS`, `FAIL`, or `SKIP` with a reason; any `FAIL` exits
+Each step prints `PASS` or `FAIL` with a reason; any `FAIL` exits
 non-zero, and the cleanup trap removes all run-owned processes, temporary
 fixtures/keys, and `zhlab-` namespaces while verifying root links and the
 stateless nftables hash are unchanged. The script requires root on Linux with
-`ip`, `nft`, `go`, `openssl`, `python3`, `tcpdump`, `tc`, `ss`, and `ping`.
+`ip`, `nft`, `go`, `curl`, `openssl`, `python3`, `tcpdump`, `tc`, `ss`, and `ping`.
+
+## Alert exercise (P4-08)
+
+```bash
+sudo ZHLAB_PROMETHEUS=/path/to/prometheus bash test/lab/alerts.sh --output /tmp/zhlab-alerts-evidence
+```
+
+`test/lab/alerts.sh` uses the setup of `relay.sh` and starts one Prometheus
+beside the controller and one beside relay 2, both inside their `zhlab-`
+namespaces. The binary is not part of the repository and is never downloaded by
+the script. The rules are a copy with all windows divided by 12 and a scrape
+each second; the thresholds are the same. The script measures TCP over the
+relay with and without a scrape, checks 60 seconds without an alert, and then
+causes one fault after the other: refused tokens (`test/lab/cmd/relayrefuse`), a
+low limit for open files, a certificate that ends in a day, a locked database,
+a missing receiver, a stopped relay and a stopped controller. Each step also
+fails when an alert fires that no step has caused. A run takes about 10 minutes.
+
+The alerts for netmap delivery, API errors, failed logins and disk space are not
+exercised here. Their rules are covered by the `promtool` tests only.
 
 ## Candidate exchange and probing (P2-03 §21.2)
 

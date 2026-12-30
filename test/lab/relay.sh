@@ -35,7 +35,7 @@ while (($#)); do
 done
 
 [[ $(uname -s) == Linux ]] || lab_die "requires Linux on the dedicated lab VM"
-lab_require_commands ip nft go openssl python3 tcpdump tc ss ping awk grep cmp sha256sum wc
+lab_require_commands ip nft go curl openssl python3 tcpdump tc ss ping awk grep cmp sha256sum wc
 [[ $(id -u) -eq 0 ]] || lab_die "requires root on the dedicated lab VM"
 [[ -r /proc/self/ns/net ]] || lab_die "kernel network namespace support is unavailable"
 
@@ -265,6 +265,8 @@ fi
 CTRL_IP="198.18.4.1"
 CTRL_ID="controller.zhlab.test"
 CTRL_URL="https://${CTRL_IP}:443"
+CTRL_METRICS="127.0.0.1:9100"
+RELAY_METRICS="127.0.0.1:9101"
 RELAY1_IP="198.18.31.2"
 RELAY1_TLS_NAME="relay1.zhlab.test"
 RELAY2_IP="198.18.32.2"
@@ -286,6 +288,10 @@ relay_make_ca "$CA_CERT" "$CA_KEY" "$CA_EXT"
 relay_issue_leaf_cert "$CA_CERT" "$CA_KEY" "$CA_SRL" "$CTRL_CERT" "$CTRL_KEY" "$CTRL_IP" "$CTRL_ID"
 relay_issue_leaf_cert "$CA_CERT" "$CA_KEY" "$CA_SRL" "$R1_CERT" "$R1_KEY" "$RELAY1_IP" "$RELAY1_TLS_NAME"
 relay_issue_leaf_cert "$CA_CERT" "$CA_KEY" "$CA_SRL" "$R2_CERT" "$R2_KEY" "$RELAY2_IP" "$RELAY2_TLS_NAME"
+# alerts.sh makes its short-lived certificate here, while the CA key exists.
+if declare -F relay_fixture_hook >/dev/null; then
+  relay_fixture_hook
+fi
 rm -f -- "$CA_KEY" "$CA_EXT" "$CA_SRL"
 (umask 077; openssl rand -out "$PEPPER_FILE" 32 >/dev/null 2>&1; chmod 600 -- "$PEPPER_FILE")
 
@@ -321,6 +327,7 @@ start_controller() {
     --tls-key "$CTRL_KEY" \
     --listen "${CTRL_IP}:443" \
     --source-attribution direct-tcp \
+    --metrics-listen "$CTRL_METRICS" \
     >> "$OUTPUT_DIR/controller-serve.log" 2>&1 &
   CTRL_PID=$!
   relay_wait_for_log "$OUTPUT_DIR/controller-serve.log" "$CTRL_PID" "$start_line" "zedhub-controller listening on" 15 "controller"
@@ -402,8 +409,8 @@ RELAY1_ID=$(extract_uuid_field "$R1_ADD" "relay_id")
 RELAY2_ID=$(extract_uuid_field "$R2_ADD" "relay_id")
 unset R1_PUB R2_PUB R1_ADD R2_ADD
 
-relay_write_config "$R1_CFG" "${RELAY1_IP}:3478" "$R1_ID_DIR" "$RELAY1_ID" "$CTRL_ID" "$CTRL_URL" "$CA_CERT" "${RELAY1_IP}:443" "$R1_CERT" "$R1_KEY"
-relay_write_config "$R2_CFG" "${RELAY2_IP}:3478" "$R2_ID_DIR" "$RELAY2_ID" "$CTRL_ID" "$CTRL_URL" "$CA_CERT" "${RELAY2_IP}:443" "$R2_CERT" "$R2_KEY"
+relay_write_config "$R1_CFG" "${RELAY1_IP}:3478" "$R1_ID_DIR" "$RELAY1_ID" "$CTRL_ID" "$CTRL_URL" "$CA_CERT" "${RELAY1_IP}:443" "$R1_CERT" "$R1_KEY" "$RELAY_METRICS"
+relay_write_config "$R2_CFG" "${RELAY2_IP}:3478" "$R2_ID_DIR" "$RELAY2_ID" "$CTRL_ID" "$CTRL_URL" "$CA_CERT" "${RELAY2_IP}:443" "$R2_CERT" "$R2_KEY" "$RELAY_METRICS"
 
 start_relay_proc "$RELAY1_NS" "$R1_CFG" "$OUTPUT_DIR/relay-1.log" RELAY1_PID "relay1"
 start_relay_proc "$RELAY2_NS" "$R2_CFG" "$OUTPUT_DIR/relay-2.log" RELAY2_PID "relay2"
@@ -502,6 +509,9 @@ check_budget "step3_home_relay"
 # Step 3: compare relay byte deltas and TCP counts while relay1 has 80ms netem delay.
 read -r R1_RX0 R1_TX0 < <(relay_iface_bytes "$RELAY1_NS" "$IF_R1")
 read -r R2_RX0 R2_TX0 < <(relay_iface_bytes "$RELAY2_NS" "$IF_R2")
+SENT_BYTES='zedhub_relay_forwarded_bytes_total{reason="sent"}'
+R1_SENT0=$(relay_metric "$RELAY1_NS" "$RELAY_METRICS" "$SENT_BYTES") || R1_SENT0=-1
+R2_SENT0=$(relay_metric "$RELAY2_NS" "$RELAY_METRICS" "$SENT_BYTES") || R2_SENT0=-1
 BURST_OK=0
 if lab_ns_exec "$MEMBER_A_NS" ping -n -c 20 -i 0.1 -W 1 -s 512 -p "$CANARY_HEX" "$NODE_B_V4" >/dev/null 2>&1; then
   BURST_OK=1
@@ -513,8 +523,15 @@ R2_DELTA=$(( (R2_RX1 - R2_RX0) + (R2_TX1 - R2_TX0) ))
 R1_CONNS=$(relay_tcp_established "$RELAY1_NS" || echo 0)
 R2_CONNS=$(relay_tcp_established "$RELAY2_NS" || echo 0)
 
-# zedhub-relay exposes no metrics endpoint or stats flag (forward.Server.Stats is internal only).
-relay_record "step3_home_relay_metrics" "SKIP" "zedhub-relay exposes no metrics endpoint, stats flag, or pair/connection count output"
+R1_SENT1=$(relay_metric "$RELAY1_NS" "$RELAY_METRICS" "$SENT_BYTES") || R1_SENT1=-1
+R2_SENT1=$(relay_metric "$RELAY2_NS" "$RELAY_METRICS" "$SENT_BYTES") || R2_SENT1=-1
+R2_PAIRS=$(relay_metric "$RELAY2_NS" "$RELAY_METRICS" zedhub_relay_pairs_active) || R2_PAIRS=-1
+METRIC_DETAIL="r1_sent=$((R1_SENT1 - R1_SENT0)) r2_sent=$((R2_SENT1 - R2_SENT0)) r2_pairs=${R2_PAIRS}"
+if ((R1_SENT0 >= 0 && R2_SENT0 >= 0 && R2_PAIRS >= 1 && R2_SENT1 - R2_SENT0 > R1_SENT1 - R1_SENT0)); then
+  relay_record "step3_home_relay_metrics" "PASS" "$METRIC_DETAIL"
+else
+  relay_record "step3_home_relay_metrics" "FAIL" "$METRIC_DETAIL"
+fi
 if ((BURST_OK == 1 && R2_DELTA > R1_DELTA)); then
   relay_record "step3_home_relay_traffic" "PASS" "lower-delay relay2 carried traffic r1_bytes=${R1_DELTA} r2_bytes=${R2_DELTA} r1_tcp=${R1_CONNS} r2_tcp=${R2_CONNS}"
 else
@@ -625,7 +642,15 @@ if ((AB_UP == 1 && C_EMPTY_PEERS == 1 && C_PING_A_FAIL == 1 && C_PING_B_FAIL == 
 else
   relay_record "step7_ungranted_c_denied" "FAIL" "ab_up=${AB_UP} c_empty_peers=${C_EMPTY_PEERS} c_ping_a_fail=${C_PING_A_FAIL} c_ping_b_fail=${C_PING_B_FAIL}"
 fi
-relay_record "step7_relay_no_pair_for_c" "SKIP" "zedhub-relay exposes no pair-list or pair-count metric/command and logs no node or pair identifiers (AB-09, AB-21)"
+# Pairs are directed, so A and B need at most two on one relay. The relay names
+# no pair (AB-09), so a pair of C could only show as a third one.
+R1_PAIRS=$(relay_metric "$RELAY1_NS" "$RELAY_METRICS" zedhub_relay_pairs_active) || R1_PAIRS=-1
+R2_PAIRS=$(relay_metric "$RELAY2_NS" "$RELAY_METRICS" zedhub_relay_pairs_active) || R2_PAIRS=-1
+if ((R1_PAIRS >= 0 && R1_PAIRS <= 2 && R2_PAIRS >= 0 && R2_PAIRS <= 2 && R1_PAIRS + R2_PAIRS >= 1)); then
+  relay_record "step7_relay_no_pair_for_c" "PASS" "r1_pairs=${R1_PAIRS} r2_pairs=${R2_PAIRS}"
+else
+  relay_record "step7_relay_no_pair_for_c" "FAIL" "r1_pairs=${R1_PAIRS} r2_pairs=${R2_PAIRS}"
+fi
 
 # AB-21: verify saved logs/json/text do not contain keys or private PEM headers.
 if relay_assert_no_secrets; then

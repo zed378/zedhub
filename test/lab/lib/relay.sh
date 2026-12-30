@@ -69,6 +69,14 @@ relay_tcp_established() {
   printf '%s\n' "$count"
 }
 
+# relay_metric prints one value of a metrics listener inside ns. It fails when
+# the listener does not answer or has no such series.
+relay_metric() {
+  local ns=$1 address=$2 series=$3
+  lab_ns_exec "$ns" curl -s --max-time 3 "http://$address/metrics" |
+    awk -v want="$series" '$1 == want { printf "%.0f\n", $2; found = 1 } END { exit !found }'
+}
+
 # relay_make_ca creates a throw-away ECDSA P-256 lab CA with mode 0600 files.
 # Keys stay inside the caller's trap-owned fixture directory (AB-21).
 relay_make_ca() {
@@ -109,7 +117,7 @@ subjectAltName = IP:${ip},DNS:${dns}
 EOF
     openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$key_out" >/dev/null 2>&1
     openssl req -new -sha256 -subj "/CN=${dns}" -key "$key_out" -out "$csr" >/dev/null 2>&1
-    openssl x509 -req -sha256 -days 1 -in "$csr" \
+    openssl x509 -req -sha256 -days "${ZHLAB_CERT_DAYS:-1}" -in "$csr" \
       -CA "$ca_cert" -CAkey "$ca_key" -CAserial "$ca_srl" -CAcreateserial \
       -extfile "$ext" -out "$cert_out" >/dev/null 2>&1
     rm -f -- "$csr" "$ext"
@@ -131,11 +139,11 @@ relay_write_init_config() {
 # relay_write_config writes the full strict mode-0600 zedhub-relay JSON config
 # (internal/relay/config/load_linux.go).
 relay_write_config() {
-  local path=$1 stun_addr=$2 id_dir=$3 relay_id=$4 ctrl_id=$5 ctrl_url=$6 ca_file=$7 listen_addr=$8 cert_file=$9 key_file=${10}
+  local path=$1 stun_addr=$2 id_dir=$3 relay_id=$4 ctrl_id=$5 ctrl_url=$6 ca_file=$7 listen_addr=$8 cert_file=$9 key_file=${10} metrics=${11:-}
   (
     umask 077
-    printf '{"stunListen":["%s"],"identityDir":"%s","relayId":"%s","controllerId":"%s","controllerUrl":"%s","caFile":"%s","relay":{"listen":["%s"],"tlsCertFile":"%s","tlsKeyFile":"%s"}}\n' \
-      "$stun_addr" "$id_dir" "$relay_id" "$ctrl_id" "$ctrl_url" "$ca_file" "$listen_addr" "$cert_file" "$key_file" > "$path"
+    printf '{%s"stunListen":["%s"],"identityDir":"%s","relayId":"%s","controllerId":"%s","controllerUrl":"%s","caFile":"%s","relay":{"listen":["%s"],"tlsCertFile":"%s","tlsKeyFile":"%s"}}\n' \
+      "${metrics:+\"metricsListen\":\"$metrics\",}" "$stun_addr" "$id_dir" "$relay_id" "$ctrl_id" "$ctrl_url" "$ca_file" "$listen_addr" "$cert_file" "$key_file" > "$path"
     chmod 600 -- "$path"
   )
 }

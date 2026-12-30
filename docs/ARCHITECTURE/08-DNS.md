@@ -1,6 +1,6 @@
 # 08 — DNS
 
-**Status:** Implemented for Linux (rounds 90 and 91, ADR-209). Verification: passed on the lab VM. The `systemd-resolved` backend is tested with a fake command runner only, not on a real host (`PG-56`).
+**Status:** Implemented for Linux (rounds 90 and 91, ADR-209). Verification: passed on the lab VM. The `systemd-resolved` backend passes with the real service in containers of three distributions ([record 111](../../MEMORY/records/2026-12-30-P4-09-round111-agent-from-packages.md)), not on a real host (`PG-56`).
 
 This document specifies the agent's internal name resolution boundary and its relationship to network membership, peer visibility, and host DNS. Baseline date: 2026-12-02; updated 2026-12-28 for ADR-209.
 
@@ -100,10 +100,10 @@ The [failure-mode specification](10-RELIABILITY-AND-FAILURE-MODES.md) distinguis
 | AB-15 | DNS administration cannot alter another network's configuration | P3 |
 | AB-21 | Resolver logs and diagnostics exclude secrets | P1 baseline; exercised for DNS in P3 |
 
-Unit, parser, fuzz, storage, HTTP, CLI, and host-integration tests exist (see [P3-09 specification](../../MEMORY/specs/P3-09-internal-dns.md#21--test-plan-acceptance-and-evidence)); the runs are in the [record](../../MEMORY/records/2026-12-28-P3-09-internal-dns.md). The `systemd-resolved` path is tested with a fake command runner only, not on a real host (`PG-56`).
+Unit, parser, fuzz, storage, HTTP, CLI, and host-integration tests exist (see [P3-09 specification](../../MEMORY/specs/P3-09-internal-dns.md#21--test-plan-acceptance-and-evidence)); the runs are in the [record](../../MEMORY/records/2026-12-28-P3-09-internal-dns.md). The `systemd-resolved` backend passes with the real service in containers of three distributions ([record 111](../../MEMORY/records/2026-12-30-P4-09-round111-agent-from-packages.md)), not on a real host (`PG-56`).
 
 ## Plan gap and decision
 
-[ADR-209](../../MEMORY/DECISIONS.md#adr-209--internal-dns-domain-distribution-resolver-and-host-integration) settles the DNS contract and closes `PG-17` and the DNS part of `SG-06` for Linux. Open follow-up `PG-56` tracks unsupported host setups (`resolvconf`, NetworkManager without `systemd-resolved`) and testing `systemd-resolved` on a real host.
+[ADR-209](../../MEMORY/DECISIONS.md#adr-209--internal-dns-domain-distribution-resolver-and-host-integration) settles the DNS contract and closes `PG-17` and the DNS part of `SG-06` for Linux. Open follow-up `PG-56` tracks unsupported host setups (`resolvconf`, NetworkManager without `systemd-resolved`) and `systemd-resolved` next to NetworkManager or systemd-networkd.
 
 ADR-014 and ADR-134 supply background; ADR-209 supersedes `zh.internal` (ADR-014) and overlay-address binding (ADR-134). See [decisions](../../MEMORY/DECISIONS.md) and [Phase 3](../../TASKS/PHASE-3-POLICY-IDENTITY-DNS.md).

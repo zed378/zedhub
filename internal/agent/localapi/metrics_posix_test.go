@@ -87,10 +87,12 @@ func TestAB20MetricsRejectsUncredentialedTransportBeforeRead(t *testing.T) {
 	}
 	s.sem <- struct{}{}
 	done := make(chan struct{})
-	go func() { defer close(done); s.handle(t.Context(), server) }()
+	// Before the server starts: it may close the pipe at once, and a closed pipe
+	// takes no deadline.
 	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	go func() { defer close(done); s.handle(t.Context(), server) }()
 	if err := WriteFrame(client, []byte(`{"version":1,"method":"metrics","payload":{}}`), MaxRequestBytes); err == nil {
 		t.Fatal("server read from an uncredentialed transport")
 	}

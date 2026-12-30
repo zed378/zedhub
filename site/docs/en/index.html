@@ -1,0 +1,45 @@
+<!-- source: docs/README.md -->
+<h1>Documentation</h1>
+<p class="lead">How to build Zedhub, run it on your own server, connect Linux devices and decide what they may reach.</p>
+<div class="warn">
+  <p><strong>Zedhub is not released yet.</strong> There is no download, nobody has reviewed its security from outside, and it has never been used in production. You build it from source. These pages describe what the code does today.</p>
+</div>
+
+<h2 id="start">Where to start</h2>
+<ul>
+  <li><a href="{{.DocsHome}}quickstart/">Quickstart</a> goes from the source code to a ping between two Linux devices.</li>
+  <li><a href="{{.DocsHome}}concepts/">How it works</a> explains the four programs and the path of a packet. Read it first if you want the reasons.</li>
+  <li><a href="{{.DocsHome}}security/">Security limits</a> says what Zedhub does not protect you from. Read it before you trust it with anything.</li>
+</ul>
+
+<h2 id="state">What is tested, and where</h2>
+<div class="table" role="region" aria-labelledby="state">
+<table>
+  <thead><tr><th scope="col">Part</th><th scope="col">State on 30 December 2026</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Linux agent and command line</th><td>Tested in a lab with simulated routers on one Linux machine. Not tested on real networks.</td></tr>
+    <tr><th scope="row">Controller, relay and console</th><td>The controller and the relay were tested in the same lab. The console was tested separately, with automated browsers, not with a screen reader.</td></tr>
+    <tr><th scope="row">Linux packages</th><td>Tested in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43. Not tested on ARM.</td></tr>
+    <tr><th scope="row">Windows agent</th><td>Written, but it has not carried traffic on a real computer.</td></tr>
+    <tr><th scope="row">macOS agent</th><td>Written, but it has never run on a Mac.</td></tr>
+    <tr><th scope="row">Backup tool, updater, sign-in with OIDC</th><td>Not built.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="pages">Which page answers what</h2>
+<div class="table" role="region" aria-labelledby="pages">
+<table>
+  <thead><tr><th scope="col">Question</th><th scope="col">Page</th></tr></thead>
+  <tbody>
+    <tr><td>How do I run the server parts for longer than a test?</td><td><a href="{{.DocsHome}}self-hosting/">Self-hosting</a></td></tr>
+    <tr><td>Who may reach what?</td><td><a href="{{.DocsHome}}access-rules/">Access rules</a></td></tr>
+    <tr><td>How do I add, renew or remove a device?</td><td><a href="{{.DocsHome}}devices/">Devices</a></td></tr>
+    <tr><td>How do devices find each other by name?</td><td><a href="{{.DocsHome}}dns/">Device names</a></td></tr>
+    <tr><td>How do I reach a whole local network, or the internet through another device?</td><td><a href="{{.DocsHome}}routing/">Subnet routes and exit nodes</a></td></tr>
+    <tr><td>Why does a connection not work?</td><td><a href="{{.DocsHome}}operations/">Checks and monitoring</a></td></tr>
+    <tr><td>What does this command, setting or address do?</td><td><a href="{{.DocsHome}}cli/">Commands</a>, <a href="{{.DocsHome}}configuration/">Configuration files</a>, <a href="{{.DocsHome}}api/">Management API</a></td></tr>
+  </tbody>
+</table>
+</div>
+<p>The full specification, with every decision and test record, is in the <a href="https://github.com/zed378/zedhub/tree/main/docs">repository</a>. It describes the target, so it can be ahead of the code.</p>

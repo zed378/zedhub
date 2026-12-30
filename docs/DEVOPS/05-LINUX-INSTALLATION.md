@@ -1,8 +1,8 @@
 # 05 — Linux installation
 
 **No signed release exists yet. Installation, upgrade, downgrade, removal and
-purge are tested in amd64 containers of Debian 13, Ubuntu 24.04 and Fedora 43
-([round 110](../../MEMORY/records/2026-12-30-P4-09-round110-installation-tests.md)),
+purge are tested in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43
+([round 111](../../MEMORY/records/2026-12-30-P4-09-round111-agent-from-packages.md)),
 not on real hosts and not on ARM. This is no production deployment
 acceptance (ADR-222).**
 
@@ -13,6 +13,12 @@ Install only the roles needed on a host:
 | `zedhub` (daemon and CLI) | amd64, arm64, armv7 | `zedhubd.service` | `/var/lib/zedhub/agent` |
 | `zedhub-controller` | amd64, arm64 | `zedhub-controller.service` | `/var/lib/zedhub/controller` |
 | `zedhub-relay` | amd64, arm64 | `zedhub-relay.service` | `/var/lib/zedhub/relay` |
+
+The agent needs `nftables` 1.1.3 or 1.1.6 and refuses every other version
+(ADR-227). Debian 13, Fedora 43 and Ubuntu 26.04 have one of them. **The agent
+cannot be installed on Ubuntu 24.04**, which has 1.0.9; the controller and
+the relay can. Check with `nft --version` before an update of the system: with
+an unlisted version the agent keeps its gate closed after the next start.
 
 Programs go in `/usr/bin`, units in `/usr/lib/systemd/system`. Packages do
 not create users or groups, change networking, generate keys, enable or
@@ -35,10 +41,13 @@ offline Sigstore checks in [the release policy](01-CI-CD-AND-RELEASE.md).
 Install one exact file for your role and architecture; replace this filename:
 
 ```sh
-sudo dpkg --install ./zedhub_VERSION_linux_amd64.deb
+sudo apt install ./zedhub_VERSION_linux_amd64.deb
 # Or, on an RPM host:
-sudo rpm --install ./zedhub_VERSION_linux_amd64.rpm
+sudo dnf install ./zedhub_VERSION_linux_amd64.rpm
 ```
+
+`apt` and `dnf` also install what the package needs, which `dpkg` and `rpm` do
+not. The `./` is required.
 
 Use `zedhub-controller` or `zedhub-relay` in the filename for those roles.
 
@@ -55,6 +64,10 @@ root-owned 0755. Replace the example hostname and supply the trusted CA:
   "stateDir": "/var/lib/zedhub/agent"
 }
 ```
+
+If the certificate of a relay comes from a private CA, add `"relayCAFile"` with
+that CA. Without it the agent uses the CA list of the operating system for
+relays, not `caFile` (ADR-177).
 
 Keep pre-auth keys out of this file and proxy credentials in a separate
 root-only file. Then:

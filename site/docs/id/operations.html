@@ -1,0 +1,42 @@
+<!-- source: docs/DEVOPS/03-RUNBOOKS.md -->
+<h1>Pemeriksaan dan pemantauan</h1>
+<p class="lead">Mencari tahu mengapa sebuah koneksi tidak jalan, dan memantau controller, relay, serta perangkat.</p>
+
+<h2 id="no-connection">Dua perangkat tidak terhubung</h2>
+<p>Kerjakan berurutan, mulai dari perangkat yang membuka koneksi.</p>
+<ol>
+  <li><code>sudo zedhub status</code>. Controller harus terhubung, gerbang paket terbuka, dan perangkat lain ada di daftar peer. Jika perangkat lain tidak ada, tidak ada aturan yang menghubungkan keduanya, atau perangkat itu dinonaktifkan, dihapus, atau kuncinya berakhir.</li>
+  <li><code>sudo zedhub ping NODE_ID</code>. Ini memerlukan aturan untuk <code>echo</code>. Jawabannya menyebut jalur, <code>direct</code> atau <code>relayed</code>.</li>
+  <li><code>sudo zedhub netcheck</code>. Hasilnya menunjukkan apakah UDP bisa keluar, macam pemetaan alamat yang dibuat router, berapa lama tiap relay menjawab, dan apakah router membuka port. Tanpa UDP tidak ada jalur langsung, tetapi relay tetap bekerja lewat TCP.</li>
+  <li>Jika ping berhasil tetapi aplikasi tidak, periksa apakah ada aturan yang mengizinkan portnya ke arah ini dan apakah layanannya mendengarkan di alamat Zedhub.</li>
+</ol>
+
+<h2 id="logs">Membaca log</h2>
+<pre><code>journalctl -u zedhubd
+journalctl -u zedhub-controller
+journalctl -u zedhub-relay</code></pre>
+<p>Barisnya menyebut kejadian dan jenis kegagalannya. Tidak ada kunci, nama, atau alamat perangkat lain di dalamnya.</p>
+<div class="table" role="region" aria-labelledby="logs">
+<table>
+  <thead><tr><th scope="col">Di log agen</th><th scope="col">Artinya</th></tr></thead>
+  <tbody>
+    <tr><td><code>tls-error</code></td><td>Koneksi TLS gagal. Paling sering sertifikatnya tidak cocok dengan <code>caFile</code> atau dengan namanya, atau sudah berakhir</td></tr>
+    <tr><td><code>dial-failed</code></td><td>Controller tidak bisa dijangkau: DNS, firewall, proksi, atau layanan yang berhenti</td></tr>
+    <tr><td><code>nft_version</code></td><td>Host memiliki versi <code>nftables</code> selain 1.1.3 atau 1.1.6. Gerbangnya tetap tertutup</td></tr>
+    <tr><td><code>lease_expired</code></td><td>Perangkat terlalu lama tidak bisa menjangkau controller, atau kuncinya berakhir</td></tr>
+    <tr><td><code>forwarding_off</code></td><td>Perangkat menawarkan rute atau jalan keluar, tetapi penerusan paketnya mati</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="metrics">Metrik</h2>
+<ul>
+  <li><strong>Controller:</strong> tambahkan <code>--metrics-listen 127.0.0.1:9101</code> ke opsinya.</li>
+  <li><strong>Relay:</strong> tambahkan <code>"metricsListen": "127.0.0.1:9102"</code> ke <code>relay.json</code>.</li>
+  <li><strong>Perangkat:</strong> <code>sudo zedhub metrics</code> mencetak penghitungnya. Agen tidak membuka port untuk ini.</li>
+</ul>
+<p>Semuanya memakai format teks Prometheus. Kedua alamat itu mati secara bawaan dan hanya menerima alamat loopback. Portnya Anda pilih sendiri. Contoh konfigurasi dan aturan peringatan beserta ujiannya ada di <code>deploy/prometheus</code>. Batas di dalam aturan itu masih perkiraan awal, bukan hasil pengukuran.</p>
+<p><code>GET /healthz</code> di controller menjawab 200 jika siap dan 503 jika tidak. Alamat ini tidak memerlukan masuk akun.</p>
+
+<h2 id="audit">Log audit</h2>
+<p>Setiap perubahan oleh administrator ada di log audit, juga yang dilakukan di server dengan <code>zedhub-controller admin</code>. Anda membaca dan mengekspornya di konsol atau dengan <a href="{{.DocsHome}}api/#examples">API</a>. Controller menghapus catatan setelah 365 hari, jadi ekspor yang harus Anda simpan lebih lama.</p>

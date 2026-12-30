@@ -1,0 +1,45 @@
+<!-- source: docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md -->
+<h1>Batas keamanan</h1>
+<p class="lead">Apa yang bisa dilihat dan dilakukan tiap bagian, dan apa yang tidak dilindungi Zedhub.</p>
+
+<h2 id="trust">Siapa bisa melihat apa</h2>
+<div class="table" role="region" aria-labelledby="trust">
+<table>
+  <thead><tr><th scope="col">Bagian</th><th scope="col">Bisa</th><th scope="col">Tidak bisa</th></tr></thead>
+  <tbody>
+    <tr><th scope="row">Controller</th><td>Menentukan siapa anggota jaringan, mengubah aturan, melihat kunci publik dan alamat</td><td>Membaca kunci privat atau lalu lintas antarperangkat</td></tr>
+    <tr><th scope="row">Relay</th><td>Melihat alamat, ukuran paket, waktu, dan perangkat mana yang berpasangan</td><td>Membaca isi paket</td></tr>
+    <tr><th scope="row">Exit node</th><td>Membaca apa pun yang tidak dienkripsi sendiri oleh aplikasi</td><td>Membuka koneksi ke perangkat tanpa aturan</td></tr>
+    <tr><th scope="row">Proksi yang mengakhiri TLS di depan controller</th><td>Membaca dan mengubah lalu lintas kontrol, membaca kata sandi konsol</td><td>Membaca kunci privat atau lalu lintas antarperangkat</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="not-protected">Yang tidak dilindungi Zedhub</h2>
+<ul>
+  <li><strong>Controller yang dicuri.</strong> Siapa pun yang menguasainya bisa menambahkan perangkatnya sendiri dan mengizinkannya menjangkau perangkat Anda. Kunci jaringan untuk mencegah ini baru diusulkan, belum dibuat.</li>
+  <li><strong>Perangkat yang dicuri.</strong> Kuncinya berlaku sampai Anda menonaktifkan atau menghapus perangkat itu.</li>
+  <li><strong>Root di perangkat.</strong> Root bisa membaca kunci perangkat itu dan mengubah penyaringnya.</li>
+  <li><strong>Lalu lintas di belakang router subnet.</strong> WireGuard berakhir di router itu. Jaringan lokal di belakangnya melihat apa yang dikirim aplikasi.</li>
+</ul>
+
+<h2 id="built-in">Yang dijaga oleh kodenya</h2>
+<ul>
+  <li>Kunci privat dibuat di perangkat dan tetap di sana. Controller hanya menyimpan kunci publik.</li>
+  <li>Perangkat penerima memeriksa setiap paket, di jalur langsung maupun di jalur relay.</li>
+  <li>Perangkat hanya bisa memakai alamat yang diberikan controller dan rute yang disetujui administrator.</li>
+  <li>Controller memeriksa peran pemanggil pada setiap permintaan API.</li>
+  <li>Setiap perubahan oleh administrator dan catatan auditnya disimpan bersama atau tidak sama sekali.</li>
+  <li>Owner dan administrator jaringan wajib memakai faktor kedua.</li>
+</ul>
+<p>Uji untuk cara-cara yang dikenal untuk menyerang sistem seperti ini ada di <code>test/abuse</code>. <a href="https://github.com/zed378/zedhub/blob/main/docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md">Daftar kasusnya</a> menyebut fase mana mencakup yang mana.</p>
+
+<h2 id="open">Yang masih terbuka</h2>
+<ul>
+  <li>Belum ada pihak luar yang memeriksa kodenya. Pemeriksaan direncanakan sebelum versi 1.0.</li>
+  <li>Belum ada rilis yang ditandatangani dan belum ada pembaru.</li>
+  <li>Celah yang diketahui ada di <a href="https://github.com/zed378/zedhub/blob/main/TASKS/BACKLOG.md">backlog</a>, pada nomor yang diawali SG.</li>
+</ul>
+
+<h2 id="report">Laporkan masalah</h2>
+<p>Silakan <a href="https://github.com/zed378/zedhub/security/advisories/new">laporkan masalah keamanan secara tertutup di GitHub</a>, bukan di daftar publik. Tidak ada imbalan dan tidak ada janji waktu jawaban.</p>

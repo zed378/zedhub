@@ -328,6 +328,27 @@ func readRPM(data []byte) (archive, error) {
 		}
 		result.meta[name] = v[0]
 	}
+	requires, nameErr := rpmStrings(tags[1049])
+	versions, versionErr := rpmStrings(tags[1050])
+	flags, flagErr := rpmNumbers(tags[1048])
+	if err := errors.Join(nameErr, versionErr, flagErr); err != nil {
+		return result, err
+	}
+	if len(versions) != len(requires) || len(flags) != len(requires) {
+		return result, errors.New("invalid rpm dependencies")
+	}
+	var packages []string
+	for i, name := range requires {
+		if name == "/bin/sh" || strings.HasPrefix(name, "rpmlib(") {
+			continue
+		}
+		if versions[i] != "" {
+			operator := map[uint32]string{2: "<", 4: ">", 8: "=", 10: "<=", 12: ">="}[uint32(flags[i])&14]
+			name += " " + operator + " " + versions[i]
+		}
+		packages = append(packages, name)
+	}
+	result.meta["depends"] = strings.Join(packages, ", ")
 	if result.meta["payload"] != "cpio" || result.meta["compression"] != "gzip" {
 		return result, errors.New("rpm payload must be gzip cpio")
 	}

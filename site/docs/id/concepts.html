@@ -1,0 +1,39 @@
+<!-- source: docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md -->
+<h1>Cara kerjanya</h1>
+<p class="lead">Empat program, dua macam jalur antarperangkat, dan satu aturan: perangkat tidak menjangkau apa pun sampai Anda mengizinkannya.</p>
+
+<h2 id="programs">Keempat program</h2>
+<div class="table" role="region" aria-labelledby="programs">
+<table>
+  <thead><tr><th scope="col">Program</th><th scope="col">Berjalan di</th><th scope="col">Tugas</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>zedhub-controller</code></th><td>Server Anda</td><td>Menyimpan jaringan, kunci publik, alamat, dan aturan. Memberi tahu tiap perangkat dengan siapa ia boleh berbicara. Menyajikan API dan konsol.</td></tr>
+    <tr><th scope="row"><code>zedhub-relay</code></th><td>Server dengan alamat publik</td><td>Memberi tahu perangkat alamatnya jika dilihat dari luar, dan meneruskan paket terenkripsi.</td></tr>
+    <tr><th scope="row"><code>zedhubd</code></th><td>Tiap perangkat</td><td>Membuat kunci privat, menjalankan tunnel WireGuard, dan menyaring paket yang masuk.</td></tr>
+    <tr><th scope="row"><code>zedhub</code></th><td>Tiap perangkat</td><td>Perintah yang Anda ketik. Ia bertanya kepada <code>zedhubd</code> lewat soket lokal yang secara bawaan hanya bisa dibuka root.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Perangkat hanya membuka koneksi ke luar, jadi tidak memerlukan alamat publik atau penerusan port. Setiap perangkat harus bisa menjangkau controller dan sedikitnya satu relay.</p>
+
+<h2 id="networks">Jaringan, perangkat, dan alamat</h2>
+<p>Jaringan adalah kelompok perangkat tertutup dengan rentang alamat dan aturan sendiri. Satu perangkat berada di tepat satu jaringan. Controller memberinya satu alamat IPv4 dari rentang yang Anda pilih dan satu alamat IPv6. Dua jaringan di controller yang sama tidak bisa saling menjangkau.</p>
+<p>Controller mengenal perangkat dari kunci publiknya. Kunci privat dibuat di perangkat dan tidak pernah meninggalkannya.</p>
+
+<h2 id="paths">Jalur relay dan jalur langsung</h2>
+<ol>
+  <li>Lalu lintas antara dua perangkat dimulai lewat relay, jadi keduanya bisa langsung berkomunikasi.</li>
+  <li>Sementara itu kedua perangkat mencari jalur langsung. Mereka mengetahui alamat luarnya dari relay, meminta port kepada router jika router menyediakannya, dan saling mengirim paket uji.</li>
+  <li>Jika sebuah paket uji dijawab, lalu lintas pindah ke jalur langsung. Jika jalur itu berhenti bekerja, lalu lintas kembali ke relay.</li>
+</ol>
+<p>WireGuard mengenkripsi lalu lintas di kedua jalur, dan relay tidak memiliki kuncinya. Jika tidak ada jalur yang bekerja, koneksi gagal. Koneksi tidak pernah beralih ke teks polos.</p>
+<p>Di lab, semua 25 pasangan berurutan dari lima jenis NAT terhubung: 20 langsung dan 5 lewat relay. Dua NAT simetris selalu memerlukan relay. <a href="{{.Home}}#connections">Hasil tiap pasangan</a> ada di halaman awal. Router sungguhan bisa berperilaku lain, dan kami belum mengujinya.</p>
+
+<h2 id="rules">Aturan menentukan siapa melihat siapa</h2>
+<p>Aturan mengizinkan sebuah sumber menjangkau tujuan dengan ping, di port TCP, atau di port UDP. Selebihnya ditolak. Controller mengubah aturan menjadi daftar tersendiri untuk tiap perangkat. Perangkat hanya diberi tahu tentang perangkat yang memiliki aturan bersama dengannya, dan ia memeriksa setiap paket yang tiba dengan daftarnya sendiri. Selengkapnya di <a href="{{.DocsHome}}access-rules/">Aturan akses</a>.</p>
+
+<h2 id="offline">Saat controller tidak ada</h2>
+<p>Perangkat yang terhubung menyimpan daftar terakhirnya dan terus bekerja paling lama 24 jam. Selama itu tidak ada perangkat yang bisa bergabung, dan perubahan aturan tidak sampai. Perangkat yang memulai ulang <code>zedhubd</code> saat controller tidak ada tidak mendapat koneksi sampai controller kembali.</p>
+
+<h2 id="keys">Kunci punya masa berlaku</h2>
+<p>Kunci perangkat berakhir setelah 180 hari, kecuali Anda memilih waktu lain untuk jaringannya. Setelah itu perangkat harus masuk lagi. Anda bisa memperbarui kunci sebelum berakhir. Lihat <a href="{{.DocsHome}}devices/#renew">Memperbarui kunci perangkat</a>.</p>

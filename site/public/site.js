@@ -1,31 +1,7 @@
 (() => {
-	const root = document.documentElement;
 	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-	// Theme toggle (no cookies, respects OS preference by default).
-	const themeBtn = document.querySelector('[data-theme-toggle]');
-	const shotImg = document.querySelector('.shot-card picture img');
-	const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
-
-	const setTheme = (theme) => {
-		root.dataset.theme = theme;
-		if (themeBtn) {
-			const isDark = theme === 'dark';
-			themeBtn.setAttribute('aria-pressed', String(isDark));
-			const label = isDark ? themeBtn.dataset.labelLight : themeBtn.dataset.labelDark;
-			if (label) themeBtn.textContent = label;
-		}
-		if (shotImg && shotImg.dataset.light && shotImg.dataset.dark) {
-			shotImg.src = theme === 'dark' ? shotImg.dataset.dark : shotImg.dataset.light;
-		}
-	};
-
-	setTheme(darkQuery.matches ? 'dark' : 'light');
-	if (themeBtn) {
-		themeBtn.addEventListener('click', () => {
-			setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
-		});
-	}
+	// Theme switching is handled by theme.js (loaded before paint).
 
 	// Interactive topology simulator (scenarios, direct/relay switch, packet trace).
 	const stage = document.querySelector('[data-topology]');

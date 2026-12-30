@@ -29,6 +29,7 @@ echo '127.0.0.1 controller.example.invalid' >> /etc/hosts
 install -d -m 0700 /var/lib/zedhub/relay && zedhub-relay --config /etc/zedhub/relay.json --print-identity > /tmp/id
 for u in zedhub-controller zedhub-relay zedhubd; do systemctl enable --now $u 2>/dev/null; done; sleep 4
 for u in zedhub-controller zedhub-relay zedhubd; do act $u && echo "ok   $u runs" || { echo "FAIL $u runs"; bad=1; journalctl -u $u -n 8 --no-pager -o cat; }; done
+ok "no service restarted" "[ \"\$(systemctl show -p NRestarts --value zedhubd zedhub-controller zedhub-relay | sort -u | tr -d '\n')\" = 0 ]"
 ok "controller answers TLS 1.3" "echo | openssl s_client -connect 127.0.0.1:8443 -tls1_3 -CAfile controller-ca.crt 2>/dev/null | grep -q 'Verify return code: 0'"
 ok "admin bootstrap" "zedhub-controller admin bootstrap > /dev/null 2>&1"
 ok "root reads the status" "zedhub status > /tmp/st 2>&1"; head -4 /tmp/st

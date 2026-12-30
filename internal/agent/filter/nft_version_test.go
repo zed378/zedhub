@@ -17,6 +17,13 @@ func TestAB10_ParseNFTVersionStrict(t *testing.T) {
 	}{
 		{name: "exact version", input: []byte("nftables v1.1.6\n")},
 		{name: "build metadata", input: []byte("nftables v1.1.6 (Lester Gooch #5)\n")},
+		{name: "Debian 13 and Fedora 43", input: []byte("nftables v1.1.3 (Commodore Bullmoose #4)\n")},
+		{name: "Ubuntu 24.04", input: []byte("nftables v1.0.9 (Old Doc Yak #3)\n"), want: ErrUnsupportedNFTVersion},
+		{name: "between two supported versions", input: []byte("nftables v1.1.4\n"), want: ErrUnsupportedNFTVersion},
+		{name: "two spaces", input: []byte("nftables v1.1.6  (build)\n"), want: ErrUnsupportedNFTVersion},
+		{name: "empty metadata", input: []byte("nftables v1.1.6 ()\n"), want: ErrUnsupportedNFTVersion},
+		{name: "trailing space", input: []byte("nftables v1.1.6 \n"), want: ErrUnsupportedNFTVersion},
+		{name: "no version", input: []byte("nftables v (build)\n"), want: ErrUnsupportedNFTVersion},
 		{name: "wrong patch", input: []byte("nftables v1.1.5\n"), want: ErrUnsupportedNFTVersion},
 		{name: "version prefix collision", input: []byte("nftables v1.1.60 (build)\n"), want: ErrUnsupportedNFTVersion},
 		{name: "unknown format", input: []byte("version 1.1.6\n"), want: ErrUnsupportedNFTVersion},
@@ -114,7 +121,7 @@ func TestAB10_ParseAndVerifyTableJSONRequiresSupportedMetainfo(t *testing.T) {
 		t.Fatalf("readback without metainfo accepted: err = %v, want ErrReadbackMismatch", err)
 	}
 
-	for _, ver := range []string{"1.0.9", "1.1.5", "1.1.7", "1.1.60", "1.2.0", ""} {
+	for _, ver := range []string{"1.0.9", "1.1.2", "1.1.4", "1.1.5", "1.1.7", "1.1.60", "1.2.0", ""} {
 		mutated := bytes.Replace(closed, []byte(`"version": "1.1.6"`), []byte(`"version": "`+ver+`"`), 1)
 		if _, err := ParseAndVerifyTableJSON(mutated, "zhlab-smoke", "zhlab-wg"); !errors.Is(err, ErrReadbackMismatch) {
 			t.Fatalf("unsupported metainfo version %q accepted: err = %v, want ErrReadbackMismatch", ver, err)

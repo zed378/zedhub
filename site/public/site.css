@@ -216,6 +216,7 @@ html[data-theme='dark'] .hub {
 
 .topbar-actions {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.5rem;
 }
@@ -236,6 +237,10 @@ html[data-theme='dark'] .hub {
 	font-weight: 600;
 	text-decoration: none;
 	transition: border-color 140ms ease, color 140ms ease;
+}
+
+.pill-btn[hidden] {
+	display: none;
 }
 
 .pill-btn:hover,

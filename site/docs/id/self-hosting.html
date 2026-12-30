@@ -1,0 +1,66 @@
+<!-- source: docs/DEVOPS/05-LINUX-INSTALLATION.md -->
+<h1>Mengelola server sendiri</h1>
+<p class="lead">Yang berubah jika controller dan relay harus berjalan lebih lama dari uji coba: sertifikat, akun, kontainer, pembaruan, dan cadangan.</p>
+<div class="warn"><p>Belum ada rilis yang ditandatangani. Paket yang Anda bangun sendiri adalah hasil uji, dan belum ada yang memakai Zedhub di lingkungan produksi.</p></div>
+
+<h2 id="hosts">Program mana ditaruh di mana</h2>
+<div class="table" role="region" aria-labelledby="hosts">
+<table>
+  <thead><tr><th scope="col">Program</th><th scope="col">Memerlukan</th><th scope="col">Menyimpan keadaannya di</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>zedhub-controller</code></th><td>Alamat HTTPS yang bisa dijangkau semua perangkat dan relay. Linux di amd64 atau arm64.</td><td><code>/var/lib/zedhub/controller</code></td></tr>
+    <tr><th scope="row"><code>zedhub-relay</code></th><td>Alamat publik, satu port TCP untuk TLS dan satu port UDP untuk STUN. Linux di amd64 atau arm64.</td><td><code>/var/lib/zedhub/relay</code></td></tr>
+    <tr><th scope="row"><code>zedhubd</code></th><td>Root di perangkat. Linux di amd64, arm64, atau armv7.</td><td><code>/var/lib/zedhub/agent</code></td></tr>
+  </tbody>
+</table>
+</div>
+<p>Satu server bisa memuat controller dan relay jika keduanya memakai port atau alamat yang berbeda. Controller hanya ada satu; controller kedua sebagai pengganti otomatis tidak didukung. Jika controller berhenti, perangkat yang sudah terhubung tetap bekerja paling lama 24 jam.</p>
+
+<h2 id="tls">Sertifikat</h2>
+<ul>
+  <li>Controller hanya menjawab dengan TLS 1.3 dan HTTP/2. Berkas yang dibacanya adalah <code>/etc/zedhub/controller.crt</code> dan <code>/etc/zedhub/controller.key</code>. Mulai ulang controller setelah Anda menggantinya.</li>
+  <li>Relay membaca berkas yang disebut di <code>relay.json</code>. <code>systemctl reload zedhub-relay</code> memuat yang baru. Sertifikatnya harus mengizinkan kegunaan <code>serverAuth</code>. Jika tidak, relay menolaknya.</li>
+  <li>Pakai berkas biasa, bukan tautan yang dibuat sebagian alat perpanjangan. Kunci privat harus milik root dengan mode 0600.</li>
+  <li>Untuk controller, perangkat hanya memercayai otoritas sertifikat di <code>caFile</code>. Untuk relay, perangkat memakai yang ada di <code>relayCAFile</code>, atau daftar sistem operasi jika kunci itu tidak ada.</li>
+</ul>
+
+<h2 id="proxy">Tunnel atau proksi di depan controller</h2>
+<p>Controller bisa tetap di <code>127.0.0.1:8443</code> di belakang tunnel seperti Cloudflare Tunnel. Tunnel itu harus memakai HTTPS dan HTTP/2 ke controller, memercayai sertifikatnya, dan memakai nama yang ada di sertifikat. Tanpa itu jawabannya 400 atau 502.</p>
+<div class="warn"><p>Siapa pun yang mengakhiri TLS di depan controller bisa membaca dan mengubah lalu lintas kontrol serta membaca kata sandi konsol. Kunci privat dan lalu lintas antarperangkat tetap di luar jangkauannya.</p></div>
+
+<h2 id="accounts">Aktifkan akun dan konsol</h2>
+<p>Tanpa akun, controller menolak API pengelolaan dan tidak menyajikan konsol. Anda lalu mengelolanya dengan <code>zedhub-controller admin</code> di server. Untuk mengaktifkan akun, buat berkas kunci kedua:</p>
+<pre><code>umask 077
+head -c 32 /dev/urandom &gt; /etc/zedhub/controller.totp</code></pre>
+<p>Tambahkan opsi ini ke baris di <code>/etc/zedhub/controller.env</code>. Origin adalah alamat yang diketik orang di peramban.</p>
+<pre><code>--totp-key-file /etc/zedhub/controller.totp --public-origin https://controller.example.org</code></pre>
+<p>Mulai ulang controller dan buat owner pertama. Perintahnya membaca kata sandi dari masukan, jadi kata sandi itu tidak muncul di daftar proses:</p>
+<pre><code>systemctl restart zedhub-controller
+zedhub-controller admin user create-owner --username alex --password-stdin &lt; /root/owner-password
+rm /root/owner-password</code></pre>
+<p>Saat pertama kali masuk, owner diminta menyiapkan aplikasi autentikator dan melihat kode pemulihan satu kali. Bangun paket setelah <code>make console</code>, yang memerlukan Node 26 dan npm 12. Jika tidak, controller hanya menampilkan halaman pengganti.</p>
+
+<h2 id="containers">Kontainer</h2>
+<p><code>make packages</code> juga menulis image controller dan relay. Berkas Compose ada di <code>deploy/compose</code>. Foldernya sama dengan paketnya, jadi pakai salah satu saja di satu host. Ada dua perbedaan: opsi controller ada di berkas Compose, bukan di <code>controller.env</code>, dan folder di bawah <code>/var/lib/zedhub</code> Anda buat sendiri dengan mode 0700.</p>
+<pre><code>docker load --input zedhub-controller_VERSION_linux_amd64.image.tar
+export ZEDHUB_VERSION=TAG
+docker compose --file deploy/compose/controller.yaml up --detach</code></pre>
+<p>Ganti <code>TAG</code> dengan tag yang dicetak <code>docker load</code>. Image-nya tidak memuat otoritas sertifikat, jadi <code>relay.json</code> di sana selalu memerlukan <code>caFile</code>.</p>
+<p>Image ini diuji dengan Docker 29 di amd64, tetapi belum dengan jaringan host, yang dipakai berkas Compose. Tidak ada image untuk agen.</p>
+
+<h2 id="update">Pembaruan</h2>
+<ol>
+  <li>Buat cadangan seperti dijelaskan di bawah, dan simpan paket lama.</li>
+  <li>Periksa berkas baru dengan <code>sha256sum --check SHA256SUMS</code>. Ini menemukan berkas yang rusak. Ini tidak membuktikan siapa yang membangunnya.</li>
+  <li>Pasang paket baru. Layanan yang berjalan dimulai ulang satu kali. Di perangkat, ini memutus koneksinya sebentar.</li>
+</ol>
+<p>Agen dan relay bisa kembali ke versi lama. Controller tidak bisa: versi baru mengubah basis data, dan versi lama menolak membukanya. Untuk kembali Anda memerlukan cadangan.</p>
+
+<h2 id="backup">Cadangan</h2>
+<p>Belum ada alat cadangan, dan belum ada yang menguji pemulihan lengkap. Agar bisa mencobanya, hentikan controller dan salin semua ini bersama-sama ke tempat aman:</p>
+<ul>
+  <li>seluruh <code>/var/lib/zedhub/controller</code>, jangan hanya berkas basis data utamanya,</li>
+  <li><code>/etc/zedhub</code>, dengan pepper, kunci, dan sertifikat,</li>
+  <li><code>/var/lib/zedhub/relay</code>, yang memuat identitas relay.</li>
+</ul>
+<p>Salinan itu berisi rahasia. Enkripsi dan simpan jauh dari server.</p>

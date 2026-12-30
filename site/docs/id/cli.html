@@ -1,0 +1,54 @@
+<!-- source: docs/ARCHITECTURE/03-AGENT.md -->
+<h1>Perintah</h1>
+<p class="lead">Perintah di perangkat dan di server, dengan opsi utamanya.</p>
+
+<h2 id="zedhub">zedhub, di perangkat</h2>
+<p>Secara bawaan hanya root yang bisa memakainya. <code>--json</code> sebelum perintah mencetak JSON, dan <code>zedhub --help</code> mencantumkan semua perintah dan opsi.</p>
+<div class="table" role="region" aria-labelledby="zedhub">
+<table>
+  <thead><tr><th scope="col">Perintah</th><th scope="col">Kegunaan</th></tr></thead>
+  <tbody>
+    <tr><td><code>zedhub up</code></td><td>Menghubungkan. Pertama kali memerlukan <code>--network</code> dan salah satu dari <code>--preauth-key-file</code>, <code>--preauth-key-stdin</code>, atau <code>--login</code></td></tr>
+    <tr><td><code>zedhub up --reauth</code></td><td>Membuat kunci baru setelah masuk lagi atau dengan kunci pra-otorisasi baru</td></tr>
+    <tr><td><code>zedhub up --rotate-key</code></td><td>Mengganti kunci dan mempertahankan tanggal berakhirnya</td></tr>
+    <tr><td><code>zedhub up --abandon-pending</code></td><td>Membuang upaya bergabung pertama yang tidak selesai dan memulai lagi. Memerlukan salah satu dari kedua opsi <code>--preauth-key</code></td></tr>
+    <tr><td><code>zedhub down</code></td><td>Menutup koneksi dan mengembalikan setelan DNS. Perangkat tetap menjadi anggota</td></tr>
+    <tr><td><code>zedhub status</code></td><td>Menampilkan keadaan, alamat, akhir masa kunci, DNS, rute, dan peer yang terlihat</td></tr>
+    <tr><td><code>zedhub ping</code></td><td>Menguji koneksi ke ID node, alamat, atau nama. Opsinya <code>--count</code>, <code>--ipv4</code>, dan <code>--ipv6</code></td></tr>
+    <tr><td><code>zedhub netcheck</code></td><td>Mengukur apa yang bisa dijangkau perangkat</td></tr>
+    <tr><td><code>zedhub exit list</code>, <code>exit set</code>, <code>exit clear</code></td><td>Memilih <a href="{{.DocsHome}}routing/#use-exit">exit node</a>, dengan <code>--allow-lan</code> dan <code>--dns</code></td></tr>
+    <tr><td><code>zedhub metrics</code></td><td>Mencetak penghitung dalam format teks Prometheus</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="zedhubd">zedhubd, agennya</h2>
+<p>systemd yang menjalankannya. Anda menjalankannya sendiri hanya untuk dua hal ini, sebagai root dan saat layanannya berhenti:</p>
+<ul>
+  <li><code>zedhubd --reset-identity</code> menghapus kunci dan keanggotaan di perangkat ini.</li>
+  <li><code>zedhubd --clear-exit</code> mengakhiri blokir exit node jika agen tidak mau berjalan.</li>
+</ul>
+
+<h2 id="controller">zedhub-controller admin, di server</h2>
+<p>Perintah ini memerlukan root di server dan bekerja tanpa akun. Setiap perubahan menulis catatan audit. <code>zedhub-controller admin --help</code> mencantumkan perintah beserta opsinya.</p>
+<div class="table" role="region" aria-labelledby="controller">
+<table>
+  <thead><tr><th scope="col">Perintah</th><th scope="col">Untuk</th></tr></thead>
+  <tbody>
+    <tr><td><code>admin bootstrap</code></td><td>Menyiapkan basis data baru, satu kali, setelah controller pertama kali berjalan</td></tr>
+    <tr><td><code>admin network</code></td><td><code>create</code>, <code>list</code>, <code>get</code>, <code>update</code>, <code>delete</code></td></tr>
+    <tr><td><code>admin preauth-key</code></td><td><code>create</code>, <code>list</code>, <code>revoke</code></td></tr>
+    <tr><td><code>admin node</code></td><td>Mendaftar, mengganti nama, memberi tag, menyetujui, menonaktifkan, mengakhiri kunci, atau menghapus perangkat</td></tr>
+    <tr><td><code>admin grant</code></td><td>Mengizinkan ping antara dua perangkat sebelum kebijakan pertama</td></tr>
+    <tr><td><code>admin dns</code></td><td>Nama perangkat di sebuah jaringan, dan akhirannya</td></tr>
+    <tr><td><code>admin tag</code></td><td>Tag sebuah jaringan</td></tr>
+    <tr><td><code>admin relay</code></td><td>Mendaftarkan, mengubah, atau menghapus relay</td></tr>
+    <tr><td><code>admin relay-key</code></td><td>Kunci yang menandatangani akses relay: <code>generate</code>, <code>status</code>, <code>rotate</code>, <code>retire</code></td></tr>
+    <tr><td><code>admin user</code></td><td>Membuat akun, mengatur ulang kata sandi atau faktor kedua, mengakhiri sesi</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Tidak ada perintah host untuk kebijakan, rute, dan token API. Ketiganya memerlukan akun dan konsol atau API.</p>
+
+<h2 id="relay">zedhub-relay</h2>
+<p><code>zedhub-relay --config /etc/zedhub/relay.json --print-identity</code> mencetak kunci publik relay dan membuat identitasnya jika belum ada.</p>

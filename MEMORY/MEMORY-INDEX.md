@@ -10,6 +10,9 @@ This index provides one entry per completed change record so a reader can find w
 |---|---|---|---|
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
 | 2026-12-29 | P4-06 | [Round 99 Windows filter and storage](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md) | Packet filter, protected files and named pipe of the Windows agent, which does not start yet (ADR-218). |
+| 2026-12-30 | P4-11 | [Documentation pages](records/2026-12-30-P4-11-documentation-pages.md) | 14 pages in two languages on the site, checked against the source (ADR-228). |
+| 2026-12-30 | P4-09 | [Round 112 two nodes from packages](records/2026-12-30-P4-09-round112-two-nodes-from-packages.md) | Direct path, relay and denial between two nodes from packages in containers. |
+| 2026-12-30 | P4-09 | [Round 111 agent from its package](records/2026-12-30-P4-09-round111-agent-from-packages.md) | Enrollment and DNS through the real systemd-resolved from packages; nftables 1.1.3 supported, 1.0.9 refused (ADR-227). |
 | 2026-12-30 | P4-09 | [Round 110 installation tests](records/2026-12-30-P4-09-round110-installation-tests.md) | Packages tested in containers of three distributions, images with Docker; three faults fixed. |
 | 2026-12-30 | P4-09 | [Round 109 program version](records/2026-12-30-P4-09-round109-program-version.md) | Programs report the version of their package; packaging refuses a difference (PG-64). |
 | 2026-12-30 | P4-09 | [Round 108 images and Compose](records/2026-12-30-P4-09-round108-images-and-compose.md) | Images of controller and relay with Compose files; programs run without an engine, no engine test yet (ADR-222). |

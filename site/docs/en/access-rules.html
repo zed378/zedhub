@@ -1,0 +1,66 @@
+<!-- source: docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md -->
+<h1>Access rules</h1>
+<p class="lead">A policy is a JSON document that lists what is allowed in one network. Whatever it does not list is denied.</p>
+
+<h2 id="example">An example</h2>
+<p>This policy lets one laptop open SSH and HTTPS on one server. Its test makes sure that the server cannot do the same in return.</p>
+<pre><code>{
+  "version": 1,
+  "groups": [],
+  "allow": [
+    {
+      "sources": ["node:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
+      "destinations": ["node:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"],
+      "protocol": "tcp",
+      "destinationPorts": [22, 443]
+    }
+  ],
+  "tests": [
+    {
+      "source": "node:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "destination": "node:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "protocol": "tcp",
+      "destinationPort": 22,
+      "expect": "deny"
+    }
+  ]
+}</code></pre>
+
+<h2 id="selectors">Sources and destinations</h2>
+<p>Selectors hold IDs, never names, so renaming a device does not change its access.</p>
+<div class="table" role="region" aria-labelledby="selectors">
+<table>
+  <thead><tr><th scope="col">Selector</th><th scope="col">Means</th></tr></thead>
+  <tbody>
+    <tr><td><code>node:</code></td><td>One device</td></tr>
+    <tr><td><code>tag:</code></td><td>All devices with a tag, for example all servers</td></tr>
+    <tr><td><code>user:</code></td><td>All devices that a person owns. Only as a source</td></tr>
+    <tr><td><code>group:</code></td><td>The devices of the people in a group. The policy defines the group under <code>groups</code></td></tr>
+    <tr><td><code>ip:</code>, <code>cidr:</code></td><td>Addresses in the network. As a destination also addresses behind an approved <a href="{{.DocsHome}}routing/">subnet route</a></td></tr>
+    <tr><td><code>exit:</code></td><td>The internet behind an approved exit node. Only as a destination, and only with <code>"version": 2</code></td></tr>
+  </tbody>
+</table>
+</div>
+<p>A device has an owner or tags, never both. Setting a tag removes the owner.</p>
+
+<h2 id="protocols">Protocols</h2>
+<ul>
+  <li><code>echo</code> is ping. Its list of ports is empty.</li>
+  <li><code>tcp</code> and <code>udp</code> need the ports of the destination.</li>
+  <li>Nothing else passes, including ICMP errors.</li>
+</ul>
+<p>A rule allows one direction. Answers to an allowed connection come back without a rule of their own.</p>
+
+<h2 id="publish">Check and publish</h2>
+<ol>
+  <li>Edit the policy in the console, or send it to <code>POST /api/v1/networks/{net}/policy/validate</code>. This changes nothing and shows errors, warnings and the results of the tests.</li>
+  <li>Publish it. The controller refuses the whole document if one rule is wrong or one test fails.</li>
+  <li>The controller sends the new lists to the connected devices. A device without a connection gets its list when it returns.</li>
+</ol>
+<p>The controller keeps the history of policies with author and time.</p>
+
+<h2 id="grants">Before the first policy</h2>
+<p><code>zedhub-controller admin grant create</code> on the server allows a ping from one device to another. It exists for the first test, before accounts and policies. The first policy must be exactly the one that the controller makes from these grants. <code>GET /api/v1/networks/{net}/policy</code> shows it. Publish it once, then change it.</p>
+
+<h2 id="see">What devices see of each other</h2>
+<p>If any rule connects two devices, in either direction, both learn the name, the public key and the addresses of the other. Devices without a common rule never hear of each other.</p>

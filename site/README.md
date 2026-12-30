@@ -1,15 +1,24 @@
-# Landing page
+# Landing page and documentation
 
-A static page in English (`public/index.html`) and Indonesian (`public/id/index.html`), without scripts and without a build step (ADR-224). It is online at <https://zedhub.zedth.my.id> (ADR-226). The pages still carry `noindex`, and `robots.txt` refuses crawlers, because the list below is not complete.
+A static page in English (`public/index.html`) and Indonesian (`public/id/index.html`), and 14 documentation pages in both languages below `/docs/` and `/id/docs/` (ADR-228). There is no build step, and no page loads anything from another site. It is online at <https://zedhub.zedth.my.id> (ADR-226). The pages still carry `noindex`, and `robots.txt` refuses crawlers, because the list below is not complete.
 
 ## Change it
 
 1. Edit both languages in the same change. The tests compare their structure, claims, numbers and links.
 2. A new statement needs an entry in [`CLAIMS.md`](CLAIMS.md). The direction is in [`DESIGN.md`](DESIGN.md).
-3. Look at it: `npm ci`, then `npm run serve` in this folder, and open `http://127.0.0.1:4187/`.
+3. Look at it: `npm ci`, then `npm run serve` in this folder (it needs Go), and open `http://127.0.0.1:4187/`.
 4. Run `make site-check`. The browsers are those of the console tests (`npx playwright install chromium firefox webkit`).
 
 `npm run social` draws `public/img/social.png` from the diagram of the English page. The console pictures show the real confirmation page of a test controller with an invented device.
+
+## Change the documentation
+
+A page is a fragment in `docs/en/` and one with the same name in `docs/id/`. `docs.go` puts both into the frame of `docs/layout.html`, builds the sidebar from the list `docGroups`, and makes the search index.
+
+- The first line names the document that the page rests on. Then come the title, the lead and the sections, each with an `id`.
+- The source code decides what a page says, not the specification, which can be ahead of it.
+- Both languages keep the same sections, commands, links and numbers. `go test ./site` compares them, follows every link, and looks up every option, setting and route in the source.
+- The commands of the quickstart are those of [`test/packages/install/pair.sh`](../test/packages/install/pair.sh). Change both together.
 
 ## Publish it
 

@@ -2,6 +2,8 @@
 
 Date: 2026-12-30. Decision: ADR-222. Specification: [P4-09](../specs/P4-09-packages-and-deployment.md), round 3 of 4. Verification status: passed in amd64 containers on the lab VM.
 
+> Correction of the same day: "all three services run" was wrong for the agent. It refused the nftables version of all three systems and was restarted in a loop, which the check did not see ([round 111](2026-12-30-P4-09-round111-agent-from-packages.md)).
+
 ## What changed
 
 The owner allowed throw-away containers on the lab VM. `test/packages/install/install.sh` installs two versions of all three packages in containers with systemd, and `images.sh` runs the images with the Compose files. Both remove what they create.

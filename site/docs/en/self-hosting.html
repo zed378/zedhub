@@ -1,0 +1,66 @@
+<!-- source: docs/DEVOPS/05-LINUX-INSTALLATION.md -->
+<h1>Self-hosting</h1>
+<p class="lead">What changes when the controller and the relay should run for longer than a test: certificates, accounts, containers, updates and backups.</p>
+<div class="warn"><p>There is no signed release. Packages that you build yourself are test artifacts, and nobody has used Zedhub in production.</p></div>
+
+<h2 id="hosts">Which program goes where</h2>
+<div class="table" role="region" aria-labelledby="hosts">
+<table>
+  <thead><tr><th scope="col">Program</th><th scope="col">Needs</th><th scope="col">Keeps its state in</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>zedhub-controller</code></th><td>An HTTPS address that every device and the relay can reach. Linux on amd64 or arm64.</td><td><code>/var/lib/zedhub/controller</code></td></tr>
+    <tr><th scope="row"><code>zedhub-relay</code></th><td>A public address, one TCP port for TLS and one UDP port for STUN. Linux on amd64 or arm64.</td><td><code>/var/lib/zedhub/relay</code></td></tr>
+    <tr><th scope="row"><code>zedhubd</code></th><td>Root on the device. Linux on amd64, arm64 or armv7.</td><td><code>/var/lib/zedhub/agent</code></td></tr>
+  </tbody>
+</table>
+</div>
+<p>One server can hold the controller and the relay if they use different ports or addresses. There is one controller; a second one for failover is not supported. If it stops, devices that are already connected keep working for at most 24 hours.</p>
+
+<h2 id="tls">Certificates</h2>
+<ul>
+  <li>The controller answers with TLS 1.3 and HTTP/2 only. It reads <code>/etc/zedhub/controller.crt</code> and <code>/etc/zedhub/controller.key</code>. Restart it after you replace them.</li>
+  <li>The relay reads the files named in <code>relay.json</code>. <code>systemctl reload zedhub-relay</code> loads new ones. The certificate must allow the use <code>serverAuth</code>, or the relay refuses it.</li>
+  <li>Use regular files, not the links that some renewal tools make. Private keys must belong to root with mode 0600.</li>
+  <li>For the controller, a device trusts only the certificate authorities in its <code>caFile</code>. For relays it uses those in <code>relayCAFile</code>, or the list of the operating system without that key.</li>
+</ul>
+
+<h2 id="proxy">A tunnel or proxy in front of the controller</h2>
+<p>The controller can stay on <code>127.0.0.1:8443</code> behind a tunnel such as Cloudflare Tunnel. The tunnel must speak HTTPS and HTTP/2 to the controller, trust its certificate and use the name in it. Without that it answers 400 or 502.</p>
+<div class="warn"><p>Whoever ends TLS in front of the controller can read and change control traffic and read console passwords. Private keys and the traffic between devices stay out of their reach.</p></div>
+
+<h2 id="accounts">Turn on accounts and the console</h2>
+<p>Without accounts, the controller refuses the management API and serves no console. You then manage it with <code>zedhub-controller admin</code> on the server. To turn accounts on, make a second key file:</p>
+<pre><code>umask 077
+head -c 32 /dev/urandom &gt; /etc/zedhub/controller.totp</code></pre>
+<p>Add these options to the line in <code>/etc/zedhub/controller.env</code>. The origin is the address that people type in the browser.</p>
+<pre><code>--totp-key-file /etc/zedhub/controller.totp --public-origin https://controller.example.org</code></pre>
+<p>Restart the controller and create the first owner. The command reads the password from its input, so it does not appear in the list of processes:</p>
+<pre><code>systemctl restart zedhub-controller
+zedhub-controller admin user create-owner --username alex --password-stdin &lt; /root/owner-password
+rm /root/owner-password</code></pre>
+<p>The first sign-in asks the owner to set up an authenticator app and shows recovery codes once. Build the packages after <code>make console</code>, which needs Node 26 and npm 12, or the controller shows only a placeholder.</p>
+
+<h2 id="containers">Containers</h2>
+<p><code>make packages</code> also writes images of the controller and the relay. The Compose files are in <code>deploy/compose</code>. They use the same folders as the packages, so use one or the other on a host. Two things differ: the options of the controller are in the Compose file, not in <code>controller.env</code>, and you create the folder below <code>/var/lib/zedhub</code> yourself with mode 0700.</p>
+<pre><code>docker load --input zedhub-controller_VERSION_linux_amd64.image.tar
+export ZEDHUB_VERSION=TAG
+docker compose --file deploy/compose/controller.yaml up --detach</code></pre>
+<p>Replace <code>TAG</code> with the tag that <code>docker load</code> prints. The images contain no certificate authorities, so <code>relay.json</code> always needs <code>caFile</code> there.</p>
+<p>The images were tested with Docker 29 on amd64, but not with the network of the host, which the Compose files use. There is no image of the agent.</p>
+
+<h2 id="update">Update</h2>
+<ol>
+  <li>Make a backup, as described below, and keep the old package.</li>
+  <li>Check the new files with <code>sha256sum --check SHA256SUMS</code>. This finds damaged files. It does not prove who built them.</li>
+  <li>Install the new package. A running service restarts once. On a device, this interrupts its connections for a moment.</li>
+</ol>
+<p>The agent and the relay can go back to an older version. The controller cannot: a newer version changes the database, and an older one refuses to open it. Going back needs the backup.</p>
+
+<h2 id="backup">Backup</h2>
+<p>There is no backup tool yet, and nobody has tested a complete restore. To be able to try one, stop the controller and copy these to a safe place together:</p>
+<ul>
+  <li>all of <code>/var/lib/zedhub/controller</code>, never only the main database file,</li>
+  <li><code>/etc/zedhub</code>, with the pepper, the keys and the certificates,</li>
+  <li><code>/var/lib/zedhub/relay</code>, which holds the identity of the relay.</li>
+</ul>
+<p>The copy contains secrets. Encrypt it and keep it away from the server.</p>

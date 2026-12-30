@@ -1,0 +1,62 @@
+<!-- source: docs/ARCHITECTURE/03-AGENT.md -->
+<h1>Configuration files</h1>
+<p class="lead">The settings of the agent, the relay and the controller. All three files belong to root with mode 0600.</p>
+<p>The JSON files are strict: an unknown or repeated key stops the program from starting.</p>
+
+<h2 id="agent">/etc/zedhub/agent.json</h2>
+<p>Restart <code>zedhubd</code> after a change.</p>
+<div class="table" role="region" aria-labelledby="agent">
+<table>
+  <thead><tr><th scope="col">Key</th><th scope="col">Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>controllerID</code></td><td>Required. The identity of the controller, equal to its option <code>--controller-id</code></td></tr>
+    <tr><td><code>caFile</code></td><td>Required. The certificate authorities that the device trusts for the controller, as PEM</td></tr>
+    <tr><td><code>controllerURL</code></td><td>The address of the controller. You can give it with <code>zedhub up --controller</code> instead</td></tr>
+    <tr><td><code>relayCAFile</code></td><td>The certificate authorities for the relays. Without it, the agent uses the list of the operating system, not <code>caFile</code></td></tr>
+    <tr><td><code>stateDir</code></td><td>Folder for keys and state. Default <code>/var/lib/zedhub/agent</code></td></tr>
+    <tr><td><code>listenPort</code></td><td>UDP port of WireGuard. Default <code>51820</code></td></tr>
+    <tr><td><code>interfaceName</code></td><td>Name of the network interface. Default <code>zedhub0</code></td></tr>
+    <tr><td><code>portMapping</code></td><td>Ask the router for a port. Default <code>true</code></td></tr>
+    <tr><td><code>dnsMode</code></td><td><code>auto</code> (default), <code>systemd-resolved</code>, <code>resolv.conf</code>, or <code>none</code> to leave the DNS settings of the host alone</td></tr>
+    <tr><td><code>dnsListen</code></td><td>Loopback address and port of the internal resolver. Default <code>127.0.0.55:53</code></td></tr>
+    <tr><td><code>advertiseRoutes</code></td><td>Local networks to offer. See <a href="{{.DocsHome}}routing/#subnet">subnet routes</a></td></tr>
+    <tr><td><code>advertiseExit</code></td><td>Offer an exit for <code>"ipv4"</code>, <code>"ipv6"</code> or both</td></tr>
+    <tr><td><code>operatorGroup</code></td><td>A group of the host whose members may use <code>zedhub</code> without root. They can then also change the network of the host</td></tr>
+    <tr><td><code>proxyFile</code></td><td>Path to a separate file with the settings of an HTTP proxy. A proxy has not been tested in the lab</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 id="relay">/etc/zedhub/relay.json</h2>
+<div class="table" role="region" aria-labelledby="relay">
+<table>
+  <thead><tr><th scope="col">Key</th><th scope="col">Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>stunListen</code></td><td>Addresses and UDP ports for STUN, for example <code>["0.0.0.0:3478"]</code></td></tr>
+    <tr><td><code>identityDir</code></td><td>Folder for the identity. In the packages this is <code>/var/lib/zedhub/relay</code></td></tr>
+    <tr><td><code>relayId</code></td><td>The ID that <code>admin relay add</code> printed</td></tr>
+    <tr><td><code>controllerId</code>, <code>controllerUrl</code>, <code>caFile</code></td><td>Identity, address and certificate authorities of the controller</td></tr>
+    <tr><td><code>relay</code></td><td>Turns forwarding on. Needs the keys above. Holds <code>listen</code>, <code>tlsCertFile</code> and <code>tlsKeyFile</code></td></tr>
+    <tr><td><code>metricsListen</code></td><td>Loopback address and port for metrics. Off without it</td></tr>
+  </tbody>
+</table>
+</div>
+<p>A relay with <code>stunListen</code> only answers STUN and forwards nothing.</p>
+
+<h2 id="controller">/etc/zedhub/controller.env</h2>
+<p>One variable, <code>ZEDHUB_CONTROLLER_OPTIONS</code>, holds all options on one line. Do not write secrets into it, only paths to files. Restart the controller after a change.</p>
+<div class="table" role="region" aria-labelledby="controller">
+<table>
+  <thead><tr><th scope="col">Option</th><th scope="col">Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>--db</code></td><td>The SQLite database</td></tr>
+    <tr><td><code>--pepper-file</code></td><td>A secret of 32 bytes that protects stored pre-auth keys. Outside the database folder. Never replace it</td></tr>
+    <tr><td><code>--tls-cert</code>, <code>--tls-key</code></td><td>Certificate and private key</td></tr>
+    <tr><td><code>--listen</code></td><td>Address and port. Default <code>127.0.0.1:8443</code></td></tr>
+    <tr><td><code>--controller-id</code></td><td>The identity that agents and relays name in their files</td></tr>
+    <tr><td><code>--relay-key-dir</code></td><td>Folder of the keys that sign relay access. Without it devices get no access to relays</td></tr>
+    <tr><td><code>--totp-key-file</code>, <code>--public-origin</code></td><td>Turn on accounts, the API and the console. Both are needed</td></tr>
+    <tr><td><code>--metrics-listen</code></td><td>Loopback address and port for metrics. Off without it</td></tr>
+  </tbody>
+</table>
+</div>

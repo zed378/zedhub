@@ -1,14 +1,23 @@
 package filter
 
-import "strings"
-
-const (
-	maxNFTVersionOutputBytes = 256
-	// supportedNFTVersion is the sole nftables version pinned for Phase 1 (ADR-100).
-	supportedNFTVersion = "1.1.6"
+import (
+	"slices"
+	"strings"
 )
 
-// parseNFTVersion accepts the nftables 1.1.6 version line and optional printable build metadata.
+const maxNFTVersionOutputBytes = 256
+
+// supportedNFTVersions is closed: a version enters it only with captured
+// listings in testdata and a passed packet matrix (ADR-100, ADR-227). Version
+// 1.0.9 is out because it reads full flow sets with every listing (PG-65).
+var supportedNFTVersions = [...]string{"1.1.3", "1.1.6"}
+
+func isSupportedNFTVersion(version string) bool {
+	return slices.Contains(supportedNFTVersions[:], version)
+}
+
+// parseNFTVersion accepts the version line of a supported nftables version and
+// optional printable build metadata.
 func parseNFTVersion(output []byte) error {
 	if len(output) == 0 || len(output) > maxNFTVersionOutputBytes {
 		return ErrUnsupportedNFTVersion
@@ -19,18 +28,18 @@ func parseNFTVersion(output []byte) error {
 		return ErrUnsupportedNFTVersion
 	}
 
-	const supported = "nftables v" + supportedNFTVersion
-	if line == supported {
+	rest, ok := strings.CutPrefix(line, "nftables v")
+	version, metadata, hasMetadata := strings.Cut(rest, " ")
+	if !ok || !isSupportedNFTVersion(version) {
+		return ErrUnsupportedNFTVersion
+	}
+	if !hasMetadata {
 		return nil
 	}
-	if !strings.HasPrefix(line, supported) {
+	if len(metadata) < 3 || metadata[0] != '(' || metadata[len(metadata)-1] != ')' {
 		return ErrUnsupportedNFTVersion
 	}
-	metadata := strings.TrimPrefix(line, supported)
-	if len(metadata) < 4 || !strings.HasPrefix(metadata, " (") || !strings.HasSuffix(metadata, ")") {
-		return ErrUnsupportedNFTVersion
-	}
-	for i := 2; i < len(metadata)-1; i++ {
+	for i := 1; i < len(metadata)-1; i++ {
 		if metadata[i] < 0x20 || metadata[i] > 0x7e {
 			return ErrUnsupportedNFTVersion
 		}

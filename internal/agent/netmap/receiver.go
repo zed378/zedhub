@@ -413,7 +413,6 @@ func (r *Receiver) AuthorizedPeers() []AuthorizedPeer {
 // RelayMap returns a defensive copy of the current protocol 1.1 relay map from
 // the installed, still-valid view, or nil if none is installed, the view was
 // invalidated, or the lease has expired (P2-04 §§9.3, 11, AB-12).
-// Note: relaying, tokens, and the relay feed are part of an unreleased phase.
 func (r *Receiver) RelayMap() *controlv1.RelayMap {
 	r.applyMu.Lock()
 	defer r.applyMu.Unlock()

@@ -1,0 +1,34 @@
+<!-- source: docs/ARCHITECTURE/08-DNS.md -->
+<h1>Device names</h1>
+<p class="lead">With internal DNS, devices find each other by name instead of address. It is off until an administrator turns it on for a network.</p>
+
+<h2 id="turn-on">Turn it on</h2>
+<p>Use the console, or run this on the server:</p>
+<pre><code>zedhub-controller admin dns set --network home --enable</code></pre>
+<p>A device then has the name <code>device.network.zedhub.internal</code>, for example <code>printer.home.zedhub.internal</code>. Both names must consist of lower-case letters, digits and hyphens. A new device is called <code>node-</code> followed by a part of its key. Rename it to get a readable name. An owner can change the ending <code>zedhub.internal</code>.</p>
+<pre><code>zedhub ping printer</code></pre>
+<p><code>zedhub ping</code> looks the name up in its own list and works without DNS.</p>
+
+<h2 id="how">What happens on the device</h2>
+<p><code>zedhubd</code> answers DNS questions on <code>127.0.0.55</code>, port 53. It answers for the device itself and for devices that share a rule with it. For every other internal name it says that the name does not exist, so nobody can use DNS to list hidden devices. All other questions go to the resolver that the host used before, or to that of the <a href="{{.DocsHome}}routing/#use-exit">exit node</a> in use.</p>
+<p>A name is no permission. The rules still decide which packets pass.</p>
+
+<h2 id="hosts">Supported hosts</h2>
+<div class="table" role="region" aria-labelledby="hosts">
+<table>
+  <thead><tr><th scope="col">Host</th><th scope="col">State</th></tr></thead>
+  <tbody>
+    <tr><td><code>systemd-resolved</code></td><td>Tested in containers of three distributions, not on a real host</td></tr>
+    <tr><td>A plain <code>/etc/resolv.conf</code></td><td>Tested in the lab. The service needs one more permission, see below</td></tr>
+    <tr><td><code>resolvconf</code>, or NetworkManager without <code>systemd-resolved</code></td><td>Not supported. If <code>/etc/resolv.conf</code> is a link, the agent leaves the host alone and reports DNS as <code>unavailable</code>. If it is a regular file, the agent cannot tell that another program writes it</td></tr>
+  </tbody>
+</table>
+</div>
+<p>For a plain <code>/etc/resolv.conf</code>, run <code>sudo systemctl edit zedhubd.service</code>, add these lines and restart the service:</p>
+<pre><code>[Service]
+ReadWritePaths=/etc</code></pre>
+<p><code>zedhub down</code> and a stop of the service restore the earlier settings.</p>
+
+<h2 id="split">Send some names to your own DNS server</h2>
+<p>A network can have up to 32 split routes. Each sends one domain and the names below it to one to four servers. You set them in the console, in the API, or with <code>--route</code> of the command above, which replaces the whole list. If these servers do not answer, the question fails. It does not go to the ordinary resolver, which would reveal the name.</p>
+<p>Questions that leave the network are ordinary DNS and are not encrypted, unless the server is itself a device in the network.</p>

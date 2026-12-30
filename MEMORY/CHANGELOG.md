@@ -4,6 +4,28 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Documentation pages on the site
+
+- The site has 14 documentation pages in English and Indonesian, with a sidebar and a search (ADR-228). They describe what the code does now. Tests compare both languages and look up options, settings and routes in the source.
+- Landing page: a link to the documentation, a theme that the browser remembers, and fixes for small windows with large text.
+
+Evidence: [record](records/2026-12-30-P4-11-documentation-pages.md).
+
+## 2026-12-30: Round 112, two nodes and a relay from packages
+
+- A tunnel between Debian 13 and Fedora 43 with a controller and a relay on Ubuntu 26.04, all from packages in containers: direct path, relay, return to the direct path, and denial.
+- The installation guide names `relayCAFile`.
+
+Evidence: [round 112 record](records/2026-12-30-P4-09-round112-two-nodes-from-packages.md).
+
+## 2026-12-30: Round 111, the agent from its package
+
+- The Linux agent now also accepts nftables 1.1.3 (Debian 13, Fedora 43). Before, a packaged agent worked on neither. Version 1.0.9 of Ubuntu 24.04 stays refused, and the package says so at installation (ADR-227, PG-65).
+- The agent package requires `nftables`, and on Debian and Ubuntu also `netbase`. A refused nftables version is now reported as such.
+- Enrollment and internal DNS with the real `systemd-resolved` are tested in containers (PG-56).
+
+Evidence: [round 111 record](records/2026-12-30-P4-09-round111-agent-from-packages.md).
+
 ## 2026-12-30: Round 110, installation tests and the landing page online
 
 - Packages and images are tested in containers (`test/packages/install`). Fixed: the rpm could not be installed on Fedora, `systemctl reload` stopped a relay that serves STUN only, and it failed on a Debian without `/bin/kill`.

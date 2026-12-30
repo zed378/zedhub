@@ -1,0 +1,39 @@
+<!-- source: docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md -->
+<h1>How it works</h1>
+<p class="lead">Four programs, two kinds of path between devices, and one rule: a device reaches nothing until you allow it.</p>
+
+<h2 id="programs">The four programs</h2>
+<div class="table" role="region" aria-labelledby="programs">
+<table>
+  <thead><tr><th scope="col">Program</th><th scope="col">Runs on</th><th scope="col">Job</th></tr></thead>
+  <tbody>
+    <tr><th scope="row"><code>zedhub-controller</code></th><td>Your server</td><td>Keeps networks, public keys, addresses and rules. Tells each device which peers it may talk to. Serves the API and the console.</td></tr>
+    <tr><th scope="row"><code>zedhub-relay</code></th><td>A server with a public address</td><td>Tells devices their address as seen from outside, and passes on encrypted packets.</td></tr>
+    <tr><th scope="row"><code>zedhubd</code></th><td>Each device</td><td>Makes the private keys, runs the WireGuard tunnel and filters incoming packets.</td></tr>
+    <tr><th scope="row"><code>zedhub</code></th><td>Each device</td><td>The command that you type. It asks <code>zedhubd</code> through a local socket that only root can open by default.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Devices only make outbound connections, so they need no public address and no port forwarding. Every device must be able to reach the controller and at least one relay.</p>
+
+<h2 id="networks">Networks, devices and addresses</h2>
+<p>A network is a closed group of devices with its own address range and rules. A device belongs to exactly one network. The controller gives it one IPv4 address from the range that you choose and one IPv6 address. Two networks on the same controller cannot reach each other.</p>
+<p>The controller knows a device by its public keys. The private keys are made on the device and never leave it.</p>
+
+<h2 id="paths">Relay path and direct path</h2>
+<ol>
+  <li>Traffic between two devices starts on the relay, so they can talk at once.</li>
+  <li>Meanwhile both devices look for a direct path. They learn their outside addresses from the relay, ask the router for a port if it offers that, and send test packets to each other.</li>
+  <li>When a test packet gets an answer, traffic moves to the direct path. If that path stops working, traffic goes back to the relay.</li>
+</ol>
+<p>WireGuard encrypts the traffic on both paths, and the relay has no key for it. If no path works, the connection fails. It never falls back to plain text.</p>
+<p>In the lab, all 25 ordered pairs of five NAT types connected: 20 directly and 5 through the relay. Two symmetric NATs always need the relay. <a href="{{.Home}}#connections">The result for each pair</a> is on the start page. Real routers can behave differently, and we have not tested them.</p>
+
+<h2 id="rules">Rules decide who sees whom</h2>
+<p>Rules allow a source to reach a destination with ping, on TCP ports or on UDP ports. Everything else is denied. The controller turns the rules into a separate list for each device. A device hears only about devices that share a rule with it, and it checks every packet that arrives against its own list. More in <a href="{{.DocsHome}}access-rules/">Access rules</a>.</p>
+
+<h2 id="offline">When the controller is away</h2>
+<p>Devices that are connected keep their last list and go on for at most 24 hours. In that time no device can join, and changed rules do not arrive. A device that restarts <code>zedhubd</code> while the controller is away gets no connection until the controller is back.</p>
+
+<h2 id="keys">Keys expire</h2>
+<p>The key of a device ends after 180 days unless you choose another time for the network. After that the device has to sign in again. You can renew a key before it ends. See <a href="{{.DocsHome}}devices/#renew">Renew the keys of a device</a>.</p>

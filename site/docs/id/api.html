@@ -1,0 +1,61 @@
+<!-- source: docs/API/01-MANAGEMENT-API.md -->
+<h1>API pengelolaan</h1>
+<p class="lead">REST API untuk semua yang dilakukan konsol. API ini mati sampai Anda mengaktifkan akun.</p>
+
+<h2 id="basics">Dasar</h2>
+<ul>
+  <li>Semua path diawali <code>/api/v1</code>. Permintaan dan jawabannya JSON.</li>
+  <li>Galat mengikuti RFC 9457. Bidang <code>type</code> menyebut jenis galatnya, misalnya <code>urn:zedhub:problem:rate-limited</code>.</li>
+  <li>Sebuah daftar mengembalikan <code>items</code> dan, jika masih ada lagi, <code>nextCursor</code>. Kirim nilai itu sebagai <code>cursor</code> untuk bagian berikutnya.</li>
+  <li>Perubahan pada jaringan, tag, kebijakan, setelan DNS, pengguna, atau relay memerlukan header <code>If-Match</code> dengan <code>ETag</code> yang Anda baca. Jika orang lain lebih cepat, permintaan Anda gagal dan tidak menimpa perubahan mereka.</li>
+  <li>Sesuatu yang tidak boleh Anda lihat memberi 404. Sesuatu yang Anda lihat tetapi tidak boleh Anda ubah memberi 403. Begitu juga daftar yang tidak diizinkan peran Anda, misalnya <code>/audit-events</code>.</li>
+</ul>
+
+<h2 id="tokens">Token untuk skrip</h2>
+<p>Buat token di konsol, di bagian token API. Anda memilih cakupannya, satu jaringan jika mau, dan masa berlakunya dari satu jam sampai satu tahun. Bawaannya 90 hari. Konsol menampilkan token itu satu kali.</p>
+<ul>
+  <li>Token tidak pernah bisa melakukan lebih dari orang yang membuatnya. Jika orang itu kehilangan sebuah peran, tokennya juga.</li>
+  <li>Token tidak bisa mengelola pengguna, peran, atau token lain.</li>
+  <li>Satu token boleh mengirim 600 permintaan per menit.</li>
+</ul>
+
+<h2 id="examples">Contoh</h2>
+<p>Contoh ini membaca token dari berkas, jadi token itu tidak muncul di daftar proses. Berkasnya berisi satu baris: <code>Authorization: Bearer</code>, spasi, lalu tokennya.</p>
+<pre><code>curl --cacert controller-ca.crt --header @token.txt \
+  https://controller.example.org/api/v1/networks</code></pre>
+<p>Perangkat di sebuah jaringan yang kuncinya sudah berakhir:</p>
+<pre><code>curl --cacert controller-ca.crt --header @token.txt \
+  'https://controller.example.org/api/v1/networks/NETWORK_ID/nodes?state=expired'</code></pre>
+<p>Ekspor log audit. Ekspornya lengkap hanya jika baris terakhir menyebut <code>"end":true</code> dan <code>"truncated":false</code>. Jika tertulis <code>"truncated":true</code>, ulangi permintaan dengan penyaring yang sama dan <code>nextCursor</code> dari baris itu. Tanpa baris seperti itu, ekspornya terputus.</p>
+<pre><code>curl --cacert controller-ca.crt --header @token.txt --output audit.ndjson \
+  'https://controller.example.org/api/v1/audit-events?format=ndjson'</code></pre>
+
+<h2 id="routes">Rute</h2>
+<p><code>{net}</code> adalah ID jaringan. <a href="https://github.com/zed378/zedhub/blob/main/docs/API/01-MANAGEMENT-API.md">Spesifikasinya</a> memuat bidang dan izin tiap rute.</p>
+<div class="table" role="region" aria-labelledby="routes">
+<table>
+  <thead><tr><th scope="col">Path</th><th scope="col">Metode</th><th scope="col">Untuk</th></tr></thead>
+  <tbody>
+    <tr><td><code>/networks</code></td><td>GET, POST</td><td>Jaringan</td></tr>
+    <tr><td><code>/networks/{net}</code></td><td>GET, PATCH, DELETE</td><td>Satu jaringan</td></tr>
+    <tr><td><code>/networks/{net}/nodes</code></td><td>GET</td><td>Perangkat, dan dengan <code>state=pending</code> yang menunggu persetujuan</td></tr>
+    <tr><td><code>/networks/{net}/nodes/{node}</code></td><td>GET, PATCH, DELETE</td><td>Satu perangkat</td></tr>
+    <tr><td><code>/networks/{net}/nodes/{node}/approve</code></td><td>POST</td><td>Juga <code>reject</code>, <code>disable</code>, <code>enable</code>, dan <code>expire</code></td></tr>
+    <tr><td><code>/networks/{net}/preauth-keys</code></td><td>GET, POST</td><td>Kunci untuk bergabung</td></tr>
+    <tr><td><code>/networks/{net}/tags</code></td><td>GET, POST</td><td>Tag</td></tr>
+    <tr><td><code>/networks/{net}/policy</code></td><td>GET, PUT</td><td>Aturan</td></tr>
+    <tr><td><code>/networks/{net}/policy/validate</code></td><td>POST</td><td>Memeriksa aturan tanpa menerbitkannya</td></tr>
+    <tr><td><code>/networks/{net}/policy/revisions</code></td><td>GET</td><td>Riwayat aturan</td></tr>
+    <tr><td><code>/networks/{net}/routes</code></td><td>GET</td><td>Rute subnet. <code>approve</code> dan <code>revoke</code> di bawah satu rute</td></tr>
+    <tr><td><code>/networks/{net}/exits</code></td><td>GET</td><td>Exit node, dengan cara yang sama</td></tr>
+    <tr><td><code>/networks/{net}/dns</code></td><td>GET, PUT</td><td>Nama perangkat dan rute terpisah</td></tr>
+    <tr><td><code>/users</code></td><td>GET, POST</td><td>Akun</td></tr>
+    <tr><td><code>/role-bindings</code></td><td>GET, POST</td><td>Peran</td></tr>
+    <tr><td><code>/relays</code></td><td>GET, POST</td><td>Relay</td></tr>
+    <tr><td><code>/api-tokens</code></td><td>GET, POST</td><td>Token. Hanya dengan sesi peramban</td></tr>
+    <tr><td><code>/audit-events</code></td><td>GET</td><td>Log audit</td></tr>
+    <tr><td><code>/health</code></td><td>GET</td><td>Keadaan bagian-bagian controller</td></tr>
+  </tbody>
+</table>
+</div>
+<p>API ini masih bisa berubah sebelum versi 1.0.</p>

@@ -22,4 +22,6 @@ Dials (antislop): energy 3, rhythm 3, motion 2.
 
 **Chart:** a real HTML table. Each cell holds its word; hover highlights row and column and updates the readout.
 
+**Documentation pages** (`docs.css`): the same tokens and type, but no figures, no motion and one text column of at most 46rem. The sidebar shows all pages, the right column the sections of this one. Below 62rem the sidebar becomes a menu. Without scripts every page stays readable and the menu is open.
+
 Targets: WCAG 2.2 AA, controls at least 44 px high, no sideways scroll from 320 px. No conformance is claimed before a person has tested the page with a screen reader.

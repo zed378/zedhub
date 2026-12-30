@@ -1,0 +1,106 @@
+<!-- source: test/packages/install/inside-pair.sh -->
+<h1>Quickstart</h1>
+<p class="lead">Build the packages, start a controller and a relay on one server, join two Linux devices and ping from one to the other.</p>
+<p>This setup is for a test. It uses a certificate authority that you make yourself and that ends after 30 days. <a href="{{.DocsHome}}self-hosting/">Self-hosting</a> describes a lasting one.</p>
+
+<h2 id="needs">What you need</h2>
+<ul>
+  <li>A computer with Git, Bash, GNU make and the Go version named in <code>go.mod</code>, to build the packages.</li>
+  <li>A Linux server that both devices can reach, with two names that point to it. The examples use <code>controller.example.org</code> and <code>relay.example.org</code>. Open TCP 8443, TCP 443 and UDP 3478.</li>
+  <li>Two Linux devices with systemd and <code>nftables</code> 1.1.3 or 1.1.6. Debian 13, Ubuntu 26.04 and Fedora 43 have one of them. The agent refuses other versions, so Ubuntu 24.04 does not work.</li>
+</ul>
+
+<h2 id="build">1. Build the packages</h2>
+<pre><code>git clone https://github.com/zed378/zedhub.git
+cd zedhub
+bash scripts/setup.sh --install
+make packages</code></pre>
+<p>The packages are now in <code>dist/packages</code>. Without <code>make console</code> before it, the controller contains a placeholder instead of the web console. This page does not need the console.</p>
+
+<h2 id="controller">2. Start the controller</h2>
+<p>Copy the packages <code>zedhub-controller</code> and <code>zedhub-relay</code> to the server and work there as root. Replace <code>VERSION</code> with the version in the file names. On Fedora, use <code>dnf install</code> and the <code>.rpm</code> files.</p>
+<pre><code>apt install ./zedhub-controller_VERSION_linux_amd64.deb ./zedhub-relay_VERSION_linux_amd64.deb
+cd /etc/zedhub
+umask 077
+head -c 32 /dev/urandom &gt; controller.pepper
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+  -subj '/CN=Zedhub test CA' -keyout ca.key -out controller-ca.crt
+for n in controller relay; do
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -subj "/CN=$n.example.org" -addext "subjectAltName=DNS:$n.example.org" \
+    -addext extendedKeyUsage=serverAuth \
+    -keyout $n.key -out $n.csr
+  openssl x509 -req -in $n.csr -CA controller-ca.crt -CAkey ca.key -CAcreateserial \
+    -days 30 -copy_extensions copy -out $n.crt
+done</code></pre>
+<p>Next, set the name and the address of the controller, start it, and create the key that signs relay access. The controller makes its database at the first start:</p>
+<pre><code>install -d -m 0700 controller-relay-keys /var/lib/zedhub/relay
+sed -i -e 's/controller.example.invalid/controller.example.org/' \
+  -e 's/--listen 127.0.0.1:8443/--listen 0.0.0.0:8443/' controller.env
+systemctl enable --now zedhub-controller
+sleep 3
+zedhub-controller admin bootstrap
+zedhub-controller admin relay-key generate --relay-key-dir /etc/zedhub/controller-relay-keys
+sed -i 's#--listen 0.0.0.0:8443#&amp; --relay-key-dir /etc/zedhub/controller-relay-keys#' controller.env
+systemctl restart zedhub-controller
+zedhub-controller admin network create --name home --ipv4-prefix 100.64.10.0/24</code></pre>
+<p>The last command prints the ID of the network. You need it in step 4.</p>
+
+<h2 id="relay">3. Start the relay</h2>
+<p>Still on the server, write <code>/etc/zedhub/relay.json</code>:</p>
+<pre><code>{
+  "stunListen": ["0.0.0.0:3478"],
+  "identityDir": "/var/lib/zedhub/relay"
+}</code></pre>
+<p>Print the public key of the relay and register it. Replace <code>PUBLIC_KEY</code> with the key and <code>SERVER_IPV4</code> with the address of the server.</p>
+<pre><code>zedhub-relay --config /etc/zedhub/relay.json --print-identity
+zedhub-controller admin relay add --name relay1 --hostname relay.example.org \
+  --tls-name relay.example.org --ipv4 SERVER_IPV4 --identity-key PUBLIC_KEY</code></pre>
+<p>Put the relay ID that this prints into the complete <code>relay.json</code>, then start the relay:</p>
+<pre><code>{
+  "stunListen": ["0.0.0.0:3478"],
+  "identityDir": "/var/lib/zedhub/relay",
+  "relayId": "RELAY_ID",
+  "controllerId": "controller.example.org",
+  "controllerUrl": "https://controller.example.org:8443",
+  "caFile": "/etc/zedhub/controller-ca.crt",
+  "relay": {
+    "listen": ["0.0.0.0:443"],
+    "tlsCertFile": "/etc/zedhub/relay.crt",
+    "tlsKeyFile": "/etc/zedhub/relay.key"
+  }
+}</code></pre>
+<pre><code>systemctl enable --now zedhub-relay</code></pre>
+
+<h2 id="devices">4. Join the two devices</h2>
+<p>On the server, make one key for each device. A key works once and ends after 24 hours.</p>
+<pre><code>zedhub-controller admin preauth-key create --network home \
+  --pepper-file /etc/zedhub/controller.pepper</code></pre>
+<p>On each device, as root: install the package <code>zedhub</code>, copy <code>controller-ca.crt</code> from the server to <code>/etc/zedhub/</code>, and write <code>/etc/zedhub/agent.json</code> with mode 0600:</p>
+<pre><code>{
+  "controllerURL": "https://controller.example.org:8443",
+  "controllerID": "controller.example.org",
+  "caFile": "/etc/zedhub/controller-ca.crt",
+  "relayCAFile": "/etc/zedhub/controller-ca.crt"
+}</code></pre>
+<p>Save the key of this device in <code>/root/zedhub.key</code> with mode 0600, then join:</p>
+<pre><code>systemctl enable --now zedhubd
+zedhub up --network NETWORK_ID --preauth-key-file /root/zedhub.key
+rm /root/zedhub.key
+zedhub status</code></pre>
+<p><code>zedhub status</code> shows the node ID and the addresses of the device. It lists no other device yet, because no rule exists.</p>
+
+<h2 id="ping">5. Allow a ping and try it</h2>
+<p>On the server, allow the first device to ping the second:</p>
+<pre><code>zedhub-controller admin grant create --network home \
+  --source FIRST_NODE_ID --dest SECOND_NODE_ID</code></pre>
+<p>On the first device:</p>
+<pre><code>zedhub ping SECOND_NODE_ID</code></pre>
+<p>The answer names the path. It can say <code>relayed</code> at first and <code>direct</code> later. A ping from the second device to the first still fails, because the rule covers one direction only.</p>
+
+<h2 id="next">What to do next</h2>
+<ul>
+  <li>Open ports with a policy: <a href="{{.DocsHome}}access-rules/">Access rules</a>.</li>
+  <li>If the ping fails: <a href="{{.DocsHome}}operations/#no-connection">No connection between two devices</a>.</li>
+  <li>To see an overlay without two devices, run <code>sudo bash test/lab/overlay/run.sh</code> on a Linux machine that you can throw away. It builds a test network inside that machine and removes it at the end.</li>
+</ul>

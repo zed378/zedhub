@@ -1,0 +1,106 @@
+<!-- source: test/packages/install/inside-pair.sh -->
+<h1>Mulai cepat</h1>
+<p class="lead">Bangun paketnya, jalankan controller dan relay di satu server, gabungkan dua perangkat Linux, lalu ping dari satu ke yang lain.</p>
+<p>Susunan ini untuk uji coba. Otoritas sertifikatnya Anda buat sendiri dan berakhir setelah 30 hari. <a href="{{.DocsHome}}self-hosting/">Mengelola server sendiri</a> menjelaskan susunan yang bertahan lama.</p>
+
+<h2 id="needs">Yang Anda perlukan</h2>
+<ul>
+  <li>Komputer dengan Git, Bash, GNU make, dan versi Go yang tertulis di <code>go.mod</code>, untuk membangun paket.</li>
+  <li>Server Linux yang bisa dijangkau kedua perangkat, dengan dua nama yang mengarah ke sana. Contoh di sini memakai <code>controller.example.org</code> dan <code>relay.example.org</code>. Buka TCP 8443, TCP 443, dan UDP 3478.</li>
+  <li>Dua perangkat Linux dengan systemd dan <code>nftables</code> 1.1.3 atau 1.1.6. Debian 13, Ubuntu 26.04, dan Fedora 43 memiliki salah satunya. Agen menolak versi lain, jadi Ubuntu 24.04 tidak bisa dipakai.</li>
+</ul>
+
+<h2 id="build">1. Bangun paketnya</h2>
+<pre><code>git clone https://github.com/zed378/zedhub.git
+cd zedhub
+bash scripts/setup.sh --install
+make packages</code></pre>
+<p>Paketnya sekarang ada di <code>dist/packages</code>. Tanpa <code>make console</code> sebelumnya, controller hanya berisi halaman pengganti untuk konsol web. Halaman ini tidak memerlukan konsol.</p>
+
+<h2 id="controller">2. Jalankan controller</h2>
+<p>Salin paket <code>zedhub-controller</code> dan <code>zedhub-relay</code> ke server, lalu bekerjalah di sana sebagai root. Ganti <code>VERSION</code> dengan versi pada nama berkas. Di Fedora, pakai <code>dnf install</code> dan berkas <code>.rpm</code>.</p>
+<pre><code>apt install ./zedhub-controller_VERSION_linux_amd64.deb ./zedhub-relay_VERSION_linux_amd64.deb
+cd /etc/zedhub
+umask 077
+head -c 32 /dev/urandom &gt; controller.pepper
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 \
+  -subj '/CN=Zedhub test CA' -keyout ca.key -out controller-ca.crt
+for n in controller relay; do
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+    -subj "/CN=$n.example.org" -addext "subjectAltName=DNS:$n.example.org" \
+    -addext extendedKeyUsage=serverAuth \
+    -keyout $n.key -out $n.csr
+  openssl x509 -req -in $n.csr -CA controller-ca.crt -CAkey ca.key -CAcreateserial \
+    -days 30 -copy_extensions copy -out $n.crt
+done</code></pre>
+<p>Berikutnya, atur nama dan alamat controller, jalankan, lalu buat kunci yang menandatangani akses relay. Controller membuat basis datanya saat pertama kali berjalan:</p>
+<pre><code>install -d -m 0700 controller-relay-keys /var/lib/zedhub/relay
+sed -i -e 's/controller.example.invalid/controller.example.org/' \
+  -e 's/--listen 127.0.0.1:8443/--listen 0.0.0.0:8443/' controller.env
+systemctl enable --now zedhub-controller
+sleep 3
+zedhub-controller admin bootstrap
+zedhub-controller admin relay-key generate --relay-key-dir /etc/zedhub/controller-relay-keys
+sed -i 's#--listen 0.0.0.0:8443#&amp; --relay-key-dir /etc/zedhub/controller-relay-keys#' controller.env
+systemctl restart zedhub-controller
+zedhub-controller admin network create --name home --ipv4-prefix 100.64.10.0/24</code></pre>
+<p>Perintah terakhir mencetak ID jaringan. Anda memerlukannya di langkah 4.</p>
+
+<h2 id="relay">3. Jalankan relay</h2>
+<p>Masih di server, tulis <code>/etc/zedhub/relay.json</code>:</p>
+<pre><code>{
+  "stunListen": ["0.0.0.0:3478"],
+  "identityDir": "/var/lib/zedhub/relay"
+}</code></pre>
+<p>Cetak kunci publik relay dan daftarkan. Ganti <code>PUBLIC_KEY</code> dengan kunci itu dan <code>SERVER_IPV4</code> dengan alamat server.</p>
+<pre><code>zedhub-relay --config /etc/zedhub/relay.json --print-identity
+zedhub-controller admin relay add --name relay1 --hostname relay.example.org \
+  --tls-name relay.example.org --ipv4 SERVER_IPV4 --identity-key PUBLIC_KEY</code></pre>
+<p>Masukkan ID relay yang dicetak ke <code>relay.json</code> yang lengkap, lalu jalankan relay:</p>
+<pre><code>{
+  "stunListen": ["0.0.0.0:3478"],
+  "identityDir": "/var/lib/zedhub/relay",
+  "relayId": "RELAY_ID",
+  "controllerId": "controller.example.org",
+  "controllerUrl": "https://controller.example.org:8443",
+  "caFile": "/etc/zedhub/controller-ca.crt",
+  "relay": {
+    "listen": ["0.0.0.0:443"],
+    "tlsCertFile": "/etc/zedhub/relay.crt",
+    "tlsKeyFile": "/etc/zedhub/relay.key"
+  }
+}</code></pre>
+<pre><code>systemctl enable --now zedhub-relay</code></pre>
+
+<h2 id="devices">4. Gabungkan kedua perangkat</h2>
+<p>Di server, buat satu kunci untuk tiap perangkat. Sebuah kunci berlaku satu kali dan berakhir setelah 24 jam.</p>
+<pre><code>zedhub-controller admin preauth-key create --network home \
+  --pepper-file /etc/zedhub/controller.pepper</code></pre>
+<p>Di tiap perangkat, sebagai root: pasang paket <code>zedhub</code>, salin <code>controller-ca.crt</code> dari server ke <code>/etc/zedhub/</code>, dan tulis <code>/etc/zedhub/agent.json</code> dengan mode 0600:</p>
+<pre><code>{
+  "controllerURL": "https://controller.example.org:8443",
+  "controllerID": "controller.example.org",
+  "caFile": "/etc/zedhub/controller-ca.crt",
+  "relayCAFile": "/etc/zedhub/controller-ca.crt"
+}</code></pre>
+<p>Simpan kunci perangkat ini di <code>/root/zedhub.key</code> dengan mode 0600, lalu gabungkan:</p>
+<pre><code>systemctl enable --now zedhubd
+zedhub up --network NETWORK_ID --preauth-key-file /root/zedhub.key
+rm /root/zedhub.key
+zedhub status</code></pre>
+<p><code>zedhub status</code> menampilkan ID node dan alamat perangkat. Perangkat lain belum tercantum, karena belum ada aturan.</p>
+
+<h2 id="ping">5. Izinkan ping, lalu coba</h2>
+<p>Di server, izinkan perangkat pertama melakukan ping ke perangkat kedua:</p>
+<pre><code>zedhub-controller admin grant create --network home \
+  --source FIRST_NODE_ID --dest SECOND_NODE_ID</code></pre>
+<p>Di perangkat pertama:</p>
+<pre><code>zedhub ping SECOND_NODE_ID</code></pre>
+<p>Jawabannya menyebut jalurnya. Awalnya bisa <code>relayed</code>, kemudian <code>direct</code>. Ping dari perangkat kedua ke yang pertama tetap gagal, karena aturan itu hanya berlaku satu arah.</p>
+
+<h2 id="next">Langkah berikutnya</h2>
+<ul>
+  <li>Buka port dengan kebijakan: <a href="{{.DocsHome}}access-rules/">Aturan akses</a>.</li>
+  <li>Jika ping gagal: <a href="{{.DocsHome}}operations/#no-connection">Dua perangkat tidak terhubung</a>.</li>
+  <li>Untuk melihat jaringannya tanpa dua perangkat, jalankan <code>sudo bash test/lab/overlay/run.sh</code> di mesin Linux yang boleh Anda buang. Skrip itu membangun jaringan uji di dalam mesin tersebut dan menghapusnya di akhir.</li>
+</ul>

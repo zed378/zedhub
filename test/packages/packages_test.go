@@ -335,9 +335,11 @@ func expectedLicenses(t *testing.T, data []byte, arch string) map[string][]byte 
 
 func checkMetadata(t *testing.T, r role, arch, format, version string, a archive) {
 	t.Helper()
+	// Without nft the agent of an installed package cannot start.
+	depends := map[string]string{"zedhub deb": "nftables (>= 1.1.3), netbase", "zedhub rpm": "nftables >= 1.1.3"}[r.name+" "+format]
 	if format == "deb" {
 		debArch := map[string]string{"amd64": "amd64", "arm64": "arm64", "armv7": "armhf"}[arch]
-		for key, want := range map[string]string{"Package": r.name, "Version": version + "-1", "Architecture": debArch, "Section": "net", "Priority": "optional", "Maintainer": "Zedhub contributors", "Homepage": "https://github.com/zed378/zedhub", "Description": r.description} {
+		for key, want := range map[string]string{"Package": r.name, "Version": version + "-1", "Architecture": debArch, "Section": "net", "Priority": "optional", "Maintainer": "Zedhub contributors", "Homepage": "https://github.com/zed378/zedhub", "Description": r.description, "Depends": depends} {
 			if a.meta[key] != want {
 				t.Errorf("deb %s = %q, want %q", key, a.meta[key], want)
 			}
@@ -364,7 +366,7 @@ func checkMetadata(t *testing.T, r role, arch, format, version string, a archive
 		}
 	} else {
 		rpmArch := map[string]string{"amd64": "x86_64", "arm64": "aarch64", "armv7": "armv7hl"}[arch]
-		for key, want := range map[string]string{"name": r.name, "version": version, "release": "1", "arch": rpmArch, "os": "linux", "license": "Apache-2.0", "summary": r.description, "description": r.description} {
+		for key, want := range map[string]string{"name": r.name, "version": version, "release": "1", "arch": rpmArch, "os": "linux", "license": "Apache-2.0", "summary": r.description, "description": r.description, "depends": depends} {
 			if a.meta[key] != want {
 				t.Errorf("rpm %s = %q, want %q", key, a.meta[key], want)
 			}

@@ -22,6 +22,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="site.css">
+  <script src="theme.js"></script>
   <script src="site.js" defer></script>
 </head>
 <body>
@@ -41,7 +42,7 @@
         <a href="docs/">Docs</a>
       </nav>
       <div class="topbar-actions">
-        <button type="button" class="pill-btn" data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
+        <button type="button" class="pill-btn" hidden data-theme-toggle aria-pressed="false" data-label-dark="Dark" data-label-light="Light">Dark</button>
         <a class="lang" href="id/" lang="id" hreflang="id">Indonesia</a>
       </div>
     </div>
@@ -55,7 +56,7 @@
           <p class="stage-tag" data-claim="C-01 C-02 C-03 C-20 C-21">Not released yet: Linux lab only, no download, no hosted service.</p>
         </div>
 
-        <figure class="sim-stage" data-topology data-path="direct" data-claim="C-04 C-07 C-08">
+        <figure class="sim-stage" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08">
           <div class="sim-controls">
             <div class="sim-group" role="group" aria-label="Pick router scenario">
               <button type="button" class="sim-chip" data-scenario="home-office" data-mode="direct" aria-pressed="true">Home + Office</button>
@@ -143,7 +144,7 @@
             <img src="img/nat-traversal.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Two endpoints separated by layered NAT barriers with dotted probe arcs meeting into a direct green tunnel.">
           </figure>
         </div>
-        <div class="nat-bar" data-nat-readout data-sep=" + " data-direct="direct path (in lab)" data-relay="relay path (fallback)" aria-live="polite">Click any pair below to inspect it.</div>
+        <div class="nat-bar" data-claim="C-05" data-nat-readout data-sep=" + " data-direct="direct path (in lab)" data-relay="relay path (fallback)" aria-live="polite">Click any pair below to inspect it.</div>
         <div class="scroll" role="region" aria-label="Lab result table" tabindex="0" data-claim="C-05">
           <table>
             <caption><span>Lab result for each pair of NAT types. Columns use row numbers.</span></caption>
@@ -165,8 +166,8 @@
       <div class="shell access-stage">
         <figure class="shot-card">
           <picture>
-            <source srcset="img/console-en-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-            <img src="img/console-en-light.png" data-light="img/console-en-light.png" data-dark="img/console-en-dark.png" width="440" height="412" alt="Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." loading="lazy" decoding="async">
+            <source data-dark srcset="img/console-en-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
+            <img src="img/console-en-light.png" width="440" height="412" alt="Console page with the question “Is this your device?” and the fingerprint of the device in eight groups of four characters." loading="lazy" decoding="async">
           </picture>
           <figcaption>The console asks you to compare the fingerprint before a device joins. The device in this picture is invented.</figcaption>
         </figure>
@@ -253,7 +254,7 @@
   </main>
 
   <footer class="shell foot">
-    <p class="note" data-claim="C-24">Apache-2.0. No cookies, no external scripts, no third-party requests.</p>
+    <p class="note" data-claim="C-24">Apache-2.0 license. This page sets no cookies and loads nothing from other sites. Your browser keeps your choice of light or dark.</p>
   </footer>
 </body>
 </html>

@@ -22,6 +22,7 @@
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../site.css">
+  <script src="../theme.js"></script>
   <script src="../site.js" defer></script>
 </head>
 <body>
@@ -41,7 +42,7 @@
         <a href="docs/">Dokumentasi</a>
       </nav>
       <div class="topbar-actions">
-        <button type="button" class="pill-btn" data-theme-toggle aria-pressed="false" data-label-dark="Gelap" data-label-light="Terang">Gelap</button>
+        <button type="button" class="pill-btn" hidden data-theme-toggle aria-pressed="false" data-label-dark="Gelap" data-label-light="Terang">Gelap</button>
         <a class="lang" href="../" lang="en" hreflang="en">English</a>
       </div>
     </div>
@@ -55,7 +56,7 @@
           <p class="stage-tag" data-claim="C-01 C-02 C-03 C-20 C-21">Belum dirilis: khusus lab Linux, belum ada unduhan atau layanan terkelola.</p>
         </div>
 
-        <figure class="sim-stage" data-topology data-path="direct" data-claim="C-04 C-07 C-08">
+        <figure class="sim-stage" data-topology data-path="direct" data-claim="C-04 C-06 C-07 C-08">
           <div class="sim-controls">
             <div class="sim-group" role="group" aria-label="Pilih skenario router">
               <button type="button" class="sim-chip" data-scenario="home-office" data-mode="direct" aria-pressed="true">Rumah + Kantor</button>
@@ -143,7 +144,7 @@
             <img src="../img/nat-traversal.svg" width="1024" height="768" loading="lazy" decoding="async" alt="Dua perangkat dipisahkan lapisan dinding NAT dengan busur uji bertitik yang bertemu menjadi satu terowongan hijau langsung.">
           </figure>
         </div>
-        <div class="nat-bar" data-nat-readout data-sep=" + " data-direct="jalur langsung (di lab)" data-relay="jalur relay (cadangan)" aria-live="polite">Klik pasangan mana pun di bawah untuk melihat hasilnya.</div>
+        <div class="nat-bar" data-claim="C-05" data-nat-readout data-sep=" + " data-direct="jalur langsung (di lab)" data-relay="jalur relay (cadangan)" aria-live="polite">Klik pasangan mana pun di bawah untuk melihat hasilnya.</div>
         <div class="scroll" role="region" aria-label="Tabel hasil lab" tabindex="0" data-claim="C-05">
           <table>
             <caption><span>Hasil lab untuk setiap pasangan jenis NAT. Kolom memakai nomor baris.</span></caption>
@@ -165,8 +166,8 @@
       <div class="shell access-stage">
         <figure class="shot-card">
           <picture>
-            <source srcset="../img/console-id-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
-            <img src="../img/console-id-light.png" data-light="../img/console-id-light.png" data-dark="../img/console-id-dark.png" width="440" height="412" alt="Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok empat karakter." loading="lazy" decoding="async">
+            <source data-dark srcset="../img/console-id-dark.png" media="(prefers-color-scheme: dark)" width="440" height="412">
+            <img src="../img/console-id-light.png" width="440" height="412" alt="Halaman konsol dengan pertanyaan “Apakah ini perangkat Anda?” dan sidik jari perangkat dalam delapan kelompok empat karakter." loading="lazy" decoding="async">
           </picture>
           <figcaption>Konsol meminta Anda membandingkan sidik jari sebelum perangkat bergabung. Perangkat di gambar ini buatan.</figcaption>
         </figure>
@@ -253,7 +254,7 @@
   </main>
 
   <footer class="shell foot">
-    <p class="note" data-claim="C-24">Apache-2.0. Tanpa kuki, tanpa skrip eksternal, tanpa permintaan pihak ketiga.</p>
+    <p class="note" data-claim="C-24">Lisensi Apache-2.0. Halaman ini tidak menaruh kuki dan tidak memuat apa pun dari situs lain. Peramban Anda menyimpan pilihan terang atau gelap.</p>
   </footer>
 </body>
 </html>

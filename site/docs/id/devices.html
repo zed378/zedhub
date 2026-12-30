@@ -1,0 +1,55 @@
+<!-- source: docs/ARCHITECTURE/09-ENROLLMENT-AND-NODE-LIFECYCLE.md -->
+<h1>Perangkat</h1>
+<p class="lead">Menambah perangkat Linux dengan kunci atau dengan masuk akun, memperbarui kuncinya, dan mencabut aksesnya.</p>
+<p>Perangkat memerlukan paket <code>zedhub</code> dan sebuah <a href="{{.DocsHome}}configuration/#agent">agent.json</a>. <a href="{{.DocsHome}}quickstart/#devices">Mulai cepat</a> menunjukkan keduanya.</p>
+
+<h2 id="key">Bergabung dengan kunci</h2>
+<p>Kunci pra-otorisasi cocok untuk server yang tidak dipakai orang untuk masuk akun. Administrator membuatnya di konsol atau di server:</p>
+<pre><code>zedhub-controller admin preauth-key create --network home \
+  --pepper-file /etc/zedhub/controller.pepper</code></pre>
+<p>Sebuah kunci berlaku satu kali dan berakhir setelah 24 jam. Dengan <code>--reusable</code> kunci itu berlaku beberapa kali selama waktu tersebut. Dengan <code>--tags</code> setiap perangkat yang memakainya mendapat tag itu. Mencabut kunci hanya menghalangi perangkat baru; yang sudah bergabung tetap ada.</p>
+<pre><code>sudo zedhub up --network NETWORK_ID --preauth-key-file /root/zedhub.key</code></pre>
+
+<h2 id="login">Bergabung dengan masuk akun</h2>
+<p>Cara ini cocok untuk perangkat milik orang. Cara ini memerlukan <a href="{{.DocsHome}}self-hosting/#accounts">akun</a>.</p>
+<pre><code>sudo zedhub up --network NETWORK_ID --login</code></pre>
+<ol>
+  <li>Perintah itu mencetak sebuah alamat, kode pendek, dan sidik jari perangkat. Kodenya berlaku 10 menit.</li>
+  <li>Buka alamatnya, masuk, dan ketik kodenya.</li>
+  <li>Bandingkan kedelapan kelompok sidik jari dengan yang tampil di perangkat, lalu konfirmasi. Jika jaringan tidak mewajibkan persetujuan, perangkat itu sekarang milik Anda.</li>
+</ol>
+<div class="warn"><p>Jangan pernah mengonfirmasi kode yang dikirim orang lain kepada Anda. Perangkat mereka akan masuk atas nama Anda.</p></div>
+
+<h2 id="approval">Minta persetujuan dulu</h2>
+<p>Sebuah jaringan bisa mewajibkan persetujuan. Perangkat baru lalu menunggu paling lama 24 jam sampai administrator menerimanya di konsol, atau di server. Masuk akun yang dikonfirmasi administrator tidak memerlukan persetujuan kedua.</p>
+<pre><code>zedhub-controller admin node pending --network home
+zedhub-controller admin node approve --network home REQUEST_ID</code></pre>
+
+<h2 id="renew">Memperbarui kunci perangkat</h2>
+<p><code>zedhub status</code> menampilkan kapan kunci berakhir. Kunci tidak pernah berganti sendiri.</p>
+<ul>
+  <li><code>sudo zedhub up --reauth</code> membuat kunci baru setelah masuk lagi dan memulai masa berlaku baru. Dengan <code>--preauth-key-file</code>, perintah ini memakai kunci pra-otorisasi dengan tag yang sama sebagai gantinya.</li>
+  <li><code>sudo zedhub up --rotate-key</code> mengganti kunci tanpa masuk lagi dan mempertahankan tanggal berakhirnya. Perintah ini tidak bisa dipakai setelah kunci berakhir.</li>
+</ul>
+<p>Keduanya memutus koneksi perangkat sebentar.</p>
+
+<h2 id="stop">Mencabut akses</h2>
+<div class="table" role="region" aria-labelledby="stop">
+<table>
+  <thead><tr><th scope="col">Tindakan</th><th scope="col">Akibat</th></tr></thead>
+  <tbody>
+    <tr><td><code>zedhub down</code> di perangkat</td><td>Menutup koneksinya. Perangkat tetap menjadi anggota. <code>zedhub up</code> menghubungkannya lagi</td></tr>
+    <tr><td>Akhiri kunci</td><td>Perangkat harus memperbarui kuncinya dengan <code>--reauth</code></td></tr>
+    <tr><td>Nonaktifkan</td><td>Tanpa akses sampai administrator mengaktifkannya. Itu hanya bisa selama kuncinya masih berlaku</td></tr>
+    <tr><td>Hapus</td><td>Tidak bisa dibatalkan. Untuk kembali, perangkat memerlukan identitas baru</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Perangkat lain mengetahuinya lewat koneksi mereka ke controller. Perangkat yang tidak bisa menjangkau controller bisa menyimpan daftar lama paling lama 24 jam.</p>
+
+<h2 id="reset">Memberi identitas baru kepada perangkat yang dihapus</h2>
+<p>Ini menghapus kunci di perangkat untuk selamanya. Hapus dulu perangkat lama di controller.</p>
+<pre><code>sudo systemctl stop zedhubd
+sudo zedhubd --reset-identity
+sudo systemctl start zedhubd</code></pre>
+<p>Lalu gabungkan lagi. Perangkat mendapat ID baru dan alamat baru, jadi aturan yang menyebut ID lama tidak lagi cocok.</p>

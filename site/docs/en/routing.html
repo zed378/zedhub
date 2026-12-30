@@ -1,0 +1,39 @@
+<!-- source: docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md -->
+<h1>Subnet routes and exit nodes</h1>
+<p class="lead">Reach a whole local network through one device, or send the internet traffic of a device through another one.</p>
+<p>Both need an administrator's approval and a rule. One without the other lets nothing through. Only Linux devices can offer them, and they were tested in the lab only.</p>
+
+<h2 id="subnet">Offer a local network</h2>
+<ol>
+  <li>On the device in that network, turn on forwarding and keep it on after a restart:
+<pre><code>echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/90-zedhub.conf
+sudo sysctl --system</code></pre>
+  </li>
+  <li>Add the network to its <code>/etc/zedhub/agent.json</code>, for example <code>"advertiseRoutes": ["192.168.20.0/24"]</code>, and restart <code>zedhubd</code>.</li>
+  <li>Approve the route in the console.</li>
+  <li>Add a rule with a destination such as <code>cidr:192.168.20.0/24</code>.</li>
+  <li>In the local network, add a route back: the address range of your Zedhub network goes to this device. Zedhub does not translate addresses, so without this route no answer returns.</li>
+</ol>
+<p>Devices open connections into the local network, not the other way round. Only one device at a time can have a route approved for the same addresses, and there is no failover. An IPv6 network needs <code>net.ipv6.conf.all.forwarding=1</code>.</p>
+
+<h2 id="exit">Offer an exit to the internet</h2>
+<ol>
+  <li>Turn on forwarding as above.</li>
+  <li>Add <code>"advertiseExit": ["ipv4"]</code> to the <code>agent.json</code> of the exit node, or <code>["ipv4", "ipv6"]</code>, and restart <code>zedhubd</code>.</li>
+  <li>Approve each address family in the console.</li>
+  <li>Add a rule with the destination <code>exit:NODE_ID</code>. The policy needs <code>"version": 2</code>. Allow port 53 too, or names do not resolve.</li>
+</ol>
+<div class="warn"><p>An exit node can read everything that your applications do not encrypt themselves. Use only a device that you trust.</p></div>
+
+<h2 id="use-exit">Use an exit</h2>
+<pre><code>sudo zedhub exit list
+sudo zedhub exit set NODE_ID
+sudo zedhub exit clear</code></pre>
+<ul>
+  <li><code>--allow-lan</code> keeps the directly attached local network reachable. Without it, that network is blocked.</li>
+  <li><code>--dns</code> names one to three public resolvers. You need it when the host uses a resolver without a public address, also one on the host itself such as <code>127.0.0.53</code>.</li>
+  <li>Setting an exit cuts open connections to the public address of the device. If you work on it over SSH, connect to its Zedhub address first.</li>
+</ul>
+
+<h2 id="exit-fails">When the exit is gone</h2>
+<p>Internet traffic is blocked. It never switches to the direct way by itself, also after <code>zedhub down</code> or a crash. <code>zedhub exit clear</code> ends the block. If the agent does not start, run <code>sudo zedhubd --clear-exit</code>. Between the start of the computer and the start of the agent, nothing is blocked.</p>

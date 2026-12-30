@@ -1,0 +1,39 @@
+<!-- source: docs/ARCHITECTURE/07-ADDRESSING-AND-ROUTING.md -->
+<h1>Rute subnet dan exit node</h1>
+<p class="lead">Menjangkau seluruh jaringan lokal lewat satu perangkat, atau mengirim lalu lintas internet sebuah perangkat lewat perangkat lain.</p>
+<p>Keduanya memerlukan persetujuan administrator dan sebuah aturan. Salah satunya saja tidak meloloskan apa pun. Hanya perangkat Linux yang bisa menawarkannya, dan keduanya baru diuji di lab.</p>
+
+<h2 id="subnet">Menawarkan jaringan lokal</h2>
+<ol>
+  <li>Di perangkat dalam jaringan itu, nyalakan penerusan paket dan pertahankan setelah mulai ulang:
+<pre><code>echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/90-zedhub.conf
+sudo sysctl --system</code></pre>
+  </li>
+  <li>Tambahkan jaringannya ke <code>/etc/zedhub/agent.json</code> di sana, misalnya <code>"advertiseRoutes": ["192.168.20.0/24"]</code>, dan mulai ulang <code>zedhubd</code>.</li>
+  <li>Setujui rute itu di konsol.</li>
+  <li>Tambahkan aturan dengan tujuan seperti <code>cidr:192.168.20.0/24</code>.</li>
+  <li>Di jaringan lokal, tambahkan rute balik: rentang alamat jaringan Zedhub Anda menuju perangkat ini. Zedhub tidak menerjemahkan alamat, jadi tanpa rute ini tidak ada jawaban yang kembali.</li>
+</ol>
+<p>Perangkat membuka koneksi ke jaringan lokal, bukan sebaliknya. Pada satu waktu hanya satu perangkat yang rutenya bisa disetujui untuk alamat yang sama, dan tidak ada pengganti otomatis. Jaringan IPv6 memerlukan <code>net.ipv6.conf.all.forwarding=1</code>.</p>
+
+<h2 id="exit">Menawarkan jalan keluar ke internet</h2>
+<ol>
+  <li>Nyalakan penerusan paket seperti di atas.</li>
+  <li>Tambahkan <code>"advertiseExit": ["ipv4"]</code> ke <code>agent.json</code> di exit node, atau <code>["ipv4", "ipv6"]</code>, dan mulai ulang <code>zedhubd</code>.</li>
+  <li>Setujui tiap keluarga alamat di konsol.</li>
+  <li>Tambahkan aturan dengan tujuan <code>exit:NODE_ID</code>. Kebijakannya memerlukan <code>"version": 2</code>. Izinkan juga port 53, atau nama tidak bisa dicari.</li>
+</ol>
+<div class="warn"><p>Exit node bisa membaca semua yang tidak dienkripsi sendiri oleh aplikasi Anda. Pakai hanya perangkat yang Anda percayai.</p></div>
+
+<h2 id="use-exit">Memakai exit node</h2>
+<pre><code>sudo zedhub exit list
+sudo zedhub exit set NODE_ID
+sudo zedhub exit clear</code></pre>
+<ul>
+  <li><code>--allow-lan</code> membuat jaringan lokal yang tersambung langsung tetap terjangkau. Tanpa itu, jaringan tersebut diblokir.</li>
+  <li><code>--dns</code> menyebut satu sampai tiga resolver publik. Anda memerlukannya jika host memakai resolver tanpa alamat publik, termasuk yang ada di host itu sendiri seperti <code>127.0.0.53</code>.</li>
+  <li>Memilih exit node memutus koneksi terbuka ke alamat publik perangkat. Jika Anda bekerja di sana lewat SSH, sambungkan dulu ke alamat Zedhub-nya.</li>
+</ul>
+
+<h2 id="exit-fails">Saat exit node hilang</h2>
+<p>Lalu lintas internet diblokir. Lalu lintas tidak pernah beralih sendiri ke jalan langsung, juga setelah <code>zedhub down</code> atau setelah agen mogok. <code>zedhub exit clear</code> mengakhiri blokir itu. Jika agen tidak mau berjalan, pakai <code>sudo zedhubd --clear-exit</code>. Antara menyalanya komputer dan berjalannya agen, tidak ada yang diblokir.</p>

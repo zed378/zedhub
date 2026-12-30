@@ -4,6 +4,14 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Round 115, two direct paths and a new README
+
+- A new lab script shows that agents move to a clearly faster direct path without losing a ping, and recover when the link in use is cut (PG-53 (c)).
+- Tests cover the audit log for every role and scope, rollback of every kind of change, and live credentials in log and metrics (PG-57 (e)).
+- The README describes the project in detail for readers from outside. The site names the new lab runs.
+
+Evidence: [round 115 record](records/2026-12-30-P2-P3-round115-two-paths-and-test-gaps.md).
+
 ## 2026-12-30: Round 114, proxy lab and test gaps
 
 - A new lab script runs an agent that reaches the controller and the relay only through an HTTP `CONNECT` proxy, with both on one host (PG-53 (a)).

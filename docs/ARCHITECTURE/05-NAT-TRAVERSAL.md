@@ -79,7 +79,7 @@ Under ADR-127 (PG-13), the Phase 2 NAT traversal `initial value` constants (to b
 - Probe backoff: `250 ms` to `4 s` (`initial value`).
 - Keepalive interval: `25 s` (`initial value`).
 - Relay to direct: a direct path that stays confirmed for `5 s` (`initial value`) replaces the relay, whatever its RTT (ADR-170).
-- Between two direct paths: the other path wins when its RTT is better by `20%` for `5 s` (`initial value`).
+- Between two direct paths: the other path wins when its RTT is better by `20%` and at least `5 ms` for `5 s` (`initial value`). Tested in the lab with `test/lab/multipath.sh`.
 - The administrator's endpoint (ADR-091) is tried as an extra candidate and counts toward the limit (ADR-169).
 - Roaming detection: within `10 s` (`initial value`); see [roaming](#roaming).
 - Learned candidates: the source of an authenticated ping is probed too, at most `2` per peer, until `75 s` after its last ping (`initial value`, ADR-188). They are never published.

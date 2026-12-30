@@ -13,6 +13,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/controller/httpapi"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/obs/metrics"
 )
 
 // ErrConfiguration never includes operator-provided paths or credentials (AB-21).
@@ -24,7 +25,7 @@ var ErrConfiguration = errors.New("invalid serve configuration")
 func ValidateArgs(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var db, listen, identity, pepper, cert, key, ca, cidrs, source, relayKeyDir, totpKey, publicOrigin string
+	var db, listen, identity, pepper, cert, key, ca, cidrs, source, relayKeyDir, totpKey, publicOrigin, metricsListen string
 	var origin, mandatory, overwrite bool
 	fs.StringVar(&db, "db", "/var/lib/zedhub/controller/controller.db", "")
 	fs.StringVar(&listen, "listen", "127.0.0.1:8443", "")
@@ -41,6 +42,7 @@ func ValidateArgs(args []string) error {
 	fs.StringVar(&relayKeyDir, "relay-key-dir", "", "")
 	fs.StringVar(&totpKey, "totp-key-file", "", "")
 	fs.StringVar(&publicOrigin, "public-origin", "", "")
+	fs.StringVar(&metricsListen, "metrics-listen", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return flag.ErrHelp
@@ -64,6 +66,11 @@ func ValidateArgs(args []string) error {
 	}
 	if publicOrigin != "" {
 		if _, err := httpapi.ParseOrigin(publicOrigin); err != nil {
+			return ErrConfiguration
+		}
+	}
+	if metricsListen != "" {
+		if _, err := metrics.ParseListen(metricsListen); err != nil {
 			return ErrConfiguration
 		}
 	}

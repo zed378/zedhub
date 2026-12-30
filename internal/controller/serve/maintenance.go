@@ -25,6 +25,7 @@ type maintainedPublisher struct {
 	repo   store.Repository
 	now    func() time.Time
 	events *EventLogger
+	meter  *telemetry
 	// nextAudit is the Unix time of the next look for old audit events.
 	nextAudit int64
 }
@@ -98,6 +99,7 @@ func (p *maintainedPublisher) Run(ctx context.Context) error {
 			err := p.pass(runCtx)
 			switch {
 			case err == nil:
+				p.meter.maintenance(runCtx, p.repo, nil)
 				if failing {
 					p.events.Maintenance(nil)
 				}
@@ -109,6 +111,7 @@ func (p *maintainedPublisher) Run(ctx context.Context) error {
 			default:
 				// ADR-153: late pruning is harmless, so a failed pass keeps the controller serving.
 				p.events.Maintenance(err)
+				p.meter.maintenance(runCtx, p.repo, err)
 				delay, failing = retry, true
 				retry = min(retry*2, maintenanceRetryMax)
 			}

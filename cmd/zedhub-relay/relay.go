@@ -8,6 +8,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/relay/certfile"
 	"github.com/zed378/zedhub/internal/relay/config"
+	"github.com/zed378/zedhub/internal/relay/forward"
 	"github.com/zed378/zedhub/internal/relay/stunserver"
 	"github.com/zed378/zedhub/internal/relaytoken"
 )
@@ -17,6 +18,7 @@ type relayServer interface {
 	Close() error
 	OnStateUpdate()
 	ReloadTLS(tls.Certificate) error
+	Stats() forward.Stats
 }
 
 func listenCertReason(err error) string {
@@ -49,7 +51,7 @@ func reloadReason(err error) string {
 	}
 }
 
-func (deps relayDeps) watchReload(ctx context.Context, cfg *config.RelayConfig, relay relayServer, events *stunserver.EventLogger) {
+func (deps relayDeps) watchReload(ctx context.Context, cfg *config.RelayConfig, relay relayServer, events *stunserver.EventLogger, expiry *certificateExpiry) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -64,6 +66,8 @@ func (deps relayDeps) watchReload(ctx context.Context, cfg *config.RelayConfig, 
 			} else if err := relay.ReloadTLS(cert); err != nil {
 				events.TLSReload("tls", true)
 			} else {
+				// ADR-221: failed reloads must keep the expiry of the certificate in use.
+				expiry.store(cert)
 				events.TLSReload("none", false)
 			}
 		}

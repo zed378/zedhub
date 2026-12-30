@@ -117,26 +117,65 @@ The controller prunes events strictly older than `365 days`, oldest first, up to
 
 Metrics describe component availability, request and stream outcomes, resource pressure, and relay/path operation at a level that supports diagnosis. They must not contain secret values, packet contents, or user traffic. Labels use bounded categories and must not use credentials, session identifiers, node names, raw endpoint addresses, or other per-user values as high-cardinality dimensions.
 
-Planned metric families include:
+### Where metrics are served
 
-| Component | Operational signals |
-|---|---|
-| Controller | API request outcomes and latency, active control sessions, netmap distribution outcomes, database health, and resource pressure |
-| Relay | Authenticated session count, forwarding outcomes and byte counts, transport health, STUN request outcomes, and resource pressure |
-| Agent | Control-session state, selected direct or relay path, path-change outcomes, and local interface health |
+*Status:* The controller and the relay serve metrics since round 102. The agent does not yet. The alert rules have not been exercised in the lab yet.
 
-The in-process `AdmissionSnapshot` counter `StreamJoinTimeout` increments for each receive worker or tracked send-worker group still unjoined at the `5 s` bound (`initial value`, ADR-144), alongside the fixed `transport_error` failure line above. It is available through `AdmissionController.Snapshot()`; this does not imply a Prometheus exporter exists.
+The controller option `--metrics-listen 127.0.0.1:<port>` and the relay setting `metricsListen` turn on `GET /metrics` (ADR-221). Both are off by default and accept a loopback address only. There is no login, so every account on that host can read the values; they are totals without identities. To collect from several hosts, run a Prometheus or an authenticated proxy on each host. Never forward the port to the public tunnel.
 
-The counter `StreamReplaced` in the same snapshot increments when a proven stream of a node ends an older one (ADR-190). A few follow each network change; many without one can mean that a machine key is used on two hosts.
+Limits (initial values): `512` series for each process, `4` connections, `5 s` for a request, `8 KiB` of headers.
 
-P1-16 adds the following bounded controller counters. The controller counts them in process as `KeepaliveSent` and `KeepaliveSkipped` in `AdmissionController.Snapshot()`; export under the names below waits for the exporter decisions in PG-27. Neither metric uses stream, node, network or session labels.
+### Controller catalog
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `zedhub_controller_database_up` | none | 1 if the last maintenance pass reached the database |
+| `zedhub_controller_maintenance_failures_total` | none | Failed maintenance passes |
+| `zedhub_controller_netmap_poll_failures_total` | none | Failed reads of the change queue. The control streams end when this happens (ADR-103) |
+| `zedhub_controller_streams_active` | none | Control streams, one for each connected node |
+| `zedhub_controller_streams_closed_total` | `reason`: `queue_overflow`, `write_deadline`, `replaced`, `join_timeout` | Streams that the controller ended |
+| `zedhub_controller_rejected_total` | `reason`: `tls_concurrency`, `tls_rate`, `tls_deadline`, `hello_rate`, `hello_slot`, `identity`, `proof_rate`, `proof_worker`, `stream_cap` | Refused before a stream exists |
+| `zedhub_controller_challenges_total` | `outcome` | Results of challenge, proof, enrollment and key change |
+| `zedhub_controller_api_requests_total` | `reason`: `ok`, `client_error`, `unauthorized`, `forbidden`, `rate_limited`, `server_error` | Answers of the management API |
+| `zedhub_controller_api_request_duration_seconds` | histogram | Time until the answer, without exports of audit events |
+| `zedhub_controller_login_total` | `outcome` | Completed logins and refused login steps |
+| `zedhub_controller_relays` | `reason`: `current`, `stale` | Enabled relays. `stale` means no state fetch for 10 minutes (initial value) |
+| `zedhub_controller_disk_free_bytes`, `zedhub_controller_disk_size_bytes` | none | File system of the database, Linux only |
+
+The in-process `AdmissionSnapshot` counter `StreamJoinTimeout` increments for each receive worker or tracked send-worker group still unjoined at the `5 s` bound (`initial value`, ADR-144), alongside the fixed `transport_error` failure line above. It is exported as `zedhub_controller_streams_closed_total{reason="join_timeout"}`.
+
+The counter `StreamReplaced` in the same snapshot, exported with `reason="replaced"`, increments when a proven stream of a node ends an older one (ADR-190). A few follow each network change; many without one can mean that a machine key is used on two hosts.
+
+P1-16 adds the following bounded controller counters. The controller counts them in process as `KeepaliveSent` and `KeepaliveSkipped` in `AdmissionController.Snapshot()` and exports them under the names below. Neither metric uses stream, node, network or session labels.
 
 | Metric | Labels | Meaning |
 |---|---|---|
 | `zedhub_control_keepalive_sent_total` | none | Controller keepalive messages successfully sent on opted-in streams. |
 | `zedhub_control_keepalive_skipped_total` | `reason="queue_full"` | Due controller keepalives skipped because the bounded subscriber queue had no room for one. A pending entry counts as no room, because a keepalive never queues behind a netmap (ADR-139). Each due keepalive counts at most once. |
 
-Under ADR-124 (PG-27), metrics use Prometheus text exposition with names prefixed `zedhub_`. Labels are limited to bounded categories (`outcome`, `reason`, `component`) and must never carry an ID, address, key, or user value. The scrape interval is `15 s` (`initial value`), and histogram buckets are `initial value`. The agent exposes metrics only through a root-protected local path, and the controller exposes metrics only on an internal listener, never on the public tunnel. Each metric added in P1 or P4 (`P4-08`) requires an entry in this catalog and an `AB-21` test proving its labels stay bounded. These rules do not claim any metric endpoint is already implemented. Do not treat a metric as a service-level objective until the target and measurement method are specified in [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
+### Relay catalog
+
+Byte and frame counts are totals of the whole relay. A count for each pair would show who talks to whom (AB-09).
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `zedhub_relay_connections_active`, `zedhub_relay_pairs_active` | none | Connections and directed pairs |
+| `zedhub_relay_forwarded_bytes_total`, `zedhub_relay_forwarded_frames_total` | `reason`: `received`, `sent` | Forwarded ciphertext |
+| `zedhub_relay_dropped_frames_total` | `reason`: `pair_queue_full`, `conn_queue_full`, `global_queue_full`, `dst_offline`, `pair_not_admitted`, `rate_node`, `rate_global` | Dropped frames |
+| `zedhub_relay_rejected_total` | `reason`: `tls`, `version`, `malformed`, `oversized`, `auth`, `proof`, `state_stale`, `rate`, `capacity`, `timeout` | Refused connections and requests |
+| `zedhub_relay_pairs_closed_total` | `reason`: `refused`, `expired`, `revoked`, `key_compromised`, `pair_limit`, `disconnect` | Closed pairs |
+| `zedhub_relay_state_fresh` | none | 1 while the state from the controller is valid (ADR-166) |
+| `zedhub_relay_certificate_expiry_seconds` | none | Unix time at which the certificate in use ends |
+| `zedhub_stun_requests_total` | `reason`: `served`, `invalid_source`, `rate_limit_source`, `rate_limit_global`, `invalid_message`, `write_error`, `read_error` | Results of the STUN server |
+| `zedhub_stun_source_evictions_total` | none | Sources dropped from the full rate limit table |
+
+Metrics of a part that is not configured are absent. A relay that only answers STUN and has no controller exports no `zedhub_relay_*` metric.
+
+### Process catalog
+
+Controller and relay export `zedhub_process_start_time_seconds`, `zedhub_process_goroutines` and `zedhub_process_heap_bytes`, and on Linux also `zedhub_process_open_files` and `zedhub_process_max_files`. None has a label.
+
+Under ADR-124 (PG-27), metrics use Prometheus text exposition with names prefixed `zedhub_`. Labels are limited to bounded categories (`outcome`, `reason`, `component`) and must never carry an ID, address, key, or user value. The scrape interval is `15 s` (`initial value`), and histogram buckets are `initial value`. The agent exposes metrics only through a root-protected local path, and the controller exposes metrics only on an internal listener, never on the public tunnel. Each metric added in P1 or P4 (`P4-08`) requires an entry in this catalog and an `AB-21` test proving its labels stay bounded. Do not treat a metric as a service-level objective until the target and measurement method are specified in [performance targets and method](../PERFORMANCE/00-TARGETS-AND-METHOD.md).
 
 ## Alerts
 
@@ -152,7 +191,9 @@ Alerts should identify an actionable service or security condition and provide a
 | Authentication or authorization abuse indicators | Follow the relevant incident playbook |
 | Audit write failure | Treat state-changing admin operations as failed and investigate storage integrity |
 
-Under ADR-130 (PG-28), Zedhub ships metrics and alert rule examples in Phase 4 (`P4-08`), while the operator runs Prometheus and Alertmanager and owns notification channels and escalation. The controller has no built-in notifier (avoiding an outbound request surface). Alert thresholds are `initial value` set from lab and deployment measurements, not invented as baseline facts.
+The rules are in [`deploy/prometheus`](../../deploy/prometheus/zedhub-alerts.yml), and the [runbooks](../DEVOPS/03-RUNBOOKS.md#alerts) have a section for each. No rule covers memory yet, because no measured limit exists.
+
+Under ADR-130 (PG-28), Zedhub ships metrics and alert rule examples, while the operator runs Prometheus and Alertmanager and owns notification channels and escalation. The controller has no built-in notifier (avoiding an outbound request surface). Alert thresholds are `initial value` set from lab and deployment measurements, not invented as baseline facts.
 
 ## Access and retention
 

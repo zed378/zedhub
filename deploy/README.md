@@ -14,3 +14,29 @@ secret values. Deployment assets must keep local secrets out of source control.
 
 See the [deployment topology specification](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md)
 for the authoritative deployment requirements.
+
+## Prometheus alerts
+
+The [`prometheus/`](prometheus/) directory holds example alerting assets for
+operator-run Prometheus and Alertmanager (ADR-124, ADR-130, ADR-221):
+
+- `prometheus.example.yml`: example 15 s scrape configuration for
+  `zedhub-controller` and `zedhub-relay` on `127.0.0.1` with example ports,
+  loading `zedhub-alerts.yml`.
+- `zedhub-alerts.yml`: alert rules matching section 22 of
+  [`MEMORY/specs/P4-08-metrics-logs-alerts.md`](../MEMORY/specs/P4-08-metrics-logs-alerts.md).
+  All thresholds are `initial value` and not measured.
+- `zedhub-alerts.test.yml`: `promtool` unit tests with quiet and firing cases
+  for every rule.
+
+The metrics listener is off by default and accepts loopback addresses only
+(`--metrics-listen` on `zedhub-controller serve`, `metricsListen` in the
+`zedhub-relay` configuration). It never binds the public listener or the tunnel.
+
+Validate the configuration, rules, and tests with `promtool`:
+
+```sh
+promtool check config deploy/prometheus/prometheus.example.yml
+promtool check rules deploy/prometheus/zedhub-alerts.yml
+promtool test rules deploy/prometheus/zedhub-alerts.test.yml
+```

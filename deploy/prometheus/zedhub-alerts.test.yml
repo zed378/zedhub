@@ -1,0 +1,414 @@
+rule_files:
+  - zedhub-alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ZedhubComponentDown: quiet before 2m, fires after 2m on controller.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '1x3 0x16'
+      - series: 'up{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '1x19'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: ZedhubComponentDown
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: ZedhubComponentDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+            exp_annotations:
+              summary: "Zedhub component scrape failing"
+              description: "Prometheus has not scraped zedhub-controller on 127.0.0.1:9100 for 2 minutes. While the controller is down, existing tunnels continue on the last netmap until expiry, while enrollments, policy changes, approvals, and key rotations fail. While a relay is down, direct paths continue, while relay-dependent peers lose that fallback path."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#component-down"
+
+  # ZedhubComponentDown: fires after 2m on relay.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '1x3 0x16'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: ZedhubComponentDown
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: ZedhubComponentDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: zedhub-relay
+              instance: 127.0.0.1:9101
+            exp_annotations:
+              summary: "Zedhub component scrape failing"
+              description: "Prometheus has not scraped zedhub-relay on 127.0.0.1:9101 for 2 minutes. While the controller is down, existing tunnels continue on the last netmap until expiry, while enrollments, policy changes, approvals, and key rotations fail. While a relay is down, direct paths continue, while relay-dependent peers lose that fallback path."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#component-down"
+
+  # ZedhubDatabaseUnavailable: quiet before 2m, fires after 2m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_database_up{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '1x3 0x16'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: ZedhubDatabaseUnavailable
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: ZedhubDatabaseUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+            exp_annotations:
+              summary: "Controller database unreachable"
+              description: "The last controller maintenance pass could not reach the database for 2 minutes on 127.0.0.1:9100. Existing tunnels continue on the last netmap until expiry, while enrollments, policy changes, approvals, key rotations, and administrative writes cannot commit."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#database-unavailable"
+
+  # ZedhubNetmapDeliveryFailing: quiet on restart counter reset.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_netmap_poll_failures_total{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '5x3 0x20'
+      - series: 'zedhub_controller_streams_closed_total{job="zedhub-controller",instance="127.0.0.1:9100",reason="queue_overflow"}'
+        values: '0x23'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZedhubNetmapDeliveryFailing
+        exp_alerts: []
+
+  # ZedhubNetmapDeliveryFailing: fires on outbox poll failure.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_netmap_poll_failures_total{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '0x3 1x20'
+      - series: 'zedhub_controller_streams_closed_total{job="zedhub-controller",instance="127.0.0.1:9100",reason="queue_overflow"}'
+        values: '0x23'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZedhubNetmapDeliveryFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+            exp_annotations:
+              summary: "Controller netmap delivery failing"
+              description: "The controller recorded outbox poll failures or closed control streams for queue overflow in the last 5 minutes on 127.0.0.1:9100. Affected agents keep their last installed netmap until its lease expires, while new membership, policy, and route changes are delayed until streams recover."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#netmap-delivery-failing"
+
+  # ZedhubNetmapDeliveryFailing: fires on queue overflow close.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_netmap_poll_failures_total{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '0x23'
+      - series: 'zedhub_controller_streams_closed_total{job="zedhub-controller",instance="127.0.0.1:9100",reason="queue_overflow"}'
+        values: '0x3 1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZedhubNetmapDeliveryFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+              reason: queue_overflow
+            exp_annotations:
+              summary: "Controller netmap delivery failing"
+              description: "The controller recorded outbox poll failures or closed control streams for queue overflow in the last 5 minutes on 127.0.0.1:9100. Affected agents keep their last installed netmap until its lease expires, while new membership, policy, and route changes are delayed until streams recover."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#netmap-delivery-failing"
+
+  # ZedhubAPIErrors: quiet on restart counter reset.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_api_requests_total{job="zedhub-controller",instance="127.0.0.1:9100",reason="server_error"}'
+        values: '5x3 0x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZedhubAPIErrors
+        exp_alerts: []
+
+  # ZedhubAPIErrors: fires on any server_error in 5m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_api_requests_total{job="zedhub-controller",instance="127.0.0.1:9100",reason="server_error"}'
+        values: '0x3 1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZedhubAPIErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+              reason: server_error
+            exp_annotations:
+              summary: "Controller management API server errors"
+              description: "The controller returned at least one server_error response from the management API in the last 5 minutes on 127.0.0.1:9100. State-changing administrative operations fail closed when an audit write fails, so failed changes did not take effect. Existing control streams and tunnels keep running while the process and database remain healthy."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#api-errors"
+
+  # ZedhubRelayStale: quiet right after a restart before offset windows exist.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_relays{job="zedhub-controller",instance="127.0.0.1:9100",reason="stale"}'
+        values: '1x7'
+      - series: 'zedhub_relay_state_fresh{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 1m15s
+        alertname: ZedhubRelayStale
+        exp_alerts: []
+
+  # ZedhubRelayStale: controller stale relay quiet before 5m, fires after 5m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_relays{job="zedhub-controller",instance="127.0.0.1:9100",reason="stale"}'
+        values: '0x3 1x28'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ZedhubRelayStale
+        exp_alerts: []
+      - eval_time: 6m15s
+        alertname: ZedhubRelayStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+              reason: stale
+            exp_annotations:
+              summary: "Relay state is stale"
+              description: "Either the controller reports at least one enabled relay without a state fetch for 10 minutes (sustained 5 minutes), or a relay reports invalid controller state for 2 minutes. While state is stale, the relay refuses new session admissions; already admitted pairs and direct paths continue until their leases or keys expire."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-stale"
+
+  # ZedhubRelayStale: relay_state_fresh == 0 quiet before 2m, fires after 2m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_state_fresh{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '1x3 0x16'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ZedhubRelayStale
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: ZedhubRelayStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-relay
+              instance: 127.0.0.1:9101
+            exp_annotations:
+              summary: "Relay state is stale"
+              description: "Either the controller reports at least one enabled relay without a state fetch for 10 minutes (sustained 5 minutes), or a relay reports invalid controller state for 2 minutes. While state is stale, the relay refuses new session admissions; already admitted pairs and direct paths continue until their leases or keys expire."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-stale"
+
+  # ZedhubRelayCertificateExpiring: quiet when unset (0) or 30 days left.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_certificate_expiry_seconds{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '0x4'
+      - series: 'zedhub_relay_certificate_expiry_seconds{job="zedhub-relay",instance="127.0.0.1:9102"}'
+        values: '2592000x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ZedhubRelayCertificateExpiring
+        exp_alerts: []
+
+  # ZedhubRelayCertificateExpiring: fires with 10 days left.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_certificate_expiry_seconds{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '864000x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ZedhubRelayCertificateExpiring
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-relay
+              instance: 127.0.0.1:9101
+            exp_annotations:
+              summary: "Relay TLS certificate expires within 14 days"
+              description: "The TLS certificate served by 127.0.0.1:9101 ends in less than 14 days. The relay continues serving existing and new TLS connections until expiry, after which nodes cannot open TLS connections to it. The relay refuses symlinks and reloads certificate and key files on SIGHUP."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-certificate-expiring"
+
+  # ZedhubRelayDrops: quiet on zero traffic (no division by zero).
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_dropped_frames_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="pair_queue_full"}'
+        values: '0x40'
+      - series: 'zedhub_relay_forwarded_frames_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="sent"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubRelayDrops
+        exp_alerts: []
+
+  # ZedhubRelayDrops: quiet at ~0.5 percent drops (5 / 1005).
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_dropped_frames_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="pair_queue_full"}'
+        values: '0x30 5x10'
+      - series: 'zedhub_relay_forwarded_frames_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="sent"}'
+        values: '0+25x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubRelayDrops
+        exp_alerts: []
+
+  # ZedhubRelayDrops: fires at ~2 percent drops (20 / 1020).
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_dropped_frames_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="pair_queue_full"}'
+        values: '0x30 20x10'
+      - series: 'zedhub_relay_forwarded_frames_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="sent"}'
+        values: '0+25x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubRelayDrops
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-relay
+              instance: 127.0.0.1:9101
+            exp_annotations:
+              summary: "Relay frame drops above 1 percent"
+              description: "Relay 127.0.0.1:9101 dropped more than 1 percent of frames in the last 10 minutes. Direct peer paths continue normally; relayed peers may see loss or slower throughput while drops continue."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-drops"
+
+  # ZedhubLoginAbuse: quiet at 20 failed logins in 10m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_login_total{job="zedhub-controller",instance="127.0.0.1:9100",outcome="failure"}'
+        values: '0x20 1+1x19'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubLoginAbuse
+        exp_alerts: []
+
+  # ZedhubLoginAbuse: fires at 35 failed logins in 10m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_login_total{job="zedhub-controller",instance="127.0.0.1:9100",outcome="failure"}'
+        values: '0x5 1+1x34'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubLoginAbuse
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+              outcome: failure
+            exp_annotations:
+              summary: "High rate of failed controller logins"
+              description: "The controller recorded more than 30 failed login or second-factor attempts in the last 10 minutes on 127.0.0.1:9100. Existing sessions and tunnels continue normally. Login rate limits apply per source and account."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#login-abuse"
+
+  # ZedhubRelayAbuse: quiet at 10 auth + 10 proof = 20 in 10m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_rejected_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="auth"}'
+        values: '0x30 1+1x9'
+      - series: 'zedhub_relay_rejected_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="proof"}'
+        values: '0x30 1+1x9'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubRelayAbuse
+        exp_alerts: []
+
+  # ZedhubRelayAbuse: fires at 18 auth + 18 proof = 36 in 10m.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_relay_rejected_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="auth"}'
+        values: '0x22 1+1x17'
+      - series: 'zedhub_relay_rejected_total{job="zedhub-relay",instance="127.0.0.1:9101",reason="proof"}'
+        values: '0x22 1+1x17'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ZedhubRelayAbuse
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-relay
+              instance: 127.0.0.1:9101
+            exp_annotations:
+              summary: "High rate of refused relay tokens or proofs"
+              description: "Relay 127.0.0.1:9101 refused more than 30 tokens or machine-key proofs in the last 10 minutes. Already admitted pairs and direct peer paths continue normally. Refused callers are dropped without revealing why."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-abuse"
+
+  # ZedhubDiskNearlyFull: quiet when size is 0 (no division by zero) or 25 percent free.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_disk_free_bytes{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '0x4'
+      - series: 'zedhub_controller_disk_size_bytes{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '0x4'
+      - series: 'zedhub_controller_disk_free_bytes{job="zedhub-controller",instance="127.0.0.1:9102"}'
+        values: '250x4'
+      - series: 'zedhub_controller_disk_size_bytes{job="zedhub-controller",instance="127.0.0.1:9102"}'
+        values: '1000x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ZedhubDiskNearlyFull
+        exp_alerts: []
+
+  # ZedhubDiskNearlyFull: fires at 5 percent free.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_controller_disk_free_bytes{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '50x4'
+      - series: 'zedhub_controller_disk_size_bytes{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '1000x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ZedhubDiskNearlyFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-controller
+              instance: 127.0.0.1:9100
+            exp_annotations:
+              summary: "Controller database disk nearly full"
+              description: "Less than 10 percent of the filesystem holding the controller database is free on 127.0.0.1:9100. Existing tunnels continue on the last netmap until expiry; if the filesystem fills up, database writes, enrollments, policy updates, and audit writes fail."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#disk-nearly-full"
+
+  # ZedhubFilesNearlyExhausted: quiet when limit is 0 (no division by zero) or 50 percent used.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_process_open_files{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '0x4'
+      - series: 'zedhub_process_max_files{job="zedhub-controller",instance="127.0.0.1:9100"}'
+        values: '0x4'
+      - series: 'zedhub_process_open_files{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '500x4'
+      - series: 'zedhub_process_max_files{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '1000x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ZedhubFilesNearlyExhausted
+        exp_alerts: []
+
+  # ZedhubFilesNearlyExhausted: fires at 85 percent used.
+  - interval: 15s
+    input_series:
+      - series: 'zedhub_process_open_files{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '850x4'
+      - series: 'zedhub_process_max_files{job="zedhub-relay",instance="127.0.0.1:9101"}'
+        values: '1000x4'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ZedhubFilesNearlyExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: zedhub-relay
+              instance: 127.0.0.1:9101
+            exp_annotations:
+              summary: "Open file descriptors above 80 percent of limit"
+              description: "zedhub-relay on 127.0.0.1:9101 is using more than 80 percent of its open file descriptor limit. Existing connections continue; if the limit is reached, new connections, database opens, and file reads fail."
+              runbook: "docs/DEVOPS/03-RUNBOOKS.md#files-nearly-used-up"

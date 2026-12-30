@@ -66,10 +66,12 @@ type Store interface {
 
 // Config configures a relay state feed Handler (ADR-166, P2-04 section 13.8).
 type Config struct {
-	ControllerID      string
-	Store             Store
-	SourceIP          func(context.Context) (netip.Addr, bool)
-	Observer          Observer
+	ControllerID string
+	Store        Store
+	SourceIP     func(context.Context) (netip.Addr, bool)
+	Observer     Observer
+	// OnFetched reports a relay that proved its identity and got the state.
+	OnFetched         func(relayID store.ID)
 	Now               func() time.Time
 	ExchangeTimeout   time.Duration
 	ChallengeTTL      time.Duration
@@ -87,6 +89,7 @@ type Handler struct {
 	store           Store
 	sourceIP        func(context.Context) (netip.Addr, bool)
 	observer        Observer
+	onFetched       func(store.ID)
 	now             func() time.Time
 	exchangeTimeout time.Duration
 	limiter         *limiter
@@ -154,6 +157,7 @@ func NewHandler(cfg Config) (*Handler, error) {
 		store:           cfg.Store,
 		sourceIP:        cfg.SourceIP,
 		observer:        cfg.Observer,
+		onFetched:       cfg.OnFetched,
 		now:             nowFn,
 		exchangeTimeout: exchangeTimeout,
 		limiter: newLimiter(limiterConfig{
@@ -334,6 +338,9 @@ func (h *Handler) FetchState(stream grpc.BidiStreamingServer[relayv1.FetchStateR
 		return h.sendStatus(exchangeCtx, streamCtx, err)
 	}
 	outcome = OutcomeSuccess
+	if h.onFetched != nil {
+		h.onFetched(relayID)
+	}
 	return nil
 }
 

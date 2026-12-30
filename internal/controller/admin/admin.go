@@ -28,6 +28,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store/sqlite"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/dnsconf"
+	"github.com/zed378/zedhub/internal/obs/metrics"
 	"github.com/zed378/zedhub/internal/preauthkey"
 )
 
@@ -835,7 +836,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return err
 	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID, relayKeyDir, totpKeyPath, publicOrigin string
+	var dbPath, pepperPath, tlsCertPath, tlsKeyPath, listenAddr, controllerID, relayKeyDir, totpKeyPath, publicOrigin, metricsListen string
 	var originClientCA, allowedCIDRsCSV, sourceAttrStr string
 	var originMTLS, mandatoryTunnel, cloudflareOverwritesIP bool
 	fs.StringVar(&dbPath, "db", DefaultDBPath, "Controller SQLite database path")
@@ -853,6 +854,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	fs.StringVar(&relayKeyDir, "relay-key-dir", "", "Relay signing key directory; when empty, no relay tokens are issued")
 	fs.StringVar(&totpKeyPath, "totp-key-file", "", "Path to 32-byte root-only key that encrypts TOTP secrets; needs --public-origin")
 	fs.StringVar(&publicOrigin, "public-origin", "", "Origin of the management API, https://host[:port]; when empty, remote management is off")
+	fs.StringVar(&metricsListen, "metrics-listen", "", "Loopback address and port for GET /metrics; when empty, no metrics are served")
 	if err := cli.ParseFlagsQuietly(fs, args); err != nil {
 		return err
 	}
@@ -907,6 +909,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		originCAPool, err = parseOriginClientCAPEM(caPEM)
 		if err != nil {
 			return err
+		}
+	}
+
+	var metricsAddr netip.AddrPort
+	if metricsListen != "" {
+		var err error
+		if metricsAddr, err = metrics.ParseListen(metricsListen); err != nil {
+			return fmt.Errorf("%w: --metrics-listen needs a loopback address and a port", store.ErrInvalidInput)
 		}
 	}
 
@@ -972,6 +982,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		SourceAttribution:      srcAttr,
 		RelayKeys:              relayKeys,
 		Accounts:               accounts,
+		MetricsListen:          metricsAddr,
+		DataDir:                filepath.Dir(dbPath),
 		Now:                    opts.Now,
 		Stdout:                 stdout,
 		Stderr:                 stderr,

@@ -52,7 +52,7 @@ func newManagementAPI(cfg Config, events *EventLogger, now func() time.Time) (ht
 		return nil, invalid("account service")
 	}
 	api, err := httpapi.New(httpapi.Config{
-		Auth: service, Repo: cfg.Repo, Pepper: cfg.Pepper, PublicOrigin: cfg.Accounts.PublicOrigin, SourceIP: transport.TrustedSourceIP, Observer: events, Now: now,
+		Auth: service, Repo: cfg.Repo, Pepper: cfg.Pepper, PublicOrigin: cfg.Accounts.PublicOrigin, SourceIP: transport.TrustedSourceIP, Observer: events, Meter: events.meter, Now: now,
 	})
 	if err != nil {
 		return nil, invalid("management API")

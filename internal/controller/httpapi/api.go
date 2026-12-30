@@ -75,7 +75,9 @@ type Config struct {
 	// SourceIP returns the client address only when the transport trusts it (ADR-084).
 	SourceIP func(ctx context.Context) (netip.Addr, bool)
 	Observer Observer
-	Now      func() time.Time
+	// Meter is optional.
+	Meter Meter
+	Now   func() time.Time
 }
 
 // API serves /api/v1.
@@ -132,6 +134,9 @@ func New(cfg Config) (*API, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Meter == nil {
+		cfg.Meter = noMeter{}
+	}
 	joinLimit, err := loginlimit.New(cfg.Now)
 	if err != nil {
 		return nil, fmt.Errorf("create the join code limiter: %w", err)
@@ -168,7 +173,11 @@ func (a *API) register(rt route) error {
 	}
 	a.mux.HandleFunc(rt.method+" "+basePath+rt.path, func(w http.ResponseWriter, r *http.Request) {
 		if err := a.serve(rt, w, r); err != nil {
-			a.events.record(rt.path, writeError(w, err))
+			p := writeError(w, err)
+			a.events.record(rt.path, p)
+			if rt.access == AccessLogin && p.Status == http.StatusUnauthorized {
+				a.cfg.Meter.Login(false)
+			}
 		}
 	})
 	return nil
@@ -210,7 +219,11 @@ func (a *API) serve(rt route, w http.ResponseWriter, r *http.Request) error {
 
 // ServeHTTP answers every request itself, also unknown paths and methods, so
 // that all errors have the same form.
-func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (a *API) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	w := &statusWriter{ResponseWriter: out}
+	started := time.Now()
+	export := r.URL.Path == basePath+"/audit-events" && strings.Contains(r.URL.RawQuery, "format=")
+	defer func() { a.cfg.Meter.Request(w.status, time.Since(started), export) }()
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")

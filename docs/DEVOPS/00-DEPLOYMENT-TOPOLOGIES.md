@@ -76,10 +76,10 @@ The origin listener must not be publicly exposed (ADR-084); this is a deployment
 verify the mandatory tunnel path and header overwrite condition before enabling
 per-source admission limits (SG-17).
 
-Planned controller metrics (Prometheus text `zedhub_*`, ADR-124) must be exposed only on an
-internal listener and never on the public tunnel. Under ADR-130 (PG-28),
-operators run Prometheus and Alertmanager with shipped alert rule examples in
-Phase 4 (`P4-08`); the controller has no built-in notifier.
+Controller and relay metrics (Prometheus text `zedhub_*`, ADR-124, ADR-221) are served on a
+loopback address only, off by default, and never through the public tunnel. Under ADR-130 (PG-28),
+operators run Prometheus and Alertmanager with the alert rule examples in
+[`deploy/prometheus`](../../deploy/prometheus/zedhub-alerts.yml); the controller has no built-in notifier.
 
 ## Reference deployment (ADR-021)
 

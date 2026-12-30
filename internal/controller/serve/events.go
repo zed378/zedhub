@@ -22,6 +22,7 @@ import (
 type EventLogger struct {
 	logger      *slog.Logger
 	destination io.Writer
+	meter       *telemetry
 }
 
 // ADR-125/AB-21: all handlers share the same lock when writing a complete line.
@@ -225,8 +226,15 @@ type observedChallenge struct {
 	events  *EventLogger
 }
 
+func (e *EventLogger) countChallenge(err error) {
+	if e != nil {
+		e.meter.challenge(err)
+	}
+}
+
 func (h observedChallenge) IssueChallenge(ctx context.Context, in transport.IssueChallengeInput) (*controlv1.MachineChallenge, error) {
 	result, err := h.handler.IssueChallenge(ctx, in)
+	h.events.countChallenge(err)
 	if err != nil {
 		h.events.emit("challenge_rejected", controllerErrorClass(err), true)
 	}
@@ -235,6 +243,7 @@ func (h observedChallenge) IssueChallenge(ctx context.Context, in transport.Issu
 
 func (h observedChallenge) VerifyAndConsumeProof(ctx context.Context, in transport.VerifyProofInput, admit transport.ProofAdmissionGate) (*transport.AuthenticatedSession, error) {
 	result, err := h.handler.VerifyAndConsumeProof(ctx, in, admit)
+	h.events.countChallenge(err)
 	if err != nil {
 		h.events.emit("auth_rejected", controllerErrorClass(err), true)
 	}
@@ -249,6 +258,7 @@ func (h observedChallenge) RotateNodeKey(ctx context.Context, session *transport
 		return nil, status.Error(codes.FailedPrecondition, "key rotation unavailable")
 	}
 	result, err := rotator.RotateNodeKey(ctx, session, req)
+	h.events.countChallenge(err)
 	if err != nil {
 		h.events.emit("auth_rejected", controllerErrorClass(err), true)
 	}
@@ -257,6 +267,7 @@ func (h observedChallenge) RotateNodeKey(ctx context.Context, session *transport
 
 func (h observedChallenge) VerifyAndEnroll(ctx context.Context, in transport.VerifyEnrollInput, admit transport.ProofAdmissionGate) (*transport.EnrollAuthResult, error) {
 	result, err := h.handler.VerifyAndEnroll(ctx, in, admit)
+	h.events.countChallenge(err)
 	if err != nil {
 		h.events.emit("auth_rejected", controllerErrorClass(err), true)
 	}

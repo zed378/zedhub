@@ -23,6 +23,7 @@ import (
 	"github.com/zed378/zedhub/internal/controller/store"
 	"github.com/zed378/zedhub/internal/controller/transport"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/obs/metrics"
 )
 
 const (
@@ -53,9 +54,13 @@ type Config struct {
 	// RelayKeys enables relay token issuance. When nil, every token request gets
 	// empty results and no relay admits anyone (P2-04 section 14.1).
 	RelayKeys relayissue.KeyLoader
-	Stdout    io.Writer
-	Stderr    io.Writer
-	Events    *EventLogger
+	// MetricsListen serves the metrics on loopback. The zero value turns it off.
+	MetricsListen netip.AddrPort
+	// DataDir is the folder of the database, for the free space of its disk.
+	DataDir string
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Events  *EventLogger
 }
 
 // Run starts the controller challenge handler, durable netmap hub, and TLS 1.3
@@ -94,6 +99,17 @@ func Run(ctx context.Context, cfg Config) error {
 	if monoNow == nil {
 		monoNow = time.Now
 	}
+	var disk func() (free, size uint64, ok bool)
+	if cfg.DataDir != "" {
+		disk = diskUsage(cfg.DataDir)
+	}
+	meter, err := newTelemetry(now, disk)
+	if err != nil {
+		wrapped := fmt.Errorf("%w: build metrics", store.ErrInvalidInput)
+		events.Start(wrapped)
+		return wrapped
+	}
+	events.meter = meter
 	alloc := cfg.AllocateIPs
 	if alloc == nil {
 		alloc = ipam.AllocateLowestFree
@@ -175,6 +191,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Store:        cfg.Repo,
 		SourceIP:     transport.TrustedSourceIP,
 		Observer:     &relayFeedObserver{events: events, now: now},
+		OnFetched:    meter.relayFetched,
 		Now:          now,
 	})
 	if err != nil {
@@ -199,6 +216,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Repo:     cfg.Repo,
 		Registry: reg,
 		Now:      now,
+		OnPoll:   meter.netmapPoll,
 	})
 	events.HistoryEpoch(err)
 	if err != nil {
@@ -243,15 +261,50 @@ func Run(ctx context.Context, cfg Config) error {
 		return wrapped
 	}
 	defer func() { _ = ln.Close() }()
+	stopMetrics, err := serveMetrics(ctx, cfg.MetricsListen, meter, adm, events)
+	if err != nil {
+		wrapped := errors.Join(fmt.Errorf("listen metrics: %w", store.ErrStorage), shutdownServer(srv))
+		events.Start(wrapped)
+		return wrapped
+	}
+	defer stopMetrics()
 
 	if cfg.Stdout != nil {
 		_, _ = fmt.Fprintln(cfg.Stdout, "zedhub-controller listening on configured address (TLS 1.3)")
 	}
 	events.Start(nil)
 
-	runErr := runLifecycle(ctx, srv, &maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now, events: events}, ln)
+	runErr := runLifecycle(ctx, srv, &maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now, events: events, meter: meter}, ln)
 	events.Shutdown(runErr)
 	return runErr
+}
+
+// serveMetrics starts the loopback listener, if there is one. A later failure is
+// logged, because the control service does not depend on it.
+func serveMetrics(ctx context.Context, addr netip.AddrPort, meter *telemetry, adm *transport.AdmissionController, events *EventLogger) (stop func(), err error) {
+	if !addr.IsValid() {
+		return func() {}, nil
+	}
+	process, err := metrics.RegisterProcess(meter.reg)
+	if err != nil {
+		return nil, err
+	}
+	srv, err := metrics.Listen(ctx, addr, meter.reg, func() {
+		process()
+		meter.copyAdmission(adm.Snapshot())
+	})
+	if err != nil {
+		return nil, err
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := srv.Run(runCtx); err != nil {
+			events.emit("metrics", "failure", true)
+		}
+	}()
+	return func() { cancel(); <-done }, nil
 }
 
 // newRelayTokenIssuer fails closed when a signing key that is in use, or soon

@@ -13,10 +13,12 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zed378/zedhub/internal/obs/metrics"
 	"github.com/zed378/zedhub/internal/relay/certfile"
 	"github.com/zed378/zedhub/internal/relay/config"
 	"github.com/zed378/zedhub/internal/relay/feed"
@@ -35,6 +37,7 @@ func (r *fakeRelay) Run(ctx context.Context) error   { return r.run(ctx) }
 func (r *fakeRelay) Close() error                    { r.closed = true; return nil }
 func (r *fakeRelay) OnStateUpdate()                  { r.updated = true }
 func (r *fakeRelay) ReloadTLS(tls.Certificate) error { return forward.ErrInvalidCertificate }
+func (r *fakeRelay) Stats() forward.Stats            { return forward.Stats{} }
 
 func relayConfig(bound netip.AddrPort) *config.Config {
 	cfg := feedTestConfig(bound)
@@ -333,7 +336,7 @@ func loopbackCert(t *testing.T, serial int64) tls.Certificate {
 		SerialNumber: big.NewInt(serial),
 		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
 		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotAfter:     time.Now().Add(time.Duration(serial) * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -365,8 +368,13 @@ func TestAB21_RelayTLSReloadAndShutdown(t *testing.T) {
 	trigger := make(chan os.Signal, 1)
 	var log, out syncBuffer
 	loads := 0
+	metricsAddr := make(chan string, 1)
 	deps := relayDeps{
-		loadCfg:      func(string) (*config.Config, error) { return relayConfig(bound), nil },
+		loadCfg: func(string) (*config.Config, error) {
+			cfg := relayConfig(bound)
+			cfg.MetricsListen = netip.MustParseAddrPort("127.0.0.1:9100")
+			return cfg, nil
+		},
 		loadIdentity: func(string) (relayIdentity, error) { return &fakeIdentity{}, nil },
 		loadCert: func(string, string) (tls.Certificate, error) {
 			loads++
@@ -380,7 +388,14 @@ func TestAB21_RelayTLSReloadAndShutdown(t *testing.T) {
 			}
 			return second, nil
 		},
-		openSTUN:  func(*config.Config) (*stunserver.Server, error) { return srv, nil },
+		openSTUN: func(*config.Config) (*stunserver.Server, error) { return srv, nil },
+		openMetrics: func(ctx context.Context, _ netip.AddrPort, r *metrics.Registry, refresh func()) (metricsServer, error) {
+			s, err := metrics.Listen(ctx, netip.MustParseAddrPort("127.0.0.1:0"), r, refresh)
+			if err == nil {
+				metricsAddr <- s.Addr().String()
+			}
+			return s, err
+		},
 		openRelay: func(c forward.Config) (relayServer, error) { c.Addrs = nil; c.Listener = ln; return forward.Open(c) },
 		openFeed: func(feed.Config) (feedRunner, error) {
 			return &fakeFeedRunner{runFn: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}, nil
@@ -424,7 +439,20 @@ func TestAB21_RelayTLSReloadAndShutdown(t *testing.T) {
 		}
 	}
 	wait("event=start outcome=success")
+	var addr string
+	select {
+	case addr = <-metricsAddr:
+	case <-ctx.Done():
+		t.Fatal("metrics not opened")
+	}
+	checkExpiry := func(want tls.Certificate) {
+		t.Helper()
+		if !strings.Contains(scrapeMetricsText(t, ctx, addr), "zedhub_relay_certificate_expiry_seconds "+strconv.FormatFloat(float64(want.Leaf.NotAfter.Unix()), 'g', -1, 64)+"\n") {
+			t.Fatal("expiry does not match certificate in use")
+		}
+	}
 	handshake(first)
+	checkExpiry(first)
 	for _, tc := range []struct {
 		event string
 		want  tls.Certificate
@@ -436,6 +464,7 @@ func TestAB21_RelayTLSReloadAndShutdown(t *testing.T) {
 		}
 		wait("event=tls_reload outcome=" + tc.event)
 		handshake(tc.want)
+		checkExpiry(tc.want)
 	}
 	logs := log.String()
 	if out.String() != "" || strings.Count(logs, "event=tls_reload") != 3 || strings.Count(logs, "event=relay_listen outcome=success") != 1 || strings.Contains(logs, "canary") || strings.Contains(logs, "/synthetic") || strings.Contains(logs, "127.0.0.1") || strings.Contains(logs, "event=relay_state") {

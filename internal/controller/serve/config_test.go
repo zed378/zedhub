@@ -30,6 +30,10 @@ func TestAB10_ServeConfiguration(t *testing.T) {
 		{"totpKeyWithoutOrigin", append(append([]string{}, base...), "--totp-key-file=k"), false},
 		{"originWithoutTOTPKey", append(append([]string{}, base...), "--public-origin=https://vpn.example.test"), false},
 		{"plainHTTPOrigin", append(append([]string{}, base...), "--totp-key-file=k", "--public-origin=http://vpn.example.test"), false},
+		{"metrics", append(append([]string{}, base...), "--metrics-listen=127.0.0.1:9464"), true},
+		{"metricsEverywhere", append(append([]string{}, base...), "--metrics-listen=0.0.0.0:9464"), false},
+		{"metricsPrivate", append(append([]string{}, base...), "--metrics-listen=10.0.0.5:9464"), false},
+		{"metricsName", append(append([]string{}, base...), "--metrics-listen=localhost:9464"), false},
 		{"unexpectedArgument", append(append([]string{}, base...), "unexpected"), false},
 	}
 	for _, tt := range tests {

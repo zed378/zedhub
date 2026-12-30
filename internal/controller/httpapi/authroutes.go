@@ -173,6 +173,7 @@ func (a *API) finish(req *request, res auth.Result, recoveryCodes []string) erro
 		clearCookie(req.w, loginName)
 		setCookie(req.w, sessionName, res.Session, time.Duration(store.SessionMaxSeconds)*time.Second)
 		a.events.emit("login", "authenticated", false)
+		a.cfg.Meter.Login(true)
 		writeJSON(req.w, http.StatusOK, loginView{Status: statusAuthenticated, CSRFToken: res.Session.CSRF(), User: viewOf(res.Principal), RecoveryCodes: recoveryCodes})
 	case auth.StepTOTP, auth.StepEnroll:
 		status := statusTOTP

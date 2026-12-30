@@ -15,15 +15,17 @@ import (
 	"sync"
 )
 
-// MaxSeries is the conservative per-process ceiling from P1-xx-metrics §07.
-// Controller callers must select their smaller catalog cap (96).
-const MaxSeries = 207
+// MaxSeries is the ceiling for one process, histogram samples included
+// (P4-08 section 07, initial value).
+const MaxSeries = 512
 
 type Kind string
 
 const (
 	Counter Kind = "counter"
 	Gauge   Kind = "gauge"
+	// Histogram families have no labels.
+	Histogram Kind = "histogram"
 )
 
 var (
@@ -47,6 +49,8 @@ type Definition struct {
 	Help   string
 	Kind   Kind
 	Labels map[string][]string
+	// Bounds are the upper bounds of a histogram in ascending order, without +Inf.
+	Bounds []float64
 }
 
 type sample struct {
@@ -61,6 +65,10 @@ type family struct {
 	keys    []string
 	samples map[string]*sample
 	order   []string
+	// bounds, buckets and count belong to a histogram; its sum is in samples.
+	bounds  []float64
+	buckets []uint64
+	count   uint64
 }
 
 // Registry owns all samples under mu; exporting never invokes a writer under mu.
@@ -87,16 +95,23 @@ func (r *Registry) Register(d Definition) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !metricName.MatchString(d.Name) || (d.Kind != Counter && d.Kind != Gauge) || strings.ContainsRune(d.Help, '\r') || r.families[d.Name] != nil {
+	if !metricName.MatchString(d.Name) || !validKind(d) || strings.ContainsRune(d.Help, '\r') || r.families[d.Name] != nil {
 		return ErrDefinition
 	}
-	f := &family{name: d.Name, help: d.Help, kind: d.Kind, samples: make(map[string]*sample)}
+	f := &family{name: d.Name, help: d.Help, kind: d.Kind, samples: make(map[string]*sample), bounds: slices.Clone(d.Bounds)}
 	for k := range d.Labels {
 		f.keys = append(f.keys, k)
 	}
 	slices.Sort(f.keys)
 	domains := make([][]string, len(f.keys))
 	count := 1
+	if d.Kind == Histogram {
+		f.buckets = make([]uint64, len(f.bounds)+1)
+		count = len(f.buckets) + 2 // The sum and the count are samples too.
+		if count > r.cap {
+			return ErrCardinality
+		}
+	}
 	for i, k := range f.keys {
 		if k != "component" && k != "outcome" && k != "reason" {
 			return ErrDefinition
@@ -153,15 +168,59 @@ func (r *Registry) Register(d Definition) error {
 	return nil
 }
 
+func validKind(d Definition) bool {
+	switch d.Kind {
+	case Counter, Gauge:
+		return len(d.Bounds) == 0
+	case Histogram:
+		for i, b := range d.Bounds {
+			if math.IsNaN(b) || math.IsInf(b, 0) || i > 0 && b <= d.Bounds[i-1] {
+				return false
+			}
+		}
+		return len(d.Bounds) != 0 && len(d.Labels) == 0
+	default:
+		return false
+	}
+}
+
+// Observe records one value in a histogram.
+func (r *Registry) Observe(name string, value float64) error {
+	if r == nil || r.families == nil {
+		return ErrUpdate
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f := r.families[name]
+	if f == nil || f.kind != Histogram || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return ErrUpdate
+	}
+	sum := f.samples[""]
+	if math.IsInf(sum.value+value, 0) {
+		return ErrUpdate
+	}
+	i, _ := slices.BinarySearch(f.bounds, value)
+	f.buckets[i]++
+	f.count++
+	sum.value += value
+	return nil
+}
+
+// SetTotal copies a counter that lives elsewhere in the process. A smaller value
+// comes from an older snapshot and is ignored, because a counter never falls.
+func (r *Registry) SetTotal(name string, labels Labels, total uint64) error {
+	return r.change(name, labels, float64(total), Counter, func(old, value float64) float64 { return max(old, value) })
+}
+
 func (r *Registry) Add(name string, labels Labels, delta float64) error {
-	return r.update(name, labels, delta, Counter)
+	return r.change(name, labels, delta, Counter, func(old, value float64) float64 { return old + value })
 }
 
 func (r *Registry) Set(name string, labels Labels, value float64) error {
-	return r.update(name, labels, value, Gauge)
+	return r.change(name, labels, value, Gauge, func(_, value float64) float64 { return value })
 }
 
-func (r *Registry) update(name string, labels Labels, value float64, kind Kind) error {
+func (r *Registry) change(name string, labels Labels, value float64, kind Kind, merge func(old, value float64) float64) error {
 	if r == nil || r.families == nil {
 		return ErrUpdate
 	}
@@ -187,9 +246,7 @@ func (r *Registry) update(name string, labels Labels, value float64, kind Kind) 
 	if s == nil {
 		return ErrLabels
 	}
-	if kind == Counter {
-		value += s.value
-	}
+	value = merge(s.value, value)
 	if math.IsInf(value, 0) {
 		return ErrUpdate
 	}
@@ -200,8 +257,24 @@ func (r *Registry) update(name string, labels Labels, value float64, kind Kind) 
 	return nil
 }
 
+func (f *family) appendHistogram(out []byte) []byte {
+	var total uint64
+	for i, n := range f.buckets {
+		total += n
+		bound := "+Inf"
+		if i < len(f.bounds) {
+			bound = strconv.FormatFloat(f.bounds[i], 'g', -1, 64)
+		}
+		out = append(out, f.name+`_bucket{le="`+bound+`"} `...)
+		out = append(strconv.AppendUint(out, total, 10), '\n')
+	}
+	out = append(out, f.name+"_sum "...)
+	out = append(strconv.AppendFloat(out, f.samples[""].value, 'g', -1, 64), '\n')
+	out = append(out, f.name+"_count "...)
+	return append(strconv.AppendUint(out, f.count, 10), '\n')
+}
+
 // Text returns an independent Prometheus text snapshot, with no collector I/O.
-// Transport version, content type and serving limits remain PG-27 decisions.
 func (r *Registry) Text() []byte {
 	if r == nil || r.families == nil {
 		return nil
@@ -218,6 +291,10 @@ func (r *Registry) Text() []byte {
 		f := r.families[name]
 		help := strings.ReplaceAll(strings.ReplaceAll(f.help, "\\", "\\\\"), "\n", "\\n")
 		out = append(out, "# HELP "+name+" "+help+"\n# TYPE "+name+" "+string(f.kind)+"\n"...)
+		if f.kind == Histogram {
+			out = f.appendHistogram(out)
+			continue
+		}
 		for _, key := range f.order {
 			s := f.samples[key]
 			out = append(out, name+s.labels+" "...)

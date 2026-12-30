@@ -10,10 +10,21 @@ import (
 
 func TestParseAcceptsValidConfigurations(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		in   string
-		want []string
+		name    string
+		in      string
+		want    []string
+		metrics string
 	}{
+		{
+			name: "metrics ipv4",
+			in:   `{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:9100"}`,
+			want: []string{"127.0.0.1:3478"}, metrics: "127.0.0.1:9100",
+		},
+		{
+			name: "metrics ipv6",
+			in:   `{"stunListen":["127.0.0.1:3478"],"metricsListen":"[::1]:9100"}`,
+			want: []string{"127.0.0.1:3478"}, metrics: "[::1]:9100",
+		},
 		{
 			name: "single ipv4",
 			in:   `{"stunListen":["127.0.0.1:3478"]}`,
@@ -43,6 +54,13 @@ func TestParseAcceptsValidConfigurations(t *testing.T) {
 			if len(cfg.STUNListen) != len(tc.want) {
 				t.Fatalf("len(STUNListen) = %d, want %d", len(cfg.STUNListen), len(tc.want))
 			}
+			var wantMetrics netip.AddrPort
+			if tc.metrics != "" {
+				wantMetrics = netip.MustParseAddrPort(tc.metrics)
+			}
+			if cfg.MetricsListen != wantMetrics {
+				t.Fatal("incorrect metrics listener")
+			}
 			for i, w := range tc.want {
 				if got := cfg.STUNListen[i].String(); got != w {
 					t.Errorf("STUNListen[%d] = %q, want %q", i, got, w)
@@ -70,6 +88,25 @@ func TestParseRejectsInvalidConfigurations(t *testing.T) {
 		in   string
 	}{
 		{"empty", ""},
+		{"metrics null", `{"stunListen":["127.0.0.1:3478"],"metricsListen":null}`},
+		{"metrics number", `{"stunListen":["127.0.0.1:3478"],"metricsListen":9100}`},
+		{"metrics boolean", `{"stunListen":["127.0.0.1:3478"],"metricsListen":false}`},
+		{"metrics array", `{"stunListen":["127.0.0.1:3478"],"metricsListen":[]}`},
+		{"metrics object", `{"stunListen":["127.0.0.1:3478"],"metricsListen":{}}`},
+		{"metrics empty", `{"stunListen":["127.0.0.1:3478"],"metricsListen":""}`},
+		{"metrics public", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"203.0.113.1:9100"}`},
+		{"metrics private", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"10.0.0.1:9100"}`},
+		{"metrics wildcard", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"0.0.0.0:9100"}`},
+		{"metrics wildcard ipv6", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"[::]:9100"}`},
+		{"metrics zone", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"[::1%lo]:9100"}`},
+		{"metrics hostname", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"localhost:9100"}`},
+		{"metrics zero port", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:0"}`},
+		{"metrics overflow", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:65536"}`},
+		{"metrics canary", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"` + canary + `"}`},
+		{"metrics duplicate", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:9100","metricsListen":"127.0.0.1:9101"}`},
+		{"metrics folded duplicate", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:9100","METRICSLISTEN":"127.0.0.1:9101"}`},
+		{"metrics escaped duplicate", `{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:9100","metrics\u004cisten":"127.0.0.1:9101"}`},
+		{"metrics key case", `{"stunListen":["127.0.0.1:3478"],"MetricsListen":"127.0.0.1:9100"}`},
 		{"null root", "null"},
 		{"array root", "[]"},
 		{"empty object", "{}"},
@@ -127,6 +164,11 @@ func FuzzRelayConfig(f *testing.F) {
 	f.Add([]byte(`{"stunListen":["127.0.0.1:3478"],"STUNLISTEN":["127.0.0.1:3479"]}`))
 	f.Add([]byte(`{"stunListen":["\ud800"]}`))
 	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:9100"}`))
+	f.Add([]byte(`{"stunListen":["127.0.0.1:3478"],"metricsListen":"[::1]:9100"}`))
+	f.Add([]byte(`{"stunListen":["127.0.0.1:3478"],"metricsListen":"0.0.0.0:9100"}`))
+	f.Add([]byte(`{"stunListen":["127.0.0.1:3478"],"metricsListen":null}`))
+	f.Add([]byte(`{"stunListen":["127.0.0.1:3478"],"metricsListen":"127.0.0.1:9100","METRICSLISTEN":"127.0.0.1:9101"}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cfg, err := Parse(data)
 		if err != nil {
@@ -137,6 +179,9 @@ func FuzzRelayConfig(f *testing.F) {
 		}
 		if cfg == nil || len(data) == 0 || len(data) > MaxConfigBytes {
 			t.Fatal("accepted config violates size bounds")
+		}
+		if ap := cfg.MetricsListen; ap != (netip.AddrPort{}) && (!ap.Addr().IsLoopback() || ap.Addr().Zone() != "" || ap.Port() == 0) {
+			t.Fatal("accepted unsafe metrics listener")
 		}
 		if len(cfg.STUNListen) < 1 || len(cfg.STUNListen) > 2 {
 			t.Fatalf("accepted %d listen addresses", len(cfg.STUNListen))
@@ -166,9 +211,14 @@ func FuzzRelayConfig(f *testing.F) {
 		for i, ap := range cfg.STUNListen {
 			strs[i] = ap.String()
 		}
+		var metricsListen string
+		if cfg.MetricsListen.IsValid() {
+			metricsListen = cfg.MetricsListen.String()
+		}
 		reencoded, err := json.Marshal(struct {
-			STUNListen []string `json:"stunListen"`
-		}{STUNListen: strs})
+			STUNListen    []string `json:"stunListen"`
+			MetricsListen string   `json:"metricsListen,omitempty"`
+		}{STUNListen: strs, MetricsListen: metricsListen})
 		if err != nil {
 			t.Fatal(err)
 		}

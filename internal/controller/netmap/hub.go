@@ -52,6 +52,8 @@ type HubConfig struct {
 	// The hub reserves the low 32 bits for distinct subscription histories.
 	HistoryEpoch uint64
 	NewTicker    func(time.Duration) (<-chan time.Time, func())
+	// OnPoll gets the result of each poll that a shutdown did not interrupt.
+	OnPoll func(error)
 }
 
 // Hub compiles per-node minimal reciprocal views (ADR-029), sequences snapshot-to-delta
@@ -62,6 +64,7 @@ type Hub struct {
 	now          func() time.Time
 	pollInterval time.Duration
 	newTicker    func(time.Duration) (<-chan time.Time, func())
+	onPoll       func(error)
 
 	epochMu      sync.Mutex
 	historyEpoch uint64
@@ -145,6 +148,7 @@ func NewHubContext(ctx context.Context, cfg HubConfig) (*Hub, error) {
 		now:          now,
 		pollInterval: pollInterval,
 		newTicker:    newTicker,
+		onPoll:       cfg.OnPoll,
 		historyEpoch: epoch,
 		subs:         make(map[store.ID]*subscriberState),
 		pathsChanged: make(map[store.ID]struct{}),
@@ -201,6 +205,9 @@ func (h *Hub) PollOnce(ctx context.Context) (pollErr error) {
 	defer h.pollMu.Unlock()
 	defer func() {
 		h.setPollUnavailable(pollErr != nil)
+		if h.onPoll != nil && ctx.Err() == nil {
+			h.onPoll(pollErr)
+		}
 		if pollErr != nil {
 			if ctx.Err() != nil {
 				pollErr = ctx.Err()

@@ -15,6 +15,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/agent/control"
 	"github.com/zed378/zedhub/internal/controlproto"
+	"github.com/zed378/zedhub/internal/obs/metrics"
 	"github.com/zed378/zedhub/internal/strictjson"
 )
 
@@ -72,7 +73,8 @@ type RelayConfig struct {
 
 // Config is the non-secret root-owned zedhub-relay configuration (Q-P201-4, ADR-166).
 type Config struct {
-	STUNListen []netip.AddrPort
+	STUNListen    []netip.AddrPort
+	MetricsListen netip.AddrPort
 	// IdentityDir may be set without Feed: the controller assigns relayId only
 	// after it is given the public key that --print-identity prints.
 	IdentityDir string
@@ -105,8 +107,9 @@ func Parse(data []byte) (*Config, error) {
 		rawCAFile        json.RawMessage
 		rawIdentityDir   json.RawMessage
 		rawRelay         json.RawMessage
+		rawMetrics       json.RawMessage
 	)
-	seen := make(map[string]struct{}, 7)
+	seen := make(map[string]struct{}, 8)
 	for d.More() {
 		keyTok, err := d.Token()
 		if err != nil {
@@ -139,6 +142,8 @@ func Parse(data []byte) (*Config, error) {
 			rawIdentityDir = val
 		case "relay":
 			rawRelay = val
+		case "metricsListen":
+			rawMetrics = val
 		default:
 			return nil, ErrInvalidConfig
 		}
@@ -166,7 +171,18 @@ func Parse(data []byte) (*Config, error) {
 	if err != nil || (relayCfg != nil && feedCfg == nil) {
 		return nil, ErrInvalidConfig
 	}
-	return &Config{STUNListen: addrs, IdentityDir: identityDir, Feed: feedCfg, Relay: relayCfg}, nil
+	var metricsListen netip.AddrPort
+	if len(rawMetrics) != 0 {
+		value, err := parseRequiredString(rawMetrics)
+		if err != nil {
+			return nil, ErrInvalidConfig
+		}
+		metricsListen, err = metrics.ParseListen(value)
+		if err != nil {
+			return nil, ErrInvalidConfig
+		}
+	}
+	return &Config{STUNListen: addrs, MetricsListen: metricsListen, IdentityDir: identityDir, Feed: feedCfg, Relay: relayCfg}, nil
 }
 
 func parseRelayConfig(raw json.RawMessage) (*RelayConfig, error) {

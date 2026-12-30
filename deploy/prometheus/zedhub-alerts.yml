@@ -1,0 +1,154 @@
+# Zedhub alert rules for Prometheus (P4-08, ADR-124, ADR-130, ADR-221).
+# All thresholds and durations are initial values and are not measured.
+# Metric names match section 06 of MEMORY/specs/P4-08-metrics-logs-alerts.md.
+groups:
+  - name: zedhub
+    rules:
+      - alert: ZedhubComponentDown
+        expr: |
+          up{job=~"zedhub-controller|zedhub-relay"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Zedhub component scrape failing"
+          description: "Prometheus has not scraped {{ $labels.job }} on {{ $labels.instance }} for 2 minutes. While the controller is down, existing tunnels continue on the last netmap until expiry, while enrollments, policy changes, approvals, and key rotations fail. While a relay is down, direct paths continue, while relay-dependent peers lose that fallback path."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#component-down"
+
+      - alert: ZedhubDatabaseUnavailable
+        expr: |
+          zedhub_controller_database_up{job="zedhub-controller"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Controller database unreachable"
+          description: "The last controller maintenance pass could not reach the database for 2 minutes on {{ $labels.instance }}. Existing tunnels continue on the last netmap until expiry, while enrollments, policy changes, approvals, key rotations, and administrative writes cannot commit."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#database-unavailable"
+
+      - alert: ZedhubNetmapDeliveryFailing
+        expr: |
+          (increase(zedhub_controller_netmap_poll_failures_total{job="zedhub-controller"}[5m]) > 0)
+          or
+          (increase(zedhub_controller_streams_closed_total{job="zedhub-controller",reason="queue_overflow"}[5m]) > 0)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Controller netmap delivery failing"
+          description: "The controller recorded outbox poll failures or closed control streams for queue overflow in the last 5 minutes on {{ $labels.instance }}. Affected agents keep their last installed netmap until its lease expires, while new membership, policy, and route changes are delayed until streams recover."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#netmap-delivery-failing"
+
+      - alert: ZedhubAPIErrors
+        expr: |
+          increase(zedhub_controller_api_requests_total{job="zedhub-controller",reason="server_error"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Controller management API server errors"
+          description: "The controller returned at least one server_error response from the management API in the last 5 minutes on {{ $labels.instance }}. State-changing administrative operations fail closed when an audit write fails, so failed changes did not take effect. Existing control streams and tunnels keep running while the process and database remain healthy."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#api-errors"
+
+      # Encode both §22 durations in the expression so each branch uses its own window.
+      # The offset check stops a fresh series after a restart from firing on the first scrape.
+      - alert: ZedhubRelayStale
+        expr: |
+          (
+            min_over_time(zedhub_controller_relays{job="zedhub-controller",reason="stale"}[5m]) > 0
+            and
+            zedhub_controller_relays{job="zedhub-controller",reason="stale"} offset 5m > 0
+          )
+          or
+          (
+            max_over_time(zedhub_relay_state_fresh{job="zedhub-relay"}[2m]) == 0
+            and
+            zedhub_relay_state_fresh{job="zedhub-relay"} offset 2m == 0
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay state is stale"
+          description: "Either the controller reports at least one enabled relay without a state fetch for 10 minutes (sustained 5 minutes), or a relay reports invalid controller state for 2 minutes. While state is stale, the relay refuses new session admissions; already admitted pairs and direct paths continue until their leases or keys expire."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-stale"
+
+      # Ignore 0 so an unset gauge at startup never looks like an expired certificate.
+      - alert: ZedhubRelayCertificateExpiring
+        expr: |
+          (zedhub_relay_certificate_expiry_seconds{job="zedhub-relay"} > 0)
+          and
+          ((zedhub_relay_certificate_expiry_seconds{job="zedhub-relay"} - time()) < 14 * 86400)
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay TLS certificate expires within 14 days"
+          description: "The TLS certificate served by {{ $labels.instance }} ends in less than 14 days. The relay continues serving existing and new TLS connections until expiry, after which nodes cannot open TLS connections to it. The relay refuses symlinks and reloads certificate and key files on SIGHUP."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-certificate-expiring"
+
+      # Use sent + dropped as denominator because pre-forward drops do not increment
+      # received, while queue drops increment both received and dropped.
+      - alert: ZedhubRelayDrops
+        expr: |
+          (
+            sum by (job, instance) (increase(zedhub_relay_dropped_frames_total{job="zedhub-relay"}[10m]))
+            /
+            (
+              (
+                sum by (job, instance) (increase(zedhub_relay_forwarded_frames_total{job="zedhub-relay",reason="sent"}[10m]))
+                +
+                sum by (job, instance) (increase(zedhub_relay_dropped_frames_total{job="zedhub-relay"}[10m]))
+              ) > 0
+            )
+          ) > 0.01
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay frame drops above 1 percent"
+          description: "Relay {{ $labels.instance }} dropped more than 1 percent of frames in the last 10 minutes. Direct peer paths continue normally; relayed peers may see loss or slower throughput while drops continue."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-drops"
+
+      - alert: ZedhubLoginAbuse
+        expr: |
+          increase(zedhub_controller_login_total{job="zedhub-controller",outcome="failure"}[10m]) > 30
+        labels:
+          severity: warning
+        annotations:
+          summary: "High rate of failed controller logins"
+          description: "The controller recorded more than 30 failed login or second-factor attempts in the last 10 minutes on {{ $labels.instance }}. Existing sessions and tunnels continue normally. Login rate limits apply per source and account."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#login-abuse"
+
+      - alert: ZedhubRelayAbuse
+        expr: |
+          sum by (job, instance) (increase(zedhub_relay_rejected_total{job="zedhub-relay",reason=~"auth|proof"}[10m])) > 30
+        labels:
+          severity: warning
+        annotations:
+          summary: "High rate of refused relay tokens or proofs"
+          description: "Relay {{ $labels.instance }} refused more than 30 tokens or machine-key proofs in the last 10 minutes. Already admitted pairs and direct peer paths continue normally. Refused callers are dropped without revealing why."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#relay-abuse"
+
+      - alert: ZedhubDiskNearlyFull
+        expr: |
+          (
+            zedhub_controller_disk_free_bytes{job="zedhub-controller"}
+            /
+            (zedhub_controller_disk_size_bytes{job="zedhub-controller"} > 0)
+          ) < 0.10
+        labels:
+          severity: warning
+        annotations:
+          summary: "Controller database disk nearly full"
+          description: "Less than 10 percent of the filesystem holding the controller database is free on {{ $labels.instance }}. Existing tunnels continue on the last netmap until expiry; if the filesystem fills up, database writes, enrollments, policy updates, and audit writes fail."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#disk-nearly-full"
+
+      - alert: ZedhubFilesNearlyExhausted
+        expr: |
+          (
+            zedhub_process_open_files{job=~"zedhub-controller|zedhub-relay"}
+            /
+            (zedhub_process_max_files{job=~"zedhub-controller|zedhub-relay"} > 0)
+          ) > 0.80
+        labels:
+          severity: warning
+        annotations:
+          summary: "Open file descriptors above 80 percent of limit"
+          description: "{{ $labels.job }} on {{ $labels.instance }} is using more than 80 percent of its open file descriptor limit. Existing connections continue; if the limit is reached, new connections, database opens, and file reads fail."
+          runbook: "docs/DEVOPS/03-RUNBOOKS.md#files-nearly-used-up"

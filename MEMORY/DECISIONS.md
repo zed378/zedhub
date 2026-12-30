@@ -4143,3 +4143,27 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: a separate installer program (a second program with administrator rights to maintain; the package follows in P4-09); copying the program to a safe folder during installation (it hides where the program is and makes updates unclear); a log file (it needs rotation and an access list of its own); removing the identity with the service (a repair would then need a new enrollment).
 
 **Consequences**: The agent starts on Windows from this change on. It has never run with a real adapter or as an installed service, so it is not ready for use before W-01 to W-08 pass.
+
+
+## ADR-221 — Metrics on loopback, agent metrics through the local API, connection state in the API
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-08 (PG-27, PG-28, PG-60) |
+| Decision maker | Orchestrator, by delegation of the product owner; the owner can reopen every point |
+
+**Context**: ADR-124 fixes the text format, the bounded labels and an internal listener. It leaves open the address and protection of the listener, the way out of the agent, and the limits. PG-60 asks what the management API says about connected devices and relays.
+
+**Decision**:
+
+1. **Listener.** The controller (`--metrics-listen`) and the relay (`metricsListen`) serve `GET /metrics` on a loopback address only, off by default and without a login. Any other address stops the start. A collector on another host needs something of the operator in between, such as a local Prometheus or an authenticated proxy.
+2. **Agent.** `zedhub metrics` returns the text through the existing local control API, with the same access as `zedhub status`. The agent opens no listener. Members of the operator group may read it, because `status` already tells them more.
+3. **Limits.** 512 series for each process, 4 connections, 5 s for a request, 8 KiB of headers (initial values). Labels are `outcome` and `reason` with constant values.
+4. **Connection state.** Node objects get `connected` and `lastSeenAt`, relay objects `lastFetchedAt`, with the existing read permissions. The values live in the memory of the controller and are unknown after its restart.
+5. **Alerts.** Zedhub ships rule examples for Prometheus and tests for them. Thresholds are initial values. There is no notifier (ADR-130).
+
+**Alternatives considered**: a listener on private addresses with a token (one more secret to store and rotate, sent without TLS or with one more certificate); a metrics socket or file of the agent (a second protected path for the same data); the last contact in the database (a write for each reconnect of each device).
+
+**Consequences**: Metrics never leave a host by themselves. An operator with several hosts needs a collector on each one. The time of the last contact is a help for diagnosis and no audit evidence.

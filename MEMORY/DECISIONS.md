@@ -4241,3 +4241,24 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: a page served by the controller (every operator would publish it, on the origin of the console); a second SvelteKit project (a build for one page); GitHub Pages (from general knowledge, no control of the response headers); waiting for the first release (the repository is public already).
 
 **Consequences**: The status list on the page needs upkeep with each phase. SvelteKit stays the choice for the console (ADR-018). A form, analytics or a download section needs a new decision.
+
+## ADR-225 — Mark of Zedhub
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-30 |
+| Status | Accepted |
+| Task | P4-11, P4-02 |
+| Decision maker | Product owner, who supplied the files and chose B; the places of use were chosen by delegation |
+
+**Context**: ADR-224 shows the name as plain text, because no logo existed. The owner then supplied one.
+
+**Decision**:
+
+1. The mark is concept B, "Hub". Its files and rules are in [`icon/`](../icon/README.md). This replaces the plain name of ADR-224 point 7.
+2. The landing page, the console, the social image and `README.md` show the lockup. The browser tab shows the green tile.
+3. The console and the page draw the lockup inline with the colors of their own stylesheet. The `-auto` files hold a style element, which the content policy refuses inside a page.
+
+**Alternatives considered**: concept A, "Tunnel" (the first choice of the supplied set); the `-auto` favicon (its ink can disappear on the tab bar of a browser whose theme differs from the system); the app icons for Windows, macOS and phones (no graphical client or package needs them yet).
+
+**Consequences**: A test compares the copies with `icon/`. Concepts A and C stay as references only.

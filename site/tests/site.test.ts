@@ -82,6 +82,14 @@ test('the colors are those of the console and have enough contrast', () => {
 	});
 });
 
+test('the mark is the one in icon/', () => {
+	const source = (path: string) => read(`../../icon/${path}`);
+	for (const copy of ['../public/favicon.svg', '../../console/static/favicon.svg']) expect(read(copy)).toBe(source('3-favicon/zedhub-favicon-tile.svg'));
+	const shapes = [...source('4-lockup/zedhub-horizontal-auto.svg').matchAll(/ (?:d="([^"]+)"|(cx=[^/]+))/g)].map((m) => m[1] ?? m[2] ?? '');
+	expect(shapes).toHaveLength(9);
+	for (const copy of ['../public/index.html', '../public/id/index.html', '../../console/src/routes/+layout.svelte']) for (const shape of shapes) expect(read(copy)).toContain(shape);
+});
+
 test('the text holds no banned word, placeholder or address', async ({ page }) => {
 	for (const path of [...Object.values(pages), '/404.html']) {
 		await page.goto(path);
@@ -103,7 +111,8 @@ for (const lang of languages) {
 		await expect.poll(() => page.locator('.access img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
 		expect(reply?.headers()['content-security-policy']).toContain("default-src 'none'");
 		expect(requests.filter((u) => !u.startsWith(`${baseURL}/`))).toEqual([]);
-		expect(new Set(requests).size, 'page, styles and one picture').toBe(3);
+		// Only some engines report the request for the tab icon.
+		expect(new Set(requests.filter((u) => !u.endsWith('/favicon.svg'))).size, 'page, styles and one picture').toBe(3);
 		expect(messages).toEqual([]);
 		expect(await context.cookies()).toEqual([]);
 		await expect(page.locator('script, [style], [onclick]')).toHaveCount(0);

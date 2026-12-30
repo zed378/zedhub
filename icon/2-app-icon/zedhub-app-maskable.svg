@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Zedhub">
+  <title>Zedhub</title>
+  <rect id="plate" width="512" height="512" rx="0" fill="#14573f"/>
+  <path id="peer-a" fill="#f4f2ea" d="M124 124 L388 124 L388 190 L335.94 230.19 A84 84 0 0 0 204.04 190 L124 190 Z"/>
+  <circle id="hub" fill="#8fd3b1" cx="256" cy="256" r="54"/>
+  <path id="peer-b" fill="#f4f2ea" d="M388 388 L124 388 L124 322 L176.06 281.81 A84 84 0 0 0 307.96 322 L388 322 Z"/>
+</svg>

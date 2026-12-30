@@ -1,0 +1,241 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="1440" viewBox="0 0 1340 1440" role="img" aria-label="Zedhub icon master" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">
+  <title>Zedhub icon master</title>
+<g id="mark-light" inkscape:groupmode="layer" inkscape:label="mark-light">
+<rect id="mark-light--background" x="0" y="0" width="320" height="320" fill="#f4f2ea"/>
+<g transform="translate(20 20) scale(4.38)">
+  <path id="m-light-peer-a" fill="#1c2620" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="m-light-hub" fill="#187a53" cx="32" cy="32" r="9"/>
+  <path id="m-light-peer-b" fill="#1c2620" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+</g>
+</g>
+<g id="horizontal-light" inkscape:groupmode="layer" inkscape:label="horizontal-light">
+<rect id="horizontal-light--background" x="0" y="340" width="320" height="140" fill="#f4f2ea"/>
+<g transform="translate(20 368.66) scale(1.29)">
+  <path id="h-light-peer-a" fill="#1c2620" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="h-light-hub" fill="#187a53" cx="32" cy="32" r="9"/>
+  <path id="h-light-peer-b" fill="#1c2620" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+  <g id="h-light-wordmark" fill="#1c2620">
+    <path id="h-light-letter-1-Z" d="M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z"/>
+    <path id="h-light-letter-2-e" d="M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z"/>
+    <path id="h-light-letter-3-d" d="M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z"/>
+    <path id="h-light-letter-4-h" d="M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z"/>
+    <path id="h-light-letter-5-u" d="M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z"/>
+    <path id="h-light-letter-6-b" d="M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z"/>
+  </g>
+</g>
+</g>
+<g id="stacked-light" inkscape:groupmode="layer" inkscape:label="stacked-light">
+<rect id="stacked-light--background" x="0" y="500" width="320" height="260" fill="#f4f2ea"/>
+<g transform="translate(42.77 520) scale(2.24)">
+  <path id="s-light-peer-a" fill="#1c2620" d="M30.22 10 L74.22 10 L74.22 21 L65.54 27.7 A14 14 0 0 0 43.56 21 L30.22 21 Z"/>
+  <circle id="s-light-hub" fill="#187a53" cx="52.22" cy="32" r="9"/>
+  <path id="s-light-peer-b" fill="#1c2620" d="M74.22 54 L30.22 54 L30.22 43 L38.9 36.3 A14 14 0 0 0 60.88 43 L74.22 43 Z"/>
+  <g id="s-light-wordmark" fill="#1c2620">
+    <path id="s-light-letter-1-Z" d="M10 88H24.19V85.23H13.9C14.55 84.46 15.21 83.7 15.82 82.93L24.1 72.54V70H10.31V72.77H20.26C19.63 73.48 19.02 74.2 18.44 74.92L10 85.46Z"/>
+    <path id="s-light-letter-2-e" d="M31.7 88.29C34.68 88.29 37.05 86.56 37.53 84.06H34.68C34.33 85.15 33.3 85.89 31.77 85.89C29.72 85.89 28.53 84.5 28.46 82.42H37.69V81.59C37.69 77.67 35.25 74.95 31.58 74.95C28 74.95 25.48 77.76 25.48 81.63C25.48 85.5 27.87 88.29 31.7 88.29ZM28.48 80.32C28.69 78.49 29.86 77.37 31.62 77.37C33.39 77.37 34.57 78.49 34.77 80.32Z"/>
+    <path id="s-light-letter-3-d" d="M44.54 88.25C46.21 88.25 47.61 87.53 48.4 86.06H48.43V88H51.42V70H48.38V77.06H48.36C47.53 75.65 46.17 74.99 44.51 74.99C41.24 74.99 39.02 77.68 39.02 81.61C39.02 85.58 41.2 88.25 44.54 88.25ZM45.25 85.7C43.37 85.7 42.1 84.26 42.1 81.61C42.1 78.98 43.37 77.51 45.25 77.51C47.24 77.51 48.55 79.13 48.55 81.61C48.55 84.1 47.24 85.7 45.25 85.7Z"/>
+    <path id="s-light-letter-4-h" d="M57.03 80.79C57.03 78.61 58.23 77.66 59.82 77.66C61.45 77.66 62.39 78.64 62.39 80.51V88H65.45V80.03C65.45 76.75 63.57 74.99 60.9 74.99C59.18 74.99 57.9 75.73 57.03 77.12V70H53.99V88H57.03Z"/>
+    <path id="s-light-letter-5-u" d="M72.55 88.25C74.32 88.25 75.61 87.48 76.48 86.04V88H79.48V75.24H76.42V82.46C76.42 84.63 75.23 85.58 73.63 85.58C72 85.58 71.06 84.61 71.06 82.73V75.24H68.01V83.22C68.01 86.49 69.88 88.25 72.55 88.25Z"/>
+    <path id="s-light-letter-6-b" d="M88.92 88.25C92.26 88.25 94.44 85.58 94.44 81.61C94.44 77.68 92.22 74.99 88.93 74.99C87.28 74.99 85.93 75.65 85.1 77.06H85.08V70H82.04V88H85.03V86.06H85.06C85.85 87.53 87.26 88.25 88.92 88.25ZM88.21 85.7C86.22 85.7 84.91 84.1 84.91 81.61C84.91 79.13 86.22 77.51 88.21 77.51C90.09 77.51 91.36 78.98 91.36 81.61C91.36 84.26 90.09 85.7 88.21 85.7Z"/>
+  </g>
+</g>
+</g>
+<g id="mark-dark" inkscape:groupmode="layer" inkscape:label="mark-dark">
+<rect id="mark-dark--background" x="340" y="0" width="320" height="320" fill="#141a16"/>
+<g transform="translate(360 20) scale(4.38)">
+  <path id="m-dark-peer-a" fill="#e9ece4" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="m-dark-hub" fill="#8fd3b1" cx="32" cy="32" r="9"/>
+  <path id="m-dark-peer-b" fill="#e9ece4" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+</g>
+</g>
+<g id="horizontal-dark" inkscape:groupmode="layer" inkscape:label="horizontal-dark">
+<rect id="horizontal-dark--background" x="340" y="340" width="320" height="140" fill="#141a16"/>
+<g transform="translate(360 368.66) scale(1.29)">
+  <path id="h-dark-peer-a" fill="#e9ece4" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="h-dark-hub" fill="#8fd3b1" cx="32" cy="32" r="9"/>
+  <path id="h-dark-peer-b" fill="#e9ece4" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+  <g id="h-dark-wordmark" fill="#e9ece4">
+    <path id="h-dark-letter-1-Z" d="M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z"/>
+    <path id="h-dark-letter-2-e" d="M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z"/>
+    <path id="h-dark-letter-3-d" d="M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z"/>
+    <path id="h-dark-letter-4-h" d="M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z"/>
+    <path id="h-dark-letter-5-u" d="M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z"/>
+    <path id="h-dark-letter-6-b" d="M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z"/>
+  </g>
+</g>
+</g>
+<g id="stacked-dark" inkscape:groupmode="layer" inkscape:label="stacked-dark">
+<rect id="stacked-dark--background" x="340" y="500" width="320" height="260" fill="#141a16"/>
+<g transform="translate(382.77 520) scale(2.24)">
+  <path id="s-dark-peer-a" fill="#e9ece4" d="M30.22 10 L74.22 10 L74.22 21 L65.54 27.7 A14 14 0 0 0 43.56 21 L30.22 21 Z"/>
+  <circle id="s-dark-hub" fill="#8fd3b1" cx="52.22" cy="32" r="9"/>
+  <path id="s-dark-peer-b" fill="#e9ece4" d="M74.22 54 L30.22 54 L30.22 43 L38.9 36.3 A14 14 0 0 0 60.88 43 L74.22 43 Z"/>
+  <g id="s-dark-wordmark" fill="#e9ece4">
+    <path id="s-dark-letter-1-Z" d="M10 88H24.19V85.23H13.9C14.55 84.46 15.21 83.7 15.82 82.93L24.1 72.54V70H10.31V72.77H20.26C19.63 73.48 19.02 74.2 18.44 74.92L10 85.46Z"/>
+    <path id="s-dark-letter-2-e" d="M31.7 88.29C34.68 88.29 37.05 86.56 37.53 84.06H34.68C34.33 85.15 33.3 85.89 31.77 85.89C29.72 85.89 28.53 84.5 28.46 82.42H37.69V81.59C37.69 77.67 35.25 74.95 31.58 74.95C28 74.95 25.48 77.76 25.48 81.63C25.48 85.5 27.87 88.29 31.7 88.29ZM28.48 80.32C28.69 78.49 29.86 77.37 31.62 77.37C33.39 77.37 34.57 78.49 34.77 80.32Z"/>
+    <path id="s-dark-letter-3-d" d="M44.54 88.25C46.21 88.25 47.61 87.53 48.4 86.06H48.43V88H51.42V70H48.38V77.06H48.36C47.53 75.65 46.17 74.99 44.51 74.99C41.24 74.99 39.02 77.68 39.02 81.61C39.02 85.58 41.2 88.25 44.54 88.25ZM45.25 85.7C43.37 85.7 42.1 84.26 42.1 81.61C42.1 78.98 43.37 77.51 45.25 77.51C47.24 77.51 48.55 79.13 48.55 81.61C48.55 84.1 47.24 85.7 45.25 85.7Z"/>
+    <path id="s-dark-letter-4-h" d="M57.03 80.79C57.03 78.61 58.23 77.66 59.82 77.66C61.45 77.66 62.39 78.64 62.39 80.51V88H65.45V80.03C65.45 76.75 63.57 74.99 60.9 74.99C59.18 74.99 57.9 75.73 57.03 77.12V70H53.99V88H57.03Z"/>
+    <path id="s-dark-letter-5-u" d="M72.55 88.25C74.32 88.25 75.61 87.48 76.48 86.04V88H79.48V75.24H76.42V82.46C76.42 84.63 75.23 85.58 73.63 85.58C72 85.58 71.06 84.61 71.06 82.73V75.24H68.01V83.22C68.01 86.49 69.88 88.25 72.55 88.25Z"/>
+    <path id="s-dark-letter-6-b" d="M88.92 88.25C92.26 88.25 94.44 85.58 94.44 81.61C94.44 77.68 92.22 74.99 88.93 74.99C87.28 74.99 85.93 75.65 85.1 77.06H85.08V70H82.04V88H85.03V86.06H85.06C85.85 87.53 87.26 88.25 88.92 88.25ZM88.21 85.7C86.22 85.7 84.91 84.1 84.91 81.61C84.91 79.13 86.22 77.51 88.21 77.51C90.09 77.51 91.36 78.98 91.36 81.61C91.36 84.26 90.09 85.7 88.21 85.7Z"/>
+  </g>
+</g>
+</g>
+<g id="mark-mono-black" inkscape:groupmode="layer" inkscape:label="mark-mono-black">
+<rect id="mark-mono-black--background" x="680" y="0" width="320" height="320" fill="#ffffff"/>
+<g transform="translate(700 20) scale(4.38)">
+  <path id="m-mono-black-peer-a" fill="#000000" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="m-mono-black-hub" fill="#000000" cx="32" cy="32" r="9"/>
+  <path id="m-mono-black-peer-b" fill="#000000" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+</g>
+</g>
+<g id="horizontal-mono-black" inkscape:groupmode="layer" inkscape:label="horizontal-mono-black">
+<rect id="horizontal-mono-black--background" x="680" y="340" width="320" height="140" fill="#ffffff"/>
+<g transform="translate(700 368.66) scale(1.29)">
+  <path id="h-mono-black-peer-a" fill="#000000" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="h-mono-black-hub" fill="#000000" cx="32" cy="32" r="9"/>
+  <path id="h-mono-black-peer-b" fill="#000000" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+  <g id="h-mono-black-wordmark" fill="#000000">
+    <path id="h-mono-black-letter-1-Z" d="M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z"/>
+    <path id="h-mono-black-letter-2-e" d="M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z"/>
+    <path id="h-mono-black-letter-3-d" d="M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z"/>
+    <path id="h-mono-black-letter-4-h" d="M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z"/>
+    <path id="h-mono-black-letter-5-u" d="M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z"/>
+    <path id="h-mono-black-letter-6-b" d="M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z"/>
+  </g>
+</g>
+</g>
+<g id="stacked-mono-black" inkscape:groupmode="layer" inkscape:label="stacked-mono-black">
+<rect id="stacked-mono-black--background" x="680" y="500" width="320" height="260" fill="#ffffff"/>
+<g transform="translate(722.77 520) scale(2.24)">
+  <path id="s-mono-black-peer-a" fill="#000000" d="M30.22 10 L74.22 10 L74.22 21 L65.54 27.7 A14 14 0 0 0 43.56 21 L30.22 21 Z"/>
+  <circle id="s-mono-black-hub" fill="#000000" cx="52.22" cy="32" r="9"/>
+  <path id="s-mono-black-peer-b" fill="#000000" d="M74.22 54 L30.22 54 L30.22 43 L38.9 36.3 A14 14 0 0 0 60.88 43 L74.22 43 Z"/>
+  <g id="s-mono-black-wordmark" fill="#000000">
+    <path id="s-mono-black-letter-1-Z" d="M10 88H24.19V85.23H13.9C14.55 84.46 15.21 83.7 15.82 82.93L24.1 72.54V70H10.31V72.77H20.26C19.63 73.48 19.02 74.2 18.44 74.92L10 85.46Z"/>
+    <path id="s-mono-black-letter-2-e" d="M31.7 88.29C34.68 88.29 37.05 86.56 37.53 84.06H34.68C34.33 85.15 33.3 85.89 31.77 85.89C29.72 85.89 28.53 84.5 28.46 82.42H37.69V81.59C37.69 77.67 35.25 74.95 31.58 74.95C28 74.95 25.48 77.76 25.48 81.63C25.48 85.5 27.87 88.29 31.7 88.29ZM28.48 80.32C28.69 78.49 29.86 77.37 31.62 77.37C33.39 77.37 34.57 78.49 34.77 80.32Z"/>
+    <path id="s-mono-black-letter-3-d" d="M44.54 88.25C46.21 88.25 47.61 87.53 48.4 86.06H48.43V88H51.42V70H48.38V77.06H48.36C47.53 75.65 46.17 74.99 44.51 74.99C41.24 74.99 39.02 77.68 39.02 81.61C39.02 85.58 41.2 88.25 44.54 88.25ZM45.25 85.7C43.37 85.7 42.1 84.26 42.1 81.61C42.1 78.98 43.37 77.51 45.25 77.51C47.24 77.51 48.55 79.13 48.55 81.61C48.55 84.1 47.24 85.7 45.25 85.7Z"/>
+    <path id="s-mono-black-letter-4-h" d="M57.03 80.79C57.03 78.61 58.23 77.66 59.82 77.66C61.45 77.66 62.39 78.64 62.39 80.51V88H65.45V80.03C65.45 76.75 63.57 74.99 60.9 74.99C59.18 74.99 57.9 75.73 57.03 77.12V70H53.99V88H57.03Z"/>
+    <path id="s-mono-black-letter-5-u" d="M72.55 88.25C74.32 88.25 75.61 87.48 76.48 86.04V88H79.48V75.24H76.42V82.46C76.42 84.63 75.23 85.58 73.63 85.58C72 85.58 71.06 84.61 71.06 82.73V75.24H68.01V83.22C68.01 86.49 69.88 88.25 72.55 88.25Z"/>
+    <path id="s-mono-black-letter-6-b" d="M88.92 88.25C92.26 88.25 94.44 85.58 94.44 81.61C94.44 77.68 92.22 74.99 88.93 74.99C87.28 74.99 85.93 75.65 85.1 77.06H85.08V70H82.04V88H85.03V86.06H85.06C85.85 87.53 87.26 88.25 88.92 88.25ZM88.21 85.7C86.22 85.7 84.91 84.1 84.91 81.61C84.91 79.13 86.22 77.51 88.21 77.51C90.09 77.51 91.36 78.98 91.36 81.61C91.36 84.26 90.09 85.7 88.21 85.7Z"/>
+  </g>
+</g>
+</g>
+<g id="mark-mono-white" inkscape:groupmode="layer" inkscape:label="mark-mono-white">
+<rect id="mark-mono-white--background" x="1020" y="0" width="320" height="320" fill="#000000"/>
+<g transform="translate(1040 20) scale(4.38)">
+  <path id="m-mono-white-peer-a" fill="#ffffff" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="m-mono-white-hub" fill="#ffffff" cx="32" cy="32" r="9"/>
+  <path id="m-mono-white-peer-b" fill="#ffffff" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+</g>
+</g>
+<g id="horizontal-mono-white" inkscape:groupmode="layer" inkscape:label="horizontal-mono-white">
+<rect id="horizontal-mono-white--background" x="1020" y="340" width="320" height="140" fill="#000000"/>
+<g transform="translate(1040 368.66) scale(1.29)">
+  <path id="h-mono-white-peer-a" fill="#ffffff" d="M10 10 L54 10 L54 21 L45.32 27.7 A14 14 0 0 0 23.34 21 L10 21 Z"/>
+  <circle id="h-mono-white-hub" fill="#ffffff" cx="32" cy="32" r="9"/>
+  <path id="h-mono-white-peer-b" fill="#ffffff" d="M54 54 L10 54 L10 43 L18.68 36.3 A14 14 0 0 0 40.66 43 L54 43 Z"/>
+  <g id="h-mono-white-wordmark" fill="#ffffff">
+    <path id="h-mono-white-letter-1-Z" d="M66 47H89.66V42.39H72.5C73.59 41.1 74.68 39.83 75.7 38.54L89.5 21.23V17H66.52V21.61H83.09C82.05 22.8 81.04 24.01 80.07 25.19L66 42.77Z"/>
+    <path id="h-mono-white-letter-2-e" d="M102.16 47.48C107.13 47.48 111.08 44.6 111.89 40.44H107.13C106.55 42.25 104.84 43.48 102.28 43.48C98.86 43.48 96.89 41.16 96.77 37.7H112.15V36.31C112.15 29.79 108.08 25.26 101.96 25.26C96 25.26 91.79 29.93 91.79 36.39C91.79 42.83 95.78 47.48 102.16 47.48ZM96.81 34.19C97.15 31.15 99.1 29.28 102.04 29.28C104.98 29.28 106.95 31.15 107.28 34.19Z"/>
+    <path id="h-mono-white-letter-3-d" d="M123.56 47.42C126.34 47.42 128.68 46.21 130.01 43.76H130.05V47H135.04V17H129.97V28.76H129.93C128.56 26.42 126.28 25.32 123.52 25.32C118.07 25.32 114.36 29.81 114.36 36.35C114.36 42.97 118.01 47.42 123.56 47.42ZM124.75 43.17C121.61 43.17 119.5 40.76 119.5 36.35C119.5 31.96 121.61 29.52 124.75 29.52C128.07 29.52 130.25 32.22 130.25 36.35C130.25 40.5 128.07 43.17 124.75 43.17Z"/>
+    <path id="h-mono-white-letter-4-h" d="M144.38 34.98C144.38 31.36 146.38 29.77 149.03 29.77C151.75 29.77 153.32 31.4 153.32 34.52V47H158.42V33.71C158.42 28.26 155.28 25.32 150.83 25.32C147.97 25.32 145.83 26.54 144.38 28.86V17H139.31V47H144.38Z"/>
+    <path id="h-mono-white-letter-5-u" d="M170.26 47.42C173.19 47.42 175.35 46.13 176.8 43.74V47H181.79V25.74H176.7V37.76C176.7 41.38 174.72 42.97 172.05 42.97C169.33 42.97 167.76 41.34 167.76 38.22V25.74H162.68V39.03C162.68 44.48 165.81 47.42 170.26 47.42Z"/>
+    <path id="h-mono-white-letter-6-b" d="M197.54 47.42C203.09 47.42 206.74 42.97 206.74 36.35C206.74 29.81 203.03 25.32 197.56 25.32C194.8 25.32 192.54 26.42 191.17 28.76H191.13V17H186.06V47H191.05V43.76H191.09C192.42 46.21 194.76 47.42 197.54 47.42ZM196.35 43.17C193.03 43.17 190.85 40.5 190.85 36.35C190.85 32.22 193.03 29.52 196.35 29.52C199.49 29.52 201.6 31.96 201.6 36.35C201.6 40.76 199.49 43.17 196.35 43.17Z"/>
+  </g>
+</g>
+</g>
+<g id="stacked-mono-white" inkscape:groupmode="layer" inkscape:label="stacked-mono-white">
+<rect id="stacked-mono-white--background" x="1020" y="500" width="320" height="260" fill="#000000"/>
+<g transform="translate(1062.77 520) scale(2.24)">
+  <path id="s-mono-white-peer-a" fill="#ffffff" d="M30.22 10 L74.22 10 L74.22 21 L65.54 27.7 A14 14 0 0 0 43.56 21 L30.22 21 Z"/>
+  <circle id="s-mono-white-hub" fill="#ffffff" cx="52.22" cy="32" r="9"/>
+  <path id="s-mono-white-peer-b" fill="#ffffff" d="M74.22 54 L30.22 54 L30.22 43 L38.9 36.3 A14 14 0 0 0 60.88 43 L74.22 43 Z"/>
+  <g id="s-mono-white-wordmark" fill="#ffffff">
+    <path id="s-mono-white-letter-1-Z" d="M10 88H24.19V85.23H13.9C14.55 84.46 15.21 83.7 15.82 82.93L24.1 72.54V70H10.31V72.77H20.26C19.63 73.48 19.02 74.2 18.44 74.92L10 85.46Z"/>
+    <path id="s-mono-white-letter-2-e" d="M31.7 88.29C34.68 88.29 37.05 86.56 37.53 84.06H34.68C34.33 85.15 33.3 85.89 31.77 85.89C29.72 85.89 28.53 84.5 28.46 82.42H37.69V81.59C37.69 77.67 35.25 74.95 31.58 74.95C28 74.95 25.48 77.76 25.48 81.63C25.48 85.5 27.87 88.29 31.7 88.29ZM28.48 80.32C28.69 78.49 29.86 77.37 31.62 77.37C33.39 77.37 34.57 78.49 34.77 80.32Z"/>
+    <path id="s-mono-white-letter-3-d" d="M44.54 88.25C46.21 88.25 47.61 87.53 48.4 86.06H48.43V88H51.42V70H48.38V77.06H48.36C47.53 75.65 46.17 74.99 44.51 74.99C41.24 74.99 39.02 77.68 39.02 81.61C39.02 85.58 41.2 88.25 44.54 88.25ZM45.25 85.7C43.37 85.7 42.1 84.26 42.1 81.61C42.1 78.98 43.37 77.51 45.25 77.51C47.24 77.51 48.55 79.13 48.55 81.61C48.55 84.1 47.24 85.7 45.25 85.7Z"/>
+    <path id="s-mono-white-letter-4-h" d="M57.03 80.79C57.03 78.61 58.23 77.66 59.82 77.66C61.45 77.66 62.39 78.64 62.39 80.51V88H65.45V80.03C65.45 76.75 63.57 74.99 60.9 74.99C59.18 74.99 57.9 75.73 57.03 77.12V70H53.99V88H57.03Z"/>
+    <path id="s-mono-white-letter-5-u" d="M72.55 88.25C74.32 88.25 75.61 87.48 76.48 86.04V88H79.48V75.24H76.42V82.46C76.42 84.63 75.23 85.58 73.63 85.58C72 85.58 71.06 84.61 71.06 82.73V75.24H68.01V83.22C68.01 86.49 69.88 88.25 72.55 88.25Z"/>
+    <path id="s-mono-white-letter-6-b" d="M88.92 88.25C92.26 88.25 94.44 85.58 94.44 81.61C94.44 77.68 92.22 74.99 88.93 74.99C87.28 74.99 85.93 75.65 85.1 77.06H85.08V70H82.04V88H85.03V86.06H85.06C85.85 87.53 87.26 88.25 88.92 88.25ZM88.21 85.7C86.22 85.7 84.91 84.1 84.91 81.61C84.91 79.13 86.22 77.51 88.21 77.51C90.09 77.51 91.36 78.98 91.36 81.61C91.36 84.26 90.09 85.7 88.21 85.7Z"/>
+  </g>
+</g>
+</g>
+<g id="app-green" inkscape:groupmode="layer" inkscape:label="app-green">
+<rect id="app-green--background" x="0" y="780" width="320" height="320" fill="#c9cec8"/>
+<g transform="translate(20 800) scale(0.55)">
+  <rect id="app-green-plate" width="512" height="512" rx="112" fill="#14573f"/>
+  <path id="app-green-peer-a" fill="#f4f2ea" d="M113 113 L399 113 L399 184.5 L342.6 228.04 A91 91 0 0 0 199.71 184.5 L113 184.5 Z"/>
+  <circle id="app-green-hub" fill="#8fd3b1" cx="256" cy="256" r="58.5"/>
+  <path id="app-green-peer-b" fill="#f4f2ea" d="M399 399 L113 399 L113 327.5 L169.4 283.96 A91 91 0 0 0 312.29 327.5 L399 327.5 Z"/>
+</g>
+</g>
+<g id="app-light" inkscape:groupmode="layer" inkscape:label="app-light">
+<rect id="app-light--background" x="340" y="780" width="320" height="320" fill="#c9cec8"/>
+<g transform="translate(360 800) scale(0.55)">
+  <rect id="app-light-plate" width="512" height="512" rx="112" fill="#f4f2ea"/>
+  <path id="app-light-peer-a" fill="#1c2620" d="M113 113 L399 113 L399 184.5 L342.6 228.04 A91 91 0 0 0 199.71 184.5 L113 184.5 Z"/>
+  <circle id="app-light-hub" fill="#187a53" cx="256" cy="256" r="58.5"/>
+  <path id="app-light-peer-b" fill="#1c2620" d="M399 399 L113 399 L113 327.5 L169.4 283.96 A91 91 0 0 0 312.29 327.5 L399 327.5 Z"/>
+</g>
+</g>
+<g id="app-dark" inkscape:groupmode="layer" inkscape:label="app-dark">
+<rect id="app-dark--background" x="680" y="780" width="320" height="320" fill="#c9cec8"/>
+<g transform="translate(700 800) scale(0.55)">
+  <rect id="app-dark-plate" width="512" height="512" rx="112" fill="#141a16"/>
+  <path id="app-dark-peer-a" fill="#e9ece4" d="M113 113 L399 113 L399 184.5 L342.6 228.04 A91 91 0 0 0 199.71 184.5 L113 184.5 Z"/>
+  <circle id="app-dark-hub" fill="#8fd3b1" cx="256" cy="256" r="58.5"/>
+  <path id="app-dark-peer-b" fill="#e9ece4" d="M399 399 L113 399 L113 327.5 L169.4 283.96 A91 91 0 0 0 312.29 327.5 L399 327.5 Z"/>
+</g>
+</g>
+<g id="app-maskable" inkscape:groupmode="layer" inkscape:label="app-maskable">
+<rect id="app-maskable--background" x="1020" y="780" width="320" height="320" fill="#c9cec8"/>
+<g transform="translate(1040 800) scale(0.55)">
+  <rect id="app-maskable-plate" width="512" height="512" rx="0" fill="#14573f"/>
+  <path id="app-maskable-peer-a" fill="#f4f2ea" d="M124 124 L388 124 L388 190 L335.94 230.19 A84 84 0 0 0 204.04 190 L124 190 Z"/>
+  <circle id="app-maskable-hub" fill="#8fd3b1" cx="256" cy="256" r="54"/>
+  <path id="app-maskable-peer-b" fill="#f4f2ea" d="M388 388 L124 388 L124 322 L176.06 281.81 A84 84 0 0 0 307.96 322 L388 322 Z"/>
+</g>
+</g>
+<g id="concept-a-tunnel-light" inkscape:groupmode="layer" inkscape:label="concept-a-tunnel-light">
+<rect id="concept-a-tunnel-light--background" x="0" y="1120" width="320" height="320" fill="#f4f2ea"/>
+<g transform="translate(20 1140) scale(4.38)">
+  <path id="a-tunnel-light-peer-a" fill="#1c2620" d="M10 10 L35 10 L27.5 21 L10 21 Z"/>
+  <path id="a-tunnel-light-tunnel" fill="#187a53" d="M40 10 L54 10 L24 54 L10 54 Z"/>
+  <path id="a-tunnel-light-peer-b" fill="#1c2620" d="M54 54 L29 54 L36.5 43 L54 43 Z"/>
+</g>
+</g>
+<g id="concept-a-tunnel-dark" inkscape:groupmode="layer" inkscape:label="concept-a-tunnel-dark">
+<rect id="concept-a-tunnel-dark--background" x="340" y="1120" width="320" height="320" fill="#141a16"/>
+<g transform="translate(360 1140) scale(4.38)">
+  <path id="a-tunnel-dark-peer-a" fill="#e9ece4" d="M10 10 L35 10 L27.5 21 L10 21 Z"/>
+  <path id="a-tunnel-dark-tunnel" fill="#8fd3b1" d="M40 10 L54 10 L24 54 L10 54 Z"/>
+  <path id="a-tunnel-dark-peer-b" fill="#e9ece4" d="M54 54 L29 54 L36.5 43 L54 43 Z"/>
+</g>
+</g>
+<g id="concept-c-mesh-light" inkscape:groupmode="layer" inkscape:label="concept-c-mesh-light">
+<rect id="concept-c-mesh-light--background" x="680" y="1120" width="320" height="320" fill="#f4f2ea"/>
+<g transform="translate(700 1140) scale(4.38)">
+  <path id="c-mesh-light-links" d="M14 14V50 M50 14V50 M14 14L50 50" fill="none" stroke="#1c2620" stroke-width="2.5" stroke-opacity="0.45"/>
+  <path id="c-mesh-light-path-z" d="M14 14H50L14 50H50" fill="none" stroke="#187a53" stroke-width="7" stroke-linejoin="round"/>
+  <g id="c-mesh-light-nodes" fill="#1c2620">
+    <circle cx="14" cy="14" r="7"/>
+    <circle cx="14" cy="50" r="7"/>
+    <circle cx="50" cy="14" r="7"/>
+    <circle cx="50" cy="50" r="7"/>
+  </g>
+</g>
+</g>
+<g id="concept-c-mesh-dark" inkscape:groupmode="layer" inkscape:label="concept-c-mesh-dark">
+<rect id="concept-c-mesh-dark--background" x="1020" y="1120" width="320" height="320" fill="#141a16"/>
+<g transform="translate(1040 1140) scale(4.38)">
+  <path id="c-mesh-dark-links" d="M14 14V50 M50 14V50 M14 14L50 50" fill="none" stroke="#e9ece4" stroke-width="2.5" stroke-opacity="0.45"/>
+  <path id="c-mesh-dark-path-z" d="M14 14H50L14 50H50" fill="none" stroke="#8fd3b1" stroke-width="7" stroke-linejoin="round"/>
+  <g id="c-mesh-dark-nodes" fill="#e9ece4">
+    <circle cx="14" cy="14" r="7"/>
+    <circle cx="14" cy="50" r="7"/>
+    <circle cx="50" cy="14" r="7"/>
+    <circle cx="50" cy="50" r="7"/>
+  </g>
+</g>
+</g>
+</svg>

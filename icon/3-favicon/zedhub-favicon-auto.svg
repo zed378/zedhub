@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="Zedhub">
+  <title>Zedhub</title>
+  <style>
+    .ink { fill: #1c2620; }
+    .accent { fill: #187a53; }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #e9ece4; }
+      .accent { fill: #8fd3b1; }
+    }
+  </style>
+  <path id="peer-a" class="ink" d="M1 1 L15 1 L15 4.5 L12.31 6.38 A4.6 4.6 0 0 0 5.02 4.5 L1 4.5 Z"/>
+  <circle id="hub" class="accent" cx="8" cy="8" r="3"/>
+  <path id="peer-b" class="ink" d="M15 15 L1 15 L1 11.5 L3.69 9.62 A4.6 4.6 0 0 0 10.98 11.5 L15 11.5 Z"/>
+</svg>

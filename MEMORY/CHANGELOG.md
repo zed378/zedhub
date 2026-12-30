@@ -4,6 +4,27 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-30: Landing page and mark
+
+- `site/` holds a landing page in English and Indonesian. It is not published (ADR-224).
+- The page, the console and `README.md` show the mark in `icon/` (ADR-225).
+- `SECURITY.md` says how to report a vulnerability in private.
+
+Evidence: [landing page record](records/2026-12-30-P4-11-landing-page.md).
+
+## 2026-12-30: Round 106, Linux packages
+
+- `make packages` builds deb, rpm and tar files for the agent, the controller and the relay (ADR-222). They were inspected but never installed, and no release exists.
+
+Evidence: [round 106 record](records/2026-12-30-P4-09-round106-linux-packages.md).
+
+## 2026-12-30: Round 105, parts of the macOS agent
+
+- `zedhubd` still refuses to start on macOS. Protected storage, the local socket, routes and network change detection exist and compile (ADR-223). They have never run on a Mac.
+- Linux uses the same storage code as before under new file names.
+
+Evidence: [round 105 record](records/2026-12-30-P4-07-round105-macos-parts.md).
+
 ## 2026-12-30: Round 103, agent metrics and connection state
 
 - The API and the console show whether a device has a control connection, when it was last seen, and when a relay last fetched its state. A restart of the controller clears these values (ADR-221, PG-60).

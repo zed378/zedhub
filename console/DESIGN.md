@@ -18,10 +18,12 @@ fingerprint, because a wrong confirmation lets a stranger into the network.
 - **Type:** the fonts of the system, because the controller serves no others and
   loads nothing from outside. Codes, keys, IDs and fingerprints use the
   monospace font of the system, so that similar characters stay apart.
-- **Shape:** one small radius for controls. No shadows, gradients or icons.
+- **Shape:** one small radius for controls. No shadows or gradients, and no icons
+  beside the mark.
 - **Motion:** none.
 - **Theme:** light or dark after the setting of the system. Both are tested.
-- **Name:** plain text. There is no logo yet.
+- **Name:** the lockup of [`icon/`](../icon/README.md) in the header, and the tile
+  in the tab (ADR-225). Its green dot is part of the mark, not an accent.
 
 Dials (antislop): energy 1, rhythm 1, motion 1.
 

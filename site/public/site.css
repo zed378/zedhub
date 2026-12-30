@@ -166,9 +166,20 @@ caption {
 	padding-block: 0.75rem;
 }
 
-.brand {
-	font-weight: 700;
-	font-size: 1.15rem;
+.brand svg {
+	display: block;
+	height: 1.75rem;
+}
+
+/* The green of the mark. In the dark theme it equals the accent (ADR-225). */
+.hub {
+	fill: #187a53;
+}
+
+@media (prefers-color-scheme: dark) {
+	.hub {
+		fill: var(--accent);
+	}
 }
 
 .top nav {

@@ -12,7 +12,8 @@ Dials (antislop): energy 2, rhythm 2, motion 1.
 | Accent only on the main button, links and focus | In the console, green marks a step. The diagrams use ink |
 | System fonts, monospace only for commands and commit IDs | No extra file, no moving text |
 | Radius 4 px on the button, square frames | The value of the console; the diagram reads like a printed label |
-| No shadow, icon, logo or motion | Nothing needs them, and no logo exists |
+| The lockup of `icon/` in the header, the tile in the tab | The owner's mark (ADR-225). Two devices and the server between them, as in the diagram |
+| No shadow, other icon or motion | Nothing needs them |
 | Light or dark by system setting, no switch | As in the console. A switch would need a script |
 | The limits have the strongest contrast on the page | People should not miss them |
 

@@ -1,6 +1,6 @@
 # Landing page (P4-11)
 
-Date: 2026-12-30. Decision: ADR-224. Verification status: automated tests on a Windows laptop only. The page is not published.
+Date: 2026-12-30. Decisions: ADR-224, ADR-225. Verification status: automated tests on a Windows laptop only. The page is not published.
 
 ## What changed
 
@@ -8,10 +8,11 @@ Date: 2026-12-30. Decision: ADR-224. Verification status: automated tests on a W
 - [`site/CLAIMS.md`](../../site/CLAIMS.md) names the evidence of every statement. [`site/DESIGN.md`](../../site/DESIGN.md) gives the reasons for the design.
 - `make site-check` runs the tests of the page.
 - [`SECURITY.md`](../../SECURITY.md) tells people to report vulnerabilities through the private reporting of GitHub, which was switched on for the repository today.
+- The owner supplied a mark after the first version. The page, the console, the social image and `README.md` use it (ADR-225, [`icon/`](../../icon/README.md)).
 
 ## Verification
 
-No CI exists (ADR-025). Playwright 1.66.1 with its own builds of Chromium, Firefox and WebKit: 29 of 29 tests passed.
+No CI exists (ADR-025). Playwright 1.66.1 with its own builds of Chromium, Firefox and WebKit: all 30 tests passed. The console passed its type check, 80 unit tests and its browser tests with the mark in the header.
 
 - Every statement has a claim with status `NOW`, and a claim with a required limit has that limit in the same section.
 - Both languages have the same structure, claims, numbers and links. The chart equals the lab result of ADR-184.

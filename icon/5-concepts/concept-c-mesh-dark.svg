@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-label="Zedhub">
+  <title>Zedhub</title>
+  <path id="links" d="M14 14V50 M50 14V50 M14 14L50 50" fill="none" stroke="#e9ece4" stroke-width="2.5" stroke-opacity="0.45"/>
+  <path id="path-z" d="M14 14H50L14 50H50" fill="none" stroke="#8fd3b1" stroke-width="7" stroke-linejoin="round"/>
+  <g id="nodes" fill="#e9ece4">
+    <circle cx="14" cy="14" r="7"/>
+    <circle cx="14" cy="50" r="7"/>
+    <circle cx="50" cy="14" r="7"/>
+    <circle cx="50" cy="50" r="7"/>
+  </g>
+</svg>

@@ -1,4 +1,9 @@
-# Zedhub
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon/4-lockup/zedhub-horizontal-dark.svg">
+    <img src="icon/4-lockup/zedhub-horizontal-light.svg" alt="Zedhub" width="260">
+  </picture>
+</h1>
 
 Zedhub is a self-hosted mesh VPN built on WireGuard. It gives your devices private IP addresses and connects them directly where NAT allows it, or through a relay that you run yourself. It works at the IP level (L3). The services are written in Go, the web console in SvelteKit and TypeScript.
 
@@ -13,7 +18,8 @@ Zedhub is a self-hosted mesh VPN built on WireGuard. It gives your devices priva
 | Agent and CLI | macOS | In progress. `zedhubd` refuses to start |
 | Controller `zedhub-controller` with web console | Linux | Works in the lab. The console is tested in the browser engines of Playwright, not yet with a screen reader or released browsers |
 | Relay `zedhub-relay` | Linux | Works in the lab over TLS on TCP. A UDP relay is not built |
-| Linux packages and container images | Linux | In progress |
+| Linux packages | Linux | You can build them, but their installation is not tested |
+| Container images | Linux | Planned |
 
 The build also produces Windows and macOS programs for `arm64`. A successful build does not show that they run.
 
@@ -88,7 +94,7 @@ sudo bash test/lab/overlay/run.sh
 
 The script builds the programs and starts a controller and several agents in separate network namespaces with synthetic keys. It enrolls the agents, sends traffic between them, and removes the namespaces at the end. If `sudo` does not find Go, add its folder to the `PATH` of root. The [overlay lab guide](test/lab/overlay/README.md) explains the scenarios, and the [NAT lab guide](test/lab/README.md) covers relays, DNS, subnet routes and exit nodes.
 
-There is no installation guide for Linux yet. To set up a host by hand, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
+The [Linux installation guide](docs/DEVOPS/05-LINUX-INSTALLATION.md) covers packages that you build yourself with `make packages`. Nobody has tested their installation yet. To set up a host without them, read the [agent configuration](docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md#local-agent-invocation-contract) and the commands in the lab script. Once `zedhubd` runs, enrollment looks like this:
 
 ```bash
 sudo ./bin/zedhub up --controller https://controller.example.invalid \
@@ -118,6 +124,7 @@ The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) and the [abu
 | `console/` | Source of the web console |
 | [`site/`](site/README.md) | Landing page, not published yet |
 | [`deploy/`](deploy/README.md) | systemd files, Prometheus example and alert rules |
+| [`icon/`](icon/README.md) | The mark of Zedhub and how to use it |
 | `scripts/`, `test/` | Build and check scripts, abuse tests, NAT lab |
 | [`docs/`](docs/README.md) | Specification: architecture, protocol, API, security, operations |
 | [`TASKS/`](TASKS/README.md) | Task cards, progress and open questions |

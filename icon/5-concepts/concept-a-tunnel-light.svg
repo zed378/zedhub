@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-label="Zedhub">
+  <title>Zedhub</title>
+  <path id="peer-a" fill="#1c2620" d="M10 10 L35 10 L27.5 21 L10 21 Z"/>
+  <path id="tunnel" fill="#187a53" d="M40 10 L54 10 L24 54 L10 54 Z"/>
+  <path id="peer-b" fill="#1c2620" d="M54 54 L29 54 L36.5 43 L54 43 Z"/>
+</svg>

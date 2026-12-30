@@ -25,6 +25,7 @@
   <li>Lalu lintas antara dua perangkat dimulai lewat relay, jadi keduanya bisa langsung berkomunikasi.</li>
   <li>Sementara itu kedua perangkat mencari jalur langsung. Mereka mengetahui alamat luarnya dari relay, meminta port kepada router jika router menyediakannya, dan saling mengirim paket uji.</li>
   <li>Jika sebuah paket uji dijawab, lalu lintas pindah ke jalur langsung. Jika jalur itu berhenti bekerja, lalu lintas kembali ke relay.</li>
+  <li>Ada perangkat yang punya dua jalur langsung, misalnya kabel dan tautan radio. Lalu lintas pindah ke jalur lain bila jalur itu tetap lebih cepat minimal 20% dan 5 md selama 5 detik.</li>
 </ol>
 <p>WireGuard mengenkripsi lalu lintas di kedua jalur, dan relay tidak memiliki kuncinya. Jika tidak ada jalur yang bekerja, koneksi gagal. Koneksi tidak pernah beralih ke teks polos.</p>
 <p>Di lab, semua 25 pasangan berurutan dari lima jenis NAT terhubung: 20 langsung dan 5 lewat relay. Dua NAT simetris selalu memerlukan relay. Lihat <a href="{{.DocsHome}}evidence/">hasil tiap pasangan</a>. Router sungguhan bisa berperilaku lain, dan kami belum mengujinya.</p>

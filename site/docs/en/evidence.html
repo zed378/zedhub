@@ -46,11 +46,18 @@
 </div>
 <p>p95 means that 95 of 100 values are at or below it. All programs shared one computer, so the times contain no real distance.</p>
 
+<h2 id="more">Two later runs</h2>
+<p>30 December 2026, on the same machine, one run each:</p>
+<ul>
+  <li><strong>Two direct links between two devices.</strong> Traffic used the faster link, stayed there after a small change, and moved when the other became twice as fast. No ping was lost in either planned move. When the link in use was cut, the first reply came back after 11.5 s and traffic was direct again after 17.9 s. The script is <a href="https://github.com/zed378/zedhub/blob/main/test/lab/multipath.sh">multipath.sh</a>.</li>
+  <li><strong>A device behind an HTTP proxy.</strong> It joined and exchanged traffic through the relay, and never tried to connect around the proxy. After a restart of the proxy, the first reply came after 2.6 s. The script is <a href="https://github.com/zed378/zedhub/blob/main/test/lab/proxy.sh">proxy.sh</a>.</li>
+</ul>
+
 <h2 id="limits">What this does not show</h2>
 <ul>
   <li>No real router, provider or mobile network took part.</li>
   <li>No device ran Windows or macOS.</li>
-  <li>No connection went through an HTTP proxy.</li>
+  <li>The HTTP proxy was a small test program, not a product that companies use.</li>
   <li>The machine did other work at the same time.</li>
 </ul>
 

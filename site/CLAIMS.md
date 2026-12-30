@@ -52,6 +52,7 @@ The documentation pages have no IDs. Each names its source document, and `go tes
 | C-36 | Devices look for a path with their own addresses, the address that the relay sees, and a port from the router | Rounds 76 to 78, ADR-188 | NOW, Linux lab |
 | C-37 | A lost direct path goes back to the relay; without any path the connection fails and never continues in plain text | Rounds 77, 79 and 81, ADR-185; hard rule 3 of `AGENTS.md` | NOW, Linux lab |
 | C-38 | Devices need Linux with systemd and nftables 1.1.3 or 1.1.6; the relay needs a public address | Round 111, ADR-227, PG-65; `docs/ARCHITECTURE/06` | NOW |
+| C-39 | Traffic moves to a second direct path that stays 20% and 5 ms faster for 5 s | Round 115, `test/lab/multipath.sh` | NOW, Linux lab |
 | C-40 | "Works behind any NAT", "always direct", "zero configuration" | Round 81 used no real routers; an HTTP proxy ran only in the lab (PG-53) | NEVER |
 | C-41 | "Military-grade", "unhackable", "zero trust", certifications | None | NEVER |
 | C-42 | Relay over UDP | Deferred, ADR-168 and PG-50 | NEVER until built |

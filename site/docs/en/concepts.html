@@ -25,6 +25,7 @@
   <li>Traffic between two devices starts on the relay, so they can talk at once.</li>
   <li>Meanwhile both devices look for a direct path. They learn their outside addresses from the relay, ask the router for a port if it offers that, and send test packets to each other.</li>
   <li>When a test packet gets an answer, traffic moves to the direct path. If that path stops working, traffic goes back to the relay.</li>
+  <li>Some devices have two direct paths, for example a cable and a radio link. Traffic moves to the other one when it stays at least 20% and 5 ms faster for 5 seconds.</li>
 </ol>
 <p>WireGuard encrypts the traffic on both paths, and the relay has no key for it. If no path works, the connection fails. It never falls back to plain text.</p>
 <p>In the lab, all 25 ordered pairs of five NAT types connected: 20 directly and 5 through the relay. Two symmetric NATs always need the relay. See <a href="{{.DocsHome}}evidence/">the result for each pair</a>. Real routers can behave differently, and we have not tested them.</p>

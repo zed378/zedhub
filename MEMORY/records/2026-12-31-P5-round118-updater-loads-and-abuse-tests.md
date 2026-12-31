@@ -56,4 +56,15 @@ Five units were drafted by `agy` agents, then reviewed, corrected and run here.
 
 ## Gates
 
-@@GATES@@
+The first gate ran on `87aa2b6`. Its `make check` failed with lint findings (two unused names and one gosec finding), corrected in `1776ed9`. All results below are for `1776ed9`; later commits of this round change documents only.
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | Lab VM | Pass |
+| `go test -race ./...` | Lab VM | Pass |
+| Agent and abuse tests as root | Lab VM | Pass |
+| Overlay lab (`test/lab/overlay/run.sh`) | Lab VM | First run failed, repeat passed |
+| Lint for Linux and Windows, gosec, govulncheck, gitleaks, protocol check, builds | Windows laptop | Pass |
+| Playwright: Chromium 38, Firefox 14, WebKit 14 tests | Windows laptop | Pass |
+
+The first lab run failed in its last check: the network of the host had changed during the run. The saved lists show one Docker interface that existed only at the start. It belonged to a container build that ran at the same time. The repeat ran without one.

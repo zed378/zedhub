@@ -24,7 +24,7 @@ start() {
         --security-opt writable-cgroups=true --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
         --cap-add SYS_ADMIN --cap-add NET_ADMIN --device /dev/net/tun --memory 1g --pids-limit 512 \
         --tmpfs /run --tmpfs /run/lock --tmpfs /tmp --volume "$p:/pkg:ro" --volume "$here/inside-pair.sh:/inside.sh:ro" "zhlab-p$d:pkg" > /dev/null
-    wait_for 60 "in_ $d systemctl is-system-running | grep -qE 'running|degraded'"
+    wait_for 60 "{ in_ $d systemctl is-system-running || :; } | grep -qE 'running|degraded'" # "degraded" exits with 1
 }
 start s ubuntu:26.04 & start a debian:13 & start b fedora:43 & wait
 cable() { # node, network of the cable
@@ -61,15 +61,19 @@ if [[ ${2:-} == restore ]]; then
     net=$(in_ s cat /run/net-id)
     docker rm --force zhlab-ps > /dev/null; lost=$(date +%s)
     start s ubuntu:26.04; cable a 198.18.1; cable b 198.18.2
-    in_ s tar -C / -x < "$keep/offline.tar"
+    # The packages come first: dpkg stops at a configuration file that is already there.
+    in_ s bash /inside.sh programs; in_ s tar -C / -x < "$keep/offline.tar"
     in_ s bash /inside.sh restore
     ok 'the restored controller runs' "wait_for 20 'in_ s ss -ltn | grep -q :8443'"
     list=$(in_ s bash /inside.sh admin network list)
     ok 'the networks are those of the backup' "grep -q net1 <<< \$list && ! grep -q after-backup <<< \$list"
-    ok 'AB-22 no node connects before its review' "sleep 5; ! ping_ $B4 > /dev/null 2>&1"
+    # Agents keep their last netmap for the offline lease (ADR-045), so traffic goes on.
+    # What needs the review is the way back to the controller.
+    connected() { in_ "$1" zedhub status | grep -q 'Controller: connected'; }
+    ok 'AB-22 no node connects before its review' "sleep 8; ! connected a && ! connected b"
     for id in "$A" "$B"; do in_ s bash /inside.sh admin node enable "$id" --network "$net" > /dev/null; done
-    ok 'the nodes connect again without a new enrollment' "wait_for 240 'ping_ $B4'"
-    echo "recovered $(($(date +%s) - lost)) s after the loss, with the start of an empty container"
+    ok 'the nodes connect again without a new enrollment' "wait_for 240 'connected a && connected b && ping_ $B4'"
+    echo "recovered $(($(date +%s) - lost)) s after the loss, from an empty container to both nodes connected"
     in_ s nft -f - <<< 'table ip cut { chain f { type filter hook forward priority 0; iifname "zhlab-c*" oifname "zhlab-c*" meta l4proto udp counter drop; }; }'
     ok 'the relay accepts the restored controller' "wait_for 120 'ping_ $B4 | grep -qi relay'"
     ok 'the audit has the restore' "in_ s bash /inside.sh audit | grep -q system.restore"

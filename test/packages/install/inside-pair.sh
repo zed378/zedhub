@@ -44,8 +44,8 @@ backup)
     systemctl enable --quiet --now zedhub-controller-backup.timer
     systemctl start zedhub-controller-backup.service || { journalctl -u zedhub-controller-backup -o cat --no-pager | tail -5; exit 1; }
     ;;
+programs) install_ zedhub-controller; install_ zedhub-relay ;;
 restore)
-    install_ zedhub-controller; install_ zedhub-relay
     echo "$IP $N" >> /etc/hosts
     from=$(ls /var/lib/zedhub/backups/zedhub-*.db.age | tail -1)
     admin restore --from "$from" --identity-file /root/identity.txt --check

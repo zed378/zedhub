@@ -42,7 +42,7 @@ Verdicts (closed list):
 | AC-25 | `not in 1.0 by decision` | PostgreSQL and HA excluded from 1.0 (Q-04, Q-11, ADR-024; P5-01 and P5-02 dropped). |
 | AC-26 | `not in 1.0 by decision` | Network lock excluded from 1.0 (ADR-019 Proposed, ADR-233; P5-04 dropped). |
 | AC-27 | `met in part` | No signed release or signer custody (SG-09); updater ran only with a synthetic signer, in containers; no CI build (ADR-025). |
-| AC-28 | `not met` | Phase 5 60 s fuzz campaign for all parsers and external security review have not happened. |
+| AC-28 | `not met` | No external security review has happened. The fuzz campaign ran for 60 s per target. |
 | AC-29 | `met in part` | One shared Linux VM with synthetic clients only; no Windows/macOS memory target or measurement. |
 | AC-30 | `not met` | P5-09 is in progress; Phase 4 exit is still open; incident drills ran in process only. |
 
@@ -457,7 +457,7 @@ Verdicts (closed list):
   - `test/abuse:TestAB04_ControlTransport_MalformedTruncatedAndFuzzed`
   - `MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md`
   - `MEMORY/records/2026-12-31-P5-round118-updater-loads-and-abuse-tests.md`
-- **Missing:** The Phase 5 60 s fuzz campaign for every parser target has not run, and no external security review has happened.
+- **Missing:** No external security review has happened. The fuzz campaign ran once, for 60 s per target; 175 of the 198 targets ran on the code of round 118.
 
 ## AC-29: Performance, memory, and capacity measurements
 

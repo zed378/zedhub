@@ -5,6 +5,10 @@
 This document lists parsers in `cmd/` and `internal/` that turn bytes from outside the process into structure, their input source, size limit constant and location, network deadline where applicable, fuzz target status, and seed status.
 The first table describes the parsers that were read one by one, with their limits and deadlines. The complete fuzz-target registry at the bottom names every `Fuzz*` function under `cmd/` and `internal/` so `test/parsers` can verify bijection with the source tree.
 
+## Campaign result
+
+On 2026-12-31 all 198 targets ran for 60 s each. 175 passed at once. The other 23 passed after corrections of the runner, of two tests and of one fault in the redaction of logs ([record 119](../../MEMORY/records/2026-12-31-P5-round119-incident-drills-and-updater-host-run.md)). The time is a test setting, not proof that the parsers have no fault.
+
 ## Detailed inventory (inspected parsers)
 
 | Category | File / Entry point | Who controls input | Size limit constant (`file:Const`) | Network deadline | Fuzz targets | Seeds |

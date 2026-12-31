@@ -11,6 +11,7 @@ This changelog summarizes significant recorded changes to Zedhub (named Zerohub 
 - The updater returns to the previous version also after a new version that crashed several times.
 - Runbooks and drills for a leaked key, a compromised node and a compromised relay.
 - A map of the evidence for each acceptance criterion.
+- All 198 fuzz targets ran for 60 s each. They found one fault: a log line kept text joined to the end of a quoted secret. It is fixed.
 - The Windows service started by itself after a restart of the computer, and the tunnel came back before anybody signed in.
 
 Evidence: [round 119 record](records/2026-12-31-P5-round119-incident-drills-and-updater-host-run.md).

@@ -46,7 +46,16 @@ The drills run in process. No person followed them on real hosts.
 
 ## Fuzz campaign (P5-05)
 
-@@FUZZ@@
+All 198 fuzz targets ran for 60 s each on the lab VM (`scripts/fuzz.sh`, 4 targets at a time, 2 workers each): about 800 million executions on the code of round 118. The time is a test setting, not proof that the parsers have no fault.
+
+| Result | Targets | Cause |
+|---|---:|---|
+| Pass | 175 | |
+| Fail, fault of the runner | 20 | `scripts/fuzz.sh` also ran the unit tests, outside the folder of their package |
+| Fail, outdated property in the test | 2 | The tests expected an older protocol minor version, and prefixes that were not masked. The product was right |
+| Fail, fault of the product | 1 | `diag.Redact` replaced a quoted value but left text joined to its closing quote: `password="abc"def` kept `def` |
+
+All four causes are corrected in `9c63458`. The redaction has a regression test (`TestAB21RedactTextJoinedToQuotedValue`) and the failing input as a seed. The 23 targets and one more of the same package ran again for 60 s each on the corrected code: 24 of 24 passed, about 79 million executions. The 175 targets that passed did not run again.
 
 ## Acceptance map (P5-10)
 

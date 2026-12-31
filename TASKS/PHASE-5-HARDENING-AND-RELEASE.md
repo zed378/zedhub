@@ -75,7 +75,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (parser list and fuzz targets in rounds 117 and 118; open: the full campaign) / protocol, controller, agent, relay, lab |
+| Status / surface | IN PROGRESS (parser list and fuzz targets in rounds 117 and 118; all targets ran for 60 s in round 119; waits for the Phase 4 exit gate) / protocol, controller, agent, relay, lab |
 | Depends on | Phase 4 exit gate; include P5 protocol changes when selected |
 | Specification required | Yes for changed wire contracts or limits; campaign uses existing specifications |
 | References | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [netmap](../docs/PROTOCOL/01-NETMAP.md), [disco](../docs/PROTOCOL/02-DISCO-MESSAGES.md), [relay protocol](../docs/PROTOCOL/03-RELAY-PROTOCOL.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md) |

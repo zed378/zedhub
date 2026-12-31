@@ -62,13 +62,14 @@
   <li>A sender without any filter of its own reached only the ports that the rules allow. Forged addresses and fragments did not arrive.</li>
   <li>A normal user and an administrator without elevated rights could not control the agent or read its files.</li>
   <li>After the agent was killed, it was back after 3 s. Other names of the computer kept working all the time.</li>
+  <li>After one restart of the computer, the agent started by itself and replies came back 44 s after the restart command, before anybody signed in. The <a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-31-P5-round119-incident-drills-and-updater-host-run.md">record</a> has the times.</li>
 </ul>
-<p>The first runs found three faults, which are fixed. Sleep, a restart of the computer and Windows 10 are not tested. The <a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md">record</a> has the details.</p>
+<p>The first runs found three faults, which are fixed. Sleep and Windows 10 are not tested. The <a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md">record</a> has the details.</p>
 
 <h2 id="limits">What this does not show</h2>
 <ul>
   <li>No real router, provider or mobile network took part.</li>
-  <li>The runs above used Linux devices only. No device ran macOS or Windows 10.</li>
+  <li>No device ran macOS or Windows 10.</li>
   <li>The HTTP proxy was a small test program, not a product that companies use.</li>
   <li>The machine did other work at the same time.</li>
 </ul>

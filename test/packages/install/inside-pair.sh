@@ -38,6 +38,21 @@ server)
     ;;
 key) secret preauth-key create --network "$(cat /run/net-id)" | grep -oE 'zhpa_[A-Za-z0-9_-]+' | head -1 ;;
 admin) shift; admin "$@" ;;
+backup)
+    umask 077; age-keygen -o /root/identity.txt 2> /dev/null
+    age-keygen -y /root/identity.txt > /etc/zedhub/backup-recipients.txt
+    systemctl enable --quiet --now zedhub-controller-backup.timer
+    systemctl start zedhub-controller-backup.service || { journalctl -u zedhub-controller-backup -o cat --no-pager | tail -5; exit 1; }
+    ;;
+restore)
+    install_ zedhub-controller; install_ zedhub-relay
+    echo "$IP $N" >> /etc/hosts
+    from=$(ls /var/lib/zedhub/backups/zedhub-*.db.age | tail -1)
+    admin restore --from "$from" --identity-file /root/identity.txt --check
+    admin restore --from "$from" --identity-file /root/identity.txt --yes
+    systemctl start zedhub-controller; sleep 2; systemctl start zedhub-relay
+    ;;
+audit) grep -a -o 'system.restore' $D $D-wal | sort -u ;;
 node)
     . /etc/os-release; echo "node: $PRETTY_NAME, $(nft --version)"
     install_ zedhub

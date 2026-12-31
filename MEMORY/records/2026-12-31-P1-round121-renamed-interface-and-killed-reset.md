@@ -18,4 +18,13 @@ SIGKILL does not lose written data, so the reset after a power failure is not te
 
 ## Gates
 
-@@GATES@@
+All results are for `1126ee9`; later commits of this round change this record only.
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | Lab VM | Pass |
+| `go test -race ./...` | Lab VM | Pass |
+| Agent and abuse tests as root | Lab VM | Pass |
+| Packet tests of nftables and WireGuard in namespaces (`ZEDHUB_TEST_NFT_NETNS=1`, `ZEDHUB_TEST_NFT_PACKETS=1`, `ZEDHUB_TEST_WG_PACKETS=1`) | Lab VM | Pass |
+| Overlay lab (`test/lab/overlay/run.sh`) | Lab VM | Pass |
+| Lint for Linux and Windows, gosec, govulncheck, gitleaks, protocol check, builds | Windows laptop | Pass, on the same code |

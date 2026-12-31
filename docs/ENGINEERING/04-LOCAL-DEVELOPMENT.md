@@ -115,7 +115,8 @@ S7 is covered in process only (ADR-115). `TestAB13_*` tests in
 receiver, runtime, installer, admission, bootstrap, daemon, and `test/abuse`
 use injected clocks for ADR-045/AB-13 evidence. Never change the shared VM clock
 or add a binary clock hook. P1-14 must cite those in-process tests without
-claiming an S7 lab pass.
+claiming an S7 lab pass. `test/lab/lease.sh` runs the lease expiry with
+real tunnels since round 123 (ADR-241); the backward clock stays in process.
 
 ADR-114's durable epoch base (`serve.NewNetmapHub` calling `NextHistoryEpoch`
 once per `serve` start, failing closed on error, and `netmap.Hub` emitting

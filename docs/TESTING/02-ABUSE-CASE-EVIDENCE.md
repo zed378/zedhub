@@ -189,7 +189,8 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Lab scripts and last run:**
   - `test/lab/join.sh` (`MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md`)
   - `test/lab/exit.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
-- **Not covered:** Live-tunnel S7 offline expiry and backward-clock restart remain in-process only (ADR-115, PG-49, PG-57). One Windows 11 run covers expiry, sign-in again and removal (W-07). macOS runs (M-07, M-09) do not exist.
+  - `test/lab/lease.sh` (`MEMORY/records/2026-12-31-P1-round123-lease-lab.md`)
+- **Not covered:** A restart with a clock that was set back is tested in process only (ADR-115, PG-49). One Windows 11 run covers expiry, sign-in again and removal (W-07). macOS runs (M-07, M-09) do not exist.
 
 ## AB-14: Admin session theft / console CSRF
 

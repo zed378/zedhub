@@ -21,7 +21,7 @@ Verdicts (closed list):
 | AC-04 | `met in the tested scope` | Phase 1 Linux controller/SQLite scope only. |
 | AC-05 | `met in part` | Origin mTLS and trusted source headers (SG-17, ADR-084) deferred to Phase 5; macOS unrun. |
 | AC-06 | `met in the tested scope` | Userspace `wireguard-go` on Linux lab only (ADR-118). |
-| AC-07 | `met in part` | Live-tunnel S7 offline expiry and clock rewind have no lab run (ADR-115, PG-49(a), PG-57(a)). |
+| AC-07 | `met in part` | A clock that is set back has no lab run (ADR-115, PG-49(a)). |
 | AC-08 | `met in part` | macOS `LOCAL_PEERCRED` (M-06) and Windows 10 have no runs. |
 | AC-09 | `met in the tested scope` | Shared Linux VM lab matrix only; real networks untested. |
 | AC-10 | `met in part` | UDP relay deferred (ADR-168, PG-50); proxy lab uses a minimal test proxy only. |
@@ -30,7 +30,7 @@ Verdicts (closed list):
 | AC-13 | `met in part` | Trusted source attribution behind Cloudflare Tunnel is open (SG-17); optional OIDC (P3-03) unbuilt. |
 | AC-14 | `met in part` | PG-59 open: released browsers, screen reader, real-time expiry, and Cloudflare Tunnel console access unrun. |
 | AC-15 | `met in part` | macOS (M-05) and Windows 10 receiving-agent runs do not exist. |
-| AC-16 | `met in part` | Live-tunnel S7 unrun (PG-49(a)); macOS (M-07, M-09) and Windows 10 unrun. |
+| AC-16 | `met in part` | macOS (M-07, M-09) and Windows 10 unrun. |
 | AC-17 | `met in part` | No real Linux NetworkManager/systemd-networkd host (PG-56); macOS (M-08) and Windows 10 unrun. |
 | AC-18 | `met in the tested scope` | Phase 3 SQLite/API scope; rollback and export limits closed in rounds 113 to 115. |
 | AC-19 | `met in part` | Round 94 records no commit; full reopened fault matrix for every admin operation and token source restriction absent. |
@@ -140,7 +140,8 @@ Verdicts (closed list):
   - `MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md` (commit `9d8a211`)
   - `MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md` (ADR-231 S6 update)
   - `MEMORY/records/P1-exit-checklist.md`
-- **Missing:** Lab scenario S7 (offline lease expiry and backward clock rewind) has in-process evidence only under ADR-115; no live-tunnel S7 run exists (PG-49(a), PG-57(a)).
+  - `test/lab/lease.sh` (`MEMORY/records/2026-12-31-P1-round123-lease-lab.md`)
+- **Missing:** The restart with a clock that was set back has in-process evidence only (ADR-115, PG-49(a)).
 
 ## AC-08: Local control socket permissions and secret redaction
 
@@ -278,7 +279,8 @@ Verdicts (closed list):
   - `test/lab/join.sh`
   - `MEMORY/records/2026-12-28-phase-3-exit-evidence.md` (commit `caedf4e`)
   - `MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md` (W-07 on Windows 11)
-- **Missing:** Live-tunnel S7 offline expiry has no lab run (PG-49(a), PG-57(a)). macOS (M-07, M-09) and Windows 10 have no runs.
+  - `test/lab/lease.sh` (`MEMORY/records/2026-12-31-P1-round123-lease-lab.md`)
+- **Missing:** macOS (M-07, M-09) and Windows 10 have no runs.
 
 ## AC-17: Local internal DNS and split DNS
 

@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 123, end of the offline lease in the lab
+
+- `test/lab/lease.sh` shows with real tunnels that a node stops when its lease ends without the controller, that others go on, and that a restarted agent stays closed (ADR-241). No product code changed.
+
+Evidence: [round 123 record](records/2026-12-31-P1-round123-lease-lab.md).
+
 ## 2026-12-31: Round 122, retired relay keys
 
 - After `admin relay-key retire --force-no-signing` no older key signs relay tokens again, and a new key can be made at once (ADR-240). Before, the previous key signed for up to 10 more minutes.

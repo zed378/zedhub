@@ -212,7 +212,9 @@ installer, admission, bootstrap, daemon, and abuse tests (`TestAB13_*`) cover
 lease expiry, key cutoff and backward-clock restart (ADR-045/AB-13). Overlay
 `result.txt` retains S7 as `pending` with this reason, and strict mode still
 fails while it is pending. P1-14 must name the in-process tests and their
-results; it cannot claim an S7 lab pass.
+results; it cannot claim an S7 lab pass. Since round 123, `test/lab/lease.sh`
+runs the end of the lease and the offline restart with real tunnels and without
+any clock change (ADR-241). The backward clock stays in process only.
 
 For S6, ADR-114's durable `history_epoch` counter (`(base << 32) + n`) is
 implemented in `store/sqlite`, `serve.NewNetmapHub`, `internal/controller/admin`,

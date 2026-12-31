@@ -93,7 +93,7 @@ state and cleaning up while the installation barrier was still running
 | S4 | Denied traffic, spoof/fragment rejection, barrier/revision failures | Pass reported, including S4(c), S4(e1), S4(e2), S4(e3) |
 | S5 | Grant/node revocation, reconnect refusal, IP non-reuse | Not run; acceptance pending |
 | S6 | Controller restart, epoch transition, offline-lease traffic | Fails after controller restart: continuous ping loses about 9 s (nine consecutive `rc=6` probes) after reconnect/re-apply, then recovers; earlier phases pass |
-| S7 | Lease/key expiry and backward-clock restart | In-process coverage only; lab remains pending (ADR-115) |
+| S7 | Lease/key expiry and backward-clock restart | Expiry and offline restart run in `test/lab/lease.sh` (ADR-241); the backward clock is in process only (ADR-115) |
 | S8 | Down, teardown, preservation of unrelated state | Not run; acceptance pending |
 
 The coordinator must retain the host, toolchain, commit and sanitized scenario

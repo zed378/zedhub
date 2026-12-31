@@ -54,6 +54,7 @@ The documentation pages have no IDs. Each names its source document, and `go tes
 | C-38 | Devices need Linux with systemd and nftables 1.1.3 or 1.1.6; the relay needs a public address | Round 111, ADR-227, PG-65; `docs/ARCHITECTURE/06` | NOW |
 | C-39 | Traffic moves to a second direct path that stays 20% and 5 ms faster for 5 s | Round 115, `test/lab/multipath.sh` | NOW, Linux lab |
 | C-46 | A search with live traffic found no key in logs, status reports and metrics | Round 116, `test/lab/redaction.sh` | NOW, with "in the lab" |
+| C-48 | A device stops when its permission ends while the controller is away, and stays closed after a restart without it | Round 123, `test/lab/lease.sh` | NOW, Linux lab; the full 24 hours were not run |
 | C-47 | 200 clients that stopped reading did not hold up another one | Round 116, `TestAB05_ControlTransport_ManyStalledSubscribers` | NOW, as a test on one machine |
 | C-40 | "Works behind any NAT", "always direct", "zero configuration" | Round 81 used no real routers; an HTTP proxy ran only in the lab (PG-53) | NEVER |
 | C-41 | "Military-grade", "unhackable", "zero trust", certifications | None | NEVER |

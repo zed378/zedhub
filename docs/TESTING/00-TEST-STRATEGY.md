@@ -105,7 +105,9 @@ bootstrap, daemon, and `test/abuse` tests (`TestAB13_*` across
 `ab_restart_continuity_test.go`, `ab_epoch_restart_test.go`; ADR-115, AB-13,
 ADR-045). S7 remains `pending` in the overlay lab: the shared VM clock must not
 change, and no clock hook is added to the agent binary. P1-14 must name the
-exact in-process evidence; this is not an S7 lab pass. A strict runner that
+exact in-process evidence; this is not an S7 lab pass. Since round 123,
+`test/lab/lease.sh` runs the lease expiry and the offline restart with real tunnels
+(ADR-241); only the backward clock is still in process only. A strict runner that
 rejects pending scenarios must still report failure while S7 is pending.
 
 Controller restart and resubscription behavior follows the ADR-114 round 31

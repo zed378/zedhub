@@ -426,6 +426,26 @@ Keep it with `timeline.txt`, the logs and the four full captures. Each capture
 must contain traffic, report no kernel drops and contain neither the plaintext
 ping pattern nor an exposed overlay packet.
 
+## End of the offline lease (PG-49(a), AB-13)
+
+```bash
+sudo ZHLAB_BIN_DIR=/path/to/bin bash test/lab/lease.sh --output /tmp/zhlab-lease-evidence
+```
+
+`lease.sh` reuses the setup of `relay.sh`. It changes no clock and no program. A
+lease ends 5 minutes before the node key does, so the script stops the controller,
+moves the end of A's key in the lab database and raises the policy revision with it.
+The controller then signs a lease of about 45 s (ADR-241). Do not run it beside
+another agent lab. It takes about two minutes and checks:
+
+1. With the controller stopped, the last packet leaves A between 2.5 s before and 1 s after
+   the end of its lease. Answers end up to 6 s before, because B takes out a peer 5 s
+   before the end of its key (ADR-205).
+2. The kernel gate of A is empty then, and its status says so.
+3. C, whose lease is still valid, keeps reaching B.
+4. B stays closed after a restart without the controller, although its lease was valid.
+5. A and C reach B again after the controller returns.
+
 ## Live telemetry redaction (PG-57(e), AB-21)
 
 `redaction.sh` passed on the lab VM in round 116. Run it alone with the

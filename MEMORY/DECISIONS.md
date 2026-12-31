@@ -4579,3 +4579,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Retiring all older keys together with the new one (ends valid tokens that the administrator did not ask to end). Refusing the forced retirement during an overlap (the administrator could not stop signing for 10 minutes).
 
 **Consequences**: Agents get no relay tokens after a forced retirement, as the option says. Direct connections continue.
+
+## ADR-241 — The lab ends a real lease early through the end of the node key
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-115 |
+| Task | P1-13 (S7), PG-49 (a), PG-57 (a) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: ADR-115 left lease expiry to tests in the process, because the clock of the lab VM must not change and the agent gets no clock hook. A lease lasts 24 hours, but it also ends 5 minutes before the node key (ADR-045).
+
+**Decision**: `test/lab/lease.sh` stops the controller, moves the end of one node key in the lab database, raises the policy revision with it, and starts the controller again. The unchanged controller signs a lease of about 45 s, and the unchanged agent enforces it. The scenario stays outside `test/lab/overlay/run.sh`, which still reports S7 as `pending`, because the restart with a clock that was set back is not part of it.
+
+**Alternatives considered**: A setting for the length of the lease (every installation would carry a setting that weakens it or cuts it off). A lab build of the controller with a shorter lease (tests another program). A separate host with its own clock (still needed for the backward clock).
+
+**Consequences**: The run shows the end of a lease that the key limits. The 24-hour limit uses the same deadline in the agent, and its own value is tested in the process only.

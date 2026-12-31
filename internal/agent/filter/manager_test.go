@@ -108,6 +108,11 @@ func nftHelper(ctx context.Context, dir string, args []string, stdin io.Reader, 
 		}
 		return 0
 	}
+	// Deleting and creating the table in one script leaves the new table.
+	script = strings.TrimPrefix(script, "delete table inet zhlab-smoke\ntable inet zhlab-smoke {")
+	if len(script) != len(b) {
+		script = "table inet zhlab-smoke {" + script
+	}
 	if strings.HasPrefix(script, "delete table") {
 		if err = os.Remove(state); err != nil {
 			return 2

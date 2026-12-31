@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 121, changed interface name after a crash
+
+- The Linux agent starts again after a crash also if `interfaceName` was changed in between (ADR-239). Before, the administrator had to remove a filter table by hand.
+- A test kills an identity reset at every step and checks that repeating it finishes the work.
+
+Evidence: [round 121 record](records/2026-12-31-P1-round121-renamed-interface-and-killed-reset.md).
+
 ## 2026-12-31: Round 120, archive for Windows and licenses of the console
 
 - `make packages` also writes a zip archive for Windows with the programs, `wintun.dll` and installation steps (ADR-238). It is not signed.

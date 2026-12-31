@@ -157,7 +157,7 @@ What it does not do:
 - It exposes no local-socket or operator-group operation and refuses while `zedhubd` holds `agent.lock`.
 - It cannot be undone and keeps no copy of the old keys.
 - Removing files does not erase storage blocks under them; if keys may have leaked, the old node must still be removed on the controller.
-- It does not remove filter tables left behind by a killed daemon; the next `up` closes and replaces them. Do not change `interfaceName` between the crash and that `up`.
+- It does not remove filter tables left behind by a killed daemon; the next `up` closes and replaces them. After a change of `interfaceName` this works only if no interface of the old name exists (ADR-239).
 - It does not remove unrelated files in `stateDir` (such as `agent.lock`).
 
 ## Verification obligations

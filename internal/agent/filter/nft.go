@@ -36,6 +36,8 @@ type nftManager struct {
 	proof closedProof
 	// run executes nft and reports whether it started. Tests replace it.
 	run func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args []string) (bool, error)
+	// linkPresent looks for an interface on the host. Tests replace it.
+	linkPresent func(name string) (bool, error)
 }
 
 // closedProof lets an operation skip a readback that would only repeat the one
@@ -81,6 +83,7 @@ func newNFTManager(cfg Config) (*nftManager, error) {
 		nftBin:    nftBin,
 	}
 	m.run = m.runProcess
+	m.linkPresent = linkPresent
 	return m, nil
 }
 
@@ -126,11 +129,25 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 		return err
 	}
 	_, exists, err := m.readbackLocked(ctx, "gate_open")
+	replace := ""
 	if err != nil {
-		if exists {
+		if !exists {
+			return err
+		}
+		leftover := false
+		if allowExistingOwned && !m.unknown {
+			var lErr error
+			if leftover, lErr = m.leftoverOfRenamedInterface(ctx); lErr != nil {
+				return errors.Join(fmt.Errorf("%w: %w", ErrOwnershipCollision, err), lErr)
+			}
+		}
+		if !leftover {
 			return fmt.Errorf("%w: %w", ErrOwnershipCollision, err)
 		}
-		return err
+		if replace, err = RenderDeleteTable(m.table); err != nil {
+			return err
+		}
+		exists = false
 	}
 	if exists {
 		if !allowExistingOwned {
@@ -173,7 +190,7 @@ func (m *nftManager) EnsureClosedTable(ctx context.Context, allowExistingOwned b
 	if !allowExistingOwned {
 		leftover = "create " + leftover
 	}
-	if err := m.applyLocked(ctx, script+leftover); err != nil {
+	if err := m.applyLocked(ctx, replace+script+leftover); err != nil {
 		return err
 	}
 	m.owned = true

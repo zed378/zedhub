@@ -4541,3 +4541,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: An unsigned MSI (more work, no gain). Listing every package of the lock file (most are build tools whose code is not shipped). Copying the license texts into the repository (they go out of date without notice).
 
 **Consequences**: The list of npm packages needs a review when a dependency of the console changes. A test fails when the console imports an unknown package, but it cannot see what the build tools add.
+
+## ADR-239 — A start replaces the filter table of an interface that is gone
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; changes one consequence of ADR-162 |
+| Task | P1-09, P1-10 (PG-49 (g)) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: A killed Linux agent leaves its nftables table. The next start adopts that table and closes its gate, but only if every rule matches the configuration. After a change of `interfaceName` the rules name the old interface, so the start failed until the administrator removed the table by hand.
+
+**Decision**: The start replaces such a table if all of these hold: (1) the agent has its protected installation record, as for every adopted table; (2) the listing is exactly the table that this agent makes, for one other interface name; (3) no interface of that name exists. Deleting the old table and creating the new closed one is one nftables transaction. In every other case the start fails as before and changes nothing.
+
+**Alternatives considered**: Removing the table without looking for the interface (it could belong to a second agent that runs). Naming the table after the interface (every existing table would be left behind once). Keeping the manual step (the message does not say what to do).
+
+**Consequences**: With the kernel WireGuard backend the old interface survives a killed agent, so the start still refuses and the administrator removes the interface first. The default backend ends its interface with the process (ADR-118).

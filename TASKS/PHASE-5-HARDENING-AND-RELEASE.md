@@ -105,7 +105,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 | References | [Assets and trust boundaries](../docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md), [abuse catalog](../docs/SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md), [review conventions](../docs/ENGINEERING/03-GIT-AND-REVIEW-CONVENTIONS.md) |
 | Goal | Obtain external security review and verify remediation against the complete security baseline. |
 | Definition of done | Review scope covers all trust boundaries, membership authority, endpoints, relay metadata, local privilege, and supply chain. Findings have severity, owner, evidence, and retest outcome. Each AB-01..AB-25 has traceable evidence or an explicit design limitation; AB-24 follows the actual network-lock disposition. No critical/high finding remains open. A limitation is not silently relabelled a passing prevention test. |
-| Abuse cases / evidence | AB-01..AB-25; independent report, fix regression tests, and remediation verification. Preserve reports without secrets or real user data. |
+| Abuse cases / evidence | AB-01..AB-26; independent report, fix regression tests, and remediation verification. Preserve reports without secrets or real user data. |
 
 ### P5-08 — Reproducible signed releases and update verification
 
@@ -141,7 +141,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 | References | [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [risk register](../docs/PLAN/07-RISK-REGISTER.md), [backlog](BACKLOG.md), [memory workflow](../MEMORY/README.md), [release process](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md) |
 | Goal | Assemble reviewable evidence for every defined AC identifier and the release process. |
 | Definition of done | The acceptance matrix maps every AC-01 through the final AC in the canonical criteria document to result/artifact, tested version, and limitations. All phase exits are evidenced; security review has no open critical/high finding. Conditional scope, owner decisions, remaining lower-severity risks, supported platforms, recovery results, and signature verification are explicit. Record completed work through the existing memory templates; release only through the specified approval/publication process. |
-| Abuse cases / evidence | AB-01..AB-25; link the full security matrix, including network-lock residual risk, to the actual release candidate. |
+| Abuse cases / evidence | AB-01..AB-26; link the full security matrix, including network-lock residual risk, to the actual release candidate. |
 
 ## Exit gate
 

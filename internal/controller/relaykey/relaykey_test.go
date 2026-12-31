@@ -430,3 +430,26 @@ func TestSelect(t *testing.T) {
 		})
 	}
 }
+
+// AB-08 (ADR-240): the end of a key's signing time follows from its bound.
+func TestAB08_SelectNeverReturnsToASupersededKey(t *testing.T) {
+	const activated = int64(1_000)
+	until := activated + store.RelayKeyVerifyOverlapSeconds
+	keys := []store.RelaySigningKey{
+		{KeyID: testKeyID(1), ActivateAt: 10, VerifyUntil: &until},
+		{KeyID: testKeyID(2), ActivateAt: activated},
+	}
+	if sel := Select(keys, activated-1); !sel.HasActive || sel.SigningKeyID != testKeyID(1) {
+		t.Fatalf("before the successor: %+v", sel)
+	}
+	keys[1].RetiredAt = i64(activated)
+	for _, now := range []int64{activated, activated + 1, until - 1} {
+		sel := Select(keys, now)
+		if sel.HasActive {
+			t.Fatalf("at %d: a superseded key signs: %+v", now, sel)
+		}
+		if len(sel.Deletable) != 1 || sel.Deletable[0] != testKeyID(2) {
+			t.Fatalf("at %d: deletable = %v", now, sel.Deletable)
+		}
+	}
+}

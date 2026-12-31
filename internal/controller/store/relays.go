@@ -135,6 +135,14 @@ type RelaySigningKey struct {
 	CompromisedAt *int64
 }
 
+// MaySign reports whether the key may sign tokens. Rotation bounds a key by the
+// activation of its successor plus the overlap, so from that activation on it
+// only verifies, even if the successor was retired since (ADR-240).
+func (k RelaySigningKey) MaySign(nowUnix int64) bool {
+	return k.RetiredAt == nil && k.CompromisedAt == nil && k.ActivateAt <= nowUnix &&
+		(k.VerifyUntil == nil || nowUnix < *k.VerifyUntil-RelayKeyVerifyOverlapSeconds)
+}
+
 // RelayRevocation represents a per-node cutoff entry in relay_revocations (ADR-136, ADR-166).
 type RelayRevocation struct {
 	RevocationID       ID

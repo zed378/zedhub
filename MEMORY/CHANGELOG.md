@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 122, retired relay keys
+
+- After `admin relay-key retire --force-no-signing` no older key signs relay tokens again, and a new key can be made at once (ADR-240). Before, the previous key signed for up to 10 more minutes.
+
+Evidence: [round 122 record](records/2026-12-31-P2-round122-retired-relay-key.md).
+
 ## 2026-12-31: Round 121, changed interface name after a crash
 
 - The Linux agent starts again after a crash also if `interfaceName` was changed in between (ADR-239). Before, the administrator had to remove a filter table by hand.

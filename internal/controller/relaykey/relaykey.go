@@ -180,7 +180,7 @@ func ParseFileName(name string) ([KeyIDSize]byte, bool) {
 //
 // A key is deletable (and never selected to sign) when RetiredAt is set,
 // CompromisedAt is set, or VerifyUntil has been reached (nowUnix >= *VerifyUntil).
-// Among remaining keys with ActivateAt <= nowUnix, the newest ActivateAt wins;
+// Among the keys that may sign (MaySign, ADR-240), the newest ActivateAt wins;
 // ties are broken deterministically by choosing the lexicographically larger key_id.
 // Because ActivateAt > nowUnix is excluded, a backward clock jump cannot select
 // a key that is not yet active.
@@ -201,10 +201,7 @@ func Select(keys []store.RelaySigningKey, nowUnix int64) Selection {
 		if k.KeyID == ([KeyIDSize]byte{}) {
 			continue
 		}
-		if _, dead := deletableSet[k.KeyID]; dead {
-			continue
-		}
-		if k.ActivateAt > nowUnix {
+		if !k.MaySign(nowUnix) {
 			continue
 		}
 		if !sel.HasActive || k.ActivateAt > bestActivate ||

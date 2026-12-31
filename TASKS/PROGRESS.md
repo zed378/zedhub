@@ -81,6 +81,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 > State on 2026-12-31 after round 120: `make packages` writes a zip archive for Windows, and the controller names the npm packages of its console with their licenses (P4-09, P5-08, ADR-238). An installer with a signature waits for a certificate ([record 120](../MEMORY/records/2026-12-31-P4-P5-round120-windows-archive-and-npm-licenses.md)).
 
 > State on 2026-12-31 after round 121: two leftovers of Phase 1 are done (PG-49 (g) and (h), ADR-239): a start after a crash accepts a changed `interfaceName`, and a killed identity reset is tested ([record 121](../MEMORY/records/2026-12-31-P1-round121-renamed-interface-and-killed-reset.md)).
+
+> State on 2026-12-31 after round 122: a forced retirement of the relay signing key really stops signing, and the token request limit is accepted (PG-53 (d) and (f), ADR-240). Only runs on real networks are left in PG-53 ([record 122](../MEMORY/records/2026-12-31-P2-round122-retired-relay-key.md)).
 >
 > State on 2026-12-30, site: the start page follows the design brief of the owner, and the documentation has pages for the project status and the test evidence (P4-11, ADR-229, [record](../MEMORY/records/2026-12-30-P4-11-site-revamp.md)). P4-11 stays IN PROGRESS, because the checks by hand are open (PG-63).
 

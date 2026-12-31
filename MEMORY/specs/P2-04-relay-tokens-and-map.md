@@ -567,7 +567,7 @@ Follows `internal/controller/admin/admin.go` conventions: `HostGuard.CheckAdminP
 | `admin relay-key status` | none (read) | Prints `key_id`, state (`active`/`verify-only`), created/overlap timestamps. Never prints private key. |
 | `admin relay-key generate` | `relay_key.generate` | Refuses if an active key already exists (`ExitConflict`). Writes `0600` file in root-only directory. Prints `key_id` and base64url **public** key only. |
 | `admin relay-key rotate` | `relay_key.rotate` | Adds a `pending` key that becomes active after the lead time of section 14.2. Prints new/old `key_id` and new **public** key only. |
-| `admin relay-key retire` | `relay_key.retire` | `--key-id <hex>` removes a key immediately (zero overlap); with `--compromised` it first creates the replacement. Refuses retiring the sole `active` key without `--force-no-signing`. |
+| `admin relay-key retire` | `relay_key.retire` | `--key-id <hex>` removes a key immediately (zero overlap); with `--compromised` it first creates the replacement. Refuses retiring the sole `active` key without `--force-no-signing`; after that no older key signs again (ADR-240). |
 | `admin relay-revoke add` | `relay_token.revoke` | Manual break-glass revocation (`--node <uuid>`). |
 | `admin relay-revoke list` | none (read) | Lists active revocation entries (non-secret IDs and timestamps only). |
 

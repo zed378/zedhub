@@ -4558,3 +4558,24 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Removing the table without looking for the interface (it could belong to a second agent that runs). Naming the table after the interface (every existing table would be left behind once). Keeping the manual step (the message does not say what to do).
 
 **Consequences**: With the kernel WireGuard backend the old interface survives a killed agent, so the start still refuses and the administrator removes the interface first. The default backend ends its interface with the process (ADR-118).
+
+## ADR-240 — A superseded relay key never signs again; the token request limit stays
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-136 and ADR-164 |
+| Task | P2-04, P2-06 (PG-53 (d) and (f)) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen each point |
+
+**Context**: A rotation leaves the old signing key valid for 10 more minutes, so that relays accept the tokens that it signed. The controller signed with the newest key that was still valid. If an administrator retired the new key in these minutes with `--force-no-signing`, the old key signed again, although the command promises that nothing signs. It also blocked `relay-key generate`. Separately, a peer whose grant changes 10 times in a minute can wait up to 65 s for a relay, because an agent may ask for tokens 10 times in that time.
+
+**Decision**:
+
+1. A key signs only until its successor becomes active. After that it only verifies, even if the successor was retired since. Its end of validity already contains this moment, so nothing new is stored.
+2. After a forced retirement no key signs until `relay-key generate` or a pending key. Tokens from before stay valid until they expire or the overlap ends. To end them too, retire the old key as well, or use `--compromised`.
+3. The limit of 10 token requests stays (`initial value`). Only an administrator who changes the same grant many times in a minute meets it, and direct paths do not need tokens. A higher limit would give every node more signing work to cause (AB-05).
+
+**Alternatives considered**: Retiring all older keys together with the new one (ends valid tokens that the administrator did not ask to end). Refusing the forced retirement during an overlap (the administrator could not stop signing for 10 minutes).
+
+**Consequences**: Agents get no relay tokens after a forced retirement, as the option says. Direct connections continue.

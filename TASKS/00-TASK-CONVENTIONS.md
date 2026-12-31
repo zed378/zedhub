@@ -23,7 +23,7 @@ The documentation baseline is recorded as baseline work. It is not evidence that
 | TODO | Not started; dependencies may still be unmet |
 | BLOCKED | A named dependency, question or gap prevents progress |
 | SPEC | The required feature specification is being drafted; no implementation yet |
-| WIP | Implementation is in progress after readiness is satisfied |
+| IN PROGRESS | Implementation is in progress after readiness is satisfied |
 | REVIEW | Implementation is ready for review or awaiting verification results |
 | DONE | Card DoD, global DoD and memory recording are complete |
 | DROPPED | Deliberately cancelled with a reason and decision reference |

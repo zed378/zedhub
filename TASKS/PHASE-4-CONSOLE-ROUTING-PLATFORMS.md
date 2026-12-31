@@ -13,7 +13,7 @@ Member nodes require no public IP. The controller and at least one relay must ne
 | Decision or input | Treatment |
 |---|---|
 | Q-07 / ADR-018 | SvelteKit static SPA with TypeScript strict and `go:embed` is accepted (Q-07 answered 2026-12-02). |
-| Q-09 | First-release platform selection needs an owner answer. This phase's specified exit still includes Windows and macOS E2E; narrowing it requires an explicit design change. |
+| Q-09 | Answered 2026-12-02: Linux, Windows and macOS at 1.0. This phase's exit includes Windows and macOS E2E; narrowing it requires an explicit design change. |
 | Q-03 | Relay inventory and bandwidth costs inform operations; do not invent regions or budgets. |
 | Q-10 | Audit events are kept one year and operational logs 30 days (`initial values`, accepted 2026-12-02). |
 | Q-08 / Q-13 | License and signing custody must be resolved for affected distribution work; packaging cannot imply permission to release. |

@@ -431,3 +431,40 @@ func signingKeyByID(t *testing.T, s *sqlite.Store, id [store.RelayKeyIDLength]by
 	t.Fatal("signing key not found")
 	return store.RelaySigningKey{}
 }
+
+// AB-08 (ADR-240): after a forced retirement no older key signs again, but
+// tokens that it signed before the rotation stay valid until the overlap ends.
+func TestAB08_ForcedRetirementLeavesNoSigningKey(t *testing.T) {
+	s := openRelaySigningTestStore(t)
+	ctx := t.Context()
+	now := int64(1_800_000_000)
+	old, successor := seedActiveAndPendingKey(t, s, now)
+	at := signingKeyByID(t, s, successor).ActivateAt + 1
+	retire := func(id [store.RelayKeyIDLength]byte, when int64) {
+		t.Helper()
+		if _, err := s.RetireAndReplaceRelaySigningKey(ctx, store.RetireAndReplaceRelaySigningKeyParams{
+			KeyID: id, NowUnix: when, ForceNoSigning: true,
+			Audit: testAudit(store.AuditActionRelayKeyRetire, "relay_signing_key", nil, when),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retire(successor, at)
+	left := signingKeyByID(t, s, old)
+	if left.MaySign(at) {
+		t.Fatal("the superseded key signs again")
+	}
+	if left.RetiredAt != nil || left.VerifyUntil == nil || *left.VerifyUntil <= at {
+		t.Fatalf("the superseded key no longer verifies: %+v", left)
+	}
+	fresh := randSigningKeyID(t)
+	if _, err := s.GenerateRelaySigningKey(ctx, store.CreateRelaySigningKeyParams{
+		KeyID: fresh, PublicKey: randBytes32(t), CreatedAt: at + 1, ActivateAt: at + 1,
+		Audit: testAudit(store.AuditActionRelayKeyGenerate, "relay_signing_key", nil, at+1),
+	}); err != nil {
+		t.Fatalf("new key right after the retirement: %v", err)
+	}
+	if created := signingKeyByID(t, s, fresh); !created.MaySign(at + 1) {
+		t.Fatal("the new key does not sign")
+	}
+}

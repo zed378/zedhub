@@ -844,10 +844,7 @@ func selectSigningKey(keys []store.RelaySigningKey, nowUnix int64) signingKeyCho
 		if k.KeyID == ([store.RelayKeyIDLength]byte{}) {
 			continue
 		}
-		if k.RetiredAt != nil || k.CompromisedAt != nil || (k.VerifyUntil != nil && nowUnix >= *k.VerifyUntil) {
-			continue
-		}
-		if k.ActivateAt > nowUnix {
+		if !k.MaySign(nowUnix) {
 			continue
 		}
 		if !best.hasActive || k.ActivateAt > bestActivate ||

@@ -91,17 +91,26 @@ for ((i=0; i<100; i++)); do [[ ! -s $LOG ]] || break; kill -0 $worker_pid 2>/dev
 
     def test_s6_reconnect_loss_counts_each_agent(self):
         ok, at_a, at_b, odd = ('0 1 1', '1 0 0', '1 1 0', '1 1 1')
-        for name, probes, passes in (
-                ('none', [ok, ok], True), ('one at A', [at_a, ok], True), ('one at B', [ok, at_b], True),
-                ('one at each', [at_a, at_b, ok], True), ('two at A', [at_a, ok, at_a], False),
-                ('two at B', [at_b, ok, at_b], False), ('unexplained', [odd, ok], False)):
+        for name, probes, applies, passes in (
+                ('none', [ok, ok], '1 1', True), ('one at A', [at_a, ok], '1 0', True),
+                ('one at B', [ok, at_b], '0 1', True), ('one at each', [at_a, at_b, ok], '1 1', True),
+                ('two at A, one install', [at_a, ok, at_a], '1 2', False),
+                ('two at B, one install', [at_b, ok, at_b], '2 1', False),
+                ('two at B, two installs', [at_b, at_b, ok], '1 2', True),
+                ('three at B, three installs', [at_b, at_b, at_b], '1 3', False),
+                ('one at A, no install', [at_a, ok], '0 1', False), ('unexplained', [odd, ok], '2 2', False)):
             lines = ['seq=0 phase=pre_restart rc=1 transmitted=0 received=0 rtt_avg_ms=0']
             for probe in probes:
                 rc, tx, rx = probe.split()
                 lines.append(f'seq=1 phase=reconnecting rc={rc} transmitted={tx} received={rx} rtt_avg_ms=0')
             with self.subTest(name=name):
-                self.expect(passes, self.run_case('s6.sh', 's6_assert_reconnect_loss log sum\ngrep -q lost_a= sum\n',
+                self.expect(passes, self.run_case('s6.sh', f's6_assert_reconnect_loss log sum {applies}\ngrep -q lost_a= sum\n',
                                                   [('log', '\n'.join(lines) + '\n')]))
+
+    def test_s6_counts_installs_after_the_restart_only(self):
+        apply = 'event=apply outcome=success\n'
+        self.expect(True, self.run_case('s6.sh', '[[ $(s6_count_applies_after log 2) == 1 ]]\n',
+                                        [('log', apply + 'x\n' + 'event=apply outcome=failure\n' + apply)]))
 
     def test_s6_settle_waits_for_the_last_apply(self):
         apply = 'event=apply outcome=success'

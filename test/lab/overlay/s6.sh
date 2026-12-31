@@ -215,14 +215,19 @@ s6_count_lost_by_agent() {
     END {print a+0, b+0, other+0}' "$1"
 }
 
-# ADR-200 (initial value): one restart may cost one probe at each agent, never two at one.
+s6_count_applies_after() {
+  awk -v n="$2" 'NR > n && /event=apply outcome=success/ {c++} END {print c+0}' "$1"
+}
+
+# ADR-231 (initial value): each install closes the gate for a moment, so an agent
+# may lose one probe for each install that its log shows, and never more than two.
 s6_assert_reconnect_loss() {
-  local lost_a lost_b lost_other line
+  local applies_a=$3 applies_b=$4 lost_a lost_b lost_other line
   line=$(s6_count_lost_by_agent "$1" reconnecting) || return 1
   IFS=' ' read -r lost_a lost_b lost_other <<<"$line"
-  echo "reconnecting_lost_a=$lost_a reconnecting_lost_b=$lost_b reconnecting_lost_other=$lost_other" >> "$2"
-  (( lost_a <= 1 && lost_b <= 1 && lost_other == 0 )) || \
-    lab_die "S6 reconnecting ping lost $lost_a at A, $lost_b at B, $lost_other unexplained (ADR-200 budget: at most 1 at each agent)"
+  echo "reconnecting_lost_a=$lost_a reconnecting_lost_b=$lost_b reconnecting_lost_other=$lost_other reconnecting_applies_a=$applies_a reconnecting_applies_b=$applies_b" >> "$2"
+  (( lost_a <= 2 && lost_a <= applies_a && lost_b <= 2 && lost_b <= applies_b && lost_other == 0 )) || \
+    lab_die "S6 reconnecting ping lost $lost_a at A with $applies_a installs, $lost_b at B with $applies_b installs, $lost_other unexplained (ADR-231 budget: one for each install, at most 2 at each agent)"
 }
 
 s6_assert_log_slice() {
@@ -261,6 +266,7 @@ run_s6_controller_restart() {
   local ping_phase="$OUTPUT_DIR/s6-ping-phase.txt"
   local ping_stop="$OUTPUT_DIR/s6-ping.stop"
   local s6_ping_pid=""
+  local applies_a applies_b
   local pre_total pre_ok down_total down_ok reconn_total reconn_ok reconn_lost post_total post_ok
 
   # Precondition check: A <-> B must be active and connected before stopping controller.
@@ -371,6 +377,8 @@ run_s6_controller_restart() {
 
   s6_wait_for_phase_probes "$ping_log" "reconnecting" 1 75 "S6 reconnecting ping"
   s6_wait_for_applies_to_settle "S6 post-restart updates" "$OUTPUT_DIR/zedhubd-a.log" "$OUTPUT_DIR/zedhubd-b.log"
+  applies_a=$(s6_count_applies_after "$OUTPUT_DIR/zedhubd-a.log" "$a_log_lines")
+  applies_b=$(s6_count_applies_after "$OUTPUT_DIR/zedhubd-b.log" "$b_log_lines")
   s6_set_ping_phase "$ping_phase" "post_restart"
   s6_wait_for_phase_probes "$ping_log" "post_restart" 4 75 "S6 post_restart ping"
   s6_stop_ping_worker s6_ping_pid "$ping_stop"
@@ -397,7 +405,7 @@ run_s6_controller_restart() {
     lab_die "S6 pre_restart ping loss observed ($pre_ok/$pre_total)"
   (( down_total >= 3 && down_ok == down_total )) || \
     lab_die "S6 controller_down ping loss observed during offline lease ($down_ok/$down_total, AC-07)"
-  s6_assert_reconnect_loss "$ping_log" "$OUTPUT_DIR/s6-ping-summary.txt"
+  s6_assert_reconnect_loss "$ping_log" "$OUTPUT_DIR/s6-ping-summary.txt" "$applies_a" "$applies_b"
   (( post_total >= 4 && post_ok == post_total )) || \
     lab_die "S6 post_restart ping loss observed ($post_ok/$post_total)"
 

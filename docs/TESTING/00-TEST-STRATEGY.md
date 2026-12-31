@@ -119,7 +119,7 @@ continuity within the valid installed lease (`TestAB10_HistoryEpochSurvivesResta
 `TestAB10_StartupReservesOneDurableEpoch`, `TestAB10_HistoryEpochClaimsAreUniqueAndBounded`,
 `TestAB10_AB12_AB13_Netmap_ControllerEpochRestart`,
 `TestAB10_HistoryEpochRestartReceiver`). Overlay lab `s6.sh` asserts this
-contract. ADR-200 allows one lost probe at each agent during reconnect only (initial value).
+contract. ADR-231 allows one lost probe for each installed update, at most two at each agent, during reconnect only (initial value).
 The VM run on `615a4b8` lost one probe during reconnect and passed S6.
 In-process continuity tests do not establish live
 WireGuard restart continuity. Restoring a backup

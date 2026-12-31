@@ -622,3 +622,24 @@ It uses `ping`, because the packet filter of the agent passes only ICMP echo bef
 - The change is an update of the relay map, which reaches every node.
 
 A missed target is reported and does not fail these scripts. A missing measurement does.
+
+## Memory, reconnect storm, and relay resource measurements (P5-06, PG-05)
+
+**Status:** Written only; this script has **not run yet** on the Linux lab VM.
+
+```bash
+sudo bash test/lab/memory.sh --output /tmp/zhlab-memory-evidence
+sudo bash test/lab/memory.sh --step agent --output /tmp/zhlab-mem-agent
+sudo bash test/lab/memory.sh --step storm --output /tmp/zhlab-mem-storm
+sudo bash test/lab/memory.sh --step relay --relay-traffic-mb 200 --output /tmp/zhlab-mem-relay
+```
+
+`test/lab/memory.sh` (with helpers in `test/lab/lib/memory.sh` and `test/lab/cmd/memload`) runs inside `zhlab-` namespaces with `portMapping: false` and `dnsMode: "none"`, accepts `ZHLAB_BIN_DIR` for prebuilt binaries, and refuses an existing `--output` directory. The full run budgets 330 s (within about 6 minutes); each selectable step budgets 120 s.
+
+| Step | Measurement | Target comparison |
+|---|---|---|
+| `agent` | `zedhubd` RSS, peak RSS (`VmHWM`), and Go heap (from `zedhub metrics`, if available) when idle with 0 peers, with 1 peer and ping traffic, and with 49 visible peers (1 real peer plus 48 silent enrolled agents via `memload -mode silent`). 3 samples per phase after `--settle-seconds` (default 5 s). | `no target` |
+| `storm` | Q-02 reconnect storm (`5` networks x `50` nodes via `memload -mode storm`): restarts the controller and records time to 50%, 95%, and 100% receiving a new netmap epoch, controller RSS/peak RSS, and refused/retried attempts. | Controller RSS `<= 256 MiB` (`target`, ADR-126); reconnect times and refusals `no target` |
+| `relay` | `zedhub-relay` CPU seconds and RSS/peak RSS for a fixed relayed transfer (default `200` MB at 1200-byte ICMP payload using `ping`, matching `test/lab/perf.sh`). | `no target` |
+
+Results are written to one sanitized JSON file (`memory.json`) containing raw samples and host facts from `docs/PERFORMANCE/00-TARGETS-AND-METHOD.md` without secrets, host addresses, UUIDs, or hostname. Every value is a measurement of this lab only. The exit trap stops all run-owned processes, deletes run-owned namespaces and temporary fixtures, verifies root links and the stateless nftables hash are unchanged, and updates `memory.json` with the final cleanup and hygiene status.

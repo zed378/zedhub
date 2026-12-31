@@ -13,7 +13,8 @@ import (
 
 func mustGenerateIdentity(t *testing.T) *age.X25519Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	//lint:ignore SA1019 the age of the supported distributions has no post-quantum keys (PG-67)
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // see above
 	if err != nil {
 		t.Fatalf("generate identity: %v", err)
 	}

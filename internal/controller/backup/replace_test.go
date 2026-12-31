@@ -129,7 +129,8 @@ func TestReplaceCrashAfterEveryStepAndResume(t *testing.T) {
 				t.Fatalf("step %s: new main file sits beside old sidecar (wal=%v shm=%v)", step, walExists, shmExists)
 			}
 
-			if step == "after-candidate-sync" {
+			switch step {
+			case "after-candidate-sync":
 				// Before marker is written: old database untouched, no marker.
 				if markerExists {
 					t.Fatalf("step %s: marker must not exist", step)
@@ -141,7 +142,7 @@ func TestReplaceCrashAfterEveryStepAndResume(t *testing.T) {
 				if err := Replace(ctx, dbPath, stamp); err != nil {
 					t.Fatalf("retry Replace: %v", err)
 				}
-			} else if step == "after-remove-marker" || step == "after-final-dir-sync" {
+			case "after-remove-marker", "after-final-dir-sync":
 				// Marker is already gone; replacement must already be complete.
 				if markerExists {
 					t.Fatalf("step %s: marker should be gone", step)
@@ -149,7 +150,7 @@ func TestReplaceCrashAfterEveryStepAndResume(t *testing.T) {
 				if err := Resume(ctx, dbPath); !errors.Is(err, ErrNoRestoreMarker) {
 					t.Fatalf("Resume after marker removal: got %v, want %v", err, ErrNoRestoreMarker)
 				}
-			} else {
+			default:
 				// Catches missing marker while database is being swapped.
 				if !markerExists {
 					t.Fatalf("step %s: marker must be present", step)

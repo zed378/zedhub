@@ -5,6 +5,7 @@ package backup
 import "os"
 
 func syncDir(dir string) error {
+	// #nosec G304 -- directory that root configured.
 	f, err := os.Open(dir)
 	if err != nil {
 		return err

@@ -78,7 +78,8 @@ func ParseRecipients(r io.Reader) ([]*age.X25519Recipient, error) {
 		if !bytes.HasPrefix(line, []byte(recipientPrefix)) {
 			return nil, ErrInvalidRecipients
 		}
-		rec, err := age.ParseX25519Recipient(string(line))
+		//lint:ignore SA1019 the age of the supported distributions has no post-quantum keys (PG-67)
+		rec, err := age.ParseX25519Recipient(string(line)) //nolint:staticcheck // see above
 		if err != nil {
 			return nil, ErrInvalidRecipients
 		}

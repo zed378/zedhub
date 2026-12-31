@@ -25,7 +25,8 @@ type backupHost struct {
 
 func newBackupHost(t *testing.T) *backupHost {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	//lint:ignore SA1019 the age of the supported distributions has no post-quantum keys (PG-67)
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // see above
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,8 @@ func TestRestoreOnCleanHostFromStandardInput(t *testing.T) {
 func TestRestoreRefusals(t *testing.T) {
 	h := newBackupHost(t)
 	from := h.backup()
-	other, err := age.GenerateX25519Identity()
+	//lint:ignore SA1019 the age of the supported distributions has no post-quantum keys (PG-67)
+	other, err := age.GenerateX25519Identity() //nolint:staticcheck // see above
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -87,7 +87,7 @@ func isOwnTempName(name string) bool {
 	hexPart := name[len(tempPrefix) : len(name)-len(tempSuffix)]
 	for i := 0; i < len(hexPart); i++ {
 		c := hexPart[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -122,6 +122,7 @@ func WriteBackup(ctx context.Context, dir string, now time.Time, recipients []*a
 	}
 	tmpPath := filepath.Join(dir, tempPrefix+hex.EncodeToString(raw[:])+tempSuffix)
 
+	// #nosec G304 -- random name in the backup directory that root configured.
 	tmpFile, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", ErrStorage

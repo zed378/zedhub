@@ -118,8 +118,7 @@ func brSetupFixture(t *testing.T, ctx context.Context, dbPath string) (*Store, b
 
 	enroll := func(seed byte, name string, ip4 byte) store.ID {
 		opID := []byte("op-" + name)
-		var static4 [4]byte
-		static4 = [4]byte{100, 64, 0, ip4}
+		static4 := [4]byte{100, 64, 0, ip4}
 		var static6 [16]byte
 		static6[0], static6[1], static6[3], static6[15] = 0xfd, 0x00, 0x01, ip4
 		res, err := s.EnrollNode(ctx, store.EnrollNodeParams{
@@ -474,8 +473,7 @@ func TestPrepareRestoreMutationsAndSecondRun(t *testing.T) {
 	}
 
 	// Pre-auth key is refused by EnrollNode.
-	var s4 [4]byte
-	s4 = [4]byte{100, 64, 0, 99}
+	s4 := [4]byte{100, 64, 0, 99}
 	var s6 [16]byte
 	s6[0], s6[3], s6[15] = 0xfd, 1, 99
 	if _, err := rs.EnrollNode(ctx, store.EnrollNodeParams{

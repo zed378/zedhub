@@ -126,6 +126,7 @@ func Replace(ctx context.Context, dbPath, stamp string) error {
 		}
 	}
 
+	// #nosec G304 -- fixed suffix on the database path that root configured.
 	f, err := os.OpenFile(candidate, os.O_RDWR, 0)
 	if err != nil {
 		return ErrStorage
@@ -179,6 +180,7 @@ func Resume(ctx context.Context, dbPath string) error {
 		return ErrInvalidMarker
 	}
 
+	// #nosec G304 -- fixed suffix on the database path that root configured.
 	f, err := os.Open(marker)
 	if err != nil {
 		return ErrStorage
@@ -279,6 +281,7 @@ func writeMarker(marker, stamp string) error {
 	if err := removeIfPresent(tmp); err != nil {
 		return ErrStorage
 	}
+	// #nosec G304 -- fixed suffix on the database path that root configured.
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return ErrStorage

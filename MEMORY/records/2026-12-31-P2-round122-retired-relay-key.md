@@ -17,4 +17,7 @@
 
 ## Gates
 
-@@GATES@@
+Results for `08207b2`:
+
+- Laptop: the full lint passed.
+- Lab VM: `make check`, `go test -race ./...`, the root tests of `test/abuse` and the agent, the packet tests in network namespaces, and the overlay lab passed.

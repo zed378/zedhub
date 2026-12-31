@@ -28,7 +28,7 @@ Measures:
   storm  Q-02 reconnect storm (5 networks x 50 nodes): restart controller,
          record time to 50/95/100%, controller peak RSS, and refusals.
   relay  zedhub-relay CPU seconds and RSS for a fixed relayed payload
-         (default 200 MB at 1200-byte ICMP payload using ping).
+         (default 50 MB at 1200-byte ICMP payload using ping).
 Writes one JSON file (memory.json) with raw samples and host facts, without
 secrets, host addresses, or hostname. Only existing targets are judged
 (controller RSS <= 256 MiB); all other measures report "no target".
@@ -38,7 +38,7 @@ EOF
 
 OUTPUT_DIR=
 STEP_SELECT=all
-RELAY_TRAFFIC_MB=200
+RELAY_TRAFFIC_MB=50
 SETTLE_SECONDS=5
 
 while (($#)); do
@@ -277,7 +277,7 @@ start_agent_relay_env() {
   relay_wait_for_log "$ctrl_log" "$CTRL_PID" 0 "zedhub-controller listening on" 15 "controller"
 
   lab_ns_exec "$SVC_NS" "$CTRL_BIN" admin bootstrap --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" >/dev/null
-  lab_ns_exec "$SVC_NS" "$CTRL_BIN" admin relay-key generate --relay-key-dir "$RELAY_KEY_DIR" >/dev/null
+  lab_ns_exec "$SVC_NS" "$CTRL_BIN" admin relay-key generate --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" --relay-key-dir "$RELAY_KEY_DIR" >/dev/null
   local net_out
   net_out=$(lab_ns_exec "$SVC_NS" "$CTRL_BIN" admin network create --db "$CTRL_DB_PATH" --pepper-file "$PEPPER_FILE" --name net1 --ipv4-prefix 100.64.10.0/24)
   NETWORK_ID=$(mem_extract_field "$net_out" id)
@@ -571,12 +571,12 @@ with open(sys.argv[2], "w", encoding="utf-8") as f:
     json.dump(raw, f, indent=2)
 PY
     local rss_target p50 p95 p100 refusals
-    read -r rss_target p50 p95 p100 refusals < <(python3 - "$STORM_JSON" <<'PY'
+    IFS=' ' read -r p50 p95 p100 refusals rss_target < <(python3 - "$STORM_JSON" <<'PY'
 import json, sys
 with open(sys.argv[1], "r", encoding="utf-8") as f:
     d = json.load(f)
 m = d["milestones"]
-print(d["controller_rss_target"], m["time_to_50pct_ms"], m["time_to_95pct_ms"], m["time_to_100pct_ms"], d["reconnect_refusals"])
+print(m["time_to_50pct_ms"], m["time_to_95pct_ms"], m["time_to_100pct_ms"], d["reconnect_refusals"], d["controller_rss_target"])
 PY
 )
     relay_record "$CURRENT_STEP" "PASS" "p50_ms=${p50} p95_ms=${p95} p100_ms=${p100} refusals=${refusals} controller_rss_target=${rss_target}"
@@ -600,18 +600,29 @@ run_step_relay() {
   local ping_count=$(((target_bytes + (pkt_bytes * 2) - 1) / (pkt_bytes * 2)))
   local ping_log="$ENV_DIR/ping-relay-load.txt"
 
-  # Warm up the relay path so setup overhead is excluded from the transfer delta.
-  lab_ns_exec "$MEMBER_A_NS" ping -n -c 1 -W 2 -s 64 "$NODE_B_V4" >/dev/null 2>&1 || true
+  # The transfer starts after 20 answers in a row, so the time until the path
+  # works is measured on its own and not as loss.
+  local warm0 warm_ms warm_ok=0
+  warm0=$(relay_now_ms)
+  while (($(relay_now_ms) - warm0 < 60000)); do
+    if lab_ns_exec "$MEMBER_A_NS" ping -n -q -c 20 -i 0.05 -W 1 -s "$pkt_bytes" "$NODE_B_V4" 2>/dev/null | grep -q ' 0% packet loss'; then
+      warm_ok=1; break
+    fi
+  done
+  ((warm_ok)) || lab_die "relay path not steady after 60 s"
+  warm_ms=$(($(relay_now_ms) - warm0))
 
   local fwd_before fwd_after u0 s0 clk rss0 hwm0 u1 s1 rss1 hwm1 t0_ms t1_ms
   fwd_before=$(relay_metric "$RELAY1_NS" "$RELAY_METRICS" 'zedhub_relay_forwarded_bytes_total{reason="sent"}' 2>/dev/null || echo -1)
   read -r u0 s0 clk rss0 hwm0 < <(mem_proc_cpu_and_mem "$RELAY_PID")
   t0_ms=$(relay_now_ms)
 
+  # An agent remembers at most 2048 echo requests for 5 s and drops the rest
+  # (ADR-055), so a flood ping would measure that limit and not the relay.
   local remaining=$((RUN_DEADLINE - SECONDS))
   ((remaining > 10)) || lab_die "insufficient budget for relay step"
   lab_ns_exec "$MEMBER_A_NS" timeout -k 5s "${remaining}s" \
-    ping -n -f -q -c "$ping_count" -s "$pkt_bytes" "$NODE_B_V4" > "$ping_log" 2>&1 || true
+    ping -n -q -i 0.003 -c "$ping_count" -s "$pkt_bytes" "$NODE_B_V4" > "$ping_log" 2>&1 || true
 
   t1_ms=$(relay_now_ms)
   read -r u1 s1 _ rss1 hwm1 < <(mem_proc_cpu_and_mem "$RELAY_PID")
@@ -628,22 +639,23 @@ run_step_relay() {
   RELAY_JSON="$FIXTURE_DIR/step-relay.json"
   python3 - "$RELAY_JSON" "$RELAY_TRAFFIC_MB" "$pkt_bytes" "$target_bytes" "$tx" "$rx" "$lost" \
     "$delivered" "$fwd_delta" "$((t1_ms - t0_ms))" "$((u1 - u0))" "$((s1 - s0))" "$clk" \
-    "$rss0" "$rss1" "$hwm1" <<'PY'
+    "$rss0" "$rss1" "$hwm1" "$warm_ms" <<'PY'
 import json, sys
 
 (out_path, mb, pkt_b, target_b, tx, rx, lost, delivered, fwd_delta,
- elapsed_ms, du, ds, clk, rss0, rss1, hwm1) = sys.argv[1:17]
+ elapsed_ms, du, ds, clk, rss0, rss1, hwm1, warm_ms) = sys.argv[1:18]
 clk_f = float(clk)
 cpu_u = int(du) / clk_f if clk_f > 0 else -1.0
 cpu_s = int(ds) / clk_f if clk_f > 0 else -1.0
 cpu_t = cpu_u + cpu_s if cpu_u >= 0 else -1.0
-status = "passed" if int(rx) > 0 and int(fwd_delta) > 0 else "failed"
+status = "passed" if int(rx) * 100 >= int(tx) * 99 > 0 and int(fwd_delta) > 0 else "failed"
 doc = {
     "status": status,
     "traffic_tool": "ping",
     "target_traffic_mb": int(mb),
     "target_traffic_bytes": int(target_b),
     "packet_size_bytes": int(pkt_b),
+    "path_steady_after_ms": int(warm_ms),
     "ping_tx": int(tx),
     "ping_rx": int(rx),
     "ping_lost": int(lost),

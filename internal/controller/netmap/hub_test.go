@@ -620,3 +620,210 @@ func TestCompileDelta_DetectsAdditivePeerViewField(t *testing.T) {
 		t.Fatalf("compileDelta dropped PeerView change with additive field: %+v", delta)
 	}
 }
+
+func TestOutboxFloor_TracksPollerAndSubscribers(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	idB := fixtureID(t, "33333333-3333-4333-8333-333333333333")
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+
+	h := &Hub{
+		subs: make(map[store.ID]*subscriberState),
+	}
+	if floor, ok := h.OutboxFloor(); ok || floor != 0 {
+		t.Fatalf("uninitialized OutboxFloor() = (%d, %v), want (0, false)", floor, ok)
+	}
+
+	h.posInit = true
+	h.lastPolledPos = 20
+	if floor, ok := h.OutboxFloor(); !ok || floor != 20 {
+		t.Fatalf("poller-only OutboxFloor() = (%d, %v), want (20, true)", floor, ok)
+	}
+
+	// Uninitialized subscriber (between registration and snapshot) defers pruning.
+	pending := &subscriberState{networkID: netA, nodeID: idA}
+	h.subs[idA] = pending
+	if floor, ok := h.OutboxFloor(); ok || floor != 0 {
+		t.Fatalf("pending subscriber OutboxFloor() = (%d, %v), want (0, false)", floor, ok)
+	}
+
+	// Stalled subscriber behind the poller pins the floor at its last delivered pos.
+	pending.floorSet = true
+	pending.floorPos = 10
+	if floor, ok := h.OutboxFloor(); !ok || floor != 10 {
+		t.Fatalf("stalled subscriber OutboxFloor() = (%d, %v), want (10, true)", floor, ok)
+	}
+
+	// Lowest subscriber wins across multiple subscribers.
+	subB := &subscriberState{networkID: netA, nodeID: idB, floorSet: true, floorPos: 7}
+	h.subs[idB] = subB
+	if floor, ok := h.OutboxFloor(); !ok || floor != 7 {
+		t.Fatalf("two-subscriber OutboxFloor() = (%d, %v), want (7, true)", floor, ok)
+	}
+
+	// Poll unavailable fails closed.
+	h.pollUnavailable = true
+	if floor, ok := h.OutboxFloor(); ok || floor != 0 {
+		t.Fatalf("unavailable OutboxFloor() = (%d, %v), want (0, false)", floor, ok)
+	}
+	h.pollUnavailable = false
+
+	// Failing delta send must not advance floorPos; succeeding send advances it.
+	delete(h.subs, idB)
+	const nowUnix = int64(1000)
+	prevSnap, err := compileSnapshotView(&store.NetmapSnapshotInput{Recipient: recA}, nowUnix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recB := makeHubTestRecord(netA, idB, 2, store.NodeStateActive, 200000, "198.51.100.2:51820")
+	repo := &staticSnapshotRepo{
+		snap: &store.NetmapSnapshotInput{
+			Recipient:      recA,
+			Peers:          []store.PeerSnapshot{{Node: recB.Node, ActiveKey: recB.ActiveKey, Allocation: recB.Allocation, MayInitiateEcho: true}},
+			PolicyRevision: 2,
+		},
+	}
+	h.repo = repo
+	h.now = func() time.Time { return time.Unix(nowUnix, 0).UTC() }
+	pending.protocolMajor = controlproto.SupportedProtocolMajor
+	pending.protocolMinor = controlproto.SupportedProtocolMinor
+	pending.historyEpoch = 1<<32 | 1
+	pending.seq = 1
+	pending.policyRevision = 1
+	pending.highWaterCommitPos = 10
+	pending.lastView = prevSnap
+	pending.initialized = true
+	pending.sendFn = func(*controlv1.NetmapEnvelope) error { return errors.New("stalled send") }
+
+	if err := h.applyEventToSubscriberLocked(t.Context(), pending, store.OutboxEvent{CommitPos: 15, NetworkID: netA}); err == nil {
+		t.Fatal("expected send failure")
+	}
+	if floor, ok := h.OutboxFloor(); !ok || floor != 10 {
+		t.Fatalf("floor after failed send = (%d, %v), want (10, true)", floor, ok)
+	}
+
+	pending.highWaterCommitPos = 10
+	pending.sendFn = func(*controlv1.NetmapEnvelope) error { return nil }
+	if err := h.applyEventToSubscriberLocked(t.Context(), pending, store.OutboxEvent{CommitPos: 15, NetworkID: netA}); err != nil {
+		t.Fatalf("applyEventToSubscriberLocked() = %v", err)
+	}
+	if floor, ok := h.OutboxFloor(); !ok || floor != 15 {
+		t.Fatalf("floor after delivered send = (%d, %v), want (15, true)", floor, ok)
+	}
+}
+
+func TestOutboxFloor_ConcurrentRegistrationLosesNoEvent(t *testing.T) {
+	netA := fixtureID(t, "11111111-1111-4111-8111-111111111111")
+	idA := fixtureID(t, "22222222-2222-4222-8222-222222222222")
+	recA := makeHubTestRecord(netA, idA, 1, store.NodeStateActive, 200000, "")
+	const iterations = 200
+
+	for i := range iterations {
+		var mu sync.Mutex
+		var nextPos int64 = 10
+		var events []store.OutboxEvent
+		var snapshotHW int64
+		var prunedFloor atomic.Int64
+		prunedFloor.Store(-1)
+
+		repo := &concurrentOutboxRepo{
+			readSnap: func(context.Context, store.ID, store.ID) (*store.NetmapSnapshotInput, error) {
+				mu.Lock()
+				hw := nextPos
+				snapshotHW = hw
+				mu.Unlock()
+				return &store.NetmapSnapshotInput{
+					Recipient:          recA,
+					PolicyRevision:     1,
+					HighWaterCommitPos: hw,
+				}, nil
+			},
+			listAfter: func(_ context.Context, _ store.ID, after int64, _ int) ([]store.OutboxEvent, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				var out []store.OutboxEvent
+				for _, ev := range events {
+					if ev.CommitPos > after {
+						out = append(out, ev)
+					}
+				}
+				return out, nil
+			},
+			latest: func(context.Context) (int64, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return nextPos, nil
+			},
+		}
+
+		h, err := NewHub(HubConfig{
+			Repo:         repo,
+			HistoryEpoch: 7,
+			Now:          func() time.Time { return time.Unix(1000, 0).UTC() },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		sub := &subscriberState{
+			networkID:     netA,
+			nodeID:        idA,
+			protocolMajor: controlproto.SupportedProtocolMajor,
+			protocolMinor: controlproto.SupportedProtocolMinor,
+			historyEpoch:  h.currentEpoch(),
+			cancel:        func() {},
+			sendFn:        func(*controlv1.NetmapEnvelope) error { return nil },
+		}
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			sub.mu.Lock()
+			h.subsMu.Lock()
+			h.subs[idA] = sub
+			h.subsMu.Unlock()
+			err := h.initializeSubscriberLocked(t.Context(), sub)
+			sub.mu.Unlock()
+			if err != nil {
+				t.Errorf("iter %d init: %v", i, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			if floor, ok := h.OutboxFloor(); ok {
+				prunedFloor.Store(floor)
+			}
+		}()
+		close(start)
+		wg.Wait()
+
+		// A floor returned during registration must never exceed the subscriber's
+		// snapshot high-water mark.
+		if f := prunedFloor.Load(); f >= 0 && f > snapshotHW {
+			t.Fatalf("iter %d: OutboxFloor=%d exceeded subscriber snapshot HighWaterCommitPos=%d", i, f, snapshotHW)
+		}
+	}
+}
+
+type concurrentOutboxRepo struct {
+	store.Repository
+	readSnap  func(context.Context, store.ID, store.ID) (*store.NetmapSnapshotInput, error)
+	listAfter func(context.Context, store.ID, int64, int) ([]store.OutboxEvent, error)
+	latest    func(context.Context) (int64, error)
+}
+
+func (r *concurrentOutboxRepo) ReadNetworkSnapshotForNode(ctx context.Context, netID, nodeID store.ID) (*store.NetmapSnapshotInput, error) {
+	return r.readSnap(ctx, netID, nodeID)
+}
+
+func (r *concurrentOutboxRepo) ListOutboxAfter(ctx context.Context, netID store.ID, after int64, limit int) ([]store.OutboxEvent, error) {
+	return r.listAfter(ctx, netID, after, limit)
+}
+
+func (r *concurrentOutboxRepo) LatestOutboxCommitPos(ctx context.Context) (int64, error) {
+	return r.latest(ctx)
+}

@@ -18,6 +18,8 @@ const (
 	MaxPageLimit = 200
 	// DefaultRetryRetentionSeconds is the 30-day initial retention window for enrollment retry bindings (ADR-061).
 	DefaultRetryRetentionSeconds = int64(30 * 24 * 60 * 60)
+	// DefaultOutboxRetentionSeconds is the 30-day initial retention window for netmap_outbox (ADR-061).
+	DefaultOutboxRetentionSeconds = int64(30 * 24 * 60 * 60)
 	// MaxSignedRevision is 2^63-1; SQLite INTEGER is signed so policy_revision refuses increments at this value (ADR-061).
 	MaxSignedRevision = uint64(math.MaxInt64)
 	// MaxClientOpIDLen is the upper bound on client_op_id length in enrollment_retry_bindings (ADR-061).

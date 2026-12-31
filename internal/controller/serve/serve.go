@@ -274,7 +274,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	events.Start(nil)
 
-	runErr := runLifecycle(ctx, srv, &maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now, events: events, meter: meter}, ln)
+	runErr := runLifecycle(ctx, srv, &maintainedPublisher{controllerPublisher: hub, repo: cfg.Repo, now: now, events: events, meter: meter, outboxFloor: hub.OutboxFloor}, ln)
 	events.Shutdown(runErr)
 	return runErr
 }

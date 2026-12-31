@@ -3,19 +3,26 @@ package serve
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/zed378/zedhub/internal/controller/netmap"
 	"github.com/zed378/zedhub/internal/controller/store"
+	"github.com/zed378/zedhub/internal/controller/store/sqlite"
+	"github.com/zed378/zedhub/internal/controller/transport"
 )
 
 type retentionRepo struct {
-	pruneAudit func(store.PruneAuditParams) (int64, error)
+	pruneAudit  func(store.PruneAuditParams) (int64, error)
+	pruneOutbox func(store.PruneOutboxParams) (int64, error)
 	store.Repository
 	prune            func(ctx context.Context, now int64) error
 	pruneRevocations func(ctx context.Context, now int64) error
@@ -71,6 +78,16 @@ func (r retentionRepo) PruneAuditEvents(_ context.Context, p store.PruneAuditPar
 		return 0, nil
 	}
 	return r.pruneAudit(p)
+}
+
+func (r retentionRepo) PruneOutbox(_ context.Context, p store.PruneOutboxParams) (int64, error) {
+	if p.Limit != 1000 {
+		panic("unexpected maintenance limit")
+	}
+	if r.pruneOutbox == nil {
+		return 0, nil
+	}
+	return r.pruneOutbox(p)
 }
 
 func (r retentionRepo) PruneExpiredRelayRevocations(ctx context.Context, now int64, limit int) (int64, error) {
@@ -355,4 +372,223 @@ func TestAuditRetentionSchedule(t *testing.T) {
 	pass(start+2+3599, 0, 3, nil)
 	pass(start+2+3600, 0, 4, nil)
 	pass(start-90000, 0, 5, nil) // The clock went back by more than a day.
+}
+
+// ADR-061: old outbox rows below the live floor go away once an hour, and at
+// once while a full batch is returned.
+func TestOutboxRetentionSchedule(t *testing.T) {
+	const start = int64(1_800_000_000)
+	now, calls, deleted := start, 0, int64(store.MaxMaintenanceBatchRows)
+	floor, floorOK := int64(42), true
+	var last store.PruneOutboxParams
+	p := &maintainedPublisher{
+		now:         func() time.Time { return time.Unix(now, 0) },
+		outboxFloor: func() (int64, bool) { return floor, floorOK },
+		repo: retentionRepo{
+			prune: func(context.Context, int64) error { return nil },
+			pruneOutbox: func(in store.PruneOutboxParams) (int64, error) {
+				calls, last = calls+1, in
+				if deleted < 0 {
+					return 0, store.ErrBusy
+				}
+				return deleted, nil
+			},
+		},
+	}
+	pass := func(at, result int64, wantCalls int, wantErr error) {
+		t.Helper()
+		now, deleted = at, result
+		if err := p.pass(t.Context()); !errors.Is(err, wantErr) || calls != wantCalls {
+			t.Fatalf("at %d: %d calls and error %v, want %d and %v", at-start, calls, err, wantCalls, wantErr)
+		}
+	}
+
+	// Clock before retention window prunes nothing.
+	pass(store.DefaultOutboxRetentionSeconds-1, 0, 0, nil)
+
+	// Unknown floor prunes nothing.
+	floorOK = false
+	pass(start, 0, 0, nil)
+	floorOK = true
+
+	// Full batch continues immediately on the next pass; error does not advance nextOutbox.
+	pass(start, store.MaxMaintenanceBatchRows, 1, nil)
+	pass(start+1, -1, 2, store.ErrBusy)
+	pass(start+2, 7, 3, nil)
+	if last.CutoffUnix != start+2-store.DefaultOutboxRetentionSeconds || !last.HasActiveSequencers || last.MinActiveCommitPos == nil || *last.MinActiveCommitPos != 42 {
+		t.Fatalf("prune parameters %+v", last)
+	}
+
+	// Short batch sleeps for one hour, unless the clock jumps back past the interval.
+	pass(start+3, 0, 3, nil)
+	pass(start+2+3599, 0, 3, nil)
+	pass(start+2+3600, 0, 4, nil)
+	pass(start-90000, 0, 5, nil)
+
+	// Missing floor callback prunes nothing.
+	p.outboxFloor = nil
+	pass(start+10000, 0, 5, nil)
+}
+
+func TestOutboxRetention_FailingPruneDoesNotStopController(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		joined := make(chan struct{})
+		var log bytes.Buffer
+		var attempts int
+		worker := &maintainedPublisher{
+			controllerPublisher: retentionPublisher{joined: joined},
+			outboxFloor:         func() (int64, bool) { return 10, true },
+			repo: retentionRepo{
+				prune: func(context.Context, int64) error { return nil },
+				pruneOutbox: func(store.PruneOutboxParams) (int64, error) {
+					attempts++
+					if attempts <= 2 {
+						return 0, errors.New("sensitive outbox failure")
+					}
+					return 0, nil
+				},
+			},
+			now:    time.Now,
+			events: NewEventLogger(&log),
+		}
+		done := make(chan error, 1)
+		go func() { done <- worker.Run(ctx) }()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Fatalf("outbox prune failure stopped the publisher: %v", err)
+		default:
+		}
+		if attempts != 3 {
+			t.Fatalf("attempts = %d, want 3 (2 failures + 1 recovery)", attempts)
+		}
+		cancel()
+		if err := <-done; !onlyPublisherStop(err, context.Canceled) {
+			t.Fatalf("stop = %v", err)
+		}
+		assertJoined(t, joined)
+		out := log.String()
+		if strings.Contains(out, "sensitive") {
+			t.Fatalf("outbox prune diagnostic leaked into log: %s", out)
+		}
+		if got := strings.Count(out, "event=maintenance outcome=failure reason=failure"); got != 2 {
+			t.Fatalf("failure events = %d, want 2\n%s", got, out)
+		}
+		if got := strings.Count(out, "event=maintenance outcome=success reason=none"); got != 1 {
+			t.Fatalf("recovery events = %d, want 1\n%s", got, out)
+		}
+	})
+}
+
+func TestOutboxRetention_EmptyOutboxRestartAndRevocation(t *testing.T) {
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "controller.db")
+	s, err := sqlite.Open(ctx, sqlite.Config{Path: dbPath})
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	const t0 = int64(1_800_000_000)
+	netID, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateNetwork(ctx, store.CreateNetworkParams{
+		NetworkID: netID, Name: "mesh", IPv4Prefix: "100.64.0.0/24", IPv6ULAPrefix: "fd00:1:2::/48",
+		NodeKeyLifetimeS: store.DefaultNodeKeyLifetimeSeconds, NowUnix: t0,
+		Audit: store.AuditInput{Actor: "test", Action: store.AuditActionNetworkCreate, TargetType: "network", TargetID: &netID, Outcome: "success", OccurredAt: t0},
+	}); err != nil {
+		t.Fatalf("CreateNetwork: %v", err)
+	}
+
+	var pepper, salt [32]byte
+	copy(pepper[:], "0123456789abcdef0123456789abcdef")
+	copy(salt[:], "abcdef0123456789abcdef0123456789")
+	token := []byte("zhpa_test_token_for_outbox_restart_0000000000")
+	mac := hmac.New(sha256.New, pepper[:])
+	mac.Write(token)
+	var lookupTag [32]byte
+	copy(lookupTag[:], mac.Sum(nil))
+	sum := sha256.New()
+	sum.Write(salt[:])
+	sum.Write(token)
+	var verifier [32]byte
+	copy(verifier[:], sum.Sum(nil))
+
+	credID, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreatePreAuthCredential(ctx, store.CreatePreAuthCredentialParams{
+		CredentialID: credID, NetworkID: netID, VerifierVersion: 1,
+		Salt: salt, LookupTag: lookupTag, Verifier: verifier,
+		CreatedAt: t0, ExpiresAt: t0 + 3600, CreatedBy: "test",
+		Audit: store.AuditInput{Actor: "test", Action: store.AuditActionPreAuthCreate, TargetType: "preauth_key", TargetID: &credID, Outcome: "success", OccurredAt: t0},
+	}); err != nil {
+		t.Fatalf("CreatePreAuthCredential: %v", err)
+	}
+
+	res, err := s.EnrollNode(ctx, store.EnrollNodeParams{
+		NetworkID: netID, ClientOpID: []byte("op-1"),
+		MachinePubKey: [32]byte{1}, NodePubKey: [32]byte{2}, NodeName: "alpha",
+		PresentedToken: token, Pepper: pepper, NowUnix: t0, RetryRetention: store.DefaultRetryRetentionSeconds,
+		AllocateIPs: func(string, string, [][4]byte, [][16]byte) ([4]byte, [16]byte, error) {
+			return [4]byte{100, 64, 0, 1}, [16]byte{0xfd, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0}, nil
+		},
+		Audit: store.AuditInput{Actor: "test", Action: store.AuditActionNodeEnroll, TargetType: "node", Outcome: "success", OccurredAt: t0},
+	})
+	if err != nil {
+		t.Fatalf("EnrollNode: %v", err)
+	}
+	nodeID := res.Node.Node.NodeID
+
+	// Prune everything so netmap_outbox is completely empty.
+	deleted, err := s.PruneOutbox(ctx, store.PruneOutboxParams{
+		CutoffUnix: t0 + store.DefaultOutboxRetentionSeconds + 1,
+		Limit:      store.MaxMaintenanceBatchRows,
+	})
+	if err != nil || deleted == 0 {
+		t.Fatalf("PruneOutbox() = (%d, %v), want (>0, nil)", deleted, err)
+	}
+	if latest, err := s.LatestOutboxCommitPos(ctx); err != nil || latest != 0 {
+		t.Fatalf("LatestOutboxCommitPos after full prune = (%d, %v), want (0, nil)", latest, err)
+	}
+
+	// Restart a fresh hub against the empty outbox.
+	reg := transport.NewStreamRegistry(16, transport.NewAdmissionController(nil))
+	hub, err := netmap.NewHubContext(ctx, netmap.HubConfig{
+		Repo: s, Registry: reg, HistoryEpoch: 1,
+		Now: func() time.Time { return time.Unix(t0+store.DefaultOutboxRetentionSeconds+10, 0).UTC() },
+	})
+	if err != nil {
+		t.Fatalf("NewHubContext: %v", err)
+	}
+	if floor, ok := hub.OutboxFloor(); !ok || floor != 0 {
+		t.Fatalf("restarted hub OutboxFloor() = (%d, %v), want (0, true)", floor, ok)
+	}
+
+	// Disable (revoke) the node; SQLite AUTOINCREMENT assigns commit_pos > 0.
+	revokeAt := t0 + store.DefaultOutboxRetentionSeconds + 10
+	if _, err := s.TransitionNodeState(ctx, store.TransitionNodeStateParams{
+		NetworkID: netID, NodeID: nodeID, ToState: store.NodeStateDisabled, NowUnix: revokeAt,
+		Audit: store.AuditInput{Actor: "test", Action: store.AuditActionNodeDisable, TargetType: "node", TargetID: &nodeID, Outcome: "success", OccurredAt: revokeAt},
+	}); err != nil {
+		t.Fatalf("TransitionNodeState: %v", err)
+	}
+
+	// Polling from 0 must observe the new revocation event.
+	events, err := s.ListOutboxEventsAfter(ctx, 0, 10)
+	if err != nil || len(events) != 1 || events[0].ChangeKind != "node.state.disabled" || events[0].CommitPos <= res.CommitPos {
+		t.Fatalf("ListOutboxEventsAfter(0) = (%+v, %v), want single node.state.disabled after %d", events, err, res.CommitPos)
+	}
+	if err := hub.PollOnce(ctx); err != nil {
+		t.Fatalf("PollOnce: %v", err)
+	}
+	if floor, ok := hub.OutboxFloor(); !ok || floor != events[0].CommitPos {
+		t.Fatalf("OutboxFloor after revocation poll = (%d, %v), want (%d, true)", floor, ok, events[0].CommitPos)
+	}
 }

@@ -108,6 +108,11 @@ type subscriberState struct {
 	lastView           *controlv1.NetmapSnapshot
 	overlay            []netip.Prefix
 	initialized        bool
+
+	// floorPos and floorSet are guarded by Hub.subsMu so OutboxFloor never
+	// acquires sub.mu (which would invert the sub.mu -> subsMu lock order).
+	floorPos int64
+	floorSet bool
 }
 
 // NewHub constructs a fail-closed controller netmap Hub.
@@ -265,6 +270,34 @@ func (h *Hub) setPollUnavailable(unavailable bool) {
 			delete(h.subs, id)
 		}
 	}
+}
+
+// OutboxFloor returns the lowest outbox commit position that a live reader
+// still needs: the poller, every active subscriber, and any subscription
+// between its snapshot and catch-up. It returns (0, false) while the floor is
+// not known.
+func (h *Hub) OutboxFloor() (int64, bool) {
+	h.pollMu.Lock()
+	defer h.pollMu.Unlock()
+	if !h.posInit {
+		return 0, false
+	}
+	floor := h.lastPolledPos
+
+	h.subsMu.Lock()
+	defer h.subsMu.Unlock()
+	if h.pollUnavailable {
+		return 0, false
+	}
+	for _, sub := range h.subs {
+		if !sub.floorSet {
+			return 0, false
+		}
+		if sub.floorPos < floor {
+			floor = sub.floorPos
+		}
+	}
+	return floor, true
 }
 
 func (h *Hub) ensureInitialCommitPos(ctx context.Context) error {
@@ -440,6 +473,10 @@ func (h *Hub) initializeSubscriberLocked(ctx context.Context, sub *subscriberSta
 	sub.lastView = snapMsg
 	sub.overlay = overlayPrefixes(snapInput.Network)
 	sub.initialized = true
+	h.subsMu.Lock()
+	sub.floorPos = snapInput.HighWaterCommitPos
+	sub.floorSet = true
+	h.subsMu.Unlock()
 
 	// Catch up any commits committed between ReadNetworkSnapshotForNode and poller observation.
 	for {
@@ -572,7 +609,15 @@ func (h *Hub) applyEventToSubscriberLocked(ctx context.Context, sub *subscriberS
 	// ADR-051/067: a read-ahead snapshot must not skip queued revocations
 	// of this stream, even if membership has since become active again.
 	sub.highWaterCommitPos = ev.CommitPos
-	return h.sendDeltaLocked(sub, nextSnap, rev, now)
+	if err := h.sendDeltaLocked(sub, nextSnap, rev, now); err != nil {
+		return err
+	}
+	h.subsMu.Lock()
+	if sub.floorSet && sub.floorPos < ev.CommitPos {
+		sub.floorPos = ev.CommitPos
+	}
+	h.subsMu.Unlock()
+	return nil
 }
 
 // sendDeltaLocked sends the difference between the last sent view and nextSnap.

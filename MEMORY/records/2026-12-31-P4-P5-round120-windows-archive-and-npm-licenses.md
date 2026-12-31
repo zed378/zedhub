@@ -16,7 +16,14 @@ A person did not follow `INSTALL.txt`, but its steps were run on the Windows 11 
 
 ## Tests
 
-@@TESTS@@
+The packages were built from `7397b91` with a real console and the real `wintun.dll`.
+
+| Test | What it shows |
+|---|---|
+| `test/packages` | Paths, modes and contents of every package, the license texts of the npm packages, the SBOM, the zip archive, and a second build with the same bytes |
+| `test/package-tools`, `test/release-tools`, `internal/release` | A wrong or missing DLL, a console without lock file or installed packages, an SBOM that does not match |
+
+The first run of `test/packages` failed: it did not expect the npm licenses, because it had only met packages with the placeholder page. The packages were right. The test now compares these texts too.
 
 ## Open
 
@@ -29,4 +36,14 @@ Two units were drafted by `agy` agents, then reviewed, corrected and run here.
 
 ## Gates
 
-@@GATES@@
+All results are for `7397b91`; later commits of this round change this record only.
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | Lab VM | Pass |
+| `go test -race ./...` | Lab VM | Pass |
+| Agent and abuse tests as root | Lab VM | Pass |
+| Overlay lab (`test/lab/overlay/run.sh`) | Lab VM | Pass |
+| Package tests on the built packages | Windows laptop | Pass |
+| Lint for Linux and Windows, gosec, govulncheck, gitleaks, protocol check, builds | Windows laptop | Pass |
+| Playwright: Chromium 38, Firefox 14, WebKit 14 tests | Windows laptop | Pass |

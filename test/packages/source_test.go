@@ -58,6 +58,31 @@ func TestAB20_ServiceHardening(t *testing.T) {
 	}
 }
 
+// AB-22: the backup run has no network and writes only below the state folders.
+func TestAB22_BackupUnits(t *testing.T) {
+	unit := string(source(t, "deploy/systemd/zedhub-controller-backup.service"))
+	for _, line := range []string{
+		"Type=oneshot", "User=root", "ConditionPathExists=/etc/zedhub/backup-recipients.txt",
+		"ExecStart=/usr/bin/zedhub-controller admin backup $ZEDHUB_BACKUP_OPTIONS",
+		"StateDirectory=zedhub/controller zedhub/backups", "StateDirectoryMode=0700", "UMask=0077",
+		"CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateNetwork=yes",
+		"RestrictAddressFamilies=AF_UNIX", "LimitCORE=0",
+	} {
+		if !strings.Contains("\n"+unit, "\n"+line+"\n") {
+			t.Errorf("missing %s", line)
+		}
+	}
+	if strings.Contains(unit, "[Install]") || strings.Contains(unit, "identity") {
+		t.Error("the run must be started by the timer and must not know an identity")
+	}
+	timer := string(source(t, "deploy/systemd/zedhub-controller-backup.timer"))
+	for _, line := range []string{"OnCalendar=daily", "Persistent=true", "WantedBy=timers.target"} {
+		if !strings.Contains(timer, line+"\n") {
+			t.Errorf("missing %s", line)
+		}
+	}
+}
+
 func TestAB21_ControllerEnvironmentOnlyOptionsAndPaths(t *testing.T) {
 	data := string(source(t, "deploy/package/controller.env"))
 	want := "ZEDHUB_CONTROLLER_OPTIONS=\"--db /var/lib/zedhub/controller/controller.db --pepper-file /etc/zedhub/controller.pepper --tls-cert /etc/zedhub/controller.crt --tls-key /etc/zedhub/controller.key --listen 127.0.0.1:8443 --controller-id controller.example.invalid\""
@@ -144,6 +169,7 @@ func TestMaintainerScriptLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			script := bytes.ReplaceAll(source(t, "deploy/package/"+tc.script+".sh"), []byte("@SERVICE@"), []byte("zedhubd.service"))
+			script = bytes.ReplaceAll(script, []byte("@UNITS@"), []byte("zedhubd.service"))
 			script = bytes.ReplaceAll(script, []byte("@STATE@"), []byte("agent"))
 			file := filepath.Join(dir, "script.sh")
 			if err := os.WriteFile(file, script, 0o600); err != nil {

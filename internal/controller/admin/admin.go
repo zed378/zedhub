@@ -19,6 +19,7 @@ import (
 
 	"github.com/zed378/zedhub/internal/cli"
 	"github.com/zed378/zedhub/internal/controller/auth/password"
+	"github.com/zed378/zedhub/internal/controller/backup"
 	"github.com/zed378/zedhub/internal/controller/ipam"
 	"github.com/zed378/zedhub/internal/controller/pepper"
 	"github.com/zed378/zedhub/internal/controller/relayissue"
@@ -151,7 +152,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|backup|restore|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -175,6 +176,11 @@ func handleExitError(err error, stderr io.Writer) int {
 func safeExitMessage(err error) string {
 	for _, known := range []error{
 		errRelayKeyCommitFailed,
+		errBackupKeyFile, errBackupSource, errBackupDir, errRestoreChoice, errRestoreInput, errRestoreResume, errRestoreStopped,
+		backup.ErrInvalidRecipients, backup.ErrInvalidIdentities, backup.ErrKeyFileTooLarge, backup.ErrWrongIdentity,
+		backup.ErrDamagedBackup, backup.ErrTooLarge, backup.ErrInvalidKeep, backup.ErrBackupExists,
+		backup.ErrBeforeRestoreExists, backup.ErrNoRestoreMarker, backup.ErrInvalidMarker, backup.ErrCandidateMissing,
+		store.ErrDatabaseInUse, store.ErrRestoreIncomplete,
 		errNotBootstrapped, errOwnerExists, errPasswordInput, errPasswordTooLarge, errPasswordFile,
 		ErrUnsupportedPlatform, ErrPermissionDenied, ErrUnsafeDBStorage,
 		pepper.ErrUnsupportedPlatform, pepper.ErrInvalidFile, pepper.ErrInvalidConfig,
@@ -215,9 +221,12 @@ func exitCodeForError(err error) int {
 		errors.Is(err, relaykey.ErrInvalidConfig),
 		errors.Is(err, relaykey.ErrInvalidDir),
 		errors.Is(err, relaykey.ErrInvalidFile),
-		errors.Is(err, errPasswordFile):
+		errors.Is(err, errPasswordFile),
+		errors.Is(err, errBackupKeyFile),
+		errors.Is(err, errBackupDir):
 		return ExitDenied
 	case errors.Is(err, store.ErrBusy),
+		errors.Is(err, store.ErrDatabaseInUse),
 		errors.Is(err, password.ErrBusy):
 		return ExitBusy
 	case errors.Is(err, store.ErrSchemaUninitialized),
@@ -227,6 +236,10 @@ func exitCodeForError(err error) int {
 		return ExitSchema
 	case errors.Is(err, store.ErrAlreadyBootstrapped),
 		errors.Is(err, errNotBootstrapped),
+		errors.Is(err, errRestoreStopped),
+		errors.Is(err, store.ErrRestoreIncomplete),
+		errors.Is(err, backup.ErrBackupExists),
+		errors.Is(err, backup.ErrBeforeRestoreExists),
 		errors.Is(err, errOwnerExists),
 		errors.Is(err, store.ErrLastOwner),
 		errors.Is(err, store.ErrTagInUse),
@@ -244,9 +257,19 @@ func exitCodeForError(err error) int {
 		errors.Is(err, relaykey.ErrKeyExists):
 		return ExitConflict
 	case errors.Is(err, store.ErrNotFound),
+		errors.Is(err, backup.ErrNoRestoreMarker),
 		errors.Is(err, relaykey.ErrNotFound):
 		return ExitNotFound
 	case errors.Is(err, cli.ErrInvalidFlag),
+		errors.Is(err, errBackupSource),
+		errors.Is(err, errRestoreChoice),
+		errors.Is(err, errRestoreInput),
+		errors.Is(err, errRestoreResume),
+		errors.Is(err, backup.ErrInvalidRecipients),
+		errors.Is(err, backup.ErrInvalidIdentities),
+		errors.Is(err, backup.ErrKeyFileTooLarge),
+		errors.Is(err, backup.ErrWrongIdentity),
+		errors.Is(err, backup.ErrInvalidKeep),
 		errors.Is(err, errPasswordInput),
 		errors.Is(err, errPasswordTooLarge),
 		errors.Is(err, password.ErrPolicy),
@@ -278,6 +301,10 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 	switch args[0] {
 	case "bootstrap":
 		return runAdminBootstrap(ctx, args[1:], stdout, opts)
+	case "backup":
+		return runAdminBackup(ctx, args[1:], stdout, opts)
+	case "restore":
+		return runAdminRestore(ctx, args[1:], stdout, opts)
 	case "network":
 		return runAdminNetwork(ctx, args[1:], stdout, opts)
 	case "tag":
@@ -304,9 +331,11 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|backup|restore|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
+	_, _ = fmt.Fprintln(w, "  backup                Write an encrypted backup of the controller database")
+	_, _ = fmt.Fprintln(w, "  restore               Check or restore a backup: --from FILE --identity-file FILE|- <--check|--yes>, or --resume")
 	_, _ = fmt.Fprintln(w, "  network create        Create a new network")
 	_, _ = fmt.Fprintln(w, "  network list          List networks")
 	_, _ = fmt.Fprintln(w, "  network get           Inspect a network (alias: inspect)")

@@ -3,8 +3,8 @@
 case ${1:-} in
     remove|0)
         if command -v systemctl >/dev/null 2>&1; then
-            systemctl stop @SERVICE@ || :
-            systemctl disable @SERVICE@ || :
+            systemctl stop @UNITS@ || :
+            systemctl disable @UNITS@ || :
         fi
         ;;
 esac

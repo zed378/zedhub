@@ -48,6 +48,9 @@ type shared struct {
 	db        *sql.DB
 	writeGate chan struct{}
 
+	lockMu        sync.Mutex
+	lifecycleLock *os.File
+
 	// Test-only fault hook (always nil in production builds).
 	faultMu   sync.Mutex
 	faultStep string
@@ -118,6 +121,36 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS, mig
 		return nil, fmt.Errorf("%w: invalid database path character", store.ErrInvalidInput)
 	}
 	if !migrate {
+		dirInfo, dirErr := os.Stat(filepath.Dir(absPath))
+		if dirErr != nil {
+			if errors.Is(dirErr, os.ErrNotExist) {
+				return nil, store.ErrSchemaUninitialized
+			}
+			return nil, fmt.Errorf("stat database directory: %w", store.ErrStorage)
+		}
+		if !dirInfo.IsDir() {
+			return nil, fmt.Errorf("%w: database parent path is not a directory", store.ErrInvalidInput)
+		}
+	}
+
+	// Hold the shared lifecycle lock before checking the restore marker or opening SQLite,
+	// so restore cannot acquire the exclusive lock and swap files in between (ADR-232).
+	lifecycleFile, err := acquireSharedLifecycleLock(ctx, absPath, migrate)
+	if err != nil {
+		return nil, err
+	}
+	releaseLock := true
+	defer func() {
+		if releaseLock {
+			_ = releaseLifecycleLockFile(lifecycleFile)
+		}
+	}()
+
+	if err := checkRestoreMarker(absPath); err != nil {
+		return nil, err
+	}
+
+	if !migrate {
 		info, statErr := os.Stat(absPath)
 		if statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
@@ -167,7 +200,12 @@ func openWithMigrations(ctx context.Context, cfg Config, migrationsFS fs.FS, mig
 		return nil, checkErr
 	}
 
-	return &Store{shared: &shared{db: db, writeGate: make(chan struct{}, 1)}}, nil
+	releaseLock = false
+	return &Store{shared: &shared{
+		db:            db,
+		writeGate:     make(chan struct{}, 1),
+		lifecycleLock: lifecycleFile,
+	}}, nil
 }
 
 // configureAndVerifyConnection enforces and verifies all four ADR-061 settings on every
@@ -301,12 +339,21 @@ func (s *Store) SchemaVersion(ctx context.Context) (int64, error) {
 	return ver.Int64, nil
 }
 
-// Close closes the underlying SQLite database pool.
+// Close closes the underlying SQLite database pool and releases the lifecycle lock.
 func (s *Store) Close() error {
-	if s.db == nil {
-		return nil
+	var dbErr error
+	if s.db != nil {
+		dbErr = mapSQLiteError("close", s.db.Close())
 	}
-	return mapSQLiteError("close", s.db.Close())
+	s.lockMu.Lock()
+	f := s.lifecycleLock
+	s.lifecycleLock = nil
+	s.lockMu.Unlock()
+	lockErr := releaseLifecycleLockFile(f)
+	if dbErr != nil {
+		return dbErr
+	}
+	return lockErr
 }
 
 // withWriteTx executes fn inside a serialized BEGIN IMMEDIATE transaction.

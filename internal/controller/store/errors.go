@@ -51,5 +51,9 @@ var (
 	ErrSubnetRouteLimit = errors.New("too many approved subnet routes")
 	// ErrExitLimit limits the nodes with an approved exit in one network (ADR-216).
 	ErrExitLimit = errors.New("too many approved exit nodes")
-	ErrStorage   = errors.New("storage failure")
+	// ErrDatabaseInUse means another process holds the database lifecycle lock (ADR-232).
+	ErrDatabaseInUse = errors.New("database is in use")
+	// ErrRestoreIncomplete means a restore marker exists beside the database (ADR-232).
+	ErrRestoreIncomplete = errors.New("database restore is incomplete")
+	ErrStorage           = errors.New("storage failure")
 )

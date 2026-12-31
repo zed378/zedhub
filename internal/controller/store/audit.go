@@ -25,11 +25,15 @@ const (
 	AuditActionPolicyPublish     = "policy.publish"
 	AuditActionPolicyImport      = "policy.importEcho"
 	AuditActionAuditPrune        = "audit.prune"
+	AuditActionSystemRestore     = "system.restore"
+	AuditActionNetworkRestore    = "network.restore"
 
 	// AuditKeyTokenID names the API token of a change in the metadata.
 	AuditKeyTokenID = "apiTokenId"
 	// AuditActorRetention removes audit events that reached their end.
 	AuditActorRetention = "system:retention"
+	// AuditActorRestore records changes made by a database restore (ADR-232).
+	AuditActorRestore = "system:restore"
 	// AuditRetentionSeconds is the one year of Q-10 (initial value).
 	AuditRetentionSeconds = int64(365 * 24 * 60 * 60)
 )
@@ -122,6 +126,17 @@ var auditActions = map[string][]string{
 	AuditActionTokenRevoke: {"userId", "reason"},
 
 	AuditActionAuditPrune: {"deletedCount", "cutoffAt"},
+	AuditActionSystemRestore: {
+		"historyEpochBefore", "historyEpochAfter",
+		"relayMapRevisionBefore", "relayMapRevisionAfter",
+		"relayFeedRevisionBefore", "relayFeedRevisionAfter",
+		"networks", "disabledNodes", "revokedPreAuthKeys", "voidedJoinRequests",
+		"revokedSessions", "revokedAPITokens", "deletedReplays", "deletedLoginThrottles", "deletedOutboxRows",
+	},
+	AuditActionNetworkRestore: {
+		"policyRevisionBefore", "policyRevisionAfter",
+		"disabledNodes", "revokedPreAuthKeys", "voidedJoinRequests", "deletedOutboxRows",
+	},
 }
 
 // IsAuditAction reports whether the controller can write this action.

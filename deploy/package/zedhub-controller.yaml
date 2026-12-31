@@ -19,6 +19,12 @@ contents:
   - src: stage/usr/lib/systemd/system/zedhub-controller.service
     dst: /usr/lib/systemd/system/zedhub-controller.service
     file_info: {mode: 0644, owner: root, group: root}
+  - src: stage/usr/lib/systemd/system/zedhub-controller-backup.service
+    dst: /usr/lib/systemd/system/zedhub-controller-backup.service
+    file_info: {mode: 0644, owner: root, group: root}
+  - src: stage/usr/lib/systemd/system/zedhub-controller-backup.timer
+    dst: /usr/lib/systemd/system/zedhub-controller-backup.timer
+    file_info: {mode: 0644, owner: root, group: root}
   - src: stage/etc/zedhub/controller.env
     dst: /etc/zedhub/controller.env
     type: config|noreplace

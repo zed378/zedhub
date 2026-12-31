@@ -156,6 +156,9 @@ func checkContents(t *testing.T, dir string) {
 		}
 		add("usr/lib/systemd/system/"+r.service, 0o644, false, unit)
 		if r.name == "zedhub-controller" {
+			for _, extra := range []string{"zedhub-controller-backup.service", "zedhub-controller-backup.timer"} {
+				add("usr/lib/systemd/system/"+extra, 0o644, false, source(t, "deploy/systemd/"+extra))
+			}
 			add("etc/zedhub/controller.env", 0o600, format != "tar.gz", source(t, "deploy/package/controller.env"))
 		}
 		for _, binary := range r.binaries {
@@ -373,7 +376,11 @@ func checkMetadata(t *testing.T, r role, arch, format, version string, a archive
 		}
 	}
 	for _, hook := range []string{"postinstall", "preremove", "postremove"} {
-		want := strings.NewReplacer("@SERVICE@", r.service, "@STATE@", r.state, "@PACKAGE@", r.name).Replace(string(source(t, "deploy/package/"+hook+".sh")))
+		units := r.service
+		if r.name == "zedhub-controller" {
+			units += " zedhub-controller-backup.timer"
+		}
+		want := strings.NewReplacer("@SERVICE@", r.service, "@UNITS@", units, "@STATE@", r.state, "@PACKAGE@", r.name).Replace(string(source(t, "deploy/package/"+hook+".sh")))
 		if a.scripts[hook] != want {
 			t.Errorf("%s script differs from reviewed source", hook)
 		}

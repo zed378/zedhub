@@ -457,6 +457,10 @@ func stage(work, name, arch, version string, epoch time.Time, files map[string]s
 	if name == "zedhub" {
 		service, state = "zedhubd.service", "agent"
 	}
+	units := service
+	if name == "zedhub-controller" {
+		units += " zedhub-controller-backup.timer"
+	}
 	var binaries []string
 	for i := range cfg.Contents {
 		c := &cfg.Contents[i]
@@ -494,8 +498,8 @@ func stage(work, name, arch, version string, epoch time.Time, files map[string]s
 				err = requireConsole(b)
 			}
 			binaries = append(binaries, file)
-		case strings.HasSuffix(c.Dst, ".service"):
-			b, err = textFile("deploy/systemd/" + service)
+		case strings.HasPrefix(c.Dst, "/usr/lib/systemd/system/"):
+			b, err = textFile("deploy/systemd/" + path.Base(c.Dst))
 			if name == "zedhub" {
 				b = bytes.ReplaceAll(b, []byte("/usr/local/bin/zedhubd"), []byte("/usr/bin/zedhubd"))
 			}
@@ -550,7 +554,7 @@ func stage(work, name, arch, version string, epoch time.Time, files map[string]s
 		if err != nil {
 			return cfg, err
 		}
-		b = []byte(strings.NewReplacer("@SERVICE@", service, "@STATE@", state, "@PACKAGE@", name).Replace(string(b)))
+		b = []byte(strings.NewReplacer("@SERVICE@", service, "@UNITS@", units, "@STATE@", state, "@PACKAGE@", name).Replace(string(b)))
 		full := filepath.Join(work, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
 			return cfg, err

@@ -4,6 +4,7 @@ package admin
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,7 +55,7 @@ func (g *linuxHostGuard) VerifyExistingDB(dbPath string) error {
 	if err := verifyFileAt(dirFD, base, g.requiredUID, true); err != nil {
 		return err
 	}
-	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock"} {
+	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock", ".lock", ".restoring"} {
 		if err := verifyFileAt(dirFD, base+suffix, g.requiredUID, false); err != nil {
 			return err
 		}
@@ -82,7 +83,7 @@ func (g *linuxHostGuard) PrepareDaemonDB(dbPath string) error {
 	if err := ensureOrVerifyFileAt(dirFD, base, g.requiredUID); err != nil {
 		return err
 	}
-	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock"} {
+	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock", ".lock", ".restoring"} {
 		if err := verifyFileAt(dirFD, base+suffix, g.requiredUID, false); err != nil {
 			return err
 		}
@@ -106,7 +107,7 @@ func (g *linuxHostGuard) EnsureDaemonSidecars(dbPath string) error {
 	defer func() { _ = syscall.Close(dirFD) }()
 
 	base := filepath.Base(absPath)
-	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock"} {
+	for _, suffix := range []string{"-wal", "-shm", ".migrate.lock", ".lock", ".restoring"} {
 		var st unix.Stat_t
 		err := unix.Fstatat(dirFD, base+suffix, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {
@@ -122,6 +123,67 @@ func (g *linuxHostGuard) EnsureDaemonSidecars(dbPath string) error {
 
 func (g *linuxHostGuard) LoadPepper(pepperPath, dbDir string) (pepper.Secret, error) {
 	return pepper.LoadFile(pepperPath, dbDir)
+}
+
+func (g *linuxHostGuard) PrepareBackupDir(dir string) error {
+	if err := g.CheckAdminPrivilege(); err != nil {
+		return err
+	}
+	absDir, err := normalizeAbsolutePath(dir)
+	if err != nil {
+		return errBackupDir
+	}
+	fd, err := openOrCreateDirNoFollow(absDir, g.requiredUID)
+	if err != nil {
+		return errBackupDir
+	}
+	return syscall.Close(fd)
+}
+
+func (g *linuxHostGuard) PrepareRestoreTarget(dbPath string) error {
+	if err := g.CheckAdminPrivilege(); err != nil {
+		return err
+	}
+	absPath, err := normalizeAbsolutePath(dbPath)
+	if err != nil {
+		return err
+	}
+	dirFD, err := openOrCreateDirNoFollow(filepath.Dir(absPath), g.requiredUID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = syscall.Close(dirFD) }()
+
+	base := filepath.Base(absPath)
+	for _, suffix := range []string{"", "-wal", "-shm", ".migrate.lock", ".lock", ".restoring"} {
+		if err := verifyFileAt(dirFD, base+suffix, g.requiredUID, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *linuxHostGuard) OpenKeyFile(path string, secret bool) (io.ReadCloser, error) {
+	if err := g.CheckAdminPrivilege(); err != nil {
+		return nil, err
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errBackupKeyFile
+	}
+	var st syscall.Stat_t
+	ok := syscall.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFREG &&
+		st.Nlink == 1 && st.Uid == g.requiredUID
+	if secret {
+		ok = ok && st.Mode&0o7777 == 0o600
+	} else {
+		ok = ok && st.Mode&0o022 == 0
+	}
+	if !ok {
+		_ = syscall.Close(fd)
+		return nil, errBackupKeyFile
+	}
+	return os.NewFile(uintptr(fd), "backup-key-file"), nil
 }
 
 func normalizeAbsolutePath(p string) (string, error) {

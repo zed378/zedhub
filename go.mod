@@ -3,6 +3,7 @@ module github.com/zed378/zedhub
 go 1.27.5
 
 require (
+	filippo.io/age v1.4.0
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a
 	github.com/sigstore/sigstore-go v1.4.1
@@ -18,7 +19,6 @@ require (
 )
 
 require (
-	filippo.io/age v1.4.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect

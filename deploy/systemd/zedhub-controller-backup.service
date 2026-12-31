@@ -1,0 +1,36 @@
+[Unit]
+Description=Zedhub controller backup
+# Without recipients there is nothing to encrypt to, so the run is skipped (ADR-232).
+ConditionPathExists=/etc/zedhub/backup-recipients.txt
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+# ZEDHUB_BACKUP_OPTIONS is optional.
+EnvironmentFile=-/etc/zedhub/controller.env
+ExecStart=/usr/bin/zedhub-controller admin backup $ZEDHUB_BACKUP_OPTIONS
+StateDirectory=zedhub/controller zedhub/backups
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateNetwork=yes
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitCORE=0

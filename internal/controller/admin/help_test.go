@@ -21,7 +21,7 @@ func TestAdminCommandsExplainTheirOptions(t *testing.T) {
 			continue
 		}
 		args := []string{"admin", words[0], words[1], "--help"}
-		if words[0] == "bootstrap" {
+		if words[0] == "bootstrap" || words[0] == "backup" || words[0] == "restore" {
 			args = []string{"admin", words[0], "--help"}
 		}
 		seen++

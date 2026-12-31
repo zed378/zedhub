@@ -31,6 +31,12 @@ type HostGuard interface {
 	// EnsureDaemonSidecars checks the files SQLite created, without opening them.
 	EnsureDaemonSidecars(dbPath string) error
 	LoadPepper(pepperPath, dbDir string) (pepper.Secret, error)
+	// PrepareBackupDir creates or checks the root-only directory of the backups.
+	PrepareBackupDir(dir string) error
+	// PrepareRestoreTarget checks the database directory and files; the database may be missing.
+	PrepareRestoreTarget(dbPath string) error
+	// OpenKeyFile opens an age key file. A secret one must be readable by root only.
+	OpenKeyFile(path string, secret bool) (io.ReadCloser, error)
 }
 
 // NewHostGuardForTesting creates a HostGuard with an injectable effective-UID check
@@ -73,6 +79,26 @@ func (g *testingHostGuard) PrepareDaemonDB(dbPath string) error {
 		return store.ErrInvalidInput
 	}
 	return os.MkdirAll(filepath.Dir(dbPath), 0o700)
+}
+
+func (g *testingHostGuard) PrepareBackupDir(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errBackupDir
+	}
+	return os.MkdirAll(dir, 0o700)
+}
+
+func (g *testingHostGuard) PrepareRestoreTarget(dbPath string) error {
+	return g.PrepareDaemonDB(dbPath)
+}
+
+func (g *testingHostGuard) OpenKeyFile(path string, _ bool) (io.ReadCloser, error) {
+	// #nosec G304 -- test-only helper reading a test fixture.
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errBackupKeyFile
+	}
+	return f, nil
 }
 
 func (g *testingHostGuard) EnsureDaemonSidecars(_ string) error {

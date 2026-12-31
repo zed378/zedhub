@@ -4460,3 +4460,24 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Automatic updates (an update can cut the only connection to a host). A second signing key for emergencies (one more key to guard, without a person who holds it). A signature for each file instead of the manifest (does not bind the files to one version).
 
 **Consequences**: No real update can run until the owner has a signer and publishes a signed release. Until then the updater is tested with synthetic trust roots only.
+
+## ADR-235 — What the first runs on Windows change (amends ADR-219)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted |
+| Task | P4-06 |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: The agent ran with a real adapter for the first time, on Windows 11 build 26200. Windows refused the adapter settings of ADR-219, because it does not accept `LinkLocalAddressBehavior = 0` for either address family. After a stop or a crash Windows can keep the row of the removed adapter in its interface table for a long time. The agent took this row for the adapter of another program and did not start again.
+
+**Decision**:
+
+1. The agent leaves the link-local setting alone. `Apply` removes every address that the netmap does not name, and the readback refuses any other address, as before.
+2. A row counts as absent only if it has the adapter identity that the agent derives from the name, and Windows reports for both IPv4 and IPv6 that it has no IP interface. Such an adapter has no address and no route. Every other row with the name still stops the start.
+3. `TestRealAdapter` creates a real adapter, crashes a process that holds one, and checks both points. It runs only with `ZEDHUB_REAL_ADAPTER=1`, because it changes the network of the computer.
+
+**Alternatives considered**: Wait longer for the row to go (it stayed for minutes, and through several restarts). Accept every row with our identity (a second running agent has the same identity). A new random identity for each start (Windows collects one network profile for each).
+
+**Consequences**: The packet filter in the process is unchanged and still drops traffic from link-local addresses. Results on Windows 10 can differ, and are open.

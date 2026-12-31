@@ -55,10 +55,20 @@
   <li><strong>Klien yang berhenti membaca.</strong> 200 perangkat yang terhubung berhenti membaca kiriman controller. Controller menutup koneksinya, dan perangkat lain tetap menerima setiap perubahan dalam 0.1 dtk. Setiap perangkat yang macet memakai sekitar 0.1 MB memori. Ini <a href="https://github.com/zed378/zedhub/blob/main/test/abuse/ab05_stalled_subscribers_test.go">tes otomatis</a> yang diulang lima kali.</li>
 </ul>
 
+<h2 id="windows">Windows 11</h2>
+<p>31 Desember 2026, satu mesin virtual dengan Windows 11 Pro, dengan perangkat Linux, controller, dan relay di kontainer pada komputer lain:</p>
+<ul>
+  <li>Perangkat itu bergabung, lalu bertukar lalu lintas lewat relay dan langsung. Setelah jaringan mati beberapa detik, balasan pertama kembali dalam 2 dtk.</li>
+  <li>Pengirim tanpa filter sendiri hanya mencapai port yang diizinkan aturan. Alamat palsu dan fragmen tidak sampai.</li>
+  <li>Pengguna biasa dan administrator tanpa hak yang ditinggikan tidak bisa mengendalikan agen atau membaca berkasnya.</li>
+  <li>Setelah agen dimatikan paksa, agen kembali berjalan dalam 3 dtk. Nama lain di komputer itu tetap berfungsi sepanjang waktu.</li>
+</ul>
+<p>Pengujian pertama menemukan tiga kesalahan, yang sudah diperbaiki. Mode tidur, mulai ulang komputer, dan Windows 10 belum diuji. <a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md">Catatannya</a> memuat rincian.</p>
+
 <h2 id="limits">Yang tidak ditunjukkan</h2>
 <ul>
   <li>Tidak ada router, penyedia atau jaringan seluler sungguhan yang ikut.</li>
-  <li>Tidak ada perangkat yang menjalankan Windows atau macOS.</li>
+  <li>Pengujian di atas hanya memakai perangkat Linux. Tidak ada perangkat dengan macOS atau Windows 10.</li>
   <li>Proksi HTTP-nya program uji kecil, bukan produk yang dipakai perusahaan.</li>
   <li>Mesin itu mengerjakan hal lain pada waktu yang sama.</li>
 </ul>

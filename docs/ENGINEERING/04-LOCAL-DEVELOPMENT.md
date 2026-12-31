@@ -10,7 +10,7 @@ This document describes the local development entry points, agent process contra
 |---|---|
 | Go | `go1.27.5`, pinned by `go.mod` (`ADR-149`). |
 | Contract tools | `buf` v1.47.2, `protoc-gen-go` v1.36.12, `protoc-gen-go-grpc` v1.6.2 (`ADR-086`). |
-| Static analysis | `golangci-lint` v2.15.0, `staticcheck` v0.8.2, `gosec` v2.30.0 (with `-exclude-generated`), `govulncheck` v1.8.0, `gitleaks` v8.28.0 (`ADR-053`). |
+| Static analysis | `golangci-lint` v2.15.0, `staticcheck` v0.8.2, `gosec` v2.30.0 (with `-exclude-generated`), `govulncheck` v1.8.0, `gitleaks` v8.28.0 (`ADR-053`; reviewed false positives have a fingerprint in `.gitleaksignore`). |
 | NAT lab host | Linux with network namespaces, `nftables 1.1.6` (`ADR-100`) and `strace` (overlay lab); controlled privilege for `zhlab-`-scoped lab setup. |
 | Console tools | Node 26 and npm 12, only for the console (ADR-018, ADR-215). Exact versions are in `console/package.json`. The Go code builds and tests without them. |
 | CI | No CI for now; record local command evidence per [ADR-025](../../MEMORY/DECISIONS.md#adr-025--no-ci-for-now). |
@@ -83,7 +83,7 @@ Executable `zedhubd` process bootstrap (`cmd/zedhubd`, `internal/agent/bootstrap
   - First enrollment uses `zedhub up [--controller <domain|https-url>] [--abandon-pending] --network <uuid> --preauth-key-file <path> | --preauth-key-stdin` (`ADR-107`). The hidden TTY prompt is deferred to Phase 4 (`PG-33`, `ADR-147`). `--controller` domain normalization and binding are implemented in `cli`/`config`/`identity`/`enrollflow`/`bootstrap` and tested in unit/fuzz/abuse suites. After enrollment, `identity.json` supplies the network ID and bound controller address, and a differing `--network` (`ADR-107`) or `--controller` (`ADR-113`) is refused.
   - `zedhub up` exits `0` only once the first netmap is installed and the packet gate is open (`ADR-110`, `60 s` `initial value` deadline); on timeout it returns `NOT_CONNECTED` (exit `4`) while `zedhubd` continues trying.
   - `zedhub down` removes only the overlay and leaves `zedhubd` and `/run/zedhub/agent.sock` running (`ADR-109`). `down` is not persisted across daemon restarts; an enrolled daemon connects automatically at start (`ADR-109`).
-  - `zedhub status` (`ADR-099`) shows sanitized state and authorized visible peers only; `zedhub ping <node-id|overlay-address>` (`ADR-099`) accepts `--ipv4` (default) or `--ipv6`, `--count 1..20` (default `4`), and `--probe-timeout 100ms..10s` (default `2s`), and accepts canonical node ID or visible-peer overlay address (names deferred to P3 DNS by `ADR-116`). `zedhub netcheck` (`ADR-191`) needs a running overlay and exits `0` when the check ran, also without any answer.
+  - `zedhub status` (`ADR-099`) shows sanitized state and authorized visible peers only; `zedhub ping <node-id|overlay-address>` (`ADR-099`) accepts `--ipv4` (default) or `--ipv6`, `--count 1..20` (default `4`), and `--probe-timeout 100ms..10s` (default `2s`), and accepts canonical node ID or visible-peer overlay address (also a device name when internal DNS is installed, `ADR-209`). `zedhub netcheck` (`ADR-191`) needs a running overlay and exits `0` when the check ran, also without any answer.
 
 ## Phase 1 contracts and evidence limits
 

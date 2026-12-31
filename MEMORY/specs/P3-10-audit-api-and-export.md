@@ -170,6 +170,8 @@ An explicit out-of-scope network looks missing to a scoped reader. An actor or t
 | Action | Store constant | Repository method | Actor | Target type / ID | Scope | Allowed metadata keys |
 |---|---|---|---|---|---|---|
 | `system.bootstrap` | `AuditActionSystemBootstrap` | `BootstrapInstallation` | Host | `installation` | Global | None |
+| `system.restore` | `AuditActionSystemRestore` | `PrepareRestore` | `system:restore` | `installation` | Global | History epoch, relay map and relay feed revisions before and after; counts of what the restore disabled, revoked, voided or deleted (ADR-232) |
+| `network.restore` | `AuditActionNetworkRestore` | `PrepareRestore` | `system:restore` | `network` | Network | `policyRevisionBefore`, `policyRevisionAfter`, `disabledNodes`, `revokedPreAuthKeys`, `voidedJoinRequests`, `deletedOutboxRows` |
 | `network.create` | `AuditActionNetworkCreate` | `CreateNetwork` | Host, user | `network` | Network | `ipv4Prefix`, `ipv6UlaPrefix`, `requireApproval`, `nodeKeyLifetimeS` |
 | `network.update` | `AuditActionNetworkUpdate` | `UpdateNetwork` | Host, user | `network` | Network | `ipv4Prefix`, `nodeKeyLifetimeS`, `changed`, `requireApprovalBefore`, `requireApprovalAfter` |
 | `network.delete` | `AuditActionNetworkDelete` | `DeleteNetwork` | Host, user | `network` | Network | None |

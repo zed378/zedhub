@@ -57,10 +57,27 @@ docker compose --file deploy/compose/controller.yaml up --detach</code></pre>
 <p>The agent and the relay can go back to an older version. The controller cannot: a newer version changes the database, and an older one refuses to open it. Going back needs the backup.</p>
 
 <h2 id="backup">Backup</h2>
-<p>There is no backup tool yet, and nobody has tested a complete restore. To be able to try one, stop the controller and copy these to a safe place together:</p>
-<ul>
-  <li>all of <code>/var/lib/zedhub/controller</code>, never only the main database file,</li>
-  <li><code>/etc/zedhub</code>, with the pepper, the keys and the certificates,</li>
-  <li><code>/var/lib/zedhub/relay</code>, which holds the identity of the relay.</li>
-</ul>
-<p>The copy contains secrets. Encrypt it and keep it away from the server.</p>
+<p>The controller package brings a daily backup. It is off until you give it a public key, because every backup is encrypted and the server cannot read its own backups.</p>
+<ol>
+  <li>On another computer, make a key pair with age. Keep <code>identity.txt</code> offline. Without it nobody can open the backups:
+<pre><code>age-keygen -o identity.txt
+age-keygen -y identity.txt</code></pre></li>
+  <li>On the server, write the public key that starts with <code>age1</code> into <code>/etc/zedhub/backup-recipients.txt</code>. The file must belong to root.</li>
+  <li>Turn on the timer and make the first backup:
+<pre><code>sudo systemctl enable --now zedhub-controller-backup.timer
+sudo systemctl start zedhub-controller-backup.service
+sudo ls -l /var/lib/zedhub/backups</code></pre></li>
+  <li>Copy the files to another place with your own tool. The newest 14 stay on the server.</li>
+</ol>
+<p>The backup holds the database only. Keep a protected copy of <code>/etc/zedhub</code>, with the pepper, the keys and the certificates, and of <code>/var/lib/zedhub/relay</code>, which holds the identity of the relay.</p>
+
+<h2 id="restore">Restore</h2>
+<ol>
+  <li>On a new server, install the packages first, and then put <code>/etc/zedhub</code> back. On the old one, stop the controller.</li>
+  <li>Look at the backup. This changes nothing:
+<pre><code>sudo zedhub-controller admin restore --from BACKUP --identity-file identity.txt --check</code></pre></li>
+  <li>Run the same command with <code>--yes</code> instead of <code>--check</code>. The old database stays beside the new one.</li>
+  <li>Start the controller and the relay. Every device is disabled now. Review the devices, and enable each one with <code>admin node enable</code>.</li>
+  <li>Make new pre-auth keys and API tokens, and join devices again that joined after the backup.</li>
+</ol>
+<p>Connected devices keep talking to each other meanwhile, for at most 24 hours. In a test with containers, two devices were connected to the restored controller 110 s after the loss of the server. Nobody has recovered a real server with it yet. The <a href="https://github.com/zed378/zedhub/blob/main/docs/DEVOPS/02-BACKUP-AND-RESTORE.md">complete guide</a> explains what a restore changes.</p>

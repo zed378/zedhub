@@ -1,8 +1,78 @@
 # 02 — Backup and Restore
 
-**Status:** Specified: ADR-122, ADR-123, ADR-159, ADR-160 and ADR-161 accepted; the `P1-01b` specification becomes the `P5-03` specification (ADR-159); implementation in Phase 5 and restore drill before release 1.0 acceptance pending
+**Status:** Implemented in P5-03 (ADR-122, ADR-123, ADR-159 to ADR-161, ADR-232). Tested on Linux, and drilled in containers only. No production installation has been recovered with it.
 
-This document specifies recoverable controller state, backup boundaries and restore verification for the 2026-12-02 baseline. It describes intended controls and evidence, not an implemented backup command. SQLite in WAL mode is the accepted 1.0 backend under ADR-004; ADR-024 excludes HA and PostgreSQL from 1.0. Under ADR-037, the live database must be on an operator-managed full-volume-encrypted filesystem, and every backup must be encrypted with a separate offline operator-held key. The schema uses embedded Goose migrations applied before serving under a migration lock (ADR-036); P1 schema and SQLite settings follow ADR-061.
+`zedhub-controller admin backup` writes one encrypted copy of the controller database. `zedhub-controller admin restore` checks a copy or puts it back. SQLite in WAL mode is the only backend of 1.0 (ADR-004, ADR-024). The live database must be on a filesystem that the operator encrypts as a whole (ADR-037).
+
+## Set up daily backups
+
+1. On a computer that is **not** the controller, make a key pair with [`age`](https://age-encryption.org). Keep `identity.txt` offline. Whoever has it can read every backup, and without it no backup can be read:
+
+   ```sh
+   age-keygen -o identity.txt
+   age-keygen -y identity.txt        # prints the public recipient, age1...
+   ```
+
+   Make a second pair and store it at another place. It protects against the loss of the first.
+
+2. On the controller, write the public recipients into the recipients file, one for each line (1 to 16, comments with `#`). The file belongs to root and nobody else may write to it:
+
+   ```sh
+   sudo install -m 0644 -o root -g root recipients.txt /etc/zedhub/backup-recipients.txt
+   ```
+
+3. Turn on the timer of the package and make the first backup at once:
+
+   ```sh
+   sudo systemctl enable --now zedhub-controller-backup.timer
+   sudo systemctl start zedhub-controller-backup.service
+   sudo ls -l /var/lib/zedhub/backups
+   ```
+
+   Files are named `zedhub-<UTC time>.db.age`. The newest 14 stay (`--keep`, `initial value`). Other options go into `ZEDHUB_BACKUP_OPTIONS` in `/etc/zedhub/controller.env`.
+
+4. Copy the files off the host with your own tool. Keep a protected copy of `/etc/zedhub` too: `controller.pepper`, `totp.key`, the TLS keys and the relay signing keys are **not** in the backup.
+
+5. Watch the timer. A failed run makes `zedhub-controller-backup.service` fail; `systemctl --failed` and the journal show it. Without a recipients file the unit is skipped and makes no backup.
+
+The backup works beside the running controller. It checks integrity, foreign keys and schema before it encrypts. The controller host cannot read its own backups. Encryption also does not prove who made a file: anybody with the public recipient can make one, so take backups only from a place that you control. The X25519 recipients do not resist a future quantum computer (PG-67).
+
+## Restore
+
+You need the backup file, the offline identity, and the copy of `/etc/zedhub`. A restore needs free space for a second copy of the database.
+
+1. On a new host, **install the packages first**, then put `/etc/zedhub` back. In the other order `dpkg` stops at the existing configuration file. Do not start the controller yet. On the old host, stop it: `sudo systemctl stop zedhub-controller`. The restore refuses while any process has the database open.
+2. Look at the backup. This changes nothing and also works beside a running controller:
+
+   ```sh
+   sudo zedhub-controller admin restore --from zedhub-20261231T100618Z.db.age --identity-file identity.txt --check
+   ```
+
+   The identity file belongs to root with mode `0600`. With `--identity-file -` it comes from standard input and never touches the disk.
+3. Restore it with `--yes` in place of `--check`. An existing database stays beside the new one as `controller.db.before-restore-<UTC time>`. Delete it when you no longer need it; it contains everything the old database contained.
+4. If the command says that a restore was interrupted, run `sudo zedhub-controller admin restore --resume`. Until then the controller refuses to start.
+5. Look at the relay keys with `admin relay-key status`. A key that was marked compromised after the backup is trusted again: mark it again before the start.
+6. Start the controller, then the relay.
+7. Review the nodes and grants, and enable each node that you want: `admin node enable <node-id> --network <network-id>`. A node that you removed after the backup is back as `disabled`; remove it again. A grant that you revoked after the backup is back too.
+8. A node with an expired key cannot be enabled. Remove it, run `zedhubd --reset-identity` on the stopped agent, and enroll it again. Do the same for each node that joined after the backup: the restored database does not know it, and its address can go to another node.
+9. Make new pre-auth keys. Users sign in again, and API tokens must be made again.
+
+### What a restore changes
+
+All of this commits in one transaction with its audit events, before the controller can serve:
+
+| Change | Reason |
+|---|---|
+| `history_epoch` base rises by `2^20`, each `policy_revision` by `2^32`, the relay map and relay feed revisions by `2^32` (`initial values`); a restore that would overflow is refused | Agents and relays refuse state from before the restore and accept the restored controller |
+| Every active node becomes `disabled` | A node that was removed after the backup must not come back by itself |
+| Every pre-auth key, session and API token is revoked, open join requests are voided | They may have been revoked after the backup |
+| Relay tokens issued before the restore are refused | Same |
+
+Traffic between nodes goes on during the restore. Each agent keeps its last netmap until its lease or key ends, at most `24 h` (`initial value`, ADR-045). The epoch margin is a bound and no proof: it fails only if the controller started more than `2^20` times after the backup.
+
+### Measured recovery
+
+The drill `test/packages/install/pair.sh PACKAGES restore` removes the controller and relay container and recovers it on an empty one. On 2026-12-31, on commit `80f1de7`, with 1 network, 2 nodes and containers on one machine, both nodes were connected again **110 s** after the loss. This includes the start of an empty container, and no person had to look for files or decide anything. The objectives of ADR-122 are a `24 h` RPO and a `4 h` RTO (`target`). With daily backups, everything since the last one is lost.
 
 ## References
 
@@ -40,33 +110,9 @@ keys. Controller recovery must never ask members to upload private keys.
 | PostgreSQL (excluded from 1.0 by ADR-024; P5-01 dropped) | Consistent snapshot with documented database/version recovery requirements | Assuming a file copy of a running database is sufficient |
 | Configuration and keys | Snapshot manifest ties state to schema, application version and key identifiers | Keeping an unlabelled archive with unknown key dependencies |
 
-Under ADR-160 (refining ADR-037), the planned `zedhub-controller admin backup`
-command (built in `P5-03`, ADR-159) writes one file encrypted in the `age`
-format (Go module `filippo.io/age`) to one or more operator-configured X25519
-recipients. The controller host holds public recipients only; the identity stays
-offline. The command refuses to run without a recipient and has no unencrypted
-mode. Backups are daily (ADR-122), written to a local root-only directory, and
-the newest 14 are kept (`initial value`). The operator copies them off the host.
-The host cannot decrypt its own backups, so the command can check the snapshot
-before encryption, but only a restore drill shows that a backup restores. A lost
-identity makes every backup made for it useless; a second recipient guards
-against that. The live database is stored on an operator-managed
-full-volume-encrypted filesystem. The pre-auth pepper is a root-owned `0600`
-file outside the database directory. Database backups exclude it. Losing it
-invalidates outstanding pre-auth keys (ADR-076). The TOTP key file `totp.key` has the same
-placement, owner and mode rules and must differ from the pepper. Database backups exclude
-it; keep a separate copy. Without it every user must enroll TOTP again (ADR-195). Supported volume mechanisms,
-key custody procedures, pepper backup, rotation and loss response, tested
-restore evidence, and database-key loss and recovery behavior remain open under
-SG-05. Under ADR-122 (PG-21), the 1.0 recovery objectives are a `24 h` RPO
-(daily consistent SQLite online backup) and a `4 h` RTO; both are `target`
-values, not measured guarantees, and real RPO/RTO values are measured during the
-required restore drill before release 1.0 acceptance (ADR-159). Off-host copy
-destination and exact backup directory path remain operator-configured in the
-[P1-01b specification](../../MEMORY/specs/P1-01b-backup-restore.md), which
-becomes the `P5-03` specification (ADR-159). Q-10 covers audit/log retention; it
-does not set backup retention. Off-host recovery needs explicit operator
-provisioning; no SaaS dependency is introduced by this specification.
+Losing the pepper invalidates outstanding pre-auth keys (ADR-076). Losing `totp.key` means that every user must set up the second factor again (ADR-195). Both live outside the database directory, belong to root with mode `0600`, and must differ from each other.
+
+Supported volume encryption, and rotation and loss of the pepper, remain open under SG-05. Q-10 covers audit and log retention; it does not set backup retention.
 
 ## Backup acceptance procedure
 
@@ -98,44 +144,7 @@ Database rollback can resurrect revoked tokens, removed nodes and older ACLs.
 Do not reconnect production members until stale security state is reconciled.
 Audit evidence after the snapshot must be preserved where available rather
 than silently overwritten by the restored database.
-
-Under ADR-123 as amended by ADR-161 (PG-22), restoring a controller database
-commits the following changes with their audit events in one transaction before
-the controller can serve:
-
-1. Add `1,048,576` (`2^20`, `initial value`) to the stored `history_epoch` base
-   (ADR-114) and refuse if the result would reach the 32-bit maximum.
-2. Raise every network's `policy_revision` by `4,294,967,296` (`2^32`,
-   `initial value`) and refuse on signed 64-bit overflow.
-3. Set every active node to `disabled` and revoke every pre-auth key, admin
-   session and API token.
-
-Agents that installed a netmap from the restored controller refuse netmaps issued
-before the restore. An audit record outside the database is not required. The epoch margin is a bound, not a
-proof: it fails only if the controller started more than `2^20` times after the
-backup, and it allows about 4,000 restores. Every agent, online or
-offline, keeps its last netmap until its lease or key cutoff ends (at most
-`24 h`, `initial value`, ADR-045).
-
-Planned operator procedure after a restore (ADR-161):
-
-1. Review nodes and grants. A node removed after the backup returns as
-   `disabled` and must not be enabled. A grant revoked after the backup returns
-   and takes effect once its nodes are enabled, so the review must cover grants.
-2. Enable approved nodes one by one with the existing admin command. A node whose
-   key has expired cannot be enabled; remove it, run
-   `zedhubd --reset-identity` on the stopped agent (`ADR-162`), and enroll it
-   again.
-3. Re-enroll nodes that joined after the backup. They are unknown to the
-   restored database, and their old address can be assigned to another node
-   (an accepted exception to ADR-031's no-reuse rule). Stop `zedhubd`, run
-   `zedhubd --reset-identity` (`ADR-162`), start `zedhubd`, and enroll again
-   with a new pre-auth key.
-4. Issue new pre-auth keys. All pre-auth keys are revoked by the restore.
-
-A tested restore drill is required before release 1.0 acceptance (ADR-159) and
-measures the real RPO and RTO against the ADR-122 `target` values (`24 h` RPO,
-`4 h` RTO).
+A full restore drill on real hosts is required before release 1.0 acceptance (ADR-159).
 Signing-key rotation procedures remain governed by [key management](../SECURITY/03-KEY-MANAGEMENT.md) and SG-05.
 See AB-22 and AB-24 in the [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md).
 
@@ -151,11 +160,8 @@ See AB-22 and AB-24 in the [abuse catalog](../SECURITY/02-ATTACK-SURFACE-AND-SCE
 | Migration mismatch | Incompatible binary/schema combination is rejected or follows reviewed recovery |
 | Controller outage | Established tunnels remain on last netmap subject to local expiry enforcement |
 
-Backup and restore are planned for Phase 5 (`P5-03`; the `P1-01b` specification
-becomes the `P5-03` specification), and full restore-drill acceptance is
-required before release 1.0 acceptance (ADR-159). Phase 1 exit does not depend
-on backup. Until `P5-03` ships, there is no supported recovery from the loss of
-the controller database, so an installation must not hold data its operator
-cannot afford to lose. Earlier persistence and controller restart tests remain
-required by Phase 1. Availability during an outage does not prove durable
-recovery or protection against a compromised controller.
+Host loss, a damaged file, a wrong identity, a newer schema and an interrupted
+restore have tests (for example `TestAB22_BackupAndRestoreCommands` and
+`TestInterruptedRestoreNeedsResume`). A dirty migration and the loss of the identity
+have none. Availability during an outage does not prove durable recovery or
+protection against a compromised controller.

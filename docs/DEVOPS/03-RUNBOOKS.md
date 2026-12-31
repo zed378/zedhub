@@ -49,20 +49,20 @@ service actions are open gap PG-23 in the [backlog](../../TASKS/BACKLOG.md).
 5. Recover the service using the selected deployment's reviewed service action.
 6. Verify authenticated reconnects, netmap convergence and transactional audit writes.
 
-Do not rebuild the controller database merely to clear a process failure.
-If host or database recovery is needed, use the isolated restore process in
-[backup and restore](02-BACKUP-AND-RESTORE.md) (`target` values for 1.0: `24 h`
-RPO via daily backups and `4 h` RTO, ADR-122, unmeasured until the restore drill).
-Backup and restore are planned for `P5-03` (ADR-159). Under ADR-123 as amended
-by ADR-161, restore commits in one transaction with its audit events before
-serving: add `1,048,576` (`2^20`, `initial value`) to the `history_epoch` base
-(ADR-114), refusing on 32-bit overflow; raise every network's `policy_revision`
-by `4,294,967,296` (`2^32`, `initial value`); set every active node to
-`disabled`; and revoke every pre-auth key, admin session and API token.
-Pre-restore netmaps are rejected. An external admin audit record is not
-required. The operator reviews nodes and grants, enables approved nodes one by
-one, re-enrolls nodes that joined after the backup, and issues new pre-auth
-keys.
+Do not rebuild the controller database merely to clear a process failure:
+
+```sh
+systemctl status zedhub-controller
+journalctl -u zedhub-controller -n 50 -o cat
+sudo systemctl restart zedhub-controller
+curl --cacert /etc/zedhub/controller-ca.crt https://<controller>/healthz
+```
+
+If the host or the database is lost, follow [Restore](02-BACKUP-AND-RESTORE.md#restore).
+Established tunnels go on for at most `24 h` (`initial value`), so there is
+time to look at the backup with `--check` first. After the restore every node is
+disabled until you enable it. The objectives are `24 h` RPO and `4 h` RTO
+(`target`, ADR-122); the only measurement comes from containers.
 A controller outage must not cause expired credentials to be accepted.
 
 ## Direct path unavailable or node roams

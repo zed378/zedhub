@@ -15,14 +15,15 @@
 <h2 id="state">Apa yang sudah diuji, dan di mana</h2>
 <div class="table" role="region" aria-labelledby="state">
 <table>
-  <thead><tr><th scope="col">Bagian</th><th scope="col">Keadaan pada 30 Desember 2026</th></tr></thead>
+  <thead><tr><th scope="col">Bagian</th><th scope="col">Keadaan pada 31 Desember 2026</th></tr></thead>
   <tbody>
     <tr><th scope="row">Agen Linux dan baris perintah</th><td>Diuji di lab dengan router tiruan pada satu mesin Linux. Belum diuji di jaringan sungguhan.</td></tr>
     <tr><th scope="row">Controller, relay, dan konsol</th><td>Controller dan relay diuji di lab yang sama. Konsol diuji terpisah dengan peramban otomatis, belum dengan pembaca layar.</td></tr>
     <tr><th scope="row">Paket Linux</th><td>Diuji di kontainer amd64 Debian 13, Ubuntu 26.04, dan Fedora 43. Belum diuji di ARM.</td></tr>
-    <tr><th scope="row">Agen Windows</th><td>Sudah ditulis, tetapi belum pernah membawa lalu lintas di komputer sungguhan.</td></tr>
+    <tr><th scope="row">Agen Windows</th><td>Diuji satu kali di satu mesin virtual Windows 11, dengan perangkat Linux di sisi lain. Belum diuji di Windows 10.</td></tr>
     <tr><th scope="row">Agen macOS</th><td>Sudah ditulis, tetapi belum pernah berjalan di Mac.</td></tr>
-    <tr><th scope="row">Alat cadangan, pembaru, masuk dengan OIDC</th><td>Belum dibuat.</td></tr>
+    <tr><th scope="row">Pencadangan dan pemulihan controller</th><td>Diuji dengan pemulihan di kontainer, belum di server sungguhan.</td></tr>
+    <tr><th scope="row">Pembaru, masuk dengan OIDC</th><td>Belum dibuat.</td></tr>
   </tbody>
 </table>
 </div>

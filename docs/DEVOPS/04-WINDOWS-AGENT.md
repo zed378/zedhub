@@ -1,12 +1,12 @@
 # 04 — Windows Agent
 
-**Status:** Not verified on a Windows test machine. Platform runs W-01 to W-08 are open. Do not use this agent in production.
+**Status:** The platform runs W-01 to W-08 passed on one Windows 11 Pro (build 26200) test machine on 2026-12-31, except the parts under [Not tested](#not-tested). Windows 10 has not been tested. There is no signed release, so do not use this agent in production.
 
-This guide explains how an administrator installs, configures, runs, and removes `zedhubd` and `zedhub` on Windows. Decisions are recorded in ADR-218, ADR-219 and ADR-220.
+This guide explains how an administrator installs, configures, runs, and removes `zedhubd` and `zedhub` on Windows. Decisions are recorded in ADR-218, ADR-219, ADR-220 and ADR-235.
 
 ## Requirements
 
-- Windows 10 22H2 or Windows 11, `amd64`.
+- Windows 10 22H2 or Windows 11, `amd64`. Only Windows 11 has been tested.
 - An elevated prompt (Administrator) for installation, permissions, service control, and removal.
 - Windows `arm64` is compiled only (PG-30).
 - Windows Server and Windows versions older than 10 22H2 are out of scope.
@@ -19,7 +19,7 @@ Put these three files together in `C:\Program Files\Zedhub`:
 - `zedhub.exe`
 - `wintun.dll`
 
-`wintun.dll` must be Wintun release `0.14.1`. The agent checks its SHA-256 against the value built into `zedhubd.exe` and refuses to start if the file is missing or different.
+`wintun.dll` must be Wintun release `0.14.1`. The agent compares its SHA-256 with the value built into `zedhubd.exe`. If the file is missing or different, `--install-service` refuses. If it changes later, the service still starts, but it does not load the file and `zedhub up` fails.
 
 | Architecture | Built-in SHA-256 for `wintun.dll` (`0.14.1`) |
 |---|---|
@@ -97,7 +97,7 @@ From an elevated prompt, install and start the service:
 sc.exe start zedhubd
 ```
 
-The service runs as `LocalSystem`, starts automatically with Windows, and restarts after a failure. Messages are in the Windows event log `Application`, source `zedhubd`. Another configuration path is possible with `--install-service --config <path>`; the service keeps it.
+The service runs as `LocalSystem`, starts automatically with Windows, and restarts after a failure: after 2 s, then 10 s, then 60 s for every further failure within a day. A restart closes the tunnel until the controller has answered. Messages are in the Windows event log `Application`, source `zedhubd`. Another configuration path is possible with `--install-service --config <path>`; the service keeps it.
 
 To stop the service, run `sc.exe stop zedhubd`.
 
@@ -158,7 +158,13 @@ New-NetFirewallRule -DisplayName "Zedhub ping" -Direction Inbound -Action Allow 
 New-NetFirewallRule -DisplayName "Zedhub RDP" -Direction Inbound -Action Allow -InterfaceAlias zedhub0 -Protocol TCP -LocalPort 3389
 ```
 
-The policy of the network must allow the same traffic. The agent does not remove these rules.
+The policy of the network must allow the same traffic. The agent does not remove these rules. For ping over IPv6, add a rule with `-Protocol ICMPv6 -IcmpType 128`.
+
+Direct connections usually need no rule, because both sides send first. If the other device is behind a router that hides its real port, this computer has to accept the first packet. Without this rule such a pair stays on the relay:
+
+```powershell
+New-NetFirewallRule -DisplayName "Zedhub direct connections" -Direction Inbound -Action Allow -Program "C:\Program Files\Zedhub\zedhubd.exe" -Protocol UDP -LocalPort 51820
+```
 
 ## Limits
 
@@ -167,6 +173,13 @@ The policy of the network must allow the same traffic. The agent does not remove
 - Supported `dnsMode` values are `auto` and `none`. `systemd-resolved` and `resolv.conf` are refused.
 - In `auto` mode, the agent creates one rule in the Name Resolution Policy Table (NRPT) for the internal and split zones, pointing to `127.0.0.55:53` (or the configured `dnsListen` on port `53`). It does not change any adapter's DNS server. If Group Policy already manages NRPT, DNS is unavailable and the tunnel works without names.
 - Windows `arm64` is compiled only (PG-30).
+
+## Not tested
+
+- Windows 10 22H2.
+- Sleep and resume: the test machine is virtual and has no sleep state.
+- The start of the service together with Windows. The runs started it by hand.
+- Two Windows computers with each other, and a real router. The other side was a Linux node in a container.
 
 ## Removal
 
@@ -190,5 +203,7 @@ Run these steps from an elevated prompt:
    rmdir /s /q "C:\Program Files\Zedhub"
    rmdir /s /q "C:\ProgramData\Zedhub"
    ```
+
+Remove the firewall rules that you made: `Get-NetFirewallRule -DisplayName "Zedhub*" | Remove-NetFirewallRule`.
 
 The Wintun driver stays installed on Windows because other programs may use it (ADR-219). An administrator should also remove the node in the controller.

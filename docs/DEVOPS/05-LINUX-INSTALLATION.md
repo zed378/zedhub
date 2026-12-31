@@ -195,11 +195,12 @@ and TLS reload events with [the relay runbooks](03-RUNBOOKS.md).
 
 ## Upgrade and rollback
 
-**Back up first.** Stop the role and keep a restricted, offline copy of its
-state, `/etc/zedhub`, and any external key/certificate paths. With the controller
-stopped, copy SQLite and all sidecars together, never just a live database.
-Keep the previous verified package. Follow
-[backup and restore](02-BACKUP-AND-RESTORE.md); recovery is not yet verified.
+**Back up first.** For the controller, run
+`sudo systemctl start zedhub-controller-backup.service` and check the new file
+with `admin restore --check` ([backup and restore](02-BACKUP-AND-RESTORE.md)).
+Keep a restricted, offline copy of `/etc/zedhub` and any external key and
+certificate paths, and for agents and relays also of their state. Keep the
+previous verified package.
 
 Verify checksums, then use `dpkg --install` or `rpm --upgrade` with one exact
 filename. A running service restarts once; a stopped service stays

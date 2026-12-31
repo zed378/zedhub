@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 117, first Windows runs, backup and restore
+
+- The Windows agent ran on a real Windows 11 computer. Three faults were found and fixed: refused adapter settings, no restart after a stop, and a wrong exit code of `zedhub` without permission (ADR-235).
+- `zedhub-controller admin backup` and `admin restore` make and use encrypted backups (ADR-232). A lost controller was replaced in containers in 110 s.
+- The controller removes old rows of the update queue (PG-61).
+- Phase 5 has started (ADR-230): parser list, new fuzz targets, load script, evidence map and the verifying part of the updater (ADR-234). The network lock is not part of 1.0 (ADR-233).
+
+Evidence: [round 117 record](records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md).
+
 ## 2026-12-31: Round 116, stalled clients and a scan for secrets
 
 - A test with 200 clients that stop reading measures their memory and shows that other clients and administrators are not held up (PG-49 (b)).

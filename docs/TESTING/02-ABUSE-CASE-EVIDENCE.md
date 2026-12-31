@@ -1,6 +1,6 @@
 # 02: Abuse-Case Evidence Map
 
-Status: Drafted for P5-07 and P5-10 on 2026-12-31. No CI exists (ADR-025). All lab results come from a single shared Linux VM, not production deployments. Windows (W-01 to W-08) and macOS (M-01 to M-10) runtime runs do not exist.
+Status: Drafted for P5-07 and P5-10 on 2026-12-31. No CI exists (ADR-025). All lab results come from a single shared Linux VM, not production deployments. The Windows agent ran W-01 to W-08 once, on one Windows 11 virtual machine ([record](../../MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md)); Windows 10 has no run. macOS runs (M-01 to M-10) do not exist.
 
 This document maps `AB-01` through `AB-26` from [02-ATTACK-SURFACE-AND-SCENARIOS.md](../SECURITY/02-ATTACK-SURFACE-AND-SCENARIOS.md) to exact Go tests, lab scripts, and recorded runs. It is checked by `test/evidence/abuse_evidence_test.go`.
 
@@ -26,7 +26,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Lab scripts and last run:**
   - `test/lab/join.sh` (`MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md`)
   - `test/lab/overlay/p115.sh` (`MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md`)
-- **Not covered:** A still-valid stolen pre-auth key has its documented authority until revoked or expired. Windows and macOS enrollment runs do not exist (W-02, M-02). Interactive login code tests and single-use concurrent race tests are cataloged in `MEMORY/records/P3-ab-coverage.md` and `MEMORY/records/P1-ab-coverage.md` but were not re-audited line by line in this pass.
+- **Not covered:** A still-valid stolen pre-auth key has its documented authority until revoked or expired. macOS enrollment runs do not exist (M-02); Windows enrolled in one run (W-02). Interactive login code tests and single-use concurrent race tests are cataloged in `MEMORY/records/P3-ab-coverage.md` and `MEMORY/records/P1-ab-coverage.md` but were not re-audited line by line in this pass.
 
 ## AB-02: Replay of the machine-key auth challenge
 
@@ -39,7 +39,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/abuse:TestAB02_P107_Challenge_ExpiredOrDisabledOrRemovedNodeDenied`
 - **Lab scripts and last run:**
   - None specific to replay injection; covered on Linux overlay startup by `test/lab/overlay/run.sh` (`MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md`).
-- **Not covered:** Same-stream concurrent gRPC proof submission races are not exercised over the wire. Windows and macOS agent authentication runs do not exist.
+- **Not covered:** Same-stream concurrent gRPC proof submission races are not exercised over the wire. No run on Windows or macOS attacks the authentication.
 
 ## AB-03: Node spoofs another node's tunnel IP
 
@@ -52,7 +52,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/lab/acl.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
   - `test/lab/subnet.sh` (`MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md`)
   - `test/lab/exit.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
-- **Not covered:** Linux only. Windows (W-03, W-05) and macOS (M-03, M-05) receiving filter and adapter readback runs do not exist.
+- **Not covered:** One Windows 11 run dropped forged sources and showed the exact addresses and routes (W-03, W-05). macOS runs (M-03, M-05) do not exist.
 
 ## AB-04: Malformed / oversized control protocol message
 
@@ -99,7 +99,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Lab scripts and last run:**
   - `test/lab/disco.sh` (`MEMORY/records/2026-12-23-P2-03-P2-06-round76-agent-paths.md`)
   - `test/lab/upgrade.sh` (`MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md`)
-- **Not covered:** Windows and macOS direct-path and disco runs do not exist. Additional unit tests in `test/abuse` and `internal/agent/wg` are listed in `MEMORY/records/P2-ab-coverage.md` but were not re-read in this pass.
+- **Not covered:** One Windows 11 run used a direct path (W-04) without attacks on disco. macOS runs do not exist. Additional unit tests in `test/abuse` and `internal/agent/wg` are listed in `MEMORY/records/P2-ab-coverage.md` but were not re-read in this pass.
 
 ## AB-07: Candidate injection / reflection
 
@@ -149,7 +149,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/lab/proxy.sh` (`MEMORY/records/2026-12-30-P2-P3-round114-proxy-lab-and-test-gaps.md`)
   - `test/lab/upgrade.sh` (`MEMORY/records/2026-12-27-P2-11-round81-matrix-and-measurements.md`)
   - `test/lab/multipath.sh` (`MEMORY/records/2026-12-30-P2-P3-round115-two-paths-and-test-gaps.md`)
-- **Not covered:** Origin mTLS verification behind Cloudflare Tunnel (ADR-084, SG-17) is deferred to Phase 5. Windows (W-01, W-04, W-07) and macOS (M-03, M-04, M-07) runs do not exist.
+- **Not covered:** Origin mTLS verification behind Cloudflare Tunnel (ADR-084, SG-17) is deferred to Phase 5. One Windows 11 run covers a lost network, a killed agent and a restart without the controller (W-04, W-07). macOS runs (M-03, M-04, M-07) do not exist.
 
 ## AB-11: ACL bypass through policy compilation
 
@@ -162,7 +162,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/lab/acl.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
   - `test/lab/subnet.sh` (`MEMORY/records/2026-12-28-P4-04-round95-subnet-routes.md`)
   - `test/lab/exit.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
-- **Not covered:** Receiving-agent enforcement is verified on Linux only. Windows (W-05) and macOS (M-05) Wintun/utun runs do not exist.
+- **Not covered:** Receiving-agent enforcement is verified on Linux, and in one Windows 11 run with a peer whose own filter was off (W-05). macOS runs (M-05) do not exist.
 
 ## AB-12: Unauthorized peer-list disclosure
 
@@ -185,7 +185,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Lab scripts and last run:**
   - `test/lab/join.sh` (`MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md`)
   - `test/lab/exit.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
-- **Not covered:** Live-tunnel S7 offline expiry and backward-clock restart remain in-process only (ADR-115, PG-49, PG-57). Windows (W-07) and macOS (M-07, M-09) runs do not exist.
+- **Not covered:** Live-tunnel S7 offline expiry and backward-clock restart remain in-process only (ADR-115, PG-49, PG-57). One Windows 11 run covers expiry, sign-in again and removal (W-07). macOS runs (M-07, M-09) do not exist.
 
 ## AB-14: Admin session theft / console CSRF
 
@@ -235,7 +235,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Lab scripts and last run:**
   - `test/lab/dns.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
   - `test/packages/install/install.sh` (`MEMORY/records/2026-12-30-P4-09-round111-agent-from-packages.md`)
-- **Not covered:** Plain `/etc/resolv.conf` in a namespace and single-node container `systemd-resolved` runs exist, but no real host with NetworkManager or systemd-networkd has run (PG-56). Windows NRPT (W-08) and macOS `/etc/resolver` (M-08) runs do not exist.
+- **Not covered:** Plain `/etc/resolv.conf` in a namespace and single-node container `systemd-resolved` runs exist, but no real host with NetworkManager or systemd-networkd has run (PG-56). One Windows 11 run covers NRPT, split DNS and a crash (W-08). macOS `/etc/resolver` (M-08) runs do not exist.
 
 ## AB-18: Unapproved subnet advertisement
 
@@ -276,7 +276,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/packages:TestAB20_ComposeHardening`
 - **Lab scripts and last run:**
   - `test/lab/overlay/run.sh` (`MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md`)
-- **Not covered:** Windows named-pipe runs on an installed service (W-06) and macOS `LOCAL_PEERCRED` runs on a Mac (M-06) do not exist. Non-root test runs skip the distinct-UID assertions.
+- **Not covered:** One Windows 11 run refused a normal user and a non-elevated administrator, admitted an operator, and refused a second server of the pipe (W-06). macOS `LOCAL_PEERCRED` runs on a Mac (M-06) do not exist. Non-root test runs skip the distinct-UID assertions.
 
 ## AB-21: Secrets in telemetry
 
@@ -298,10 +298,16 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Verdict:** `tested in part`
 - **Tests:**
   - `internal/controller/serve:TestAB22_TOTPKeyMustDifferFromPepper`
+  - `internal/controller/admin:TestAB22_BackupAndRestoreCommands`
+  - `internal/controller/admin:TestRestoreOnCleanHostFromStandardInput`
+  - `internal/controller/admin:TestRestoreRefusals`
+  - `internal/controller/backup:TestReplaceCrashAfterEveryStepAndResume`
+  - `internal/controller/backup:TestDecryptRejectsTamperingAndLimits`
+  - `test/packages:TestAB22_BackupUnits`
   - `test/abuse:TestAB20_ControllerAdminCLI_UnprivilegedUserDenied`
 - **Lab scripts and last run:**
-  - None.
-- **Not covered:** Full backup/restore implementation and theft/restore drills under ADR-232 (P5-03) are not yet built or tested. `TestAB20_ControllerAdminCLI_UnprivilegedUserDenied` checks directory/file denial only after closing SQLite, not on live WAL/SHM files under active writes.
+  - `test/packages/install/pair.sh` with `restore`, in containers (`MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md`)
+- **Not covered:** No restore on a real host and no exercise of the response to a stolen database. `TestAB20_ControllerAdminCLI_UnprivilegedUserDenied` checks directory/file denial only after closing SQLite, not on live WAL/SHM files under active writes.
 
 ## AB-23: Malicious update / unsigned binary
 

@@ -119,13 +119,12 @@ Public-key-only controller storage concerns node identity and traffic keys.
 It does not eliminate the controller's own TLS and relay-signing secrets.
 That distinction never permits importing a node private key.
 Under ADR-037 and ADR-160, operators must run the live database on an
-operator-managed full-volume-encrypted filesystem. Every backup (planned for
-`P5-03`, ADR-159) is encrypted in the `age` format (`filippo.io/age`) to one or
+operator-managed full-volume-encrypted filesystem. Every backup
+(P5-03, ADR-232) is encrypted in the `age` format (`filippo.io/age`) to one or
 more operator-configured X25519 recipients; the host holds public recipients
 only and the identity stays offline, with no unencrypted mode. Daily backups go
 to a local root-only directory, keeping the newest 14 (`initial value`).
-Supported volume mechanisms, key custody operations, key loss and recovery
-behavior, and tested restore evidence remain SG-05.
+Supported volume mechanisms and rotation or loss of the pepper remain SG-05.
 Database theft remains AB-22 even when passwords are hashed.
 
 ### Pre-auth credential representation (ADR-061)
@@ -358,7 +357,7 @@ Do not promise automatic downgrade after a destructive migration.
 Backups contain sensitive membership and account state.
 Follow [backup and restore](../DEVOPS/02-BACKUP-AND-RESTORE.md) for custody and restore testing.
 **Restoring `history_epoch` (ADR-114, ADR-123, ADR-159, ADR-161)**
-Restoring an older database backup can lower the durable base. Agents refuse snapshots with a lower `history_epoch` than they already installed (ADR-030, AB-10) and a `policy_revision` below their stored floor. Under ADR-161 (amending ADR-123), restore adds `1,048,576` (`2^20`, `initial value`) to the `history_epoch` base (refusing on 32-bit overflow), raises every network's `policy_revision` by `4,294,967,296` (`2^32`, `initial value`), sets every active node to `disabled`, and revokes every pre-auth key, admin session and API token. All of this commits with its audit events in one transaction before serving. Pre-restore netmaps are rejected. An audit record outside the database is not required. A node enrolled after the backup is unknown and must re-enroll; its old address can be assigned to another node (an accepted exception to ADR-031's no-reuse rule). Backup and restore are planned for `P5-03`, with the restore drill required before release 1.0 acceptance (ADR-159).
+Restoring an older database backup can lower the durable base. Agents refuse snapshots with a lower `history_epoch` than they already installed (ADR-030, AB-10) and a `policy_revision` below their stored floor. Under ADR-161 (amending ADR-123), restore adds `1,048,576` (`2^20`, `initial value`) to the `history_epoch` base (refusing on 32-bit overflow), raises every network's `policy_revision` by `4,294,967,296` (`2^32`, `initial value`), sets every active node to `disabled`, and revokes every pre-auth key, admin session and API token. All of this commits with its audit events in one transaction before serving. Pre-restore netmaps are rejected. An audit record outside the database is not required. A node enrolled after the backup is unknown and must re-enroll; its old address can be assigned to another node (an accepted exception to ADR-031's no-reuse rule). The relay map and relay feed revisions rise by `2^32` too, so relays accept the restored controller (ADR-232). A drill in containers passed on 2026-12-31; one on real hosts is required before release 1.0 acceptance (ADR-159).
 Q-10 accepts audit retention of one year and operational logs of 30 days, both initial values.
 Node/address and retry/outbox retention follow the separate ADR-061 rules above.
 
@@ -380,8 +379,8 @@ overrides R10/U54's reviewed-forward-repair alternative. Tooling for inspection
 and pinned-driver dirty-state handling remain implementation checks under PG-12.
 Ambiguous migration outcomes require restore rather than guessing. Restart only
 after integrity checks, `PRAGMA foreign_key_check`, schema-version validation
-and repository smoke checks pass. This is a target recovery procedure, not
-evidence of a completed restore drill (SG-05, PG-21, PG-22).
+and repository smoke checks pass. The restore drill does not cover a dirty
+migration, so this part is a target procedure.
 
 ## Backend compatibility
 
@@ -437,7 +436,7 @@ These gaps from the [backlog](../../TASKS/BACKLOG.md) affect the data model and 
 | PG-11 | Relay framing, UDP security, tokens, proxies, cross-relay paths | [Relay](../PROTOCOL/03-RELAY-PROTOCOL.md) |
 | PG-12 | ADR-061/062 settle P1 schema/settings/verifier/retention/recovery; ADR-066 selects the driver; ADR-069 fixes pool/immediate-write/no-retry/distinct-busy policy; ADR-080 fixes daemon forward migrations and CLI schema refusal. Still verify pinned-driver/Goose behavior and define the supported multi-version upgrade matrix | This document and P1-01 section 16 |
 | PG-01 | ADR-070/075/080 settle root-only direct-DB CLI, effective-UID-0 check, host-command attribution, schema refusal, no admin socket and daemon polling. P1-to-P3 bootstrap handoff remains open | P1-03 sections 11, 16, 17, 22 |
-| SG-05 | Supported encrypted volumes, tested backup/restore evidence and key-loss/recovery remain open. ADR-076 fixes the root-only external pepper file; ADR-160 sets `age` backup encryption and 14-day retention (`initial value`); backup/restore are built in `P5-03` with the restore drill (`AB-22`) required before release 1.0 acceptance (ADR-159) | At-rest storage and operations |
+| SG-05 | Supported encrypted volumes, pepper rotation and loss, and a restore drill on real hosts remain open. ADR-076 fixes the root-only external pepper file; ADR-160 sets `age` backup encryption and 14-day retention (`initial value`); backup and restore exist since P5-03 (ADR-232, `AB-22`) and passed a drill in containers | At-rest storage and operations |
 | SG-01 | Offline expiry, revocation, cached authority, clocks, rotation overlap | Control, netmap, relay, lifecycle |
 | SG-03 | Message, queue, connection, probe, timing, rate-limit budgets | All [protocol documents](../PROTOCOL/00-CONTROL-PROTOCOL.md) |
 

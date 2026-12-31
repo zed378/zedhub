@@ -148,7 +148,7 @@ The [threat model](docs/SECURITY/00-ASSETS-AND-TRUST-BOUNDARIES.md) has the deta
 | Part | Platform | State |
 |---|---|---|
 | Agent and command line | Linux `amd64`, `arm64`, `armv7` | Tested in the lab and in containers on `amd64`. The other two are only compiled |
-| Agent and command line | Windows 10 and 11 | Written, but not yet run on a Windows test machine. No subnet routes or exit nodes ([guide](docs/DEVOPS/04-WINDOWS-AGENT.md)) |
+| Agent and command line | Windows 10 and 11, `amd64` | Tested once on one Windows 11 virtual machine, with a Linux device on the other side. Windows 10 is not tested. No subnet routes or exit nodes ([guide](docs/DEVOPS/04-WINDOWS-AGENT.md)) |
 | Agent and command line | macOS | Written, but never run on a Mac. No subnet routes or exit nodes ([guide](docs/DEVOPS/06-MACOS-AGENT.md)) |
 | Controller and web console | Linux `amd64`, `arm64` | Tested in the lab on `amd64`. The console is tested in automated browsers, not with a screen reader |
 | Relay | Linux `amd64`, `arm64` | Tested in the lab on `amd64` |
@@ -281,7 +281,6 @@ Contributions are welcome. Read the [contributor instructions](AGENTS.md) first.
 Not built yet:
 
 - Signed releases and an updater
-- Tools for backup and restore
 - Login through an external identity provider (OIDC)
 - A relay over UDP
 

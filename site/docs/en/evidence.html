@@ -55,10 +55,20 @@
   <li><strong>Clients that stop reading.</strong> 200 connected devices stopped reading what the controller sent. The controller closed their connections, and another device still received every change within 0.1 s. Each stalled device took about 0.1 MB of memory. This is an <a href="https://github.com/zed378/zedhub/blob/main/test/abuse/ab05_stalled_subscribers_test.go">automated test</a>, repeated five times.</li>
 </ul>
 
+<h2 id="windows">Windows 11</h2>
+<p>31 December 2026, one virtual machine with Windows 11 Pro, with a Linux device, the controller and the relay in containers on another computer:</p>
+<ul>
+  <li>The device joined, and exchanged traffic through the relay and directly. After the network was off for a few seconds, the first reply came back within 2 s.</li>
+  <li>A sender without any filter of its own reached only the ports that the rules allow. Forged addresses and fragments did not arrive.</li>
+  <li>A normal user and an administrator without elevated rights could not control the agent or read its files.</li>
+  <li>After the agent was killed, it was back after 3 s. Other names of the computer kept working all the time.</li>
+</ul>
+<p>The first runs found three faults, which are fixed. Sleep, a restart of the computer and Windows 10 are not tested. The <a href="https://github.com/zed378/zedhub/blob/main/MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md">record</a> has the details.</p>
+
 <h2 id="limits">What this does not show</h2>
 <ul>
   <li>No real router, provider or mobile network took part.</li>
-  <li>No device ran Windows or macOS.</li>
+  <li>The runs above used Linux devices only. No device ran macOS or Windows 10.</li>
   <li>The HTTP proxy was a small test program, not a product that companies use.</li>
   <li>The machine did other work at the same time.</li>
 </ul>

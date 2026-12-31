@@ -1,5 +1,5 @@
 {
-	"checked": "2026-12-30",
+	"checked": "2026-12-31",
 	"states": [
 		{ "id": "verified", "en": "Verified", "idn": "Terverifikasi", "enMeans": "Tested on the stated platform outside the lab.", "idnMeans": "Diuji di platform yang disebut, di luar lab." },
 		{ "id": "lab-tested", "en": "Lab tested", "idn": "Diuji di lab", "enMeans": "Tested in a controlled lab, in containers or by automated browsers. Not a production deployment.", "idnMeans": "Diuji di lab terkendali, di kontainer, atau oleh peramban otomatis. Bukan pemakaian produksi." },
@@ -28,10 +28,16 @@
 			"idnText": "Artefak uji yang Anda bangun sendiri. Dipasang di kontainer amd64 Debian 13, Ubuntu 26.04 dan Fedora 43. Belum diuji di ARM atau di mesin sungguhan."
 		},
 		{
-			"state": "built-unverified", "claims": "C-18", "evidence": "MEMORY/records/2026-12-30-P4-06-round101-windows-service.md",
+			"state": "lab-tested", "claims": "C-33", "evidence": "MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md",
+			"en": "Backup and restore of the controller", "idn": "Pencadangan dan pemulihan controller",
+			"enText": "Encrypted daily backup, and a recovery in containers. Not yet on a real server.",
+			"idnText": "Cadangan harian terenkripsi, dan pemulihan di kontainer. Belum di server sungguhan."
+		},
+		{
+			"state": "lab-tested", "claims": "C-18", "evidence": "MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md",
 			"en": "Windows agent", "idn": "Agen Windows",
-			"enText": "Has not carried traffic on a real computer.",
-			"idnText": "Belum pernah membawa lalu lintas di komputer sungguhan."
+			"enText": "One run on one Windows 11 virtual machine, with a Linux device on the other side. Windows 10 is not tested.",
+			"idnText": "Satu pengujian di satu mesin virtual Windows 11, dengan perangkat Linux di sisi lain. Windows 10 belum diuji."
 		},
 		{
 			"state": "built-unverified", "claims": "C-19", "evidence": "MEMORY/records/2026-12-30-P4-07-round107-macos-tunnel.md",

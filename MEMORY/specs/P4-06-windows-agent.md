@@ -184,7 +184,9 @@ Denied local access is logged as DET-09 where Windows reports it. A connection t
 | W-07 | Expiry, removal, killed process, restart without controller |
 | W-08 | Internal names and split DNS; the host's other names during and after a crash |
 
-The task is done when W-01 to W-08 pass on Windows 10 22H2 and Windows 11 amd64, and the full Linux gate still passes. Until then the documents say that the Windows agent is not verified.
+The task is done when W-01 to W-08 pass on Windows 10 22H2 and Windows 11 amd64, and the full Linux gate still passes.
+
+**Result on 2026-12-31** (round 117, Windows 11 Pro build 26200, amd64, virtual machine, commits `80f1de7` and `b21582b`): W-01 to W-03, W-05, W-06 and W-08 passed. W-04 passed except sleep and resume, which this machine does not offer. W-07 passed. The runs found three faults, now fixed (ADR-235). Windows 10 22H2, sleep and resume, and the start of the service together with Windows are open. See the [record](../records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md).
 
 ## 22 — Delivery, operations, documentation and open decisions
 

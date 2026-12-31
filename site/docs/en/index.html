@@ -15,14 +15,15 @@
 <h2 id="state">What is tested, and where</h2>
 <div class="table" role="region" aria-labelledby="state">
 <table>
-  <thead><tr><th scope="col">Part</th><th scope="col">State on 30 December 2026</th></tr></thead>
+  <thead><tr><th scope="col">Part</th><th scope="col">State on 31 December 2026</th></tr></thead>
   <tbody>
     <tr><th scope="row">Linux agent and command line</th><td>Tested in a lab with simulated routers on one Linux machine. Not tested on real networks.</td></tr>
     <tr><th scope="row">Controller, relay and console</th><td>The controller and the relay were tested in the same lab. The console was tested separately, with automated browsers, not with a screen reader.</td></tr>
     <tr><th scope="row">Linux packages</th><td>Tested in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43. Not tested on ARM.</td></tr>
-    <tr><th scope="row">Windows agent</th><td>Written, but it has not carried traffic on a real computer.</td></tr>
+    <tr><th scope="row">Windows agent</th><td>Tested once on one Windows 11 virtual machine, with a Linux device on the other side. Not tested on Windows 10.</td></tr>
     <tr><th scope="row">macOS agent</th><td>Written, but it has never run on a Mac.</td></tr>
-    <tr><th scope="row">Backup tool, updater, sign-in with OIDC</th><td>Not built.</td></tr>
+    <tr><th scope="row">Backup and restore of the controller</th><td>Tested with a recovery in containers, not on a real server.</td></tr>
+    <tr><th scope="row">Updater, sign-in with OIDC</th><td>Not built.</td></tr>
   </tbody>
 </table>
 </div>

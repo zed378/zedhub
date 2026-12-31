@@ -57,10 +57,27 @@ docker compose --file deploy/compose/controller.yaml up --detach</code></pre>
 <p>Agen dan relay bisa kembali ke versi lama. Controller tidak bisa: versi baru mengubah basis data, dan versi lama menolak membukanya. Untuk kembali Anda memerlukan cadangan.</p>
 
 <h2 id="backup">Cadangan</h2>
-<p>Belum ada alat cadangan, dan belum ada yang menguji pemulihan lengkap. Agar bisa mencobanya, hentikan controller dan salin semua ini bersama-sama ke tempat aman:</p>
-<ul>
-  <li>seluruh <code>/var/lib/zedhub/controller</code>, jangan hanya berkas basis data utamanya,</li>
-  <li><code>/etc/zedhub</code>, dengan pepper, kunci, dan sertifikat,</li>
-  <li><code>/var/lib/zedhub/relay</code>, yang memuat identitas relay.</li>
-</ul>
-<p>Salinan itu berisi rahasia. Enkripsi dan simpan jauh dari server.</p>
+<p>Paket controller membawa cadangan harian. Cadangan itu mati sampai Anda memberinya kunci publik, karena setiap cadangan dienkripsi dan server tidak bisa membaca cadangannya sendiri.</p>
+<ol>
+  <li>Di komputer lain, buat pasangan kunci dengan age. Simpan <code>identity.txt</code> secara luring. Tanpa berkas itu tidak ada yang bisa membuka cadangan:
+<pre><code>age-keygen -o identity.txt
+age-keygen -y identity.txt</code></pre></li>
+  <li>Di server, tulis kunci publik yang berawalan <code>age1</code> ke <code>/etc/zedhub/backup-recipients.txt</code>. Berkas itu harus milik root.</li>
+  <li>Nyalakan jadwalnya dan buat cadangan pertama:
+<pre><code>sudo systemctl enable --now zedhub-controller-backup.timer
+sudo systemctl start zedhub-controller-backup.service
+sudo ls -l /var/lib/zedhub/backups</code></pre></li>
+  <li>Salin berkasnya ke tempat lain dengan alat Anda sendiri. 14 cadangan terbaru tetap ada di server.</li>
+</ol>
+<p>Cadangan hanya memuat basis data. Simpan salinan terlindung dari <code>/etc/zedhub</code>, dengan pepper, kunci, dan sertifikat, dan dari <code>/var/lib/zedhub/relay</code>, yang memuat identitas relay.</p>
+
+<h2 id="restore">Pemulihan</h2>
+<ol>
+  <li>Di server baru, pasang paketnya dulu, lalu kembalikan <code>/etc/zedhub</code>. Di server lama, hentikan controller.</li>
+  <li>Periksa cadangannya. Perintah ini tidak mengubah apa pun:
+<pre><code>sudo zedhub-controller admin restore --from BACKUP --identity-file identity.txt --check</code></pre></li>
+  <li>Jalankan perintah yang sama dengan <code>--yes</code> sebagai ganti <code>--check</code>. Basis data lama tetap disimpan di sebelah yang baru.</li>
+  <li>Nyalakan controller dan relay. Semua perangkat sekarang nonaktif. Tinjau perangkatnya, lalu aktifkan satu per satu dengan <code>admin node enable</code>.</li>
+  <li>Buat kunci pra-otorisasi dan token API baru, dan daftarkan ulang perangkat yang bergabung setelah cadangan dibuat.</li>
+</ol>
+<p>Sementara itu perangkat yang terhubung tetap bisa saling berkomunikasi, paling lama 24 jam. Dalam pengujian dengan kontainer, dua perangkat tersambung ke controller yang dipulihkan 110 dtk setelah server hilang. Belum ada yang memulihkan server sungguhan dengan cara ini. <a href="https://github.com/zed378/zedhub/blob/main/docs/DEVOPS/02-BACKUP-AND-RESTORE.md">Panduan lengkap</a> (bahasa Inggris) menjelaskan apa yang diubah oleh pemulihan.</p>

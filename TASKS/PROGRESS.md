@@ -71,6 +71,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 > State on 2026-12-30 after round 115: agents switch between two direct paths in the lab (PG-53 (c) closed), and seven more test gaps of Phase 3 are closed (PG-57 (e), [record 115](../MEMORY/records/2026-12-30-P2-P3-round115-two-paths-and-test-gaps.md)). The README is new. No card changes its state.
 >
 > State on 2026-12-31 after round 116: 200 stalled clients do not hold up the controller (PG-49 (b) closed), and a lab run with live traffic finds no secret in logs and metrics ([record 116](../MEMORY/records/2026-12-31-P2-P3-round116-stalled-clients-and-redaction-lab.md)). PG-57 keeps only the items that need a special host, and OIDC. No card changes its state.
+
+> State on 2026-12-31 after round 117: the Windows agent ran on a real computer for the first time. W-01 to W-08 pass on Windows 11 after three corrections (ADR-235), except sleep and resume and the start with Windows. Windows 10 is open, so P4-06 stays IN PROGRESS. Phase 5 has started beside the open Phase 4 (ADR-230): encrypted backup and restore with a measured drill (P5-03), a list of all parsers with new fuzz targets (P5-05), a load script (P5-06), a map of the abuse cases to their tests (P5-07) and the verifying part of the updater (P5-08) ([record 117](../MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md)).
 >
 > State on 2026-12-30, site: the start page follows the design brief of the owner, and the documentation has pages for the project status and the test evidence (P4-11, ADR-229, [record](../MEMORY/records/2026-12-30-P4-11-site-revamp.md)). P4-11 stays IN PROGRESS, because the checks by hand are open (PG-63).
 
@@ -209,7 +211,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — (decided by ADR-217); rest work PG-59, PG-60 | DONE |
 | P4-04 | Approved subnet routes | — | P3-10 | — (routes of PG-16 decided by ADR-214); rest work PG-58 | DONE (Linux) |
 | P4-05 | Approved exit nodes | — | P4-04 | — (decided by ADR-216) | DONE |
-| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; Windows test machine | IN PROGRESS |
+| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; Windows 10, sleep and resume, start with Windows | IN PROGRESS |
 | P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; a Mac for the platform runs | IN PROGRESS |
 | P4-08 | Metrics, logs, and alerts | — | P3-10 | — | DONE |
 | P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | IN PROGRESS |
@@ -222,12 +224,12 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 |---|---|---|---|---|---|
 | P5-01 | PostgreSQL backend and repository parity | — | P4-10 | — | DROPPED (no HA for 1.0, ADR-024) |
 | P5-02 | Conditional HA controller | — | P5-01 | — | DROPPED (no HA for 1.0, ADR-024) |
-| P5-03 | Backup, restore, and database theft response | — | P4-10 | PG-21, PG-22, SG-05 | TODO |
-| P5-04 | Optional network lock | — | P4-10 | ADR-019 disposition, SG-08 | TODO |
-| P5-05 | Parser fuzzing and protocol hardening campaign | — | P4-10 | PG-19 | TODO |
-| P5-06 | Performance and capacity evidence | — | P4-10 | PG-05 | TODO |
-| P5-07 | External review and security findings closure | — | P4-10, P5-05 | PG-19 | TODO |
-| P5-08 | Reproducible signed releases and update verification | — | P4-10 | PG-06, SG-09, ADR-025 revisit (CI) | TODO |
+| P5-03 | Backup, restore, and database theft response | — | P4-10 | PG-21, PG-22, SG-05 | IN PROGRESS |
+| P5-04 | Optional network lock | — | P4-10 | ADR-019 disposition, SG-08 | DROPPED (not in 1.0, ADR-233) |
+| P5-05 | Parser fuzzing and protocol hardening campaign | — | P4-10 | PG-19 | IN PROGRESS |
+| P5-06 | Performance and capacity evidence | — | P4-10 | PG-05 | IN PROGRESS |
+| P5-07 | External review and security findings closure | — | P4-10, P5-05 | PG-19 | IN PROGRESS |
+| P5-08 | Reproducible signed releases and update verification | — | P4-10 | PG-06, SG-09, ADR-025 revisit (CI) | IN PROGRESS |
 | P5-09 | Operator/user documentation and response exercises | — | P5-03, P5-08 | — | TODO |
 | P5-10 | Acceptance and 1.0 release gate | — | P5-03 to P5-09 | — | TODO |
 

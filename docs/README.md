@@ -4,7 +4,7 @@
 
 This index maps the Zedhub baseline specification by subject. `docs/` describes what must be true; [`../TASKS/README.md`](../TASKS/README.md) describes the order and completion of work; [`../MEMORY/README.md`](../MEMORY/README.md) records what was decided and done.
 
-Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phases 1 and 2 are implemented for Linux and verified in a lab only (ADR-163, ADR-194). The controller has accounts, sessions and management routes with role checks (P3-01, P3-02, P3-04), tested on the listener. The console covers the whole management API (P4-02, P4-03). A network policy can allow ping, TCP and UDP ports (P3-05 to P3-07). Internal DNS works on Linux (P3-09), and so do subnet routes (P4-04) and exit nodes (P4-05). The updater (P5) remains planned. Network lock is proposed for P5 (ADR-019). Backup/restore implementation and recovery-drill evidence must be checked separately; no recovery guarantee follows from the runbook. The December 7 Cloudflare Tunnel checks cover transport only. The tunnel stream run passed on `be62601` (2026-12-22, ADR-156). ADR-147 defers origin mTLS verification (ADR-084) and SG-17 to Phase 5. Performance figures labelled `target` or `initial value` are not measurements.
+Present-tense descriptions in design documents specify required behavior; they do not establish shipped capabilities. Phases 1 and 2 are implemented for Linux and verified in a lab only (ADR-163, ADR-194). The controller has accounts, sessions and management routes with role checks (P3-01, P3-02, P3-04), tested on the listener. The console covers the whole management API (P4-02, P4-03). A network policy can allow ping, TCP and UDP ports (P3-05 to P3-07). Internal DNS works on Linux (P3-09), and so do subnet routes (P4-04) and exit nodes (P4-05). The Windows agent is tested on one Windows 11 computer (P4-06). Encrypted backup and restore work and were drilled in containers (P5-03). The updater can check a release but not install one (P5-08). The network lock is not part of 1.0 (ADR-233). The December 7 Cloudflare Tunnel checks cover transport only. The tunnel stream run passed on `be62601` (2026-12-22, ADR-156). ADR-147 defers origin mTLS verification (ADR-084) and SG-17 to Phase 5. Performance figures labelled `target` or `initial value` are not measurements.
 
 ## Project entry points
 
@@ -54,13 +54,15 @@ Present-tense descriptions in design documents specify required behavior; they d
 |---|---|
 | [`DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md`](DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md) | Reference and single-host topologies, no HA for 1.0 (ADR-024) |
 | [`DEVOPS/01-CI-CD-AND-RELEASE.md`](DEVOPS/01-CI-CD-AND-RELEASE.md) | Local checks, release and artifact signing (no CI, ADR-025) |
-| [`DEVOPS/02-BACKUP-AND-RESTORE.md`](DEVOPS/02-BACKUP-AND-RESTORE.md) | Backup and restore requirements |
+| [`DEVOPS/02-BACKUP-AND-RESTORE.md`](DEVOPS/02-BACKUP-AND-RESTORE.md) | Backup and restore of the controller: setup, restore steps, measured drill |
 | [`DEVOPS/03-RUNBOOKS.md`](DEVOPS/03-RUNBOOKS.md) | Operator runbooks |
-| [`DEVOPS/04-WINDOWS-AGENT.md`](DEVOPS/04-WINDOWS-AGENT.md) | Installing and removing the Windows agent (not verified on a test machine yet) |
+| [`DEVOPS/04-WINDOWS-AGENT.md`](DEVOPS/04-WINDOWS-AGENT.md) | Installing and removing the Windows agent (tested on one Windows 11 machine) |
 | [`DEVOPS/06-MACOS-AGENT.md`](DEVOPS/06-MACOS-AGENT.md) | Installing and removing the macOS agent (never run on a Mac yet) |
 | [`DEVOPS/05-LINUX-INSTALLATION.md`](DEVOPS/05-LINUX-INSTALLATION.md) | Linux deb, rpm and tarball setup, backup before upgrade, removal and purge (tested in containers only; no signed release yet) |
 | [`TESTING/00-TEST-STRATEGY.md`](TESTING/00-TEST-STRATEGY.md) | Test layers and release verification |
 | [`TESTING/01-NAT-LAB.md`](TESTING/01-NAT-LAB.md) | Linux network-namespace NAT lab design |
+| [`TESTING/02-ABUSE-CASE-EVIDENCE.md`](TESTING/02-ABUSE-CASE-EVIDENCE.md) | Which test covers which abuse case, and what is missing |
+| [`TESTING/03-PARSER-INVENTORY.md`](TESTING/03-PARSER-INVENTORY.md) | Every parser of outside input, with its limits and fuzz targets |
 
 ## Architecture
 

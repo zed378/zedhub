@@ -11,6 +11,7 @@ This index provides one entry per completed change record so a reader can find w
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
 | 2026-12-29 | P4-06 | [Round 99 Windows filter and storage](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md) | Packet filter, protected files and named pipe of the Windows agent, which does not start yet (ADR-218). |
 | 2026-12-30 | P4-10 | [Round 113 help and audit tests](records/2026-12-30-P4-10-round113-help-and-phase-3-tests.md) | Help of every command, audit rollback and export limits tested; [draft of the Phase 4 evidence](records/draft-phase-4-exit-evidence.md). |
+| 2026-12-31 | P4, P5 | [Round 117 Windows runs, backup and hardening](records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md) | W-01 to W-08 on Windows 11, three faults fixed; encrypted backup and restore with a drill; first parts of P5-05 to P5-08 (ADR-230 to ADR-235). |
 | 2026-12-31 | P1, P3 | [Round 116 stalled clients and redaction lab](records/2026-12-31-P2-P3-round116-stalled-clients-and-redaction-lab.md) | 200 stalled clients measured; no secret in logs and metrics with live traffic (PG-49, PG-57). |
 | 2026-12-30 | P2, P3 | [Round 115 two paths and test gaps](records/2026-12-30-P2-P3-round115-two-paths-and-test-gaps.md) | A switch between two direct paths in the lab; seven test gaps of Phase 3 closed; new README (PG-53, PG-57). |
 | 2026-12-30 | P2, P3 | [Round 114 proxy lab and test gaps](records/2026-12-30-P2-P3-round114-proxy-lab-and-test-gaps.md) | An agent through a `CONNECT` proxy and a co-hosted relay in the lab; eight test gaps of Phase 3 closed (PG-53, PG-57). |
@@ -112,7 +113,7 @@ Specifications describe the target design. REVIEW and WIP refer to the [task boa
 | Date | Task | Specification | Status |
 |---|---|---|---|
 |  | P1-01 | [Repository and atomic audit](specs/P1-01-repository-and-audit.md) | REVIEW |
-| 2026-12-07 | P1-01b | [Controller backup and restore](specs/P1-01b-backup-restore.md) | Specification for P5-03 (ADR-159 to ADR-161); no implementation or restore drill |
+| 2026-12-07 | P1-01b | [Controller backup and restore](specs/P1-01b-backup-restore.md) | Specification for P5-03 (ADR-159 to ADR-161, ADR-232); implemented and drilled in round 117 |
 |  | P1-02 | [Node keys](specs/P1-02-node-keys.md) | REVIEW |
 |  | P1-03 | [Bootstrap administration](specs/P1-03-bootstrap-admin.md) | REVIEW |
 |  | P1-04 | [IP allocation](specs/P1-04-ip-allocation.md) | REVIEW |

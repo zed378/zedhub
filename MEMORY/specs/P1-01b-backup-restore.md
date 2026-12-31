@@ -1,6 +1,6 @@
 # P1-01b — Controller backup and restore (specification for P5-03)
 
-**Status:** Specified for **P5-03 (Phase 5)**. Not implemented. No completed restore drill is claimed. Open questions that remain are listed in section 22.
+**Status:** Implemented in round 117 (P5-03). ADR-232 answers the open questions of section 22 and wins where this text differs. A restore drill passed in containers on 2026-12-31 ([record](../records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md)).
 
 This specification defines the planned 1.0 `zedhub-controller admin backup` and `zedhub-controller admin restore` behavior. It applies accepted ADR-004, ADR-024, ADR-031, ADR-037, ADR-045, ADR-057, ADR-076, ADR-114, ADR-122, ADR-123, ADR-159, ADR-160 and ADR-161 from the [decision register](../DECISIONS.md) to the [backup procedure](../../docs/DEVOPS/02-BACKUP-AND-RESTORE.md) and [data model](../../docs/DATABASE/00-DATA-MODEL.md). An open point in section 22 is not permission for an implementer to choose a security contract silently.
 
@@ -245,7 +245,7 @@ Implementation validation requires local `make check`, `make test`, `make test-a
 | Packaging/release | Adds dependency `filippo.io/age` (ADR-160; license/SBOM/vuln check required at implementation). No new listener, certificate bypass, updater behavior or signing identity. Separate from cosign keyless release signing. |
 | Completion | Implementation, tests, measured drill, operator review and shared records are P5-03 work. This document is a specification only. |
 
-Open questions that remain (settled items from ADR-159 to ADR-161 are removed):
+ADR-232 answers the questions below. They stay as a record of what was open:
 
 | Gap family | Open question | Needed before |
 |---|---|---|

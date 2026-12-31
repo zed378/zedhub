@@ -31,7 +31,7 @@ The documentation pages have no IDs. Each names its source document, and `go tes
 | C-15 | An exit node can read what applications do not encrypt | Round 97 limits | NOW, required with C-14 |
 | C-16 | The console covers every management function of the API | Round 98 record, `contract.test.ts` | NOW |
 | C-17 | Automated browser tests check the console; no screen reader or released browser was used | Round 98; PG-59 | NOW, required with C-16 |
-| C-18 | The Windows agent is written but has not carried traffic on a real computer | Round 101 record, W-01 to W-08 open | NOW |
+| C-18 | The Windows agent passed one run on one Windows 11 virtual machine; Windows 10 is not tested | Round 117 record, W-01 to W-08 | NOW |
 | C-19 | The macOS agent is written but has never run on a Mac | Round 107 record, M-01 to M-10 open | NOW |
 | C-20 | No release or download exists | GitHub and P5-08 TODO | NOW |
 | C-21 | Not used in production | `AGENTS.md`, `TASKS/PROGRESS.md` | NOW |
@@ -46,7 +46,7 @@ The documentation pages have no IDs. Each names its source document, and `go tes
 | C-30 | Install from deb, rpm, tarball or image | P4-09 in progress, ADR-222 (test artifacts are no releases) | RELEASE: P5-08 and first signed release |
 | C-31 | Runs on Windows / macOS | W-01 to W-08 / M-01 to M-10 | RELEASE: those runs pass and a release ships |
 | C-32 | Signed, reproducible downloads with a verifying updater | ADR-023, ADR-132, SG-09 open | RELEASE: P5-08 |
-| C-33 | Tested backup and restore | P5-03 TODO | RELEASE: P5-03 |
+| C-33 | Encrypted backup and a restore that was tested in containers | Round 117 record, `pair.sh restore` | NOW. "Tested" without "in containers" only after a drill on a real host |
 | C-34 | Reviewed by an outside party | P5-07 TODO | RELEASE: report exists and may be cited |
 | C-35 | Packages and images that you build yourself were installed in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43 | Rounds 110 to 112; not on ARM, not on a real host | NOW, with these limits |
 | C-36 | Devices look for a path with their own addresses, the address that the relay sees, and a port from the router | Rounds 76 to 78, ADR-188 | NOW, Linux lab |

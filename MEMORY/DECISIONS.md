@@ -3569,7 +3569,7 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 | Field | Value |
 |---|---|
 | Date | 2026-12-27 |
-| Status | Accepted |
+| Status | Accepted; the budget is replaced by ADR-231 |
 | Task | P1-13 (S6), PG-54 (replaces the budget of ADR-140) |
 | Decision maker | Product owner (option (a) of PG-54) |
 
@@ -4352,3 +4352,111 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Share the tokens with the console (the console would change its look without a request). SvelteKit for the site (a build step and more packages, for a page with one small script). An icon library and a 3D scene (nothing on the page needs them).
 
 **Consequences**: The console and the site look different until somebody aligns them. A change of a platform state edits one file, and both languages follow.
+
+## ADR-230 — Phase 5 work starts while the Phase 4 exit waits for hardware
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted |
+| Task | P4-06, P4-07, P4-09, P4-10, P5-03 to P5-10 |
+| Decision maker | Product owner for the instruction to work until all phases are done; orchestrator, by delegation, for points 1 to 3. The owner can reopen every point |
+
+**Context**: Hard rule 13 forbids phase N+1 before phase N exits. What is left of Phase 4 needs a Windows machine (W-01 to W-08), a Mac (M-01 to M-10), ARM hosts and checks by people. None of them is available. On 2026-12-31 the owner asked to go on until all phases are done.
+
+**Decision**:
+
+1. Phase 5 cards whose work does not depend on that hardware may start now. This is an exception to hard rule 13 for this one transition.
+2. Phase 4 stays open. No exit of Phase 4 or 5 is recorded without its evidence, and the missing runs are not replaced by cross-compilation or by tests with fakes.
+3. Work that turns out to depend on a missing run stops and is listed as such.
+
+**Alternatives considered**: Wait for the hardware (nothing moves, although most of Phase 5 concerns the controller and the release process). Close Phase 4 with the gaps as rest work (claims platforms that nobody has run).
+
+**Consequences**: Two phases are open at once. A defect found on Windows or macOS later can change code that Phase 5 already measured, so P5-06, P5-07 and P5-10 must name the commit they looked at.
+
+## ADR-231 — S6 allows one lost probe for each installed update (replaces the budget of ADR-200)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted |
+| Task | P1-13 (S6), PG-66 |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: ADR-200 allows one lost probe at each agent for one restart. In a run of round 116 agent B installed its snapshot and, 0.72 s later, a second update. Each install closes the gate for a moment (ADR-055, ADR-180), and two probes in a row met it. Three repeats passed.
+
+**Decision**: In the `reconnecting` phase, S6 accepts at each agent at most as many lost probes as the log of that agent shows successful installs in that phase, and never more than 2 (`initial value`). A lost probe without an install in the log still fails. The other phases keep zero loss.
+
+**Alternatives considered**: Repeat a failed run (hides a real regression). A fixed budget of 2 (rejected in ADR-200, because it does not look at the agent). An open gate during an identical install (touches hard rules 3 to 6).
+
+**Consequences**: The agent does not change. An agent that installs more than twice after one restart fails S6 if it loses a third probe.
+
+## ADR-232 — Details of backup and restore (closes section 22 of the P5-03 specification)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-122, ADR-123, ADR-160 and ADR-161 |
+| Task | P5-03 (PG-12, PG-22, SG-05) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen every point |
+
+**Context**: Section 22 of [the specification](specs/P1-01b-backup-restore.md) left the lock, the replacement of the database, the command surface, limits and relay state open. The code also shows a gap in ADR-161: a relay refuses a feed state with a lower `feed_revision` than it holds, so a restored controller would lose its running relays after 5 minutes.
+
+**Decision**:
+
+1. **Lock.** `<db>.lock` is a file with mode `0600` beside the database. Every process that opens the database holds a shared advisory lock on it until it closes the database. `admin restore` takes the exclusive lock without waiting and refuses with the busy exit code. The kernel releases the lock after a crash. The file is never deleted.
+2. **Backup.** The online backup of the SQLite driver writes a snapshot into the protected database directory. The command checks integrity, foreign keys and schema, encrypts the snapshot and removes it. The result gets its final name only after `fsync`. An existing file is never overwritten. Files are named `zedhub-<UTC time>.db.age`. The newest 14 are kept (`--keep`, 1 to 365), and only files with exactly this name pattern are ever deleted. Nothing else accompanies the file.
+3. **Recipients.** `--recipients-file`, default `/etc/zedhub/backup-recipients.txt`: one X25519 recipient for each line, comments with `#`, 1 to 16 recipients, at most 64 KiB, owned by root and not writable by others. SSH keys and plugins are refused. `--backup-dir` defaults to `/var/lib/zedhub/backups`, mode `0700`.
+4. **Restore.** `admin restore --from FILE --identity-file FILE` with exactly one of `--check` and `--yes`. `--check` decrypts, checks and prints a summary, and changes nothing. The identity comes from a file with mode `0600` owned by root, or from standard input with `-`. It is never an argument or an environment variable.
+5. **Replacement.** The candidate is `<db>.restore`. It becomes a single file without WAL, committed and synced, before anything else moves. Then a marker `<db>.restoring` is written and synced. The old database and its sidecars are renamed to `<db>.before-restore-<UTC time>`, the candidate gets the name of the database, the directory is synced and the marker is removed. While the marker exists, every open of the database is refused. `admin restore --resume` finishes the remaining steps; each step can be repeated. The old database is kept until the operator deletes it. A failure before the marker leaves the old database in use.
+6. **Added to the transaction of ADR-161.** The relay map revision and the relay feed revision rise by 2^32, and the installation-wide relay cutoff becomes the time of the restore, so relays accept the restored controller and drop tokens issued before. Open join requests are voided. Idempotency records, login limits and rows of the outbox are deleted. There is one audit event for the installation and one for each network, with counts only.
+7. **Schemas.** A backup from the same or an older schema that this program can migrate is accepted, and is migrated as a candidate. A newer or dirty schema is refused.
+8. **Limits (`initial value`).** 8 GiB of decrypted database, 10 minutes for a backup, 30 minutes for a restore. No JSON output.
+9. **Other secrets.** The pepper, `totp.key`, TLS keys and relay signing keys are not in the backup. The operator keeps a protected copy of them. Relay signing keys are not rotated by a restore, but a key that was retired as compromised after the backup is trusted again, so the runbook requires a look at the relay keys before the start.
+10. **Schedule.** The package brings a systemd timer for a daily backup. It is off until the operator writes a recipients file and enables it.
+
+**Alternatives considered**: A PID file or a probe of the listener as lock (both race with a start). Copying over the live file (a crash leaves half a database). Resuming silently at the next start of `serve` (a restore needs a person who reviews nodes). Raising only the values of ADR-161 (relays then refuse the controller).
+
+**Consequences**: A restore needs free space for a second copy of the database. The old database stays on the host with everything it contains, until the operator deletes it. Relayed connections stop at the restore and return when the administrator enables the nodes.
+
+## ADR-233 — The network lock is not part of 1.0
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; ADR-019 stays Proposed for a later version |
+| Task | P5-04 (SG-08, AB-24) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: ADR-138 approves the direction of a lock signed with offline admin keys, and P5-04 is optional. A lock needs a key ceremony, rotation, a quorum, recovery after a lost key, a new protocol version and new durable state in every agent.
+
+**Decision**: 1.0 ships without the network lock. AB-24 is recorded as an explicit limit of trust: a compromised controller can add a node and change policy. The documents, the site and the release notes say so. The lock gets its own specification and review after 1.0.
+
+**Alternatives considered**: Build it now (a security feature of this size would enter the release without an external review, and a mistake in recovery locks an operator out of their own network). Drop it for good (ADR-138 approves the direction).
+
+**Consequences**: The controller stays fully trusted for membership. Access to its host and to its backups is what protects the network.
+
+## ADR-234 — How the updater works (closes the open part of PG-06)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-028, ADR-064, ADR-132 and ADR-133 |
+| Task | P5-08 (PG-06, SG-09) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen every point |
+
+**Context**: ADR-132 sets the path: signed manifest, verification, no lower version, atomic installation, return to the previous version. ADR-133 sends upgrades of packages through the package manager. The wire format, the trust root and the emergency authority were open.
+
+**Decision**:
+
+1. The updater serves the Linux agent from the tarball only. If the program belongs to a deb or rpm package it refuses and names the package manager. Windows and macOS follow when their packages exist.
+2. An administrator starts it as root: `zedhubd --update SOURCE`, where SOURCE is a local directory or an `https` URL. Nothing polls or updates in the background.
+3. `manifest.json` lists the version and, for each target, the name, size and SHA-256 of the program files. Its Sigstore bundle covers the exact bytes of the manifest. The signature is checked before the manifest is parsed. Then the version, target, size and digest of each file are checked, all before anything is installed.
+4. The issuer, the signer and the snapshot of the trust root are compiled in. Until the owner supplies the signer (SG-09) the signer is empty, and the updater refuses every source.
+5. Only a higher version is installed. There is no option to force a lower one; an operator who needs it installs by hand.
+6. New files are staged and synced in the target directory, the current ones are kept as `.previous`, and the names are exchanged by rename. The service is restarted and must answer on the local socket with the new version within 60 s (`initial value`). If not, the previous files return and the service is restarted again.
+7. A new trust root or signer arrives only inside a signed release. After a compromise of the signer, the operator installs a new release by hand with the published instructions. There is no separate emergency authority in 1.0.
+
+**Alternatives considered**: Automatic updates (an update can cut the only connection to a host). A second signing key for emergencies (one more key to guard, without a person who holds it). A signature for each file instead of the manifest (does not bind the files to one version).
+
+**Consequences**: No real update can run until the owner has a signer and publishes a signed release. Until then the updater is tested with synthetic trust roots only.

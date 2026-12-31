@@ -7,6 +7,20 @@ nftables and the pinned Go toolchain. Windows/macOS cannot run this harness.
 The current VM is shared with Docker services; test networking stays entirely
 inside run-owned namespaces. Linux execution evidence is still required.
 
+## Run all labs
+
+```bash
+sudo make test-lab                      # every lab with a pass or a fail
+sudo make test-lab LABS="relay acl"     # only these
+bash scripts/test-lab.sh --list         # the names
+```
+
+The labs run one after another, because their time limits assume an otherwise quiet
+host. The programs are built once. Each lab writes a log and its evidence below one
+directory in `/tmp`, and a failed lab does not stop the next one. `matrix`, `perf`,
+`capacity` and `memory` measure, and `alerts` needs a Prometheus binary, so they run
+only by name (ADR-242).
+
 ## Topology
 
 ```text

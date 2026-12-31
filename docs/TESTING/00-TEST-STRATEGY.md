@@ -84,7 +84,9 @@ removes only resources created for that run. It must not flush host firewall
 rules or alter production forwarding. Platform E2E requires real target
 semantics; a cross-compiled binary alone is not platform acceptance.
 
-`make test-lab` runs `test/lab/run.sh`. Run `test/lab/overlay/run.sh` separately.
+`make test-lab` runs `scripts/test-lab.sh`: every lab with a pass or a fail, one after another (ADR-242).
+`make test-lab LABS="topology overlay"` selects some of them. The measurements (`matrix`, `perf`,
+`capacity`, `memory`) and `alerts` run only by name.
 `test/lab/regression-test.sh` checks recovery and calibration as root.
 `test/lab/overlay/regression-test.sh` uses stubs to check cleanup and failure handling without root.
 

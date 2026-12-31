@@ -85,6 +85,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 > State on 2026-12-31 after round 122: a forced retirement of the relay signing key really stops signing, and the token request limit is accepted (PG-53 (d) and (f), ADR-240). Only runs on real networks are left in PG-53 ([record 122](../MEMORY/records/2026-12-31-P2-round122-retired-relay-key.md)).
 
 > State on 2026-12-31 after round 123: the end of the offline lease and the restart without the controller are tested with real tunnels (`test/lab/lease.sh`, ADR-241). A clock that was set back is still tested in the process only (PG-49 (a), [record 123](../MEMORY/records/2026-12-31-P1-round123-lease-lab.md)).
+
+> State on 2026-12-31 after round 124: `make test-lab` runs every lab with a pass or a fail, one after another (ADR-242, [record 124](../MEMORY/records/2026-12-31-P5-10-round124-all-labs.md)).
 >
 > State on 2026-12-30, site: the start page follows the design brief of the owner, and the documentation has pages for the project status and the test evidence (P4-11, ADR-229, [record](../MEMORY/records/2026-12-30-P4-11-site-revamp.md)). P4-11 stays IN PROGRESS, because the checks by hand are open (PG-63).
 

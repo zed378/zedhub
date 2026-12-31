@@ -18,13 +18,9 @@ test:
 	@echo 'Unit and non-privileged integration suites (race detector required; a supported host and C compiler are prerequisites).'
 	go test -race -count=1 -v ./...
 
+# LABS names some labs instead of all: make test-lab LABS="relay acl"
 test-lab:
-	@test "$$(uname -s)" = Linux || { echo 'test-lab requires an explicitly selected dedicated Linux host/VM.' >&2; exit 1; }
-	@command -v ip >/dev/null || { echo 'Missing ip: install iproute2 on the Linux lab host.' >&2; exit 1; }
-	@command -v nft >/dev/null || { echo 'Missing nft: install nftables on the Linux lab host.' >&2; exit 1; }
-	@test "$$(id -u)" = 0 || { echo 'test-lab requires root on the dedicated Linux lab host; ordinary checks do not.' >&2; exit 1; }
-	@test -f test/lab/run.sh || { echo 'Incomplete: test/lab/run.sh is missing (P0-06/P0-07).' >&2; exit 1; }
-	bash test/lab/run.sh
+	bash scripts/test-lab.sh $(LABS)
 
 test-abuse:
 	bash scripts/test-abuse.sh

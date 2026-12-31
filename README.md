@@ -273,7 +273,7 @@ The services are written in Go, the web console in SvelteKit and TypeScript. The
 | `make test` | Unit tests and integration tests that need no root. Needs a C compiler |
 | `make test-abuse` | Tests that attack the programs. A complete run needs root on Linux |
 | `make console-check` | Tests of the console in three browser engines |
-| `make test-lab` | Simulated routers. Needs root on a Linux machine that you can throw away |
+| `make test-lab` | Complete networks with simulated routers, from joining to routing. Needs root on a Linux machine that you can throw away. `LABS="relay acl"` runs only some of them |
 
 To learn how the parts fit together, start with the [system architecture](docs/ARCHITECTURE/00-SYSTEM-ARCHITECTURE.md), the [management API](docs/API/01-MANAGEMENT-API.md) and the [access policies](docs/AUTHORIZATION/02-NETWORK-ACL-POLICY.md). The documents describe the complete design, so some parts are ahead of the code.
 

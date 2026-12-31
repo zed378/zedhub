@@ -4,6 +4,12 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 124, one command for all labs
+
+- `make test-lab` runs every lab with a pass or a fail instead of the simulated NATs only, and `LABS` selects some (ADR-242).
+
+Evidence: [round 124 record](records/2026-12-31-P5-10-round124-all-labs.md).
+
 ## 2026-12-31: Round 123, end of the offline lease in the lab
 
 - `test/lab/lease.sh` shows with real tunnels that a node stops when its lease ends without the controller, that others go on, and that a restarted agent stays closed (ADR-241). No product code changed.

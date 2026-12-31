@@ -11,6 +11,7 @@ This index provides one entry per completed change record so a reader can find w
 | 2026-12-14 | P1-14 | [Phase 1 exit checklist](records/P1-exit-checklist.md) | Review inventory reconciled on this date. The owner accepted the exit on 2026-12-22 (ADR-163). |
 | 2026-12-29 | P4-06 | [Round 99 Windows filter and storage](records/2026-12-29-P4-06-round99-windows-filter-and-storage.md) | Packet filter, protected files and named pipe of the Windows agent, which does not start yet (ADR-218). |
 | 2026-12-30 | P4-10 | [Round 113 help and audit tests](records/2026-12-30-P4-10-round113-help-and-phase-3-tests.md) | Help of every command, audit rollback and export limits tested; [draft of the Phase 4 evidence](records/draft-phase-4-exit-evidence.md). |
+| 2026-12-31 | P5-10 | [Round 124 all labs](records/2026-12-31-P5-10-round124-all-labs.md) | `make test-lab` runs every lab with a pass or a fail (ADR-242). |
 | 2026-12-31 | P1 | [Round 123 lease lab](records/2026-12-31-P1-round123-lease-lab.md) | The end of the offline lease with real tunnels (ADR-241, PG-49, PG-57). |
 | 2026-12-31 | P2 | [Round 122 retired relay key](records/2026-12-31-P2-round122-retired-relay-key.md) | A superseded relay key never signs again (ADR-240, PG-53). |
 | 2026-12-31 | P1 | [Round 121 renamed interface and killed reset](records/2026-12-31-P1-round121-renamed-interface-and-killed-reset.md) | A start replaces the filter table of an interface that is gone (ADR-239); reset killed at every step (PG-49). |

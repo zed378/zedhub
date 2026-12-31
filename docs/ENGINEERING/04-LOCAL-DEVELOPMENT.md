@@ -25,7 +25,7 @@ This document describes the local development entry points, agent process contra
 | `make setup` | Verify pinned development tools and report missing prerequisites. Install tools separately with `bash scripts/setup.sh --install`. | Tool versions and actionable failures without secrets. |
 | `make check` | Formatting, lint, vet, staticcheck, gosec, govulncheck, contract lint and compatibility checks. | Non-success outcome for failed checks; identify each failure. |
 | `make test` | Unit and non-privileged integration tests with `-race`. Requires a supported host and C compiler. | Named suites and failures. No silent dependency skips. |
-| `make test-lab` | Privileged Linux NAT topology and connectivity scenarios. | Topology, path evidence, results, and cleanup evidence. |
+| `make test-lab` | All privileged Linux labs that pass or fail: NAT profiles, packet filter, overlay, relay, paths, rules, DNS, routes and lease. `LABS="relay acl"` selects some (ADR-242). | One result per lab and a directory with the evidence of each. |
 | `make test-abuse` | Applicable AB-nn security regression scenarios. | Explicit AB-nn-to-test mapping and results. |
 | `make console` | Install the locked packages, check types and build the console into the controller sources. | Number of copied files. |
 | `make console-check` | The same, then unit tests and browser tests against a real controller on the local host. The browsers are a separate download: `npx playwright install chromium firefox webkit`. | Passed tests per engine. |

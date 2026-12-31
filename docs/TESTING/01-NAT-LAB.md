@@ -12,7 +12,7 @@ This document specifies the Linux network-namespace and nftables lab required to
 | [Relay protocol](../PROTOCOL/03-RELAY-PROTOCOL.md) | Authorized ciphertext forwarding |
 | [Failure modes](../ARCHITECTURE/10-RELIABILITY-AND-FAILURE-MODES.md) | Roaming and control/relay loss |
 | [Test strategy](00-TEST-STRATEGY.md) | Phase gates and evidence format |
-| [Local development](../ENGINEERING/04-LOCAL-DEVELOPMENT.md) | `make test-lab` runs `test/lab/run.sh` only |
+| [Local development](../ENGINEERING/04-LOCAL-DEVELOPMENT.md) | `make test-lab` runs every lab with a pass or a fail (ADR-242) |
 | [Backlog](../../TASKS/BACKLOG.md) | Q-02, Q-03 and PG-24 model gap |
 
 ## Topology

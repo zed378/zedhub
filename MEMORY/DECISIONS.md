@@ -4596,3 +4596,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: A setting for the length of the lease (every installation would carry a setting that weakens it or cuts it off). A lab build of the controller with a shorter lease (tests another program). A separate host with its own clock (still needed for the backward clock).
 
 **Consequences**: The run shows the end of a lease that the key limits. The 24-hour limit uses the same deadline in the agent, and its own value is tested in the process only.
+
+## ADR-242 — `make test-lab` runs every lab with a pass or a fail
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted |
+| Task | P5-10 |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: The project rules ask for `make test-lab` after every change to keys, the protocol, the packet filter, enrollment or the relay. The command ran `test/lab/run.sh` only, which checks the simulated NATs and starts no Zedhub program. A change could satisfy the rule without any lab that covers it.
+
+**Decision**: `make test-lab` runs `scripts/test-lab.sh`. It runs the NAT profiles, the packet tests of the filter in namespaces, the overlay lab and all agent labs, one after another, and fails if one fails. `LABS` selects some by name. Labs that only measure, and the alert lab, which needs a Prometheus binary, run only by name.
+
+**Alternatives considered**: Changing the rule to name single labs (easy to forget one). Running labs at the same time (their time limits would fail for the wrong reason).
+
+**Consequences**: A complete run takes much longer than before. A record names the labs that ran, and a selection is no complete run.

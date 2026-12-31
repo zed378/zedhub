@@ -430,8 +430,10 @@ integration are off. One ping process runs through all the changes.
 The first relay-to-direct upgrade does not start cooldown
 (`internal/agent/path/select.go:115-125,155-177`). A confirmation schedules
 the next keepalive 25 s later (`internal/agent/prober/prober.go:933-940`).
-Interrupting the first trial staggers these probes. A run without a fresh
-challenge during cooldown fails. The log omits endpoints and probe RTTs, so
+Interrupting the first trial staggers these probes. Before it restores link 2,
+the script reads the rhythm of the probes on link 1 and picks one of three
+retries of link 2, so that both agents measure link 1 during the cooldown. A run
+without a fresh challenge during cooldown fails. The log omits endpoints and probe RTTs, so
 the script checks the switch times against incoming disco packets and verifies
 the link independently with WireGuard data in the captures.
 

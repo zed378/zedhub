@@ -156,13 +156,16 @@ STEP=step3_interrupted_trial
 begin_flow_window
 delay_link 2 50
 mark challenge
+CHALLENGE=$MARK
 wait_probes 2 "$MARK"
 interrupt_trial
 mark interrupted
 # Cover the failed trial, then a hold and timeout of retries on the idle link.
 sleep $((2 * HOLD + PROBE_TIMEOUT))
+pause=$(trial_pause) || proxy_fail 'no time to restore link 2 that shows the cooldown'
+sleep "$pause"
 finish_flow_window
-relay_record "$STEP" PASS "link=1 challenger interrupted before recheck $FLOW_RESULT"
+relay_record "$STEP" PASS "link=1 challenger interrupted before recheck extra_block_s=$pause $FLOW_RESULT"
 
 STEP=step4_switch
 begin_flow_window

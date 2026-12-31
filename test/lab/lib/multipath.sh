@@ -70,6 +70,39 @@ EOF
   done
 }
 
+# The return needs a probe of each agent on link 1 inside the cooldown, but those
+# probes keep a fixed 25 s rhythm that depends on the setup. Link 2 is retried at
+# about 12.8, 16.8 and 22.8 s after the trial began (prober.go:1137-1148) and goes
+# dormant after that. Print how much longer to block it, so that the switch comes
+# at a time when both probes fall into the cooldown.
+trial_pause() {
+  link_packets 1 disco > "$OUTPUT_DIR/plan-1.txt"
+  link_packets 2 disco > "$OUTPUT_DIR/plan-2.txt"
+  python3 - "$OUTPUT_DIR" "$CHALLENGE" "$HOLD" "$COOLDOWN" "$KEEPALIVE" <<'PY'
+import pathlib, sys
+
+root = pathlib.Path(sys.argv[1])
+challenge, hold, cooldown, period = map(float, sys.argv[2:])
+def rows(link):
+    return [(float(t), who) for t, who in map(str.split, (root / f'plan-{link}.txt').read_text().splitlines())]
+
+began = min(t for t, _ in rows(2) if t >= challenge)
+probes = rows(1)
+last = max(t for t, _ in probes)
+cycle = [(t, who) for t, who in probes if t > last - period + 1]
+for pause, retry in (('0', 12.8), ('3.5', 16.8), ('9.5', 22.8)):
+    switch = began + retry + hold
+    # wait_direct_link needs up to 2.5 s to see the switch.
+    low, high = switch + 2.5, switch + cooldown - 0.5
+    due = [who for t, who in cycle for k in (1, 2) if low <= t + k * period <= high]
+    if due.count('a') >= 2 and due.count('b') >= 2:
+        print(pause)
+        break
+else:
+    sys.exit('no retry of link 2 fits the probe rhythm of link 1')
+PY
+}
+
 forwarded_bytes() {
   relay_metric "$SVC_NS" "$RELAY_METRICS" 'zedhub_relay_forwarded_bytes_total{reason="sent"}'
 }

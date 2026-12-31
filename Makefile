@@ -5,7 +5,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-.PHONY: setup check test test-lab test-abuse build-all packages wintun console console-check site-check
+.PHONY: setup check test test-lab test-abuse fuzz build-all packages wintun console console-check site-check
 setup:
 	bash scripts/setup.sh
 
@@ -28,6 +28,9 @@ test-lab:
 
 test-abuse:
 	bash scripts/test-abuse.sh
+
+fuzz:
+	bash scripts/fuzz.sh
 
 # P4-02: needs Node and npm as pinned in console/package.json. Go builds without
 # this step embed a placeholder page (ADR-215).

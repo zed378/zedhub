@@ -105,6 +105,7 @@ type peerWire struct {
 
 type statusResult struct {
 	State               string       `json:"state"`
+	Version             string       `json:"version,omitempty"`
 	Abandoning          bool         `json:"abandoning,omitempty"`
 	ControllerConnected bool         `json:"controllerConnected"`
 	NodeID              string       `json:"nodeID"`
@@ -135,6 +136,7 @@ type statusResult struct {
 
 type statusWire struct {
 	State               *string      `json:"state"`
+	Version             string       `json:"version,omitempty"`
 	Abandoning          *bool        `json:"abandoning,omitempty"`
 	ControllerConnected *bool        `json:"controllerConnected"`
 	NodeID              *string      `json:"nodeID"`
@@ -761,7 +763,7 @@ func decodeStatus(b json.RawMessage) (statusResult, bool) {
 		}
 	}
 	s := statusResult{State: *wire.State, ControllerConnected: *wire.ControllerConnected, NodeID: *wire.NodeID, NetworkID: *wire.NetworkID, Addresses: addresses, GateOpen: *wire.GateOpen, LeaseExpires: *wire.LeaseExpires, Peers: peers,
-		KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, InterfaceName: wire.InterfaceName, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain,
+		Version: wire.Version, KeyExpires: wire.KeyExpires, KeyExpiringSoon: wire.KeyExpiringSoon, KeyChangePending: wire.KeyChangePending, InterfaceName: wire.InterfaceName, DNSState: wire.DNSState, DNSBaseDomain: wire.DNSBaseDomain,
 		AdvertisedRoutes: wire.AdvertisedRoutes, AdvertisedState: wire.AdvertisedState, ForwardingOff: wire.ForwardingOff, RouteConflicts: wire.RouteConflicts,
 		ExitOffered: wire.ExitOffered, ExitOfferedState: wire.ExitOfferedState, ExitForwardingOff: wire.ExitForwardingOff,
 		ExitSelected: wire.ExitSelected, ExitState: wire.ExitState, ExitAllowLAN: wire.ExitAllowLAN, ExitBlockedFamilies: wire.ExitBlockedFamilies, ExitDNS: wire.ExitDNS}
@@ -782,6 +784,7 @@ func validState(state string) bool {
 
 func redactStatus(s statusResult) statusResult {
 	s.State = safeText(s.State)
+	s.Version = safeText(s.Version)
 	s.NodeID = safeText(s.NodeID)
 	s.NetworkID = safeText(s.NetworkID)
 	s.InterfaceName = safeText(s.InterfaceName)
@@ -832,6 +835,9 @@ func statusText(s statusResult) string {
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "State: %s\nController: %s\nNode ID: %s\nNetwork ID: %s\nAddresses: %s\nPacket gate: %s\nLease expires (Unix seconds): %d\n", s.State, controller, s.NodeID, s.NetworkID, strings.Join(s.Addresses, ", "), gate, s.LeaseExpires)
+	if s.Version != "" {
+		fmt.Fprintf(&text, "Agent version: %s\n", s.Version)
+	}
 	if s.KeyExpires > 0 {
 		fmt.Fprintf(&text, "Node key expires: %s\n", time.Unix(s.KeyExpires, 0).UTC().Format(time.RFC3339))
 	}

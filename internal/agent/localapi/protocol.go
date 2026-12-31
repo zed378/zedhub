@@ -95,7 +95,9 @@ type MetricsResult struct {
 
 // StatusResult is the secret-free operational status payload defined by ADR-099.
 type StatusResult struct {
-	State               string   `json:"state"`
+	State string `json:"state"`
+	// Version is the program that runs, which an update compares (ADR-234).
+	Version             string   `json:"version,omitempty"`
 	Abandoning          bool     `json:"abandoning,omitempty"`
 	ControllerConnected bool     `json:"controllerConnected"`
 	NodeID              string   `json:"nodeID"`

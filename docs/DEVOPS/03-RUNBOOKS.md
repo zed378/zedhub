@@ -111,6 +111,7 @@ connectivity. Agent resolver recovery must preserve host networking settings.
 |---|---|---|
 | Leaked pre-auth key | Stop further enrollment with the key; inspect joined identities | AB-01 |
 | Leaked API token | [Revoke it and check what it did](#leaked-api-token) | AB-16 |
+| Somebody copied the controller database or a backup | [End credentials, rotate keys and assess exposure](#somebody-copied-the-controller-database-or-a-backup) | AB-22 |
 | Compromised node | Revoke/disable identity and review policy and route exposure | AB-03, AB-11, AB-18, AB-19 |
 | Compromised controller | Isolate authority; treat membership and distributed state as untrusted | AB-24 |
 | Compromised relay | Remove trust in host/tokens as appropriate; inspect metadata exposure | AB-08, AB-09 |
@@ -133,6 +134,127 @@ measurements.
 3. Export the audit events of the user since `createdAt` of the token and look at the events whose metadata holds `apiTokenId`. They show the changes made with a token. Reads are not in the audit log.
 4. Undo unwanted changes. Revoke pre-auth keys that the token created and remove nodes that joined with them.
 5. Create a new token with only the scopes that the script needs, and a short lifetime.
+
+### Somebody copied the controller database or a backup
+
+If the thief copied only an encrypted backup file (`zedhub-<UTC time>.db.age`) and did not get the offline `identity.txt`, the backup cannot be read. If the thief got the live database (`controller.db`, `-wal`, `-shm`), a `controller.db.before-restore-*` file, or a backup together with `identity.txt`, treat the contents as read.
+
+#### What the thief has and does not have
+
+| Data kind | In database or backup | What the thief has | What the thief does not have |
+|---|---|---|---|
+| Node public keys | Yes (`nodes`, `node_public_keys`) | Machine, WireGuard node, and disco public keys | Node private keys (never leave the node) |
+| Addresses and routes | Yes (`address_allocations`, `node_address_reservations`, `nodes`, `subnet_routes`, `exit_routes`) | Overlay IPv4/IPv6 addresses, reserved removed addresses, configured UDP endpoints, subnet and exit routes | User traffic plaintext |
+| Policies and grants | Yes (`policy_revisions`, `echo_grants`, `tags`, `node_tags`, `dns_settings`, `network_dns`) | Network names, ACL policy history, echo grants, tags, DNS base domain and split routes | Nothing extra beyond policy metadata |
+| Password hashes | Yes (`users`) | Argon2id hashes (`m=65536`, `t=3`, `p=1`); weak passwords can be guessed offline | Plaintext passwords |
+| Session and API token verifiers | Yes (`sessions`, `api_tokens`) | SHA-256 hashes (separate label for API tokens) | Raw session cookies or `zhat_` API tokens |
+| Pre-auth key verifiers | Yes (`preauth_credentials`) | Random salt, `HMAC-SHA-256(pepper, token)`, and `SHA-256(salt \|\| token)` | Raw pre-auth keys and the pepper (unless the host was also copied) |
+| TOTP secrets and recovery codes | Yes (`totp_credentials`, `totp_recovery_codes`) | XChaCha20-Poly1305 ciphertext bound to `user_id`, and salted SHA-256 verifiers for recovery codes | Plaintext TOTP secrets (unless `totp.key` was also copied) and plaintext recovery codes |
+| Pepper (`controller.pepper`) and `totp.key` | No | Nothing from a database-only copy | Both files stay in root-only `0600` paths outside the database directory |
+| Relay signing keys and TLS keys | No (`relay_signing_keys` holds public keys only) | Public key IDs, public keys, and validity times | Private Ed25519 signing seeds (`--relay-key-dir`) and TLS private keys |
+| Audit log | Yes (`audit_events`) | Up to 365 days (`initial value`) of actor, action, target, metadata, and timestamp | Raw credentials or user traffic plaintext |
+
+If the thief copied the whole host or `/etc/zedhub` and `/var/lib/zedhub/relay-keys`, assume they also have `controller.pepper`, `totp.key`, TLS keys, and relay signing keys.
+
+#### Do this first
+
+1. Stop the leak: revoke the stolen storage access, rotate backup host credentials, and check whether `/etc/zedhub` or the relay key directory was also readable.
+2. Preserve evidence: record when the copy happened and which files were exposed. Export audit events as in [Export and check audit events](#export-and-check-audit-events).
+3. Decide the scope:
+   - Encrypted `.db.age` only, `identity.txt` safe: rotate nothing for the copy itself, investigate how the file leaked, and keep `identity.txt` offline.
+   - Readable DB or backup only (host files safe): do steps 1 to 4 below.
+   - Host files copied too (or unknown): do steps 1 to 7 below.
+
+#### Response order
+
+Do these steps in this order on the controller host as root. Pass `--db <path>` if your database is not at `/var/lib/zedhub/controller/controller.db`.
+
+1. **End all sessions and API tokens for every account.**
+   There is no command that ends all sessions for all users at once. There is also no host CLI command to list or revoke one API token (that exists only via `DELETE /api/v1/api-tokens/{token}` with a browser session). List every account and revoke each one:
+   ```sh
+   zedhub-controller admin user list
+   zedhub-controller admin user revoke-sessions <id|name>
+   ```
+   Check: `revoke-sessions` prints `revoked_sessions=<n>` for each user. Existing cookies and `zhat_` tokens now return `401`.
+
+2. **Revoke every open pre-auth key.**
+   List every network, list its pre-auth keys, and revoke each key that is still `active`:
+   ```sh
+   zedhub-controller admin network list
+   zedhub-controller admin preauth-key list --network <network>
+   zedhub-controller admin preauth-key revoke <credential-id> --network <network>
+   ```
+   Check: run `zedhub-controller admin preauth-key list --network <network>` again. No key shows `state=active`.
+
+3. **Reset passwords for every account.**
+   Because the thief has Argon2id hashes, replace every password so weak passwords cannot be guessed later. This also revokes any remaining sessions and API tokens for the account:
+   ```sh
+   zedhub-controller admin user reset-password <id|name> --password-file <path>
+   ```
+   Use `--password-stdin` if you do not want a password file. Remove any temporary password file right after.
+   Check: output prints `password_reset=true sessions_revoked=true`. The old password fails login with `401`.
+
+4. **Reset TOTP and recovery codes for every account.**
+   This removes the old TOTP secret and all recovery codes and revokes sessions and API tokens:
+   ```sh
+   zedhub-controller admin user reset-totp <id|name>
+   ```
+   Check: output prints `totp_enabled=false sessions_revoked=true`, and `zedhub-controller admin user list` shows `totp_enabled=false` for the account. On the next login, users with required TOTP must enroll a new authenticator.
+
+5. **Replace `controller.pepper` and `totp.key` if they were on the same host.**
+   No command rotates either file in place. Stop the controller, replace both 32-byte root-only `0600` files outside the database directory (making sure they differ from each other), then start the controller again:
+   ```sh
+   sudo systemctl stop zedhub-controller
+   # Replace controller.pepper and totp.key with 32 new random bytes each, mode 0600, owned by root.
+   sudo systemctl start zedhub-controller
+   ```
+   Replacing `controller.pepper` invalidates all pre-auth keys issued under the old pepper (revoke any still listed as `active` in step 2). Replacing `totp.key` makes old sealed TOTP secrets unreadable; step 4 resets them so users enroll again.
+   Check: `curl --cacert /etc/zedhub/controller-ca.crt https://<controller>/healthz` returns `200`, and a new pre-auth key issued with `zedhub-controller admin preauth-key create --network <network> --pepper-file <pepper-path>` succeeds.
+
+6. **Replace relay signing keys if the host was copied.**
+   Inspect the keys, then mark the active key compromised. Unlike `rotate` (which leaves a 10-minute verify-only overlap), `--compromised` gives zero overlap and creates a replacement active key right away:
+   ```sh
+   zedhub-controller admin relay-key status
+   zedhub-controller admin relay-key retire --key-id <hex> --compromised
+   ```
+   If you only want to cut off existing relay tokens for one node without replacing the signing key, run:
+   ```sh
+   zedhub-controller admin relay-revoke add --node <node-id>
+   ```
+   Check: `zedhub-controller admin relay-key status` shows the old key as `compromised` and a new key as `active`. Wait until each relay fetches the updated relay state (`lastFetchedAt` updates, or `zedhub_relay_state_fresh == 1`).
+
+7. **Decide when nodes must enroll again.**
+   A database-only copy does not expose node private keys, so existing nodes do not have to re-enroll just because the database was copied. Re-enroll a node if:
+   - it joined with a leaked pre-auth key,
+   - you suspect an unauthorized node was added (until network lock exists, ADR-019 remains Proposed), or
+   - the node host itself may be compromised.
+
+   There is no command to force all nodes to re-enroll at once. For each affected node:
+   ```sh
+   zedhub-controller admin node disable <node-id> --network <network>
+   ```
+   If you are replacing it permanently, use `zedhub-controller admin node remove <node-id> --network <network>` instead. On the stopped agent host, remove its identity and enroll with a new pre-auth key:
+   ```sh
+   zedhubd --reset-identity
+   zedhub up --network <network-id> --controller <controller-url> --preauth-key-file <path>
+   ```
+   Check: `zedhub-controller admin node list --network <network>` shows the old node `disabled` (or `removed`) and only the new node `active`.
+
+#### What cannot be undone
+
+- Disclosure of network inventory, node names, public keys, addresses, endpoints, policies, echo grants, tags, DNS configuration, and retained audit events.
+- Offline guessing against stolen Argon2id password hashes. Weak passwords used before step 3 may already be known.
+- If `totp.key` was copied with the database, old TOTP secrets are exposed until step 4 replaces them.
+- If `controller.pepper` was copied with the database, pre-auth key lookup tags are exposed to offline guessing against the stolen rows.
+- If relay signing keys were copied, tokens signed before step 6 cannot be recalled from the wire, though relays refuse the key once they fetch the `compromised` state.
+- If the attacker also had root on the controller host, audit rows on that host may have been altered or deleted (AB-24).
+
+#### Commands that do not exist yet
+
+- No single command revokes all sessions and API tokens across every user at once (you must loop over `admin user list`).
+- No host CLI command lists or revokes an individual API token (`admin api-token` does not exist).
+- No command rotates `controller.pepper` or re-encrypts `totp.key` in place.
+- No command forces all nodes to re-enroll at once.
 
 ## Alerts
 

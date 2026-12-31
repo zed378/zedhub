@@ -275,7 +275,7 @@ func compose(ctx context.Context, cfg *config.Config, opts Options) (process, er
 	if err != nil {
 		return p, ErrStartup
 	}
-	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe, Netchecker: diagnostics, Metrics: diagnostics, Exits: exits}); err != nil {
+	if err := handler.Bind(p.supervisor, lifecycle.Dependencies{Status: diagnostics, Peers: diagnostics, Pinger: probe, Netchecker: diagnostics, Metrics: diagnostics, Exits: exits, Version: opts.Version}); err != nil {
 		return p, ErrStartup
 	}
 	return p, nil

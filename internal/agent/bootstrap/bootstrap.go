@@ -30,6 +30,7 @@ type Options struct {
 	ConfigPath string
 	SocketPath string
 	Stderr     io.Writer
+	Version    string // of this program, for the status
 }
 
 type ownership interface{ Release() error }

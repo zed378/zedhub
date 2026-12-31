@@ -1,6 +1,11 @@
 package state
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestAB20_BootSessionUUID(t *testing.T) {
 	const canonical = "aabbccdd-1234-4567-89ab-0123456789ab"
@@ -33,6 +38,42 @@ func TestAB20_BootSessionUUID(t *testing.T) {
 			}
 			if !tc.ok && got != ([16]byte{}) {
 				t.Fatal("invalid boot session retained identity bytes")
+			}
+		})
+	}
+}
+
+func TestReadBootIDFileBounds(t *testing.T) {
+	const canonical = "aabbccdd-1234-4567-89ab-0123456789ab"
+	want, err := ParseBootID(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		wantErr bool
+	}{
+		{name: "normal", content: canonical + "\n"},
+		{name: "at_limit", content: canonical + strings.Repeat(" ", maxBootIDBytes-len(canonical))},
+		{name: "over_limit", content: canonical + strings.Repeat(" ", maxBootIDBytes-len(canonical)+1), wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name)
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readBootIDFile(path)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("readBootIDFile(%q) err = %v, wantErr %v", tc.name, err, tc.wantErr)
+			}
+			if !tc.wantErr && got != want {
+				t.Fatalf("readBootIDFile(%q) = %x, want %x", tc.name, got, want)
+			}
+			if tc.wantErr && got != ([16]byte{}) {
+				t.Fatalf("readBootIDFile(%q) returned non-zero bytes on error", tc.name)
 			}
 		})
 	}

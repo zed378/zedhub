@@ -32,7 +32,6 @@ const (
 	nrptValueCount             = 4
 	maxNRPTDomains             = 50
 
-	maxPreviousResolvers   = 8
 	initialAdapterBufBytes = 15 << 10
 	maxAdapterBufBytes     = 1 << 20
 	maxAdapterBufTries     = 4

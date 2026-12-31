@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -238,5 +241,35 @@ func TestSubnetServiceRunStopsAndReactsToNetworkChanged(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not stop after context cancel")
+	}
+}
+
+func TestReadKernelForwardingBounds(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		want    bool
+		wantErr bool
+	}{
+		{name: "off", content: "0\n", want: false},
+		{name: "on", content: "1\n", want: true},
+		{name: "at_limit", content: strings.Repeat(" ", maxSysctlBytes-2) + "1\n", want: true},
+		{name: "over_limit", content: strings.Repeat("1", maxSysctlBytes+1), wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.name)
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readKernelForwarding(path)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("readKernelForwarding(%q) err = %v, wantErr %v", tc.name, err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Fatalf("readKernelForwarding(%q) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
 	}
 }

@@ -21,5 +21,5 @@ func runProcess(args []string, stdout, stderr io.Writer) int {
 }
 
 func runBootstrap(ctx context.Context, configPath, socketPath string, stderr io.Writer) error {
-	return bootstrap.Run(ctx, bootstrap.Options{ConfigPath: configPath, SocketPath: socketPath, Stderr: stderr})
+	return bootstrap.Run(ctx, bootstrap.Options{ConfigPath: configPath, SocketPath: socketPath, Stderr: stderr, Version: version})
 }

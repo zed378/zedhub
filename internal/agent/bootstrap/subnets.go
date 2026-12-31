@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/netip"
 	"os"
 	"strings"
@@ -12,7 +14,10 @@ import (
 	"github.com/zed378/zedhub/internal/agent/lifecycle"
 )
 
-const routesCheckInterval = time.Minute // initial value
+const (
+	routesCheckInterval = time.Minute // initial value
+	maxSysctlBytes      = 64          // bounds /proc/sys forwarding reads
+)
 
 // States of the prefixes that this node offers (ADR-214). "accepted" is not an
 // approval: only an administrator can give that.
@@ -63,8 +68,25 @@ func kernelForwarding(v6 bool) bool {
 	if v6 {
 		path = "/proc/sys/net/ipv6/conf/all/forwarding"
 	}
-	b, err := os.ReadFile(path) // #nosec G304 -- one of two fixed paths
-	return err == nil && strings.TrimSpace(string(b)) != "0"
+	on, err := readKernelForwarding(path)
+	return err == nil && on
+}
+
+func readKernelForwarding(path string) (bool, error) {
+	// procfs virtual files report size 0 on stat, so bound with LimitReader only.
+	f, err := os.Open(path) // #nosec G304 -- one of two fixed paths in production
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxSysctlBytes+1))
+	if err != nil {
+		return false, err
+	}
+	if len(b) > maxSysctlBytes {
+		return false, errors.New("sysctl value exceeds size limit")
+	}
+	return strings.TrimSpace(string(b)) != "0", nil
 }
 
 func (s *subnetService) controlConfig() *control.RoutesConfig {

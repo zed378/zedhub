@@ -93,6 +93,7 @@ type Dependencies struct {
 	Netchecker Netchecker
 	Metrics    Metrics
 	Exits      ExitSelector
+	Version    string
 }
 
 // Handler dispatches the local operations with no raw dependency error or
@@ -108,6 +109,7 @@ func New(deps Dependencies) (*Handler, error) {
 
 type Status struct {
 	State               string   `json:"state"`
+	Version             string   `json:"version,omitempty"`
 	Abandoning          bool     `json:"abandoning,omitempty"`
 	ControllerConnected bool     `json:"controllerConnected"`
 	NodeID              string   `json:"nodeID"`
@@ -240,6 +242,7 @@ func (h *Handler) Handle(ctx context.Context, req localapi.Request) (localapi.Re
 		}); ok && source.Snapshot().Abandoning {
 			status = Status{State: "abandoning", Abandoning: true, Addresses: []string{}, Peers: []StatusPeer{}}
 		}
+		status.Version = h.deps.Version
 		return success(status)
 	case "ping":
 		return h.ping(ctx, req.Payload)

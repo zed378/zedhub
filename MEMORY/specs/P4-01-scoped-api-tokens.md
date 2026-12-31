@@ -33,7 +33,7 @@ Since P3-04 the management API works only with a browser session. Such a session
 | Any signed-in user | Create tokens with scopes they hold, list and revoke their own |
 | `owner` | Also list and revoke the tokens of every user. An owner cannot create a token for someone else. |
 | Holder of a token | Use the scopes of the token within the current rights of its user. Never list, create or revoke tokens. |
-| Host administrator | End all sessions and tokens of a user with `zedhub-controller admin user revoke-sessions` |
+| Host administrator | End all sessions and tokens of a user with `zedhub-controller admin user revoke-sessions`; list, revoke one or revoke all tokens with `admin api-token` (ADR-237) |
 
 A token belongs to one user. `token:manage` in the RBAC table is this right; every role has it for own tokens.
 

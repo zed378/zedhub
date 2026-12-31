@@ -76,7 +76,7 @@ Total: 30 criteria (7 + 10 + 4 + 4 + 2 + 3 = 30).
 
 ### Hardware and test environments
 
-- **Windows test machine (AC-08, AC-15, AC-21, AC-22, P4-06):** W-01 to W-08 ran on Windows 11 in round 117, without sleep and resume and without a start together with Windows. Run them on Windows 10 22H2; verify Windows arm64 Wintun support (PG-30); build and test MSI installer (P4-09).
+- **Windows test machine (AC-08, AC-15, AC-21, AC-22, P4-06):** W-01 to W-08 ran on Windows 11 in round 117, without sleep and resume. The start together with Windows passed in round 119. Run them on Windows 10 22H2; verify Windows arm64 Wintun support (PG-30); build and test MSI installer (P4-09).
 - **macOS test machine (AC-08, AC-15, AC-21, AC-22, P4-07):** Run M-01 to M-10 on amd64 and arm64; verify `ioctl` route/address handling, `/etc/resolver` DNS on 5553, and LaunchDaemon; build and test pkg installer (P4-09).
 - **Mixed-platform E2E (AC-22, P4-10):** Run Linux/Windows, Linux/macOS and Windows/macOS direct, relay, ACL, DNS, roaming and subnet-client tests.
 - **ARM hosts and clean Linux hosts (AC-23, P4-09):** Test ARM deb/rpm/tar/image installations, clean-host systemd deployments, Compose with `network_mode: host`, and Podman if claimed.

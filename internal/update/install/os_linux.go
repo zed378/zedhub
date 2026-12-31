@@ -50,7 +50,12 @@ func platformRun(ctx context.Context, opts Options) error {
 		opts.Target = hostTarget()
 	}
 
-	d := deps{
+	// Always use the compiled-in policy; no flag, env var, or build tag overrides it (ADR-234, SG-09).
+	return runWithDeps(ctx, opts, update.DefaultPolicy(), linuxDeps())
+}
+
+func linuxDeps() deps {
+	return deps{
 		isRoot:      func() bool { return unix.Geteuid() == 0 },
 		acquireLock: acquireLinuxLock,
 		pkgMgr:      linuxPackageManager{},
@@ -63,8 +68,6 @@ func platformRun(ctx context.Context, opts Options) error {
 		},
 		executable: os.Executable,
 	}
-	// Always use the compiled-in policy; no flag, env var, or build tag overrides it (ADR-234, SG-09).
-	return runWithDeps(ctx, opts, update.DefaultPolicy(), d)
 }
 
 func hostTarget() string {
@@ -215,6 +218,10 @@ type linuxServiceManager struct{}
 func (linuxServiceManager) Restart(ctx context.Context) error {
 	rCtx, cancel := context.WithTimeout(ctx, restartTimeout)
 	defer cancel()
+	// A new version that crashes in a loop uses up the start limit of systemd,
+	// which would then refuse to start the previous version. A failure here shows
+	// up in the restart.
+	_ = exec.CommandContext(rCtx, systemctlPath, "reset-failed", serviceUnitName).Run()
 	cmd := exec.CommandContext(rCtx, systemctlPath, "restart", serviceUnitName)
 	out := &boundedBuffer{limit: maxCommandOutBytes}
 	cmd.Stdout = out

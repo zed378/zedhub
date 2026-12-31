@@ -30,6 +30,8 @@ const (
 
 	// AuditKeyTokenID names the API token of a change in the metadata.
 	AuditKeyTokenID = "apiTokenId"
+	// AuditKeyPreAuthKeyID names the pre-auth key that admitted a node, never its secret.
+	AuditKeyPreAuthKeyID = "preAuthKeyId"
 	// AuditActorRetention removes audit events that reached their end.
 	AuditActorRetention = "system:retention"
 	// AuditActorRestore records changes made by a database restore (ADR-232).
@@ -59,15 +61,15 @@ var auditActions = map[string][]string{
 
 	AuditActionPreAuthCreate: {"reusable", "expiresAt", "tagIds"},
 	AuditActionPreAuthRevoke: nil,
-	AuditActionJoinCreate:    nil,
+	AuditActionJoinCreate:    {AuditKeyPreAuthKeyID},
 	AuditActionJoinConfirm:   nil,
 	AuditActionJoinApprove:   {"tagIds"},
 	AuditActionJoinReject:    nil,
 	AuditActionJoinExpire:    nil,
 	AuditActionJoinVoid:      {"reason"},
 
-	AuditActionNodeEnroll:        nil,
-	AuditActionNodeReauth:        nil,
+	AuditActionNodeEnroll:        {AuditKeyPreAuthKeyID},
+	AuditActionNodeReauth:        {AuditKeyPreAuthKeyID},
 	AuditActionNodeKeyRotate:     nil,
 	AuditActionNodeRename:        {"name"},
 	AuditActionNodeEndpointSet:   {"endpointSet"},

@@ -40,3 +40,4 @@ journalctl -u zedhub-relay</code></pre>
 
 <h2 id="audit">Log audit</h2>
 <p>Setiap perubahan oleh administrator ada di log audit, juga yang dilakukan di server dengan <code>zedhub-controller admin</code>. Anda membaca dan mengekspornya di konsol atau dengan <a href="{{.DocsHome}}api/#examples">API</a>. Controller menghapus catatan setelah 365 hari, jadi ekspor yang harus Anda simpan lebih lama.</p>
+<p>Jika sebuah kunci pendaftaran bocor, cabut kunci itu lalu cari ID-nya di catatan <code>node.enroll</code> dan <code>join_request.create</code>. Kolom <code>preAuthKeyId</code> menunjukkan perangkat mana yang masuk memakai kunci itu.</p>

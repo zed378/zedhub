@@ -371,6 +371,98 @@ func (s *Store) RevokeUserSessions(ctx context.Context, params store.UserActionP
 	return n, nil
 }
 
+// CountOpenSessions returns the number of unrevoked browser sessions and distinct users.
+func (s *Store) CountOpenSessions(ctx context.Context) (int64, int64, error) {
+	var sessions, users int64
+	err := s.withReadTx(ctx, "count open sessions", func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx,
+			`SELECT COUNT(*), COUNT(DISTINCT user_id) FROM sessions WHERE revoked_at IS NULL`).
+			Scan(&sessions, &users)
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return sessions, users, nil
+}
+
+// RevokeAllSessions ends every unrevoked browser session across all users in one
+// transaction, writing one session.revoke audit event for each affected user.
+func (s *Store) RevokeAllSessions(ctx context.Context, nowUnix int64, audit store.AuditInput) (int64, int64, error) {
+	if err := audit.Validate(); err != nil {
+		return 0, 0, err
+	}
+	var totalSessions, totalUsers int64
+	err := s.withWriteTx(ctx, "revoke all sessions", func(tx *sql.Tx) error {
+		if err := s.checkFault("session_revoke"); err != nil {
+			return err
+		}
+		type userCount struct {
+			userID store.ID
+			count  int64
+		}
+		rows, err := tx.QueryContext(ctx,
+			`SELECT user_id, COUNT(*) FROM sessions WHERE revoked_at IS NULL GROUP BY user_id ORDER BY user_id`)
+		if err != nil {
+			return err
+		}
+		var affected []userCount
+		for rows.Next() {
+			var rawID []byte
+			var cnt int64
+			if err := rows.Scan(&rawID, &cnt); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			id, err := bytesToID(rawID)
+			if err != nil {
+				_ = rows.Close()
+				return err
+			}
+			affected = append(affected, userCount{userID: id, count: cnt})
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if len(affected) == 0 {
+			return nil
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE revoked_at IS NULL`,
+			nowUnix, string(store.SessionRevokeAdmin))
+		if err != nil {
+			return err
+		}
+		totalSessions, err = res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		totalUsers = int64(len(affected))
+		for _, uc := range affected {
+			in := audit
+			in.Action = store.AuditActionSessionRevoke
+			in.TargetType = "user"
+			id := uc.userID
+			in.TargetID = &id
+			in, err := withMetadata(in, map[string]any{"userId": id.String(), "revokedCount": uc.count})
+			if err != nil {
+				return err
+			}
+			if err := s.auditUser(ctx, tx, nil, id, in); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return totalSessions, totalUsers, nil
+}
+
 // PruneSessions deletes expired sessions, and ended ones after a day.
 func (s *Store) PruneSessions(ctx context.Context, nowUnix int64, limit int) (int64, error) {
 	if limit <= 0 || limit > store.MaxMaintenanceBatchRows {

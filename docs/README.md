@@ -63,6 +63,7 @@ Present-tense descriptions in design documents specify required behavior; they d
 | [`TESTING/01-NAT-LAB.md`](TESTING/01-NAT-LAB.md) | Linux network-namespace NAT lab design |
 | [`TESTING/02-ABUSE-CASE-EVIDENCE.md`](TESTING/02-ABUSE-CASE-EVIDENCE.md) | Which test covers which abuse case, and what is missing |
 | [`TESTING/03-PARSER-INVENTORY.md`](TESTING/03-PARSER-INVENTORY.md) | Every parser of outside input, with its limits and fuzz targets |
+| [`TESTING/04-ACCEPTANCE-EVIDENCE.md`](TESTING/04-ACCEPTANCE-EVIDENCE.md) | Which evidence exists for each acceptance criterion, and what is missing |
 
 ## Architecture
 

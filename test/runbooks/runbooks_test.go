@@ -335,7 +335,8 @@ func TestRunbookCommandsExist(t *testing.T) {
 
 	// Ensure the stolen-DB runbook entry itself is actually exercised by this test.
 	wantSubs := []string{
-		"zedhub-controller admin user revoke-sessions",
+		"zedhub-controller admin session revoke-all",
+		"zedhub-controller admin api-token revoke-all",
 		"zedhub-controller admin preauth-key revoke",
 		"zedhub-controller admin user reset-password",
 		"zedhub-controller admin user reset-totp",

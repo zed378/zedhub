@@ -274,7 +274,7 @@ All parameters are optional. Send each at most once, with a nonempty value. Unkn
 | `actor`, `action` | Recorded actor and action strings |
 | `targetType`, `targetId` | Target type string and UUID, or `null` for the ID if the target has no 16-byte ID |
 | `outcome` | Recorded outcome string |
-| `metadata` | Object containing only allowed keys and values for the action. Malformed or non-object metadata gives `{}`. The API never returns raw `metadata_json`. |
+| `metadata` | Object containing only allowed keys and values for the action. Malformed or non-object metadata gives `{}`. The API never returns raw `metadata_json`. `node.enroll`, `node.reauth` and `join_request.create` name the pre-auth key that was used in `preAuthKeyId` (its ID, never the key; ADR-237). |
 | `occurredAt` | RFC 3339 UTC timestamp in whole seconds ending in `Z` |
 
 ### Audit export

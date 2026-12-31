@@ -4,6 +4,17 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 119, incident drills and the updater with a real service
+
+- New commands on the controller host: `admin session revoke-all` and `admin api-token list`, `revoke` and `revoke-all` (ADR-237).
+- Audit events name the pre-auth key that a node joined with, so a leaked key can be followed to its nodes.
+- The updater returns to the previous version also after a new version that crashed several times.
+- Runbooks and drills for a leaked key, a compromised node and a compromised relay.
+- A map of the evidence for each acceptance criterion.
+- The Windows service started by itself after a restart of the computer, and the tunnel came back before anybody signed in.
+
+Evidence: [round 119 record](records/2026-12-31-P5-round119-incident-drills-and-updater-host-run.md).
+
 ## 2026-12-31: Round 118, updater and first load run
 
 - `zedhubd --update` installs a verified release from the Linux archive and returns to the previous version if the new one does not answer. No signed release exists, so it refuses every source today (ADR-234).

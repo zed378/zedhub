@@ -76,6 +76,8 @@ A compact status board for every task card. **Start here** to see what is in sco
 
 > State on 2026-12-31 after round 118: the updater installs a verified release on Linux and returns to the old version if the new one does not answer; it refuses every source until a signer exists (P5-08, SG-09). The first run of the load lab met its targets (P5-06, ADR-236). Every management route is tested between two networks, and the answer to a stolen database is written and exercised in process (P5-03, P5-07) ([record 118](../MEMORY/records/2026-12-31-P5-round118-updater-loads-and-abuse-tests.md)).
 >
+> State on 2026-12-31 after round 119: the updater ran with a real systemd service in containers, and a fault of its way back is fixed (P5-08). The controller host can end all sessions and API tokens, and the audit log links nodes to their pre-auth key (ADR-237). Drills for a leaked key, a compromised node, a compromised relay and a leaked release identity run in process (P5-09). A map shows the evidence for each acceptance criterion (P5-10). The Windows agent came back by itself after a restart of Windows 11 (P4-06) ([record 119](../MEMORY/records/2026-12-31-P5-round119-incident-drills-and-updater-host-run.md)).
+>
 > State on 2026-12-30, site: the start page follows the design brief of the owner, and the documentation has pages for the project status and the test evidence (P4-11, ADR-229, [record](../MEMORY/records/2026-12-30-P4-11-site-revamp.md)). P4-11 stays IN PROGRESS, because the checks by hand are open (PG-63).
 
 > State on 2026-12-30 after round 101: P4-06 is IN PROGRESS, round 4 of 5. `zedhubd` starts on Windows and manages its own service (ADR-220, [record](../MEMORY/records/2026-12-30-P4-06-round101-windows-service.md)). Only the platform runs W-01 to W-08 are left. They need a Windows test machine with administrator rights, so the card waits for the owner. Until they pass, the Windows agent is not verified.
@@ -213,7 +215,7 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P4-03 | Console administration and API parity | — | P4-01, P4-02 (routing screens: P4-04, P4-05) | — (decided by ADR-217); rest work PG-59, PG-60 | DONE |
 | P4-04 | Approved subnet routes | — | P3-10 | — (routes of PG-16 decided by ADR-214); rest work PG-58 | DONE (Linux) |
 | P4-05 | Approved exit nodes | — | P4-04 | — (decided by ADR-216) | DONE |
-| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; Windows 10, sleep and resume, start with Windows | IN PROGRESS |
+| P4-06 | Windows agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; Windows 10, sleep and resume | IN PROGRESS |
 | P4-07 | macOS agent and local CLI | — | P3-10 | PG-15, PG-30, SG-06, SG-10; a Mac for the platform runs | IN PROGRESS |
 | P4-08 | Metrics, logs, and alerts | — | P3-10 | — | DONE |
 | P4-09 | Packages and reference deployment | — | P4-06, P4-07 | PG-15 | IN PROGRESS |
@@ -232,8 +234,8 @@ Closed by ADR-212. Open rest work is in PG-57. P3-03 stays optional.
 | P5-06 | Performance and capacity evidence | — | P4-10 | PG-05 | IN PROGRESS |
 | P5-07 | External review and security findings closure | — | P4-10, P5-05 | PG-19 | IN PROGRESS |
 | P5-08 | Reproducible signed releases and update verification | — | P4-10 | PG-06, SG-09, ADR-025 revisit (CI) | IN PROGRESS |
-| P5-09 | Operator/user documentation and response exercises | — | P5-03, P5-08 | — | TODO |
-| P5-10 | Acceptance and 1.0 release gate | — | P5-03 to P5-09 | — | TODO |
+| P5-09 | Operator/user documentation and response exercises | — | P5-03, P5-08 | — | IN PROGRESS |
+| P5-10 | Acceptance and 1.0 release gate | — | P5-03 to P5-09 | — | IN PROGRESS |
 
 ## Updating this board
 

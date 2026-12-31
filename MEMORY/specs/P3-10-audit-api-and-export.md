@@ -179,14 +179,14 @@ An explicit out-of-scope network looks missing to a scoped reader. An actor or t
 | `network.dns.update` | `AuditActionNetworkDNSUpdate` | `PutNetworkDNS` | Host, user | `network` | Network | `enabledBefore`, `enabledAfter`, `routeCountBefore`, `routeCountAfter` |
 | `preauth_key.create` | `AuditActionPreAuthCreate` | `CreatePreAuthCredential` | Host, user | `preauth_credential` | Network | `reusable`, `expiresAt`, `tagIds` |
 | `preauth_key.revoke` | `AuditActionPreAuthRevoke` | `RevokePreAuthCredential` | Host, user | `preauth_credential` | Network | None |
-| `join_request.create` | `AuditActionJoinCreate` | `CreateJoinRequest`, `EnrollNode` | Agent | `join_request` | Network | None |
+| `join_request.create` | `AuditActionJoinCreate` | `CreateJoinRequest`, `EnrollNode` | Agent | `join_request` | Network | `preAuthKeyId` (ADR-237) |
 | `join_request.confirm` | `AuditActionJoinConfirm` | `ConfirmJoinRequest` | User | `join_request` | Network | None |
 | `node.approve` | `AuditActionJoinApprove` | `ApproveJoinRequest` | Host, user | `join_request` | Network | `tagIds` |
 | `node.reject` | `AuditActionJoinReject` | `RejectJoinRequest` | Host, user | `join_request` | Network | None |
 | `join_request.expire` | `AuditActionJoinExpire` | `MaintainJoinRequests` | `system:join-expiry` | `join_request` | Network | None |
 | `join_request.void` | `AuditActionJoinVoid` | `CreateJoinRequest`, `SetUserState`, `DeleteNetwork` | Initiating actor | `join_request` | Network | `reason` |
-| `node.enroll` | `AuditActionNodeEnroll` | `EnrollNode` | Agent | `node` | Network | None |
-| `node.reauth` | `AuditActionNodeReauth` | `EnrollNode` | Agent | `node` | Network | None |
+| `node.enroll` | `AuditActionNodeEnroll` | `EnrollNode` | Agent | `node` | Network | `preAuthKeyId` (ADR-237) |
+| `node.reauth` | `AuditActionNodeReauth` | `EnrollNode` | Agent | `node` | Network | `preAuthKeyId` (ADR-237) |
 | `node.key.rotate` | `AuditActionNodeKeyRotate` | `RotateNodeKey` | Agent | `node` | Network | None |
 | `node.rename` | `AuditActionNodeRename` | `RenameNode` | Host, user | `node` | Network | `name` |
 | `node.endpoint.set` | `AuditActionNodeEndpointSet` | `SetNodeEndpoint` | Host | `node` | Network | `endpointSet` |

@@ -45,7 +45,7 @@ The documentation pages have no IDs. Each names its source document, and `go tes
 | C-29 | A network lock is proposed, not built | ADR-019 is Proposed | NOW, only with both words |
 | C-30 | Install from deb, rpm, tarball or image | P4-09 in progress, ADR-222 (test artifacts are no releases) | RELEASE: P5-08 and first signed release |
 | C-31 | Runs on Windows / macOS | W-01 to W-08 / M-01 to M-10 | RELEASE: those runs pass and a release ships |
-| C-32 | Signed, reproducible downloads with a verifying updater | ADR-023, ADR-132, SG-09 open | RELEASE: P5-08. `zedhubd --update` exists and refuses every source until a signer is set |
+| C-32 | Signed, reproducible downloads with a verifying updater | ADR-023, ADR-132, SG-09 open | RELEASE: P5-08. `zedhubd --update` exists and refuses every source until a signer is set. Tested with systemd in containers, with a synthetic signer |
 | C-33 | Encrypted backup and a restore that was tested in containers | Round 117 record, `pair.sh restore` | NOW. "Tested" without "in containers" only after a drill on a real host |
 | C-34 | Reviewed by an outside party | P5-07 TODO | RELEASE: report exists and may be cited |
 | C-35 | Packages and images that you build yourself were installed in amd64 containers of Debian 13, Ubuntu 26.04 and Fedora 43 | Rounds 110 to 112; not on ARM, not on a real host | NOW, with these limits |

@@ -210,6 +210,47 @@ func (s *Store) RevokeAPIToken(ctx context.Context, params store.RevokeAPITokenP
 	})
 }
 
+// CountOpenAPITokens returns the number of unrevoked API tokens.
+func (s *Store) CountOpenAPITokens(ctx context.Context) (int64, error) {
+	var count int64
+	err := s.withReadTx(ctx, "count open api tokens", func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM api_tokens WHERE revoked_at IS NULL`).Scan(&count)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// RevokeAllAPITokens ends every unrevoked API token in one transaction, writing
+// one token.revoke audit event per token matching the management API.
+func (s *Store) RevokeAllAPITokens(ctx context.Context, nowUnix int64, audit store.AuditInput) (int64, error) {
+	if err := audit.Validate(); err != nil {
+		return 0, err
+	}
+	var count int64
+	err := s.withWriteTx(ctx, "revoke all api tokens", func(tx *sql.Tx) error {
+		tokens, err := queryAPITokens(ctx, tx,
+			`SELECT `+apiTokenColumns+` FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at, token_id`)
+		if err != nil {
+			return err
+		}
+		if len(tokens) == 0 {
+			return nil
+		}
+		if err := s.revokeAPITokensTx(ctx, tx, tokens, store.APITokenRevokeRequest, nowUnix, audit); err != nil {
+			return err
+		}
+		count = int64(len(tokens))
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 // revokeAPITokensTx writes one event for each token. The caller's event names
 // the action that ended them, and its actor.
 func (s *Store) revokeAPITokensTx(ctx context.Context, tx *sql.Tx, tokens []store.APIToken, reason store.APITokenRevokeReason, nowUnix int64, audit store.AuditInput) error {

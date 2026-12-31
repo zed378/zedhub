@@ -69,6 +69,11 @@ func (s *Store) EnrollNode(ctx context.Context, params store.EnrollNodeParams) (
 				return err
 			}
 		}
+		// An operator with a leaked key needs the nodes that joined with it (AB-01).
+		params.Audit, err = withMetadata(params.Audit, map[string]any{store.AuditKeyPreAuthKeyID: cred.CredentialID.String()})
+		if err != nil {
+			return err
+		}
 		if params.AllowPending {
 			result, err = s.enrollPendingTx(ctx, tx, net, cred, params)
 			if result != nil || err != nil {

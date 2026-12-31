@@ -40,3 +40,4 @@ journalctl -u zedhub-relay</code></pre>
 
 <h2 id="audit">Audit log</h2>
 <p>Each change by an administrator is in the audit log, also those made on the server with <code>zedhub-controller admin</code>. You read and export it in the console or with <a href="{{.DocsHome}}api/#examples">the API</a>. The controller deletes events after 365 days, so export what you must keep longer.</p>
+<p>If a pre-auth key leaks, revoke it and look for its ID in the events <code>node.enroll</code> and <code>join_request.create</code>. The field <code>preAuthKeyId</code> shows which devices joined with it.</p>

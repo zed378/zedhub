@@ -109,12 +109,12 @@ connectivity. Agent resolver recovery must preserve host networking settings.
 
 | Trigger | Immediate direction | Related cases |
 |---|---|---|
-| Leaked pre-auth key | Stop further enrollment with the key; inspect joined identities | AB-01 |
+| Leaked pre-auth key | [Revoke it and find the nodes that joined with it](#leaked-pre-auth-key) | AB-01 |
 | Leaked API token | [Revoke it and check what it did](#leaked-api-token) | AB-16 |
 | Somebody copied the controller database or a backup | [End credentials, rotate keys and assess exposure](#somebody-copied-the-controller-database-or-a-backup) | AB-22 |
-| Compromised node | Revoke/disable identity and review policy and route exposure | AB-03, AB-11, AB-18, AB-19 |
+| Compromised node | [Disable it and review what it could reach](#compromised-node) | AB-03, AB-11, AB-13, AB-18, AB-19 |
 | Compromised controller | Isolate authority; treat membership and distributed state as untrusted | AB-24 |
-| Compromised relay | Remove trust in host/tokens as appropriate; inspect metadata exposure | AB-08, AB-09 |
+| Compromised relay | [Take it out of the relay map](#compromised-relay) | AB-08, AB-09 |
 | Leaked release key | Stop release distribution and invoke signing-key incident procedure | AB-23 |
 
 Use the security playbooks for detailed containment and DET-nn mappings.
@@ -127,12 +127,58 @@ alert rule examples in [`deploy/prometheus`](../../deploy/prometheus/zedhub-aler
 notifier, and thresholds are `initial value` set from lab and deployment
 measurements.
 
+### Leaked pre-auth key
+
+1. Revoke the key. It admits nobody from then on. Find its ID with the list:
+   ```sh
+   zedhub-controller admin preauth-key list --network <network>
+   zedhub-controller admin preauth-key revoke <credential-id> --network <network>
+   ```
+2. Find every node that joined with it. [Export the audit events](#export-and-check-audit-events) of the network since the key was made. `node.enroll`, `node.reauth` and `join_request.create` name the key in `preAuthKeyId` and the node or the request in `targetId`. A request that was approved becomes a node with the same ID. Events that an older controller wrote do not name the key. For those, compare `use_count` in the list with the nodes that you know.
+3. Disable each node that you do not know. Its session ends, and its peers drop it with their next network map:
+   ```sh
+   zedhub-controller admin node disable <node-id> --network <network>
+   ```
+   Reject its open requests with `zedhub-controller admin node reject <request-id> --network <network>`.
+4. Look at what it could reach, as for a [compromised node](#compromised-node). Then remove it with `zedhub-controller admin node remove <node-id> --network <network>`.
+5. Make a new key that is not reusable and ends soon.
+
+Check: `zedhub-controller admin node list --network <network>` shows only nodes that you know as `active`.
+
+### Compromised node
+
+1. Disable the node. The controller ends its session and gives no more relay tokens for it:
+   ```sh
+   zedhub-controller admin node disable <node-id> --network <network>
+   ```
+   If relay sessions of the node must end before their token does, add `zedhub-controller admin relay-revoke add --node <node-id>`.
+2. A peer without a connection to the controller keeps the old network map until its lease ends (SG-01). Take such a peer offline if it matters.
+3. Look at what the node could reach: the policy, its tags, its approved routes and exits, and the audit events with its ID.
+4. Treat its private keys and everything on its disk as read. Change passwords and keys of other services that the host held.
+5. Remove the node with `zedhub-controller admin node remove <node-id> --network <network>`. Rebuild the host and enroll it as a new node. Do not enable the old one again.
+
+Check: `zedhub status` on a peer no longer lists the node.
+
+### Compromised relay
+
+A relay sees addresses, times and sizes, never the content of the traffic (AB-09).
+
+1. Take the relay out of the map. Nodes stop using it with their next network map, and no new token names it:
+   ```sh
+   zedhub-controller admin relay disable <relay-id>
+   zedhub-controller admin relay remove <relay-id>
+   ```
+2. A token names one relay, so another relay refuses the tokens of this one. The relay holds no key that signs tokens. Only if the controller ran on the same host, replace the signing key with `zedhub-controller admin relay-key retire --key-id <hex> --compromised` and continue with [a stolen database](#somebody-copied-the-controller-database-or-a-backup).
+3. Rebuild the host, make a new relay identity there and register it as a new relay.
+
+Check: `zedhub netcheck` on a node lists only the other relays.
+
 ### Leaked API token
 
 1. Find the token: `GET /api/v1/api-tokens`. An `owner` sees the tokens of everyone. Compare name, user and `lastUsedAt`.
-2. Revoke it with `DELETE /api/v1/api-tokens/{token}`. It stops working at once. If you do not know which token leaked, run `zedhub-controller admin user revoke-sessions` for the user on the controller host. This ends all sessions and all tokens of that user.
+2. Revoke it with `DELETE /api/v1/api-tokens/{token}`. It stops working at once. Without a browser session, use `zedhub-controller admin api-token list` and `zedhub-controller admin api-token revoke <token-id>` on the controller host. If you do not know which token leaked, run `zedhub-controller admin user revoke-sessions` for the user there. This ends all sessions and all tokens of that user.
 3. Export the audit events of the user since `createdAt` of the token and look at the events whose metadata holds `apiTokenId`. They show the changes made with a token. Reads are not in the audit log.
-4. Undo unwanted changes. Revoke pre-auth keys that the token created and remove nodes that joined with them.
+4. Undo unwanted changes. Revoke pre-auth keys that the token created and remove nodes that [joined with them](#leaked-pre-auth-key).
 5. Create a new token with only the scopes that the script needs, and a short lifetime.
 
 ### Somebody copied the controller database or a backup
@@ -170,12 +216,12 @@ If the thief copied the whole host or `/etc/zedhub` and `/var/lib/zedhub/relay-k
 Do these steps in this order on the controller host as root. Pass `--db <path>` if your database is not at `/var/lib/zedhub/controller/controller.db`.
 
 1. **End all sessions and API tokens for every account.**
-   There is no command that ends all sessions for all users at once. There is also no host CLI command to list or revoke one API token (that exists only via `DELETE /api/v1/api-tokens/{token}` with a browser session). List every account and revoke each one:
+   Without `--yes` both commands only count:
    ```sh
-   zedhub-controller admin user list
-   zedhub-controller admin user revoke-sessions <id|name>
+   zedhub-controller admin session revoke-all --yes
+   zedhub-controller admin api-token revoke-all --yes
    ```
-   Check: `revoke-sessions` prints `revoked_sessions=<n>` for each user. Existing cookies and `zhat_` tokens now return `401`.
+   Check: the commands print `revoked_sessions=<n>` and `revoked_api_tokens=<n>`. Run them again without `--yes`: both counts are 0. Existing cookies and `zhat_` tokens now return `401`.
 
 2. **Revoke every open pre-auth key.**
    List every network, list its pre-auth keys, and revoke each key that is still `active`:
@@ -251,8 +297,6 @@ Do these steps in this order on the controller host as root. Pass `--db <path>` 
 
 #### Commands that do not exist yet
 
-- No single command revokes all sessions and API tokens across every user at once (you must loop over `admin user list`).
-- No host CLI command lists or revokes an individual API token (`admin api-token` does not exist).
 - No command rotates `controller.pepper` or re-encrypts `totp.key` in place.
 - No command forces all nodes to re-enroll at once.
 

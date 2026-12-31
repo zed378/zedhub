@@ -152,7 +152,7 @@ func (w *adminOutput) Write(p []byte) (int, error) {
 
 func printRootUsage(w io.Writer) {
 	_, _ = fmt.Fprintf(w, "Usage: %s [flags]\n", commandName)
-	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|backup|restore|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...\n", commandName)
+	_, _ = fmt.Fprintf(w, "       %s admin <bootstrap|backup|restore|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user|session|api-token> ...\n", commandName)
 	_, _ = fmt.Fprintf(w, "       %s serve [flags]\n\n", commandName)
 	_, _ = fmt.Fprintln(w, "Flags:")
 	_, _ = fmt.Fprintln(w, "  -help\n    \tPrint help and exit")
@@ -325,13 +325,17 @@ func runAdmin(ctx context.Context, args []string, stdout, stderr io.Writer, opts
 		return runAdminRelayRevoke(ctx, args[1:], stdout, opts)
 	case "user":
 		return runAdminUser(ctx, args[1:], stdout, opts)
+	case "session":
+		return runAdminSession(ctx, args[1:], stdout, opts)
+	case "api-token":
+		return runAdminAPIToken(ctx, args[1:], stdout, opts)
 	default:
 		return fmt.Errorf("%w: unknown admin subcommand", cli.ErrInvalidFlag)
 	}
 }
 
 func printAdminUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|backup|restore|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user> ...")
+	_, _ = fmt.Fprintln(w, "Usage: zedhub-controller admin <bootstrap|backup|restore|network|tag|dns|preauth-key|node|grant|relay|relay-key|relay-revoke|user|session|api-token> ...")
 	_, _ = fmt.Fprintln(w, "\nSubcommands:")
 	_, _ = fmt.Fprintln(w, "  bootstrap             One-time controller installation bootstrap")
 	_, _ = fmt.Fprintln(w, "  backup                Write an encrypted backup of the controller database")
@@ -391,6 +395,10 @@ func printAdminUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "  user enable           Enable a disabled account")
 	_, _ = fmt.Fprintln(w, "  user delete           Permanently tombstone an account and revoke all sessions")
 	_, _ = fmt.Fprintln(w, "  user revoke-sessions  End all sessions and API tokens of an account")
+	_, _ = fmt.Fprintln(w, "  session revoke-all    End every browser session across all users (--yes to apply)")
+	_, _ = fmt.Fprintln(w, "  api-token list        List API token metadata without secrets")
+	_, _ = fmt.Fprintln(w, "  api-token revoke      Revoke one API token by ID")
+	_, _ = fmt.Fprintln(w, "  api-token revoke-all  Revoke every unrevoked API token (--yes to apply)")
 }
 
 // parseFlags prints the options of one command when --help asks for them.

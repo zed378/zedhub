@@ -4498,3 +4498,24 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: 64 MiB (the measurement is already there, so noise would fail it). No target (a leak would go unnoticed).
 
 **Consequences**: The lab script reports the value, and a run above the target needs an explanation.
+
+## ADR-237 — Commands for an incident, and a restart after a crash loop
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-210, ADR-213 and ADR-234 |
+| Task | P5-09, P5-08 |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen every point |
+
+**Context**: The runbooks for a stolen database and a leaked key needed steps that no command could do: end every session, revoke every API token, and find the nodes that joined with one key. The first run of the updater with a real systemd service showed that the way back can fail. A new version that crashes at once uses up the start limit of systemd (5 starts in 10 s), and systemd then refuses to start the previous version too.
+
+**Decision**:
+
+1. The controller host gets `admin session revoke-all`, `admin api-token list`, `admin api-token revoke` and `admin api-token revoke-all`. The two commands for everything ask for confirmation, or need `--yes`. Each change writes its audit event in the same transaction.
+2. The audit events of an enrollment, a new sign-in and a join request carry the ID of the pre-auth key (`preAuthKeyId`), never the key. Older events do not have it.
+3. The updater runs `systemctl reset-failed zedhubd.service` before each restart.
+
+**Alternatives considered**: Revoking per user only (slow in an incident, and easy to miss one). A new column for the key on each node (a migration for something the audit log can answer). A higher start limit in the unit (it would weaken the protection against a crash loop in normal operation).
+
+**Consequences**: Nodes that joined before this version cannot be linked to their key. The audit log keeps events for 365 days (ADR-210), so the link ends with them.

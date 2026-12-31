@@ -23,6 +23,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/abuse:TestAB01_P105_Enrollment_DisabledRemovedOrConflictMachineKeyRejected`
   - `test/abuse:TestAB01_P105_Enrollment_ApprovalNetworkRefusesOldAgents`
   - `test/abuse:TestAB01_AuditFailureRollsBackMutation`
+  - `test/runbooks:TestAB01_LeakedPreAuthKeyRunbookExercise`
 - **Lab scripts and last run:**
   - `test/lab/join.sh` (`MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md`)
   - `test/lab/overlay/p115.sh` (`MEMORY/records/2026-12-14-P1-13-round64-lab-script-hygiene.md`)
@@ -118,7 +119,8 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Promise:** Relays reject missing, forged, expired, revoked, or wrong-scope tokens before forwarding anything, and active sessions terminate on expiry or revocation.
 - **Verdict:** `tested in part`
 - **Tests:**
-  - None opened in this pass; see `MEMORY/records/P2-ab-coverage.md` for the Phase 2 source map.
+  - Phase 2 tests were not opened in this pass; see `MEMORY/records/P2-ab-coverage.md` for the Phase 2 source map.
+  - `test/runbooks:TestAB08_AB09_CompromisedRelayRunbookExercise`
 - **Lab scripts and last run:**
   - `test/lab/relay.sh` (`MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md`)
   - `test/lab/alerts.sh` (`MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md`)
@@ -129,7 +131,8 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Promise:** Relays forward only WireGuard ciphertext with no plaintext user payload or node-identifying metric labels, while inherent metadata visibility (IPs, pairing, timing, sizes) is documented as a residual risk.
 - **Verdict:** `accepted limit`
 - **Tests:**
-  - None opened in this pass; see `MEMORY/records/P2-ab-coverage.md` for `TestAB09_RelayForward_NoPlaintextOrIdentifiers` and `TestAB09_WG_ChangedRelayPacketIsDropped`.
+  - Phase 2 tests were not opened in this pass; see `MEMORY/records/P2-ab-coverage.md` for `TestAB09_RelayForward_NoPlaintextOrIdentifiers` and `TestAB09_WG_ChangedRelayPacketIsDropped`.
+  - `test/runbooks:TestAB08_AB09_CompromisedRelayRunbookExercise`
 - **Lab scripts and last run:**
   - `test/lab/relay.sh` (`MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md`)
   - `test/lab/exit.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
@@ -182,6 +185,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Tests:**
   - `test/abuse:TestAB13_Runtime_OutageValidLeaseThenExpiryClosesGate`
   - `test/abuse:TestAB02_P107_Challenge_ExpiredOrDisabledOrRemovedNodeDenied`
+  - `test/runbooks:TestAB13_CompromisedNodeRunbookExercise`
 - **Lab scripts and last run:**
   - `test/lab/join.sh` (`MEMORY/records/2026-12-28-P4-02-round96-console-foundation.md`)
   - `test/lab/exit.sh` (`MEMORY/records/2026-12-29-P4-05-round97-exit-nodes.md`)
@@ -277,6 +281,7 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/abuse:TestAB20_KeyStorage_PermissiveOrWrongOwnerFailsClosed`
   - `test/abuse:TestAB20_KeyStorage_SymlinkAndHardlinkRejected`
   - `test/packages:TestAB20_ComposeHardening`
+  - `test/abuse:TestAB20_LiveWALSHM_ProtectedWhileOpen`
 - **Lab scripts and last run:**
   - `test/lab/overlay/run.sh` (`MEMORY/records/2026-12-30-P4-08-round104-alert-exercise.md`)
 - **Not covered:** One Windows 11 run refused a normal user and a non-elevated administrator, admitted an operator, and refused a second server of the pipe (W-06). macOS `LOCAL_PEERCRED` runs on a Mac (M-06) do not exist. Non-root test runs skip the distinct-UID assertions.
@@ -291,9 +296,11 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/abuse:TestAB21_LocalSocket_ADR099PayloadsExposeOnlyOperationalFields`
   - `test/abuse:TestAB21_PrivateKeysStayOnTheNode`
   - `test/packages:TestAB21_PackagesExcludePrivateKeyMaterial`
+  - `test/abuse:TestAB21_KeyRotation_PrivateKeysNeverLeaveNode`
+  - `test/abuse:TestAB21_KeyRotation_ScannerDetectsAllEncodings`
 - **Lab scripts and last run:**
   - `test/lab/redaction.sh` (`MEMORY/records/2026-12-31-P2-P3-round116-stalled-clients-and-redaction-lab.md`)
-- **Not covered:** Windows and macOS live telemetry redaction runs do not exist. `TestAB21_PrivateKeysStayOnTheNode` scans enrollment traffic, database, and controller log only; it does not scan key-rotation or control-stream traffic.
+- **Not covered:** Windows and macOS live telemetry redaction runs do not exist. The two tests of private keys scan enrollment and key rotation. Traffic of a long control stream is scanned in the lab only.
 
 ## AB-22: Controller database theft
 
@@ -310,9 +317,10 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `test/restore:TestAB13_AB15_AB22_RestoredControllerOneProcess`
   - `test/runbooks:TestAB22_StolenDatabaseRunbookExercise`
   - `test/abuse:TestAB20_ControllerAdminCLI_UnprivilegedUserDenied`
+  - `test/abuse:TestAB20_LiveWALSHM_ProtectedWhileOpen`
 - **Lab scripts and last run:**
   - `test/packages/install/pair.sh` with `restore`, in containers (`MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md`)
-- **Not covered:** No restore on a real host. The response to a stolen database is exercised in process only; new files for the pepper and the TOTP key are not part of it. `TestAB20_ControllerAdminCLI_UnprivilegedUserDenied` checks directory/file denial only after closing SQLite, not on live WAL/SHM files under active writes.
+- **Not covered:** No restore on a real host. The response to a stolen database is exercised in process only; new files for the pepper and the TOTP key are not part of it. The test of live WAL and SHM files runs on Linux only.
 
 ## AB-23: Malicious update / unsigned binary
 
@@ -328,9 +336,10 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `internal/update/install:TestRunUnsignedManifestNeverParsed`
   - `test/packages:TestAB23_ChecksumRefusesChangedByte`
   - `test/packages:TestNFPMBuildsReproduciblePackages`
+  - `test/runbooks:TestAB23_LeakedReleaseIdentityRunbookExercise`
 - **Lab scripts and last run:**
-  - None.
-- **Not covered:** Signer identity custody (SG-09) is still open, and no signed release exists (P5-08, ADR-234). The updater is tested with fakes for the service and with synthetic signers only, not on a real host. Checksums alone do not authenticate a release against a supply-chain attacker.
+  - `test/packages/install/update.sh`, in containers (`MEMORY/records/2026-12-31-P5-round119-incident-drills-and-updater-host-run.md`)
+- **Not covered:** Signer identity custody (SG-09) is still open, and no signed release exists (P5-08, ADR-234). The updater ran with a real systemd service in containers and with synthetic signers only, not on a real host. Checksums alone do not authenticate a release against a supply-chain attacker.
 
 ## AB-24: Compromised controller admits a rogue node
 

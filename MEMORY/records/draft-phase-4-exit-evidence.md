@@ -180,7 +180,7 @@ The three unconsumed individual-resource GETs are explicitly listed as `unused` 
 
 ## Open items
 
-- Run Windows W-01 to W-08 on Windows 10, sleep and resume and the start with Windows (the rest passed on Windows 11, [R117]), and macOS M-01 to M-10, on the required real OS/architecture matrix. Keep installed `zedhub metrics`, hostile-peer traffic, local account boundaries, service cleanup, sleep and DNS recovery explicit. Resolve PG-30 Windows arm64 support with target-host evidence.
+- Run Windows W-01 to W-08 on Windows 10, and sleep and resume (the rest passed on Windows 11, [R117] and round 119), and macOS M-01 to M-10, on the required real OS/architecture matrix. Keep installed `zedhub metrics`, hostile-peer traffic, local account boundaries, service cleanup, sleep and DNS recovery explicit. Resolve PG-30 Windows arm64 support with target-host evidence.
 - Run the mixed-platform direct/relay, denial, enrollment, expiry, DNS, approved-subnet, roaming and privilege matrix. Historical Linux namespaces and shared packet tests cannot close it. Record explicit treatment of PG-62 unsupported Windows/macOS router/exit roles; do not silently waive them.
 - Complete PG-59(a) to (d): screen reader, released browsers, real-time session expiry and the console behind the Cloudflare Tunnel, including administration screens. PG-59(f) build-tool license/SBOM review remains assigned to P5-08. Owner design approval is already complete.
 - Review the three `none` individual-resource GET rows as list-based capability equivalents rather than claimed endpoint consumption. Review optional filter differences separately if full field/query parity is required. OIDC remains optional/unbuilt under Q-05; `/healthz` is an intentional non-console liveness endpoint.

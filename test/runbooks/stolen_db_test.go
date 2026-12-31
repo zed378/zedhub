@@ -225,7 +225,8 @@ func TestAB22_StolenDatabaseRunbookExercise(t *testing.T) {
 
 	// Execute the runbook steps on the original database.
 	nowTime = nowTime.Add(30 * time.Second)
-	runAdminOK(t, testAdminOpts(now, nil), "admin", "user", "revoke-sessions", "alice", "--db", dbPath)
+	runAdminOK(t, testAdminOpts(now, nil), "admin", "session", "revoke-all", "--yes", "--db", dbPath)
+	runAdminOK(t, testAdminOpts(now, nil), "admin", "api-token", "revoke-all", "--yes", "--db", dbPath)
 	runAdminOK(t, testAdminOpts(now, nil), "admin", "preauth-key", "revoke", preAuthID, "--network", "corp", "--db", dbPath)
 	runAdminOK(t, testAdminOpts(now, strings.NewReader(newPassword+"\n")),
 		"admin", "user", "reset-password", "alice", "--db", dbPath, "--password-stdin")

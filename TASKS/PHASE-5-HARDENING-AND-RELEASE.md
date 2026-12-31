@@ -111,7 +111,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (ADR-234; verification and installation in rounds 117 and 118; open: signer SG-09, a run on a real host, publication) / infra, agent, cli |
+| Status / surface | IN PROGRESS (ADR-234; verification and installation in rounds 117 and 118, run with real systemd in containers in round 119; open: signer SG-09, a run on a real host, publication) / infra, agent, cli |
 | Depends on | Q-08, Q-12, Q-13 resolved; Phase 4 package evidence |
 | Specification required | Yes — update trust, signing, key rotation, and failure behavior |
 | References | [CI/CD and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |
@@ -123,7 +123,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / docs, infra, cli |
+| Status / surface | IN PROGRESS (runbooks and drills in process in round 119; open: drills with people on real hosts) / docs, infra, cli |
 | Depends on | P5-03, P5-08; conditional work has recorded disposition |
 | Specification required | No for documentation; behavioral changes require the relevant specification |
 | References | [Runbooks](../docs/DEVOPS/03-RUNBOOKS.md), [deployment topologies](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [local development](../docs/ENGINEERING/04-LOCAL-DEVELOPMENT.md) |
@@ -135,7 +135,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | TODO / docs, lab, infra |
+| Status / surface | IN PROGRESS (evidence map in round 119; open: every criterion that is not met there) / docs, lab, infra |
 | Depends on | P5-01..P5-09, with owner-recorded disposition for conditional cards |
 | Specification required | No — acceptance aggregation; scope changes need an approved decision |
 | References | [Acceptance criteria](../docs/PLAN/06-ACCEPTANCE-CRITERIA.md), [risk register](../docs/PLAN/07-RISK-REGISTER.md), [backlog](BACKLOG.md), [memory workflow](../MEMORY/README.md), [release process](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md) |

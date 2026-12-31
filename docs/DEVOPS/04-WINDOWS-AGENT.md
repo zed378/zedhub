@@ -178,7 +178,6 @@ New-NetFirewallRule -DisplayName "Zedhub direct connections" -Direction Inbound 
 
 - Windows 10 22H2.
 - Sleep and resume: the test machine is virtual and has no sleep state.
-- The start of the service together with Windows. The runs started it by hand.
 - Two Windows computers with each other, and a real router. The other side was a Linux node in a container.
 
 ## Removal

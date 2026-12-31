@@ -86,7 +86,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (ADR-218 to ADR-220, ADR-235; W-01 to W-08 pass on Windows 11 in round 117; open: Windows 10, sleep and resume, start with Windows) / agent, cli, infra, lab |
+| Status / surface | IN PROGRESS (ADR-218 to ADR-220, ADR-235; W-01 to W-08 pass on Windows 11 in round 117, start with Windows in round 119; open: Windows 10, sleep and resume) / agent, cli, infra, lab |
 | Depends on | Phase 3 exit gate; P4-04/P4-05 for routing parity tests |
 | Specification required | Yes — privileged platform integration, keys, socket, and DNS |
 | References | [Agent](../docs/ARCHITECTURE/03-AGENT.md), [WireGuard data plane](../docs/ARCHITECTURE/04-DATA-PLANE-WIREGUARD.md), [DNS](../docs/ARCHITECTURE/08-DNS.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md) |

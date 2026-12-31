@@ -94,6 +94,12 @@ html {
 	scroll-padding-top: 1.5rem;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+	html {
+		scroll-behavior: smooth;
+	}
+}
+
 body {
 	margin: 0;
 	background: var(--color-canvas);

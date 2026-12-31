@@ -38,4 +38,7 @@ Both runs used the programs of this commit and passed every step.
 
 ## Gates
 
-@@GATES@@
+Results for `ad0e711`:
+
+- Lab VM: `make check`, `go test -race ./...`, the root tests of `test/abuse` and the agent, the packet tests in network namespaces, and the overlay lab passed.
+- Windows laptop, site tests: Chromium 38, Firefox 14 and WebKit 14 passed. One layout test failed in WebKit while all three browsers ran at once. Its message was not kept. The complete WebKit suite passed when it ran alone.

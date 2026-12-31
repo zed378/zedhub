@@ -298,6 +298,7 @@ func verifyChecksumsCmd(args []string, stdout, stderr io.Writer) error {
 func writeSBOMCmd(args []string, stderr io.Writer) error {
 	flags := newFlagSet("sbom", stderr)
 	moduleCache := flags.String("module-cache", "", "local Go module cache path used for offline license lookup")
+	consoleLock := flags.String("console-lock", "", "optional console/package-lock.json path for controller npm runtime components")
 	outputPath := flags.String("output", "", "SBOM output path")
 	version := flags.String("version", "", "artifact version")
 	if err := flags.Parse(args); err != nil {
@@ -306,7 +307,7 @@ func writeSBOMCmd(args []string, stderr io.Writer) error {
 	if *moduleCache == "" || *outputPath == "" || *version == "" || len(flags.Args()) == 0 {
 		return errors.New("module-cache, output, version, and at least one artifact are required")
 	}
-	sbom, err := release.GenerateArtifactSBOM(*version, flags.Args(), *moduleCache)
+	sbom, err := release.GenerateArtifactSBOMWithConsole(*version, flags.Args(), *moduleCache, *consoleLock)
 	if err != nil {
 		return fmt.Errorf("generate SBOM: %w", err)
 	}
@@ -321,6 +322,7 @@ func verifySBOMCmd(args []string, stdout, stderr io.Writer) error {
 	sbomPath := flags.String("sbom", "", "SBOM JSON file")
 	version := flags.String("version", "", "expected root component version")
 	moduleCache := flags.String("module-cache", "", "local Go module cache path used for offline license lookup")
+	consoleLock := flags.String("console-lock", "", "optional console/package-lock.json path for controller npm runtime components")
 	allowUnknown := flags.Bool("allow-unknown", false, "allow unknown dependency licenses")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -332,7 +334,7 @@ func verifySBOMCmd(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read SBOM: %w", err)
 	}
-	if err := release.VerifyArtifactSBOM(sbomBytes, *version, flags.Args(), *moduleCache, *allowUnknown); err != nil {
+	if err := release.VerifyArtifactSBOMWithConsole(sbomBytes, *version, flags.Args(), *moduleCache, *consoleLock, *allowUnknown); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "verified sbom against %d artifact(s)\n", len(flags.Args()))

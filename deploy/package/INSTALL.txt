@@ -1,0 +1,100 @@
+Zedhub Windows Agent Installation Guide
+
+WARNING: These programs are not signed. No signed release exists yet. Do not use
+this agent in production.
+
+Requirements
+------------
+- Windows 10 22H2 or Windows 11, amd64. Only Windows 11 has been tested.
+- An elevated Command Prompt (Run as administrator) for installation,
+  permissions, service control, and removal.
+- Windows arm64 is not included in this archive (compiled only).
+
+1. Copy the program files
+-------------------------
+Create the folder C:\Program Files\Zedhub from an elevated prompt and copy these
+three files into it:
+
+  zedhubd.exe
+  zedhub.exe
+  wintun.dll
+
+Do not let other users modify C:\Program Files\Zedhub or the files inside it.
+zedhubd.exe refuses --install-service if other users can change the program or
+its folder, or if wintun.dll is missing or does not match Wintun 0.14.1.
+
+Keep LICENSE and wintun-LICENSE.txt with the distributed files.
+
+2. Create the protected data folder
+-----------------------------------
+Only SYSTEM (*S-1-5-18) and Administrators (*S-1-5-32-544) may access the data
+folder and agent state. Run from an elevated prompt:
+
+  mkdir "C:\ProgramData\Zedhub\agent"
+  icacls "C:\ProgramData\Zedhub" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+  icacls "C:\ProgramData\Zedhub\agent" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+
+3. Create agent.json
+--------------------
+Save the following example as C:\ProgramData\Zedhub\agent.json with your
+controller values:
+
+  {
+    "controllerURL": "https://controller.example",
+    "controllerID": "controller.example",
+    "caFile": "C:\\ProgramData\\Zedhub\\ca.pem"
+  }
+
+Protect agent.json so only SYSTEM and Administrators may access it:
+
+  icacls "C:\ProgramData\Zedhub\agent.json" /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F"
+
+4. Install and start the service
+--------------------------------
+From an elevated prompt:
+
+  "C:\Program Files\Zedhub\zedhubd.exe" --install-service
+  sc.exe start zedhubd
+
+To use another configuration path, pass --config <path> together with
+--install-service. The service runs as LocalSystem and starts with Windows.
+Messages are written to the Windows event log "Application", source "zedhubd".
+
+To stop the service:
+
+  sc.exe stop zedhubd
+
+5. Enroll and use the agent
+---------------------------
+Pass the pre-auth key through standard input or a protected file (raw pre-auth
+key flags are rejected):
+
+  "C:\Program Files\Zedhub\zedhub.exe" up --network <network-uuid> --preauth-key-stdin
+  "C:\Program Files\Zedhub\zedhub.exe" up --network <network-uuid> --preauth-key-file <path>
+
+If controllerURL is omitted from agent.json, add --controller <domain|https-url>.
+For interactive login instead of a pre-auth key, use --login and confirm the
+displayed code in the controller console.
+
+Check status and disconnect:
+
+  "C:\Program Files\Zedhub\zedhub.exe" status
+  "C:\Program Files\Zedhub\zedhub.exe" down
+
+6. Removal
+----------
+From an elevated prompt:
+
+  "C:\Program Files\Zedhub\zedhubd.exe" --uninstall-service
+
+To give up the identity of this computer and remove its keys:
+
+  "C:\Program Files\Zedhub\zedhubd.exe" --reset-identity
+
+Delete the program and data folders:
+
+  rmdir /s /q "C:\Program Files\Zedhub"
+  rmdir /s /q "C:\ProgramData\Zedhub"
+
+The Wintun driver stays installed because other programs may use it. Remove the
+node in the controller console as well.

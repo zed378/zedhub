@@ -4519,3 +4519,25 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Revoking per user only (slow in an incident, and easy to miss one). A new column for the key on each node (a migration for something the audit log can answer). A higher start limit in the unit (it would weaken the protection against a crash loop in normal operation).
 
 **Consequences**: Nodes that joined before this version cannot be linked to their key. The audit log keeps events for 365 days (ADR-210), so the link ends with them.
+
+## ADR-238 — A zip archive for Windows before an MSI, and npm packages in the SBOM
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-133, ADR-215 and ADR-222 |
+| Task | P4-09, P5-08 (PG-59 (f)) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen every point |
+
+**Context**: ADR-133 plans an MSI for Windows. An MSI without a code signing certificate shows the same warnings as plain files, and nobody has bought a certificate. The controller embeds the web console, but its SBOM listed Go modules only, and its packages held no license text for the JavaScript code.
+
+**Decision**:
+
+1. `scripts/package.sh` also writes `zedhub_<version>_windows_amd64.zip` with both programs, `wintun.dll`, the licenses and `INSTALL.txt`. It needs the DLL from `scripts/wintun.sh`, compares its digest with the value in the agent, and skips the archive if the DLL is missing. There is no archive for arm64 (PG-30).
+2. The MSI waits for a code signing certificate. It is not dropped.
+3. The SBOM of a controller with a built console lists the npm packages whose code is in the browser bundle: `svelte`, `@sveltejs/kit`, `devalue`, `vite` and `rolldown`. The list comes from the modules of a real build, not from the dependencies in `package.json`. Its packages hold their license texts, taken from the installed packages of the locked versions.
+4. A controller with only the placeholder page gets none of this, because it holds no npm code. Packaging a real console without the lock file or the installed packages fails.
+
+**Alternatives considered**: An unsigned MSI (more work, no gain). Listing every package of the lock file (most are build tools whose code is not shipped). Copying the license texts into the repository (they go out of date without notice).
+
+**Consequences**: The list of npm packages needs a review when a dependency of the console changes. A test fails when the console imports an unknown package, but it cannot see what the build tools add.

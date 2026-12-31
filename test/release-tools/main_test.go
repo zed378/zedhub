@@ -210,6 +210,107 @@ func TestArtifactSBOMUsesEmbeddedBuildInfoAndRejectsChangedArtifact(t *testing.T
 	}
 }
 
+func TestArtifactSBOMAddsConsoleRuntimePackagesToControllerOnly(t *testing.T) {
+	dir := t.TempDir()
+	controllerPath := filepath.Join(dir, "zedhub-controller")
+	relayPath := filepath.Join(dir, "zedhub-relay")
+	for _, dst := range []string{controllerPath, relayPath} {
+		cmd := exec.Command("go", "build", "-trimpath", "-o", dst, "./testdata/tiny")
+		cmd.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", dst, err, output)
+		}
+	}
+	// Bytes after the program do not change its build information.
+	placeholder := mustReadFile(t, controllerPath)
+	if err := os.WriteFile(controllerPath, append(bytes.Clone(placeholder), "dist/_app/immutable/x.js"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	moduleCache := filepath.Join(dir, "empty-module-cache")
+	if err := os.Mkdir(moduleCache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join("..", "..", "console", "package-lock.json")
+
+	// Non-controller artifact keeps its SBOM byte for byte with or without the console lockfile.
+	relayWithout, err := release.GenerateArtifactSBOM("0.0.0-test", []string{relayPath}, moduleCache)
+	if err != nil {
+		t.Fatalf("relay SBOM without console lock: %v", err)
+	}
+	relayWith, err := release.GenerateArtifactSBOMWithConsole("0.0.0-test", []string{relayPath}, moduleCache, lockPath)
+	if err != nil {
+		t.Fatalf("relay SBOM with console lock: %v", err)
+	}
+	if !bytes.Equal(relayWithout, relayWith) {
+		t.Fatal("non-controller SBOM changed when console lockfile was supplied")
+	}
+	if bytes.Contains(relayWith, []byte("pkg:npm/")) {
+		t.Fatal("non-controller SBOM must not contain npm components")
+	}
+
+	// Controller artifact receives the reviewed npm runtime components via CLI.
+	sbomPath := filepath.Join(dir, "controller.cdx.json")
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{
+		"sbom",
+		"-version", "0.0.0-test",
+		"-output", sbomPath,
+		"-module-cache", moduleCache,
+		"-console-lock", lockPath,
+		controllerPath,
+	}, &stdout, &stderr); err != nil {
+		t.Fatalf("sbom command for controller: %v\n%s", err, stderr.String())
+	}
+	controllerSBOM := mustReadFile(t, sbomPath)
+	repeated, err := release.GenerateArtifactSBOMWithConsole("0.0.0-test", []string{controllerPath}, moduleCache, lockPath)
+	if err != nil {
+		t.Fatalf("regenerate controller SBOM: %v", err)
+	}
+	if !bytes.Equal(controllerSBOM, repeated) {
+		t.Fatal("controller SBOM is not deterministic")
+	}
+
+	for _, want := range []string{
+		`"purl":"pkg:npm/%40sveltejs/kit@`,
+		`"purl":"pkg:npm/devalue@`,
+		`"purl":"pkg:npm/rolldown@`,
+		`"purl":"pkg:npm/svelte@`,
+		`"purl":"pkg:npm/vite@`,
+		`"alg":"SHA-512"`,
+		`"name":"npm.integrity"`,
+	} {
+		if !bytes.Contains(controllerSBOM, []byte(want)) {
+			t.Fatalf("controller SBOM missing %s", want)
+		}
+	}
+
+	if err := run([]string{
+		"verify-sbom",
+		"-sbom", sbomPath,
+		"-version", "0.0.0-test",
+		"-module-cache", moduleCache,
+		"-console-lock", lockPath,
+		"-allow-unknown",
+		controllerPath,
+	}, &stdout, &stderr); err != nil {
+		t.Fatalf("verify-sbom controller with console lock: %v\n%s", err, stderr.String())
+	}
+
+	// Without the lockfile the console cannot be described.
+	if err := release.VerifyArtifactSBOM(controllerSBOM, "0.0.0-test", []string{controllerPath}, moduleCache, true); err == nil {
+		t.Fatal("an SBOM of a program with the console was accepted without the lockfile")
+	}
+
+	// A controller with only the placeholder page holds no npm code.
+	if err := os.WriteFile(controllerPath, placeholder, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := release.GenerateArtifactSBOMWithConsole("0.0.0-test", []string{controllerPath}, moduleCache, lockPath)
+	if err != nil || bytes.Contains(plain, []byte("pkg:npm/")) {
+		t.Fatalf("placeholder controller: err = %v, npm components present", err)
+	}
+}
+
 func mustReadFile(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)

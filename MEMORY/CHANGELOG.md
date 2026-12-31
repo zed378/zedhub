@@ -4,6 +4,13 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 120, archive for Windows and licenses of the console
+
+- `make packages` also writes a zip archive for Windows with the programs, `wintun.dll` and installation steps (ADR-238). It is not signed.
+- The SBOM of a controller with a web console lists the npm packages in it, and its packages hold their license texts.
+
+Evidence: [round 120 record](records/2026-12-31-P4-P5-round120-windows-archive-and-npm-licenses.md).
+
 ## 2026-12-31: Round 119, incident drills and the updater with a real service
 
 - New commands on the controller host: `admin session revoke-all` and `admin api-token list`, `revoke` and `revoke-all` (ADR-237).

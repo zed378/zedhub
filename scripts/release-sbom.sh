@@ -12,6 +12,11 @@ if [[ ${ALLOW_UNKNOWN_LICENSES:-0} == 1 ]]; then
   allow_flag=(-allow-unknown)
 fi
 
+console_flag=()
+if [[ -f console/package-lock.json ]]; then
+  console_flag=(-console-lock console/package-lock.json)
+fi
+
 if [[ ${1:-} == --verify ]]; then
   if [[ $# -lt 4 ]]; then
     echo "usage: $0 --verify SBOM_FILE VERSION ARTIFACT..." >&2
@@ -25,7 +30,7 @@ if [[ ${1:-} == --verify ]]; then
     [[ -f $artifact ]] || { echo "release-sbom: artifact not found: $artifact" >&2; exit 1; }
   done
   GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools verify-sbom \
-    -sbom "$sbom" -version "$version" -module-cache "$module_cache" "${allow_flag[@]}" "$@"
+    -sbom "$sbom" -version "$version" -module-cache "$module_cache" "${console_flag[@]}" "${allow_flag[@]}" "$@"
   exit 0
 fi
 
@@ -40,7 +45,7 @@ for artifact in "$@"; do
   [[ -f $artifact ]] || { echo "release-sbom: artifact not found: $artifact" >&2; exit 1; }
 done
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools sbom \
-  -module-cache "$module_cache" -version "$version" -output "$output" "$@"
+  -module-cache "$module_cache" "${console_flag[@]}" -version "$version" -output "$output" "$@"
 GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off "$go_bin" run ./test/release-tools verify-sbom \
-  -sbom "$output" -version "$version" -module-cache "$module_cache" "${allow_flag[@]}" "$@"
+  -sbom "$output" -version "$version" -module-cache "$module_cache" "${console_flag[@]}" "${allow_flag[@]}" "$@"
 echo "wrote offline artifact dependency inventory to $output"

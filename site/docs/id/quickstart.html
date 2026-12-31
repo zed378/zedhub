@@ -15,7 +15,7 @@
 cd zedhub
 bash scripts/setup.sh --install
 make packages</code></pre>
-<p>Paketnya sekarang ada di <code>dist/packages</code>. Tanpa <code>make console</code> sebelumnya, controller hanya berisi halaman pengganti untuk konsol web. Halaman ini tidak memerlukan konsol.</p>
+<p>Paketnya sekarang ada di <code>dist/packages</code>. Tanpa <code>make console</code> sebelumnya, controller hanya berisi halaman pengganti untuk konsol web. Halaman ini tidak memerlukan konsol. Setelah <code>make wintun</code>, <code>make packages</code> juga membuat arsip zip untuk Windows yang memuat <code>INSTALL.txt</code>.</p>
 
 <h2 id="controller">2. Jalankan controller</h2>
 <p>Salin paket <code>zedhub-controller</code> dan <code>zedhub-relay</code> ke server, lalu bekerjalah di sana sebagai root. Ganti <code>VERSION</code> dengan versi pada nama berkas. Di Fedora, pakai <code>dnf install</code> dan berkas <code>.rpm</code>.</p>

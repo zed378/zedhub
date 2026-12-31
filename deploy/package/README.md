@@ -1,4 +1,4 @@
-# Linux package inputs (P4-09, ADR-222)
+# Package inputs (P4-09, ADR-222)
 
 `zedhub.yaml`, `zedhub-controller.yaml` and `zedhub-relay.yaml` are shared by
 the deb and rpm builders. `layout.yaml` sets the modes of added documentation
@@ -81,3 +81,16 @@ Older manifests without source metadata are development-only. Multiple
 release tags fail rather than picking one silently. A tagged controller
 also needs the complete console assets in the binary, not just a built
 console in the checkout. Output folders must be new or empty.
+
+## Windows archive (ADR-238)
+
+With `wintun.dll` in the build output (`make wintun`), the helper also writes
+`zedhub_<version>_windows_amd64.zip`. It refuses a DLL whose digest differs
+from the value in the agent, and skips the archive if there is no DLL. The
+archive holds `INSTALL.txt` from this folder. It is not signed.
+
+## Web console
+
+If the controller embeds a built console, its packages also hold the license
+texts of the npm packages in the browser bundle, and its SBOM lists them. The
+texts come from `console/node_modules`, so run `make console` first.

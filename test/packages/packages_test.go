@@ -105,6 +105,10 @@ func builtPackages(t *testing.T, dir string, check func(*testing.T, role, string
 	if err != nil {
 		t.Fatal(err)
 	}
+	winZip := "zedhub_" + packageVersion + "_windows_amd64.zip"
+	if _, err := os.Stat(filepath.Join(dir, winZip)); err == nil {
+		expected = append(expected, winZip)
+	}
 	expected = append(expected, "SHA256SUMS")
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -265,7 +269,7 @@ func checkSBOM(t *testing.T, dir string, r role, arch, version string, a archive
 		t.Fatal(err)
 	}
 	cache := strings.TrimSpace(string(offlineGo(t, "env", "GOMODCACHE")))
-	if err := release.VerifyArtifactSBOM(sbom, version, files, cache, true); err != nil {
+	if err := release.VerifyArtifactSBOMWithConsole(sbom, version, files, cache, consoleLock, true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -303,35 +307,76 @@ func expectedLicenses(t *testing.T, data []byte, arch string) map[string][]byte 
 			dep = dep.Replace
 		}
 		id := dep.Path + "@" + dep.Version
-		out := offlineGo(t, "list", "-m", "-json", id)
-		var mod struct{ Dir string }
-		if err := json.Unmarshal(out, &mod); err != nil || mod.Dir == "" {
-			t.Fatalf("no cached module for %s", id)
+		for name, text := range moduleLicenses(t, id) {
+			result[id+"/"+name] = text
 		}
-		entries, err := os.ReadDir(mod.Dir)
-		if err != nil {
-			t.Fatal(err)
+	}
+	embedded, err := release.EmbedsConsole(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !embedded {
+		return result
+	}
+	// ADR-238: the browser bundle holds code of these npm packages.
+	packages, err := release.ReadConsoleRuntimePackages(consoleLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range packages {
+		for name, text := range licenseTexts(t, filepath.Join("../../console/node_modules", filepath.FromSlash(p.Name))) {
+			result["npm/"+p.Name+"@"+p.Version+"/"+name] = text
 		}
-		found := false
-		for _, entry := range entries {
-			u := strings.ToUpper(entry.Name())
-			isLicense := strings.HasPrefix(u, "LICENSE") || strings.HasPrefix(u, "LICENCE") || strings.HasPrefix(u, "COPYING") || u == "UNLICENSE"
-			if !isLicense && !strings.HasPrefix(u, "NOTICE") && !strings.HasPrefix(u, "COPYRIGHT") {
-				continue
-			}
-			if !entry.Type().IsRegular() {
-				t.Fatal("non-regular license")
-			}
-			b, err := os.ReadFile(filepath.Join(mod.Dir, entry.Name()))
-			if err != nil || len(bytes.TrimSpace(b)) == 0 {
-				t.Fatalf("empty or unreadable license %s", id)
-			}
-			result[id+"/"+entry.Name()] = b
-			found = found || isLicense
+	}
+	return result
+}
+
+const consoleLock = "../../console/package-lock.json"
+
+// readModules keeps the texts, because every package repeats the same modules
+// and each question to the go command takes a moment.
+var readModules = map[string]map[string][]byte{}
+
+func moduleLicenses(t *testing.T, id string) map[string][]byte {
+	t.Helper()
+	if texts, ok := readModules[id]; ok {
+		return texts
+	}
+	var mod struct{ Dir string }
+	if err := json.Unmarshal(offlineGo(t, "list", "-m", "-json", id), &mod); err != nil || mod.Dir == "" {
+		t.Fatalf("no cached module for %s", id)
+	}
+	texts := licenseTexts(t, mod.Dir)
+	readModules[id] = texts
+	return texts
+}
+
+func licenseTexts(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := map[string][]byte{}
+	found := false
+	for _, entry := range entries {
+		u := strings.ToUpper(entry.Name())
+		isLicense := strings.HasPrefix(u, "LICENSE") || strings.HasPrefix(u, "LICENCE") || strings.HasPrefix(u, "COPYING") || u == "UNLICENSE"
+		if !isLicense && !strings.HasPrefix(u, "NOTICE") && !strings.HasPrefix(u, "COPYRIGHT") {
+			continue
 		}
-		if !found {
-			t.Fatalf("module %s has no license text", id)
+		if !entry.Type().IsRegular() {
+			t.Fatal("non-regular license")
 		}
+		b, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil || len(bytes.TrimSpace(b)) == 0 {
+			t.Fatalf("empty or unreadable license in %s", dir)
+		}
+		result[entry.Name()] = b
+		found = found || isLicense
+	}
+	if !found {
+		t.Fatalf("no license text in %s", dir)
 	}
 	return result
 }

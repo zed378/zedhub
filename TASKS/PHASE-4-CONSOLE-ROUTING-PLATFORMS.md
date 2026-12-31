@@ -122,7 +122,7 @@ Every card starts at TODO. Dependencies below supplement the entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (the Linux part is tested in amd64 containers; real hosts, ARM, MSI and pkg are open) / infra, agent, controller, relay, cli |
+| Status / surface | IN PROGRESS (the Linux part is tested in amd64 containers; a zip archive for Windows exists since round 120, ADR-238; real hosts, ARM, MSI and pkg are open) / infra, agent, controller, relay, cli |
 | Depends on | P4-06, P4-07; Q-08 and Q-13 for affected distribution decisions |
 | Specification required | Yes — privileged installation and release trust boundaries |
 | References | [CI/CD and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [deployment topologies](../docs/DEVOPS/00-DEPLOYMENT-TOPOLOGIES.md), [repository structure](../docs/ENGINEERING/01-REPOSITORY-STRUCTURE.md) |

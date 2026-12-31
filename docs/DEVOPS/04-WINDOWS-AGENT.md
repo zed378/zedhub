@@ -13,6 +13,8 @@ This guide explains how an administrator installs, configures, runs, and removes
 
 ## Files
 
+`make wintun`, `make build-all` and `make packages` write `zedhub_<version>_windows_amd64.zip` with the files below, both licenses and a short `INSTALL.txt`. You can also copy the files by hand.
+
 Put these three files together in `C:\Program Files\Zedhub`:
 
 - `zedhubd.exe`

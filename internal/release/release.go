@@ -496,6 +496,7 @@ type artifactSBOMComponent struct {
 	Name       string                 `json:"name"`
 	Version    string                 `json:"version,omitempty"`
 	BOMRef     string                 `json:"bom-ref,omitempty"`
+	PURL       string                 `json:"purl,omitempty"`
 	Hashes     []artifactSBOMHash     `json:"hashes,omitempty"`
 	Licenses   []artifactSBOMLicense  `json:"licenses,omitempty"`
 	Properties []artifactSBOMProperty `json:"properties,omitempty"`
@@ -542,6 +543,7 @@ type artifactSnapshot struct {
 	MainVersion  string
 	MainSum      string
 	SHA256       string
+	HasConsole   bool
 	Dependencies []artifactModule
 }
 
@@ -549,11 +551,19 @@ type artifactSnapshot struct {
 // build information embedded in each shipped artifact. License lookup reads
 // only the local module cache and leaves unavailable identifiers as unknown.
 func GenerateArtifactSBOM(version string, artifactPaths []string, moduleCache string) ([]byte, error) {
+	return GenerateArtifactSBOMWithConsole(version, artifactPaths, moduleCache, "")
+}
+
+// GenerateArtifactSBOMWithConsole also adds the npm packages of the web console
+// to each program that embeds a built console. Such a program needs the
+// lockfile; for every other program the path has no effect.
+func GenerateArtifactSBOMWithConsole(version string, artifactPaths []string, moduleCache, consoleLockPath string) ([]byte, error) {
 	if version == "" || len(artifactPaths) == 0 {
 		return nil, errors.New("SBOM requires a version and at least one artifact")
 	}
 	artifacts := make([]artifactSnapshot, 0, len(artifactPaths))
 	seenNames := make(map[string]struct{}, len(artifactPaths))
+	hasConsole := false
 	for _, path := range artifactPaths {
 		snapshot, err := readArtifactSnapshot(path, moduleCache)
 		if err != nil {
@@ -563,9 +573,22 @@ func GenerateArtifactSBOM(version string, artifactPaths []string, moduleCache st
 			return nil, fmt.Errorf("duplicate artifact name %q", snapshot.Name)
 		}
 		seenNames[snapshot.Name] = struct{}{}
+		hasConsole = hasConsole || snapshot.HasConsole
 		artifacts = append(artifacts, snapshot)
 	}
 	sort.Slice(artifacts, func(i, j int) bool { return artifacts[i].Name < artifacts[j].Name })
+
+	var consolePkgs []ConsoleRuntimePackage
+	if hasConsole {
+		if consoleLockPath == "" {
+			return nil, errors.New("a program embeds the web console, but no console lockfile was given")
+		}
+		var err error
+		consolePkgs, err = ReadConsoleRuntimePackages(consoleLockPath)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	doc := artifactSBOMDocument{
 		BOMFormat: "CycloneDX", SpecVersion: "1.5", Version: 1,
@@ -607,6 +630,31 @@ func GenerateArtifactSBOM(version string, artifactPaths []string, moduleCache st
 				Properties: dependencyProperties,
 			}
 		}
+		if artifact.HasConsole {
+			for _, pkg := range consolePkgs {
+				purl := pkg.PURL()
+				moduleRefs = append(moduleRefs, purl)
+				if _, exists := moduleComponents[purl]; exists {
+					continue
+				}
+				sha512Hex, err := pkg.sha512Hex()
+				if err != nil {
+					return nil, err
+				}
+				moduleComponents[purl] = artifactSBOMComponent{
+					Type:     "library",
+					Name:     pkg.Name,
+					Version:  pkg.Version,
+					BOMRef:   purl,
+					PURL:     purl,
+					Hashes:   []artifactSBOMHash{{Algorithm: "SHA-512", Content: sha512Hex}},
+					Licenses: []artifactSBOMLicense{{License: artifactSBOMLicenseDetails{ID: pkg.License}}},
+					Properties: []artifactSBOMProperty{
+						{Name: "npm.integrity", Value: pkg.Integrity},
+					},
+				}
+			}
+		}
 		sort.Strings(moduleRefs)
 		doc.Dependencies = append(doc.Dependencies, artifactSBOMDependency{Ref: artifactRef, DependsOn: moduleRefs})
 	}
@@ -637,6 +685,12 @@ func appendArtifactSBOMProperty(properties []artifactSBOMProperty, name, value s
 // VerifyArtifactSBOM requires exact deterministic agreement between the SBOM
 // and the supplied artifacts' build information and byte digests.
 func VerifyArtifactSBOM(sbomJSON []byte, version string, artifactPaths []string, moduleCache string, allowUnknownLicenses bool) error {
+	return VerifyArtifactSBOMWithConsole(sbomJSON, version, artifactPaths, moduleCache, "", allowUnknownLicenses)
+}
+
+// VerifyArtifactSBOMWithConsole is VerifyArtifactSBOM for programs that may
+// embed the web console.
+func VerifyArtifactSBOMWithConsole(sbomJSON []byte, version string, artifactPaths []string, moduleCache, consoleLockPath string, allowUnknownLicenses bool) error {
 	if len(sbomJSON) == 0 || int64(len(sbomJSON)) > maxMetadataSize {
 		return fmt.Errorf("%w: empty or oversized SBOM", ErrInvalidSBOM)
 	}
@@ -647,7 +701,7 @@ func VerifyArtifactSBOM(sbomJSON []byte, version string, artifactPaths []string,
 	if supplied.BOMFormat != "CycloneDX" || supplied.SpecVersion != "1.5" || supplied.Version != 1 {
 		return fmt.Errorf("%w: unsupported CycloneDX format", ErrInvalidSBOM)
 	}
-	expected, err := GenerateArtifactSBOM(version, artifactPaths, moduleCache)
+	expected, err := GenerateArtifactSBOMWithConsole(version, artifactPaths, moduleCache, consoleLockPath)
 	if err != nil {
 		return err
 	}
@@ -699,7 +753,8 @@ func readArtifactSnapshot(path, moduleCache string) (artifactSnapshot, error) {
 	snapshot := artifactSnapshot{
 		Name: artifactSBOMName(path, info), GoVersion: info.GoVersion,
 		MainPath: info.Main.Path, MainVersion: info.Main.Version, MainSum: info.Main.Sum,
-		SHA256: hex.EncodeToString(digest[:]),
+		SHA256:     hex.EncodeToString(digest[:]),
+		HasConsole: embedsConsole(data),
 	}
 	for _, dependency := range info.Deps {
 		if dependency == nil || dependency.Path == "" || dependency.Version == "" {

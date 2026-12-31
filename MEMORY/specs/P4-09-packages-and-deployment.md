@@ -23,7 +23,7 @@ Today an operator builds the programs from source and writes the service files b
 
 **Included, Linux part:** deb and rpm packages and tarballs, hardened systemd units for controller and relay, container images with a Compose example, a license list, an SBOM and a reproducibility check for each artifact, and an installation guide.
 
-**Included later:** MSI with a signed Wintun, pkg for macOS.
+**Included later:** MSI with a signed Wintun, pkg for macOS. ADR-238 added a zip archive for Windows amd64.
 
 **Excluded:** a package repository, the updater (P5, PG-06), signing with the release identity (SG-09), Kubernetes, automatic certificates, and an image of the agent.
 

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -520,6 +521,11 @@ func stage(work, name, arch, version string, epoch time.Time, files map[string]s
 	if err != nil {
 		return cfg, err
 	}
+	npmTexts, err := consoleLicenses(binaries, consoleLock, filepath.FromSlash("console/node_modules"))
+	if err != nil {
+		return cfg, err
+	}
+	maps.Copy(texts, npmTexts)
 	license, err := textFile("LICENSE")
 	if err != nil {
 		return cfg, err
@@ -767,12 +773,12 @@ func build(input, output, nfpm string) error {
 			if err != nil {
 				return err
 			}
-			sbom, err := release.GenerateArtifactSBOM(version, binaries, strings.TrimSpace(string(cache)))
+			sbom, err := release.GenerateArtifactSBOMWithConsole(version, binaries, strings.TrimSpace(string(cache)), consoleLock)
 			if err != nil {
 				return err
 			}
 			// ADR-222: full license texts are required above; SPDX IDs are not guessed.
-			if err := release.VerifyArtifactSBOM(sbom, version, binaries, strings.TrimSpace(string(cache)), true); err != nil {
+			if err := release.VerifyArtifactSBOMWithConsole(sbom, version, binaries, strings.TrimSpace(string(cache)), consoleLock, true); err != nil {
 				return err
 			}
 			sbomName := stem + ".cdx.json"
@@ -781,6 +787,14 @@ func build(input, output, nfpm string) error {
 			}
 			sums = append(sums, fmt.Sprintf("%x  %s", sha256.Sum256(sbom), sbomName))
 		}
+	}
+	winName, winData, built, err := packageWindowsZip(input, output, version, epoch, files, "", os.Stderr)
+	if err != nil {
+		return err
+	}
+	if built {
+		sums = append(sums, fmt.Sprintf("%x  %s", sha256.Sum256(winData), winName))
+		fmt.Println("built", winName)
 	}
 	sort.Slice(sums, func(i, j int) bool { return sums[i][66:] < sums[j][66:] })
 	return os.WriteFile(filepath.Join(output, "SHA256SUMS"), []byte(strings.Join(sums, "\n")+"\n"), 0o600)

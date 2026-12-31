@@ -182,8 +182,11 @@ git clone https://github.com/zed378/zedhub.git
 cd zedhub
 bash scripts/setup.sh --install   # development tools, in .tools/bin
 make console                      # optional; without it the controller shows a placeholder page
-make packages                     # deb, rpm, tar and images, in dist/packages
+make wintun                       # optional; adds the Wintun driver for a Windows archive
+make packages                     # deb, rpm, tar, images and the Windows zip, in dist/packages
 ```
+
+The Windows zip holds both programs, the driver and `INSTALL.txt` with the steps. It is not signed.
 
 To build only the programs for your own computer, run `go build -o bin/ ./cmd/...`.
 

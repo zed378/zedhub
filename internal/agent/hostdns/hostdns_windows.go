@@ -39,8 +39,6 @@ const (
 )
 
 var (
-	// errInvalidConfig is declared here as well as in hostdns_linux.go because
-	// hostdns_linux.go is outside this change.
 	errInvalidConfig = errors.New("host dns configuration invalid")
 	errReadFailed    = errors.New("host dns read failed")
 	errWriteFailed   = errors.New("host dns write failed")

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"syscall"
@@ -630,7 +631,7 @@ func classify(err error) (int, string) {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return 7, "operation timed out"
 	}
-	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
+	if errors.Is(err, os.ErrPermission) { // Also ERROR_ACCESS_DENIED of Windows.
 		return 3, permissionText
 	}
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {

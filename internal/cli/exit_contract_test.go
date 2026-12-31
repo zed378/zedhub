@@ -27,6 +27,7 @@ func TestCLILocalErrorExitContract(t *testing.T) {
 	}{
 		{"access", syscall.EACCES, 3, permissionText},
 		{"permission", syscall.EPERM, 3, permissionText},
+		{"portable-permission", os.ErrPermission, 3, permissionText}, // ERROR_ACCESS_DENIED is this too.
 		{"missing-socket", syscall.ENOENT, 4, "zedhubd is not reachable at the local agent socket (is zedhubd running?)"},
 		{"refused", syscall.ECONNREFUSED, 4, "zedhubd is not reachable at the local agent socket (is zedhubd running?)"},
 		{"cancelled", context.Canceled, 7, "operation timed out or was cancelled"},

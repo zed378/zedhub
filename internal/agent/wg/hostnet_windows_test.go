@@ -86,7 +86,7 @@ func TestOwnRoutes(t *testing.T) {
 func TestQuietAdapter(t *testing.T) {
 	noisy := windows.MibIpInterfaceRow{
 		Family: windows.AF_INET, ForwardingEnabled: 1, AdvertisingEnabled: 1, WeakHostReceive: 1, UseAutomaticMetric: 1,
-		RouterDiscoveryBehavior: 2, LinkLocalAddressBehavior: 2, DadTransmits: 3, NlMtu: 1500, SitePrefixLength: 64, Metric: 5,
+		RouterDiscoveryBehavior: 2, DadTransmits: 3, NlMtu: 1500, SitePrefixLength: 64, Metric: 5,
 	}
 	row := noisy
 	quiet(&row, TunnelMTU)
@@ -96,7 +96,6 @@ func TestQuietAdapter(t *testing.T) {
 	for name, change := range map[string]func(*windows.MibIpInterfaceRow){
 		"forwarding":       func(r *windows.MibIpInterfaceRow) { r.ForwardingEnabled = 1 },
 		"router discovery": func(r *windows.MibIpInterfaceRow) { r.RouterDiscoveryBehavior = 1 },
-		"link-local":       func(r *windows.MibIpInterfaceRow) { r.LinkLocalAddressBehavior = 2 },
 		"weak host":        func(r *windows.MibIpInterfaceRow) { r.WeakHostReceive = 1 },
 		"mtu":              func(r *windows.MibIpInterfaceRow) { r.NlMtu = 1500 },
 	} {
@@ -134,4 +133,33 @@ func TestReadsWindowsTables(t *testing.T) {
 		}
 	}
 	t.Fatal("no loopback address in the table")
+}
+
+func TestAdapterPresent(t *testing.T) {
+	row := func(alias string, guid windows.GUID, luid uint64) windows.MibIfRow2 {
+		r := windows.MibIfRow2{InterfaceGuid: guid, InterfaceLuid: luid}
+		name, err := windows.UTF16FromString(alias)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy(r.Alias[:], name)
+		return r
+	}
+	const alive, dead = 1, 2
+	own, foreign := *adapterGUID("zedhub0"), windows.GUID{Data1: 1}
+	for name, tc := range map[string]struct {
+		row  windows.MibIfRow2
+		want bool
+	}{
+		"own, alive":      {row("zedhub0", own, alive), true},
+		"own, other case": {row("ZEDHUB0", own, alive), true},
+		"own, left over":  {row("zedhub0", own, dead), false},
+		"foreign, alive":  {row("zedhub0", foreign, alive), true},
+		"foreign, dead":   {row("zedhub0", foreign, dead), true},
+		"other name":      {row("Ethernet", foreign, alive), false},
+	} {
+		if got := adapterPresent([]windows.MibIfRow2{tc.row}, "zedhub0", func(luid uint64) bool { return luid == alive }); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
 }

@@ -65,9 +65,25 @@ func (windowsNetwork) exists(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return adapterPresent(rows, name, hasIP), nil
+}
+
+// adapterPresent ignores the row that Windows can keep for minutes after an
+// adapter of this agent is gone, for example after a crash. It has our identity
+// and no IP interface, so it has no address and no route either.
+func adapterPresent(rows []windows.MibIfRow2, name string, hasIP func(luid uint64) bool) bool {
 	return slices.ContainsFunc(rows, func(r windows.MibIfRow2) bool {
-		return strings.EqualFold(windows.UTF16ToString(r.Alias[:]), name)
-	}), nil
+		return strings.EqualFold(windows.UTF16ToString(r.Alias[:]), name) &&
+			(r.InterfaceGuid != *adapterGUID(name) || hasIP(r.InterfaceLuid))
+	})
+}
+
+// hasIP is false only when Windows says that both families are absent.
+func hasIP(luid uint64) bool {
+	return slices.ContainsFunc([]uint16{windows.AF_INET, windows.AF_INET6}, func(family uint16) bool {
+		_, err := ipInterface(luid, family)
+		return !errors.Is(err, windows.ERROR_NOT_FOUND)
+	})
 }
 
 func ipInterface(luid uint64, family uint16) (windows.MibIpInterfaceRow, error) {
@@ -76,14 +92,14 @@ func ipInterface(luid uint64, family uint16) (windows.MibIpInterfaceRow, error) 
 	return row, err
 }
 
-// quiet changes the row so that Windows adds no address, route or announcement of
-// its own to the adapter, and does not forward to or from it.
+// quiet changes the row so that Windows adds no route or announcement of its own
+// to the adapter, and does not forward to or from it. Windows refuses to switch
+// link-local addresses off here, so Apply removes them like any other address.
 func quiet(row *windows.MibIpInterfaceRow, mtu uint32) {
 	row.AdvertisingEnabled, row.ForwardingEnabled, row.AdvertiseDefaultRoute = 0, 0, 0
 	row.WeakHostSend, row.WeakHostReceive = 0, 0
 	row.ManagedAddressConfigurationSupported, row.OtherStatefulConfigurationSupported = 0, 0
-	row.RouterDiscoveryBehavior = 0  // disabled
-	row.LinkLocalAddressBehavior = 0 // always off
+	row.RouterDiscoveryBehavior = 0 // disabled
 	row.DadTransmits = 0
 	row.UseAutomaticMetric, row.Metric = 0, 0
 	row.NlMtu = mtu

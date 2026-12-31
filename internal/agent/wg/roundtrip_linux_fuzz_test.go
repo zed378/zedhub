@@ -170,8 +170,8 @@ func FuzzHandshakeNetlinkRoundTrip(f *testing.F) {
 	})
 }
 
-// AB-03 / hard rule 6: readback accepts only host prefixes and conversion
-// cannot broaden them. One IPNet with bounded fields avoids host operations.
+// AB-03 / hard rule 6: conversion never widens a prefix. verifyWGPeers compares
+// the result exactly with the assigned addresses and approved routes (ADR-214). One IPNet with bounded fields avoids host operations.
 func FuzzAllowedIPReadbackRoundTrip(f *testing.F) {
 	f.Add([]byte{100, 64, 0, 2}, []byte{255, 255, 255, 255})
 	f.Add([]byte(net.ParseIP("fd00::2")), []byte(net.CIDRMask(128, 128)))
@@ -189,8 +189,11 @@ func FuzzAllowedIPReadbackRoundTrip(f *testing.F) {
 			}
 			return
 		}
-		if len(got) != 1 || !got[0].IsValid() || got[0].Bits() != got[0].Addr().BitLen() {
-			t.Fatal("readback accepted a non-host prefix")
+		if len(got) != 1 || !got[0].IsValid() || got[0] != got[0].Masked() {
+			t.Fatal("readback accepted an invalid prefix")
+		}
+		if ones, bits := net.IPMask(mask).Size(); got[0].Bits() != ones || got[0].Addr().BitLen() != bits {
+			t.Fatal("readback changed the size of a prefix")
 		}
 		again, err := ipNetsToPrefixes(prefixesToIPNets(got))
 		if err != nil || !slices.Equal(got, again) {

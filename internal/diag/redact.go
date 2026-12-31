@@ -18,7 +18,8 @@ const (
 var (
 	// AB-21: an interrupted quoted value extends through the end of the diagnostic,
 	// including whitespace and a trailing escape; never fall back to its first word.
-	credentialAssignment    = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])*(?:"|\\?\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?\z)|\[REDACTED\][^\s,;\}\]]*|[^\s,;\}\]]+)`)
+	// Text joined to a closing quote is part of the value, as in a shell.
+	credentialAssignment    = regexp.MustCompile(`(?i)(\b(?:password|passwd|session[_-]?cookie|totp[_-]?secret|token|api[_-]?(?:key|token)|pre[_-]?auth[_-]?key|private(?:[_-]?|\s+)key|node[_-]?key|machine[_-]?key|disco[_-]?key|secret|cookie|authorization)\b["']?\s*[:=]\s*)((?:"(?:\\[\s\S]|[^"\\])*(?:"|\\?\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?\z)|\[REDACTED\]|[^\s,;\}\]"'])+)`)
 	authorizationCredential = regexp.MustCompile(`(?i)(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]+`)
 	preAuthToken            = regexp.MustCompile(`\bzhpa_[A-Za-z0-9_-]{4,}`)
 	syntheticSecret         = regexp.MustCompile(`SYNTHETIC_SECRET_[A-Za-z0-9_-]+`)

@@ -20,7 +20,8 @@ func FuzzValidateIssueInput(f *testing.F) {
 	f.Add([]byte(fuzzValidNetwork), []byte(fuzzValidNode), byte(1), byte(1), byte(0)) // valid AUTHENTICATE
 	f.Add([]byte(fuzzValidNetwork), []byte(""), byte(2), byte(1), byte(0))            // unsupported operation
 	f.Add([]byte(fuzzValidNetwork), []byte(""), byte(0), byte(2), byte(0))            // unsupported major
-	f.Add([]byte(fuzzValidNetwork), []byte(""), byte(0), byte(1), byte(1))            // unsupported minor
+	f.Add([]byte(fuzzValidNetwork), []byte(""), byte(1), byte(1), byte(4))            // later minor
+	f.Add([]byte(fuzzValidNetwork), []byte(""), byte(1), byte(1), byte(255))          // unsupported minor
 
 	f.Fuzz(func(t *testing.T, networkBytes, nodeBytes []byte, operationByte, major, minor byte) {
 		if len(networkBytes) > 256 || len(nodeBytes) > 256 {
@@ -44,7 +45,7 @@ func FuzzValidateIssueInput(f *testing.F) {
 		if firstErr != nil {
 			return
 		}
-		if in.SelectedVersion.Major != controlproto.SupportedProtocolMajor || in.SelectedVersion.Minor != controlproto.SupportedProtocolMinor {
+		if in.SelectedVersion.Major != controlproto.SupportedProtocolMajor || in.SelectedVersion.Minor > controlproto.MaxSupportedProtocolMinor {
 			t.Fatalf("accepted unsupported version %+v", in.SelectedVersion)
 		}
 		switch in.Operation {

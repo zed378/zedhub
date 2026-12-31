@@ -17,6 +17,7 @@ func FuzzRedact(f *testing.F) {
 		"-----BEGIN " + "PRIVATE KEY-----\nsynthetic-key",
 		"plain diagnostic",
 		"password=\"unterminated synthetic value",
+		`pAsswd=""0`,
 	} {
 		f.Add(seed)
 	}

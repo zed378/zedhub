@@ -273,3 +273,18 @@ func TestScanForSecretPatternsRejectsNilInputs(t *testing.T) {
 		t.Fatal("nil reader accepted")
 	}
 }
+
+func TestAB21RedactTextJoinedToQuotedValue(t *testing.T) {
+	for _, value := range []string{`"part one"tail-secret`, `""tail-secret`, `'a'"b c"tail-secret`, `start"middle tail-secret"`, `[REDACTED]"b tail-secret"`} {
+		got := Redact("failed: password=" + value + ", code=7")
+		if got != "failed: password="+Redacted+", code=7" {
+			t.Errorf("value %q left %q", value, got)
+		}
+	}
+	if err := ScanForSecretPatterns(context.Background(), strings.NewReader(`password="[REDACTED]"tail-secret`)); err == nil {
+		t.Error("the scanner accepted text joined to the marker")
+	}
+	if got := Redact(`{"password":"x","user":"y"}`); got != `{"password":`+Redacted+`,"user":"y"}` {
+		t.Errorf("JSON became %q", got)
+	}
+}

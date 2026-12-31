@@ -8,3 +8,4 @@
 1a179d6aec011f24b3e2b845abdefb42299cd33d:internal/relay/certfile/certfile_fuzz_test.go:zedhub-private-key-block:78
 57b51427a4f171fa502f48525a162819b7544b9b:internal/controller/backup/backup_test.go:generic-api-key:131
 6da45c7b6e86929c1e66b2de0484862f45a9afaf:test/lab/cmd/memload/main.go:zedhub-preauth-key:795
+b9961fc3186a77e664bacfecf8d876a80e2ed98c:docs/TESTING/04-ACCEPTANCE-EVIDENCE.md:zedhub-session-credential:223

@@ -14,6 +14,7 @@ Environment variables:
   JOBS            Number of targets to run concurrently (default: CPUs / 4, min 1).
   PARALLEL        Value passed to -parallel for each target (default: 2).
   FUZZ_CACHE_DIR  Directory for the Go fuzz cache (default: <work_dir>/cache).
+  TARGETS         Regular expression that selects targets by name (default: all).
   REPORT_FILE     Path to the TSV report file (default: <work_dir>/report.tsv).
 USAGE
 }
@@ -85,6 +86,7 @@ fi
 FUZZTIME="${FUZZTIME:-60s}"
 JOBS="${JOBS:-$default_jobs}"
 PARALLEL="${PARALLEL:-2}"
+TARGETS="${TARGETS:-.}"
 
 [[ -n $FUZZTIME ]] || fail 'FUZZTIME must not be empty.'
 [[ $JOBS =~ ^[1-9][0-9]*$ ]] || fail "JOBS must be a positive integer, got: $JOBS"
@@ -208,7 +210,7 @@ while IFS=$'\t' read -r pkg pkg_dir has_tests; do
     found_in_pkg=0
     while IFS= read -r line; do
         line=${line%$'\r'}
-        if [[ $line =~ ^Fuzz[[:alnum:]_]*$ ]]; then
+        if [[ $line =~ ^Fuzz[[:alnum:]_]*$ && $line =~ $TARGETS ]]; then
             target_index=$((target_index + 1))
             slug=$(printf '%04d_%s__%s' "$target_index" "$(sanitize_name "$pkg")" "$(sanitize_name "$line")")
             target_pkgs+=("$pkg")
@@ -247,11 +249,10 @@ run_one_target() {
     local t_res="$result_dir/$slug.tsv"
 
     mkdir -p "$t_run"
-    # Copy committed seed corpus into the isolated run dir so Go never writes
-    # crash files into the source tree.
-    if [[ -d "$pkg_dir/testdata/fuzz/$target" ]]; then
-        mkdir -p "$t_run/testdata/fuzz"
-        cp -R "$pkg_dir/testdata/fuzz/$target" "$t_run/testdata/fuzz/$target"
+    # Copy the test data into the isolated run dir so Go never writes crash files
+    # into the source tree.
+    if [[ -d "$pkg_dir/testdata" ]]; then
+        cp -R "$pkg_dir/testdata" "$t_run/testdata"
     fi
 
     local start_ts end_ts elapsed status execs new_interesting result counts
@@ -269,7 +270,9 @@ run_one_target() {
     status=0
     (
         cd "$t_run"
+        # Without -test.run the unit tests run first, outside their folder.
         exec "$bin_path" \
+            -test.run='^$' \
             -test.fuzz="^${target}$" \
             -test.fuzztime="$FUZZTIME" \
             -test.parallel="$PARALLEL" \
@@ -303,6 +306,10 @@ run_one_target() {
 
     if (( status != 0 )); then
         result=FAIL
+        # The run dir is removed at the end, so keep the input that failed.
+        if [[ -d "$t_run/testdata/fuzz/$target" ]]; then
+            cp -R "$t_run/testdata/fuzz/$target" "$log_dir/$slug.inputs"
+        fi
     elif (( execs == 0 )); then
         result=FAIL_ZERO_EXECS
     else

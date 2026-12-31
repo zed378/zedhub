@@ -4,6 +4,15 @@
 
 This changelog summarizes significant recorded changes to Zedhub (named Zerohub before ADR-041) and links their evidence; the baseline entry describes documentation only and does not announce an implemented product.
 
+## 2026-12-31: Round 118, updater and first load run
+
+- `zedhubd --update` installs a verified release from the Linux archive and returns to the previous version if the new one does not answer. No signed release exists, so it refuses every source today (ADR-234).
+- `zedhub status` names the version that runs.
+- The load lab ran for the first time. Memory of the agent has a target now (ADR-236).
+- New tests: every management route between two networks, a restored controller with a relay and agents, and the runbook for a stolen database.
+
+Evidence: [round 118 record](records/2026-12-31-P5-round118-updater-loads-and-abuse-tests.md).
+
 ## 2026-12-31: Round 117, first Windows runs, backup and restore
 
 - The Windows agent ran on a real Windows 11 computer. Three faults were found and fixed: refused adapter settings, no restart after a stop, and a wrong exit code of `zedhub` without permission (ADR-235).

@@ -51,7 +51,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (ADR-232; backup, restore and drill in round 117; open: exercise for a stolen database) / db, controller, infra, docs |
+| Status / surface | IN PROGRESS (ADR-232; rounds 117 and 118: backup, restore, drill, and the exercise for a stolen database in process; open: a real host) / db, controller, infra, docs |
 | Depends on | Phase 4 exit gate; selected backend work if applicable |
 | Specification required | Yes — backup contents, protection, and restored authority |
 | References | [Specification](../MEMORY/specs/P1-01b-backup-restore.md), ADR-122, ADR-123, ADR-159, ADR-160, ADR-161, [backup and restore](../docs/DEVOPS/02-BACKUP-AND-RESTORE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [data model](../docs/DATABASE/00-DATA-MODEL.md) |
@@ -75,7 +75,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (parser list and new fuzz targets in round 117; open: the full campaign and the listed gaps) / protocol, controller, agent, relay, lab |
+| Status / surface | IN PROGRESS (parser list and fuzz targets in rounds 117 and 118; open: the full campaign) / protocol, controller, agent, relay, lab |
 | Depends on | Phase 4 exit gate; include P5 protocol changes when selected |
 | Specification required | Yes for changed wire contracts or limits; campaign uses existing specifications |
 | References | [Control protocol](../docs/PROTOCOL/00-CONTROL-PROTOCOL.md), [netmap](../docs/PROTOCOL/01-NETMAP.md), [disco](../docs/PROTOCOL/02-DISCO-MESSAGES.md), [relay protocol](../docs/PROTOCOL/03-RELAY-PROTOCOL.md), [test strategy](../docs/TESTING/00-TEST-STRATEGY.md) |
@@ -87,7 +87,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (lab script in round 117, not run yet) / controller, agent, relay, lab, infra |
+| Status / surface | IN PROGRESS (first lab run in round 118; open: scales above Q-02) / controller, agent, relay, lab, infra |
 | Depends on | Q-02/Q-03 answers; Phase 4 exit gate; selected HA/backend work for those configurations |
 | Specification required | No for measurement; contract or security behavior changes require one |
 | References | [Performance targets and method](../docs/PERFORMANCE/00-TARGETS-AND-METHOD.md), [non-functional requirements](../docs/PLAN/03-NON-FUNCTIONAL-REQUIREMENTS.md), [NAT lab](../docs/TESTING/01-NAT-LAB.md), [observability](../docs/OBSERVABILITY/00-LOGS-METRICS-ALERTS.md) |
@@ -111,7 +111,7 @@ Every card starts at TODO. Dependencies supplement the phase entry gate. Securit
 
 | Field | Plan |
 |---|---|
-| Status / surface | IN PROGRESS (ADR-234; manifest verification in round 117; installation and signer SG-09 open) / infra, agent, cli |
+| Status / surface | IN PROGRESS (ADR-234; verification and installation in rounds 117 and 118; open: signer SG-09, a run on a real host, publication) / infra, agent, cli |
 | Depends on | Q-08, Q-12, Q-13 resolved; Phase 4 package evidence |
 | Specification required | Yes — update trust, signing, key rotation, and failure behavior |
 | References | [CI/CD and release](../docs/DEVOPS/01-CI-CD-AND-RELEASE.md), [key management](../docs/SECURITY/03-KEY-MANAGEMENT.md), [incident response](../docs/SECURITY/04-DETECTION-AND-INCIDENT-RESPONSE.md), [controls baseline](../docs/SECURITY/05-SECURITY-CONTROLS-BASELINE.md) |

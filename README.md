@@ -280,7 +280,7 @@ Contributions are welcome. Read the [contributor instructions](AGENTS.md) first.
 
 Not built yet:
 
-- Signed releases and an updater
+- Signed releases. The updater for the Linux archive exists, and refuses everything until there is a release signature to check
 - Login through an external identity provider (OIDC)
 - A relay over UDP
 

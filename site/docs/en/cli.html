@@ -13,7 +13,7 @@
     <tr><td><code>zedhub up --rotate-key</code></td><td>Replaces the keys and keeps their end date</td></tr>
     <tr><td><code>zedhub up --abandon-pending</code></td><td>Drops a first join that did not finish and starts again. Needs one of the two <code>--preauth-key</code> options</td></tr>
     <tr><td><code>zedhub down</code></td><td>Closes the connections and restores the DNS settings. The device stays a member</td></tr>
-    <tr><td><code>zedhub status</code></td><td>Shows the state, addresses, end of the key, DNS, routes and visible peers</td></tr>
+    <tr><td><code>zedhub status</code></td><td>Shows the state, version, addresses, end of the key, DNS, routes and visible peers</td></tr>
     <tr><td><code>zedhub ping</code></td><td>Tests the connection to a node ID, an address or a name. Options are <code>--count</code>, <code>--ipv4</code> and <code>--ipv6</code></td></tr>
     <tr><td><code>zedhub netcheck</code></td><td>Measures what the device can reach</td></tr>
     <tr><td><code>zedhub exit list</code>, <code>exit set</code>, <code>exit clear</code></td><td>Choose an <a href="{{.DocsHome}}routing/#use-exit">exit node</a>, with <code>--allow-lan</code> and <code>--dns</code></td></tr>
@@ -23,10 +23,11 @@
 </div>
 
 <h2 id="zedhubd">zedhubd, the agent</h2>
-<p>systemd starts it. You run it yourself only for these two, as root and with the service stopped:</p>
+<p>systemd starts it. You run it yourself only for these commands, as root. Stop the service first, except for an update:</p>
 <ul>
   <li><code>zedhubd --reset-identity</code> deletes the keys and the membership on this device.</li>
   <li><code>zedhubd --clear-exit</code> ends the block of an exit node when the agent does not start.</li>
+  <li><code>zedhubd --update SOURCE</code> installs a signed release on a device that was set up from the archive, and returns to the old version if the new one does not answer. No signed release exists yet, so today it refuses every source.</li>
 </ul>
 
 <h2 id="controller">zedhub-controller admin, on the server</h2>

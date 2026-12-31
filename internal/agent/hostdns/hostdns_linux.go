@@ -981,3 +981,10 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+func dnsAddrArg(ap netip.AddrPort) string {
+	if ap.Port() == 53 {
+		return ap.Addr().Unmap().String()
+	}
+	return ap.String()
+}

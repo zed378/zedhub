@@ -194,6 +194,7 @@ func queryPackageOwner(ctx context.Context, toolPath, flagArg, programPath strin
 	}
 	qCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
+	// #nosec G204 -- fixed tools; the path is this program, passed as one argument.
 	cmd := exec.CommandContext(qCtx, toolPath, flagArg, programPath)
 	out := &boundedBuffer{limit: maxCommandOutBytes}
 	cmd.Stdout = out

@@ -206,11 +206,12 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `internal/controller/store:TestAB15_RBACRolesDoNotMixAcrossNetworks`
   - `internal/controller/store:TestAB15_RBACGrantCeiling`
   - `internal/controller/httpapi:TestAB15_RBACRouteMatrix`
+  - `internal/controller/httpapi:TestAB15_CrossTenantIDOR_User`
   - `test/abuse:TestAB15_RemoteManagementAPI_DeniedInP1`
   - `test/abuse:TestAB15_Network_CrossScopeAndNonEmptyDeleteRejected`
 - **Lab scripts and last run:**
   - None; exercised via `httpapi`, `store`, and console Playwright tests (`MEMORY/records/2026-12-29-P4-03-round98-console-administration.md`).
-- **Not covered:** Console runs on the lab VM use the placeholder build only (no Node on the VM). See Findings below for `TestAB15_RemoteManagementAPI_DeniedInP1` and `TestAB15_Network_CrossScopeAndNonEmptyDeleteRejected`.
+- **Not covered:** Console runs on the lab VM use the placeholder build only (no Node on the VM). The two tests between networks cover every management route.
 
 ## AB-16: API token leakage / scope escalation
 
@@ -219,11 +220,13 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 - **Tests:**
   - `internal/controller/httpapi:TestAB16_TokenScopeAndNetwork`
   - `internal/controller/httpapi:TestAB16_TokenRouteMatrix`
+  - `internal/controller/httpapi:TestAB15_CrossTenantIDOR_APIToken`
+  - `test/restore:TestAB13_AB15_AB22_RestoredControllerOneProcess`
   - `internal/controller/store/sqlite:TestAB16_TokenIsLimitedToItsMaker`
   - `internal/controller/store/sqlite:TestAB16_RoleChangesNeverWidenAToken`
 - **Lab scripts and last run:**
   - None; agents do not use management API tokens (`MEMORY/records/2026-12-28-P4-01-round94-api-tokens.md`).
-- **Not covered:** A stolen valid token can be used until expiry or revocation without source-address restriction. Backup restore revocation of tokens is specified in ADR-232 (P5-03) and is not yet implemented and exercised end-to-end.
+- **Not covered:** A stolen valid token can be used until expiry or revocation without source-address restriction.
 
 ## AB-17: DNS hijack through agent resolver
 
@@ -304,21 +307,30 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
   - `internal/controller/backup:TestReplaceCrashAfterEveryStepAndResume`
   - `internal/controller/backup:TestDecryptRejectsTamperingAndLimits`
   - `test/packages:TestAB22_BackupUnits`
+  - `test/restore:TestAB13_AB15_AB22_RestoredControllerOneProcess`
+  - `test/runbooks:TestAB22_StolenDatabaseRunbookExercise`
   - `test/abuse:TestAB20_ControllerAdminCLI_UnprivilegedUserDenied`
 - **Lab scripts and last run:**
   - `test/packages/install/pair.sh` with `restore`, in containers (`MEMORY/records/2026-12-31-P4-P5-round117-windows-runs-backup-and-hardening.md`)
-- **Not covered:** No restore on a real host and no exercise of the response to a stolen database. `TestAB20_ControllerAdminCLI_UnprivilegedUserDenied` checks directory/file denial only after closing SQLite, not on live WAL/SHM files under active writes.
+- **Not covered:** No restore on a real host. The response to a stolen database is exercised in process only; new files for the pepper and the TOTP key are not part of it. `TestAB20_ControllerAdminCLI_UnprivilegedUserDenied` checks directory/file denial only after closing SQLite, not on live WAL/SHM files under active writes.
 
 ## AB-23: Malicious update / unsigned binary
 
 - **Promise:** Release artifacts are reproducible and signed, and the updater rejects unsigned, tampered, or wrong-key artifacts before installation.
-- **Verdict:** `not tested`
+- **Verdict:** `tested in part`
 - **Tests:**
+  - `internal/update:TestVerifyReleaseRefusesSignedOlderRelease`
+  - `internal/update:TestVerifyReleaseRefusesManifestOfAnotherTarget`
+  - `internal/update:TestVerifyReleaseRefusesBundleOfSameVersionDifferentDigest`
+  - `internal/update/install:TestRunDefaultPolicyRefusesWithoutWriting`
+  - `internal/update/install:TestRunTamperedFileLeavesTargetUnchanged`
+  - `internal/update/install:TestRunCrashRecoveryAllPoints`
+  - `internal/update/install:TestRunUnsignedManifestNeverParsed`
   - `test/packages:TestAB23_ChecksumRefusesChangedByte`
   - `test/packages:TestNFPMBuildsReproduciblePackages`
 - **Lab scripts and last run:**
   - None.
-- **Not covered:** Signer identity custody (SG-09) is still open, and no shipped signed release or updater run exists (P5-08, ADR-234). Checksums alone do not authenticate a release against a supply-chain attacker.
+- **Not covered:** Signer identity custody (SG-09) is still open, and no signed release exists (P5-08, ADR-234). The updater is tested with fakes for the service and with synthetic signers only, not on a real host. Checksums alone do not authenticate a release against a supply-chain attacker.
 
 ## AB-24: Compromised controller admits a rogue node
 
@@ -356,8 +368,8 @@ Format for machine checks: every case header is `## AB-nn: ...`, **Verdict:** ho
 
 ## Findings: tests whose names suggest broader coverage than they provide
 
-1. `test/abuse:TestAB15_RemoteManagementAPI_DeniedInP1` tests the unconfigured `httpapi.NewHandler()` handler returning 403 for all `/api/v1` paths. It does not test cross-network IDOR against an authenticated handler.
-2. `test/abuse:TestAB15_Network_CrossScopeAndNonEmptyDeleteRejected` tests frozen-network delete/update, uppercase UUID refusal, and missing-network delete through the host `admin` CLI. It does not test cross-network IDOR between two tenants or roles.
+1. `test/abuse:TestAB15_RemoteManagementAPI_DeniedInP1` tests the unconfigured `httpapi.NewHandler()` handler returning 403 for all `/api/v1` paths. `TestAB15_CrossTenantIDOR_User` does that for every route.
+2. `test/abuse:TestAB15_Network_CrossScopeAndNonEmptyDeleteRejected` tests frozen-network delete/update, uppercase UUID refusal, and missing-network delete through the host `admin` CLI. Two networks with an authenticated caller are covered by `TestAB15_CrossTenantIDOR_User`.
 3. `test/abuse:TestAB04_ControlTransport_MalformedTruncatedAndFuzzed` uses fixed malformed inputs and a seeded mutation loop, not a sustained fuzz campaign.
 4. `test/abuse:TestAB04_LocalSocket_OversizedMalformedAndFuzzedRequests` uses fixed malformed inputs and a 2,500-iteration fixed-seed mutation loop, not a sustained fuzz campaign. (Note: `MEMORY/records/P1-ab-coverage.md` still contains an older remark saying it checks only one oversized frame header.)
 5. `test/packages:TestAB23_ChecksumRefusesChangedByte` checks SHA-256 tamper detection on a synthetic file, not cryptographic release-signature verification or updater refusal of unsigned binaries.

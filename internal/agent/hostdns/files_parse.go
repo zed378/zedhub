@@ -474,10 +474,3 @@ func decodeStrictUint32(raw json.RawMessage) (uint32, error) {
 	}
 	return v, nil
 }
-
-func dnsAddrArg(ap netip.AddrPort) string {
-	if ap.Port() == 53 {
-		return ap.Addr().Unmap().String()
-	}
-	return ap.String()
-}

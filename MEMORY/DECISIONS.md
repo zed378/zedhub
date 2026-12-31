@@ -4481,3 +4481,20 @@ Every network and node ID has one canonical text form, the lowercase hyphenated 
 **Alternatives considered**: Wait longer for the row to go (it stayed for minutes, and through several restarts). Accept every row with our identity (a second running agent has the same identity). A new random identity for each start (Windows collects one network profile for each).
 
 **Consequences**: The packet filter in the process is unchanged and still drops traffic from link-local addresses. Results on Windows 10 can differ, and are open.
+
+## ADR-236 — Target for the memory of the agent (closes the open part of PG-05)
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-31 |
+| Status | Accepted; adds to ADR-126 |
+| Task | P5-06 (PG-05) |
+| Decision maker | Orchestrator, by delegation of the owner. The owner can reopen it |
+
+**Context**: ADR-126 and ADR-193 left the memory of the agent without a target, because nothing had been measured. `test/lab/memory.sh` now measures it on Linux: 43 MB resident without a peer, 55 MB with one peer and traffic, 64 MB with 49 visible peers.
+
+**Decision**: The agent on Linux uses at most 128 MiB of resident memory with 49 visible peers (`target`). Windows and macOS get no target until they are measured. A scale above Q-02 stays without a target.
+
+**Alternatives considered**: 64 MiB (the measurement is already there, so noise would fail it). No target (a leak would go unnoticed).
+
+**Consequences**: The lab script reports the value, and a run above the target needs an explanation.

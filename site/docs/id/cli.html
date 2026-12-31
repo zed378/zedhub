@@ -13,7 +13,7 @@
     <tr><td><code>zedhub up --rotate-key</code></td><td>Mengganti kunci dan mempertahankan tanggal berakhirnya</td></tr>
     <tr><td><code>zedhub up --abandon-pending</code></td><td>Membuang upaya bergabung pertama yang tidak selesai dan memulai lagi. Memerlukan salah satu dari kedua opsi <code>--preauth-key</code></td></tr>
     <tr><td><code>zedhub down</code></td><td>Menutup koneksi dan mengembalikan setelan DNS. Perangkat tetap menjadi anggota</td></tr>
-    <tr><td><code>zedhub status</code></td><td>Menampilkan keadaan, alamat, akhir masa kunci, DNS, rute, dan peer yang terlihat</td></tr>
+    <tr><td><code>zedhub status</code></td><td>Menampilkan keadaan, versi, alamat, akhir masa kunci, DNS, rute, dan peer yang terlihat</td></tr>
     <tr><td><code>zedhub ping</code></td><td>Menguji koneksi ke ID node, alamat, atau nama. Opsinya <code>--count</code>, <code>--ipv4</code>, dan <code>--ipv6</code></td></tr>
     <tr><td><code>zedhub netcheck</code></td><td>Mengukur apa yang bisa dijangkau perangkat</td></tr>
     <tr><td><code>zedhub exit list</code>, <code>exit set</code>, <code>exit clear</code></td><td>Memilih <a href="{{.DocsHome}}routing/#use-exit">exit node</a>, dengan <code>--allow-lan</code> dan <code>--dns</code></td></tr>
@@ -23,10 +23,11 @@
 </div>
 
 <h2 id="zedhubd">zedhubd, agennya</h2>
-<p>systemd yang menjalankannya. Anda menjalankannya sendiri hanya untuk dua hal ini, sebagai root dan saat layanannya berhenti:</p>
+<p>systemd yang menjalankannya. Anda menjalankannya sendiri hanya untuk perintah ini, sebagai root. Hentikan layanannya dahulu, kecuali untuk pembaruan:</p>
 <ul>
   <li><code>zedhubd --reset-identity</code> menghapus kunci dan keanggotaan di perangkat ini.</li>
   <li><code>zedhubd --clear-exit</code> mengakhiri blokir exit node jika agen tidak mau berjalan.</li>
+  <li><code>zedhubd --update SOURCE</code> memasang rilis bertanda tangan di perangkat yang dipasang dari arsip, dan kembali ke versi lama jika versi baru tidak menjawab. Belum ada rilis bertanda tangan, jadi saat ini perintah ini menolak semua sumber.</li>
 </ul>
 
 <h2 id="controller">zedhub-controller admin, di server</h2>

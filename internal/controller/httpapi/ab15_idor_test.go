@@ -210,11 +210,10 @@ func appendRows(t *testing.T, b *strings.Builder, rows *sql.Rows, skipCols []str
 }
 
 type idorProbe struct {
-	name   string
-	path   string
-	body   string
-	ifTag  string
-	hidden string
+	name  string
+	path  string
+	body  string
+	ifTag string
 	// absent is the same request with missing IDs in place of tenant B IDs.
 	absentPath string
 	absentBody string

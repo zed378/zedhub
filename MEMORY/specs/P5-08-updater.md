@@ -1,8 +1,8 @@
 # P5-08 — Updater
 
-**Status:** Specified
+**Status:** Implemented for the Linux tarball in rounds 117 and 118, with synthetic signers only. It refuses every source until SG-09 is settled
 
-This document specifies the Zedhub agent updater under ADR-234 and the release-verification contract under ADR-023, ADR-028, ADR-052, ADR-064, ADR-132, and ADR-133. No signed release exists yet, and the release signer email is not set (SG-09). This specification describes the target contract and the pure verification package in `internal/update`; it does not claim that an end-to-end updater, signed release, or trust-root update flow is working.
+This document specifies the Zedhub agent updater under ADR-234 and the release-verification contract under ADR-023, ADR-028, ADR-052, ADR-064, ADR-132, and ADR-133. No signed release exists yet, and the release signer email is not set (SG-09). This specification describes the target contract of `internal/update` (verification) and `internal/update/install` (installation); it does not claim that an end-to-end updater, signed release, or trust-root update flow is working.
 
 ## 01 — Metadata and traceability
 
@@ -263,7 +263,7 @@ Acceptance mapping: AC-27 remains incomplete until a real signed release, reprod
 
 | Area | Status and notes |
 |---|---|
-| Phase work | P5-08 unit u1 writes this spec and `internal/update`. Later units will implement the `SOURCE` fetcher (local dir and HTTPS), package-manager ownership check, atomic swap/restart/rollback, and `zedhubd --update SOURCE` wiring. |
+| Phase work | P5-08 unit u1 writes this spec and `internal/update`. Unit u2 added `zedhubd --update SOURCE`: local folder or `https`, refusal for packages, exchange of `zedhubd` and `zedhub`, restart, and the way back. |
 | Deployment/release | No signed release exists yet. `internal/update.ReleaseSubject` is empty (`""`) and `DefaultPolicy().TrustedRootJSON` is `nil`. |
 | Operation | No background updater, no controller change, no new ports, no new metrics yet. Errors return fixed categories without raw payloads. |
 | Documentation | Target contract in `docs/DEVOPS/01-CI-CD-AND-RELEASE.md` and `docs/SECURITY/03-KEY-MANAGEMENT.md` aligns with ADR-234. `site/` and `README.md` must continue stating that no signed release exists until one ships. |

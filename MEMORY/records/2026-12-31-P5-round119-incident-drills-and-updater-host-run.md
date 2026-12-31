@@ -67,4 +67,13 @@ Four units were drafted by `agy` agents, then reviewed, corrected and run here.
 
 ## Gates
 
-@@GATES@@
+All results are for `9c63458`. Later commits of this round change documents and pages of the site only.
+
+| Check | Where | Result |
+|---|---|---|
+| `make check` | Lab VM | Pass |
+| `go test -race ./...` | Lab VM | Pass |
+| Agent and abuse tests as root | Lab VM | Pass |
+| Overlay lab (`test/lab/overlay/run.sh`) | Lab VM | Pass at the first run |
+| Lint for Linux and Windows, gosec, govulncheck, gitleaks, protocol check, builds | Windows laptop | Pass |
+| Playwright, with the final pages: Chromium 38, Firefox 14, WebKit 14 tests | Windows laptop | Pass |
